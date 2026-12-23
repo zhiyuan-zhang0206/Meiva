@@ -36,7 +36,7 @@ def judge_root(
     # meiva:note
     # `(rows, prefiltered)` — the trees of one root and whether a snapshot judge saw them.
     #
-    # `prefiltered` is True only when 312's probe judged this root: the probe carries state
+    # `prefiltered` is True only when the probe judged this root: the probe carries state
     # this tool does not own (a hold a human declared, the owner-approval ledger), so its
     # `reclaimable` verdict is the shortlist. Everywhere else — another checkout, or the
     # default root when the probe is blind — `atomic_ok`, the moment-of-deletion predicate,
@@ -73,7 +73,7 @@ def judge_root(
         if len(rows) != expected:
             # meiva:note
             # The probe once lost the `rows.append` for trees that exist — it landed
-            # inside the `else` (path-gone) branch on 10-31 20:09 — so it reported
+            # inside the `else` (path-gone) branch — so it reported
             # `trees: []` for two days while a dozen trees stood here, and this sweep
             # skipped every round as "no candidates". A judge that sees nothing looks
             # exactly like a repo with nothing to judge, so emptiness is never trusted:
@@ -137,8 +137,7 @@ def detached_block(settings: Settings, row: TreeRow) -> tuple[str, str] | None:
     # does not track. A stale `origin/main` can only hide a merge, never invent one, so the mistake
     # this rule can still make is to keep a tree, not to delete one that held work.
     #
-
-    # after it were held for a month by a rule that read "detached" as "unknowable".
+    # Three trees were once held for a month by a rule that read "detached" as "unknowable".
     head = row.get("head") or ""
     if not head:
         return "no-branch", "detached HEAD and the head is unreadable"

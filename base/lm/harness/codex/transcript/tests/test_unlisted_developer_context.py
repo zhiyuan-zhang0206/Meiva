@@ -5,7 +5,7 @@ from base.lm.harness.codex.transcript.tests.support import load_lines, project, 
 from base.lm.harness.session.transcript.entries import MAIN_RECORD
 
 _TURN = "00000000-0000-7000-8000-000000000029"
-_KEY = "cid-s1-a"
+_KEY = "cid-basic-1"
 _SCENARIO = "unlisted_developer_context/rollout.jsonl"
 
 

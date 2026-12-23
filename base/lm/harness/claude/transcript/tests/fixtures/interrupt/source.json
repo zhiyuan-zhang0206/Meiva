@@ -1,0 +1,35 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "three inputs: the first two are interrupted, the second in the middle of its text; the third completes",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "error_during_execution",
+      "stop_reason": "tool_use",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 17,
+      "cache_read_input_tokens": 107,
+      "output_tokens": 27,
+      "num_turns": 3
+    },
+    {
+      "subtype": "error_during_execution",
+      "stop_reason": null,
+      "input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 0,
+      "num_turns": 2
+    },
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 19,
+      "cache_read_input_tokens": 109,
+      "output_tokens": 29,
+      "num_turns": 1
+    }
+  ]
+}

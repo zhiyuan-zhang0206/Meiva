@@ -188,13 +188,13 @@ async def _memory_read(query: MemoryReadQuery, _context: McpToolContext) -> Memo
 
 
 async def _get_status(query: GetStatusQuery, _context: McpToolContext) -> AgentStatusRow:
-    return AgentStatusRow(uuid="u-405", alias=405, label="Lead", status="idling")
+    return AgentStatusRow(uuid="u-305", alias=305, label="Lead", status="idling")
 
 
 async def _get_last_message(
     _query: GetLastMessageQuery, _context: McpToolContext
 ) -> AgentMessageRow:
-    return AgentMessageRow(uuid="u-405", alias=405, label="Lead", text="ok")
+    return AgentMessageRow(uuid="u-305", alias=305, label="Lead", text="ok")
 
 
 async def _send_message(
@@ -215,7 +215,7 @@ async def _spawn_agent(
     fields["caller"] = caller
     backend.record_peer_call("spawn_agent", fields)
     return SpawnAgentResult(
-        alias=406,
+        alias=306,
         uuid="u-406",
         harness=Harness.ANTIGRAVITY if query.harness is None else query.harness,
         model=query.model,
@@ -229,7 +229,7 @@ async def _interrupt_agent(
     backend.record_peer_call(
         "interrupt_agent", query.model_dump(mode="json", exclude_defaults=True)
     )
-    return InterruptAgentResult(uuid="u-405", alias=405, label="Lead", interrupted=True, inbox_id=1)
+    return InterruptAgentResult(uuid="u-305", alias=305, label="Lead", interrupted=True, inbox_id=1)
 
 
 async def _list_machines(_query: ListMachinesQuery, _context: McpToolContext) -> HostListResult:

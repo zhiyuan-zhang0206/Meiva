@@ -1,0 +1,26 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "a second input that missed the running turn and got a turn of its own",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 33,
+      "cache_read_input_tokens": 123,
+      "output_tokens": 43,
+      "num_turns": 1
+    },
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 34,
+      "cache_read_input_tokens": 124,
+      "output_tokens": 44,
+      "num_turns": 1
+    }
+  ]
+}

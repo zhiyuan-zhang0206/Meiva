@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -295,8 +295,8 @@ async def _assert_sender_emits_five_items(
     async def noop_send(_text: str, _key: str) -> None:
         return None
 
-    async def noop_observe() -> tuple[AttachedRunStatus, frozenset[str]]:
-        return status, frozenset()
+    async def noop_observe() -> tuple[AttachedRunStatus, Mapping[int, str]]:
+        return status, {}
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as host_http:
         bridge = BridgeClient(
@@ -337,7 +337,7 @@ async def _assert_transient_probe_retry(
     fake.summaries["c6-settled"] = {**c6_summary, "lastModifiedTime": "2026-12-21T09:00:05Z"}
     fake.fail_steps.update({"c3-step", "c6-settled"})
     fake.step_probes.clear()
-    assert await session.observe() == ("idle", frozenset())
+    assert await session.observe() == ("idle", {})
     assert "c6-settled" in fake.step_probes
     assert "c3-step" in _active_ids(session)
     assert "c6-settled" not in _active_ids(session)
@@ -345,7 +345,7 @@ async def _assert_transient_probe_retry(
     fake.fail_steps.clear()
     fake.step_status["c6-settled"] = "CORTEX_STEP_STATUS_GENERATING"
     fake.step_probes.clear()
-    assert await session.observe() == ("idle", frozenset())
+    assert await session.observe() == ("idle", {})
     assert "c6-settled" in fake.step_probes
     assert "c6-settled" in _active_ids(session)
 
@@ -359,16 +359,16 @@ async def _assert_completion_and_unavailable_reset(
     fake.step_status["c3-step"] = "CORTEX_STEP_STATUS_DONE"
     fake.step_status["c6-settled"] = "CORTEX_STEP_STATUS_DONE"
     _append_completions(c4_path, gc5_path)
-    assert await session.observe() == ("idle", frozenset())
+    assert await session.observe() == ("idle", {})
     assert _active_ids(session) == {"c1-run", "c2-run"}
 
     fake.summaries_error = True
-    assert await session.observe() == ("unavailable", frozenset())
+    assert await session.observe() == ("unavailable", None)
     assert session.last_subagents == ()
     fake.summaries_error = False
     fake.step_probes.clear()
     with _spy_opens(c4_path, gc5_path, c6_path) as opened_after_reset:
-        assert await session.observe() == ("idle", frozenset())
+        assert await session.observe() == ("idle", {})
     assert "c6-settled" in fake.step_probes
     assert str(c6_path) in opened_after_reset
 
@@ -399,7 +399,7 @@ async def test_session_observe_five_multidepth_descendants_cache_and_cleanup(
         # Steady state: 0 RPCs for settled children & 0 transcript opens.
         fake.step_probes.clear()
         with _spy_opens(*paths) as opened:
-            assert await session.observe() == ("idle", frozenset())
+            assert await session.observe() == ("idle", {})
         assert not ({"c6-settled", "c4-sched", "gc5-bg", "c5-holder"} & set(fake.step_probes))
         assert opened == []
 
@@ -428,4 +428,4 @@ async def test_session_observe_parent_waiting_for_dependents_is_not_working() ->
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         session = AntigravitySession("cascade-example", http, connect, server=server)
-        assert await session.observe() == ("idle", frozenset())
+        assert await session.observe() == ("idle", {})

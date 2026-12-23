@@ -66,7 +66,7 @@ gather_files = _load(
 @pytest.fixture
 def launcher(sdk_environment: object) -> Iterator[HostSDKStub]:
     """The host as the launching agent sees it: a listener on a Unix socket that accepts every
-    send, with the process pinned to an agent (the launcher the watchers wake)."""
+    send, with the process pinned to agent 42 (the launcher the watchers wake)."""
     pin_agent(_LAUNCHER)
     with bound_host(_accept) as host:
         yield host

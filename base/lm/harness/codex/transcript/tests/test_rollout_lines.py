@@ -22,7 +22,7 @@ QUIET_PAYLOADS = {
 }
 
 
-def test_the_bookkeeping_rows_of_a_real_rollout_give_no_entries_and_no_anomalies() -> None:
+def test_the_bookkeeping_rows_of_a_rollout_give_no_entries_and_no_anomalies() -> None:
     lines = load_lines("subagent/rollout.jsonl")
     quiet = [
         line
@@ -82,7 +82,7 @@ def test_a_row_without_its_position_is_a_missing_field() -> None:
     assert (entry.anomaly, entry.detail) == (AnomalyKind.MISSING_FIELD, "ordinal")
 
 
-def test_a_recorded_abort_closes_its_turn_and_the_next_turn_can_complete() -> None:
+def test_an_abort_closes_its_turn_and_the_next_turn_can_complete() -> None:
     lines = load_lines("rollout/session.jsonl")
     aborted = next(line for line in lines if as_obj(line["payload"]).get("type") == "turn_aborted")
     (entry,) = parse_rollout_line(aborted, record=MAIN_RECORD)

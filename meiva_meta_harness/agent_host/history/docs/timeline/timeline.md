@@ -1,0 +1,76 @@
+# Timeline rendering
+
+`build_timeline_items` projects Meiva Harness checkpoint messages into logical blocks.
+
+Inbound and attach messages render text only: a historical multimodal inbound's
+base64 image blocks are dropped (thumbnails ride on `meiva_image_urls`, with 1:1
+intrinsic pixel sizes projected onto `TimelineItem.image_dimensions` from
+`meiva_image_dimensions` or legacy inlined data URIs so thumbnails reserve their
+final frame before decode), while
+delivered upload batches (`system:upload`) carry structured file metadata on
+`meiva_upload_files` (projected as `TimelineItem.files`, including optional
+`width`/`height` for image uploads); an attach's
+data-URI images ride on `images` with per-image captions and `image_dimensions`. The system prompt is
+item 0, `created_at=None`. A compact item prefixes the payload with the
+wall-clock ts when the timestamp policy is on and carries the producing run as
+`compact_id`. Signature-only / redacted thinking blocks render nothing. The note timestamp split is its own node: [Note timestamp policy](note-timestamp-policy.md).
+
+## Tool-call block offset
+
+Code items come from the normalized tool_calls view — one provider-agnostic rule (anthropic tool_use content blocks; gemini / openai tool_calls-only shapes). block_idx = <distinct text/thinking block indices> + <ordinal in tool_calls>: a set, so a signature-only thinking block sharing a sibling's index does not inflate the offset. The streaming side computes the same offset (meiva_harness/agent/graph/_callbacks.py); SSE ids equal committed snapshot ids.
+
+## Meiva Harness steps: one row from two reports
+
+A Meiva Harness turn reaches the host twice: as live ARP events, and as the committed record when
+the turn ends. Both take their item ids from `meiva_harness/history/live_items.py`: a block is
+named by its message id, kind and ordinal within that kind, a call by its message id and call id.
+The record therefore completes the rows the events wrote (body, times, status) and adds none.
+System notes have no draft form, so the harness sends each one before the model call that first
+reads it (`TimelineItemAdded`); they keep their place before the reply. What stands before a turn's
+first input belongs to that turn only when no reply or other turn's input precedes it.
+
+## Streamed text: saved when its block opens and when it closes
+
+For every harness, reasoning and hidden text are written to `agent.db` twice: a `streaming` row
+with the first piece, and the `completed` row with the whole text. The pieces between go only to
+connected viewers (`item_delta`); a viewer that connects late gets the text so far from the Host's
+memory. A block the harness never closes is saved as received when a later step starts, the turn
+ends or the session closes. If the Host process itself dies, the row keeps only the first piece,
+unless the harness recorded the text.
+
+The rows of a turn stand in the order of its record. When the turn ends, a step that had no live
+row is put before the next step that has one; the rows behind it move down by one place and open
+pages receive them again.
+
+## Read-time assistant visibility (`reply_mode`, `non_human_wake`, `explicit_visibility`)
+
+`timeline_items` persists raw, unmutated
+`assistant_message` payloads and objective provenance metadata (`reply_mode`,
+`non_human_wake`, `explicit_visibility`) with no `user_facing` column.
+Python (`evaluate_assistant_visibility` / `evaluate_item_visibility`) computes `(display_text, user_facing)`
+statelessly at read time using the shared protocol in
+`base.agents.messages.reply_intent`. External Bridge items
+(`reply_mode = "bridge"`) bypass prefix filtering and render verbatim. Reply
+suggestions use only read-time user-facing replies.
+
+## Reasoning timing
+
+Each thinking block carries its own per-block duration (meiva_reasoning_ms_by_block, keyed by block_idx); the turn-level reasoning tokens attach to the FIRST thinking item only; historical messages keep None rather than an invented value. Provider-native reasoning is folded to canonical thinking blocks on a copy — the stored message stays provider-native.
+
+## Attach caption pairing
+
+Each image's caption is the text block immediately before it (interleaved attach pack) — structural pairing, no text parsing. An attach image without a preceding caption block is an old stored shape and fails the read; the final migration rewrites legacy attach messages. Only data: URLs are exposed; other media never leaks into payload or images.
+
+## Human-message fallback
+
+Tagged framework HumanMessages take explicit branches; anything left — pre-tag history, retired marker types like the old LLM-cancel — renders as a system_marker with source=None, which the frontend renders as a plain Note; an untagged system note is the same case.
+
+## External harness record projection (`activity_pending`)
+
+External harness timelines are projected on demand from each CLI's session record
+(`meiva_meta_harness/agent_host/history/transcript_timeline/`, ids `h<offset>.<n>`; see
+[reading a record](../../../../../base/lm/harness/docs/transcript-projection.md)). An unanswered
+tool call in an open turn carries `activity_pending=True` on its `agent_code` item until
+its result lands in the record (`activity_pending=None`). Running agents retain the record's live activity flags across Claude Code,
+Codex and Antigravity. The reply-suggestion excerpt
+consumes only completed user-facing chat blocks.

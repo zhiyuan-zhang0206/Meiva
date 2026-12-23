@@ -29,7 +29,6 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
     record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import recover_startup
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
@@ -43,7 +42,6 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
@@ -180,17 +178,6 @@ def _write_turn(
             _ = stream.write(json.dumps(row) + "\n")
 
 
-def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile]:
-    def profile_for(_agent: UUID, harness: str) -> RecordProfile:
-        return RecordProfile(
-            harness,  # pyright: ignore[reportArgumentType]
-            provider_home=config.provider_home,
-            workspace=config.workspace,
-        )
-
-    return profile_for
-
-
 def _startup_observations(
     writes: HostLocalWrites, config: HostHarnessConfig
 ) -> Callable[[UUID, tuple[str, ...], RecordAnalysisBatch], RecordScan]:
@@ -215,14 +202,12 @@ def _startup_observations(
     return startup_observations
 
 
-async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
-    _ = await recover_startup(
-        writes,
-        system_clock(),
-        _profiles(config),
-        _startup_observations(writes, config),
-        AGENT,
+async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> tuple[int, ...]:
+    clock = system_clock()
+    adapter = HostHarnessAdapter(
+        {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
+    return await external_driver(writes, clock, adapter, config).startup(AGENT)
 
 
 def _config(home: Path) -> HostHarnessConfig:
@@ -308,13 +293,7 @@ async def test_the_next_host_reads_the_real_record_of_a_killed_turn(
         record_open_turn(conn, OpenTurn("claude_code", None, "live", at, at, (inbox_id,)))
     _write_turn(_record_path(config), key, "Killed mid-turn", closed=completed)
 
-    adapter = HostHarnessAdapter(
-        {AGENT: config},
-        writes,
-        clock=system_clock(),
-        input_context=input_context(writes, system_clock()),
-    )
-    assert await external_driver(writes, system_clock(), adapter, config).startup(AGENT) == ()
+    assert await _recover(writes, config) == ()
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_open_turn(conn) is None
         later = read_inbound_facts(conn, AGENT, after_id=inbox_id, limit=8)

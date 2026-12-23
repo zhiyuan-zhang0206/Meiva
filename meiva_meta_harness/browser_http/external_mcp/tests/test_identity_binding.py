@@ -115,7 +115,7 @@ async def test_cloud_oauth_is_bound_to_one_provisioned_agent_and_session() -> No
                 client,
                 11,
                 "send_message",
-                {"caller": agent, "to": 405, "content": "Hello"},
+                {"caller": agent, "to": 305, "content": "Hello"},
                 headers,
             )
             assert result["isError"] is not accepted
@@ -155,7 +155,7 @@ async def test_unbound_oauth_client_isolates_sessions_and_refuses_webhooks() -> 
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Check health",
-                "target_agent": 405,
+                "target_agent": 305,
             },
             headers_a,
         )

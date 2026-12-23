@@ -1,0 +1,66 @@
+# LLM turn records and activity persistence
+
+One `turn_end` record per attempt (`meiva_harness/agent/graph/llm/node.py:llm_attempt`):
+ok=True at INFO; ok=False through `logger.opt(exception=True)`, so the failed
+attempt's traceback reaches the record. Both emit sites name the owning agent
+explicitly — the process-wide log binding is the no-agent sentinel, and the
+Inspector activity projection drops records without it.
+
+`turn_end` is written per LLM attempt, but whether the turn *ends* is not known until
+claim has run a node later — so the attempt that stops the model loop cannot write the
+turn's own record. That is structural, not an oversight: any reason written there would
+have to be guessed, and the guess would be wrong on exactly the turns the field exists to
+count. The halting attempt holds its measured call instead (`turn_end_held_seconds`), and
+the turn boundary (`meiva_harness/agent/graph/claim/turn_end.py`) writes it once, with `ended_with` —
+the closed vocabulary of `base/api_contracts/ended_with.py`:
+
+- `no_input` — claim ended the turn at its idle boundary: nothing more arrived;
+- `budget` — a budget rail ended it (truncated output, exhausted retry budget), the only
+  value that also appears on an `ok=False` record;
+- `done` / `waiting:<object>` / `deferred:time` — the agent's own declaration, carried by
+  `meiva.state_update` (`ended_with` + `ended_with_reason`) and validated where it enters
+  the state: `waiting:` requires its object, and `deferred:time` requires the one-sentence
+  reason that makes a dependency-free delay attributable.
+
+A value outside that set is an invalid record, not free text: `deferred:time` is the
+dependency-free delay this field exists to measure, so it cannot be recorded without the
+one-sentence reason that makes it attributable.
+
+A declaration the record cannot use — any of those three — is recorded as `invalid`, and the
+turn continues: the text the agent wrote goes out as `turn_end_declaration_rejected` with the
+reason it was refused.
+This is a deliberate exception to the repository's fail-fast rule for unknown enum values
+(AGENTS.md): a field that measures the agent must not fail the work it measures, or the
+instrument becomes a fuse and the measured behaviour turns into a function of the model's
+phrasing. `invalid` is not the same fact as an absent field — absent is a turn that declared
+nothing (it is measured), `invalid` is a declaration that was made and refused (the
+vocabulary's fault, not the turn's) — so the two are counted apart, and a rising `invalid`
+share reads as a set that does not cover what agents want to say. Report it beside the
+declaration rate, never merged into it.
+
+A turn that continues past its halt, and a turn ended by a lost runtime, carry no
+`ended_with`: the loop did not end those by running out of input, and it does not guess.
+
+**A record without `ended_with` is an unlabelled turn, not a turn that had nothing to
+defer.** Declaring is deliberately not required — a turn that says nothing is measured
+rather than rejected, because making the declaration mandatory would turn the measurement
+into compliance and move the behaviour under test. No production agent is asked to declare
+yet (that is an evaluation arm, not a platform rule), so a query over production sees
+`no_input` and `budget` and nothing else. Reading the absence of `deferred:time` as "nobody
+defers" would repeat the absence-is-not-an-event error: count the unlabelled rows and the
+declaration rate before reading any other share.
+
+A failed try publishes no Error: retries may still succeed. A turn whose
+retries are exhausted fails, and the host settles it through its turn-failure
+path (`TurnFaulted`), while Cancelled stays with the node.
+
+Every completed turn marks the agent's activity on the host's turn-progress clock
+(`ctx.turn_progress`), which the host reads.
+
+Post-stream finalization (`_finalize_turn_observability`) stamps
+`meiva_created_at` and str-keyed per-block timing (`meiva_reasoning_ms_by_block`; `meiva_harness/history/timeline.py` reads them back),
+and logs `llm_usage` — accurate only once the stream completed. Retry lives in
+the node, not a graph-level policy (the host's single graph serves every agent),
+and the wait clips to the budget the settled attempt recorded on the exception
+(`RETRY_REMAINING_ATTR`). An empty stream returns an empty message to `before_exec`
+(historical behavior).

@@ -151,7 +151,7 @@ def test_it_is_dormant_by_default_and_only_reports(tmp_path: Path) -> None:
     )
     assert not any(c.startswith("pr merge") for c in calls), calls
     assert not any(c.startswith("pr edit") for c in calls), calls
-    assert "would merge an earlier PR" in res.stdout
+    assert "would merge PR #15" in res.stdout
     assert res.returncode == 0
 
 

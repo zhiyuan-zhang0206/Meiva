@@ -8,21 +8,12 @@ fake daemon that persists mutations, so no test changes the host firewall.
 
 **No test here mutates a real firewall.** Every `socketfilterfw` and `sudo` call goes
 through the `Host` a test builds. The repair tests pin the unprivileged-first path (exit 0 as the
-ordinary user, re-verified on a Mac running macOS 15.3.1), the `sudo -n`
-fallback for versions that still require it, and — the regression this suite
-guards — the post-mutation verification: macOS 15.3.1's daemon *accepts* an
-`--add` whose bundle identifier already has a rule and persists nothing, so a
-repair that trusted the exit code would report "allowed" for rules that never
-existed.
+ordinary user), the `sudo -n` fallback for versions that still require it, and — the
+regression this suite guards — the post-mutation verification: the macOS daemon can
+*accept* an `--add` whose bundle identifier already has a rule and persist nothing, so a
+repair that trusted the exit code would report "allowed" for rules that never existed.
 
-One thing *was* verified against the real tool during development, on the
-Mac running macOS 15.3.1: `allowlisted_paths()` parsed that host's genuine
-`--listapps` output into exactly the 8 rules the tool printed, and correctly
-found the running uv interpreter absent from them. `_LISTAPPS_OUTPUT` below is
-that real output, trimmed — so the parser is pinned against a true sample rather
-than an invented one. A live `RULES_MISSING` (firewall on, off-box host) was
-also observed on that host in August 2026, including the daemon's silent
-no-op on identifier-colliding adds.
+`_LISTAPPS_OUTPUT` below is written, not captured: it follows the format `--listapps` prints.
 """
 
 from __future__ import annotations
@@ -44,18 +35,16 @@ from meiva_meta_harness.host.system.tests.fake_commands import (
     fake_host,
 )
 
-# Real `--listapps` output from a Mac running macOS 15.3.1, trimmed to four
-# entries with a Block state substituted into one. The exact two-line-per-rule
-# shape (index line, then an indented parenthesised state) is what the parser
-# keys on.
+# The `--listapps` format: a count, then two lines per rule (an index line and an indented
+# parenthesised state). That two-line shape is what the parser keys on.
 _LISTAPPS_OUTPUT = """Total number of apps = 4
-1 : /usr/bin/python3
+1 : /opt/example/bin/alpha
              (Allow incoming connections)
-2 : /usr/sbin/smbd
+2 : /opt/example/bin/beta
              (Allow incoming connections)
-3 : /opt/meiva/bin/postgres
+3 : /opt/example/bin/gamma
              (Block incoming connections)
-4 : /usr/libexec/sharingd
+4 : /opt/example/bin/delta
              (Allow incoming connections)
 """
 
@@ -96,10 +85,10 @@ def test_listapps_parses_allow_and_block_states() -> None:
     """
     host = _alf("State = 1", _LISTAPPS_OUTPUT)
     assert fw.allowlisted_paths(host=host) == {
-        "/usr/bin/python3": True,
-        "/usr/sbin/smbd": True,
-        "/opt/meiva/bin/postgres": False,
-        "/usr/libexec/sharingd": True,
+        "/opt/example/bin/alpha": True,
+        "/opt/example/bin/beta": True,
+        "/opt/example/bin/gamma": False,
+        "/opt/example/bin/delta": True,
     }
 
 
@@ -109,7 +98,7 @@ def test_listapps_drops_an_entry_with_no_state_line() -> None:
     Membership with an unknown state is the exact ambiguity `--getappblocked` was
     rejected for, so it is dropped and reported as missing rather than assumed OK.
     """
-    truncated = "Total number of apps = 1\n1 : /opt/meiva/bin/postgres\n"
+    truncated = "Total number of apps = 1\n1 : /opt/example/bin/gamma\n"
     assert fw.allowlisted_paths(host=_alf("State = 1", truncated)) == {}
 
 

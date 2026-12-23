@@ -13,7 +13,7 @@ describe("readsNewAgent", () => {
     ["", false],
     ["?new=0", false],
     ["?new=1&new=1", false],
-    ["?new=1&agent_id=9680", false],
+    ["?new=1&agent_id=9002", false],
     ["?agent_id=", false],
   ])("%s → %s", (search, expected) => {
     expect(readsNewAgent(search)).toBe(expected);
@@ -24,11 +24,11 @@ describe("homeLoginSearch", () => {
   it.each([
     ["", ""],
     ["?new=1", "?new=1"],
-    ["?agent_id=9680", "?agent_id=9680"],
+    ["?agent_id=9002", "?agent_id=9002"],
     ["?agent_id=0190a000-0000-7000-8000-00000045a180", "?agent_id=0190a000-0000-7000-8000-00000045a180"],
     ["?agent_id=07", "?agent_id="],
     ["?agent_id=1&agent_id=2", "?agent_id="],
-    ["?new=1&agent_id=9680", "?agent_id=9680"],
+    ["?new=1&agent_id=9002", "?agent_id=9002"],
     ["?new=yes", ""],
   ])("%s → %s", (search, expected) => {
     expect(homeLoginSearch(search)).toBe(expected);

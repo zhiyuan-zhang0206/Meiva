@@ -17,9 +17,8 @@ as `waiting` instead of forwarding the 403.
 Once a run is completed, `rerun_failed_jobs` re-runs its failed jobs: one
 job-level rerun when a single job failed (the narrowest intervention), and one
 run-level `rerun-failed-jobs` call when several did — a second job-level rerun
-of the same run is refused while the first rerun's new attempt runs (probed
-2026-09-17), so multi-job recovery is atomic at run level, the same policy
-.github/workflows/ci-rerun.yml applies.
+of the same run is refused while the first rerun's new attempt runs, so multi-job recovery is atomic
+at run level, the same policy .github/workflows/ci-rerun.yml applies.
 
 Used by scripts/ci/cli.py (--rerun-failed-jobs). The job objects come from
 the REST API, whose shape differs from the GraphQL check runs ci_utils reads:
@@ -167,9 +166,8 @@ def _current_runs(head_sha: str, repo: str, *, host: Host) -> list[WorkflowRun]:
     One head commit hosts several workflow runs (CI, QA reviews, re-runs). A
     failed job in a superseded run is stale: re-running it would surface a
     check whose newer run already settled it, so only the newest run per
-    workflow name is consulted (an earlier issue, "stale QA checks"). The run's
-    `status` rides along — a re-run is refused until it reads `completed`
-.
+    workflow name is consulted ("stale QA checks"). The run's
+    `status` rides along — a re-run is refused until it reads `completed`.
     """
     data = _gh_api_json(
         [f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100"],
@@ -248,10 +246,9 @@ def rerun_failed_jobs(
 
     Returns `(reran, waiting, errors)`: jobs whose re-run was accepted; jobs
     that cannot be re-run yet because their run is still going — GitHub refuses
-    both flavors until the run reads `completed` (probed 2026-09-17, task
-
-    re-run requests GitHub rejected. A completed run with a single failed job
-    re-runs at job level; several failed jobs re-run with one run-level
+    both flavors until the run reads `completed`, so the caller reports the
+    recovery action instead of the 403 — and re-run requests GitHub rejected. A completed run with a
+    single failed job re-runs at job level; several failed jobs re-run with one run-level
     `rerun-failed-jobs` call, because a second job-level rerun of the same run
     is refused while the first's new attempt runs.
     """

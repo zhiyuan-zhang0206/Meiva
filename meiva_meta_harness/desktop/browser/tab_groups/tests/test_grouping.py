@@ -344,7 +344,7 @@ def _warnings(records: list[dict[str, Any]]) -> list[str]:
 
 
 def test_group_title_identifies_the_agent_and_only_the_agent() -> None:
-    assert group_title(agent_uuid(405)) == f"Meiva #{agent_uuid(405)}"
+    assert group_title(agent_uuid(305)) == f"Meiva #{agent_uuid(305)}"
     assert len({group_title(agent_uuid(i)) for i in range(1, 50)}) == 49  # unique per agent id
 
 

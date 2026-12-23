@@ -156,7 +156,7 @@ def _claude_row(
         "parentUuid": parent,
         "sessionId": _CLAUDE_SESSION,
         "isSidechain": False,
-        "timestamp": "2026-01-01T00:00:00Z",
+        "timestamp": "2026-12-17T00:00:00Z",
         "message": message,
     }
 

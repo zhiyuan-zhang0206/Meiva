@@ -103,7 +103,7 @@ def test_guard_default_logging_protects_default_stderr_handler_in_bare_subproces
     motive = (
         "guard_default_logging must disable _diagnose on Loguru's default stderr handler 0 in bare "
         "subprocesses that never call prepare_process_logging or add_sink: "
-        " an SDK child process hit a gateway outage and handler 0 "
+        "on 2026-11-09 an SDK child process hit a gateway outage and handler 0 "
         "rendered stack-frame locals (Authorization Bearer token) into stderr while keeping "
         f"exception type and call site lines; see base/log/sinks.py and base/log/diagnose.py. output={output!r}"
     )

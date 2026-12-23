@@ -59,12 +59,12 @@ def _released(holder: object) -> bytes:
 def test_the_release_is_forced_and_names_the_agent_that_held_the_screen(
     short_tmp: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with daemon(short_tmp, _released(405)) as requests:
+    with daemon(short_tmp, _released(305)) as requests:
         assert cmd_computer_release(home=short_tmp) == 0
     assert requests == [
         {"id": 1, "method": "call_tool", "tool": "release_control", "args": {"force": True}}
     ]
-    assert capsys.readouterr().out == "released the screen from an agent\n"
+    assert capsys.readouterr().out == "released the screen from agent 305\n"
 
 
 def test_a_free_screen_is_reported_as_such(
@@ -99,7 +99,7 @@ def test_a_daemon_that_is_not_listening_is_a_one_line_refusal(
             json.dumps({"ok": True, "result": {"content": [{"text": "{}"}]}}).encode(),
             "computer-mcp daemon returned an unexpected release payload",
         ),
-        (_released("405"), "computer-mcp daemon returned an unexpected release payload"),
+        (_released("305"), "computer-mcp daemon returned an unexpected release payload"),
         (_released(True), "computer-mcp daemon returned an unexpected release payload"),
         (
             json.dumps({"ok": True, "result": None}).encode(),

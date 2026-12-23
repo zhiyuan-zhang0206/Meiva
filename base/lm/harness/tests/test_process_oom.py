@@ -199,7 +199,7 @@ async def test_claude_session_raises_real_cli_pid_oom_score_adj(tmp_path: Path) 
         BridgeConfig(cwd=tmp_path, oom_score_adj=500),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(
-            agent_id=9296,
+            agent_id=6301,
             registry=FileSessionRegistry(tmp_path / "sessions"),
         ),
         transport_factory=_make_transport,

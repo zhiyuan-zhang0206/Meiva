@@ -129,7 +129,7 @@ describe("setActiveId", () => {
 
 describe("openNewAgent", () => {
   it("shows New Agent in place of the selected conversation", () => {
-    act(() => useStore.getState().setActiveId(9680));
+    act(() => useStore.getState().setActiveId(9002));
     act(() => useStore.getState().openNewAgent());
     expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
   });

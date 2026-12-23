@@ -260,7 +260,7 @@ async def test_after_init_rehomes_when_inherited_cwd_is_another_agents_workspace
 ):
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
-    source_workspace = unit_home / "workspaces" / "2697"
+    source_workspace = unit_home / "workspaces" / "2101"
     source_workspace.mkdir(parents=True)
     own_workspace = unit_home / "workspaces" / "6720"
 
@@ -276,7 +276,7 @@ async def test_after_init_rehomes_when_inherited_cwd_is_inside_another_agents_wo
 ):
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
-    inherited = unit_home / "workspaces" / "2697" / "output"
+    inherited = unit_home / "workspaces" / "2101" / "output"
     inherited.mkdir(parents=True)
 
     result = await ValidateCwdAfterInitHook()(
@@ -330,7 +330,7 @@ async def test_after_init_rehomes_through_a_symlink_into_another_agents_workspac
 ):
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
-    source_workspace = unit_home / "workspaces" / "2697"
+    source_workspace = unit_home / "workspaces" / "2101"
     source_workspace.mkdir(parents=True)
     link = tmp_path / "shortcut"
     link.symlink_to(source_workspace, target_is_directory=True)

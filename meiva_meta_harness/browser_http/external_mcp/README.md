@@ -1,0 +1,72 @@
+# External model MCP
+
+Meiva serves two separate Streamable HTTP model surfaces, each with its own
+credentials and principals.
+
+## Cloud Personal Agent MCP
+
+Public HTTPS `/mcp` uses OAuth 2.0 with PKCE. Register a client through
+`/oauth/register`, then sign in through `/oauth/authorize` with the Meiva
+Host token to approve `mcp:cluster` access (the consent form asks only for
+the token; API callers may still pass an explicit `agent_uuid` on
+`POST /oauth/authorize` to bind the client to a provisioned Agent). After
+consent, `/oauth/token` exchanges the code or refresh token. OAuth discovery
+remains at `/.well-known/oauth-protected-resource`,
+`/.well-known/oauth-protected-resource/mcp`, and
+`/.well-known/oauth-authorization-server`. Trusted operators can continue to
+use their Host bearer on `/mcp`.
+
+Pass the authorized UUID as `caller` for tools that act as the Agent.
+`get_inbox` reads pending messages and `ack_inbox` marks them consumed.
+`GET /mcp` streams coalesced Inbox hints, including a hint at the start of
+each connection. An OAuth client bound to a provisioned Agent uses that Agent
+UUID for its stream; an unbound OAuth client or Host bearer needs
+`?agent_uuid=...` or `X-Meiva-Agent-UUID`.
+
+New and migrated clients default to `pull-only`. The host stores the
+`wakeable` capability per OAuth client. Only a wakeable client bound to a
+provisioned Agent can register `events/subscribe` callbacks for its own Agent.
+`events/list` describes `inbox.message_received`. Callback registration
+verifies a public HTTPS endpoint with the Standard Webhooks challenge and
+supports secret rotation. `events/unsubscribe` removes the client's
+subscription.
+
+A consumption ACK writes to the Agent's Inbox. A successful webhook or pull
+leaves the item pending for ACK.
+
+Nothing on a host can observe a Cloud Personal Agent, so its status is always
+`unavailable`. The host records in `host.db` when the Agent last acted as itself:
+a tool call that names it as `caller`, a webhook subscribe or unsubscribe, or
+opening its stream. `get_status` and the web roster return that time as
+`last_seen_at`. A read without a caller, such as `list_agents`, is no contact.
+
+## Local Bridged MCP
+
+`/mcp/local` serves the Claude Code, Codex and Antigravity sessions of the
+Host's own machine. All of them use one machine token,
+`<host_home>/local-mcp.token` (mode 0600), which the Host writes on its first
+start. They run as the same OS user, so a token per Agent would add no
+isolation: a session's identity is its binding, passed as `caller`.
+
+`claim_identity` takes the harness, the session's native ID and a label. The
+first claim creates the Agent and its workspace, and binds the session, in one
+`host.db` transaction; a repeated claim returns the same Agent. The surface is
+stateless: it issues no session ID, so a Host restart needs no reconnect. Tools
+that act as an Agent are refused until its session has claimed it.
+
+The registry exposes the collaboration tools, `display_to_user`, `get_inbox`
+and `ack_inbox`. The machine's [Bridge](../../external_bridge/README.md)
+delivers messages and projects the session over `/bridge/v1` with the same
+token.
+
+## Collaboration
+
+Use `display_to_user` for durable human-facing updates and final answers,
+`ask` to present persistent structured questions, and `set_steps` to maintain
+the Agent's visible checklist. Use `send_message` for agent-to-agent
+communication. Self tools derive their caller authorization from the
+surface's principal and use strict shared request and result schemas.
+
+See the [capability reference](../../../meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference.md)
+for the shared operation contracts, and the [Bridge documentation](../../external_bridge/README.md)
+for the Bridge daemon.

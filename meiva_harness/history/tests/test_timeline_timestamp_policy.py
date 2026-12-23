@@ -39,7 +39,7 @@ def test_historical_termination_notice_keeps_its_timeline_timestamp() -> None:
     items, _ = build_timeline_items(
         [
             HumanMessage(
-                content="an agent (worker) terminated (by self).\n\nMessage:\nDone",
+                content="Agent #101 (worker) terminated (by self).\n\nMessage:\nDone",
                 additional_kwargs={
                     "meiva_msg_type": MeivaMsgType.SYSTEM_NOTE.value,
                     "meiva_note_tag": NoteTag.AGENT_TERMINATED.value,

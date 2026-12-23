@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # pyright at push time only type-checks the branch's own changed .py files,
-
-
-# runs are reserved for CI). Scope matches scripts/hooks/prepush-branch-lint.sh's
-# range: merge-base(origin/main, HEAD)..HEAD.
+# never the whole repository. A full-repo pyright is CI-only (local runs check only the files
+# touched; full-repo/full-suite runs are reserved for CI). Scope matches
+# scripts/hooks/prepush-branch-lint.sh's range: merge-base(origin/main, HEAD)..HEAD.
 set -euo pipefail
 
 base_sha="$(bash "$(dirname "$0")/prepush-base.sh")"

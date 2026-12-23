@@ -107,12 +107,12 @@ describe("live Chat transport", () => {
   it("validates current Inspector metadata and visible lineage", () => {
     const parent = { agent: "0190a000-0000-7000-8000-00000045a122", alias: "211" } as const;
     const row = {
-      ...live, alias: "405", label: "Studio", parent, llm_model: "current-model",
+      ...live, alias: "305", label: "Studio", parent, llm_model: "current-model",
       reasoning_effort: "high", spawned_at: "2026-09-14T10:12:22Z",
     };
     expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
     for (const corrupt of [
-      { ...row, parent: { agent: "228" } },
+      { ...row, parent: { agent: "211" } },
       { ...row, parent: { ...parent, alias: "not-an-alias" } },
       { ...row, llm_model: [] },
       { ...row, spawned_at: "2026-09-14T10:12:22-01:00" },

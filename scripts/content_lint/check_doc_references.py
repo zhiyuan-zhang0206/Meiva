@@ -33,9 +33,8 @@ Three doc trees get exemptions:
 - `docs/postmortems/` is skipped entirely, for the same reason: an incident
   narrative is frozen, and the code path, flag, or file it names is the one
   that existed when the failure escaped — often one that was deleted as part
-  of the fix. Because nothing checks those links, the template requires
-  unreachable anchors to be labelled (`(pre-cutover)`, `(summarized)`) in the
-  prose.
+  of the fix. Because nothing checks those links, the template asks
+  authors to cite only what a reader can open.
 - `future/` skips CLI-flag checks only — a plan may propose a flag that
   does not exist yet — but its relative links resolve like any other doc's. A
   link to a file that exists-but-moved is rot, not a plan (two
@@ -295,8 +294,7 @@ def _indented_code(line: str, *, open_now: bool, prev_blank: bool, in_list: bool
 # one of its ancestors (a nested skill shares its parent's library — the
 # meiva_builtins/skills/practice/meiva-serious-engineering tree's ai-era/ and principles/
 # skills all point at
-# the root library). Three review rounds lost two of these to library moves
-
+# the root library). Three review rounds lost two of these to library moves.
 _SKILL_REF = re.compile(r"`references/([A-Za-z0-9._/-]+\.md)`")
 
 
@@ -336,7 +334,7 @@ def check_skill_backtick_refs(doc: Path, line: str, *, repo: Path = REPO) -> lis
 
 # A `skills/<name>/...` path written WITHOUT the load-dir prefix. The repo
 # has no top-level `skills/` dir (built-ins live in
-# `meiva_builtins/skills/` (+ project skills to `.agents/skills/`), so a bare
+# `meiva_builtins/skills/`, project skills in `.agents/skills/`), so a bare
 # `skills/<name>/...` reference can only resolve from a stale checkout — and a
 # SKILL.md command written that way fails when the agent runs it (audit round 2,
 # skills-plugins #2: gmail/sms/web-sources/web-ai/meiva-self-evolution/meiva-guide/pages all

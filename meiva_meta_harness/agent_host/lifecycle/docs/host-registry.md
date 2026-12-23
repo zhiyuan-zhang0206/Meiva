@@ -1,0 +1,108 @@
+# Host Agent registry in host.db
+
+`host.json` is the static node bootstrap: node identity, cluster, harness executables,
+peer endpoints, and deploy settings. The running host only reads it, and
+`host.db` has exactly one writer, the running host (see
+[where Agent Host data lives](../../../../docs/conventions/data/host-state-placement.md)).
+Its keys are the closed set `HOST_BOOTSTRAP_FIELDS`; any other key fails the load, including
+the Agent registry keys (`agents`, `routes`). There is no
+full-host.json shape. `port` defaults to 18281, so `host.json` names it only when it differs.
+All Class-1 operator, browser, CLI, peer, and shared-service bearer auth uses `<host_home>/meiva.token`.
+
+The Agent registry lives in `state/host.db`, and that database is its single source of truth:
+
+| Table | Holds |
+|---|---|
+| `host_agent_registry` | One row per Agent this host knows: `configured` local Agents, `managed` children born through the SDK, and remote `route` entries. `entry_json` is the validated entry, with the Agent's `parent` (the UUID of the caller that created it), its birth `label` and `display_to_user`; `kind` and `status` are columns beside it. `position` keeps the roster order. `host_node` names the node that hosts the Agent: hosts route and write by it ([peer contract](../../../domain/peer_contract/docs/peer-contract.md#the-agents-host-host_node)). |
+| `host_registry_documents` | The internal `registry_import` marker. Its presence says the registry is seeded; it records the digest of the `host.json` (or the once imported roster) it was seeded from. |
+| `fleet_aliases` | This host's table of [fleet aliases](#fleet-aliases): `(agent_uuid, alias)`, unique in both directions, plus `claim` and `claimed_at` while an entry is only reserved. The registry does not copy them. |
+
+A Meiva Harness entry's `meiva_harness.thread_id` is present only for an Agent born with a
+number-keyed checkpoint thread. An Agent without it keys its thread by its UUID.
+
+`host.db`'s schema owner is `meiva_meta_harness/storage/schemas/host.py`; `ensure_host_db` in
+[`migrate.py`](../../invocation/host_runtime/host_db/migrate.py) installs its target schema
+and version once, and every host.db open verifies that version. The registry code lives in
+`invocation/host_runtime/`: [`registry_store.py`](../../invocation/host_runtime/registry_store.py)
+(row SQL), [`host_registry.py`](../../invocation/host_runtime/registry/host_registry.py) (typed
+rows and seeding), and [`seed.py`](../../invocation/host_runtime/registry/seed.py)
+(the fresh-node registry seed command).
+
+## Reading and writing
+
+`read_config(host.json, home=...)` reads the strict, closed `host.json` node bootstrap through
+`NodeConfig` and composes it with the seeded registry rows into `HostConfig`. A home whose
+`host.db` has no seeded registry fails the load; there is no fallback to a full `host.json`.
+The managed children are read by `prepare_managed_birth` from the `managed` rows and checked
+against the configured local profiles and workspace roots.
+
+`read_bootstrap_config(host.json, home=...)` reads only the node bootstrap, as deployment
+tooling does.
+
+An SDK spawn and the offline `host_runtime.birth` command allocate the Agent UUID and workspace
+in memory, create the empty workspace, and write one registry row in host.db. Neither rewrites
+`host.json`. A failure before commit removes the workspace best effort; birth keeps no
+reservation table, operation key or receipt. A birth never waits for an alias: see below.
+
+## Fleet aliases
+
+The [decision](../../../../docs/decisions/runtime/hosts/2026-12-22-fleet-aliases.md) holds the
+reasons. Every host holds the whole table and no host is special. A new alias is claimed with every
+host over one [peer route](../../../domain/peer_contract/docs/peer-contract.md#fleet-aliases); a
+settled entry is never changed or removed.
+
+- A new alias is the smallest positive integer no host holds.
+- An Agent shown to the user gets an alias by itself: at birth on a host without peers, otherwise
+  from the host's next round, which runs at once after a birth or after the user shows an Agent. A
+  hidden Agent has none until it calls `claim_alias`.
+- While any host does not answer, `alias` is null for new Agents and `claim_alias` fails with an
+  error that names that host. Everything else runs.
+- Two hosts that claim at the same moment can both fail. `claim_alias` then says so, and the hosts'
+  own rounds retry after one, three, five seconds and so on by their place in the sorted names.
+- Once a minute a host copies the settled entries of its peers, then claims for its own shown Agents
+  that have none. A new host gets the whole table this way.
+- Each `host.json` must list every other host. To remove a host for good, remove it from every peer
+  list; an alias that only it held can then be issued again.
+
+`meiva fleet status` and the sidebar Status popover show the release each host runs and say when they
+differ. Nothing updates by itself.
+
+## Fresh node enrollment
+
+A fresh node has a closed `host.json` bootstrap and a seeded `state/host.db` registry; the host
+start does not import a roster from a file. With the host stopped:
+
+- To seed an empty registry, run the seed command from the selected checkout:
+
+  ```bash
+  MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
+    -m meiva_meta_harness.agent_host.invocation.host_runtime.registry.seed \
+    --home "$NODE_HOME" --config "$NODE_HOME/host.json"
+  ```
+
+  It validates the bootstrap, creates the registry tables and marker, and writes only
+  `state/host.db`. Pass `--seed <file>` with a JSON object of initial `agents` and `routes`
+  to seed a fresh node with its first roster. A second seed fails fast
+  because the registry already exists.
+- To enroll the first Agent after seeding, run the offline birth command
+  (`meiva_meta_harness.agent_host.invocation.host_runtime.birth`). It records the new Agent's row;
+  a home with no seeded registry is refused.
+
+Existing hosts already carry their imported registry and `registry_import` marker; no import
+runs at host start. `host.json` registry keys are dropped by the user's one final migration
+before this release starts.
+
+## Conversation lineage
+
+The live web roster follows birth edges through agents absent from its rows.
+An ingress asks peers for the specific missing UUIDs, then returns each row's
+closest roster ancestor in the existing `parent` field. The peer roster
+contract still carries direct birth edges. A peer without the lineage endpoint
+continues to supply its existing roster and direct edges.
+
+## Cutover notes
+
+All hosts share the single unified `<host_home>/meiva.token` (mode `0600`, 32–256 URL-safe chars),
+and `host.json` no longer accepts `local_token_file` or `peer.cluster_token_file`. The legacy
+`host token-file migrate|finalize` cutover command for the earlier token-file rename
+has been retired.

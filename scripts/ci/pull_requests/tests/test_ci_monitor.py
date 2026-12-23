@@ -1,7 +1,7 @@
 """Tests for the reusable CI verdicts and optional owner CLI operations.
 
 The verdict this file cares most about was once wrong: when Actions cannot schedule (hosted
-switched to hosted runners a private repo has no minutes for), every workflow check vanishes from
+runners a private repo has no minutes for), every workflow check vanishes from
 the rollup. The only check left is a GitHub App's; it passes, and `check_ci` reported "CI all green
 (1 checks passed)" on a pull request that ran nothing.
 """

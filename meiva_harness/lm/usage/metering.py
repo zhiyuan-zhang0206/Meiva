@@ -1,9 +1,9 @@
 # meiva:note
 # Every provider call a directly built chat model makes writes one llm_usage row, priced by
 # the same `log_usage_from_message` the turn loop and the shared request helpers use. A
-# worker that built a model and called it directly used to spend money with no row at all
+# worker that built a model and called it directly used to spend money with no row at all.
 # Attribution is the process identity bound at telemetry startup; a process without one records
-# without one records `unattributed` and a NULL agent id rather than guessing an owner.
+# `unattributed` and a NULL agent id rather than guessing an owner.
 # meiva:link meiva_harness/lm/usage/README.md
 
 from __future__ import annotations

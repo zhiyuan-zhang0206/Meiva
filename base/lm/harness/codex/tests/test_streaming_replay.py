@@ -86,7 +86,7 @@ async def test_streamed_text_equals_the_record_of_the_same_item(
         await harness.stop()
 
 
-async def test_recorded_cli_marks_the_deltas_of_commentary_and_of_the_final_reply(
+async def test_the_cli_marks_the_deltas_of_commentary_and_of_the_final_reply(
     tmp_path: Path,
 ) -> None:
     scenario = "commentary_command_final"

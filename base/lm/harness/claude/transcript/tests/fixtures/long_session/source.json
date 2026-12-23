@@ -1,0 +1,6 @@
+{
+  "cli": "Claude Code 2.1.317 and 2.1.321",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "a row for every type the parser skips as bookkeeping, one turn of eight calls, one more prompt, and three queued commands whose origins are human, task-notification and peer",
+  "subagent_records": []
+}

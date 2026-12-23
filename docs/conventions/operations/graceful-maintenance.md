@@ -1,0 +1,81 @@
+# Stop, restart, and resume a cluster
+
+The legacy cluster lifecycle CLI, with its stop, restart and start verbs and their
+shell-session, browser, extras, infrastructure and service selection choices, was retired.
+What runs in production is the agent host, and its planned restart is part of `meiva update`,
+which rolls a release out through `meiva-root` (`--hosts` or `--all` for more than this host).
+Merging a PR does not deploy it ([runbook](../runbook.md)).
+
+## Restart into a release
+
+- `meiva update --stage-only` stages the release and runs its preflight.
+- `meiva update` then asks the Host to stop admitting turns and waits for running turns (up to
+  120 seconds; `--force` skips the wait), points `current` at the release, reloads Agent Host,
+  Web and the installed release sidecars, and checks the host commit, sidecar processes and Web.
+  Web must own the loopback listener from the target release's `ui/web` directory and return
+  HTTP 200 on `/login`. A failure leaves `current`, `previous` and the units as they are and
+  reports the services restarted so far; the repository has no rollback command (see the
+  [runbook](../runbook.md#updating-a-networked-cluster)).
+- `meiva fleet status` reports each host's releases and health.
+
+When the host job has been unloaded, activation bootstraps it after switching
+`current` from the host plist rendered by the typed deploy owner in the selected
+release, then waits for health.
+
+## What an open Web tab shows
+
+Keep a conversation open on the gateway being updated. Its existing SSE stream
+carries an `updating` control comment as quiesce begins. An unannounced
+disconnect shows a reconnecting banner. Reads pause while the tab reconnects
+with backoff. The banner clears when the same release returns.
+
+The gateway identifies its serving commit on every `/api/…` response with
+`X-Meiva-Release: rel-<full commit SHA>` (`unknown` when unavailable). The
+Web document carries the same header for the commit of its own process, so
+the tab waits for the matching Web process before refreshing. A different
+release or a failed Next.js build asset shows the updated banner. An empty
+composer refreshes automatically once per release per tab. With unsent text,
+Refresh is available once the tab has saved the draft. Send or remove unsent
+attachments before refreshing. If the API rolls back to a healthy release
+without the header, the updated notice clears and a manual Refresh is
+available once Web is healthy.
+
+Both ends need this behavior to display the quiesce notice. Observe it on a
+cutover from a release that already includes it.
+
+## What the agent host does on SIGTERM
+
+**The agent host settles its own turns.** On SIGTERM it refuses new turns and interrupts each
+running one. An external CLI gets its in-band interrupt first; closing the session then ends its
+stdin, and the SDK terminates the process only if it has not exited after its grace. A Meiva Harness
+turn ends while its session closes. Before the interrupt the host marks the turn in progress
+(`host_open_turn` in `agent.db`) with the cause and the time.
+
+A turn cut short after it had read its input leaves the Agent one System Note
+(`invocation/settlement/stop_note.py`). The note gives the cause (restart, deploy, or an end without
+a clean stop), the time, the input, the last recorded tool call and the background work the stop
+ended. The input is not replayed. The next host delivers the note, first in one batch with the
+messages that arrived meanwhile. A turn that completed and a turn the user stopped leave no note.
+After three such notes with no completed turn between them the Agent stays idle, and its timeline
+says so. See [the decision](../../decisions/runtime/processes/2026-12-23-every-stop-leaves-one-note.md).
+
+Cold Meiva Harness admission consumes the saved checkpoints.
+Idle agents remain idle; pending work can continue; terminated agents remain
+terminated. A graceful exit preserves completed tool results. No lifecycle
+command can guarantee exactly-once external effects if a process crashes after
+the external effect but before its result becomes durable.
+
+A running agent host exits gracefully only if the code it loaded has the graceful
+exit; updating source on disk does not update an imported running process. **The
+first deployment of a change to that exit is not protected by it**: the host being
+replaced still exits the way its loaded code does. Establish and verify the one-time
+cutover procedure against the actual running version before switching to it.
+
+## Recovery at startup
+
+A crash, a `kill -9` or a power loss writes nothing on the way out. At startup the host finds the
+turn that is still recorded as in progress, marks it as ended without a clean stop, reads the
+harness's record, and leaves the same note under the same rules. An input the harness never read is
+offered again instead. While the host runs, that is bounded too: after four
+sessions in a row that failed before they read an input, the input becomes a failed turn with the
+reason on the timeline.

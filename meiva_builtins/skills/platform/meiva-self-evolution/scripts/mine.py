@@ -10,7 +10,7 @@ concrete failure signals.
 
 The plugin half exists because hooks and wraps used to act silently — a plugin
 that rewrote state or short-circuited an SDK call in a bad run was invisible
-here, so plugin-caused regressions could not be mined at all (an earlier issue). It
+here, so plugin-caused regressions could not be mined at all. It
 has no `(unattributed)` bucket: most runs legitimately have no plugin
 activation, so the bucket would hold the whole week and say nothing.
 

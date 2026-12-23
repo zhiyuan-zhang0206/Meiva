@@ -3,7 +3,7 @@
 One scan behind every skill read path. Before this module each consumer walked
 the skill tree itself: the runtime loader (meiva.skills), the gateway panel, the
 repo frontmatter lint — four traversals, no cache, and the lint's separate
-traversal drifted once (2026-08: a three-deep skill shipped with malformed
+traversal drifted once (a three-deep skill shipped with malformed
 frontmatter because the lint globbed only two levels). This module is the
 single scan: `SkillIndex.build()` is the pure builder, `SkillIndex.cached()`
 wraps it in an mtime-keyed process cache, so repeated scans — the system prompt

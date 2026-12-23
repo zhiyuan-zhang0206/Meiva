@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from sqlite3 import Connection
@@ -76,7 +76,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
     record_session_refusal,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
-    is_stop_note,
     settle_stop,
 )
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
@@ -196,8 +195,14 @@ class DeliveryService:
         if self._timeline_changed is not None:
             self._timeline_changed(agent)
 
-    def park(self, agent: UUID, inbox_ids: Sequence[int]) -> None:
-        self._lane(agent).parked.update(inbox_ids)
+    async def _settle_previous_host(self, agent: UUID, state: AgentLane) -> None:
+        """The first step of a lane, under the Agent's lock. A failure leaves the lane unsettled:
+        it offers nothing, and its next wake tries again."""
+        if state.settled:
+            return
+        state.parked.update(await self._driver.startup(agent))
+        await asyncio.to_thread(self.close_left_open, agent)
+        state.settled = True
 
     def close_left_open(self, agent: UUID) -> None:
         """Close the steps of a turn that ended, or was killed, before they did.
@@ -246,23 +251,6 @@ class DeliveryService:
             state.pending[inbox_id] = fact
             if fact.delivery is InboxDelivery.STEER:
                 state.flush = True
-
-    def _eligible(self, state: AgentLane) -> tuple[HostInboundFact, ...]:
-        through = state.controls[0].through if state.controls else None
-        if (
-            state.active is None
-            and state.handoff_wake
-            and state.handoff is not None
-            and (through is None or state.handoff.receipt.inbox_id <= through)
-        ):
-            return (state.handoff,)
-        facts = (
-            state.pending[inbox_id]
-            for inbox_id in sorted(state.pending)
-            if inbox_id not in state.parked and (through is None or inbox_id <= through)
-        )
-        # What a stop interrupted comes before the messages that arrived during it.
-        return tuple(sorted(facts, key=lambda fact: not is_stop_note(fact)))
 
     async def _batch(
         self, agent: UUID, state: AgentLane, facts: tuple[HostInboundFact, ...]
@@ -855,12 +843,13 @@ class DeliveryService:
                 settle_stop(conn, agent, stop, parked=state.parked, lost=lost)
 
     async def quiesce(self, agent: UUID) -> None:
-        state = self._agents.get(agent)
-        if state is not None:
-            await self._close(agent, state, reason="host quiesce")
-            # A queued handoff may already be behind the cursor when the new pin activates it.
-            state.handoff, state.handoff_wake = None, False
-            state.cursor = 0
+        state = self._lane(agent)
+        # A switch reads the records of the harness it leaves for the last time here.
+        await self._settle_previous_host(agent, state)
+        await self._close(agent, state, reason="host quiesce")
+        # A queued handoff may already be behind the cursor when the new pin activates it.
+        state.handoff, state.handoff_wake = None, False
+        state.cursor = 0
 
     def cancel_for_shutdown(self) -> None:
         for state in self._agents.values():
@@ -914,7 +903,7 @@ class DeliveryService:
             return False
         # Admission may switch the runtime and stage its handoff before the next offer.
         self._drain(agent, state)
-        facts = self._eligible(state)
+        facts = state.eligible()
         if facts and state.active is None and not state.held:
             await self._send(agent, state, facts)
         elif not facts and self._can_compact(state):
@@ -928,7 +917,7 @@ class DeliveryService:
         self._drain(agent, state)
         if state.interrupt_target is not None or state.opening is not None:
             return False
-        facts = self._eligible(state)
+        facts = state.eligible()
         restart = self._pending_restart is not None and self._pending_restart(agent)
         if state.active is None:
             return await self._advance_idle(agent, state, facts, restart=restart)
@@ -937,9 +926,8 @@ class DeliveryService:
         return False
 
     async def _advance_locked(self, agent: UUID, state: AgentLane) -> bool:
-        if self._agent_lock is None:
-            return await self._advance(agent, state)
-        async with self._agent_lock(agent):
+        async with nullcontext() if self._agent_lock is None else self._agent_lock(agent):
+            await self._settle_previous_host(agent, state)
             return await self._advance(agent, state)
 
     async def run_inbox(self, agent: UUID, wake: asyncio.Event, stop: asyncio.Event) -> None:

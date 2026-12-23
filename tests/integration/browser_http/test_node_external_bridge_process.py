@@ -25,6 +25,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
     BridgeClaimResult,
 )
 from meiva_meta_harness.browser_http.contracts.routes import MCP_LOCAL
+from meiva_meta_harness.external_bridge.tests.antigravity_fixture import (
+    input_row,
+    input_step,
+    planner_row,
+    planner_step,
+    steps_from,
+    write_rows,
+)
 from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
@@ -79,6 +87,7 @@ class _App:
         self.record = record
         self.ticket = ticket
         self.sent: list[str] = []
+        self.steps: list[dict[str, object]] = []
 
     async def rpc(self, path: str, headers: dict[str, str], body: dict[str, object]) -> Reply:
         assert headers.get("x-codeium-csrf-token") == self.ticket
@@ -90,32 +99,24 @@ class _App:
                 "trajectorySummaries": {
                     _CASCADE: {
                         "status": "CASCADE_RUN_STATUS_IDLE",
-                        "stepCount": len(self.sent),
+                        "stepCount": len(self.steps),
                     }
                 }
             }
         if path.endswith("/GetCascadeTrajectorySteps"):
             assert body["cascadeId"] == _CASCADE
-            raw_offset = body.get("stepOffset")
-            offset = (
-                raw_offset
-                if isinstance(raw_offset, int) and not isinstance(raw_offset, bool)
-                else 0
-            )
-            return 200, {
-                "steps": [{"userInput": {"clientMessageId": key}} for key in self.sent[offset:]]
-            }
+            return 200, steps_from(self.steps, body)
         assert path.endswith("/SendUserCascadeMessage")
         key = body["clientMessageId"]
         assert isinstance(key, str)
         self.sent.append(key)
-        with self.record.open("a") as stream:
-            rows: tuple[dict[str, object], ...] = (
-                {"type": "USER_INPUT", "content": "Native opening", "clientMessageId": key},
-                {"type": "PLANNER_RESPONSE", "content": "Bridge-pushed reply", "tool_calls": []},
-            )
-            for row in rows:
-                _ = stream.write(json.dumps({**row, "status": "DONE"}) + "\n")
+        index = len(self.steps)
+        self.steps.extend((input_step(key), planner_step()))
+        write_rows(
+            self.record,
+            input_row(index, "Native opening"),
+            planner_row(index + 1, "Bridge-pushed reply"),
+        )
         return 200, {}
 
 

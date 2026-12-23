@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -131,7 +132,8 @@ def build(root: Path) -> None:
     for i in range(22):
         w(root, f"many/n{i}.md", fm(description="d"))
     for i in range(21):
-        (root / f"dirs/d{i}").mkdir(parents=True)
+        w(root, f"dirs/d{i}/n.md", fm(description="d"))
+        (root / f"many/empty{i}").mkdir()
     w(root, "unicode.md", "x")
     (root / "bad_utf.md").write_bytes(b"\xff\xfe")
 
@@ -166,6 +168,7 @@ _EXPECTED = {
         "MEMORY.md: pointer target invalid: gone.md",
         "MEMORY.md: pointer target invalid: https://x.md",
         "directory without pointer: .hidden/",
+        "directory without pointer: dirs/",
         "directory without pointer: fmindex/",
         "directory without pointer: many/",
         "directory without pointer: noindex/",
@@ -226,7 +229,6 @@ def test_retired_validators_are_removed() -> None:
     validator = _validator()
     assert not hasattr(validator, "validate_type_tag")
     assert not hasattr(validator, "validate_project_home")
-    assert not hasattr(validator, "validate_indexes")
 
 
 def test_file_validator_reports_each_frontmatter_violation(bundle: Path) -> None:
@@ -427,6 +429,19 @@ def test_inline_sources_resolve_files_and_skip_code(tmp_path: Path) -> None:
         validate.resolve_link(note, vault, "/repos/meiva/../outside", {"meiva": repo})
 
 
+@pytest.mark.parametrize(
+    ("text", "target"),
+    [
+        ("[the [old] rule](a.md)", "a.md"),
+        ("[window [start, end)](a.md)", "a.md"),
+        ("[\\[escaped\\]](a.md)", "a.md"),
+        ("[x] then [a](a.md)", "a.md"),
+    ],
+)
+def test_a_link_title_may_hold_brackets(text: str, target: str) -> None:
+    assert validate.body_links(text) == [(1, target)]
+
+
 def test_validator_scans_memory_tree_only(tmp_path: Path) -> None:
     (tmp_path / "memory").mkdir()
     (tmp_path / "memory" / "rule.md").write_text("# Rule")
@@ -462,6 +477,21 @@ def test_repo_mapping_prefers_explicit_then_vault_then_home(tmp_path: Path) -> N
     assert validate.source_repos(vault, {"meiva": source})["meiva"] == source
     mirror.rmdir()
     assert validate.source_repos(vault)["meiva"] == source
+
+
+def test_the_pool_maps_an_alias_to_a_checkout_with_a_link(tmp_path: Path) -> None:
+    vault = tmp_path / ".meiva" / "vault"
+    note = vault / "memory" / "note.md"
+    note.parent.mkdir(parents=True)
+    checkout = tmp_path / "example-repo"
+    checkout.mkdir()
+    (checkout / "mod.py").write_text("")
+    note.write_text("[code](/repos/example/mod.py)\n")
+    assert len(validate.validate_note(note, vault=vault)) == 1
+    (vault / "repos").mkdir()
+    (vault / "repos" / "example").symlink_to(checkout)
+    assert validate.source_repos(vault) == {"example": checkout.resolve()}
+    assert validate.validate_note(note, vault=vault) == []
 
 
 @pytest.mark.parametrize(
@@ -653,3 +683,107 @@ def test_template_snapshot_names_its_scope_and_binds_changed_identity(tmp_path: 
     assert provenance["root"] == provenance["changed_root"] == str(tmp_path)
     assert provenance["snapshot"] == provenance["changed_snapshot"]
     assert "not live Vault index" in provenance["inventory"]
+
+
+def _git(checkout: Path, *args: str) -> None:
+    assert run_bounded(["git", "-C", str(checkout), *args], timeout=60).returncode == 0
+
+
+def _pool(tmp_path: Path, files: dict[str, str]) -> Path:
+    """A checkout whose `files`, relative to `memory/`, are staged."""
+    for name, text in files.items():
+        w(tmp_path / "memory", name, text)
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-A")
+    return tmp_path
+
+
+_INDEXED = {
+    "MEMORY.md": "- [ops/](ops/index.md) — notes\n",
+    "ops/index.md": "* [a](a.md)\n* [b](b.md)\n",
+    "ops/a.md": "a\n",
+    "ops/b.md": "b\n",
+}
+
+
+def test_an_index_line_or_pointer_that_a_merge_left_twice_is_reported(tmp_path: Path) -> None:
+    index = (
+        "---\ndescription: d\n---\n# ops\n\n"
+        "* [a [old]](a.md) - what it holds\n"
+        "* [b](b.md) - see [a](a.md)\n"
+        "* [a](a.md) - what it holds now\n"
+        "* [b](b.md) - see [a](a.md)\n"
+        "```\nsame\nsame\n```\n---\n## ops\n---\n## ops\n"
+    )
+    memory = "Shared by all.\n\nShared by all.\n" + _INDEXED["MEMORY.md"]
+    pool = _pool(tmp_path, {**_INDEXED, "MEMORY.md": memory, "ops/index.md": index})
+    assert validate.validate_bundle(pool)[0] == [
+        "MEMORY.md: duplicate line (lines 1 and 3): Shared by all.",
+        "ops/index.md: duplicate line (lines 7 and 9): * [b](b.md) - see [a](a.md)",
+        "ops/index.md: duplicate pointer a.md (lines 6 and 8)",
+        "ops/index.md: duplicate pointer b.md (lines 7 and 9)",
+    ]
+
+
+def test_an_unstaged_draft_does_not_refuse_the_pool(tmp_path: Path) -> None:
+    pool = _pool(tmp_path, _INDEXED)
+    draft = "[gone](gone.md)\n"
+    w(pool / "memory", "draft.md", draft)
+    for number in range(21):
+        w(pool / "memory", f"ops/draft{number}/n.md", draft)
+    assert validate.validate_bundle(pool) == ([], 4)
+
+    found = ["draft.md: Line 1: missing_path: gone.md"]
+    assert validate.validate_notes([pool / "memory" / "draft.md"], pool) == (found, 1)
+    _git(pool, "add", "memory/draft.md")
+    orphan = "orphan note (no pointer in MEMORY.md): draft.md"
+    assert validate.validate_bundle(pool) == ([orphan, *found], 5)
+
+
+def test_the_pool_check_applies_the_note_cap(tmp_path: Path) -> None:
+    pool = _pool(tmp_path, {**_INDEXED, "ops/a.md": "\u5b57" * (validate.note_char_cap() + 1)})
+    assert validate.validate_bundle(pool)[0] == [
+        "ops/a.md: Note is 8001 characters, over the 8000 cap"
+    ]
+
+
+def test_links_into_code_checkouts_can_be_left_out(tmp_path: Path) -> None:
+    text = "[code](/repos/nowhere/x.py)\n[gone](gone.md)\n"
+    memory = _INDEXED["MEMORY.md"] + "- [docs](/repos/nowhere/README.md)\n"
+    pool = _pool(tmp_path, {**_INDEXED, "MEMORY.md": memory, "ops/a.md": text})
+    command = [sys.executable, validate.__file__, "--bundle", str(pool)]
+
+    def run(*options: str) -> str:
+        result = run_bounded([*command, *options], capture_output=True, text=True, timeout=60)
+        assert result.returncode == 1
+        return result.stderr
+
+    note = ("--file", str(pool / "memory/ops/a.md"))
+    for scope in ((), note):
+        everything, local = run(*scope), run(*scope, "--skip-repo-links")
+        assert "missing_path: /repos/nowhere/x.py" in everything
+        assert "/repos/nowhere" not in local
+        assert "missing_path: gone.md" in everything and "missing_path: gone.md" in local
+    assert "not inside" in run("--file", str(tmp_path / "elsewhere.md"))
+
+
+@pytest.mark.parametrize(("size", "accepted"), [(8000, True), (8001, False)])
+def test_the_commit_hook_counts_the_staged_characters(
+    tmp_path: Path, size: int, *, accepted: bool
+) -> None:
+    pool = _pool(tmp_path, {**_INDEXED, "ops/a.md": "\u5b57" * size})
+    template = Path(validate.__file__).parent
+    _ = shutil.copytree(template / ".githooks", pool / ".githooks")
+    _ = shutil.copy(template / "validate.py", pool)
+    w(pool / "memory", "ops/a.md", "edited after staging")
+    path = os.pathsep.join((str(Path(sys.executable).parent), os.environ["PATH"]))
+    result = run_bounded(
+        [str(pool / ".githooks" / "pre-commit")],
+        cwd=pool,
+        env={"PATH": path, "HOME": str(tmp_path), "LC_ALL": "C"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert (result.returncode == 0) is accepted, result.stderr
+    assert ("ops/a.md is 8001 chars, over the 8000 cap" in result.stderr) is not accepted

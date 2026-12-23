@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import socket
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -132,9 +133,19 @@ def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHo
     return call_host
 
 
-class _EmbeddedUvicornServer(uvicorn.Server):
+class EmbeddedUvicornServer(uvicorn.Server):
     def install_signal_handlers(self) -> None:
         return
+
+    async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+        # uvicorn logs why it cannot listen and then exits the process, past the Host's own cleanup.
+        try:
+            await super().serve(sockets)
+        except SystemExit as error:
+            raise RuntimeError(
+                f"the browser listener could not start on {self.config.host}:{self.config.port}; "
+                "another program may use the port"
+            ) from error
 
 
 async def _stop_browser_server(server: uvicorn.Server, task: asyncio.Task[None]) -> None:
@@ -198,7 +209,7 @@ async def maybe_start_browser_server(
         server_header=False,
         log_level="warning",
     )
-    server = _EmbeddedUvicornServer(config)
+    server = EmbeddedUvicornServer(config)
     task = tasks.create_task(server.serve(), name="agent_host_browser_http")
     while not server.started:
         if task.done():

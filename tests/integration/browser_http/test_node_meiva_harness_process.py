@@ -43,10 +43,12 @@ _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _MODEL = "claude-haiku-4-5-20251001"
 _STEPS = ("reasoning", "tool_call", "tool_call_output", "assistant_message")
-# The Host starts this in place of `meiva-harness`; it names the scripted model in the launch
-# spec and becomes the real executable.
+# The Host starts this in place of `meiva-harness`; it notes the command, names the scripted model
+# in the launch spec and becomes the real executable.
 _SCRIPTED_HARNESS = """#!{python}
 import json, os, sys
+with open(__file__ + ".commands", "a") as commands:
+    commands.write(sys.argv[1] + "\\n")
 if sys.argv[1] == "session":
     path = sys.argv[sys.argv.index("--spec") + 1]
     with open(path) as source:
@@ -87,6 +89,10 @@ def _configure_meiva(
     )
     save_node_config(home, config, document)
     return config
+
+
+def _harness_commands(home: Path) -> list[str]:
+    return (home / "scripted-harness.commands").read_text(encoding="utf-8").splitlines()
 
 
 class _OpenPage:
@@ -162,6 +168,13 @@ def _span(row: dict[str, JsonValue]) -> tuple[datetime, datetime]:
     return datetime.fromisoformat(str(row["started_at"])), datetime.fromisoformat(
         str(row["ended_at"])
     )
+
+
+def _assert_cut_off_step(rows: list[dict[str, JsonValue]]) -> None:
+    assert not [row for row in rows if row["status"] == "streaming"]
+    call, run = [row for row in rows if str(row["kind"]).startswith("tool_call")]
+    assert (call["payload"], call["status"]) == (KILLED_STEP, "completed")
+    assert (run["payload"], run["ended_at"]) == ("", None)
 
 
 def _assert_final_steps(rows: list[dict[str, JsonValue]]) -> None:
@@ -330,17 +343,17 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
             host.kill()
             _ = await host.wait()
             assert _running(harness) == harness != []
+            shown, ran = len(page.runs), len(_harness_commands(home))
         async with serve_fixture(home, "host-again.log", start):
             closed = await get_when(
                 client, timeline, lambda page: run_statuses(page) == ["interrupted"]
             )
             _ = await get_when(client, timeline, page.matches)
-            assert page.runs[-1] == ("idle", False)
             assert _running(harness) == []
-            assert not [row for row in _rows(closed) if row["status"] == "streaming"]
-            call, run = [row for row in _rows(closed) if str(row["kind"]).startswith("tool_call")]
-            assert (call["payload"], call["status"]) == (KILLED_STEP, "completed")
-            assert (run["payload"], run["ended_at"]) == ("", None)
+            assert _harness_commands(home)[ran] == "--records"
+            # The note about the stop may already have started the next turn.
+            assert page.runs[shown] == ("idle", False)
+            _assert_cut_off_step(_rows(closed))
             sent = await client.post(
                 f"{base}/inbox", json={"operation_key": user_key("Go on"), "content": "Go on"}
             )
@@ -397,16 +410,30 @@ async def test_every_model_call_around_a_compaction_is_booked_once(
             _ = await get_when(client, timeline, partial(_projected, replies=turn))
         assert _ledger(home) == calls
 
-    # A Host that heard none of these calls books them from the harness's journal when it starts.
+    # A Host that heard none of these calls books them from the harness's journal when the Agent
+    # next runs: every turn is settled, so the start itself does not read its records.
     with closing(sqlite3.connect(_agent_db(home))) as conn, conn:
         _ = conn.execute("DELETE FROM host_llm_usage_ledger")
-    async with serve_fixture(
-        home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+    ran = len(_harness_commands(home))
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+        ) as client,
     ):
+        _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        sent = await client.post(
+            f"{base}/inbox", json={"operation_key": user_key("More"), "content": "More"}
+        )
+        assert sent.status_code == 200, sent.text
+        _ = await get_when(client, timeline, partial(_projected, replies=4))
         async with asyncio.timeout(30):
-            while len(_ledger(home)) < len(calls):
+            while len(_ledger(home)) < len(calls) + 1:
                 await asyncio.sleep(0.05)
-    assert _ledger(home) == calls
+    assert _ledger(home) == [*calls, (1, 1)]
+    assert _harness_commands(home)[ran] == "session"
 
 
 # Runs the real command, with the DeepSeek endpoint moved to this machine.

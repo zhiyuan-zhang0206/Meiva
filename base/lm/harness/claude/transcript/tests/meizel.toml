@@ -2,5 +2,5 @@ exports = ["support.py"]
 
 [uses]
 "test_golden.py" = ["support.py"]
-"test_real_session.py" = ["support.py"]
+"test_long_session.py" = ["support.py"]
 "test_turn_ledger.py" = ["support.py"]

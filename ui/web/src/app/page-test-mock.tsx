@@ -76,9 +76,9 @@ export function makeItem(
 // A live conversation the host has resumed, idle and empty unless the test says otherwise.
 export function makeContinuation(overrides: Partial<LiveContinuationView> = {}): LiveContinuationView {
   return {
-    address: 405,
+    address: 305,
     agent: "0190a000-0000-7000-8000-000000000305",
-    label: "an agent",
+    label: "Agent #305",
     available: true,
     loading: false,
     items: [],

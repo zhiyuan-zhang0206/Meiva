@@ -1,0 +1,35 @@
+# UI App — remaining distribution work
+
+The cross-platform app itself lives in `ui/app/` and is current-state
+documented in [`app.md`](../ui/app/docs/app.md). The old Electron
+package is gone. This file tracks work that cannot be completed by source code
+alone.
+
+## Signing and store distribution
+
+- Provision Apple Developer ID/notarization credentials and an Android upload
+  keystore as GitHub secrets. Tag releases
+  fail closed until every group exists; manual dispatch keeps unsigned
+  validation builds available without publishing them.
+- Exercise a real `app-v*` tag with every signing group present, then verify
+  installation and updater replacement on clean macOS machines.
+- Decide whether the Android APK remains a direct GitHub Release download or is
+  distributed through a store. Android's `specialUse` foreground-service type
+  requires an explicit use-case declaration during store review.
+
+## Android closed-app notifications
+
+The current bridge polls the host's `GET /api/notifications` snapshot while the
+app's webview is running; there is no persistent foreground service and no
+delivery log to replay. Force-stop/suspended-app delivery is impossible without
+a push path. If that user experience becomes required, design it as a separate
+gateway-to-push-provider system (device registration, credential rotation,
+payload privacy, opt-out), not as a larger retry loop in the app.
+
+## Network hardening
+
+Android network-security configuration accepts domain names but not RFC1918 or
+VPN-overlay CIDR ranges. The current app therefore checks every resolved address
+before persisting a cleartext endpoint. A stronger future boundary would pin a
+private TLS origin or enforce destination IPs in a native request layer; either
+choice needs a certificate/provisioning design for private clusters.

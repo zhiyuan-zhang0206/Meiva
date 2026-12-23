@@ -1,0 +1,64 @@
+# Opt-in Unit Capabilities
+
+The root plugin roster does not load unit fixtures. Consumer-local conftests
+import `base.paths.tests.homes` (private and default homes) and
+`meiva.tests.fixtures.workspace` (SDK workspace). The fixtures of a component live
+in that component's `tests/`: `machine_identity` in
+`base/cluster/tests/machine_identity.py`, `setting_values` in
+`base/host/env/tests/configuration.py`.
+Descendant tests inherit those fixtures from their nearest shared test directory.
+Directories already at their entry budget use the same existing scope reader
+for a directory-level capability declaration instead of adding a conftest.
+Indirect consumers count too: scoped CLI and PTY fixtures keep their home
+dependency. `meiva_meta_harness.tests.domain.units` retains explicitly imported
+agent allocation and environment-file helpers.
+
+Model consumers import the immutable catalog fixtures from `model_catalog`.
+`base.host.env.tests.configuration` owns the lightweight configuration authority and its
+private-home dependency; `meiva_harness.lm.tests.packages.model_owner` owns the explicit SDK installation
+and opt-in process binding. A test that only needs authority therefore does
+not import Installation or construct a model catalog. The fixture bodies and
+their dependencies remain unchanged; consumers choose when to install the SDK
+owner. Catalog mutation helpers keep their existing public type aliases.
+
+Logging consumers import `base.log.tests.log_records.loguru_records`. A retry wait is a value,
+not a fixture: `retry()` / `aretry()` take a `sleep` / `asleep` keyword whose
+default is `base.host.net.resilience`'s own hook, and a consumer that asserts the
+bounded waits passes a `base.clock.tests.manual_timers.ManualTimers` method
+instead of sleeping. Nothing patches a global hook, so no test can turn waits off
+process-wide.
+Those capabilities use local conftests at shared consumer test directories.
+When a directory is full, its existing scope declaration names exact consumer
+files, including child files when the full child has no declaration of its own.
+
+`meiva.tests.fixtures.sdk` owns the public fixture capabilities `sdk_environment`,
+`sdk_identity` and `sdk_metering` beside actual SDK consumers. Its exact component
+entry and static `__all__` name these definitions; the lightweight identity slot
+protocol and its minimal context/client-close contracts are defined and exported
+by `identity_restore`; the real SDK module satisfies the writable slot directly. The root identity and metering guards depend on ordinary fixture
+overrides (`sdk_identity`, `sdk_metering`); their defaults carry no SDK state.
+Each test assembles its SDK root from the default process clients and its
+explicit `machine_identity`. The context and lazy DB factory
+borrow that same machine owner. Repinning changes agent identity while borrowing
+those clients, machine and clock. Teardown closes the owned ClientSet after the
+identity and recorder guards finish, then restores the preceding context.
+Recorder teardown restores `Installation.metered` before monkeypatch restores
+the installation slot; full plugin teardown remains its separate owner. Direct
+recorder callers restore their own returned ledger in `finally`.
+
+SDK qualification includes readers and local autouse setup/teardown, not only
+explicit test arguments. Bind all three SDK fixture exports at the nearest
+consumer test owner. Mixed directories can use their existing literal scopes;
+ordinary conftests also cover descendant collectors. A function provider does
+not protect collection-time SDK state reads: collection declarations and
+imports must remain independent of the bound context. Open dynamic imports
+remain Unknown in source analysis; they are not a negative qualification rule.
+
+Global environment isolation prepares private-home pins and sentinels before any
+project import. Plugin restoration, leak checks and
+lightweight host guards remain global. A bare home remains bare; the SDK
+environment never bootstraps configuration from that directory.
+
+## SDK identity restoration
+
+The identity a test acts as is bound bare by hundreds of tests (`pin_agent(...)`, `meiva.tests.fixtures.pin_agent`: it binds an `MeivaContext` carrying it), so reporting it would turn the convention into a defect. The root plugin `identity_restore` (`tests/fixtures/identity_restore.py`) receives the SDK consumer's explicit `meiva.context` slot through the ordinary `sdk_identity` fixture override in `meiva.tests.fixtures.sdk`. It closes only clients created by the test, then restores the previous SDK context even when close fails. Unrelated tests use the lightweight default without importing the SDK. Native admission scopes do not provide or rebind SDK identity. `tests/ci/test_leak_guard.py` checks that boundary, that `meiva.sdk_surface.agent_identity` holds no process-global slot of its own, and that the restore isolates the next-test victim. `meiva.self.AGENT_ID` is not touched: the module `__getattr__` serves it, and writing a read value back would store it for good; a test that stores it is a `module-attr` leak.

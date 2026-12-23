@@ -123,7 +123,7 @@ def test_app_password_comes_from_the_machine_level_file(keychain: Keychain) -> N
 
 # meiva:note
 # When the file and the Keychain both hold a password, the file wins (automation must not depend on
-# automation must not depend on the Keychain).
+# the Keychain).
 def test_app_password_prefers_file_over_keychain(keychain: Keychain) -> None:
     sources = keychain.sources(file_text="file-pass", keychain_text="keychain-pass")
     assert imap.app_password(sources) == "file-pass"

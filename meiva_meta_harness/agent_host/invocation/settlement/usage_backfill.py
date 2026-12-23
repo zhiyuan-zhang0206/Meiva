@@ -6,6 +6,7 @@ Agent's session for the Agent's own and book that session's calls again.
 `deploy_tools/usage_backfill.py` runs this once per Host; delete both when every Host has.
 """
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -68,8 +69,27 @@ def recorded_sessions(conn: Connection) -> tuple[tuple[RecordHarness, str], ...]
     return tuple(sorted(found))
 
 
-def booked_calls(conn: Connection) -> tuple[str, ...]:
+def _is_cli_call(call_id: str) -> bool:
+    """`<cli>:<session>:<call>`, read from a CLI's record. The Host's own calls have other ids."""
+    parts = call_id.split(":", 2)
+    return len(parts) == 3 and parts[0] in ("claude", "codex", "agy")
+
+
+def _call_ids(conn: Connection) -> tuple[str, ...]:
     return _texts(conn, "SELECT call_id FROM host_llm_usage_ledger")
+
+
+def booked_calls(conn: Connection) -> tuple[str, ...]:
+    """The external CLI calls of the ledger."""
+    return tuple(filter(_is_cli_call, _call_ids(conn)))
+
+
+def skipped_rows(conn: Connection) -> Counter[str]:
+    """How many ledger rows `booked_calls` leaves out, by what their ids start with."""
+    others = (call_id for call_id in _call_ids(conn) if not _is_cli_call(call_id))
+    return Counter(
+        call_id.split(":", 1)[0] + ":" if ":" in call_id else "no prefix" for call_id in others
+    )
 
 
 def turn_sessions(conn: Connection) -> tuple[str, ...]:

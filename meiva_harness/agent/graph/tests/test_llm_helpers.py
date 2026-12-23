@@ -76,7 +76,7 @@ def test_capture_meiva_overview_surfaces_public_sdk_index() -> None:
     # `from . import X` + that module's docstring. This is the SDK index, so the
     # agent discovers the gateway primitives (agents / schedules / self) without
     # spelunking; full per-namespace detail stays on demand via meiva.help(meiva.X).
-    # The root docstring was deliberately removed (sysprompt verbosity audit,
+    # The root docstring was deliberately removed (sysprompt verbosity audit) — the `# meiva`
     # heading stands alone.
     overview = capture_meiva_overview()
 

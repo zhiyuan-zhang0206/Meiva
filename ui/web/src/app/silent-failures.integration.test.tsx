@@ -40,7 +40,7 @@ async function open(timeline: () => Response) {
     if (path.includes("/activity?")) {
       const hours = Number(new URL(path, "http://fake.local").searchParams.get("hours"));
       return Promise.resolve(Response.json({
-        agent_id: 405, window_hours: hours, applied_window_hours: hours,
+        agent_id: 305, window_hours: hours, applied_window_hours: hours,
         cost: {
           cost_usd: 0, cost_usd_api: 0, cost_usd_subscription: 0,
           unpriced_calls: 0, unpriced_calls_api: 0, unpriced_calls_subscription: 0,

@@ -1,0 +1,152 @@
+{
+  "pages": [
+    {
+      "entries": [
+        {
+          "entry_kind": "cli_turn",
+          "publication_id": 6,
+          "publication_id_decimal": "6",
+          "reply": "answer after three",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "after three",
+            "session_id": "test-session"
+          },
+          "timeline_key": "reply:6",
+          "timeline_seq": "9"
+        },
+        {
+          "cancel_requested": false,
+          "delivery": "steer",
+          "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_detail": null,
+          "failure_reason": null,
+          "inbox_id": 3,
+          "inbox_id_decimal": "3",
+          "input": "three",
+          "input_created_at": "2026-12-13T00:00:00+00:00",
+          "input_origin": "system",
+          "input_source": "other",
+          "kind": "chat",
+          "publication_id": 5,
+          "publication_id_decimal": "5",
+          "publication_seq": "8",
+          "reply": "answer three",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "three",
+            "session_id": "test-session"
+          },
+          "started_at": "2026-12-13T00:00:00+00:00",
+          "status": "completed",
+          "timeline_key": "inbox:3",
+          "timeline_seq": "7"
+        }
+      ],
+      "next_cursor": "seq1:7"
+    },
+    {
+      "entries": [
+        {
+          "cancel_requested": false,
+          "delivery": "steer",
+          "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_detail": null,
+          "failure_reason": null,
+          "inbox_id": 2,
+          "inbox_id_decimal": "2",
+          "input": "two",
+          "input_created_at": "2026-12-13T00:00:00+00:00",
+          "input_origin": "agent:0190a000-0000-7000-8000-00000045a122",
+          "input_sender_label": "Peer",
+          "input_source": "other",
+          "kind": "chat",
+          "publication_id": 4,
+          "publication_id_decimal": "4",
+          "publication_seq": "6",
+          "reply": "answer two",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "two",
+            "session_id": "test-session"
+          },
+          "started_at": "2026-12-13T00:00:00+00:00",
+          "status": "completed",
+          "timeline_key": "inbox:2",
+          "timeline_seq": "5"
+        },
+        {
+          "entry_kind": "cli_turn",
+          "publication_id": 3,
+          "publication_id_decimal": "3",
+          "reply": "answer after one",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "after one",
+            "session_id": "test-session"
+          },
+          "timeline_key": "reply:3",
+          "timeline_seq": "4"
+        }
+      ],
+      "next_cursor": "seq1:4"
+    },
+    {
+      "entries": [
+        {
+          "cancel_requested": false,
+          "delivery": "steer",
+          "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_detail": null,
+          "failure_reason": null,
+          "inbox_id": 1,
+          "inbox_id_decimal": "1",
+          "input": "one",
+          "input_created_at": "2026-12-13T00:00:00+00:00",
+          "input_origin": "system",
+          "input_source": "other",
+          "kind": "chat",
+          "publication_id": 2,
+          "publication_id_decimal": "2",
+          "publication_seq": "3",
+          "reply": "answer one",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "one",
+            "session_id": "test-session"
+          },
+          "started_at": "2026-12-13T00:00:00+00:00",
+          "status": "completed",
+          "timeline_key": "inbox:1",
+          "timeline_seq": "2"
+        },
+        {
+          "entry_kind": "cli_turn",
+          "publication_id": 1,
+          "publication_id_decimal": "1",
+          "reply": "answer before any input",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "before any input",
+            "session_id": "test-session"
+          },
+          "timeline_key": "reply:1",
+          "timeline_seq": "1"
+        }
+      ],
+      "next_cursor": null
+    }
+  ]
+}

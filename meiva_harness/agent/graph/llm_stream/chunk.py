@@ -44,7 +44,7 @@ def sanitize_thinking_blocks(final_msg: AIMessage) -> None:
 
 
 # meiva:note
-# Terminal reasons that assert the model emitted a tool call: anthropic 'tool_use', openai 'tool_calls'. If one of these is set but no normalized tool_calls survived, the stream lost the tool block (bug 169): fail fast rather than idle.
+# Terminal reasons that assert the model emitted a tool call: anthropic 'tool_use', openai 'tool_calls'. If one of these is set but no normalized tool_calls survived, the stream lost the tool block: fail fast rather than idle.
 _TOOL_CLAIMED_REASONS: frozenset[str] = frozenset({"tool_use", "tool_calls"})
 
 
@@ -79,7 +79,7 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
     if raw in _TOOL_CLAIMED_REASONS and not final_msg.tool_calls:
         raise LLMStreamCorruptedError(
             f"terminal reason={raw!r} claims a tool call but final_msg.tool_calls is empty — "
-            "server emitted a tool intent but no tool block in stream; cannot fallthrough as idle (bug 169)."
+            "server emitted a tool intent but no tool block in stream; cannot fallthrough as idle."
         )
 
 
@@ -88,8 +88,7 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
 # chunks whose langchain stubs remain untyped), repair missing `thinking` keys in place
 # (DeepSeek drift), validate the terminal stop reason first so an SSE stream cut off
 # before its terminal frame reports missing-terminal-reason diagnostics, and then reject a
-# missing `usage_metadata` on an otherwise normal terminal frame as `LLMStreamCorruptedError`
-
+# missing `usage_metadata` on an otherwise normal terminal frame as `LLMStreamCorruptedError`.
 # meiva:link meiva_harness/agent/graph/llm/docs/failures-and-retry.md
 def assemble_final_message(chunks: list[AIMessageChunk], *, catalog: ModelCatalog) -> AIMessage:
     accumulated = chunks[0]

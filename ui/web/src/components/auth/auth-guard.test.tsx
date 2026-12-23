@@ -84,7 +84,7 @@ describe("AuthGuard", () => {
   });
 
   it.each([
-    ["/?agent_id=9680", "/login?agent_id=9680"],
+    ["/?agent_id=9002", "/login?agent_id=9002"],
     ["/?agent_id=x", "/login?agent_id="],
     ["/?new=1", "/login?new=1"],
     ["/?new=1&agent_id=7", "/login?agent_id=7"],

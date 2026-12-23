@@ -253,7 +253,7 @@ def test_workspace_section_needs_an_agent_and_the_gate() -> None:
     assert "ongoing.md" not in rendered and "## Doing" not in rendered
 
 
-# ── activation telemetry (an earlier issue) ────────────────────────────────────────
+# ── activation telemetry ────────────────────────────────────────
 
 
 def test_plugin_prompt_section_records_an_activation(loguru_records: LogRecords) -> None:

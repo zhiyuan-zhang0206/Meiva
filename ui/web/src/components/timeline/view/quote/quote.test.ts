@@ -348,7 +348,7 @@ describe("live conversation UUID quotes", () => {
           ...item,
           item_id: `host-live:${agentUuid}:0:6:0`,
           kind: "user_message",
-          source: "agent:405",
+          source: "agent:305",
           runtimeQuoteEligible: true,
         },
         role: "user",

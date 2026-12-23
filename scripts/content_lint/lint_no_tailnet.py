@@ -10,8 +10,7 @@ deployment address past a job that classifies by code side).
 
 ## Why
 
-rule (+ the 2026-08-03/04 Gateway-URL rule): the repo must
-not carry a deployment's private overlay addresses as literals. The cluster's
+The repo must not carry a deployment's private overlay addresses as literals. The cluster's
 hand-visible URL is derived from the `MEIVA_GATEWAY_URL` variable, never
 hardcoded; a literal would leak the deployment topology into a public repo
 and mislead a consumer that has a different overlay. What is neutral and

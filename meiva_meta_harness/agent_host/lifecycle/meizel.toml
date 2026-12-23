@@ -1,7 +1,7 @@
-exports = ["boot.py", "instance.py", "local_token.py", "stdio.py"]
+exports = ["boot.py", "fatal.py", "instance.py", "local_token.py", "stdio.py"]
 
 [uses]
-"tests" = ["instance.py", "stdio.py"]
+"tests" = ["fatal.py", "instance.py", "stdio.py"]
 
 [purity]
 "__init__.py" = "strict"

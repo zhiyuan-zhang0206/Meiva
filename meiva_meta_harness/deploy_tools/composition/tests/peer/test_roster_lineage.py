@@ -42,7 +42,7 @@ _ROWS = TypeAdapter(list[_Row])
 _CEO = UUID("0190a000-0000-7000-8000-000000000101")
 _LEAD = UUID("0190a000-0000-7000-8000-000000000102")
 _WORKER = UUID("0190a000-0000-7000-8000-000000000103")
-_NUMBERS = {_CEO: 228, _LEAD: 405, _WORKER: 1289}
+_NUMBERS = {_CEO: 101, _LEAD: 102, _WORKER: 103}
 
 
 def _row(agent: UUID, parent: UUID | None = None, *, working: bool = False) -> LiveUserAgent:
@@ -63,9 +63,8 @@ def _parents(rows: list[_Row]) -> dict[str, str | None]:
 
 
 # meiva:note
-
-
-
+# An agent whose runtime resume is refused at startup leaves the live roster while its registry
+# entry still names its parent. Its child must nest under that parent, not surface beside it.
 def test_a_child_of_an_agent_absent_from_the_roster_nests_under_its_nearest_listed_ancestor() -> (
     None
 ):

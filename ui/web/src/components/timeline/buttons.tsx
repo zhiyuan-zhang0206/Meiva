@@ -59,8 +59,7 @@ export function CopyButton({ text, compact = false }: { text: string; compact?: 
         // padding and grows an invisible hit area instead of a painted one — a
         // 16px button would overlap the card's bottom edge it now sits below.
         // Its glyph is a step smaller for the same reason: it stands beside a 9px
-        // stamp, and at size-3 the control read as visibly taller than the time
-
+        // stamp, and at size-3 the control read as visibly taller than the time.
         // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
         compact && "relative p-0 after:absolute after:-inset-1 after:content-['']",
         copied && "text-foreground",

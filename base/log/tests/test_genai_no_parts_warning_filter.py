@@ -4,8 +4,7 @@ Bug: `_parse_chat_history` logs one WARNING for every AI message whose content
 converts to no Gemini parts, and it logs it again on every later conversion of a
 history that contains such a message — so a long agent conversation turns one
 benign substitution into a permanent flood. A single long-context agent wrote
-2,072 of these records into the file sink and the event stream in one day
-(2026-09-13).
+2,072 of these records into the file sink and the event stream in one day.
 
 Fix: `install_stdlib_intercept` attaches `GenaiEmptyPartsWarningFilter` to the
 root intercept handler. It drops exactly the two warning variants and lets every
@@ -91,7 +90,7 @@ def test_same_marker_from_another_logger_passes(loguru_records: LogRecords) -> N
 
 
 def test_repeated_install_does_not_stack_filters(loguru_records: LogRecords) -> None:
-    """`init_*` entry points may install the intercept more than once per process
+    """`init_*` entry points may install the intercept more than once per process: the second
     install must rebuild the handler instead of accumulating
     filters on top of the first."""
     install_stdlib_intercept()

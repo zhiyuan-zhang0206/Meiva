@@ -1,0 +1,180 @@
+{
+  "app_config": {
+    "version": "1.2.3",
+    "platform": "android",
+    "entryUrl": "http://127.0.0.1:8280/"
+  },
+  "setup_config": {
+    "version": "1.2.3",
+    "platform": "android",
+    "entryUrl": "http://127.0.0.1:8280/",
+    "backupUrls": [
+      "https://meiva.example.com/"
+    ],
+    "triedUrls": [
+      "http://127.0.0.1:8280/",
+      "https://meiva.example.com/"
+    ]
+  },
+  "settings_patch": {
+    "entryUrl": "box.local",
+    "backupUrls": [
+      "https://meiva.example.com"
+    ],
+    "accessToken": "fixture-token",
+    "autoLogin": false
+  },
+  "settings_patch_partial": {
+    "entryUrl": "box.local"
+  },
+  "update_info": {
+    "versionName": "1.2.3",
+    "versionCode": 1000007
+  },
+  "update_info_desktop": {
+    "versionName": "1.2.3",
+    "versionCode": null
+  },
+  "update_checks": [
+    {
+      "name": "available",
+      "value": {
+        "status": "available",
+        "reason": null,
+        "currentVersionCode": 1000006,
+        "latestVersionName": "1.2.4",
+        "latestVersionCode": 1000008,
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    },
+    {
+      "name": "current",
+      "value": {
+        "status": "current",
+        "reason": null,
+        "currentVersionCode": 1000006,
+        "latestVersionName": null,
+        "latestVersionCode": null,
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    },
+    {
+      "name": "failed",
+      "value": {
+        "status": "failed",
+        "reason": "network",
+        "currentVersionCode": 1000006,
+        "latestVersionName": null,
+        "latestVersionCode": null,
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    },
+    {
+      "name": "unsupported",
+      "value": {
+        "status": "unsupported",
+        "reason": null,
+        "currentVersionCode": null,
+        "latestVersionName": null,
+        "latestVersionCode": null,
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    }
+  ],
+  "install_outcomes": [
+    {
+      "name": "installer_opened",
+      "value": {
+        "status": "installer-opened",
+        "reason": null,
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    },
+    {
+      "name": "permission_required",
+      "value": {
+        "status": "permission-required",
+        "reason": null,
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    },
+    {
+      "name": "current",
+      "value": {
+        "status": "current",
+        "reason": null,
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    },
+    {
+      "name": "failed_network",
+      "value": {
+        "status": "failed",
+        "reason": "network",
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    },
+    {
+      "name": "failed_unsupported",
+      "value": {
+        "status": "failed",
+        "reason": "unsupported",
+        "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+      }
+    }
+  ],
+  "update_prompt": {
+    "status": "available",
+    "versionName": "1.2.4",
+    "versionCode": 1000008,
+    "text": "Meiva 1.2.4 (build 1000008) is available",
+    "actionLabel": "Update",
+    "downloadPage": "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+  },
+  "commands": [
+    "app_config",
+    "app_open_external",
+    "app_save_settings",
+    "app_retry_entry",
+    "app_open_settings",
+    "app_update_info",
+    "app_check_update",
+    "app_install_update"
+  ],
+  "android_update_plugin": {
+    "info": {
+      "command": "info",
+      "args": {},
+      "response": {
+        "versionCode": 1000007
+      }
+    },
+    "install": {
+      "command": "install",
+      "args": {
+        "path": "/data/user/0/com.meiva.app/cache/updates/meiva-app-1000007.apk"
+      },
+      "outcomes": [
+        {
+          "name": "installer_opened",
+          "response": {
+            "status": "installer-opened"
+          }
+        },
+        {
+          "name": "permission_required",
+          "response": {
+            "status": "permission-required"
+          }
+        },
+        {
+          "name": "rejected",
+          "response": {
+            "status": "rejected",
+            "reason": "digest"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -10,7 +10,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import scan_claude_record
 
 SESSION = "0f000003-0000-4000-8000-0f0000000003"
-INPUT_KEY = "0000000000000000000000000000000000000000000000000000000000000000"
+INPUT_KEY = "parallel-tool-results-input"
 FIXTURE = (
     Path(__file__).parents[5]
     / "base/lm/harness/claude/transcript/tests/fixtures/parallel_tool_results/main.jsonl"
@@ -18,8 +18,8 @@ FIXTURE = (
 
 
 def test_the_host_proves_the_turn_from_the_record_on_disk(tmp_path: Path) -> None:
-    workspace = Path("/work/parallel")
-    record = tmp_path / "projects" / "-work-parallel" / f"{SESSION}.jsonl"
+    workspace = Path("/example/parallel")
+    record = tmp_path / "projects" / "-example-parallel" / f"{SESSION}.jsonl"
     record.parent.mkdir(parents=True)
     _ = shutil.copyfile(FIXTURE, record)
     _context, scan = scan_claude_record(
@@ -27,7 +27,7 @@ def test_the_host_proves_the_turn_from_the_record_on_disk(tmp_path: Path) -> Non
         workspace,
         SESSION,
         (INPUT_KEY,),
-        now=datetime(2026, 12, 20, tzinfo=UTC),
+        now=datetime(2026, 1, 2, tzinfo=UTC),
         writer_alive=False,
     )
     assert not scan.gaps

@@ -1,0 +1,25 @@
+# Third-party notices
+
+Meiva itself is licensed under Apache-2.0 (see `LICENSE`). It depends on
+third-party libraries that keep their own licenses; using Meiva means complying
+with those too. The dependency tree is overwhelmingly permissive (MIT /
+Apache-2.0 / BSD / ISC) and contains **no GPL/AGPL/SSPL strong-copyleft runtime
+dependency**. The libraries below carry weak-copyleft obligations worth calling
+out — each is used as an **unmodified library via dynamic import** (the standard
+LGPL/MPL "use without infecting" path), so the obligations attach to those
+libraries' own files, not to Meiva's source.
+
+The authoritative, always-current license set is the metadata of the resolved
+dependencies (`uv.lock`, `ui/web/pnpm-lock.yaml`); regenerate a full
+report with `uv pip licenses` / `pnpm licenses list` when shipping a release.
+
+## Runtime dependencies under weak copyleft
+
+| Package | License | Role |
+|---|---|---|
+| `pyte` | LGPL-3.0 | terminal screen model for PTY sessions (`meiva/support/sessions/pty/screen.py`) |
+| `certifi` | MPL-2.0 | CA certificate bundle |
+
+LGPL/MPL obligations are satisfied by using these as unmodified, separately
+licensed libraries and preserving this notice. If you modify any of them, the
+respective license governs that modified library's redistribution.

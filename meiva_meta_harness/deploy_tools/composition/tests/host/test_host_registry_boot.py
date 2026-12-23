@@ -18,6 +18,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeStatus,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
+from meiva_meta_harness.agent_host.invocation.external.harness_skills import MANIFEST_NAME
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -330,3 +331,41 @@ async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_t
         assert await _agent_status(client, attached.agent) == "running"
         await _push_status(client, binding, token, "idle")
         assert await _timeline_run_status(client, attached.agent) == "idle"
+
+
+def _user_cli_files(account: Path) -> dict[str, tuple[int, bytes | None]]:
+    return {
+        str(path.relative_to(account)): (
+            path.stat().st_mtime_ns,
+            path.read_bytes() if path.is_file() else None,
+        )
+        for path in sorted(account.rglob("*"))
+    }
+
+
+async def test_a_host_outside_the_default_home_changes_no_user_skill(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    request, seeded = seeded_home(tmp_path, agents=1, routes=0, active=1)
+    _ = meiva_token_file(request.home).write_text(TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+    config = seeded.model_copy(update={"port": unused_tcp_port})
+    write_bootstrap(request.config, config)
+    home = request.home.resolve()
+    account = tmp_path / "account"
+    # What the installed Host of another release wrote: a sync would replace every copy.
+    for skills in (".claude/skills", ".codex/skills", ".gemini/config/skills"):
+        guide = account / skills / "meiva-guide"
+        guide.mkdir(parents=True)
+        _ = (guide / "SKILL.md").write_text("---\nname: meiva-guide\ndescription: d\n---\nolder\n")
+        _ = (guide.parent / MANIFEST_NAME).write_text(
+            '{"format": 1, "skills": {"meiva-guide": "older"}}'
+        )
+    before = _user_cli_files(account)
+
+    # Its Agents run on Claude Code, so the Host also prepares that harness at start.
+    async with booted_host(home, request.config, config.port, "host-skills.log", account=account):
+        pass
+
+    after = _user_cli_files(account)
+    assert [path for path in before | after if before.get(path) != after.get(path)] == []

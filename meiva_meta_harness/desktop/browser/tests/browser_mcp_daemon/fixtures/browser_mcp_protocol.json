@@ -1,0 +1,78 @@
+{
+  "new_page_request": {
+    "id": 1,
+    "method": "call_tool",
+    "tool": "new_page",
+    "args": {
+      "url": "https://example.com/path?x=1"
+    }
+  },
+  "valid_requests": [
+    {
+      "name": "ping",
+      "request": {
+        "id": 0,
+        "method": "ping"
+      }
+    },
+    {
+      "name": "list_tools",
+      "request": {
+        "id": 1,
+        "method": "list_tools"
+      }
+    },
+    {
+      "name": "call_tool",
+      "request": {
+        "id": 2,
+        "method": "call_tool",
+        "tool": "new_page",
+        "args": {
+          "url": "https://example.com/"
+        }
+      }
+    },
+    {
+      "name": "call_tool_with_agent",
+      "request": {
+        "id": 3,
+        "method": "call_tool",
+        "tool": "new_page",
+        "args": {
+          "url": "https://example.com/"
+        },
+        "agent_id": 7
+      }
+    }
+  ],
+  "responses": [
+    {
+      "name": "ok_null_result",
+      "response": {
+        "id": 1,
+        "ok": true,
+        "result": null
+      }
+    },
+    {
+      "name": "ok_tool_result",
+      "response": {
+        "id": 1,
+        "ok": true,
+        "result": {
+          "content": [],
+          "isError": false
+        }
+      }
+    },
+    {
+      "name": "error",
+      "response": {
+        "id": 1,
+        "ok": false,
+        "error": "Unknown method: nope"
+      }
+    }
+  ]
+}

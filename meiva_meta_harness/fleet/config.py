@@ -5,7 +5,7 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_add
 from pathlib import Path
 from typing import Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     NodeConfig,
@@ -74,4 +74,8 @@ class FleetBootstrap(NodeConfig):
 
 def read_fleet_bootstrap(path: Path, *, home: Path) -> FleetBootstrap:
     raw = read_host_json(path, home=home)
-    return FleetBootstrap.model_validate_json(json.dumps(host_json_document(raw, home=home)))
+    try:
+        return FleetBootstrap.model_validate_json(json.dumps(host_json_document(raw, home=home)))
+    except ValidationError as error:
+        error.add_note(f"in {path}")
+        raise

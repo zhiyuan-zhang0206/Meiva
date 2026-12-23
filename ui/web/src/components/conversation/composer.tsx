@@ -325,8 +325,7 @@ export function Composer({
       // meiva:note
       // pt-0.5 is this side's share of the gap between the message list and the
       // band's rule; the timeline supplies the rest (its pb-1, 6px together).
-
-      // same day. Everything below the rule is the band, and
+      // A wider gap reads as too airy. Everything below the rule is the band, and
       // the band is content-sized: it grows upward with the draft, so its rule
       // moves. No other column follows it: the sidebar footer's rule is its
       // own and never aligned with this one.

@@ -50,9 +50,9 @@ def test_parse_agent_uuid_rejects_non_v7_and_malformed() -> None:
 
 
 def test_parse_display_id_accepts_hash_prefix_and_rejects_invalid() -> None:
-    assert parse_display_id(9682) == 9682
+    assert parse_display_id(9003) == 9003
     assert parse_display_id("#9003") == 9003
-    assert parse_display_id("9682") == 9682
+    assert parse_display_id("9003") == 9003
 
     for bad in (0, -1, True, "", "#", "#abc", "abc"):
         with pytest.raises(InvalidAgentIdentityError):
@@ -80,7 +80,7 @@ def test_resolve_agent_target_routes_uuid_unique_alias_and_unique_label() -> Non
     u_hidden = build_agent_uuid(timestamp_ms=1_700_000_000_020, random_bytes=_RAND_B)
     directory = [
         AgentDirectoryEntry(
-            identity=AgentIdentity(agent_uuid=u_numbered, display_id=9682),
+            identity=AgentIdentity(agent_uuid=u_numbered, display_id=9003),
             label="scheduler-lead",
             machine="main-mini",
             last_active_at=datetime(2026, 12, 12, 7, 0, tzinfo=UTC),
@@ -96,7 +96,7 @@ def test_resolve_agent_target_routes_uuid_unique_alias_and_unique_label() -> Non
         _ = inspect.signature(resolve_agent_target).bind("#9003", directory)
     assert resolve_agent_target(u_numbered, directory, ambiguous_aliases=frozenset()) == u_numbered
     assert resolve_agent_target(str(u_hidden), directory, ambiguous_aliases=frozenset()) == u_hidden
-    assert resolve_agent_target(9682, directory, ambiguous_aliases=frozenset()) == u_numbered
+    assert resolve_agent_target(9003, directory, ambiguous_aliases=frozenset()) == u_numbered
     assert resolve_agent_target("#9003", directory, ambiguous_aliases=frozenset()) == u_numbered
     assert (
         resolve_agent_target("hidden-worker", directory, ambiguous_aliases=frozenset()) == u_hidden

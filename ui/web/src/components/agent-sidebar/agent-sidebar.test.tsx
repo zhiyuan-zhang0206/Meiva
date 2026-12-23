@@ -42,11 +42,11 @@ it("selects an authorized live row by UUID", () => {
 
 it("keeps the signed numeric bookmark when selecting a live-only sidebar row", () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
-  wrap(<AgentSidebar {...handlers} liveAgents={[{ agent, alias: "2697" }]} />);
+  wrap(<AgentSidebar {...handlers} liveAgents={[{ agent, alias: "2101" }]} />);
 
   const liveRow = screen.getByRole("button", { name: "#2101" });
   fireEvent.click(liveRow);
-  expect(useStore.getState().activeId).toBe(2697);
+  expect(useStore.getState().activeId).toBe(2101);
   expect(liveRow.getAttribute("aria-current")).toBe("true");
 });
 
@@ -54,7 +54,7 @@ it("routes the Shell, Bot count and Clock to their Inspector sections", () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
   const inspect = vi.fn();
   wrap(<AgentSidebar {...handlers} onInspectLiveActivity={inspect} liveAgents={[{
-    agent, alias: "405", active_shells_count: 1, active_workers_count: 2,
+    agent, alias: "305", active_shells_count: 1, active_workers_count: 2,
     active_schedules: [{
       id: 17, external_id: null, source: "platform", name: "Planning", status: "scheduled",
       trigger_kind: "at", cron_expr: null, interval_seconds: null, run_at: null,
@@ -63,7 +63,7 @@ it("routes the Shell, Bot count and Clock to their Inspector sections", () => {
   }]} />);
 
   fireEvent.click(screen.getByRole("button", { name: "1 running shell" }));
-  expect(useStore.getState().activeId).toBe(405);
+  expect(useStore.getState().activeId).toBe(305);
   expect(inspect).toHaveBeenLastCalledWith(agent, "shells");
   const bot = screen.getByRole("button", { name: "2 active descendants" });
   expect(bot.textContent).toBe("2");
@@ -83,7 +83,7 @@ it("shows active schedules in a clean Descendants-style hover card without leadi
         onInspectLiveActivity={vi.fn()}
         liveAgents={[{
           agent,
-          alias: "406",
+          alias: "306",
           active_schedules: [
             {
               id: 17, external_id: null, source: "platform", name: "Daily digest", status: "scheduled",
@@ -131,22 +131,22 @@ it("shows the working ring on running live sidebar rows and removes it when idle
       {...handlers}
 
       liveAgents={[
-        { agent: runningAgent, alias: "405", label: "Coordinator", status: "running" },
-        { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
+        { agent: runningAgent, alias: "305", label: "Coordinator", status: "running" },
+        { agent: idleAgent, alias: "306", label: "Idle worker", status: "idling" },
       ]}
     />,
   );
   const rings = container.querySelectorAll("[data-testid=working-ring]");
   expect(rings).toHaveLength(1);
-  expect(rings[0].closest("[data-live-agent-alias]")?.getAttribute("data-live-agent-alias")).toBe("405");
+  expect(rings[0].closest("[data-live-agent-alias]")?.getAttribute("data-live-agent-alias")).toBe("305");
 
   rerender(
     <AgentSidebar
       {...handlers}
 
       liveAgents={[
-        { agent: runningAgent, alias: "405", label: "Coordinator", status: "idling" },
-        { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
+        { agent: runningAgent, alias: "305", label: "Coordinator", status: "idling" },
+        { agent: idleAgent, alias: "306", label: "Idle worker", status: "idling" },
       ]}
     />,
   );
@@ -161,7 +161,7 @@ it("puts the working slot left of the attention bar and keeps it reserved when i
     <AgentSidebar
       {...handlers}
       liveAgents={[{
-        agent, alias: "407", label: "Unread", status,
+        agent, alias: "307", label: "Unread", status,
         chat_view: { hidden: false, unread: true, seen_seq: "1", manual_unread_revision: null, has_open_question: false },
       }]}
     />
@@ -207,11 +207,11 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
     <AgentSidebar {...handlers} liveAgents={roster} onInspectLiveActivity={vi.fn()} />,
     mobile ? { media: NARROW_MEDIA, mobileSidebarOpen: true } : {},
   );
-  const parent = container.querySelector('li[data-live-agent-alias="228"]');
+  const parent = container.querySelector('li[data-live-agent-alias="211"]');
   const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
-  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["2697", "6942", "405"]);
+  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["2101", "6101", "305"]);
   expect(screen.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "1 active descendant" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("405");
+  expect(screen.getByRole("button", { name: "1 active descendant" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("305");
   expect(screen.queryByText("#12")).toBeNull();
   expect(screen.queryByRole("button", { name: /open inspector for/i })).toBeNull();
   expect(screen.queryByRole("button", { name: /collapse #211/i })).toBeNull();
@@ -224,14 +224,14 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   expect(results.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
   fireEvent.click(screen.getByTestId("search-overlay-backdrop"));
   fireEvent.click(screen.getByRole("button", { name: "#305 · Studio" }));
-  expect(useStore.getState().activeId).toBe(405);
+  expect(useStore.getState().activeId).toBe(305);
 });
 
 it("shows live unread state and can unhide a parent without losing its visible child", async () => {
   const parent = "0190a000-0000-7000-8000-000000000001";
   const roster = [
     {
-      agent: parent, alias: "228", capabilities: { stop: false },
+      agent: parent, alias: "211", capabilities: { stop: false },
       chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: "1", has_open_question: false },
     },
     {
@@ -248,7 +248,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
   expect(screen.queryByRole("button", { name: "#211" })).toBeNull();
   expect(screen.getByRole("button", { name: "#305" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Show hidden agents" }));
-  const parentRow = container.querySelector('li[data-live-agent-alias="228"]');
+  const parentRow = container.querySelector('li[data-live-agent-alias="211"]');
   if (!parentRow) throw new Error("Missing hidden conversation row.");
   expect(within(parentRow as HTMLElement).getByRole("button", { name: "#305" })).toBeTruthy();
   expect(within(parentRow as HTMLElement).getByRole("img", { name: "Marked as unread" })).toBeTruthy();
@@ -284,7 +284,7 @@ it("dispatches sidebar actions while still rendering the supplied roster snapsho
   const updateView = vi.fn().mockReturnValue(pending);
   const roster = [{
     agent,
-    alias: "2697",
+    alias: "2101",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "19", has_open_question: false },
     capabilities: { stop: false },
   }] as const;
@@ -293,7 +293,7 @@ it("dispatches sidebar actions while still rendering the supplied roster snapsho
     <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
       <AgentSidebar {...handlers} liveAgents={roster} />
     </LiveChatViewProvider>,
-    { activeId: 2697 },
+    { activeId: 2101 },
   );
 
   // Clicking an already-selected manually unread row requests a clear for its snapshot revision.
@@ -324,7 +324,7 @@ it("triggers clear_chat_unread immediately when clicking an unselected manually 
   const updateView = vi.fn().mockResolvedValue(undefined);
   const roster = [{
     agent,
-    alias: "2699",
+    alias: "2103",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "21", has_open_question: false },
     capabilities: { stop: false },
   }] as const;
@@ -337,7 +337,7 @@ it("triggers clear_chat_unread immediately when clicking an unselected manually 
   );
 
   fireEvent.click(screen.getByRole("button", { name: "#2103" }));
-  expect(useStore.getState().activeId).toBe(2699);
+  expect(useStore.getState().activeId).toBe(2103);
   expect(updateView).toHaveBeenCalledWith(agent, {
     action: "clear_chat_unread",
     observed_revision: "21",
@@ -350,7 +350,7 @@ it("does not clear unread when clicking a row while the document is hidden", () 
   const beginReading = vi.fn();
   const roster = [{
     agent,
-    alias: "2700",
+    alias: "2104",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "22", has_open_question: false },
     capabilities: { stop: false },
   }] as const;
@@ -382,7 +382,7 @@ it("counts only active hidden subagents in live sidebar fallback badge to match 
       onInspectLiveActivity={inspect}
       liveAgents={[{
         agent,
-        alias: "2698",
+        alias: "2102",
         subagents: [
           {
             source: "harness", agent: null, external_id: "active-1", alias: null,
@@ -425,7 +425,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
       },
       {
         agent: clusterUuid,
-        alias: "405",
+        alias: "305",
         label: "Cluster Agy",
         kind: "cluster",
         harness: "antigravity",
@@ -438,7 +438,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
     const { agents } = readLiveRosterResult({ agents: roster, unavailable_hosts: [] });
     const { container } = wrap(<AgentSidebar {...handlers} liveAgents={agents} />);
     const extRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="9001"]')!;
-    const clusterRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="405"]')!;
+    const clusterRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="305"]')!;
 
     expect(within(extRow).queryByTestId("external-agent-badge")).toBeNull();
     expect(within(extRow).queryByTestId("unread-count-badge")).toBeNull();

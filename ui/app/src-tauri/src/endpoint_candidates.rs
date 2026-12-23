@@ -1,73 +1,40 @@
-//! Ordered fallback candidates for the single-origin front door.
+//! The fallback routes to a host.
 //!
-//! The same cluster is reachable on up to three routes, tried in this order:
-//! the local loopback origin (desktop only), the user's Tailscale host on the
-//! single-origin port, then the public HTTPS domain. The first candidate that
-//! answers its probe wins; the order is the preference, so a healthy local origin
-//! is never bypassed by a slower route.
+//! When the configured address stops answering, the app tries the local loopback origin (desktop
+//! only), then the user's backup addresses in their order. The first one that answers its probe
+//! wins. The app has no built-in remote address.
 
 use std::time::Duration;
 
 use reqwest::redirect::Policy;
 use tauri::Url;
 
-use crate::app_origins::{default_browser_port, public_origin as public_origin_fact};
+use crate::app_origins::default_entry_url;
 use crate::settings::Settings;
-use crate::urls::{is_private_host, parse_entry};
+use crate::urls::parse_entry;
 
 /// Per-candidate probe budget; a dead route must not stall the launch.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 
-/// The candidate origins for `settings`, most preferred first, without duplicates.
+/// The origins to try when `primary` stopped answering, most preferred first, without duplicates
+/// and without the primary's own origin.
 ///
-/// Loopback is only a candidate where the cluster can run locally (`desktop`).
-/// The Tailscale route comes from `tailscale_host`, falling back to a configured
-/// non-loopback `entry_url`.
-pub fn ordered_candidates(settings: &Settings, desktop: bool) -> Vec<Url> {
+/// Loopback is only a candidate where a host can run locally (`desktop`).
+pub fn fallback_candidates(settings: &Settings, primary: &Url, desktop: bool) -> Vec<Url> {
+    let local = desktop.then(default_entry_url);
     let mut candidates: Vec<Url> = Vec::new();
-    let mut push = |url: Option<Url>| {
-        if let Some(url) = url {
-            if !candidates.iter().any(|seen| seen.origin() == url.origin()) {
-                candidates.push(url);
-            }
-        }
-    };
-    if desktop {
-        push(parse_entry(&format!(
-            "http://127.0.0.1:{}",
-            default_browser_port()
-        )));
-    }
-    let configured = settings
-        .tailscale_host
-        .as_deref()
-        .and_then(parse_entry)
-        .or_else(|| {
-            settings
-                .entry_url
-                .as_deref()
-                .and_then(parse_entry)
-                .filter(|url| !is_loopback(url) && url.origin() != public_origin_url().origin())
-        });
-    push(configured);
-    push(Some(public_origin_url()));
-    candidates
-}
-
-/// The origins to try when `primary` stopped answering, most preferred first: every candidate
-/// except the primary's own origin. With `private_cleartext_only` (Android) a cleartext
-/// candidate outside private space is never tried; `https` is exempt.
-pub fn fallback_candidates(
-    settings: &Settings,
-    primary: &Url,
-    desktop: bool,
-    private_cleartext_only: bool,
-) -> Vec<Url> {
-    ordered_candidates(settings, desktop)
+    for url in local
         .into_iter()
-        .filter(|url| url.origin() != primary.origin())
-        .filter(|url| !private_cleartext_only || is_private_host(url))
-        .collect()
+        .chain(settings.backup_urls.iter().map(String::as_str))
+        .filter_map(parse_entry)
+    {
+        if url.origin() != primary.origin()
+            && candidates.iter().all(|seen| seen.origin() != url.origin())
+        {
+            candidates.push(url);
+        }
+    }
+    candidates
 }
 
 /// The first candidate for which `probe` returns true, in order.
@@ -89,37 +56,33 @@ pub fn probe_healthz(origin: &Url) -> bool {
         .is_ok_and(|response| response.status().is_success())
 }
 
-fn public_origin_url() -> Url {
-    Url::parse(public_origin_fact()).expect("public origin fixture value is a URL")
-}
-
-fn is_loopback(url: &Url) -> bool {
-    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn strings(urls: &[Url]) -> Vec<String> {
-        urls.iter().map(Url::to_string).collect()
-    }
-
-    fn with_tailscale(host: &str) -> Settings {
-        Settings {
-            tailscale_host: Some(host.into()),
+    fn fallbacks(primary: &str, backups: &[&str], desktop: bool) -> Vec<String> {
+        let settings = Settings {
+            backup_urls: backups.iter().map(ToString::to_string).collect(),
             ..Settings::default()
-        }
+        };
+        let primary = Url::parse(primary).expect("url");
+        fallback_candidates(&settings, &primary, desktop)
+            .iter()
+            .map(Url::to_string)
+            .collect()
     }
 
     #[test]
-    fn desktop_order_is_loopback_then_tailscale_then_public() {
-        let got = ordered_candidates(&with_tailscale("box.tail1234.ts.net"), true);
+    fn desktop_tries_loopback_then_the_backups_in_order() {
         assert_eq!(
-            strings(&got),
-            vec![
+            fallbacks(
+                "http://10.0.0.9:8280/",
+                &["https://meiva.example.com", "box.local"],
+                true
+            ),
+            [
                 "http://127.0.0.1:8280/",
-                "http://box.tail1234.ts.net:8280/",
+                "https://meiva.example.com/",
                 "http://box.local:8280/",
             ]
         );
@@ -127,107 +90,51 @@ mod tests {
 
     #[test]
     fn mobile_skips_loopback() {
-        let got = ordered_candidates(&with_tailscale("box.tail1234.ts.net"), false);
         assert_eq!(
-            strings(&got),
-            vec![
-                "http://box.tail1234.ts.net:8280/",
-                "http://box.local:8280/",
-            ]
-        );
-    }
-
-    #[test]
-    fn unconfigured_desktop_falls_back_to_loopback_then_public() {
-        let got = ordered_candidates(&Settings::default(), true);
-        assert_eq!(
-            strings(&got),
-            vec![
-                "http://127.0.0.1:8280/",
-                "https://meiva.example.com/"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_configured_remote_entry_stands_in_for_the_tailscale_host() {
-        let settings = Settings {
-            entry_url: Some("http://10.0.0.9:8280".into()),
-            ..Settings::default()
-        };
-        assert_eq!(
-            strings(&ordered_candidates(&settings, false)),
+            fallbacks("http://10.0.0.9:8280/", &["box.local"], false),
             ["http://box.local:8280/"]
         );
     }
 
     #[test]
-    fn duplicate_origins_collapse() {
-        let settings = Settings {
-            tailscale_host: Some("127.0.0.1".into()),
-            ..Settings::default()
-        };
-        let got = ordered_candidates(&settings, true);
-        assert_eq!(got.len(), 2);
-        let public = Settings {
-            entry_url: Some(crate::app_origins::public_origin().into()),
-            ..Settings::default()
-        };
-        assert_eq!(ordered_candidates(&public, false).len(), 1);
+    fn without_backups_there_is_no_remote_fallback() {
+        let none: [String; 0] = [];
+        assert_eq!(fallbacks("http://127.0.0.1:8280/", &[], true), none);
+        assert_eq!(fallbacks("http://10.0.0.9:8280/", &[], false), none);
+    }
+
+    #[test]
+    fn the_primary_and_duplicates_are_left_out() {
+        assert_eq!(
+            fallbacks(
+                "http://10.0.0.9:8280/",
+                &[
+                    "10.0.0.9",
+                    "127.0.0.1",
+                    "box.local",
+                    "http://box.local:8280"
+                ],
+                true
+            ),
+            ["http://127.0.0.1:8280/", "http://box.local:8280/"]
+        );
     }
 
     #[test]
     fn selection_takes_the_first_reachable_candidate_in_order() {
-        let candidates = ordered_candidates(&with_tailscale("box.tail1234.ts.net"), true);
-        let tailscale_and_public = |url: &Url| url.host_str() != Some("127.0.0.1");
+        let candidates = ["http://a.test/", "http://b.test/", "http://c.test/"]
+            .map(|raw| Url::parse(raw).expect("url"));
+        let select = |up: &[&str]| {
+            select_reachable(&candidates, |url| {
+                up.contains(&url.host_str().unwrap_or_default())
+            })
+            .map(|url| url.to_string())
+        };
         assert_eq!(
-            select_reachable(&candidates, tailscale_and_public).map(|u| u.to_string()),
-            Some("http://box.tail1234.ts.net:8280/".to_string())
-        );
-        let only_public = |url: &Url| url.scheme() == "https";
-        assert_eq!(
-            select_reachable(&candidates, only_public).map(|u| u.to_string()),
-            Some("https://meiva.example.com/".to_string())
-        );
-        assert_eq!(select_reachable(&candidates, |_| false), None);
-        assert_eq!(
-            select_reachable(&candidates, |_| true).map(|u| u.to_string()),
-            Some("http://127.0.0.1:8280/".to_string())
-        );
-    }
-
-    #[test]
-    fn fallbacks_leave_out_the_primary() {
-        let settings = with_tailscale("10.0.0.9");
-        for (primary, expected) in [
-            (
-                "http://127.0.0.1:8280/",
-                ["http://10.0.0.9:8280/", "https://meiva.example.com/"],
-            ),
-            (
-                "http://10.0.0.9:8280/",
-                [
-                    "http://127.0.0.1:8280/",
-                    "https://meiva.example.com/",
-                ],
-            ),
-        ] {
-            let primary = Url::parse(primary).expect("url");
-            assert_eq!(
-                strings(&fallback_candidates(&settings, &primary, true, false)),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn private_only_platforms_skip_public_cleartext_candidates() {
-        let settings = with_tailscale("1.1.1.1");
-        let primary = Url::parse("http://10.0.0.1:8280/").expect("url");
-        assert_eq!(
-            strings(&fallback_candidates(&settings, &primary, false, true)),
+            select(&["b.test", "c.test"]).as_deref(),
             Some("http://b.test/")
         );
+        assert_eq!(select(&[]), None);
     }
 
     #[test]

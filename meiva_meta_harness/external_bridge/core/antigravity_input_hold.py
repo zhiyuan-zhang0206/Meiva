@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from base.lm.harness.antigravity.transcript.window import (
-    desktop_input_id,
-    system_message_subagent,
-)
+from base.lm.harness.antigravity.transcript.window import system_message_subagent
 from base.lm.harness.session.transcript.drafts import DraftKind, Projection, TimelineDraft
 from base.lm.harness.session.transcript.record_file import Block, FileRow
 
@@ -79,10 +76,11 @@ class InputHoldBuffer:
         return self._drain(ready) if ready else []
 
     def _consume_user_input(
-        self, row: FileRow, row_drafts: Sequence[TimelineDraft]
+        self, row: FileRow, row_drafts: Sequence[TimelineDraft], input_ids: Mapping[int, str]
     ) -> list[ReadyDraft]:
         step_index = _valid_step_index(row.row.get("step_index"))
-        desktop_key = desktop_input_id(row)
+        # The record names no sender; the app's step at the same index does.
+        desktop_key = None if step_index is None else input_ids.get(step_index)
         non_user: list[ReadyDraft] = []
         for draft in row_drafts:
             if draft.kind is DraftKind.USER_MESSAGE:
@@ -91,7 +89,9 @@ class InputHoldBuffer:
                 non_user.append(ReadyDraft(draft=draft, source_row=row))
         return non_user
 
-    def consume_block(self, block: Block, projection: Projection) -> list[ReadyDraft]:
+    def consume_block(
+        self, block: Block, projection: Projection, input_ids: Mapping[int, str]
+    ) -> list[ReadyDraft]:
         drafts_by_row: dict[int, list[TimelineDraft]] = defaultdict(list)
         row_offsets = {row.offset for row in block.rows}
         for draft in projection.drafts:
@@ -100,7 +100,7 @@ class InputHoldBuffer:
         for row in block.rows:
             row_drafts = drafts_by_row.get(row.offset, ())
             if row.row.get("type") == "USER_INPUT" and row.row.get("status") == "DONE":
-                out.extend(self._consume_user_input(row, row_drafts))
+                out.extend(self._consume_user_input(row, row_drafts, input_ids))
                 continue
             if _is_input_release_row(row):
                 out.extend(self._drain())

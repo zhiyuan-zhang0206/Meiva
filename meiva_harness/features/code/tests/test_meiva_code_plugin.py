@@ -82,8 +82,7 @@ def get_injected_context_notes(state_update: dict[str, object]) -> list[dict[str
     """Extract CONTEXT system notes from the exec's messages delta.
 
     The plugin delivers AGENTS.md / CLAUDE.md notes in-memory through the
-    base `messages` channel of `meiva.state_update` (rule:
-    no side-channel file). Each note's content is
+    base `messages` channel of `meiva.state_update` (no side-channel file). Each note's content is
     "Project <fname> from <path>:\n\n<body>"."""
     from typing import cast
 

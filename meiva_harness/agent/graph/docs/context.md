@@ -1,0 +1,31 @@
+# Agent Context (DI Container)
+
+## What it is
+
+Meiva agent's dependency injection container. `MeivaContext` is a dataclass that carries all external dependencies required by the agent runtime (LLM instance, per-turn agent configuration, clients, etc.). It is injected into graph nodes via LangGraph's `Runtime[MeivaContext]` mechanism.
+
+## Core Responsibilities
+
+- **Dependency aggregation (handles)**: `llm` (ChatModel instance); plus `agent`, the agent's per-turn configuration (`base.host.env.agent_slices.AgentSlices`, resolved by the host when the turn starts). MCP daemon ownership is host-scoped, outside the turn context.
+- **Identity**: `identity` (`AgentIdentity`: `agent_id`, `owns_loop`, `actor`, and an external controller's `lease`) says who the run acts as. The host sets it for a turn it serves.
+- **Clients**: `clients` (`ClientSet`, `meiva/support/context/clients.py`) owns the lazily-built connections the process holds: the SDK layer's own (`clients.get(McpClients)`); `close()` releases what was built. The host holds one set and gives it to every turn's explicit `Runtime[MeivaContext]`. Graph nodes, helpers and feature callbacks use that supplied context; the shared host never binds an agent to `meiva.context`. `describe()` carries the identity, never a credential; the child resolves credentials from its own settings.
+- **One type in the exec child**: the exec request envelope carries `describe()` of the turn's context (identity; serializable and secret-free), and the child builds its own instance with `from_description()` and installs it in the disposable child's ordinary `meiva.context` module slot, where framework and feature code read it as `meiva.context`; it is not part of the agent-visible SDK (`meiva.help()` does not list it). Everything non-persistent a process depends on belongs to this context; what must persist rides the graph state (`meiva.state` / `meiva.state_update`). See [decision](../../../../docs/decisions/agents/context/2026-10-09-process-local-sdk-context.md).
+- **Decoupling graph build**: `build_graph()` does not accept these dependencies; the caller passes them via `graph.ainvoke(..., context=MeivaContext(...))`. It takes only what the process root read for the graph itself: the exec children's `ParentFacts` and the `random.Random` the llm node's retry jitter and the exec envelope identities are drawn from
+- **Execution resources**: See [Interrupt ownership](interrupt-ownership.md) for the finite return and join contract. `hosted_resources` carries the invocation scope from its explicit `HostedServiceResources`. Each turn receives a separate scope; context copies retain that scope. A subscription without a Meiva Harness turn creates no watcher.
+- **Cross-node access**: Node functions access dependencies via `runtime.context.X`
+
+## Key Dependencies
+
+- [Agent Graph (LangGraph Execution Graph)](graph.md) — The graph's `ainvoke()` call injects it
+- [LLM Interface](../llm/docs/llm.md) — Source of llm instance
+
+## Entry Points
+
+- `meiva/support/context/__init__.py:MeivaContext` — Dataclass definition (canonical location)
+
+## Notes
+
+- `meiva/support/context/__init__.py` is the canonical home; the agent host builds one per turn task and the eval driver builds its own with the handles its path needs
+- The module imports no langchain at runtime (the handle types are annotation-only, `extensions` is read through `feature_registry()`): the exec child builds this type at boot and must stay off that stack
+
+- `AgentSlices.resolve(..., default_reader=...)` receives its root's live domain/field reader. Pins win without consulting it. Named slices freeze values at turn resolution; `agent.read(domain, field)` keeps unpinned operation-time reads live. Graph prompt, recall and LLM retry consumers use that owner; retry ledgers keep state only and receive current caps from the caller.

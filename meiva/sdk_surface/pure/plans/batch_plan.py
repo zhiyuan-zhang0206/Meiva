@@ -9,8 +9,7 @@ from __future__ import annotations
 # meiva:note
 # The SDK's convenience batches must not turn one agent action into an account-wide request
 # burst. Callers can opt into a different positive ceiling with `max_concurrent`; this default
-# bounds the omitted-argument path. An SDK-level constant by design, not cluster config (task
-
+# bounds the omitted-argument path. An SDK-level constant by design, not cluster config.
 DEFAULT_BATCH_MAX_CONCURRENT = 12
 
 

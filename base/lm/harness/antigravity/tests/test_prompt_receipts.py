@@ -44,7 +44,7 @@ def test_prompt_billing_uses_total_to_detect_separate_thoughts(
 
 @pytest.fixture
 def orchestrator_rows() -> list[dict[str, object]]:
-    """Load counters and row order from an agy 1.5.20 Carbon round trip."""
+    """Load a written round trip whose row order follows agy 1.5.20."""
     fixture = Path(__file__).with_name("fixtures") / "orchestrator_round_trip.jsonl"
     return [json.loads(line) for line in fixture.read_text().splitlines()]
 
@@ -59,11 +59,11 @@ def test_orchestrator_round_trip_stays_in_one_prompt(
     turn.stop_reason = "end_turn"
     receipt = PromptUsage.from_result(
         {
-            "inputTokens": 35474,
-            "cachedReadTokens": 28574,
-            "outputTokens": 1564,
-            "thoughtTokens": 1181,
-            "totalTokens": 65612,
+            "inputTokens": 2600,
+            "cachedReadTokens": 1900,
+            "outputTokens": 160,
+            "thoughtTokens": 100,
+            "totalTokens": 4660,
         }
     )
     assert receipt is not None
@@ -77,7 +77,7 @@ def test_orchestrator_round_trip_stays_in_one_prompt(
     assert reply.input_key == key and reply.notice is None
     assert turn.projection_ready(projection, rows)
     done = turn.complete(TranscriptSnapshot(rows, ()), "end_turn", "conv", 0.0, 1)
-    assert done.text == "LANTERN" and done.usage == Usage(64_048, 1_564, 0, 28_574)
+    assert done.text == "LANTERN" and done.usage == Usage(4_500, 160, 0, 1_900)
     assert done.num_turns == len(done.steps) == 4 and not done.usage_uncertain
 
 

@@ -30,8 +30,8 @@ def turn_text(params: object) -> str:
 
 
 # meiva:note
-# Replay recorded protocol frames into a fake server. A fixture is a JSON file of named frame groups;
-# `$thread` and `$turn` stand for the ids this test's fake server hands out, so one recording works
+# Replay sample protocol frames into a fake server. A fixture is a JSON file of named frame groups;
+# `$thread` and `$turn` stand for the ids this test's fake server hands out, so one sample works
 # against any turn name.
 def replay(server: FakeAppServer, fixture: str, group: str, *, turn: str | None = None) -> None:
     path = Path(__file__).parent / "fixtures" / f"{fixture}.json"

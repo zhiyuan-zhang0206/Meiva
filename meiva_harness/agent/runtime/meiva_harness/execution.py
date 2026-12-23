@@ -4,8 +4,8 @@ The hosted runner's turn-level injection guard: a graph
 invocation whose turn-progress clock has shown no activity for
 ``MEIVA_HOST_TURN_NO_PROGRESS_TIMEOUT_SECONDS`` is aborted instead of hanging
 forever under a live heartbeat lease — the failure where an agent claims its
-whole inbound queue, then hung inside ``graph.ainvoke`` for 3.5 hours with the
-lease renewing).
+whole inbound queue, then hangs inside ``graph.ainvoke`` while the lease keeps
+renewing.
 
 Engineered as module-level functions rather than `AgentHost` methods to keep
 ``host.py`` inside the 800-line ceiling; also the honest shape — the guard is a

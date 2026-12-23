@@ -5,8 +5,7 @@
 # can kill the process after the AIMessage(tool_use) was committed but before
 # exec_node wrote the paired tool_result. Resuming from that checkpoint sends an
 # API-invalid message list (tool_use with no following tool_result), which
-
-
+# Anthropic-compat providers reject with 400 on every turn.
 #
 # The converse crash shape: a ToolMessage
 # tool_result reached the checkpoint without its carrying AIMessage(tool_use).
@@ -20,9 +19,8 @@
 # survives only in `checkpoint_writes` (a pending write) when the shutdown's
 # consolidating checkpoint `aput` failed: pregel materializes that write only when
 # the graph resumes, by which point claim has appended resurrect /
-# reminder inbounds and buried the dangling tool_use mid-history (the
-
-# 18h). There is no separate boot-time pass: a claim-stage compact_request that
+# reminder inbounds and buried the dangling tool_use mid-history (a shape
+# that wedges the agent in a permanent per-turn 400 retry loop). There is no separate boot-time pass: a claim-stage compact_request that
 # summarizes a still-dangling history fails that one compaction and aborts the
 # turn, and the next turn's hook repairs the history.
 #
@@ -40,7 +38,7 @@
 # Every repair returns one REMOVE_ALL_MESSAGES rebuild: the original AIMessage
 # and any synthetic [interrupted] ToolMessage therefore share one messages-channel
 # value and one checkpoint blob. A bare tail append can be committed separately
-# from its tool_use during kill/n-step-save interleavings, recreating the 5333
+# from its tool_use during kill/n-step-save interleavings, recreating the
 # orphan shape this repair removes.
 #
 # Pairing is global by tool_call id: each preceding tool_use has exactly one kept

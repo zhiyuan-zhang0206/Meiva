@@ -688,15 +688,15 @@ def test_sync_run_command_quoting_background_banner_never_creates_ghost_command(
     quoted_stdout = (
         "Created At: 2026-12-02T04:20:00+08:00\nCompleted At: 2026-12-02T04:20:03+08:00\n"
         "Command exited with code 0.\n\nCommand output:\n"
-        "Worker 9311: Tool is running as a background task with task id: conv/task-99\n"
+        "Worker 9011: Tool is running as a background task with task id: conv/task-99\n"
     )
     raw_sync = (
         "Command exited with code 0.\n\n"
         "Tool is running as a background task with task id: conv/task-100\n"
     )
     for call_id, summary, content in (
-        ("c-sync-quoted", "Check worker 9311 status", quoted_stdout),
-        ("c-sync-raw", "Check progress of workers 9312", raw_sync),
+        ("c-sync-quoted", "Check worker 9011 status", quoted_stdout),
+        ("c-sync-raw", "Check progress of workers 9012", raw_sync),
     ):
         work = work.observe_tool(
             ToolUse("t1", call_id, "run_command", {"CommandLine": "meiva", "toolSummary": summary}),
@@ -717,8 +717,8 @@ def test_provisional_running_launch_row_cleared_when_row_transitions_to_sync_don
             {
                 "name": "run_command",
                 "args": {
-                    "CommandLine": '"meiva status 9311"',
-                    "toolSummary": '"Check worker 9311 status"',
+                    "CommandLine": '"meiva status 9011"',
+                    "toolSummary": '"Check worker 9011 status"',
                 },
             }
         ],
@@ -728,7 +728,7 @@ def test_provisional_running_launch_row_cleared_when_row_transitions_to_sync_don
         "source": "MODEL",
         "type": "GENERIC",
         "status": "RUNNING",
-        "content": _bg_cmd_result("conv/task-21", "meiva status 9311"),
+        "content": _bg_cmd_result("conv/task-21", "meiva status 9011"),
     }
     done_sync_row = {
         "step_index": 21,
@@ -745,7 +745,7 @@ def test_provisional_running_launch_row_cleared_when_row_transitions_to_sync_don
     )
     [pending] = state.pending_at(NOW)
     assert pending.item_id == "conv/task-21"
-    assert pending.description == "Check worker 9311 status: meiva status 9311"
+    assert pending.description == "Check worker 9011 status: meiva status 9011"
     assert (
         list(parent_completed_commands([planner, {**running_row, "status": "DONE"}], {task_id}))
         == []

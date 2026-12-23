@@ -236,8 +236,7 @@ describe("Composer button mode dispatch", () => {
   });
   it("the tightened gap above the rule, unchanged textarea height", () => {
     // meiva:note
-
-    // and 4px here (pt-1); the user then read that line as too airy, so the two
+    // A wider gap read as too airy, so the two
     // shares are 4px (the timeline's pb-1) and 2px (this root's pt-0.5).
     // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
     renderComposerTree(<Composer {...baseProps} mode="idle" />);

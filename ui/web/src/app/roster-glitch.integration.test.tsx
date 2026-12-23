@@ -93,7 +93,7 @@ async function poll(): Promise<void> {
 
 const composerInput = () => screen.getByTestId<HTMLTextAreaElement>("composer-input");
 const card = () => screen.queryByTestId("composer-attachment-card");
-const sidebarAliases = () => ["9984", "405"].filter((alias) =>
+const sidebarAliases = () => ["9104", "305"].filter((alias) =>
   screen.queryByRole("button", { name: `#${alias}` }) !== null);
 
 async function startUpload(parts: readonly unknown[], through: "drop" | "button" = "drop"): Promise<void> {
@@ -134,7 +134,7 @@ describe.each([
     const input = composerInput();
     const reply = screen.getByText("Earlier reply");
     const aliases = sidebarAliases();
-    expect(aliases).toEqual(["9984", "405"]);
+    expect(aliases).toEqual(["9104", "305"]);
 
     host.roster = glitch;
     await poll();
@@ -166,7 +166,7 @@ it("fails closed when the Agent's own Host answers without it", async () => {
   host.roster = "removed";
   await poll();
   expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
-  expect(sidebarAliases()).toEqual(["405"]);
+  expect(sidebarAliases()).toEqual(["305"]);
   expect(screen.queryByText("Earlier reply")).toBeNull();
   expect(composerInput().disabled).toBe(true);
   expect(card()).toBeNull();

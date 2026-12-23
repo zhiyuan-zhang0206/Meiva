@@ -668,7 +668,9 @@ async def test_peer_notifications_resolve_tag_conflicts_by_node_order(
             exchange = AgentMessagePeerExchange(
                 client, lambda node: httpx.URL(urls[node]), bearer_token=_TOKEN
             )
-            relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini", "laptop-air"}))
+            relay = _bare_relay(
+                writes, exchange, peer_nodes=frozenset({"air", "mini", "laptop-air"})
+            )
             read = await relay.peer_notifications()
     assert set(seen) == {"laptop-air", "mini"}
     assert read[1] == ()

@@ -1,0 +1,70 @@
+{"t":3.0,"method":"thread/status/changed","params":{"threadId":"$thread","status":{"type":"active","activeFlags":[]}}}
+{"t":3.0,"method":"turn/started","params":{"threadId":"$thread","turn":{"id":"$turn","rootTurnId":"$turn","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1767225601,"completedAt":null,"durationMs":null}}}
+{"t":4.0,"method":"item/started","params":{"item":{"type":"userMessage","id":"00000000-0000-7000-8000-000000000020","clientId":null,"content":[{"type":"text","text":"List the even numbers, starting at 2.","text_elements":[]}],"startedAtMs":1767225606000,"completedAtMs":null},"threadId":"$thread","turnId":"$turn","startedAtMs":1767225606000}}
+{"t":5.0,"method":"item/completed","params":{"item":{"type":"userMessage","id":"00000000-0000-7000-8000-000000000020","clientId":null,"content":[{"type":"text","text":"List the even numbers, starting at 2.","text_elements":[]}],"startedAtMs":1767225606000,"completedAtMs":1767225606000},"threadId":"$thread","turnId":"$turn","completedAtMs":1767225606000}}
+{"t":9.0,"method":"item/started","params":{"item":{"type":"agentMessage","id":"msg_00000000000000000000000000000000000000000000000021","text":"","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"startedAtMs":1767225612000,"completedAtMs":null},"threadId":"$thread","turnId":"$turn","startedAtMs":1767225612000}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"2"}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"4"}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"6"}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"8"}}
+{"t":10.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":11.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"10"}}
+{"t":11.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":11.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"12"}}
+{"t":11.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":12.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"14"}}
+{"t":12.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":13.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"16"}}
+{"t":13.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":13.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"18"}}
+{"t":14.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":14.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"20"}}
+{"t":15.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":15.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"22"}}
+{"t":16.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":16.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"24"}}
+{"t":16.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":16.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"26"}}
+{"t":16.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":16.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"28"}}
+{"t":16.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":17.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"30"}}
+{"t":17.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"32"}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"34"}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"36"}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"38"}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"40"}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"42"}}
+{"t":18.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":19.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"44"}}
+{"t":19.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":19.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"46"}}
+{"t":19.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"48"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"50"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"52"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"54"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"56"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"58"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"60"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":"62"}}
+{"t":20.0,"method":"item/agentMessage/delta","params":{"threadId":"$thread","turnId":"$turn","itemId":"msg_00000000000000000000000000000000000000000000000021","delta":" "}}
+{"t":21.0,"meta":"interrupt_called"}
+{"t":22.0,"method":"thread/status/changed","params":{"threadId":"$thread","status":{"type":"idle"}}}
+{"t":22.0,"method":"turn/completed","params":{"threadId":"$thread","turn":{"id":"$turn","rootTurnId":"$turn","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1767225601,"completedAt":1767225623,"durationMs":22000}}}

@@ -262,11 +262,10 @@ def _converge_child_stat(
     except PermissionError:
         # meiva:note
         # The operating system refuses the repair: a macOS application bundle an agent
-        # built in its workspace answers a launchd job's `chmod` with EPERM (seen
-
-        # from this process, so it is skipped like any other node converge has no repair
-        # for and named in the one summary. The tree root is not such a node: a root that
-        # cannot be repaired still raises.
+        # built in its workspace answers a launchd job's `chmod` with EPERM, and a directory may not
+        # be listable. The node is not ours to fix from this process, so it is skipped like any
+        # other node converge has no repair for and named in the one summary. The tree root is not
+        # such a node: a root that cannot be repaired still raises.
         logger.debug(
             "private storage convergence skipped permission-denied path {path}", path=child
         )

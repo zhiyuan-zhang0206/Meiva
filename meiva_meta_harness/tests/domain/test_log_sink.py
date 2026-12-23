@@ -6,9 +6,8 @@ import pytest
 
 
 def test_stdlib_intercept_emit_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`StdlibInterceptHandler.emit` must never propagate (audit 2026-08-08 +
-
-    formatting TypeError inside a log call (im_bridge's `%d`-with-str-args
+    """`StdlibInterceptHandler.emit` must never propagate: stdlib `Handler.handle` has no try/except
+    around emit, so a formatting TypeError inside a log call (im_bridge's `%d`-with-str-args
     SSE reconnect crash) or a shallow call stack (`sys._getframe(6)`
     ValueError) would otherwise kill the logger's caller."""
     import logging

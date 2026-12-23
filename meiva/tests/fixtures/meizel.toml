@@ -1,0 +1,6 @@
+exports = ["host_sdk.py", "pin_agent.py", "probe_namespace.py", "replay_sdk_write.py", "scripted_chat_model.py", "sdk.py", "sdk_clients.py", "workspace.py"]
+
+[uses]
+"pin_agent.py" = ["sdk_clients.py"]
+"sdk.py" = ["sdk_clients.py"]
+"workspace.py" = ["pin_agent.py"]

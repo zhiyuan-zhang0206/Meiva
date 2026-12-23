@@ -108,13 +108,13 @@ def test_a_direct_call_writes_one_priced_usage_row(
     monkeypatch: pytest.MonkeyPatch, loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
     llm, _ = _build(monkeypatch, model_catalog)
-    monkeypatch.setitem(process_state, "agent_id", 6949)
+    monkeypatch.setitem(process_state, "agent_id", 6202)
 
     llm.invoke([HumanMessage("hello")])
 
     [row] = _usage_rows(loguru_records)
     extra = row["extra"]
-    assert extra["agent_id"] == 6949
+    assert extra["agent_id"] == 6202
     assert extra["attribution"] == "process"
     assert extra["usage_kind"] == metering.DIRECT_USAGE_KIND == "direct"
     assert extra["model"] == _MODEL

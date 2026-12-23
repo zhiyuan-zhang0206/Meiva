@@ -290,9 +290,8 @@ def rotate_by_size_or_day(
     other rotates) is unchanged from the pure-size design and stays accepted:
     the window is a single write and the lines land in the rotated file.
 
-    The day boundary is UTC midnight, not the host's local midnight (tz
-    audit, 2026-08, PR-6): the record's own tzinfo used to decide this
-    (`message.record["time"].tzinfo`, which loguru stamps from the machine's
+    The day boundary is UTC midnight, not the host's local midnight (PR-6): the record's own tzinfo
+    used to decide this (`message.record["time"].tzinfo`, which loguru stamps from the machine's
     local zone) made the split point drift per host — a Beijing host and
     a Pacific host rotated their files ~15-16 hours apart for what is
     otherwise the same calendar day everywhere else in this codebase. This

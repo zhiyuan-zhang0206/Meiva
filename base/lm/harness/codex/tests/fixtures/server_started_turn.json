@@ -1,0 +1,15 @@
+{
+  "source": "Authored sample in the format of codex app-server 0.166: a turn the server begins on its own.",
+  "frames": {
+    "start": [
+      {"method": "turn/started", "params": {"threadId": "$thread", "turn": {"id": "$turn", "status": "inProgress", "items": []}}}
+    ],
+    "activity": [
+      {"method": "item/started", "params": {"threadId": "$thread", "turnId": "$turn", "item": {"type": "commandExecution", "id": "exec-7", "command": "echo ok", "cwd": "workspace", "status": "inProgress"}}},
+      {"method": "item/completed", "params": {"threadId": "$thread", "turnId": "$turn", "item": {"type": "agentMessage", "id": "msg-7", "text": "the helper is through", "phase": "final_answer"}}}
+    ],
+    "end": [
+      {"method": "turn/completed", "params": {"threadId": "$thread", "turn": {"id": "$turn", "status": "completed", "durationMs": 5, "items": []}}}
+    ]
+  }
+}

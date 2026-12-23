@@ -181,7 +181,7 @@ def test_every_reason_a_schedule_does_not_fire_is_visible(
 
 
 def _alias(agent: UUID) -> int | None:
-    return 405 if agent == _OWNER else None
+    return 305 if agent == _OWNER else None
 
 
 async def test_a_scope_that_cannot_be_listed_is_listed_as_an_issue(
@@ -198,7 +198,7 @@ async def test_a_scope_that_cannot_be_listed_is_listed_as_an_issue(
     assert status == 200 and [entry.name for entry in snapshot.schedules] == ["report"]
     issues = [(i.scope_agent, i.agent_id, i.reason) for i in snapshot.unavailable_scopes]
     ((scope_agent, alias, reason),) = issues
-    assert (scope_agent, alias) == (str(_OWNER), 405)
+    assert (scope_agent, alias) == (str(_OWNER), 305)
     assert reason.startswith("schedules are unreadable:")
 
 

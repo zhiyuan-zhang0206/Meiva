@@ -114,11 +114,11 @@ describe("native macOS title bar hooks", () => {
   it("renders external agent label without redundant external header badges or unread pill", () => {
     render(
       <HeaderBar
-        label="an agent · Architect"
+        label="Agent #9001 · Architect"
         onOpenSidebar={vi.fn()}
       />,
     );
-    expect(screen.getByText("an agent · Architect")).toBeTruthy();
+    expect(screen.getByText("Agent #9001 · Architect")).toBeTruthy();
     expect(screen.queryByTestId("header-external-badge")).toBeNull();
     expect(screen.queryByTestId("header-external-host")).toBeNull();
     expect(screen.queryByTestId("header-external-status")).toBeNull();

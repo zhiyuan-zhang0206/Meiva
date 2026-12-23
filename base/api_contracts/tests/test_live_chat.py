@@ -21,7 +21,7 @@ _NOW = datetime(2026, 12, 16, tzinfo=UTC)
 def test_live_subagent_validates_platform_and_harness_identities() -> None:
     platform = LiveSubagent(
         agent=_AGENT,
-        alias="405",
+        alias="305",
         label="Worker",
         status="running",
         harness=Harness.CODEX,

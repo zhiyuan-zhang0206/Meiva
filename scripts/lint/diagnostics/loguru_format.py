@@ -90,9 +90,8 @@ logger as _log`, a parameter, a loop target) is ambiguous and is not checked.
 A loguru log call passing `exc_info` in any form (`exc_info=True`,
 `exc_info=exc`) is flagged: loguru has no such parameter, the kwarg rides the
 record's `extra`, and the traceback is lost — use `logger.opt(exception=True)`
-(or `logger.opt(exception=exc)` when an exception object is in hand; task
-
-there.
+(or `logger.opt(exception=exc)` when an exception object is in hand). stdlib loggers keep the kwarg:
+`exc_info` is the correct parameter there.
 
 ## Exemption
 

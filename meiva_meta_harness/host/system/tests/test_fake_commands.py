@@ -138,9 +138,9 @@ def test_a_fake_host_is_owned_by_the_user_running_the_test_unless_it_is_told_oth
 #
 # What it cannot see: a *call site* that omits the argument and then asserts a literal
 # identity (`launchctl bootstrap gui/1000 ...`). That keeps passing here and fails only
-# where the machine's uid differs — `autostart/test_registration.py` was exactly that
+# where the machine's uid differs — `autostart/test_registration.py` was exactly that. Deriving a
 # default moves the risk from the signature to the literal, so a scan of signatures says nothing
-# a scan of signatures says nothing about the assertions around them.
+# about the assertions around them.
 _PINNED_IDENTITY: dict[tuple[str, str, str], str] = {}
 _IDENTITY_PARAMETERS = frozenset({"uid", "euid", "hostname", "host_name", "os_user", "user_name"})
 _SKIPPED_DIRECTORIES = frozenset({"__pycache__", "node_modules"})

@@ -89,7 +89,7 @@ if TYPE_CHECKING:
 # What `MeivaContext.__repr__` shows of one field: its kind, never what it holds. A context is
 # the object an agent reaches for when it wants "the context", and `environ` is this process's
 # whole environment — every provider key, bot token and database URL in it. A dataclass prints
-# its fields' values, so `repr(context)` printed all of them: 192,688 characters out of one
+# its fields' values, so `repr(context)` printed all of them: a huge dump out of one
 # `meiva.help(meiva.context)`, this process's keys included. A collection shows
 # how many entries it holds, an object its type, and only a value that cannot carry a credential
 # (a number, an enum, a path) shows itself. A string never shows itself, whatever its length: a

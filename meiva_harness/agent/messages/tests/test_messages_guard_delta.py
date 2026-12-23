@@ -155,7 +155,7 @@ def test_delete_last_and_append_raises():
 
 def test_bulk_individual_removal_raises():
     """The raw reset shape (an individual RemoveMessage per message)
-    is a deletion without a wipe marker; the ruling's reset form is the
+    is a deletion without a wipe marker; the allowed reset form is the
     full-wipe class (REMOVE_ALL + re-list)."""
     before = _msgs(("a", "1"), ("b", "2"))
     write = [RemoveMessage(id="a"), RemoveMessage(id="b")]

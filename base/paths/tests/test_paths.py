@@ -1,6 +1,7 @@
 """base/paths/__init__.py unit tests — MEIVA_HOME resolution + path helpers + first-access mkdir."""
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -56,11 +57,13 @@ def test_is_default_home_of_follows_a_symlinked_spelling_of_the_same_directory(t
 
 
 def test_is_prod_install_needs_the_default_home_and_a_non_worktree_checkout(tmp_path: Path):
-    home = user_home() / ".meiva"
-    assert is_prod_install(repo=tmp_path / "Meiva", home=home)
-    assert not is_prod_install(repo=tmp_path / "Meiva" / ".worktrees" / "x", home=home)
-    assert not is_prod_install(repo=tmp_path / ".claude" / "worktrees" / "x", home=home)
-    assert not is_prod_install(repo=tmp_path / "Meiva", home=tmp_path / "scratch-home")
+    account = tmp_path / "account"
+    installed = partial(is_prod_install, user_home=account)
+    home = account / ".meiva"
+    assert installed(repo=home / "host" / "releases" / "rel-1", home=home)
+    assert not installed(repo=tmp_path / "Meiva" / ".worktrees" / "x", home=home)
+    assert not installed(repo=tmp_path / ".claude" / "worktrees" / "x", home=home)
+    assert not installed(repo=home / "host" / "releases" / "rel-1", home=tmp_path / "scratch-home")
 
 
 _DERIVED = [

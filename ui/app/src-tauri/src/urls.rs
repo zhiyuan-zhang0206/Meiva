@@ -127,6 +127,11 @@ pub fn is_private_host(url: &Url) -> bool {
     any
 }
 
+/// Whether `url` points at this computer.
+pub fn is_loopback(url: &Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
 /// Whether a same-window navigation is allowed to proceed.
 ///
 /// HTTP(S) only, and the origin must be one of the configured endpoints.

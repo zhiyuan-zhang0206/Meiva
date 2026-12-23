@@ -1,0 +1,16 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "the first input starts a background command; the second arrives while the turn the CLI opened for its report runs a command, and is absorbed there",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "num_turns": 2
+    },
+    {
+      "subtype": "success",
+      "num_turns": 2
+    }
+  ]
+}

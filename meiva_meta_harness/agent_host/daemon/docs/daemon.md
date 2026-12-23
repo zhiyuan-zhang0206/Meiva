@@ -1,0 +1,55 @@
+# Daemon contracts
+
+`base/daemon/` owns shared daemon HTTP transport, health, shutdown contracts and schedule vocabulary.
+Its component nodes describe the current contracts and implementation.
+
+`ServiceEndpoints.from_fields(read_field, runtime=...)` constructs a daemon
+endpoint table from a required field reader and runtime directory. The reader
+is called while the table is built; an existing table retains its captured
+values. The registered health-port resolver owns default ports and unknown-name
+failures for this factory. The factory reads no configuration of its own and
+infers no home. Process roots own runtime directory creation at their existing pidfile/health resource decision.
+
+`cancel_and_drain(runner, interrupted_by=...)` cancels one snapshot of loop tasks
+and joins one retained gather. A caller may identify the exact `KeyboardInterrupt`
+it already caught: a TaskGroup replay of that same object resumes the existing
+join without cancelling cleanup again. Another interrupt, `SystemExit`, and
+unknown loop failures still propagate. The default `None` consumes no replay.
+Ordinary cleanup exceptions retain their identities in the returned failure
+list; callers report them and choose their error exit code. No executor join or
+new cleanup deadline is introduced. A caller reaches `hard_exit` only after this
+drain returns and its other owned cleanup has completed.
+
+## Documented components
+
+- [Settings-free daemon HTTP transport](http-transport.md) — Settings-free daemon HTTP transport.
+
+## Loop liveness ownership
+
+`LoopProgress` and `LivenessGroup` require the caller's existing `Timers` port.
+A group shares its timer with every loop it registers. Service composition roots
+supply `SYSTEM_TIMERS`; deterministic tests supply `ManualTimers` and advance it
+between completed units. No default argument captures a monotonic function at
+import time. A completed unit refreshes progress, while a permanent wedge stays
+failed even after another beat. Wall-clock success/error timestamps retain their
+existing owner and are separate from monotonic staleness.
+
+Endpoint tests read explicit health-port values from their test environment. Health-probe tests serve real loopback HTTP, malformed
+status lines and actual pidfile errors, so the public fail-closed wrapper and
+its narrow inner parser are exercised together. A temporary Git repository
+advances after the loaded image is captured to prove health responses retain the
+process image, including an explicit unknown image; probes report that evidence
+without treating checkout changes as an unhealthy daemon.
+
+`run_until_shutdown` owns the serving loop of the memory indexer. SIGTERM and SIGINT share one stop request. The loop
+queues cancellation after the current callback, allowing health connection
+detach to update the server's connection count. Subsequent stop signals
+leave cleanup running. The handlers remain installed through the drain and
+hard exit. An interrupt that escapes loop-managed cleanup reports a failed
+shutdown. Callers keep their resource cleanup and exit-code policy. The
+runner stays open so a wedged executor cannot delay process exit.
+
+`sigterm_requests_exit` delivers the request on the loop. The request callback
+must be idempotent, since more signals can arrive during cleanup. The context
+restores the preceding handler on normal return and ignores later SIGTERM once
+it has received a stop signal.

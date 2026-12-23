@@ -144,8 +144,7 @@ def wait_for_verdict(
 ) -> int:
     """Poll check_ci until the verdict settles, then report and exit.
     Never loops silently: a persistent gh/network failure exits 3 after MAX_CONSECUTIVE_ERRORS
-    attempts with the error printed — the silent infinite loop this was built to eliminate
-    (2026-08-02, an earlier PR).
+    attempts with the error printed — the silent infinite loop this was built to eliminate.
 
     GitHub-limbo runs are named loudly as soon as they are seen and again at the
     deadline. They remain pending because no jobs executed; diagnosis cannot replace evidence.

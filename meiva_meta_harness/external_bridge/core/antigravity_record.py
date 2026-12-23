@@ -4,8 +4,8 @@ import json
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from os import stat_result
@@ -27,7 +27,7 @@ from base.lm.harness.antigravity import BackgroundState
 from base.lm.harness.antigravity.config import split_antigravity_model_effort
 from base.lm.harness.antigravity.mapping import BackgroundNotice
 from base.lm.harness.antigravity.rpc import AgySubagentInfo
-from base.lm.harness.antigravity.transcript.window import EntryParser, desktop_input_id
+from base.lm.harness.antigravity.transcript.window import EntryParser
 from base.lm.harness.session import describe
 from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
@@ -387,6 +387,14 @@ def _read_block_at(path: Path, offset: int, bound: int) -> Block:
     return block
 
 
+def _before_newer_input(block: Block, through: int) -> tuple[Block, bool]:
+    """Cut the block before the first input row that ends past `through`."""
+    for index, row in enumerate(block.rows):
+        if row.end > through and row.row.get("type") == "USER_INPUT":
+            return replace(block, rows=block.rows[:index], end=row.offset), True
+    return block, False
+
+
 @dataclass(slots=True)
 class _DescendantTranscriptState:
     file_id: str
@@ -504,6 +512,17 @@ class DescendantTranscriptTracker:
         return has_schedule, has_background
 
 
+@dataclass(frozen=True, slots=True)
+class KnownInputs:
+    """The message ids that the app's steps name, by step index.
+
+    They cover every record row that ends within the first `through` bytes.
+    """
+
+    ids: Mapping[int, str] = field(default_factory=dict[int, str])
+    through: int = 0
+
+
 @dataclass(slots=True)
 class AntigravityRecord:
     path: Path
@@ -515,7 +534,6 @@ class AntigravityRecord:
     at_end: bool = field(default=False, init=False)
     _file_id: str = field(default="", init=False)
     _anchor: str = field(default="", init=False)
-    _input_ids: set[str] = field(default_factory=set, init=False)
     parser: EntryParser = field(default_factory=lambda: EntryParser(UnreadRows()), init=False)
     projector: Projector = field(default_factory=Projector, init=False)
     background: BackgroundState = field(default_factory=_new_background_state, init=False)
@@ -545,7 +563,6 @@ class AntigravityRecord:
         self.offset = 0
         self._file_id = ""
         self._anchor = ""
-        self._input_ids.clear()
         self.parser = EntryParser(UnreadRows())
         self.projector = Projector()
         self.background = _new_background_state()
@@ -555,9 +572,12 @@ class AntigravityRecord:
         self.last_effort = None
         self._held_inputs.clear()
 
-    def has_input(self, operation_id: str) -> bool:
-        """Whether a row read so far carries the message sent under `operation_id`."""
-        return operation_id in self._input_ids
+    def size(self) -> int:
+        """The bytes that the file holds now; zero while there is no file."""
+        try:
+            return self.path.stat().st_size
+        except FileNotFoundError:
+            return 0
 
     def _observe_model(self, rows: Sequence[FileRow]) -> None:
         for row in rows:
@@ -673,26 +693,29 @@ class AntigravityRecord:
             for entry in ready
         ]
 
-    def read(self, *, live_planner_step: int | None = None) -> list[BridgePayload]:
-        """The next block of complete rows. A replaced record is read again from the start."""
+    def read(
+        self, *, inputs: KnownInputs, live_planner_step: int | None = None
+    ) -> list[BridgePayload]:
+        """The next block of complete rows. A replaced record is read again from the start.
+
+        An input row newer than `inputs` stays unread, with all that follows it.
+        """
         self.at_end = False
         before = self.path.stat()
         if self._replaced(before):
             self.reset()
         bound = before.st_size
         block = _read_block_at(self.path, self.offset, bound)
+        block, deferred = _before_newer_input(block, inputs.through)
         anchor = _anchor(self.path, block.end)
         if _changed(before, self.path.stat()):
             return []
-        self.at_end = block.end in (self.offset, bound)
-        self._input_ids.update(
-            key for row in block.rows if (key := desktop_input_id(row)) is not None
-        )
+        self.at_end = deferred or block.end in (self.offset, bound)
         entries = self.parser.entries(block.rows)
         self._observe_background(block.rows, entries)
         self._observe_model(block.rows)
         projection = self.projector.feed(entries, release_held=block.end == bound)
-        ready = self._held_inputs.consume_block(block, projection)
+        ready = self._held_inputs.consume_block(block, projection, inputs.ids)
         ready.extend(self._held_inputs.drain_live_planner(live_planner_step))
         payloads = self._render_ready(ready, media_root=self._effective_media_root())
         self.offset, self._file_id, self._anchor = block.end, _file_id(before), anchor

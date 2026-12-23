@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # tcc-preauth.sh v2 — read-only macOS TCC diagnostics for MeivaPermissionsHelper.
 #
-
 # v2 makes the stable helper app the only authorization subject and removes the
 # experimental user TCC.db write and tccd-restart paths. Direct TCC.db writes are
 # unverified on macOS 26, and Python is no longer the responsible TCC process.

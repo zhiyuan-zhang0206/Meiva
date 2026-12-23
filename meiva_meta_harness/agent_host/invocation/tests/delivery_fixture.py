@@ -176,6 +176,10 @@ class GapDriver:
         self.projected = False
         self.withdrawn: list[str] = []
 
+    async def startup(self, agent: UUID) -> tuple[int, ...]:
+        del agent
+        return ()
+
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del agent, first
         return self._session

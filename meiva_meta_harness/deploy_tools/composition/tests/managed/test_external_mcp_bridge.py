@@ -189,7 +189,7 @@ def setup_bridge_app(
         "mini",
         *((entry.agent, entry.host_node) for entry in state.config.agents),
     )
-    fleet = fleet_store(writes, (AGENT, 405))
+    fleet = fleet_store(writes, (AGENT, 305))
     entries = {entry.agent: entry for entry in state.config.agents}
     provisioned = provision(writes, state.config, home=home, user_home=user_home)
     active.update(provisioned.local_agents)
@@ -374,7 +374,7 @@ def _seed_directory(bridge: HostExternalMcpBridge) -> tuple[str, ...]:
         ),
         RosterAgent(
             agent=UUID(_TIE),
-            alias=405,
+            alias=305,
             node="air",
             label="",
             harness="codex",
@@ -416,9 +416,9 @@ async def test_authenticated_directory_schemas_filters_and_cursor(tmp_path: Path
     before = _seed_directory(bridge)
     async with mcp_client(app) as client:
         page = await _directory_round_trip(client)
-        peer = {"uuid": str(AGENT), "alias": 405, "label": None}
+        peer = {"uuid": str(AGENT), "alias": 305, "label": None}
         top = {"uuid": _TOP, "alias": 500, "label": "Hidden Lead"}
-        tie = {"uuid": _TIE, "alias": 405, "label": ""}
+        tie = {"uuid": _TIE, "alias": 305, "label": ""}
         tail = [{"uuid": str(agent), "alias": None, "label": None} for agent in (_NULL_B, _NULL_A)]
         assert page == {
             "agents": [top, tie, peer, *tail],
@@ -437,7 +437,7 @@ async def test_authenticated_directory_schemas_filters_and_cursor(tmp_path: Path
             ({"display_to_user": True}, [tie, peer, *tail], 4, None),
             ({"display_to_user": False, "query": "  LEAD  "}, [top], 1, None),
             ({"query": f" {_TOP} "}, [top], 1, None),
-            ({"query": "405"}, [tie, peer], 2, None),
+            ({"query": "305"}, [tie, peer], 2, None),
         ):
             assert await tool_call(client, "list_agents", args) == {
                 "agents": expected,
@@ -490,7 +490,7 @@ async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path:
             expect_error=True,
         )
         bad = {"name": "bad", "trigger_kind": "every", "interval_seconds": 60}
-        bad |= {"script": "print(1)", "target_agent": 405}
+        bad |= {"script": "print(1)", "target_agent": 305}
         _ = await tool_call(client, "create_schedule", bad, expect_error=True)
         mismatched = await tool_call(
             client,
@@ -500,7 +500,7 @@ async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path:
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Tick",
-                "target_agent": "405",
+                "target_agent": "305",
                 "caller": str(AGENT),
             },
             headers={"X-Meiva-Agent-UUID": str(OTHER_AGENT)},
@@ -515,7 +515,7 @@ async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path:
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Tick",
-                "target_agent": "405",
+                "target_agent": "305",
             },
         )
         sid = sched["id"]
@@ -571,7 +571,7 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
                 "name": "n",
                 "trigger_kind": "every",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "interval_seconds": 60,
                 "extra": True,
             },
@@ -582,7 +582,7 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
                 "name": "n",
                 "trigger_kind": "at",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "run_at": "2026-12-18T09:00:00",
             },
         ),
@@ -602,7 +602,7 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
                 "name": "n",
                 "trigger_kind": "every",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "interval_seconds": 60,
                 "caller": None,
             },
@@ -613,7 +613,7 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
                 "name": "n",
                 "trigger_kind": "every",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "interval_seconds": 60,
                 "caller": "01900000-0000-7000-8000-000000009999",
             },
@@ -631,16 +631,16 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
         ("get_status", {}),
         ("get_status", {"agent": "   "}),
         ("get_status", {"agent": True}),
-        ("get_status", {"agent": 405, "extra": True}),
-        ("get_status", {"agent": 405, "caller": str(AGENT)}),
+        ("get_status", {"agent": 305, "extra": True}),
+        ("get_status", {"agent": 305, "caller": str(AGENT)}),
         ("get_last_message", {}),
         ("get_last_message", {"agent": 0}),
         ("list_machines", {"extra": True}),
         ("send_message", {}),
-        ("send_message", {"caller": str(AGENT), "to": 405}),
-        ("send_message", {"caller": str(AGENT), "to": 405, "content": "   "}),
-        ("send_message", {"caller": str(AGENT), "to": 405, "content": "hi", "extra": True}),
-        ("send_message", {"caller": "", "to": 405, "content": "hi"}),
+        ("send_message", {"caller": str(AGENT), "to": 305}),
+        ("send_message", {"caller": str(AGENT), "to": 305, "content": "   "}),
+        ("send_message", {"caller": str(AGENT), "to": 305, "content": "hi", "extra": True}),
+        ("send_message", {"caller": "", "to": 305, "content": "hi"}),
         ("spawn_agent", {"caller": str(AGENT)}),
         ("spawn_agent", {"caller": str(AGENT), "model": "m"}),
         ("spawn_agent", {"caller": str(AGENT), "model": "m", "label": None}),
@@ -653,8 +653,8 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
         ),
         ("spawn_agent", {"caller": str(AGENT), "model": "m", "label": "worker", "extra": True}),
         ("interrupt_agent", {}),
-        ("interrupt_agent", {"agent": 405, "extra": True}),
-        ("interrupt_agent", {"agent": 405, "message": 1}),
+        ("interrupt_agent", {"agent": 305, "extra": True}),
+        ("interrupt_agent", {"agent": 305, "message": 1}),
     )
     for name, arguments in invalid:
         result = await _mcp_rpc(
@@ -717,7 +717,7 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Tick",
-                "target_agent": "405",
+                "target_agent": "305",
                 "caller": str(AGENT),
             },
         )
@@ -737,8 +737,8 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
                 "inline last message",
                 created_at=_bridge.clock(),
             )
-        status = await tool_call(client, "get_status", {"agent": "405"})
-        last = await tool_call(client, "get_last_message", {"agent": 405})
+        status = await tool_call(client, "get_status", {"agent": "305"})
+        last = await tool_call(client, "get_last_message", {"agent": 305})
         machines = await tool_call(client, "list_machines", {})
         assert status["uuid"] == str(AGENT) and status["status"] == "idling"
         assert last["text"] == "inline last message"
@@ -832,8 +832,8 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     async with app.router.lifespan_context(app), mcp_client(app) as client:
         resp = await client.get("/.well-known/oauth-authorization-server")
         assert _OBJ.validate_python(resp.json())["issuer"] == "https://mini.example.ts.net"
-        assert (await tool_call(client, "list_agents", {"query": "405"}))["agents"] == [
-            {"uuid": str(AGENT), "alias": 405, "label": None}
+        assert (await tool_call(client, "list_agents", {"query": "305"}))["agents"] == [
+            {"uuid": str(AGENT), "alias": 305, "label": None}
         ]
 
     async with app.router.lifespan_context(app), mcp_client(app) as client:

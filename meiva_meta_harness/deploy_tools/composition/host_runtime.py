@@ -6,7 +6,7 @@ import secrets
 import signal
 import sqlite3
 import sys
-from collections.abc import Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, timedelta
 from functools import partial
 from pathlib import Path
@@ -16,6 +16,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.system_zone import system_timezone as system_timezone_of
 from base.clock.system_zone import zone_name
 from base.daemon.shutdown import cancel_and_drain
+from base.db.sqlite.schema import SchemaVersionError
 from base.db.sqlite.write import verify_sqlite_version
 from base.host.env.agent_env import HOST_NAME_ENV
 from base.host.env.process_lifecycle import ProcessKind
@@ -64,7 +65,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness i
     MeivaHarnessConfig,
 )
 from meiva_meta_harness.agent_host.lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
-from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock, take_instance_lock
+from meiva_meta_harness.agent_host.lifecycle.fatal import report_fatal
+from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.agent_host.lifecycle.stdio import rotate_stderr_file
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig, build_browser_listener
 from meiva_meta_harness.deploy_tools.composition.host_process import serve_host
@@ -110,7 +112,9 @@ async def _run(instance: HeldInstanceLock, process: HostProcess, peer: PeerConfi
             _ = loop.remove_signal_handler(sig)
 
 
-def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
+def run_to_exit_code(
+    serving: Coroutine[object, object, None], report: Callable[[BaseException], None]
+) -> int:
     """Run the host's serving coroutine to its end; return the code the process exits with.
 
     `asyncio.Runner`, not `asyncio.run`: closing the loop waits up to CPython's 300-second
@@ -124,8 +128,8 @@ def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
     code = 0
     try:
         runner.run(serving)
-    except Exception:
-        _log.exception("Agent Host serving failed")
+    except (Exception, SchemaVersionError) as error:
+        report(error)
         code = 1
     failures = cancel_and_drain(runner)
     if failures:
@@ -187,7 +191,7 @@ def _build_meiva_harness_config(
 # The start of this process, before anything else it does. A serving host rotates an oversized
 # launchd stderr file, then opens
 # `<host home>/logs/host.jsonl`: from then on every log record goes to that file and none to stderr,
-# which keeps only crash output (an uncaught traceback, faulthandler). The file opens before the
+# which keeps the line of `report_fatal` and crash output (faulthandler). The file opens before the
 # first record, so no startup record needs buffering.
 def _start(home: Path) -> LoadedCommit:
     rotated = rotate_stderr_file(STDERR_ROTATE_BYTES)
@@ -210,10 +214,23 @@ def _start(home: Path) -> LoadedCommit:
 def main() -> None:
     args = HostArguments()
     _ = build_arg_parser().parse_args(namespace=args)
-    home = require_directory(args.home)
-    image = _start(home)
+    report = partial(report_fatal, log_file=None)
+    try:
+        home = require_directory(args.home)
+        image = _start(home)
+        report = partial(report_fatal, log_file=logs_dir(home=home) / HOST_LOG_NAME)
+        code = _serve(args, home, image, report)
+    except (Exception, SchemaVersionError) as error:
+        report(error)
+        code = 1
+    hard_exit(code)
+
+
+def _serve(
+    args: HostArguments, home: Path, image: LoadedCommit, report: Callable[[BaseException], None]
+) -> int:
     verify_sqlite_version(sqlite3.sqlite_version_info)
-    instance = take_instance_lock(home)
+    instance = HeldInstanceLock(home)
     try:
         migrate_host_db(registry_database(home), darwin=sys.platform == "darwin")
         clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
@@ -302,10 +319,9 @@ def main() -> None:
             supervisor=supervisor,
             local_token=local_token,
         )
-        code = run_to_exit_code(_run(instance, process, bootstrap.peer))
+        return run_to_exit_code(_run(instance, process, bootstrap.peer), report)
     finally:
         instance.close()
-    hard_exit(code)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # meiva:note
-# Run by `test_sdk_socket.py` in a clean interpreter launched as an agent against a socket that
+# Run by `test_sdk_socket.py` in a clean interpreter launched as agent 307 against a socket that
 # answers through the real capability service: it creates, runs and cancels schedules through
 # `meiva.schedules` and prints what came back.
 

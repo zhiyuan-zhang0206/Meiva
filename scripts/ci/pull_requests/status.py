@@ -585,10 +585,9 @@ def _attached_checks_verdict(
     # Every check attached so far has passed. Attached, though, is not the same as finished: a
     # run that is queued / in progress has attached nothing to this commit yet, so a rollup
     # carrying part of the suite — all green — is indistinguishable from a finished suite.
-
-
-    # green verdict there ends the watch early. Ask the runs API once, before any green
-    # verdict, whether more is coming.
+    # Multi-workflow repos on self-hosted runners sit in that window routinely (ALL_PASSED in ~2s
+    # while the main ci.yml run was still queued), and a green verdict there ends the watch early.
+    # Ask the runs API once, before any green verdict, whether more is coming.
     scheduled = runs_not_yet_reporting(head_sha, repo, host=host)
     if scheduled:
         result.pending.extend(scheduled)

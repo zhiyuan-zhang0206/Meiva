@@ -76,7 +76,7 @@ class DispatchPlan:
 # meiva:note
 # Agent-facing body for a crash whose stdout is empty: the honest replacement for the
 # "(no output)" fallback when the crash may have happened BEFORE the agent's code ran (a boot-crash
-# a boot-crash must never read as "ran, produced no output").
+# must never read as "ran, produced no output").
 #
 # `code_reached` is the child's own flag: False = boot-phase crash (the code was NOT executed),
 # True = the user-code phase was entered (completion is not implied), None = unknown (older

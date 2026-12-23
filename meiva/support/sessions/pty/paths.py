@@ -26,9 +26,8 @@ SUN_PATH_MAX = 100
 DEFAULT_COLS = 120
 DEFAULT_ROWS = 40
 
-# Wire-protocol payload bounds for one capture/resize request
-
-# configurable surface is only the capture *default* window
+# Wire-protocol payload bounds for one capture/resize request: protective limits, not user-facing
+# tuning knobs — the configurable surface is only the capture *default* window
 # (display.shell_capture_default_lines). The service clamps to them, and the client
 # validates against CAPTURE_MAX_LINES before dialing, so one request can never
 # ask for an unbounded payload.

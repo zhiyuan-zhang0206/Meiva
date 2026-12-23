@@ -1,0 +1,38 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "one subagent in the foreground, then a command and a second subagent in the background; each of the two background reports gets a turn the CLI starts itself",
+  "subagent_records": [
+    "a0000000000000002",
+    "a0000000000000001"
+  ],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 3,
+      "cache_creation_input_tokens": 87,
+      "cache_read_input_tokens": 357,
+      "output_tokens": 117,
+      "num_turns": 4
+    },
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 31,
+      "cache_read_input_tokens": 121,
+      "output_tokens": 41,
+      "num_turns": 1
+    },
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 32,
+      "cache_read_input_tokens": 122,
+      "output_tokens": 42,
+      "num_turns": 1
+    }
+  ]
+}

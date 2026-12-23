@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -85,7 +85,7 @@ def host_delivery(
     sdk: HostSDKServer | None,
     watch: ConversationStreams,
     usage: HostUsageServices,
-) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate, Callable[[UUID], Awaitable[None]]]:
+) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate]:
     del home
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
     if not active <= harness.settings.keys() | configured_meiva:
@@ -183,8 +183,4 @@ def host_delivery(
     for agent in active - provider_roster.keys():
         provider_roster[agent] = DEFAULT_HARNESS
 
-    async def startup(agent: UUID) -> None:
-        service.park(agent, await drivers.startup(agent))
-        service.close_left_open(agent)
-
-    return service, provider_roster, quiesce, startup
+    return service, provider_roster, quiesce

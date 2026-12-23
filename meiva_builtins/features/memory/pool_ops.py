@@ -121,10 +121,9 @@ def _tracked_notes(pool: Path) -> list[str] | None:
 
 # meiva:note
 # The notes the index does not carry: the ones `collect` skips. The generator reads the index on
-
-
-# relayed from 6111): eleven notes written, ten indexed, and neither `validate.py` nor the index
-# check said anything, because the missing note was never part of the bundle they inspect. The
+# purpose (see `collect`), and that has a silent edge -- a note written but never
+# `git add`-ed simply does not appear, while the run still reports success. Neither `validate.py` nor the index
+# check says anything, because the missing note is never part of the bundle they inspect. The
 # index stays the source and a draft stays invisible to the validator; this function exists so
 # the tool can *say* what it skipped instead of leaving the gap to be found by counting by hand.
 def untracked_notes(pool: Path) -> list[str]:

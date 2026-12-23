@@ -164,7 +164,7 @@ def make_bridge(
         writes = replace(writes, hint_client=hint_client)
     database = ensure_host_db(root / "state")
     fleet = FleetAliasStore(database, node, darwin=False, timeout_s=2, clock=time.time)
-    fleet.record({AGENT: 405})
+    fleet.record({AGENT: 305})
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(root / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -326,7 +326,7 @@ def _assert_record_free_webhook(
     jsonschema.validate(data, payload_schema)
     assert data["inbox_id"] == inbox_id
     assert data["agent_uuid"] == str(AGENT)
-    assert data["agent_alias"] == 405
+    assert data["agent_alias"] == 305
     assert data["from_principal"] == "user"
     assert "Ledger record-free" in str(data["content"])
     assert isinstance(data["created_at"], str) and data["created_at"]

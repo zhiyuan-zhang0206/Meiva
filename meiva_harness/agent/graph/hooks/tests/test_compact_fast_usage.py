@@ -28,7 +28,7 @@ async def test_compaction_preserves_fast_accounting_id(loguru_records: LogRecord
         [HumanMessage(content="history")],
         llm,
         slices,
-        agent_id=agent_uuid(228),
+        agent_id=agent_uuid(211),
         catalog=build_model_catalog(home=meiva_home()),
         now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
         inputs=TimestampPolicy.off(),
@@ -39,9 +39,8 @@ async def test_compaction_preserves_fast_accounting_id(loguru_records: LogRecord
     assert usage["extra"]["model"] == "gpt-6.1-sol-fast"
     # meiva:note
     # The row names the agent whose context is being compacted: this process serves several
-    # agents, so an ambient identity is None here and the row would read `unattributed`
-
-    assert usage["extra"]["agent_id"] == agent_uuid(228)
+    # agents, so an ambient identity is None here and the row would read `unattributed`.
+    assert usage["extra"]["agent_id"] == agent_uuid(211)
     assert usage["extra"]["attribution"] == "caller"
     # meiva:note
     # The row says what the call was, so a cost reader never has to infer a compaction from a

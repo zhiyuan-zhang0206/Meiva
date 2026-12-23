@@ -1,0 +1,16 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "the input sets a timer; when it fires, the CLI opens a turn with an `isMeta` user row (`turnOrigin` scheduled, no `origin`)",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "num_turns": 3
+    },
+    {
+      "subtype": "success",
+      "num_turns": 1
+    }
+  ]
+}

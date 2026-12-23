@@ -7,6 +7,9 @@ It reads, and prints three independent findings. Each has its own switch, and on
   session keeps the row. Without exactly one such Agent, nothing is dropped.
 - `--fill-prices`: rows that never had a price and whose model has one. Costs already there stay.
 
+The first two read only the calls of external CLIs. `skipped_rows` counts the other rows by what
+their ids start with.
+
 Before each write it puts a copy of the database and an `undo.sql` into
 `<home>/backups/usage-ledger/<time>-<switch>/<agent>/`; `sqlite3 agent.db < undo.sql` gives the
 ledger rows back as they were. The report has the size of these copies, and the command refuses to
@@ -20,7 +23,7 @@ import argparse
 import json
 import os
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -43,6 +46,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.usage_backfill import (
     booked_calls,
     missing_usage,
     session_of,
+    skipped_rows,
     turn_sessions,
     unpriced_usage,
 )
@@ -333,6 +337,13 @@ class UsageRepair:
             "written": written,
         }
 
+    def _skipped(self) -> dict[str, int]:
+        total = Counter[str]()
+        for agent in self.agents:
+            with AGENT_DB.read(self.ledgers.database(agent), timeout_s=_TIMEOUT_S) as conn:
+                total += skipped_rows(conn)
+        return dict(sorted(total.items()))
+
     def run(self, switches: Collection[Switch], *, free_bytes: int) -> dict[str, object]:
         """Report all three findings, and write those of `switches`."""
         steps: Mapping[Switch, Callable[..., dict[str, object]]] = {
@@ -349,10 +360,11 @@ class UsageRepair:
                 f"Nothing written: the backups need {backups} bytes, and twice that must be free, "
                 f"but only {free_bytes} bytes are."
             )
-        return {
+        done = {
             name: step(write=True) if name in switches else found[name]
             for name, step in steps.items()
         }
+        return {**done, "skipped_rows": self._skipped()}
 
 
 def _add(conn: Connection, rows: Sequence[HostUsageRow]) -> int:

@@ -9,10 +9,9 @@ import { cn } from "@/lib/format/utils";
 //
 // Search is a floating overlay, not an inline sidebar box —
 // a dimmed backdrop + a centered, shadowed panel (command-palette style), so
-
-// ruling): the overlay is fully independent — the sidebar list is NOT filtered
-// while typing; the query lives in the store only so the overlay input keeps
-// its text across open/close. Results are agent-id DESCENDING. Picking a
+// search stays reachable even when the sidebar is collapsed. The overlay is fully
+// independent — the sidebar list is NOT filtered while typing; the query lives in the store only so
+// the overlay input keeps its text across open/close. Results are agent-id DESCENDING. Picking a
 
 export function SidebarHeader({
   trailing,

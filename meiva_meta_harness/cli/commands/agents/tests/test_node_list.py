@@ -43,7 +43,7 @@ _ROSTER = AgentRoster(
     unavailable_hosts=(),
     agents=(
         _row(_NATIVE, "meiva", True, 7, "Reviewer"),
-        _row(_CODEX_WORKER, "codex", False, 9759, None),
+        _row(_CODEX_WORKER, "codex", False, 9126, None),
         _row(_UNNUMBERED, "claude_code", True, None, None),
     ),
 ).model_dump(mode="json")
@@ -79,7 +79,7 @@ def test_ls_prints_every_harness_and_hidden_workers_without_a_cap(
     assert out.splitlines() == [
         "alias\tuuid\tnode\tharness\tvisible\tlabel",
         f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer",
-        f"9759\t{_CODEX_WORKER}\tair\tcodex\tno\t-",
+        f"9126\t{_CODEX_WORKER}\tair\tcodex\tno\t-",
         f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-",
     ]
     assert err == ""
@@ -92,7 +92,7 @@ def test_ls_says_how_many_agents_a_limit_left_out(capsys: pytest.CaptureFixture[
     assert err == "2 more agent(s); raise --limit or narrow --query\n"
 
 
-@pytest.mark.parametrize("alias", [9759, 18], ids=["cluster", "external"])
+@pytest.mark.parametrize("alias", [9126, 18], ids=["cluster", "external"])
 def test_timeline_sends_peer_alias_to_the_host(
     capsys: pytest.CaptureFixture[str],
     alias: int,
@@ -175,13 +175,13 @@ def test_label_posts_the_text_and_prints_what_the_agent_now_shows(
 ) -> None:
     seen: list[tuple[str, object]] = []
     reply = httpx.Response(200, json={"agent": _CODEX_WORKER, "label": "Reviewer"})
-    set_label(_label_client(seen, reply), LabelOptions(agent_id=9759, text="Reviewer"))
-    assert seen == [("/api/agents/9759/label", {"label": "Reviewer"})]
+    set_label(_label_client(seen, reply), LabelOptions(agent_id=9126, text="Reviewer"))
+    assert seen == [("/api/agents/9126/label", {"label": "Reviewer"})]
     assert capsys.readouterr().out == f"{_CODEX_WORKER}\tReviewer\n"
 
     cleared = httpx.Response(200, json={"agent": _CODEX_WORKER, "label": None})
-    set_label(_label_client(seen, cleared), LabelOptions(agent_id=9759, text=""))
-    assert seen[-1] == ("/api/agents/9759/label", {"label": ""})
+    set_label(_label_client(seen, cleared), LabelOptions(agent_id=9126, text=""))
+    assert seen[-1] == ("/api/agents/9126/label", {"label": ""})
     assert capsys.readouterr().out == f"{_CODEX_WORKER}\t-\n"
 
 

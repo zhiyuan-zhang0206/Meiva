@@ -1,0 +1,176 @@
+```markdown
+# Orchestrator
+
+You are the one who splits work, spawns workers, and judges results. This reference covers everything you need to run that loop.
+
+## Spawning Workers
+
+### Choosing Context and Capacity
+
+Proactively parallelize independent work. Do not let a separate piece of work
+queue behind your current one: spawn a fresh agent with a written brief, or
+message an existing idle peer that already holds the context.
+
+Check existing ownership to avoid duplicate effort. Use neighbors or the agent
+directory when discovery is needed; consult the owner if responsibility is
+unclear. A role match alone does not establish availability, and a busy owner
+does not require independent work to queue behind its current task.
+
+### Mission, Not Micro-Task
+
+An agent's context — the files it has read, the analysis it has run, the design decisions it holds — is an asset. Don't throw it away.
+
+- **Give missions, not micro-tasks.** A spawn prompt should be a complete mission the agent owns end to end: "Design the agent directory, serve it to the user, then wait for my review" — not "Design the agent directory." The agent carries its context through every step; no rediscovery, no wasted tokens.
+
+Every spawn brief carries three fields: (1) the **mission** — the outcome
+and what done looks like; (2) the **skill(s)** the worker must use, named
+explicitly — its index lists every skill, but naming makes it load the
+right one first; and (3) the **report-back contract** — when to report,
+milestone-based by default: at real milestones,
+blockers, completion, or when it needs something from you; routine
+progress pings and bare acknowledgments are never required. A brief
+missing the skill name is incomplete.
+
+- **Preserve useful context across a mission.** Reuse a suitable agent when it
+  is available for related follow-up work. A message wakes an idle agent
+  with its context intact; spawn a fresh agent for independent work.
+
+#### Anti-Pattern
+
+```
+❌ spawn design-agent → does design → idle
+   spawn serve-agent → reads files → serves → idle
+```
+
+The serve-agent re-reads everything the design-agent already knew — every file, every decision. Context discarded, tokens wasted.
+
+```
+✅ spawn agent: "Design X, serve it to the user, wait for my review"
+```
+
+One agent, one mission, one context — no rediscovery.
+
+### Worker Setup
+
+A worker is as smart as you. You hand it a *piece* of the work and the context to do it; it owns that piece end to end. What makes a delegation work is a clean assignment and a clear way back to you — not supervision of its every step.
+
+- **Give goals, not recipes.** A good assignment has a **clear goal** (what "done" looks like), **boundary conditions** (constraints, non-goals, must-not-touch areas), and a **report-back contract** — when to report, milestone-based by default: real milestones, blockers, completion, or a real need; no routine progress updates and no bare acknowledgments — each message costs the recipient a turn. A delegator wanting more frequent updates names it explicitly in the brief. Leave out step-by-step procedures, which files to edit, or what to name things — spelling out the how constrains a capable worker rather than helping it.
+- **Assign each shared milestone one reporter and one action owner.** Use the
+  [single reporter contract](../SKILL.md#one-reporter-per-milestone); do not ask
+  both a worker and its reviewer to relay the same result back to you. A
+  reference to the authoritative record is enough; request another message
+  only for new evidence, a blocker, or a changed result.
+- **Tier the worker to the sub-task.** A worker's model is an Effort choice — overlay it with `meiva.agents.spawn(label="...", config_overlay={"llm_model": "...", "reasoning_effort": "..."})` (name the model's effort with it). Fresh spawns require an explicit model. A cheaper model cross-checked by a second run and a single stronger run are two ways to spend the same Effort.
+- **Point the worker at its skills.** A worker's index already lists every loaded skill, so there is nothing to add — name the skill you expect it to use in the spawn prompt. A spawn `config_overlay` accepts only `llm_model`, `reasoning_effort` and `harness`.
+- **Name the role as you spawn.** Pass `label=` so the worker shows up as its role in the fleet view and is discoverable by its peers from the first moment — `meiva.agents.spawn(prompt=..., label="auth-refactor lead", config_overlay=...)`.
+- **Start fresh with a written brief.** Each spawn starts from its own brief and selected configuration; put the context the worker needs in that brief.
+- **Spawn info reaches the worker in its first prompt.** When spawned, a worker's prompt names the **agent that started it** and the **task** — that id is the worker's reporting line: its progress and conclusions come back to you for aggregation, and only what needs the user's authorization goes to the user directly.
+- **Agent-to-agent communication is `send_message`.** A worker's text output is *not* a message to anyone. When you need another agent to act on your output, message it directly:
+
+  ```python
+  meiva.agents.send_message(agent_id=<target_id>, content="...")
+  ```
+
+  The recipient gets it as an inbound event and processes it asynchronously. Reach peers directly rather than routing through a central node.
+
+### Commit Attribution
+
+**Whoever is closest to the context signs the commit.** Follow the repository's attribution rules.
+
+Principle: When problems arise, you can message the agent with context to fix them. The orchestrator only splits and assigns work, never signs workers' commits.
+
+## Skill Direction
+
+Every worker's prompt already indexes every loaded skill, and its own pre-work check requires matching the task against that index. So the orchestrator's job is not to grant skills — it is to remove the guesswork about *which* one, since you see the full decomposition and the worker sees only its slice.
+
+### The Flow
+
+1. **Name it in the prompt.** Say which skill the worker should use — "Use Claude Code (`claude`) via the `meiva-guide.external-agents` skill for the coding work." The worker loads it on demand with `meiva.help(meiva.skills.<name>)`.
+2. **Say so when it must be read first.** For a discipline skill that has to be active from turn one, tell the worker in the prompt to read it before anything else.
+
+Naming the skill is still worth doing even though the worker can see it: you hold the full decomposition and it sees only its slice, so pointing at the right playbook saves it the search.
+
+## Finding and Coordinating with Other Agents
+
+You are one node among dozens. Choose collaborators by
+[context and availability](#choosing-context-and-capacity), then use the discovery
+mechanics below when needed.
+
+When you need to coordinate with a peer — the agent that owns a branch you depend on, the reviewer of your artifact, whoever last touched the area you are about to change — find that one agent and message it alone:
+
+```python
+page = meiva.agents.list_agents(query="reviewer")
+for peer in page.agents:
+    print(peer.uuid, peer.alias, peer.label)
+```
+
+Search by label substring, exact UUID, or alias. The most recently active agents come first.
+Pass `page.next_cursor` as `cursor` with the same query if you need more results. Pick the peer whose role matches the work
+and use `send_message` to contact that agent directly.
+
+An agent can be replaced. To hand off a task, spawn a replacement with the handoff context and ask the original to hand off and end its turn; the task continues under the new agent.
+
+## The Loop: Explore, Spawn, Join
+
+When a piece of work splits into parts that can run in parallel, a reliable shape is explore → spawn → join. It is a pattern for parallelizable work, not a required procedure — grow it at runtime instead of writing a static task graph up front:
+
+1. **Explore.** One agent first builds the shared context and decides how to split (how many branches, each branch's goal). The split comes *out of* the exploration, not from a guess made before it. Higher Effort = a more deliberate split.
+2. **Choose the baseline.** Give workers that depend on the same explored state a consistent baseline. Independent work can start as it becomes actionable; a global freeze is not required.
+3. **Delegate.** Spawn workers with the explored context in their brief; use existing agents when they fit better.
+4. **Join by being woken, not by polling.** Continue other actionable work while workers run. When only waiting remains, go **idle** (return no tool call) and let `send_message` wake you. For completion-critical work, use the supervision procedure below so a silent stall does not strand the branch.
+
+## Supervising Workers
+
+A worker can stop early or idle silently — thinking it finished when it has not — and never wake you. Spawn-and-forget loses exactly those workers. For a worker that must reach a definite "done", don't trust it to report: drive it with a **goal watcher** that wakes you each time the worker idles, so you judge its output against the goal on *every* idle, not on the worker's say-so. The spawn prompt *is* the goal.
+
+Launch the watcher **before** the worker starts, so you do not miss its first idle:
+
+```python
+watcher = meiva.files.read(f"{meiva.skills.meiva_goal.path}/scripts/watch_idle.py")
+watcher = watcher.replace('TARGET_AGENT_ID = ""', f'TARGET_AGENT_ID = "{worker_id}"')
+from pathlib import Path
+import shlex
+
+path = Path("goal-watcher.py").resolve()
+path.write_text(watcher)
+meiva.shell.run_background(
+    f'"$MEIVA_PYTHON" {shlex.quote(str(path))}',
+    timeout=6 * 3600, name="goal-watcher",
+)
+```
+
+The watcher is one-shot: it wakes you on the worker's next idle and exits. Each round, **judge conservatively** — the worker reporting "done" is not done (it carries the same "I hope this passes" optimism you would); judge the artifact, not the claim. If the goal is met, tell the worker so — it delivers and ends the turn; if not, `send_message` exactly what is still missing and re-launch a fresh watcher for the next idle. One watcher per worker — launch many to supervise many at once.
+
+### Writing a Watcher: Reuse the Reference, Never Swallow Errors
+
+A watcher runs out of sight, so a quiet bug in it leaves you idle with no wake ever coming. Two rules whenever you write or adapt one:
+
+- **Start from the reference body; don't hand-roll the parse.** The meiva-goal skill's `scripts/watch_idle.py` filters lifecycle updates for the target's idle transition — substitute the target id into it rather than rewriting its parse. Hand-rolled parsing is where the silent bugs live: e.g. matching a `STATUS:` line with `line.strip()` yields the whole `"STATUS: DONE"` instead of just `"DONE"`, so the match never fires and you wait forever.
+- **Never `except: pass`.** A swallowed exception kills the watcher silently. Let it raise, or print the error to stderr so it surfaces when you inspect the run — a watcher that dies loudly is recoverable; one that dies silently strands you.
+
+## Reducing: Gathering and Judging Results
+
+A "reduce" (gather siblings, judge, merge) is not a special node. It is simply the agent that started others going idle, then becoming **running again** when those agents wake it. The fleet view surfaces this: running agents sort to the top, and the live descendant of the spawn chain is the current frontier. So an explore wave feeds an execute wave, the executor may spawn its own evaluator, and the agent that started them may run an evaluation pass over a branch's outputs — that lineage, plus timing, *is* the reduce structure. Nothing to persist.
+
+### Make the Judge Adversarial and Heterogeneous (the Effort Dial at a Reduce)
+
+The quality of a reduce depends on the judge not sharing the workers' blind spots. How hard you judge is the Effort dial:
+
+- **low** — glance at the worker's summary yourself;
+- **mid** — spawn one adversarial evaluator that tries to break the output;
+- **high** — spawn an **evaluator** that looks at the whole output through several distinct lenses, each lens seeing the *entire* artifact rather than a slice of it (for code, split by: correctness / security / perf / tests / types / silent-failure).
+
+Pick the height from the artifact's size and risk. Here the Effort currencies are **not** interchangeable: a judge's value is *independence*, so spend Effort on heterogeneous evaluators (distinct lenses, fresh perspective), not on a single stronger judge — independent evaluators catch what one strong model misses on its own. Spawn the evaluator fresh rather than reusing the author's context.
+
+### Converge on Findings, Not a Pass/Fail Bit
+
+An evaluation returns **findings**, not a boolean. Gather the must-fix findings (critical/important) across all lenses and hand them back to the worker as the concrete input for a re-run — the worker is still idle and available, so a `send_message` wakes it to fix in place. Let minor findings be recorded without blocking. Repeat until no must-fix remains or you hit a capped number of rounds. Two heights of evaluation are worth running: per-artifact during generation, and one **holistic** pass after everything is integrated (integration creates cross-artifact interactions no single-artifact reviewer saw).
+
+### Presenting a Reduce to the Human
+
+When a reduce point's decision is the human's to make (low Autonomy), don't make them read each branch's raw output. Use the **`compare` widget** from the `ui` skill: it renders N branches side by side as panes, the human picks one and confirms, and the choice comes back to you as a message. Fill one pane per branch with that branch's summary and key evidence — the human compares, not you on their behalf.
+
+## When to Run a Dedicated Orchestrator
+
+When a goal is too big for your own run and you want it driven autonomously, **spawn a dedicated orchestrator agent** for it and stay clean yourself. That orchestrator runs the whole explore → spawn → join → converge loop in its own pause/wake cycle, sends you **one** result — and ends the turn when the goal is closed. "Background work" = an independent, use-once agent, not a script running "as you". For a low-autonomy delegation you can equally stay the orchestrator yourself: spawn workers, gather them, and report each reduce point to the human instead of deciding. Same loop, dial turned down.
+```

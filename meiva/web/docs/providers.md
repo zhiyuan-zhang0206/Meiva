@@ -1,0 +1,34 @@
+# meiva.web providers
+
+Parent: [meiva.web — Web Access](web.md).
+
+## Choosing
+
+Each call's provider is a constant in `meiva/web/wiring.py`; switching it is a code change:
+
+| Constant | Value | Values | Selects |
+|---|---|---|---|
+| `SEARCH_PROVIDER` | `brave` | `brave`, `deepseek` | the engine behind `search()` |
+| `FETCH_READER` | `jina` | `jina`, `deepseek` | the reader whose body `fetch()` answers from |
+| `DEEPSEEK_SEARCH_ENDPOINT` | `https://api.deepseek.com/v1/tools/search` | URL | DeepSeek Search endpoint |
+| `DEEPSEEK_FETCH_ENDPOINT` | `https://api.deepseek.com/v1/tools/fetch` | URL | DeepSeek Fetch endpoint |
+| `DEEPSEEK_MAX_RESULTS` | 50 | int | DeepSeek's own result ceiling; `count` is clamped to it |
+| `DEEPSEEK_QPS` | 5 | float | reserved request slots per second within one batch |
+
+The values stay on the incumbent pair: adding a provider must not move them. The keys (`BRAVE_API_KEY`, `JINA_API_KEY`, `DEEPSEEK_API_KEY`) are the providers' own variables, read from the SDK process's one credentials-backed `ProviderKeys` object (the host credentials file named by `host.json`, resolved through `MEIVA_NODE_HOME` at first use); no `.env` is read and no credential value rides the launch environment. Both DeepSeek tools authenticate with `DEEPSEEK_API_KEY` — the key the `deepseek-*` models already use — so a model-capable installation needs no second credential.
+
+## What a switch changes for the caller
+
+**Search.** `kind` collapses to `web`: the DeepSeek tool returns one result list, so Brave's news / videos / discussions partitions are absent (a caller sees fewer `kind` values, never an error). `snippet` is the tool's snippet, or its 600-800 character `summary` when the snippet is empty. `rerank_score`, `authority`, `date` and `site_name` have no field on `SearchResult` and are dropped. The two engines order results differently rather than one dominating: DeepSeek's reranker favours primary and official sources and repeats one site's pages; Brave surfaces more popular tutorial content, keeps the query language, and honours `freshness` while DeepSeek honours query operators such as `after:`.
+
+**Fetch.** DeepSeek's body is escaped Markdown (`\#`, `\.`, `https\:\/\/…`); `fetch()` still truncates at `max_chars` and still answers the prompt with the web-fetch model. There is no wall page to detect — an unreadable page is 403/404, surfaced as `FetchError` carrying the provider's message — so `_WALL_MARKERS` stays a Jina-path guard. Jina renders JavaScript and returns the full page including navigation; DeepSeek returns a cleaner, shorter body but does not render, and fails more often.
+
+## Request rate
+
+DeepSeek allows 5 requests per second per account across Search and Fetch and answers 429 above it, so `meiva.web` reserves DeepSeek request slots `1/DEEPSEEK_QPS` apart; a 12-wide batch waits locally before its attempts. An unthrottled batch draws 429 rejections and the retries make it slower than a paced one. The retry policy (3 attempts, exponential backoff, `Retry-After`) stays the second line of defence. Brave has no such pacing need at this workload.
+
+The deps carry the rate as a value (`qps`); `runner.py` builds one limiter per batch and every DeepSeek attempt of that batch waits for its reserved slot. A late wake-up or connection/server scheduling can compress actual request or receipt gaps: this is a reservation schedule, not a guarantee of network spacing or account-wide compliance. Two concurrent `meiva.web` calls in one process each pace themselves: the account limit is shared, the limiter is not. The limiter waits on the clock its caller hands the batch — the process clock from `meiva.web.search`/`fetch`, or a test's own `Timers` — so the spacing it enforces is a value, not the machine's own clock.
+
+The DeepSeek path authenticates with DEEPSEEK_API_KEY, clamps count to the DeepSeek result ceiling, maps each result to SearchResult with kind web and the snippet-or-summary text, waits on the batch's rate limiter before every request attempt, and raises SearchError or FetchError carrying the provider's own error message.
+
+`SEARCH_PROVIDER` and `FETCH_READER` select the provider when the deps are built, both default to the incumbent brave and jina, and a provider switch leaves the fetch answer step unchanged.

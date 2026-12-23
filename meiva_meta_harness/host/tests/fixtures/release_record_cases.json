@@ -1,0 +1,80 @@
+{
+  "valid_cases": [
+    {
+      "name": "owner_to_json_round_trips",
+      "text": "{\n  \"code_version\": 4821,\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"committed_at\": \"2026-11-02T09:21:00+00:00\",\n  \"schema\": \"meiva-source-release/v1\"\n}\n",
+      "expected": {
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "code_version": 4821,
+        "committed_at": "2026-11-02T09:21:00+00:00"
+      }
+    },
+    {
+      "name": "field_order_is_not_significant",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"schema\": \"meiva-source-release/v1\"}",
+      "expected": {
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "code_version": 4821,
+        "committed_at": "2026-11-02T09:21:00+00:00"
+      }
+    }
+  ],
+  "invalid_cases": [
+    {
+      "name": "non_json",
+      "text": "not json"
+    },
+    {
+      "name": "not_an_object",
+      "text": "[]"
+    },
+    {
+      "name": "extra_field",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"extra\": 1, \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "missing_field",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\"}"
+    },
+    {
+      "name": "wrong_schema",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"schema\": \"meiva-source-release/v0\"}"
+    },
+    {
+      "name": "short_commit",
+      "text": "{\"code_version\": 4821, \"commit\": \"abc\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "uppercase_commit",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789ABCDEF0123456789ABCDEF01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "zero_code_version",
+      "text": "{\"code_version\": 0, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "bool_code_version",
+      "text": "{\"code_version\": true, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "string_code_version",
+      "text": "{\"code_version\": \"4821\", \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00+00:00\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "naive_timestamp",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T09:21:00\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "non_utc_offset",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"2026-11-02T17:21:00+08:00\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "invalid_timestamp",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": \"yesterday\", \"schema\": \"meiva-source-release/v1\"}"
+    },
+    {
+      "name": "non_string_committed_at",
+      "text": "{\"code_version\": 4821, \"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"committed_at\": 1, \"schema\": \"meiva-source-release/v1\"}"
+    }
+  ]
+}

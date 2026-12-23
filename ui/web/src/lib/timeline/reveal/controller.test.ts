@@ -17,10 +17,10 @@ import {
   simulateReveal,
 } from "./recordings/metrics";
 import {
-  REAL_TRACE_NAMES,
+  TRACE_NAMES,
   SAMPLE_MARKDOWN,
   coalesceArrivals,
-  realArrivals,
+  traceArrivals,
   synthesizeArrivals,
   type Arrival,
   type SyntheticProfile,
@@ -246,9 +246,9 @@ describe("RevealController: Unicode", () => {
   });
 });
 
-describe("smoothing quality on real arrival traces", () => {
-  it.each(REAL_TRACE_NAMES)("%s: ends fully shown, never ahead of arrival, lag bounded", (name) => {
-    const coalesced = coalesceArrivals(realArrivals(name), 40);
+describe("smoothing quality on provider-shaped arrival traces", () => {
+  it.each(TRACE_NAMES)("%s: ends fully shown, never ahead of arrival, lag bounded", (name) => {
+    const coalesced = coalesceArrivals(traceArrivals(name), 40);
     const samples = simulateReveal(coalesced);
     const last = samples[samples.length - 1];
     expect(last.shown).toBe(last.arrived);
@@ -256,8 +256,8 @@ describe("smoothing quality on real arrival traces", () => {
     expect(maxLagMs(samples)).toBeLessThanOrEqual(REVEAL_MAX_LAG_MS);
   });
 
-  it("real Claude thinking burst (126 graphemes in 5ms): display peak rate is a fraction of the arrival spike", () => {
-    const arrivals = coalesceArrivals(realArrivals("claude_thinking_text_tool"), 40);
+  it("Claude-shaped thinking burst (over 120 graphemes in 10ms): display peak rate is a fraction of the arrival spike", () => {
+    const arrivals = coalesceArrivals(traceArrivals("claude_thinking_text_tool"), 40);
     const samples = simulateReveal(arrivals);
     const arrivalPeak = Math.max(...rateSeries(samples, 50, 1000, (s) => s.arrived));
     const displayPeak = Math.max(...rateSeries(samples, 50, 1000, (s) => s.shown));

@@ -71,10 +71,9 @@ def resolve_meiva_home() -> Path:
 # A home that carries its own `<home>/source` checkout (the production home
 # `~/.meiva`, and every unit started from source) is operated only by that
 # checkout's code: a disposable checkout driving it would bind its daemons to
-# code that disappears with the checkout (the 01:13 worktree accident, Task
-
-# `source` (a test session's temporary home, a scratch `MEIVA_HOME`) accepts any
-# checkout.
+# code that disappears with the checkout (the 01:13 worktree accident) or apply un-reviewed
+# migrations to its database. A home with no `source` (a test session's temporary home, a scratch
+# `MEIVA_HOME`) accepts any checkout.
 #
 # Both sides are compared resolved, so a symlinked or `..`-spelled path to
 # the same directory is the same checkout.
@@ -100,12 +99,6 @@ def user_home() -> Path:
 
 
 # meiva:note
-# Whether `home` is the default prod home (`~/.meiva`).
-def _is_default_home(home: Path) -> bool:
-    return is_default_home_of(Path(home).expanduser(), user_home=user_home())
-
-
-# meiva:note
 # Whether `home` is the default home of the account whose home directory is `user_home`.
 #
 # Pure: the account is a value, so a registrar that already holds its user home asks the
@@ -115,13 +108,14 @@ def is_default_home_of(home: Path, *, user_home: Path) -> bool:
 
 
 # meiva:note
-# Host-global wiring (the `~/.local/bin/meiva` symlink, the shell rc edit, the boot
-# unit) belongs to the host's one prod install, never to a dev cluster spun up from
-# a worktree: a worktree's wiring would dangle once the checkout is removed. The
-# home must be the default one too, because a dev worktree resolves its home to
-# `~/.meiva` whenever MEIVA_HOME is unset.
-def is_prod_install(*, repo: Path, home: Path) -> bool:
+# Whether code at `repo` serving `home` is the account's one installed Host.
+#
+# What the whole account shares (the built-in skills in `~/.claude`, `~/.codex` and
+# `~/.gemini`) belongs to that install. A Host with a home of its own (a test, a preview)
+# would replace the installed release's files with its own. The home alone does not decide:
+# a dev worktree resolves its home to `~/.meiva` whenever MEIVA_HOME is unset.
+def is_prod_install(*, repo: Path, home: Path, user_home: Path) -> bool:
     resolved = str(repo.resolve())
     if ".claude/worktrees" in resolved or "/.worktrees/" in resolved:
         return False
-    return _is_default_home(home)
+    return is_default_home_of(home, user_home=user_home)

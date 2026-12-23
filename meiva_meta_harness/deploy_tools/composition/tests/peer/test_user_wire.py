@@ -195,7 +195,7 @@ def _build_remote_host_relay(
     usage_b = HostUsageLedgerService(
         writes=writes_b,
         now=lambda: _NOW,
-        lookup_alias=lambda _agent: 405,
+        lookup_alias=lambda _agent: 305,
     )
     routes_b = LocalRoutes(
         writes_b,
@@ -203,7 +203,7 @@ def _build_remote_host_relay(
         {_RELAY_AGENT: harness},
         OriginPrincipal(f"user:{writes_b.node.cluster_id}"),
         projection=ProjectionReader(writes_b, now=lambda: _NOW),
-        alias_for={_RELAY_AGENT: 405}.get,
+        alias_for={_RELAY_AGENT: 305}.get,
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
         usage_activity=lambda agent, hours, authorize: usage_b.query_activity(
@@ -370,7 +370,7 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
         data_1h = _JSON_OBJ.validate_json(r_1h.content)
         cost_1h = data_1h["cost"]
         assert isinstance(cost_1h, dict)
-        assert (data_1h["agent_id"], data_1h["window_hours"], cost_1h["llm_calls"]) == (405, 1, 1)
+        assert (data_1h["agent_id"], data_1h["window_hours"], cost_1h["llm_calls"]) == (305, 1, 1)
         assert (cost_1h["tokens_in"], cost_1h["cache_hit_pct"]) == (10_000, 50.0)
         assert isinstance(cost_1h["cost_usd_subscription"], float)
         assert cost_1h["cost_usd_subscription"] > 0
@@ -468,7 +468,7 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
             "harness": "claude_code",
             "node": "mini",
             "display_to_user": True,
-            "alias": 405,
+            "alias": 305,
             "label": None,
             "last_active_at": None,
         }

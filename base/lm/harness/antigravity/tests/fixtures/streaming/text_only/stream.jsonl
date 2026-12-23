@@ -1,0 +1,5 @@
+{"t":0.0,"sent":{"id":4,"method":"session/prompt","params":{"sessionId":"$session","prompt":[{"type":"text","text":"Name the color of a ripe lemon."}]}}}
+{"t":1.0,"method":"session/update","params":{"sessionId":"$session","update":{"sessionUpdate":"usage_update","used":0,"size":1000000}}}
+{"t":2.0,"method":"session/update","params":{"sessionId":"$session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Yellow."}}}}
+{"t":3.0,"method":"session/update","params":{"sessionId":"$session","update":{"sessionUpdate":"usage_update","used":110,"size":1000000}}}
+{"t":4.0,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":10,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":5,"totalTokens":110}},"id":4}

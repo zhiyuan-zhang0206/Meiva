@@ -67,7 +67,7 @@ class _MalformedOverlayError(McpEnabledConfigError):
     """The overlay file exists but cannot be parsed — the user's explicit
     enable/disable intent is unknown, and defaulting it to "all enabled"
     would silently resurrect servers the user disabled (the fail-open default turned a corrupt file
-    P2: the fail-open default turned a corrupt file into a security-relevant
+    into a security-relevant
     state change with no visible error)."""
 
 
@@ -110,7 +110,7 @@ def read_enabled(*, home: Path) -> dict[str, bool]:
     """Read the per-machine overlay; return {server-name: enabled} for the explicit
     entries only. Absent file -> {}. A present-but-malformed file RAISES
     `McpEnabledConfigError` (fail-closed): a corrupt overlay's intent is
-    unknown, and the caller must not inherit "everything enabled" by default
+    unknown, and the caller must not inherit "everything enabled" by default. Consumers propagate
     the configuration error.
 
     A server NOT present in the returned map means "enabled" (default-on); that

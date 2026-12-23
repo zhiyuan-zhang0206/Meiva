@@ -9,7 +9,7 @@
 # `is_error=True` with `subtype="success"` and the HTTP status in `api_error_status` -- the SDK
 # documents that shape; read from the wrong fields, the 400 that ended a claude_code turn on
 # once printed `failed (success): stop_sequence`, naming a successful stop reason and a
-# successful subtype for a dead turn, while the provider's own sentence was dropped. Then on
+# successful subtype for a dead turn, while the provider's own sentence was dropped. Then
 # an `agy` turn that reported a failure without saying why printed the assistant's own
 # reply as the reason, and that drove three readers into three different wrong places -- an output
 # prefix, a CLI schema, a tool call. The reply is text the agent already read; it is evidence

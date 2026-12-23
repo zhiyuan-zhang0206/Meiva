@@ -15,7 +15,7 @@ def test_explicit_profile_is_read_as_the_external_agent() -> None:
             "MEIVA_CALLER_IDENTITY": json.dumps(
                 {"kind": "external_agent", "subject": "codex", "instance": "run-42"}
             ),
-            "MEIVA_AGENT_ID": "405",
+            "MEIVA_AGENT_ID": "305",
         }
     )
     assert caller is not None

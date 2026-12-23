@@ -25,14 +25,14 @@ def _local(agent_id: int) -> CallerFacts:
 
 
 def test_external_profile_overrides_the_inherited_local_identity() -> None:
-    facts = ActorFacts(context_supplied=False, identity=_local(405))
+    facts = ActorFacts(context_supplied=False, identity=_local(305))
 
     assert actor_before_external(facts) is None
     assert actor_after_external(facts, _CODEX).actor == _CODEX
 
 
 def test_explicit_host_context_remains_authoritative() -> None:
-    for agent_id in (405, 406):
+    for agent_id in (305, 306):
         facts = ActorFacts(context_supplied=True, identity=_local(agent_id))
         assert actor_before_external(facts) == f"agent:{agent_uuid(agent_id)}"
 
@@ -43,7 +43,7 @@ def test_the_facade_reads_the_profile_from_its_process_environment() -> None:
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {
         "local": _CODEX,
-        "explicit": f"agent:{agent_uuid(406)}",
+        "explicit": f"agent:{agent_uuid(306)}",
     }
 
 

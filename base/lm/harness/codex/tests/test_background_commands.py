@@ -11,11 +11,10 @@ from base.lm.harness.session import BackgroundKind
 
 
 # meiva:note
-# The item shape is the app-server schema's `commandExecution` thread item. The recorded real run
-# (a `unified_exec` command started with a short yield) shows the turn completing while the command's
-# item never completed, and the process living under the app-server until it exited; no recording
-# shows what the app-server says when such a command ends later, which is why the session also checks
-# the process tree.
+# The item shape is the app-server schema's `commandExecution` thread item. When a
+# `unified_exec` command is started with a short yield, the turn completes while the command's item
+# does not, and the process lives under the app-server until it exits. What the app-server says when
+# such a command ends later is not known, which is why the session also checks the process tree.
 # meiva:link base/lm/harness/codex/docs/codex.md
 def command_item(
     item_id: str = "call-1",

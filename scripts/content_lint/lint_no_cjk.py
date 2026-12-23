@@ -11,8 +11,7 @@
 #
 # ## Why
 #
-
-# repo must not contain Chinese characters at all — not "English primary", not
+# The repo must not contain Chinese characters at all — not "English primary", not
 # "Chinese only in skill descriptions". A raw CJK character anywhere in a
 # tracked file fails. There are no locale trees and no exemption.
 #

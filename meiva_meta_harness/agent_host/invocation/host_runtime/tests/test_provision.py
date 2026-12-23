@@ -99,19 +99,40 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
     assert database.read_bytes() == before
 
 
-def test_ensure_existing_agent_dbs_skips_missing_and_rejects_empty_v0(tmp_path: Path) -> None:
+def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_path: Path) -> None:
+    """The previous Host was killed between creating the file and committing its schema."""
     home = tmp_path.resolve()
     writes = fixture_host(home)
-    missing_dir = home / str(OTHER_AGENT)
-    missing_dir.mkdir()
+    unfinished = home / str(OTHER_AGENT) / "agent.db"
+    unfinished.parent.mkdir()
+    record_local(writes.node.host_db, writes.node.local_node, OTHER_AGENT)
     ensure_existing_agent_dbs(writes)
-    assert not (missing_dir / "agent.db").exists()
+    assert not unfinished.exists()
+    unfinished.touch(mode=0o600)
+    finished = (home / str(AGENT) / "agent.db").read_bytes()
 
-    empty_db = missing_dir / "agent.db"
-    empty_db.touch()
-    with pytest.raises(SchemaVersionError, match=f"version 0, expected {AGENT_DB_VERSION}"):
-        ensure_existing_agent_dbs(writes)
-    assert empty_db.stat().st_size == 0
+    ensure_existing_agent_dbs(writes)
+
+    assert list(unfinished.parent.iterdir()) == []
+    assert (home / str(AGENT) / "agent.db").read_bytes() == finished
+    config = HostConfig(
+        node="mini",
+        cluster=CLUSTER,
+        antigravity=Path("/usr/bin/false"),
+        agents=[
+            AgentConfig(
+                agent=OTHER_AGENT,
+                host_node="mini",
+                workspace=home / "workspaces" / str(OTHER_AGENT),
+                activate=True,
+                harness=Harness.ANTIGRAVITY,
+            )
+        ],
+        port=1,
+    )
+    assert OTHER_AGENT in provision(writes, config, home=home, user_home=home).local_agents
+    with writes.local_turn_transaction(OTHER_AGENT, write=False) as (_, authority):
+        assert authority.writable
 
 
 def test_bridge_home_provisions_private_workspace_and_record_free_stays_without(

@@ -65,8 +65,7 @@ class ItemStep:
 # meiva:note
 # A provider turn name this session may adopt: the name itself, and whether adopting it discards
 # the partial state gathered under an older name — a name that changed mid-turn is the provider
-# replaying another turn's transcript, and what was gathered under the old name is not ours
-#.
+# replaying another turn's transcript, and what was gathered under the old name is not ours.
 # meiva:link base/lm/harness/docs/attribution.md
 @dataclass(frozen=True, slots=True)
 class Bind:

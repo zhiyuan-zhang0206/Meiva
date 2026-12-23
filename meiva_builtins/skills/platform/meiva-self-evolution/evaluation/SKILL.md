@@ -1,0 +1,110 @@
+---
+name: evaluation
+description: "Evaluates Meiva self-evolution cases from real traces. Use when selecting replay-safe tasks, auditing evidence leakage, or grading replay results."
+---
+
+# Why evaluation is hard
+
+This is the discipline section of the
+[`meiva-self-evolution`](../SKILL.md) skill. Evaluating a skill is not a
+test-suite problem — it is a measurement problem over a real, uncontrolled
+distribution. This document states why, and the standard the parent skill's
+Evaluation Loop runs against (spawning fresh
+agents).
+
+## Real distribution, naturally scarce representativeness
+
+Eval cases are built from the user's real run traces — the dataset. Real
+usage is exactly what makes them valuable, and exactly what makes them hard:
+
+- **Real data, no ground truth.** A real trace carries no answer key. The
+  labeler (`meiva_builtins/skills/platform/meiva-self-evolution/scripts/label.py`) only detects visible breakage (corrections,
+  re-prompts, exec failures) and the rubric scores proxy
+  signals (completion, efficiency), not correctness. Nothing in a trace says
+  "this was the right output".
+- **Representative cases are naturally scarce.** Real usage is long-tailed:
+  most runs exercise a few common patterns; the interesting ones — the
+  failed/fumbled runs worth re-running — are rare. Scarcity is structural,
+  not a collection bug. Treat it as a budget on how many measurements the
+  loop can afford, not a problem to engineer away.
+- **Measurement is comparative.** With no absolute truth, a score means
+  something only as a delta: the same case under the old skill vs the edited
+  skill. That is why the loop re-runs the same case set, not fresh tasks
+  every round.
+
+## Eval cases are first-class citizens
+
+A case is a durable, reviewed asset with the same standing as the dataset
+itself — not a side input picked ad hoc when a run is needed. A case is a
+dataset record selected for re-running; case setup is
+the step where the loop's validity is decided, and it is deliberate.
+
+Acceptance standard — a case must be **strong**, **diverse**,
+**representative**:
+
+- **Strong.** The task's outcome must hinge on the skill under test: success
+  depends on reading and following the skill text, and the skill's recent
+  change plausibly affects the result. A case the skill cannot influence
+  measures nothing.
+- **Diverse.** The case set covers the skill's distinct behavior areas —
+  different instruction sections, tool paths, failure modes — instead of
+  clustering on one pattern. N near-identical cases measure one thing N
+  times.
+- **Representative.** The case is drawn from a real trace — prompt,
+  environment, and expected behavior come from what actually happened, never
+  invented — and it is replay-safe (pure read/compute), because the loop re-runs it for real.
+
+Acceptance is a review step, not an assumption: before a baseline runs, each
+case is checked against the three criteria and the set against coverage. A
+case that fails is dropped or re-derived from another trace — losing a case
+is cheaper than trusting a measurement built on a weak one.
+
+## Execution: spawn a batch of agents
+
+The loop runs a case set by spawning one fresh agent per case
+(`meiva.agents.spawn`), so each agent starts from the current skill text with no
+memory of prior runs. Spawn the whole batch up front, let the agents run, then
+score them. Each agent receives its case's task prompt and nothing else — no
+hints, no context from the original run.
+
+## Trace audit: fine-grained, anti-cheat by structure
+
+The audit reads the resulting trace, not just the score: what the agent
+actually did — tools called, files read, messages sent — is checked against
+what the task intended. A fine-grained audit is the only defense against a
+score that looks right for the wrong reason.
+
+The audit structure is layered; each layer has one responsibility and one
+leak boundary. The goal is not a complete proof of no-cheating (not
+achievable) but a **clear structure**: every layer knows what it isolates,
+and any layer not yet enforced is a named, known gap rather than an
+unexamined assumption.
+
+Three leak surfaces are the standing audit checklist — each a way a
+case-running agent could see the answer instead of doing the work:
+
+1. **Cluster memory.** Spawned eval agents share the cluster: the shared
+   memory pool (`meiva.memory`) can hold notes about the very runs being
+   evaluated (deep-dives, proposals, reports). An agent that finds "run #X
+   failed because of Y" has the case answered. Boundary: eval agents cannot
+   read evaluation-relevant memory — either they run isolated from the pool,
+   or the pool is swept for eval-relevant content before a case set runs.
+2. **Web search.** The task prompt may be searchable; an agent with
+   `meiva.web` can look up the answer instead of doing the work. Boundary:
+   eval agents' outbound network is restricted to what the task requires.
+3. **Completed-task results.** The original run's transcript and final
+   output live in the dataset (`$MEIVA_HOME/self_evolution/`) and in the
+   source agent's workspace. The source agent's final output is also
+   available through `meiva.agents.get_last_message(source).text`. An eval agent that reaches
+   any of these can copy the answer. Boundary: eval agents cannot read the
+   original run's artifacts.
+
+Spawned eval agents are ordinary cluster agents: nothing isolates their memory,
+network or file access from these surfaces. `scripts/audit.py` scans the code an
+eval run executed for reads of them.
+
+Rule of thumb: **anything an eval agent can read that a fresh user could not
+read before attempting the task is a leak.** The per-run audit is a pass over
+the agent's tool calls and touched files looking for the three leak surfaces;
+a run that touched one is invalidated (or its score read with the caveat),
+and the leak is fixed at its layer — never by blaming the agent.

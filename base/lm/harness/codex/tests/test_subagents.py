@@ -84,7 +84,7 @@ async def test_a_working_child_holds_the_session_until_it_goes_idle(tmp_path: Pa
     try:
         [held] = harness.session.background_work().items
         assert held.kind is BackgroundKind.AGENT
-        assert held.description.startswith("Say the word ALPHA")
+        assert held.description.startswith("Greet the reader")
         _child(harness, "turn/started", turn={"id": "child-turn-1", "status": "inProgress"})
         assert harness.session.background_work(), "a turn of the child keeps it held"
         _child(harness, "turn/completed", turn={"id": "child-turn-1", "status": "completed"})

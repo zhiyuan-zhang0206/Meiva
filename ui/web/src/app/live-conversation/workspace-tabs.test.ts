@@ -5,7 +5,7 @@ import { fakeBrowser, pageWrapper } from "@/lib/browser/testing";
 import { useLiveWorkspaceTabs } from "./workspace-tabs";
 
 it("keeps open files across document selection and restores the scoped source and lines from history", () => {
-  const start = "https://meiva.test/?agent_id=405";
+  const start = "https://meiva.test/?agent_id=305";
   const scope = "agent:node:3";
   const source = "host-doc:agent:3:to-user";
   const page = fakeBrowser({ href: start });

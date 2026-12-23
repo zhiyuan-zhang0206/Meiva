@@ -60,8 +60,7 @@ resolve_base() {
 if [[ "${1:-}" == --run-push-checks ]]; then
     # meiva:note
     # `prepush-branch-checks` is a manual-stage hook whose entry runs the whole manual stage, so
-    # that run selects this same hook again: every level started the next one (about 400 nested
-
+    # that run selects this same hook again: every level started the next one. The marker makes the nested run's
     # selection a no-op, so the stage can never re-enter itself, however it was started.
     if [[ -n "${_MEIVA_PREPUSH_DISPATCHING:-}" ]]; then
         exit 0

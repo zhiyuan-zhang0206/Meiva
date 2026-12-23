@@ -44,7 +44,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
     HostStatusService,
 )
-from meiva_meta_harness.agent_host.lifecycle.instance import take_instance_lock
+from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
@@ -191,7 +191,7 @@ def test_host_boot_mount_requires_host_local_prefix(
             ("POST", "/host-local/direct"): _ok,
         },
     )
-    held = take_instance_lock(tmp_path)
+    held = HeldInstanceLock(tmp_path)
     try:
         mounted = boot.mount(held, local_node="mini", darwin=False)
         assert mounted["POST", "/host-local/direct"] is _ok
@@ -209,7 +209,7 @@ def test_host_boot_mount_requires_host_local_prefix(
             waker=_CompatWake(),
             bind_routes=lambda _writes, path=bad_path: {("POST", path): _ok},
         )
-        bad_held = take_instance_lock(bad_home)
+        bad_held = HeldInstanceLock(bad_home)
         try:
             with pytest.raises(ValueError, match="/host-local/"):
                 _ = bad_boot.mount(bad_held, local_node="mini", darwin=False)

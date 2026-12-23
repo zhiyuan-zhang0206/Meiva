@@ -1,0 +1,91 @@
+---
+name: ops
+description: "Operates Meiva agent hosts and runtime sessions. Use when deploying, updating, rolling back, releasing, or inspecting a host."
+---
+
+# Meiva Ops — Host Deployment & Maintenance
+
+This sub-skill covers the operational verbs: deploying, updating, rolling back
+and inspecting an agent host, and understanding its runtime layout.
+
+## Host / Machine Model
+
+Hold this mental model once and the commands stop looking arbitrary.
+
+- The **agent host** (`meiva_meta_harness/agent_host/`) is what runs in
+  production on a machine: it runs that machine's agents, keeps each agent's
+  state in its own SQLite `agent.db`, and serves `/api/*` and the web console on
+  `:8280` (healthz on `:18281`, peer RPC on `:18282`, `meiva-root` on `:18283`;
+  the loopback Next.js server listens on `:8290`).
+  It is configured by `host.json`; all state is SQLite.
+- The **host home** (default `~/.meiva/host`) is the deployer's layout:
+  `releases/`, the `current` and `previous` release links, `host.json` (the host
+  startup configuration), `state/` (`host.db`, `agents/<uuid>/agent.db`,
+  `deploy-runs/`) and `logs/` (`host.jsonl`, the host's log, and `agent-host.err.log`, its crash
+  output). The agent host runs as a launchd
+  LaunchAgent whose plist the deployer renders.
+- A **machine** is a named box. Every agent records the machine it lives on
+  (the machine column of `meiva agents ls`); when a task needs a capability your
+  box lacks, spawn a peer on a machine that has it.
+
+
+## Start, stop, deploy and inspect
+
+`meiva stop`, `meiva start` and `meiva update` go through each Host's resident `meiva-root`.
+They act on this Host unless `--hosts` or `--all` names others. `stop` and `start` cover the
+Host, Web, sidecars and Bridges (`--skip-bridges` leaves Bridges alone) and `start` waits for
+the health checks.
+
+```bash
+meiva fleet status
+              # each Host's health, current and previous release and the commit its root loaded
+meiva update --all --ref <sha>
+              # stage the ref on every host's meiva-root; nothing switches unless every
+              # host stages; remote hosts activate first, then the local host; a host that
+              # fails its checks stays where it stopped
+```
+
+For what a planned restart does to running turns, use the shared
+`docs/conventions/operations/graceful-maintenance.md` in the Meiva source checkout.
+
+**Bring-up ordering is strict.** Agent processes are never started directly —
+they are always created through the agent host (`meiva.agents.spawn` and the
+frontend both go through it). So **the host must be up before agents are
+spawned**; a spawn issued before it is up has nowhere to land.
+
+## Update and recover
+
+Hosts are deployed with `meiva update`. Explicit user instructions and
+user-authorized maintenance or hotfix windows take precedence over the generic
+cautions below; a one-off operation the user authorized needs no PR or CI roundtrip.
+
+`meiva fleet status` and `meiva agents ls` provide observations, not permission
+to update a host.
+
+## Update safety discipline
+
+- **Merge is not runtime health.** Unless the user directs otherwise, deploy a
+  fixed SHA with user authorization for production. The `meiva update --all`
+  result per host is the verdict.
+- **Retain executing code.** Never change the checkout, interpreter or libraries
+  underneath a serving process: stage a new release and activate it, which
+  restarts the host onto it.
+- **A failed update stays put.** After a failure, read the per-host state the command
+  prints (including whether the host was left quiesced). The repository has no rollback;
+  repair the host by the runbook's manual recovery procedure outside the repository, or fix
+  the cause in a new commit and run `meiva update --all` again.
+- **Inspect the running implementation first.** A new mechanism cannot protect
+  the deployment that introduces it. Respect any explicit CI-only or
+  no-local-run constraint.
+
+## Resource Oversight
+
+Read [resource diagnosis](references/resources.md) when investigating host or
+host pressure. Identify the consumer and compare deployment thresholds
+before acting; readings alone do not authorize a production change.
+
+## Sessions
+
+Read [sessions](references/sessions.md) when inspecting session names, logs,
+environment forwarding, or shell survival. Shell sessions can continue between turns. A release
+closes the targeted agent's sessions.

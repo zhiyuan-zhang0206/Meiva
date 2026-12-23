@@ -1,0 +1,53 @@
+{
+  "meiva/tests/test_files.py": [
+    "skipif(os.geteuid() == 0)"
+  ],
+  "meiva_harness/features/code/tests/test_meiva_code_walk.py": [
+    "skipif(not subprocess.run(['which', 'git'], capture_output=True, check=False).stdout)"
+  ],
+  "meiva_harness/lm/tests/test_qwen_live_smoke.py": [
+    "skipif(not _LIVE_KEY)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_ax_actions.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_ax_selection.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_clipboard.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_drag.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_indicator.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_input.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_mouse_hold.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_observations.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+  ],
+  "meiva_meta_harness/desktop/permissions_helper/tests/permissions_helper/test_grant_prompt_once.py": [
+    "skip('swiftc is unavailable')"
+  ],
+  "scripts/provision/tests/test_apt_lock.py": [
+    "skipif(not Path('/proc').is_dir())"
+  ],
+  "scripts/tests/test_setup_worktree.py": [
+    "skip('a system uv is installed in /usr/bin')"
+  ],
+  "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_profile.py": [
+    "skip('no model declares a help doc style yet')"
+  ],
+  "tests/components/services/test_helper_child_custody_contract.py": [
+    "skipif(sys.platform != 'darwin' or shutil.which('swiftc') is None)"
+  ],
+  "tests/harness/test_ci_rerun_workflow.py": [
+    "skipif(BASH is None and sys.platform == 'darwin')"
+  ]
+}

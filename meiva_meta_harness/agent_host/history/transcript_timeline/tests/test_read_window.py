@@ -45,7 +45,7 @@ def _offsets(text: str) -> set[int]:
 def test_a_real_turn_is_named_by_the_offsets_of_its_rows(tmp_path: Path) -> None:
     text = fixture_text("basic")
     file = write(tmp_path / "basic.jsonl", text)
-    result = window(file, sent={"k1": [inbound(5)]})
+    result = window(file, sent={"basic-input": [inbound(5)]})
     items = [projected.item for projected in result.items]
     assert [item.kind for item in items] == BASIC_KINDS
     assert all(projected.offset in _offsets(text) for projected in result.items)

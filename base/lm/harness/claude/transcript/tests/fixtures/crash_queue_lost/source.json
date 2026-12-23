@@ -1,0 +1,12 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "the process is killed while one input runs and a second is only queued; both are sent again after the resume, and only the second runs",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "num_turns": 1
+    }
+  ]
+}

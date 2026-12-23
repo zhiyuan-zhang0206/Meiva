@@ -1,0 +1,17 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "one prompt, one command, one answer",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 2,
+      "cache_creation_input_tokens": 23,
+      "cache_read_input_tokens": 203,
+      "output_tokens": 43,
+      "num_turns": 2
+    }
+  ]
+}

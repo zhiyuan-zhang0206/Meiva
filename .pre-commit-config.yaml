@@ -103,9 +103,8 @@ repos:
         name: basedpyright (strict mode, branch-changed files only)
         # Use the basedpyright from the uv venv — deps are complete, no need to
         # reinstall langgraph / psycopg / redis etc. in an isolated hook env.
-        # Local runs check only the branch's own changed .py files (user
-
-        # wrapper computes merge-base(origin/main, HEAD)..HEAD itself and
+        # Local runs check only the branch's own changed .py files (no full-repo/full-suite runs
+        # locally) — the wrapper computes merge-base(origin/main, HEAD)..HEAD itself and
         # passes just those paths to basedpyright; a full-repo strict basedpyright
         # stays CI-only (`uv run basedpyright` in backend-static). always_run
         # because the scoping is internal to the script, not pre-commit's
@@ -393,10 +392,9 @@ repos:
 
       # A test that exactly asserts a value derived from a repo fixed-instant
       # constant while the derivation can reach the real clock is correct only
-
-      # pair of deterministic-red tests that each ejected the merge-queue
-      # batch. Also guards the source side: a function that accepts a clock
-      # parameter must thread it into fixed-instant window boundaries, and the
+      # until the wall clock passes the constant's boundary — the pair of deterministic-red tests
+      # that each ejected the merge-queue batch. Also guards the source side: a function that
+      # accepts a clock parameter must thread it into fixed-instant window boundaries, and the
       # test side against fixed calendar fixtures bound to window-shaped names
       # (a pinned date rots the day the window rolls past it). See
       # scripts/lint/diagnostics/time_bomb.py.

@@ -2,7 +2,7 @@
 `execute_code` run produces, plus the priority constructor and the
 parent-side placeholder for a crash that happened in a child process.
 
-Moved out of `meiva_harness/agent/graph/exec/node.py` (2026-08, exec-subprocess work) so the
+Moved out of `meiva_harness/agent/graph/exec/node.py` (exec-subprocess work) so the
 subprocess machinery (`meiva_harness/agent/graph/exec/_subprocess.py`) can construct the
 same sum type the exec node dispatches without importing `node.py` (which
 would close an import cycle once `node.py` itself imports the machinery).

@@ -182,7 +182,7 @@ describe("summarizeTurn — server-timestamp definition A", () => {
       item("tool_call", "Bash", "h10.0", { started_at: iso(0), ended_at: iso(1 * MIN) }),
       item("tool_call_output", null, "h20.0", { started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
       item("assistant_message", null, "h25.0", { reply_mode: "prefix", started_at: iso(10 * MIN), ended_at: iso(10 * MIN) }),
-      item("user_message", "agent:228", "h30.0", { started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      item("user_message", "agent:211", "h30.0", { started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
       item("tool_call", "Bash", "h40.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
       item("tool_call_output", null, "h50.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
     ];

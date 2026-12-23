@@ -16,9 +16,8 @@ from meiva_meta_harness.derived.memory_indexer import daemon as memory_indexer_d
 # The holder counts as a live daemon only once its command line names the module, which is exactly
 # what `pidfile_holds_daemon` reads. Between `Popen` returning and the child's `exec` completing the
 # pid is alive while its argv still belongs to this process, so asserting straight after the spawn
-# asks the guard before the fact it reads exists -- a loaded machine loses that race (CI shard 3/8,
-
-# faster.
+# asks the guard before the fact it reads exists -- a loaded machine loses that race (CI shard 3/8).
+# Waiting on the same predicate the guard uses makes the case deterministic instead of faster.
 def _await_argv(pid: int, module: str, timeout_s: float = 10.0) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:

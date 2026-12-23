@@ -29,11 +29,11 @@ cmd_clean() {
         die "unknown option: $force (usage: worktree.sh clean <task-name> [--force])"
     fi
 
-    # The branch setup-worktree.sh names after the task: meiva-<task>, or <task>
-    # itself when it already starts with meiva-. A custom --branch is left alone.
-    local branch="meiva-${task}"
+    # The branch setup-worktree.sh names after the task: dev/meiva-<task>, or
+    # dev/<task> when it already starts with meiva-. A custom --branch is left alone.
+    local branch="dev/meiva-${task}"
     if [[ "$task" == meiva-* ]]; then
-        branch="$task"
+        branch="dev/$task"
     fi
     local wt_path="$WORKTREE_ROOT/$task"
     local guard_script="$REPO_ROOT/scripts/host_ops/check_worktree_remove.py"
@@ -144,7 +144,7 @@ usage() {
 Usage: worktree.sh <command> [args]
 
 Commands:
-  clean  <task-name> [--force]  Remove worktree and delete its branch (meiva-<task>, or <task> when it starts with meiva-)
+  clean  <task-name> [--force]  Remove worktree and delete its branch (dev/meiva-<task>, or dev/<task> when it starts with meiva-)
   list                          List all worktrees under .worktrees/
 
 To create a worktree, run: bash scripts/setup-worktree.sh <task-name>

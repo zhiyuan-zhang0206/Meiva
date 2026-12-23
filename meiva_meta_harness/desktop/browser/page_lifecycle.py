@@ -524,7 +524,7 @@ async def _target_of_page(daemon: PageDaemon, agent_id: UUID, page_id: int) -> s
 # meiva:note
 # Handle one ``renew_page`` tool call: move the agent page's TTL deadline.
 #
-# Semantics mirror ``meiva.shell.sessions.renew`` (the shell-TTL ruling): the
+# Semantics mirror ``meiva.shell.sessions.renew``: the
 # deadline becomes ``now + ttl`` — never stacked on the old one — each call
 # grants at most 24h, and an already-passed deadline is NOT renewable (the
 # sweep owns the page; there is no renewable expired state). ``ttl`` is

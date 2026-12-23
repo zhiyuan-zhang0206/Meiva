@@ -75,7 +75,7 @@ def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
         created_at=stamp,
         updated_at=stamp,
     )
-    wire = schedule_wire(row, owner=_B, node="mini", alias_for={_B: 406, _A: 405}.get)
+    wire = schedule_wire(row, owner=_B, node="mini", alias_for={_B: 306, _A: 305}.get)
     schedule = schedules.Schedule.model_validate_json(sdk_schedule_row(wire).model_dump_json())
     with pytest.raises(ValueError, match="Extra inputs"):
         _ = sdk_schedule_row({**wire, "unexpected": 1})
@@ -83,9 +83,9 @@ def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
         _ = schedules.Schedule.model_validate({**schedule.model_dump(), "unexpected": 1})
     assert schedule.next_launch_at == stamp
     assert schedule.id == 7
-    assert (schedule.created_by_agent_uuid, schedule.created_by_alias) == (str(_B), 406)
-    assert schedule.target_agent_id == 405
-    unnamed = sdk_schedule_row(schedule_wire(row, owner=_B, node="mini", alias_for={_A: 405}.get))
+    assert (schedule.created_by_agent_uuid, schedule.created_by_alias) == (str(_B), 306)
+    assert schedule.target_agent_id == 305
+    unnamed = sdk_schedule_row(schedule_wire(row, owner=_B, node="mini", alias_for={_A: 305}.get))
     assert (unnamed.created_by_agent_uuid, unnamed.created_by_alias) == (str(_B), None)
     # A schedule created through `/mcp` names its caller too, here and in the CLI and web list.
     external = replace(row, created_by=f"external:{_B}")

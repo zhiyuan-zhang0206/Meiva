@@ -1,0 +1,69 @@
+{
+  "sun_path_max": 100,
+  "fallback_dir_template": "/tmp/meiva-mcp-{uid}",
+  "cases": [
+    {
+      "name": "short_home_uses_natural_socket",
+      "home": "/var/meiva-rt/first",
+      "cdp_port": 9222,
+      "kind": "natural",
+      "natural_path": "/var/meiva-rt/first/run/chrome-mcp.9222.sock",
+      "socket_path": "/var/meiva-rt/first/run/chrome-mcp.9222.sock",
+      "fallback_filename": null
+    },
+    {
+      "name": "short_home_other_port_uses_natural_socket",
+      "home": "/var/meiva-rt/first",
+      "cdp_port": 9333,
+      "kind": "natural",
+      "natural_path": "/var/meiva-rt/first/run/chrome-mcp.9333.sock",
+      "socket_path": "/var/meiva-rt/first/run/chrome-mcp.9333.sock",
+      "fallback_filename": null
+    },
+    {
+      "name": "boundary_length_still_uses_natural_socket",
+      "home": "/var/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cdp_port": 9222,
+      "kind": "natural",
+      "natural_path": "/var/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/run/chrome-mcp.9222.sock",
+      "socket_path": "/var/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/run/chrome-mcp.9222.sock",
+      "fallback_filename": null
+    },
+    {
+      "name": "long_home_uses_fallback_socket",
+      "home": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home",
+      "cdp_port": 9222,
+      "kind": "fallback",
+      "natural_path": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home/run/chrome-mcp.9222.sock",
+      "socket_path": "/tmp/meiva-mcp-{uid}/chrome-9222-8a2baf857a8c.sock",
+      "fallback_filename": "chrome-9222-8a2baf857a8c.sock"
+    },
+    {
+      "name": "long_home_other_port_uses_other_fallback_name",
+      "home": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home",
+      "cdp_port": 9333,
+      "kind": "fallback",
+      "natural_path": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home/run/chrome-mcp.9333.sock",
+      "socket_path": "/tmp/meiva-mcp-{uid}/chrome-9333-8a2baf857a8c.sock",
+      "fallback_filename": "chrome-9333-8a2baf857a8c.sock"
+    },
+    {
+      "name": "other_long_home_has_other_digest",
+      "home": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-295c/node-home",
+      "cdp_port": 9222,
+      "kind": "fallback",
+      "natural_path": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-295c/node-home/run/chrome-mcp.9222.sock",
+      "socket_path": "/tmp/meiva-mcp-{uid}/chrome-9222-7f2363e5d112.sock",
+      "fallback_filename": "chrome-9222-7f2363e5d112.sock"
+    },
+    {
+      "name": "unnormalized_home_uses_the_same_digest",
+      "home": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home/sub/..",
+      "cdp_port": 9222,
+      "kind": "fallback",
+      "natural_path": "/Users/Shared/.meiva-cutover-example-501/volume/metaharness-history-readonly-294c/node-home/sub/../run/chrome-mcp.9222.sock",
+      "socket_path": "/tmp/meiva-mcp-{uid}/chrome-9222-8a2baf857a8c.sock",
+      "fallback_filename": "chrome-9222-8a2baf857a8c.sock"
+    }
+  ]
+}

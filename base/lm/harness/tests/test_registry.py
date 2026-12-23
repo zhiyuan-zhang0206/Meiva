@@ -11,7 +11,7 @@ HARNESS = "claude_code"
 
 
 def record(
-    agent_id: int = 6984,
+    agent_id: int = 6201,
     *,
     session_id: str = "sess-1",
     resumes: int = 0,
@@ -34,16 +34,16 @@ def test_save_and_load_roundtrip(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
     original = record()
     registry.save(original)
-    assert registry.load(6984, harness=HARNESS) == original
+    assert registry.load(6201, harness=HARNESS) == original
 
 
 def test_save_replaces_the_previous_record_atomically(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
     registry.save(record())
     registry.save(record(session_id="sess-2", resumes=1))
-    assert registry.load(6984, harness=HARNESS) == record(session_id="sess-2", resumes=1)
+    assert registry.load(6201, harness=HARNESS) == record(session_id="sess-2", resumes=1)
     assert sorted(path.name for path in (tmp_path / "sessions").iterdir()) == [
-        "6984.claude_code.json"
+        "6201.claude_code.json"
     ]
 
 
@@ -57,12 +57,12 @@ def test_each_harness_keeps_its_own_record(tmp_path: Path) -> None:
     registry.save(record(session_id="codex-session", harness="codex"))
     registry.save(record(session_id="claude-session-2", harness="claude_code"))
 
-    claude = registry.load(6984, harness="claude_code")
-    codex = registry.load(6984, harness="codex")
+    claude = registry.load(6201, harness="claude_code")
+    codex = registry.load(6201, harness="codex")
     assert claude is not None and claude.session_id == "claude-session-2"
     assert codex is not None and codex.session_id == "codex-session"
-    assert registry.load(6984, harness="antigravity") is None
-    assert registry.load(6985, harness="codex") is None
+    assert registry.load(6201, harness="antigravity") is None
+    assert registry.load(6202, harness="codex") is None
 
 
 def test_agent_ids_that_share_a_prefix_do_not_share_records(tmp_path: Path) -> None:
@@ -78,35 +78,35 @@ def test_latest_is_the_most_recently_updated_record(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
     registry.save(record(harness="codex", updated_at="2026-10-20T08:00:00+00:00"))
     registry.save(record(harness="claude_code", updated_at="2026-10-21T08:00:00+00:00"))
-    latest = registry.latest(6984)
+    latest = registry.latest(6201)
     assert latest is not None and latest.harness == "claude_code"
     assert registry.latest(1) is None
 
 
 def test_corrupt_record_is_refused(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
-    path = registry.path(6984, HARNESS)
+    path = registry.path(6201, HARNESS)
     path.parent.mkdir(parents=True)
     path.write_text("{not json", encoding="utf-8")
     with pytest.raises(ValueError, match="not valid JSON"):
-        registry.load(6984, harness=HARNESS)
+        registry.load(6201, harness=HARNESS)
 
 
 def test_non_object_payload_is_refused(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
-    path = registry.path(6984, HARNESS)
+    path = registry.path(6201, HARNESS)
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps([6984, "sess-1"]), encoding="utf-8")
+    path.write_text(json.dumps([6201, "sess-1"]), encoding="utf-8")
     with pytest.raises(TypeError):
-        registry.load(6984, harness=HARNESS)
+        registry.load(6201, harness=HARNESS)
 
 
 def test_a_record_without_a_harness_is_refused(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
-    path = registry.path(6984, HARNESS)
+    path = registry.path(6201, HARNESS)
     path.parent.mkdir(parents=True)
     document = {
-        "agent_id": 6984,
+        "agent_id": 6201,
         "session_id": "x",
         "cwd": "/w",
         "model": "m",
@@ -115,16 +115,16 @@ def test_a_record_without_a_harness_is_refused(tmp_path: Path) -> None:
     }
     path.write_text(json.dumps(document), encoding="utf-8")
     with pytest.raises(ValueError, match="misses"):
-        registry.load(6984, harness=HARNESS)
+        registry.load(6201, harness=HARNESS)
 
 
 def test_delete_removes_every_harness_of_the_agent(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
     registry.save(record(harness="claude_code"))
     registry.save(record(harness="codex"))
-    assert registry.delete(6984) is True
-    assert registry.delete(6984) is False
-    assert registry.records(6984) == []
+    assert registry.delete(6201) is True
+    assert registry.delete(6201) is False
+    assert registry.records(6201) == []
 
 
 def test_non_positive_agent_id_is_refused(tmp_path: Path) -> None:
@@ -135,14 +135,14 @@ def test_non_positive_agent_id_is_refused(tmp_path: Path) -> None:
 
 def test_an_unusable_harness_name_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="lowercase identifier"):
-        FileSessionRegistry(tmp_path / "sessions").path(6984, "../evil")
+        FileSessionRegistry(tmp_path / "sessions").path(6201, "../evil")
 
 
 # meiva:note
 # The single-slot layout (`<agent_id>.json`) is gone from the code: the one final migration
 # converts it, and a file left in it makes a read refuse instead of looking like no session.
 # meiva:link base/lm/harness/docs/harness.md
-def single_slot(root: Path, agent_id: int = 6984, **overrides: object) -> Path:
+def single_slot(root: Path, agent_id: int = 6201, **overrides: object) -> Path:
     document: dict[str, object] = {
         "agent_id": agent_id,
         "session_id": "sess-old",
@@ -165,11 +165,11 @@ def test_a_single_slot_file_makes_read_records_and_delete_refuse(tmp_path: Path)
     single_slot(root)
     registry = FileSessionRegistry(root)
     with pytest.raises(ValueError, match="single-slot layout"):
-        registry.load(6984, harness="codex")
+        registry.load(6201, harness="codex")
     with pytest.raises(ValueError, match="single-slot layout"):
-        registry.records(6984)
+        registry.records(6201)
     with pytest.raises(ValueError, match="single-slot layout"):
-        registry.delete(6984)
+        registry.delete(6201)
 
 
 def test_the_record_carries_no_generation_and_a_record_carrying_it_is_refused(
@@ -178,14 +178,14 @@ def test_the_record_carries_no_generation_and_a_record_carrying_it_is_refused(
     registry = FileSessionRegistry(tmp_path / "sessions")
     registry.save(record())
 
-    path = registry.path(6984, HARNESS)
+    path = registry.path(6201, HARNESS)
     payload = json.loads(path.read_text())
     assert "generation" not in payload
     payload["generation"] = 5
     path.write_text(json.dumps(payload))
 
     with pytest.raises(ValueError, match=r"unknown fields.*generation"):
-        _ = registry.load(6984, harness=HARNESS)
+        _ = registry.load(6201, harness=HARNESS)
 
 
 # meiva:note
@@ -196,12 +196,12 @@ def test_a_record_still_carrying_retired_fields_is_refused(
 ) -> None:
     root = tmp_path / "sessions"
     registry = FileSessionRegistry(root)
-    registry.save(record(6984))
-    path = registry.path(6984, HARNESS)
+    registry.save(record(6201))
+    path = registry.path(6201, HARNESS)
     document = json.loads(path.read_text())
     document["background"] = [{"kind": "cron", "description": "ping", "until": None}]
     document["context_digests"] = {"meiva_memory.shared": "abc"}
     path.write_text(json.dumps(document))
 
     with pytest.raises(ValueError, match=r"unknown fields.*background.*context_digests"):
-        registry.load(6984, harness=HARNESS)
+        registry.load(6201, harness=HARNESS)

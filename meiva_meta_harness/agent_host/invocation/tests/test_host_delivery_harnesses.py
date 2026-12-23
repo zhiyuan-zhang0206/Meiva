@@ -370,17 +370,17 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
         writes,
         system_clock(),
         driver,
-        mint_selection=lambda: UUID(int=2697).hex,
+        mint_selection=lambda: UUID(int=1).hex,
         publish_item=lambda _agent, item: published.append(item),
     )
-    user_inbox = accept(writes, "rapid msg 345", InboxDelivery.STEER)
+    user_inbox = accept(writes, "rapid msg 1", InboxDelivery.STEER)
     peer_inbox = writes.accept(
         InboundRequest(
             AGENT,
             OriginPrincipal(f"agent:{AGENT}"),
             OperationKey("node-send-v2:peer-346"),
             InboxKind.PEER,
-            "peer ping 346",
+            "peer ping 2",
             delivery=InboxDelivery.STEER,
         )
     ).receipt.inbox_id

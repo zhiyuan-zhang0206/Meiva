@@ -26,7 +26,6 @@ pub(crate) struct NormalizeCase {
 pub(crate) struct AppOrigins {
     pub(crate) default_browser_port: u16,
     pub(crate) default_entry_url: String,
-    pub(crate) public_origin: String,
     #[cfg(test)]
     pub(crate) normalize_cases: Vec<NormalizeCase>,
 }
@@ -43,8 +42,4 @@ pub(crate) fn default_browser_port() -> u16 {
 
 pub(crate) fn default_entry_url() -> &'static str {
     &fixture().default_entry_url
-}
-
-pub(crate) fn public_origin() -> &'static str {
-    &fixture().public_origin
 }

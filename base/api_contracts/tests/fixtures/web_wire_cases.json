@@ -1,0 +1,533 @@
+{
+  "activity": {
+    "invalid": {
+      "agent_id": 1,
+      "applied_window_hours": null,
+      "cost": {},
+      "window_hours": null
+    },
+    "valid": {
+      "agent_id": 1,
+      "applied_window_hours": null,
+      "cost": {
+        "cache_hit_pct": null,
+        "cost_usd": 0.0,
+        "cost_usd_api": 0.0,
+        "cost_usd_subscription": 0.0,
+        "incomplete_usage_reports": 0,
+        "llm_calls": 0,
+        "tokens_cached": 0,
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "tokens_reasoning": 0,
+        "unpriced_calls": 0,
+        "unpriced_calls_api": 0,
+        "unpriced_calls_subscription": 0
+      },
+      "window_hours": null
+    }
+  },
+  "attached_send_receipt": {
+    "invalid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "attachment_payload": {},
+      "digest": "digest",
+      "inbox_id": 2,
+      "inbox_operation_id": "inbox-op-2",
+      "inserted": true,
+      "operation_key": "op-2"
+    },
+    "valid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "attachment_payload": "{\"attachments\": [{\"id\": \"00000000-0000-4000-9000-00000000f019\", \"name\": \"a.txt\", \"size\": 1, \"content_type\": \"text/plain\"}]}",
+      "digest": "digest",
+      "inbox_id": 2,
+      "inbox_operation_id": "inbox-op-2",
+      "inserted": true,
+      "operation_key": "op-2"
+    }
+  },
+  "attachment_discarded": {
+    "invalid": {
+      "discarded": false
+    },
+    "valid": {
+      "discarded": true
+    }
+  },
+  "attachment_info": {
+    "invalid": {
+      "content_type": "text/plain",
+      "id": "00000000-0000-4000-9000-00000000f019",
+      "name": "a.txt",
+      "size": 0
+    },
+    "valid": {
+      "content_type": "text/plain",
+      "id": "00000000-0000-4000-9000-00000000f019",
+      "name": "a.txt",
+      "size": 1
+    }
+  },
+  "attachment_staged": {
+    "invalid": {
+      "received": -1
+    },
+    "valid": {
+      "received": 1
+    }
+  },
+  "attachment_window": {
+    "invalid": {
+      "content_type": "text/plain",
+      "data": {},
+      "id": "00000000-0000-4000-9000-00000000f019",
+      "name": "a.txt",
+      "next_offset": null,
+      "size": 1
+    },
+    "valid": {
+      "content_type": "text/plain",
+      "data": "YQ==",
+      "id": "00000000-0000-4000-9000-00000000f019",
+      "name": "a.txt",
+      "next_offset": null,
+      "size": 1
+    }
+  },
+  "balances": {
+    "invalid": {
+      "entries": {},
+      "observed_at": "2026-12-16T00:00:00Z",
+      "unavailable_hosts": []
+    },
+    "valid": {
+      "entries": [],
+      "observed_at": "2026-12-16T00:00:00Z",
+      "unavailable_hosts": []
+    }
+  },
+  "cancel_turn_receipt": {
+    "invalid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "cancel_requested": true,
+      "turn_id": ""
+    },
+    "valid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "cancel_requested": true,
+      "turn_id": "turn-1"
+    }
+  },
+  "chat_view_receipt": {
+    "invalid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "chat_view": {}
+    },
+    "valid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "chat_view": {
+        "has_open_question": false,
+        "hidden": false,
+        "manual_unread_revision": null,
+        "seen_seq": "0",
+        "unread": false
+      }
+    }
+  },
+  "commands": {
+    "invalid": {
+      "commands": {}
+    },
+    "valid": {
+      "commands": [
+        {
+          "description": "Ship",
+          "instruction_hint": "What?",
+          "name": "ship"
+        }
+      ]
+    }
+  },
+  "compact_queued_receipt": {
+    "invalid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "kind": "completed",
+      "operation_key": "op-3"
+    },
+    "valid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "kind": "compact_queued",
+      "operation_key": "op-3"
+    }
+  },
+  "open_questions_feed": {
+    "invalid": {
+      "open": {}
+    },
+    "valid": {
+      "open": [
+        {
+          "content": null,
+          "created_at": "2026-12-16T00:00:00Z",
+          "id": 1,
+          "question": {
+            "type": "text"
+          },
+          "title": "Ship it?"
+        }
+      ]
+    }
+  },
+  "questions_changed": {
+    "invalid": {
+      "code": "questions_changed",
+      "open": {}
+    },
+    "valid": {
+      "code": "questions_changed",
+      "open": [
+        {
+          "content": null,
+          "created_at": "2026-12-16T00:00:00Z",
+          "id": 1,
+          "question": {
+            "type": "text"
+          },
+          "title": "Ship it?"
+        }
+      ]
+    }
+  },
+  "roster": {
+    "invalid": {
+      "agents": {},
+      "unavailable_hosts": []
+    },
+    "valid": {
+      "agents": [
+        {
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "alias": "1",
+          "capabilities": {
+            "attachments": true,
+            "stop": true
+          },
+          "harness": "codex",
+          "node": "node-a"
+        }
+      ],
+      "unavailable_hosts": []
+    }
+  },
+  "schedules": {
+    "invalid": {
+      "observed_at": "2026-12-16T00:00:00Z",
+      "schedules": {},
+      "unavailable_hosts": [],
+      "unavailable_scopes": []
+    },
+    "valid": {
+      "observed_at": "2026-12-16T00:00:00Z",
+      "schedules": [
+        {
+          "action": "script",
+          "agent_id": null,
+          "created_at": null,
+          "created_by_agent_uuid": null,
+          "created_by_alias": null,
+          "cron_expr": null,
+          "description": null,
+          "enabled": true,
+          "host": "node-a",
+          "id": 1,
+          "interval_seconds": 60,
+          "last_error": null,
+          "name": "Fixture",
+          "next_launch_at": null,
+          "run_at": null,
+          "schedule_key": "node-a:machine::1",
+          "scope": "machine",
+          "scope_agent": null,
+          "status": "scheduled",
+          "timeout_seconds": 30,
+          "timezone": "UTC",
+          "trigger_kind": "every",
+          "updated_at": null
+        }
+      ],
+      "unavailable_hosts": [],
+      "unavailable_scopes": []
+    }
+  },
+  "send_receipt": {
+    "invalid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "digest": "digest",
+      "inbox_id": 1,
+      "inbox_operation_id": "inbox-op-1",
+      "inserted": "true",
+      "operation_key": "op-1"
+    },
+    "valid": {
+      "agent": "0190a000-0000-7000-8000-000000000001",
+      "digest": "digest",
+      "inbox_id": 1,
+      "inbox_operation_id": "inbox-op-1",
+      "inserted": true,
+      "operation_key": "op-1"
+    }
+  },
+  "status": {
+    "invalid": {
+      "full_cluster_status": "unavailable",
+      "nodes": {},
+      "observed_at": "2026-12-16T00:00:00Z",
+      "scope": "live_node_hosts",
+      "unavailable_hosts": []
+    },
+    "valid": {
+      "full_cluster_status": "unavailable",
+      "nodes": [],
+      "observed_at": "2026-12-16T00:00:00Z",
+      "scope": "live_node_hosts",
+      "unavailable_hosts": []
+    }
+  },
+  "stream": {
+    "invalid": {
+      "delta_seq": null,
+      "item": {
+        "body_state": "available",
+        "created_at": "2026-12-21T00:00:00Z",
+        "ended_at": null,
+        "inbox_id": 1,
+        "item_id": "inbox:1",
+        "kind": "user_message",
+        "meta": {
+          "attachments": [
+            {
+              "content_type": "text/plain",
+              "id": "00000000-0000-4000-9000-00000000f019",
+              "name": "a.txt",
+              "size": 1
+            }
+          ]
+        },
+        "note_harness": null,
+        "note_type": null,
+        "parent_item_id": null,
+        "payload": "Hello",
+        "rev": "1",
+        "seq": "1",
+        "show_timestamp": true,
+        "source": "user",
+        "started_at": null,
+        "status": "completed",
+        "turn_id": null
+      },
+      "rev": 1,
+      "type": "item_upsert"
+    },
+    "valid": {
+      "delta_seq": null,
+      "item": {
+        "body_state": "available",
+        "created_at": "2026-12-21T00:00:00Z",
+        "ended_at": null,
+        "inbox_id": 1,
+        "item_id": "inbox:1",
+        "kind": "user_message",
+        "meta": {
+          "attachments": [
+            {
+              "content_type": "text/plain",
+              "id": "00000000-0000-4000-9000-00000000f019",
+              "name": "a.txt",
+              "size": 1
+            }
+          ]
+        },
+        "note_harness": null,
+        "note_type": null,
+        "parent_item_id": null,
+        "payload": "Hello",
+        "rev": "1",
+        "seq": "1",
+        "show_timestamp": true,
+        "source": "user",
+        "started_at": null,
+        "status": "completed",
+        "turn_id": null
+      },
+      "rev": "1",
+      "type": "item_upsert"
+    }
+  },
+  "timeline": {
+    "invalid": {
+      "active_turn_id": null,
+      "head_rev": "1",
+      "head_seq": "1",
+      "items": {},
+      "next_after_seq": null,
+      "next_before_seq": null,
+      "run_status": "idle",
+      "server_now": "2026-12-21T00:00:00Z"
+    },
+    "valid": {
+      "active_turn_id": null,
+      "head_rev": "1",
+      "head_seq": "1",
+      "items": [
+        {
+          "body_state": "available",
+          "created_at": "2026-12-21T00:00:00Z",
+          "ended_at": null,
+          "inbox_id": 1,
+          "item_id": "inbox:1",
+          "kind": "user_message",
+          "meta": {
+            "attachments": [
+              {
+                "content_type": "text/plain",
+                "id": "00000000-0000-4000-9000-00000000f019",
+                "name": "a.txt",
+                "size": 1
+              }
+            ]
+          },
+          "note_harness": null,
+          "note_type": null,
+          "parent_item_id": null,
+          "payload": "Hello",
+          "rev": "1",
+          "seq": "1",
+          "show_timestamp": true,
+          "source": "user",
+          "started_at": null,
+          "status": "completed",
+          "turn_id": null
+        }
+      ],
+      "next_after_seq": null,
+      "next_before_seq": null,
+      "run_status": "idle",
+      "server_now": "2026-12-21T00:00:00Z"
+    }
+  },
+  "usage": {
+    "invalid": {
+      "activity": null,
+      "anthropic_cost_usd": null,
+      "as_of": "2026-12-16T00:00:00Z",
+      "attention": null,
+      "cost_usd": null,
+      "google_cost_usd": null,
+      "node": "node-a",
+      "openai_cost_usd": null,
+      "recording_since": "2026-12-16T00:00:00Z",
+      "running": 0,
+      "scope": "live_host_usage",
+      "subscription_cost_usd": null,
+      "tokens": null,
+      "unavailable_hosts": [],
+      "window_hours": -1
+    },
+    "valid": {
+      "activity": null,
+      "anthropic_cost_usd": null,
+      "as_of": "2026-12-16T00:00:00Z",
+      "attention": null,
+      "cost_usd": null,
+      "google_cost_usd": null,
+      "node": "node-a",
+      "openai_cost_usd": null,
+      "recording_since": "2026-12-16T00:00:00Z",
+      "running": 0,
+      "scope": "live_host_usage",
+      "subscription_cost_usd": null,
+      "tokens": null,
+      "unavailable_hosts": [],
+      "window_hours": 0
+    }
+  },
+  "workspace_chunk": {
+    "invalid": {
+      "content_base64": {},
+      "content_type": "text/plain",
+      "name": "a.txt",
+      "next_offset": null,
+      "size": 1,
+      "version": "fixture"
+    },
+    "valid": {
+      "content_base64": "YQ==",
+      "content_type": "text/plain",
+      "name": "a.txt",
+      "next_offset": null,
+      "size": 1,
+      "version": "fixture"
+    }
+  },
+  "workspace_document": {
+    "invalid": {
+      "content": {},
+      "modified_at": null
+    },
+    "valid": {
+      "content": null,
+      "modified_at": null
+    }
+  },
+  "workspace_file": {
+    "invalid": {
+      "binary": false,
+      "content": "a",
+      "extension": ".txt",
+      "modified_at": "2026-12-16T00:00:00Z",
+      "name": "a.txt",
+      "path": "a.txt",
+      "root": {},
+      "size": 1
+    },
+    "valid": {
+      "binary": false,
+      "content": "a",
+      "extension": ".txt",
+      "modified_at": "2026-12-16T00:00:00Z",
+      "name": "a.txt",
+      "path": "a.txt",
+      "root": {
+        "agent_id": null,
+        "kind": "workspace",
+        "path": ""
+      },
+      "size": 1
+    }
+  },
+  "workspace_listing": {
+    "invalid": {
+      "entries": {},
+      "parent": null,
+      "path": "",
+      "root": {
+        "agent_id": null,
+        "kind": "workspace",
+        "path": ""
+      },
+      "truncated": false
+    },
+    "valid": {
+      "entries": [],
+      "parent": null,
+      "path": "",
+      "root": {
+        "agent_id": null,
+        "kind": "workspace",
+        "path": ""
+      },
+      "truncated": false
+    }
+  }
+}

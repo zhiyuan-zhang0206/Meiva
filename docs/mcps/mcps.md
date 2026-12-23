@@ -1,0 +1,57 @@
+# MCP Integrations
+
+This node covers Meiva's agents as MCP clients. The inbound direction (external
+clients driving the cluster) is each host's `/mcp` endpoint:
+[External model MCP](../../meiva_meta_harness/browser_http/external_mcp/README.md).
+
+## What It Is
+MCP (Model Context Protocol) integrations let agents call external tool servers. Agents invoke tools as `meiva.mcps.<server>.<tool>(...)` — calls serialize into **custom newline-delimited JSON** (`{id,method,params}` → `{id,ok,result|error}`, `meiva_meta_harness/entrypoints/mcp_server.py`) over a Unix socket to the **shared per-machine MCP daemon** (the Host's `mcp-daemon` sidecar) managing connections to each server. **Standard JSON-RPC is only used for the daemon↔MCP server hop** — over stdio for local servers (`command`) or Streamable HTTP for remote ones (`url`).
+
+## Core Responsibilities
+- **Tool discovery**: config **lazy reloaded** on every call (`_load_config`); tool lists lazy-loaded on first access (daemon → 24h disk cache for metadata only), `__all_for_meiva__` prioritizes cache so `help()` triggers no connections — **not a one-time startup load**
+- **Tool invocation**: `meiva.mcps.<server>.<tool>(**kwargs)` — sync wrapper over async Unix-socket communication
+- **Content handling**: `_call_text` joins returned text and returns it as it is (`meiva/mcps/_tools.py:call_text`); nothing scans or marks a tool result, its arguments, or `raw` / `_call_raw` images/structuredContent
+- **Daemon required**: missing or unreachable daemon fails execution. Tool discovery may use cached metadata; the SDK never starts a local MCP server.
+
+## Architecture
+```
+agent process ←─Unix socket─→ shared MCP daemon (per machine) ←─stdio─→ local MCP server (child process)
+                                              ├─Streamable HTTP─→ remote MCP server (url endpoint)
+                                              └─Unix socket─→ browser-mcp service (chrome)
+```
+- **One daemon per machine** (not per agent): sessions are isolated **per client connection** — each agent's connection owns its session cache and its MCP server children; connection close releases them
+- **Server subprocess sharing**: a server's `.mcp.json` may declare `"shared"` to avoid one stdio child per agent — `"shared": "browser"` (chrome) dials the browser-mcp service's line protocol directly (no child at all, which saves its memory for every agent); `"shared": true` (x) keeps one daemon-wide stdio child for every connection, serialized per server. Remote (`url`) servers spawn no child by construction — the endpoint is dialed per connection
+- Tool schema docstrings render in `meiva.help(meiva.mcps.<server>)`
+
+## Configuration Sources (two layers merged, later overrides earlier)
+The `.mcp.json` layers, `~/.meiva/mcp_enabled.json` enable control, `requires` preconditions, and remote-server auth (headers / OAuth 2.1) are documented in [MCP Configuration Sources](configuration.md); the flow itself (discovery → browser → callback → token storage) in [MCP OAuth 2.1 Flow](oauth.md).
+
+## Installation & Startup Form
+Native vs installed (mirroring skills), the relative-path `.mcp.json` startup form, per-layer `server_cwd`, and why not `uv run`: [MCP Installation & Startup Form](installation-startup.md).
+
+## Key Dependencies
+- [External model MCP](../../meiva_meta_harness/browser_http/external_mcp/README.md) — the inbound direction: this cluster as an MCP server (`/mcp`)
+- [MCP Daemon](../../meiva_harness/agent/docs/mcp-daemon.md) — MCP daemon subprocess management
+- [Agent State](../../meiva_harness/agent/docs/state.md) — agent identity for socket path
+
+## Entry Points
+- `meiva/mcps/__init__.py` — agent-facing tool invocation interface
+- `meiva/mcps/config.py` — config loading, two-layer merging
+- `meiva/mcps/oauth.py` — OAuth 2.1 authorization-code + PKCE client builder (browser flow, loopback callback, per-server token storage)
+- `meiva_meta_harness/entrypoints/mcp_server.py` — **shared daemon process main loop** (`python -m meiva_meta_harness.entrypoints.mcp_server`): binds the shared Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`) and manages every MCP server's session for every agent connection (per-connection isolation + `"shared"` server buckets)
+- `meiva/mcps/browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path; process-less replacement for `meiva_meta_harness.desktop.browser.mcp_wrapper`)
+- `meiva_meta_harness/cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
+- `meiva/support/packages/mcp_enabled.py` — enable/disable configuration management
+- `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` — the daemon dials the browser-mcp service directly; the `meiva_meta_harness.desktop.browser.mcp_wrapper` stdio bridge remains the declared command and the bridge the host turn provider launches); scanned by `meiva/mcps/config.py:builtin_mcp_paths()`
+
+## Current MCP Servers
+| Server | Type | Purpose | Expand |
+|--------|------|------|------|
+| chrome | native (built-in) | Drive a logged-in Chrome browser: navigation, click, form fill, screenshot, DOM/console reading | [Chrome MCP — native Chrome + chrome-devtools-mcp upstream](../../meiva_builtins/mcps/docs/chrome/chrome.md) |
+| x | machine config (`meiva mcp add`, with `--env X_BEARER_TOKEN=<token>`) | X (Twitter) search/post/timeline — bridge to X's hosted MCP, tool set determined by X | — |
+
+## Notes
+- MCP is the only mechanism for agents to reach external processes — all other capabilities run in the `execute_code` sandbox
+- Daemon crash does not kill the agent — next MCP call raises `MCPConnectError`
+- Tool schemas cached on disk 24h, reducing startup round-trips
+- The official `mcp` SDK is pinned `>=2.0.0,<3` (2026-07-28 protocol revision): SDK field names are snake_case (`input_schema` / `is_error` / `structured_content`); the daemon serializes content with `by_alias=True`, so the agent-facing wire protocol stays camelCase (unchanged from pre-v2)

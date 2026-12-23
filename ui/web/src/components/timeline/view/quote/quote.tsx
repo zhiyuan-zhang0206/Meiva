@@ -118,8 +118,7 @@ function selectedLineRects(range: MeasurableRange): DOMRect[] {
 // see — the last selected character when the whole selection is in view — and stays inside the
 // visible band, so it never slides under the header bar or the composer dock. It is recomputed from
 // the live range on every scroll and resize: a selection that leaves view keeps its menu hidden, not
-
-
+// dismissed, and the menu returns where the selection is once it scrolls back (matching ChatGPT).
 export function quotePopoverPlacement(
   range: MeasurableRange,
   { frame, topInset, bottomInset }: QuoteViewport,

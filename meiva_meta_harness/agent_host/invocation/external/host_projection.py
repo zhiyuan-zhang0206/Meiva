@@ -423,15 +423,14 @@ def startup_external_scan(
 
 
 def verify_external_turn(
-    conn: Connection,
     source: ExternalRecordSource,
+    keys: Sequence[str],
     *,
     session_id: str,
     turn_key: str,
     now: datetime,
 ) -> None:
     """Verify that the provider record still holds the projected completed turn."""
-    keys = record_input_keys(conn)
     scan = scan_external_record(source, session_id, keys, now=now, writer_alive=True)
     if any(
         observation.turn_key == turn_key and observation.status is ProjectedTurnStatus.COMPLETED

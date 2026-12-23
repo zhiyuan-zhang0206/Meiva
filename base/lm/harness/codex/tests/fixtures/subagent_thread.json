@@ -1,0 +1,137 @@
+{
+ "source": "Authored sample in the format of codex app-server 0.166: one spawned child thread, and a thread that belongs to nobody here.",
+ "frames": {
+  "spawn": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "$thread",
+     "turnId": "$turn",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "call-spawn",
+      "tool": "spawnAgent",
+      "status": "inProgress",
+      "senderThreadId": "$thread",
+      "receiverThreadIds": [],
+      "prompt": "Greet the reader, run `echo ok`, sign off.",
+      "agentsStates": {}
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "$thread",
+     "turnId": "$turn",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "call-spawn",
+      "tool": "spawnAgent",
+      "status": "completed",
+      "senderThreadId": "$thread",
+      "receiverThreadIds": [
+       "child-thread-1"
+      ],
+      "prompt": "Greet the reader, run `echo ok`, sign off.",
+      "agentsStates": {
+       "child-thread-1": {
+        "status": "pendingInit",
+        "message": null
+       }
+      }
+     }
+    }
+   }
+  ],
+  "child": [
+   {
+    "method": "thread/status/changed",
+    "params": {
+     "threadId": "child-thread-1",
+     "status": {
+      "type": "active",
+      "activeFlags": []
+     }
+    }
+   },
+   {
+    "method": "turn/started",
+    "params": {
+     "threadId": "child-thread-1",
+     "turn": {
+      "id": "child-turn-1",
+      "status": "inProgress",
+      "items": []
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "child-thread-1",
+     "turnId": "child-turn-1",
+     "item": {
+      "type": "agentMessage",
+      "id": "m1",
+      "text": "Hello.",
+      "phase": "commentary"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "child-thread-1",
+     "turnId": "child-turn-1",
+     "item": {
+      "type": "commandExecution",
+      "id": "c1",
+      "command": "/bin/bash -lc 'echo ok'",
+      "status": "completed"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "child-thread-1",
+     "turnId": "child-turn-1",
+     "item": {
+      "type": "agentMessage",
+      "id": "m2",
+      "text": "Goodbye",
+      "phase": "final_answer"
+     }
+    }
+   },
+   {
+    "method": "turn/completed",
+    "params": {
+     "threadId": "child-thread-1",
+     "turn": {
+      "id": "child-turn-1",
+      "status": "completed",
+      "durationMs": 3000,
+      "items": []
+     }
+    }
+   }
+  ],
+  "stranger": [
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "unrelated-thread",
+     "turnId": "t9",
+     "item": {
+      "type": "agentMessage",
+      "id": "m9",
+      "text": "not ours",
+      "phase": "final_answer"
+     }
+    }
+   }
+  ]
+ }
+}

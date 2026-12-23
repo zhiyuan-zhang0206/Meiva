@@ -2,7 +2,7 @@
 // The arrow's ride to the tail is timed here rather than by the browser's smooth scroll, whose
 // duration grows with the distance without bound ("sometimes it reaches the
 // bottom very slowly"). The ride's length grows linearly with the distance, RIDE_PX_PER_MS, and never
-// exceeds RIDE_MAX_MS: whatever the distance, the reader is at the bottom within a second (user
+// exceeds RIDE_MAX_MS: whatever the distance, the reader is at the bottom within a second.
 // RIDE_MIN_MS keeps a short hop visible as motion rather than a jump.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
 export const RIDE_MAX_MS = 1000;

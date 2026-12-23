@@ -3,8 +3,7 @@
 A hard cancel (SIGTERM / restart / stop -> asyncio.CancelledError) can leave an
 AIMessage(tool_use) without its ToolMessage, or a ToolMessage without a
 preceding AIMessage(tool_use). Resuming either API-invalid history causes
-Anthropic-compat providers to reject every turn with 400 (an agent 2026-06-06;
-an agent 2026-07-13; an agent 2026-08-31).
+Anthropic-compat providers to reject every turn with 400.
 
 Covers `meiva_harness/agent/hooks/repair.py`: the shared helper and the before_llm hook, which
 is the only repair pass (there is no boot-time pass).
@@ -226,7 +225,7 @@ def test_buried_dangling_rebuilds_with_inserted_tool_result() -> None:
         HumanMessage(content="do the thing"),
         _ai_tool_use("call_x"),
         HumanMessage(content="[system] You have been restarted by yourself"),
-        HumanMessage(content="[system] an earlier Task has not been updated in 1.6h"),
+        HumanMessage(content="[system] Task #1 has not been updated in 2h"),
     ]
     repairs = dangling_tool_pairing_repairs(msgs, created_at=_CREATED_AT)
     rebuilt = _full_rebuild(repairs)
@@ -392,7 +391,7 @@ class _FakeState:
         self.pending_exec_notes: list[AnyMessage] = []
 
 
-_CONFIG = {"configurable": {"thread_id": "236"}}
+_CONFIG = {"configurable": {"thread_id": "1"}}
 
 
 async def _run_hook(state: _FakeState) -> dict[str, object] | None:

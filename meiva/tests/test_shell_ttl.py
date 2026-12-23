@@ -32,8 +32,7 @@ def test_run_background_rejects_invalid_timeout(timeout: float) -> None:
 
 
 def test_renew_requires_ttl() -> None:
-    """Renewal is an explicit action and ttl is mandatory (rule
-    2026-09-08): omitting it is a TypeError."""
+    """Renewal is an explicit action and ttl is mandatory: omitting it is a TypeError."""
     with pytest.raises(TypeError):
         meiva.shell.sessions.renew(1)  # type: ignore[call-arg]
 

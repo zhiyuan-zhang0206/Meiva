@@ -10,7 +10,8 @@ import dataclasses
 import json
 import os
 import subprocess
-from collections.abc import Sequence
+import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from base.host.boundary.options import options
@@ -22,6 +23,7 @@ from .contracts import (
     MAX_PER_RUN,
     MERGE_COOLOFF_MIN,
     USED_PCT_TRIGGER,
+    OffLimitsUnreadableError,
     Settings,
     TreeRow,
 )
@@ -36,10 +38,9 @@ STASH_FIELDS = ("root", "count", "oldest_days", "debt")
 @dataclasses.dataclass(frozen=True)
 class Options:
     # meiva:note
-    # The command line, read once into named fields. Every default is the literal this tool used
-    # before the flags existed, so one copy runs against the live home and another against a
-    # fixture without a second code path; `base.host.boundary.options` is the one seam where
-    # argparse's `Any` stops.
+    # The command line, read once into named fields, so one copy runs against the live home and
+    # another against a fixture without a second code path; `base.host.boundary.options` is the
+    # one seam where argparse's `Any` stops.
     dry_run: bool
     trigger_avail_gib: float
     trigger_used_pct: float
@@ -78,14 +79,22 @@ class Round:
     freed: float = 0.0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parsed = options(build_parser().parse_args(argv), Options)
+def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] = os.environ) -> int:
+    parsed = options(build_parser(environ).parse_args(argv), Options)
     settings = settings_from(parsed)
     if parsed.report_hours:
         return act.ledger_report(settings, parsed.report_hours)
-    round_ = open_round(settings, parsed)
-    for root in settings.roots:
-        sweep_root(settings, root, parsed, round_)
+    # meiva:note
+    # Both files are read before the round, so a broken one is found while the disk is comfortable,
+    # and again for each tree, where a file that broke since then still stops the run.
+    try:
+        _ = evidence.read_holds(settings), evidence.never_patterns(settings)
+        round_ = open_round(settings, parsed)
+        for root in settings.roots:
+            sweep_root(settings, root, parsed, round_)
+    except OffLimitsUnreadableError as exc:
+        print(f"stopped: {exc}", file=sys.stderr)
+        return 2
     return finish(settings, parsed, round_)
 
 
@@ -306,12 +315,26 @@ def settings_from(parsed: Options) -> Settings:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def named_path(value: str) -> str:
     # meiva:note
-    # Every path and threshold a schedule might need to move is a flag with an environment
-    # fallback, because the same program judges a live volume and a fixture one. A default that
-    # is a path is written as a string: the flags are declared `str` above, so a `Path` here
+    # An empty path would read as the current directory, whose hold file and never-list are absent.
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must name a path")
+    return value
+
+
+def build_parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
+    # meiva:note
+    # Every path a schedule might need to move is a flag with an environment fallback, because the
+    # same program judges a live volume and a fixture one. The probe, its ledger, the hold file and
+    # the ledger directory have no default: a guessed path that is absent reads as "nothing is
+    # held", and the round would go on to delete a tree someone declared off-limits. A default
+    # that is a path is written as a string: the flags are declared `str` above, so a `Path` here
     # would be a shape the dataclass refuses.
+    probe = environ.get("WORKTREE_GC_PROBE")
+    probe_ledger = environ.get("WORKTREE_GC_PROBE_LEDGER")
+    ws = environ.get("WORKTREE_GC_WS")
+    hold = environ.get("WORKTREE_GC_HOLD")
     parser = argparse.ArgumentParser(
         description="Reclaim merged, clean, cool-off-passed worktrees under disk pressure."
     )
@@ -344,31 +367,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--repo",
-        default=os.environ.get("WORKTREE_GC_REPO", str(Path("~/Meiva").expanduser())),
+        default=environ.get("WORKTREE_GC_REPO", str(Path("~/Meiva").expanduser())),
         help="shared checkout: the default root and the `gh` workspace",
     )
     parser.add_argument(
         "--probe",
-        default=os.environ.get(
-            "WORKTREE_GC_PROBE",
-            str(Path("~/.meiva/workspaces/312/guards/worktree_pr_state.py").expanduser()),
-        ),
-        help="snapshot judge; empty string means this run has none",
+        default=probe,
+        required=probe is None,
+        help="snapshot judge (or WORKTREE_GC_PROBE); empty string means this run has none",
     )
     parser.add_argument(
         "--probe-ledger",
-        default=os.environ.get(
-            "WORKTREE_GC_PROBE_LEDGER",
-            str(Path("~/.meiva/workspaces/312/guards/worktree-states.jsonl").expanduser()),
-        ),
-        help="the judge's own ledger: the only thing this tool reads from it",
+        type=named_path,
+        default=probe_ledger,
+        required=probe_ledger is None,
+        help="the judge's own ledger (or WORKTREE_GC_PROBE_LEDGER): the only thing this tool "
+        "reads from it",
     )
     parser.add_argument(
         "--ws",
-        default=os.environ.get(
-            "WORKTREE_GC_WS", str(Path("~/.meiva/workspaces/1818/ws").expanduser())
-        ),
-        help="directory that holds the ledger and the never-list",
+        type=named_path,
+        default=ws,
+        required=ws is None,
+        help="directory that holds the ledger and the never-list (or WORKTREE_GC_WS)",
     )
     parser.add_argument(
         "--ledger", default=None, help="decision ledger (default: <ws>/worktree-gc-ledger.jsonl)"
@@ -378,10 +399,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--hold",
-        default=os.environ.get(
-            "WORKTREE_GC_HOLD",
-            str(Path("~/.meiva/workspaces/312/guards/worktree_hold.json").expanduser()),
-        ),
-        help="another agent's hold file; a held tree is never reclaimed",
+        type=named_path,
+        default=hold,
+        required=hold is None,
+        help="another agent's hold file (or WORKTREE_GC_HOLD); a held tree is never reclaimed",
     )
     return parser

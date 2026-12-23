@@ -4,11 +4,6 @@ from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 
-from base.clock import utc_now
-from meiva_meta_harness.agent_host.invocation.external.host_projection import (
-    ExternalRecordSource,
-    verify_external_turn,
-)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
@@ -32,6 +27,11 @@ def verify_startup_session(
     user_home: Path,
     switched: bool = False,
 ) -> None:
+    """Refuse an Agent whose saved turns contradict its configuration.
+
+    Reads its database only, so a boot costs the same however long its sessions are. The record of
+    the session is read when that session first opens (`HostDrivers`).
+    """
     try:
         if connection is not None:
             _verify_existing_session(
@@ -58,7 +58,6 @@ def _verify_existing_session(
     anchor = _resume_anchor(connection, entry, switched=switched)
     if anchor is not None:
         _verify_completed(
-            connection,
             anchor,
             entry,
             config,
@@ -70,11 +69,11 @@ def _verify_existing_session(
 def _resume_anchor(
     connection: Connection, entry: AgentConfig, *, switched: bool
 ) -> ProjectedTurn | None:
-    """The latest completed turn: the only kind a provider record must still hold.
+    """The latest completed turn: the only kind that proves which harness the Agent runs on.
 
     A failed or interrupted turn may never have reached its provider record (a login
     error, an expired token, a refused request), so it stays in the timeline as history
-    without anchoring the resume proof.
+    without anchoring this check.
 
     A switched Agent resumes only its current harness's own session, so turns it left on
     another harness prove nothing. Without a switch such a turn is a mismatch to refuse.
@@ -86,18 +85,15 @@ def _resume_anchor(
     )
 
 
-def _record_paths(
+def _require_record_paths(
     entry: AgentConfig, config: HostConfig, *, home: Path, user_home: Path
-) -> tuple[Path, Path]:
+) -> None:
     _, provider = config.provider_for(entry, user_home=user_home)
-    return (
-        require_external_directory(entry.workspace, home=home),
-        require_external_directory(provider, home=home, allow_parent_of_home=True),
-    )
+    _ = require_external_directory(entry.workspace, home=home)
+    _ = require_external_directory(provider, home=home, allow_parent_of_home=True)
 
 
 def _verify_completed(
-    connection: Connection,
     turn: ProjectedTurn,
     entry: AgentConfig,
     config: HostConfig,
@@ -116,12 +112,4 @@ def _verify_completed(
         if turn.reply_item_id is not None and result.meiva_reply is None:
             raise ResumeEvidenceError("Projected Meiva Harness reply is missing")
         return
-    workspace, provider = _record_paths(entry, config, home=home, user_home=user_home)
-    source = ExternalRecordSource(result.harness, provider, workspace)
-    verify_external_turn(
-        connection,
-        source,
-        session_id=result.session_id,
-        turn_key=turn.turn_key,
-        now=utc_now(),
-    )
+    _require_record_paths(entry, config, home=home, user_home=user_home)

@@ -228,7 +228,7 @@ def _assert_isolated_roster_payload(
     payload = TypeAdapter(_Roster).validate_json(body)
     expected = [
         *(fleet.air if failure == "healthy" else ()),
-        *fleet.laptop-air,
+        *fleet.laptop,
         *fleet.mini,
     ]
     assert [row["agent"] for row in payload["agents"]] == expected
@@ -340,7 +340,7 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
             node="mini",
             capabilities=caps,
             status="running",
-            alias="2697",
+            alias="2101",
             active_workers_count=2,
             subagents=(
                 LiveSubagent(
@@ -361,7 +361,7 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
             node="mini",
             capabilities=caps,
             status="running",
-            alias="405",
+            alias="305",
             subagents=(
                 LiveSubagent(
                     source="harness",
@@ -380,7 +380,7 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
                     worker=LiveSubagent(
                         source="platform",
                         agent=child_active,
-                        alias="9694",
+                        alias="9101",
                         label="Worker",
                         status="running",
                         harness=Harness.CODEX,

@@ -69,8 +69,7 @@ def test_the_session_cookie_stays_host_only() -> None:
     assert "SameSite=Lax" in header
     assert "Path=/" in header
     assert "Domain=" not in header, (
-        "the session cookie lost its host-only scope; the page-origin isolation in task "
-        "#6058 rests on it — read that task before changing this header"
+        "the session cookie lost its host-only scope; the page-origin isolation rests on it"
     )
 
 

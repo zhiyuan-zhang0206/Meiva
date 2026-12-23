@@ -1,0 +1,31 @@
+# Path prefixes of tests that still owe their Any debt: one prefix per line, in byte order (what
+# `LC_ALL=C sort` gives), no repeats. Insert a new prefix in place, not at the end. Blank lines and
+# lines that start with '#' are ignored. Read by scripts/codegen/gen_pyright_test_environments.py,
+# which refuses a line out of order or listed twice and explains the rest of the rules (each prefix
+# must name a directory that holds a tests directory).
+#
+# Add a prefix in the pull request that adds the covering entry. Remove one in a pull request of
+# its own, once its tests are clean: .gitattributes merges this file with merge=union, which keeps a
+# line that either side of a local merge still holds.
+base/agents
+base/host/env
+base/lm/harness
+base/telemetry
+meiva/mcps/tests
+meiva_builtins/features/memory
+meiva_builtins/skills/coordination
+meiva_builtins/skills/platform/meiva-self-evolution/tests
+meiva_harness/features/code
+meiva_harness/features/fleet
+meiva_harness/features/to_user
+meiva_meta_harness
+meiva_meta_harness/cli
+meiva_meta_harness/derived
+meiva_meta_harness/desktop
+meiva_meta_harness/host/permissions_helper
+meiva_meta_harness/host/tests
+scripts/ci
+scripts/host_ops
+scripts/lint
+scripts/model_registry
+scripts/structure

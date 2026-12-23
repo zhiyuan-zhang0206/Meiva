@@ -60,9 +60,8 @@ export interface SlashToken {
 
 /** The slash token the caret is in, or null when it isn't in one.
  *
-
-
- *  Leading whitespace is fine (`  /recap`); a slash wedged mid-message —
+ *  A command only triggers as the message's FIRST token: the `/` must be the first non-whitespace
+ *  character of the value. Leading whitespace is fine (`  /recap`); a slash wedged mid-message —
  *  prose, a path, a later command — never opens the dropdown, and
  *  multi-command messages are no longer supported. Null also means the
  *  caret isn't on a `/...` run — plain prose, or the instruction that

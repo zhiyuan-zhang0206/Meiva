@@ -1,0 +1,17 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "the API refuses the model, recorded as a synthetic assistant row",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "stop_reason": "stop_sequence",
+      "input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 0,
+      "num_turns": 1
+    }
+  ]
+}

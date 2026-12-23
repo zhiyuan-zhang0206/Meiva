@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import sys
 from pathlib import Path
 
+import psutil
+
 from base.api_contracts.harness.arp.events import StreamEndReason
+from base.lm.harness.process import READ_CHUNK_BYTES
 from base.lm.harness.session.acp.frames import session_update
-from base.lm.harness.session.acp.transport import AcpTransport
+from base.lm.harness.session.acp.transport import AcpTransport, close_after_exit
 
 
 async def test_load_response_separates_history_and_live_in_the_same_read(tmp_path: Path) -> None:
@@ -41,3 +45,25 @@ async def test_load_response_separates_history_and_live_in_the_same_read(tmp_pat
         assert stderr == ["final stderr without a newline"]
     finally:
         await transport.close()
+
+
+async def test_closing_keeps_the_exit_code_when_the_loop_has_not_seen_the_exit(
+    tmp_path: Path,
+) -> None:
+    loop = asyncio.get_running_loop()
+    protocol = asyncio.subprocess.SubprocessStreamProtocol(limit=READ_CHUNK_BYTES, loop=loop)
+    fifo = tmp_path / "go"
+    os.mkfifo(fifo)
+    io, _ = await loop.subprocess_exec(
+        lambda: protocol, "/bin/sh", "-c", 'read _ < "$1"; exit 3', "sh", str(fifo)
+    )
+    process = asyncio.subprocess.Process(io, protocol, loop)
+    # Everything up to the call runs without giving the loop a turn. On Linux the child is then
+    # dead and uncollected. On macOS asyncio's own thread may have collected it already.
+    _ = fifo.write_text("go\n")
+    with contextlib.suppress(psutil.NoSuchProcess):
+        child = psutil.Process(process.pid)
+        while child.status() != psutil.STATUS_ZOMBIE:
+            pass
+    await close_after_exit(process, io, timeout_s=5)
+    assert await process.wait() == 3

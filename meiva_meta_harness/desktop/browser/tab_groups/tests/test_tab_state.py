@@ -75,7 +75,7 @@ async def test_tab_state_reads_page_targets_and_the_agent_each_grouped_tab_belon
     model = GroupedModel(
         [
             {"targetId": "T1", "title": f"Meiva #{agent_uuid(7)}"},
-            {"targetId": "T2", "title": f"Meiva #{agent_uuid(405)}"},
+            {"targetId": "T2", "title": f"Meiva #{agent_uuid(305)}"},
             {"targetId": "T3", "title": "Work"},
             {"targetId": "T4", "title": f"Meiva #{agent_uuid(7).hex}"},
             {"targetId": "T5", "title": None},
@@ -103,7 +103,7 @@ async def test_tab_state_reads_page_targets_and_the_agent_each_grouped_tab_belon
         state = await _groups(chrome, tasks).tab_state()
 
     assert state.pages == {f"T{n}": url for n, url in zip(range(1, 8), _urls(), strict=True)}
-    assert dict(state.agent_groups) == {"T1": agent_uuid(7), "T2": agent_uuid(405)}
+    assert dict(state.agent_groups) == {"T1": agent_uuid(7), "T2": agent_uuid(305)}
 
 
 def _urls() -> list[str]:

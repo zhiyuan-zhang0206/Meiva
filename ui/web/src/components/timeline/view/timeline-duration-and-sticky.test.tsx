@@ -447,7 +447,7 @@ describe("detail-block duration display", () => {
       makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
       makeItem({ item_id: "2.0", kind: "tool_call", payload: "x = 1", started_at: iso(0), ended_at: iso(1 * MIN) }),
       makeItem({ item_id: "3.0", kind: "tool_call_output", payload: "ok", started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
-      makeItem({ item_id: "4.0", kind: "system_note", note_type: "peer_message", source: "agent:228", payload: "next", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      makeItem({ item_id: "4.0", kind: "system_note", note_type: "peer_message", source: "agent:211", payload: "next", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
       makeItem({ item_id: "5.0", kind: "tool_call", payload: "y = 2", started_at: iso(70 * MIN), ended_at: null }),
     ];
     const { rerender } = render(<TimelineView turnActive items={liveItems} />);
@@ -621,7 +621,7 @@ describe("detail-block duration display", () => {
   });
 });
 
-describe("streamingParseIntervalMs (adaptive stream-parse window, rule", () => {
+describe("streamingParseIntervalMs (adaptive stream-parse window, user report 2026-09-06)", () => {
   it("keeps the base 40ms window for short payloads", () => {
     expect(streamingParseIntervalMs(0)).toBe(40);
     expect(streamingParseIntervalMs(100)).toBe(40);
@@ -910,7 +910,7 @@ it("keeps the running Agent card in the merged work block and settles the comple
   };
   const sender = "agent:0190a000-0000-7000-8000-00000000f00f";
   const running = {
-    ...makeItem({ kind: "system_note", note_type: "peer_message", source: agentSource(sender, "Gateway Sessions", "9934"), input_sender_label: "Gateway Sessions", input_sender_alias: "9934", item_id: "h11.0", payload: "Message", created_at: null }),
+    ...makeItem({ kind: "system_note", note_type: "peer_message", source: agentSource(sender, "Gateway Sessions", "9103"), input_sender_label: "Gateway Sessions", input_sender_alias: "9103", item_id: "h11.0", payload: "Message", created_at: null }),
     hostWorkTurn: { id: "host-2", active: true, startedAt: new Date(now - 60_000).toISOString(), endedAt: null },
   };
   const queued = {
@@ -921,7 +921,7 @@ it("keeps the running Agent card in the merged work block and settles the comple
   expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
   expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3m");
   revealCollapsedCards();
-  const card = screen.getByText("Peer message · Gateway Sessions");
+  const card = screen.getByText("Peer message · Gateway Sessions (#9103)");
   expect(card.closest("[data-virtual-group]")).toBe(screen.getByTestId("turn-toggle").closest("[data-virtual-group]"));
   const settled = { ...running, hostWorkTurn: { ...running.hostWorkTurn, active: false, endedAt: new Date(now).toISOString() } };
   rerender(<TimelineView items={[prior, settled, queued]} />);

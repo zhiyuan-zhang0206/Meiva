@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Meiva</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #F0F2F4;
+        --fg: #292824;
+        --surface: #F7F8FA;
+        --surface-2: #E6E9EE;
+        --muted: #686660;
+        --line: #DCE0E5;
+        --accent: var(--muted);
+        --primary: #292824;
+        --primary-fg: #F0F2F4;
+        --danger: #DC2626;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #292824;
+          --fg: #F0F2F4;
+          --surface: #302F2A;
+          --surface-2: #3B3A34;
+          --muted: #B2B4B8;
+          --line: #403F39;
+          --accent: var(--muted);
+          --primary: #F0F2F4;
+          --primary-fg: #292824;
+          --danger: #F87171;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: var(--bg);
+        color: var(--fg);
+        font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main { width: 100%; max-width: 26rem; }
+      .brand-wordmark {
+        display: block;
+        height: 24px;
+        width: auto;
+        margin: 0 0 16px;
+        color: var(--fg);
+      }
+      section[style*="text-align: center"] .brand-wordmark {
+        margin-inline: auto;
+      }
+      h1 { margin: 0 0 6px; font-size: 1.35rem; letter-spacing: -0.02em; }
+      p { margin: 0 0 20px; color: var(--muted); }
+      label { display: block; margin-bottom: 6px; font-size: 0.85rem; color: var(--muted); }
+      input[type="text"], input[type="password"], textarea {
+        width: 100%;
+        padding: 11px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--fg);
+        font: inherit;
+      }
+      textarea { display: block; resize: vertical; }
+      input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+      input.invalid { border-color: var(--danger); }
+      button {
+        width: 100%;
+        margin-top: 14px;
+        padding: 11px 12px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--primary);
+        color: var(--primary-fg);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      button.secondary { background: transparent; color: var(--muted); font-weight: 400; }
+      button:disabled { opacity: 0.55; cursor: default; }
+      .secret-input { display: flex; gap: 8px; }
+      .secret-input input { min-width: 0; }
+      .secret-toggle {
+        width: auto;
+        flex: 0 0 auto;
+        margin: 0;
+        padding-inline: 12px;
+        background: var(--surface-2);
+        color: var(--fg);
+        font-weight: 400;
+      }
+      .error { color: var(--danger); font-size: 0.85rem; min-height: 1.2em; margin: 14px 0 0; }
+      .addresses { margin: 0 0 20px; color: var(--muted); padding: 0; list-style: none; overflow-wrap: anywhere; }
+      .hint { font-size: 0.8rem; color: var(--muted); margin: 6px 0 0; }
+      .optional { color: var(--muted); font-weight: 400; }
+      details { margin-top: 18px; border-top: 1px solid var(--line); }
+      summary { padding-top: 14px; cursor: pointer; color: var(--muted); }
+      details > div { padding-top: 14px; }
+      .about {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 12px;
+        margin: 0 0 14px;
+        font-size: 0.85rem;
+      }
+      .about dt { color: var(--muted); }
+      .about dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+      .spinner {
+        width: 26px;
+        height: 26px;
+        margin-bottom: 16px;
+        border: 3px solid var(--line);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="setup" hidden>
+        <h1>Connect to Meiva</h1>
+        <p id="setup-intro">Enter the address of the computer that runs Meiva</p>
+        <form id="setup-form">
+          <label for="server"><span>Server address</span></label>
+          <input
+            id="server"
+            name="server"
+            type="text"
+            inputmode="url"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            placeholder="host or http://host:port" autocomplete="username"
+            required
+          />
+          <div style="margin-top: 14px">
+            <label for="backup-servers"><span>Backup addresses</span> <span class="optional">(optional)</span></label>
+            <textarea
+              id="backup-servers"
+              name="backup-servers"
+              rows="2"
+              inputmode="url"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="host or http://host:port"
+            ></textarea>
+            <p class="hint">One per line. Tried in order when the server address does not answer. You sign in there on the web login page</p>
+          </div>
+          <div id="secret-field" style="margin-top: 14px">
+            <label for="access-token"><span>Access token</span> <span class="optional">(optional)</span></label>
+            <div class="secret-input">
+              <input
+                id="access-token"
+                name="access-token"
+                type="password"
+                autocomplete="current-password"
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <button type="button" class="secret-toggle" id="secret-visibility" aria-pressed="false">Show</button>
+            </div>
+            <p class="hint">Used only at the server address. Leave empty to sign in on the web login page</p>
+          </div>
+          <p class="error" id="setup-error" aria-live="polite"></p>
+          <button type="submit" id="setup-submit">Connect</button>
+          <button type="button" class="secondary" id="setup-cancel" hidden>Cancel</button>
+          <button type="button" class="secondary" id="setup-retry" hidden>Retry this Mac</button>
+        </form>
+        <details id="about">
+          <summary>About</summary>
+          <div>
+            <dl class="about">
+              <dt>Version</dt>
+              <dd id="about-version">—</dd>
+              <dt id="about-build-label">Build</dt>
+              <dd id="about-build">—</dd>
+            </dl>
+            <div id="update-panel" hidden>
+              <p class="hint" id="update-status" aria-live="polite"></p>
+              <button type="button" id="update-check">Check for updates</button>
+              <button type="button" id="update-install" hidden>Install update</button>
+              <button type="button" class="secondary" id="update-download" hidden>Open download page</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section id="connecting" hidden style="text-align: center">
+        <div class="spinner" style="margin-inline: auto"></div>
+        <h1>Connecting…</h1>
+        <p id="connecting-target"></p>
+      </section>
+
+      <section id="unreachable" hidden style="text-align: center">
+        <h1>Connection failed</h1>
+        <ul id="unreachable-targets" class="addresses"></ul>
+        <p id="unreachable-reason"></p>
+        <button type="button" id="retry">Retry</button>
+        <button type="button" class="secondary" id="change-server">Change address</button>
+      </section>
+    </main>
+
+    <script>
+      const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+      const AUTH_ERROR_PREFIX = "AUTH_FAILED:";
+      const failureMessages = {
+        unreachable: "No address answered - check the private network, the LAN, and that each address was copied correctly",
+        http: "The server is up but the console is not - retry shortly",
+        auth: "Wrong access token - re-enter it or clear it to fall through to the web login page",
+        "update-window": "The server may be upgrading or rolling back; retry shortly.",
+      };
+
+      const show = (id) => {
+        for (const section of document.querySelectorAll("main > section")) {
+          section.hidden = section.id !== id;
+        }
+      };
+
+      /** Rust selects bundled screens by fragment; setup is the safe fallback. */
+      const screenFromHash = () => {
+        const hash = window.location.hash.replace("#", "");
+        return ["setup", "connecting", "unreachable"].includes(hash) ? hash : "setup";
+      };
+
+      const failureReason = () => new URLSearchParams(window.location.search).get("reason") || "unreachable";
+
+      function renderFailure() {
+        const reason = failureReason();
+        document.getElementById("unreachable-reason").textContent = failureMessages[reason] || failureMessages.unreachable;
+      }
+
+      function beginConnecting(target) {
+        document.getElementById("connecting-target").textContent = target;
+        if (window.location.hash !== "#connecting") window.location.hash = "connecting";
+        show("connecting");
+      }
+
+      function showSetupError(message, secretError = false) {
+        const secret = document.getElementById("access-token");
+        secret.classList.toggle("invalid", secretError);
+        document.getElementById("setup-error").textContent = message;
+        if (window.location.hash !== "#setup") window.location.hash = "setup";
+        show("setup");
+      }
+
+      async function render() {
+        const config = await invoke("app_config");
+        const target = config.entryUrl || "";
+        const desktop = config.platform === "macos";
+        document.getElementById("connecting-target").textContent = target;
+        document.getElementById("unreachable-targets").replaceChildren(
+          ...config.triedUrls.map((url) => {
+            const item = document.createElement("li");
+            item.textContent = url;
+            return item;
+          }),
+        );
+        // Rust opens setup with this reason when only this Mac could answer and it did not.
+        const localHostDown = failureReason() === "local-host-down";
+        if (localHostDown) {
+          document.getElementById("setup-intro").textContent =
+            "Meiva is not running on this Mac. Start it and retry, or enter the address of another computer that runs it";
+        }
+        document.getElementById("server").value = localHostDown ? "" : target;
+        document.getElementById("backup-servers").value = config.backupUrls.join("\n");
+        document.getElementById("secret-field").hidden = desktop;
+        document.getElementById("setup-cancel").hidden = !target || localHostDown;
+        document.getElementById("setup-retry").hidden = !localHostDown;
+        renderAbout(config);
+
+        const screen = screenFromHash();
+        if (screen === "connecting") {
+          beginConnecting(target);
+        } else if (screen === "unreachable") {
+          renderFailure();
+          show(screen);
+        } else {
+          show(screen);
+        }
+      }
+
+      document.getElementById("secret-visibility").addEventListener("click", () => {
+        const secret = document.getElementById("access-token");
+        const visible = secret.type === "password";
+        secret.type = visible ? "text" : "password";
+        const button = document.getElementById("secret-visibility");
+        button.textContent = visible ? "Hide" : "Show";
+        button.setAttribute("aria-pressed", String(visible));
+      });
+
+      document.getElementById("setup-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const submit = document.getElementById("setup-submit");
+        if (submit.disabled) return;
+        const server = document.getElementById("server").value;
+        const secret = document.getElementById("access-token");
+        const desktop = document.getElementById("secret-field").hidden;
+        const patch = {
+          entryUrl: server,
+          backupUrls: document.getElementById("backup-servers").value.split("\n").map((line) => line.trim()).filter(Boolean),
+        };
+        if (!desktop) patch.accessToken = secret.value;
+
+        secret.classList.remove("invalid");
+        document.getElementById("setup-error").textContent = "";
+        submit.disabled = true;
+        beginConnecting(server);
+        try {
+          await invoke("app_save_settings", { patch });
+        } catch (err) {
+          const message = String(err);
+          const authFailed = message.startsWith(AUTH_ERROR_PREFIX);
+          showSetupError(authFailed ? failureMessages.auth : message, authFailed);
+          submit.disabled = false;
+        }
+      });
+
+      document.getElementById("retry").addEventListener("click", () => {
+        beginConnecting(document.getElementById("server").value);
+        invoke("app_retry_entry");
+      });
+      document
+        .getElementById("setup-cancel")
+        .addEventListener("click", () => invoke("app_retry_entry"));
+      document
+        .getElementById("setup-retry")
+        .addEventListener("click", () => invoke("app_retry_entry"));
+      document.getElementById("change-server").addEventListener("click", () => {
+        window.location.hash = "setup";
+        show("setup");
+      });
+
+      const aboutVersion = document.getElementById("about-version");
+      const aboutBuild = document.getElementById("about-build");
+      const updatePanel = document.getElementById("update-panel");
+      const updateStatus = document.getElementById("update-status");
+      const updateCheckButton = document.getElementById("update-check");
+      const updateInstallButton = document.getElementById("update-install");
+      const updateDownloadButton = document.getElementById("update-download");
+      let updateDownloadPage = null;
+
+      function setUpdateStatus(text) {
+        updateStatus.textContent = text;
+      }
+
+      /** Version and build number are local facts; the update panel is Android-only. */
+      async function renderAbout(config) {
+        aboutVersion.textContent = config.version || "—";
+        try {
+          const info = await invoke("app_update_info");
+          if (info.versionName) aboutVersion.textContent = info.versionName;
+          if (info.versionCode === null || info.versionCode === undefined) {
+            document.getElementById("about-build-label").hidden = true;
+            aboutBuild.hidden = true;
+          } else {
+            aboutBuild.textContent = String(info.versionCode);
+          }
+        } catch (error) {
+          console.error("[meiva-app] could not read the installed build", error);
+        }
+        if (config.platform === "android") updatePanel.hidden = false;
+      }
+
+      /** The manual entry runs the same check the startup prompt uses. */
+      updateCheckButton.addEventListener("click", async () => {
+        updateCheckButton.disabled = true;
+        updateInstallButton.hidden = true;
+        updateDownloadButton.hidden = true;
+        setUpdateStatus("Checking for updates…");
+        try {
+          const check = await invoke("app_check_update");
+          if (check.status === "available") {
+            setUpdateStatus(`Meiva ${check.latestVersionName} (build ${String(check.latestVersionCode)}) is available.`);
+            updateDownloadPage = check.downloadPage || null;
+            updateInstallButton.hidden = false;
+          } else if (check.status === "current") {
+            setUpdateStatus("You are on the latest build.");
+          } else if (check.status === "unsupported") {
+            updatePanel.hidden = true;
+          } else {
+            updateDownloadPage = check.downloadPage || null;
+            updateDownloadButton.hidden = !updateDownloadPage;
+            setUpdateStatus("Could not check for updates.");
+          }
+        } catch (error) {
+          console.error("[meiva-app] update check failed", error);
+          setUpdateStatus("Could not check for updates.");
+        } finally {
+          updateCheckButton.disabled = false;
+        }
+      });
+
+      updateInstallButton.addEventListener("click", async () => {
+        updateInstallButton.disabled = true;
+        updateDownloadButton.hidden = true;
+        setUpdateStatus("Downloading and verifying the update…");
+        try {
+          const outcome = await invoke("app_install_update");
+          if (outcome.status === "installer-opened") {
+            updateInstallButton.hidden = true;
+            setUpdateStatus("The system installer is open.");
+          } else if (outcome.status === "permission-required") {
+            updateInstallButton.disabled = false;
+            setUpdateStatus("Allow Meiva to install unknown apps in system settings, then try again.");
+          } else if (outcome.status === "current") {
+            updateInstallButton.hidden = true;
+            setUpdateStatus("You are on the latest build.");
+          } else {
+            updateInstallButton.disabled = false;
+            updateDownloadPage = outcome.downloadPage || updateDownloadPage;
+            updateDownloadButton.hidden = !updateDownloadPage;
+            setUpdateStatus("The update could not be installed.");
+          }
+        } catch (error) {
+          console.error("[meiva-app] update install failed", error);
+          updateInstallButton.disabled = false;
+          setUpdateStatus("The update could not be installed.");
+        }
+      });
+
+      updateDownloadButton.addEventListener("click", () => {
+        if (!updateDownloadPage) return;
+        invoke("app_open_external", { url: updateDownloadPage }).catch((error) => {
+          console.error("[meiva-app] could not open the download page", error);
+        });
+      });
+
+      window.addEventListener("hashchange", () => {
+        const screen = screenFromHash();
+        if (screen === "connecting") {
+          beginConnecting(document.getElementById("connecting-target").textContent);
+        } else if (screen === "unreachable") {
+          renderFailure();
+          show(screen);
+        } else {
+          show(screen);
+        }
+      });
+      render();
+    </script>
+  </body>
+</html>

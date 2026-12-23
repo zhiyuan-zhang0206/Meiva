@@ -68,8 +68,7 @@ READER_CHECKPOINT_MSGPACK_TYPES: frozenset[tuple[str, str]] = (
 # class (a fault on its face). Without it, either every historical blob reds the check
 # forever, or the dead names get added back to the allowlist and the signal disappears.
 #
-# `retired_in` is the commit that deleted the class, so an entry can be re-checked against
-# history. `retired_at` is when that commit landed (UTC) and is **context only**: a census
+# `retired_at` is when the deletion landed (UTC) and is **context only**: a census
 # must not red on "written after this instant", because a host that still runs pre-deletion
 # code keeps writing the class (rows nine hours past the deletion, written by a
 # tree 58 commits behind).
@@ -77,7 +76,6 @@ READER_CHECKPOINT_MSGPACK_TYPES: frozenset[tuple[str, str]] = (
 class RetiredCheckpointType:
     module: str
     name: str
-    retired_in: str
     retired_at: datetime
     note: str
 
@@ -90,21 +88,18 @@ RETIRED_CHECKPOINT_MSGPACK_TYPES: tuple[RetiredCheckpointType, ...] = (
     RetiredCheckpointType(
         module="meiva_harness.agent.state_channels",
         name="MemoryState",
-        retired_in="an earlier PR (squash)",
         retired_at=datetime(2026, 12, 23, tzinfo=UTC),
         note="The `memory` channel: notes Memory Recall had shown. MMH runs Recall now.",
     ),
     RetiredCheckpointType(
         module="meiva_harness.agent.state_channels",
         name="SkillRecallState",
-        retired_in="an earlier PR (squash)",
         retired_at=datetime(2026, 12, 23, tzinfo=UTC),
         note="The `skill_recall` channel: skills Skill Recall had offered. MMH runs Recall now.",
     ),
     RetiredCheckpointType(
         module="base.agents.messages.security_finding",
         name="SecurityFindingEntry",
-        retired_in="an earlier PR (squash)",
         retired_at=datetime(2026, 11, 12, 12, 0, 0, tzinfo=UTC),
         note=(
             "An element of the retired `security_findings` list channel (a prompt-injection scan "
@@ -115,7 +110,6 @@ RETIRED_CHECKPOINT_MSGPACK_TYPES: tuple[RetiredCheckpointType, ...] = (
     RetiredCheckpointType(
         module="meiva_meta_harness.domain.incarnation.native_work_models",
         name="NativeWorkTarget",
-        retired_in="970632db49",
         retired_at=datetime(2026, 10, 20, 11, 52, 25, tzinfo=UTC),
         note=(
             "The lifecycle pointer's target. Deleted with the pointer and its applied/observed "
@@ -125,7 +119,6 @@ RETIRED_CHECKPOINT_MSGPACK_TYPES: tuple[RetiredCheckpointType, ...] = (
     RetiredCheckpointType(
         module="meiva_meta_harness.domain.incarnation.native_work_models",
         name="NativeCancelMarker",
-        retired_in="970632db49",
         retired_at=datetime(2026, 10, 20, 11, 52, 25, tzinfo=UTC),
         note=(
             "The cancellation marker of the same retired lifecycle; nine `native_cancel` rows "
@@ -135,7 +128,6 @@ RETIRED_CHECKPOINT_MSGPACK_TYPES: tuple[RetiredCheckpointType, ...] = (
     RetiredCheckpointType(
         module="meiva_harness.agent.state_channels",
         name="CircuitState",
-        retired_in="an earlier PR (squash)",
         retired_at=datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC),
         note=(
             "The `circuit` channel of the heartbeat circuit breaker. Deleted once nothing opened "

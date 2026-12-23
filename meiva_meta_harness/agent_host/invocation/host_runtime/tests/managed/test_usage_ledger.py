@@ -539,9 +539,9 @@ async def test_projections_commit_claude_codex_and_antigravity_call_usage(tmp_pa
             (f"reply-visibility:{claude_key}",),
         ).fetchone() == (REPLY_VISIBILITY_RESEND,)
 
-    service = HostUsageLedgerService(writes, now=lambda: _NOW, lookup_alias=lambda _agent: 405)
+    service = HostUsageLedgerService(writes, now=lambda: _NOW, lookup_alias=lambda _agent: 305)
     payload = service.query_activity(_AGENT, hours=1)
-    assert (payload.agent_id, payload.window_hours) == (405, 1)
+    assert (payload.agent_id, payload.window_hours) == (305, 1)
     cost = payload.cost
     assert (cost.llm_calls, cost.tokens_in, cost.tokens_out, cost.cache_hit_pct) == (
         4,
@@ -619,13 +619,13 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
     attention.initialize(now - timedelta(days=30))
 
     status, _, _ = await attention.record_focus(
-        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":405}')
+        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":305}')
     )
     assert status == 202
     now += timedelta(seconds=20)
-    attention.record_user_send(405, now - timedelta(seconds=5))
+    attention.record_user_send(305, now - timedelta(seconds=5))
     status, _, _ = await attention.record_focus(
-        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":406}')
+        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":306}')
     )
     assert status == 202
     now += timedelta(minutes=2)

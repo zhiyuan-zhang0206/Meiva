@@ -133,7 +133,7 @@ async def test_native_schema_auth_and_all_question_types() -> None:
     result = await binding(handle).decide("A blue parcel.", QUESTIONS)
     validate_decisions(QUESTIONS, result.decisions)
     assert len(calls) == 1
-    assert result.input_tokens == 225
+    assert result.input_tokens == 200
     assert list(result.decisions) == ["blue", "color", "clean"]
     assert result.decisions["blue"].probability("true") > 0.9
     assert result.decisions["color"].top == "blue"
@@ -257,7 +257,7 @@ async def test_bad_answers_fail_without_losing_billed_input(
     try:
         result = await binding(lambda _: httpx.Response(200, json=body)).decide("text", QUESTIONS)
     except DecisionResponseError as exc:
-        assert exc.input_tokens == 225
+        assert exc.input_tokens == 200
         assert expected_fragment in str(exc)
     else:
         with pytest.raises(DecisionResponseError, match=re.escape(expected_fragment)):

@@ -34,8 +34,7 @@ interface Props {
   pinnedRight?: ReactNode;
   children?: ReactNode;
   /** Timeline column cap — the bar floats above the timeline surface and
-
-
+   *  its inner content aligns with the conversation column. Absent = full width (mobile). */
   maxWidthCss?: string;
 }
 

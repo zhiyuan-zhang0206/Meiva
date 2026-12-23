@@ -85,8 +85,11 @@ _LEDGER_IDS: Final = {
 def call_key(call_id: str) -> str:
     """What makes a call one call. A resumed or forked Claude Code session can hold a copy of an
     earlier session's messages, so there it is the message, whichever session has it."""
-    harness, _session, rest = call_id.split(":", 2)
-    return f"claude:{rest}" if harness == "claude" and rest.startswith("msg_") else call_id
+    match call_id.split(":", 2):
+        case ["claude", _session, message] if message.startswith("msg_"):
+            return f"claude:{message}"
+        case _:
+            return call_id
 
 
 def unbooked_calls(

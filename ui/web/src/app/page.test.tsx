@@ -49,7 +49,7 @@ it("reloads the roster on its normal polling interval after failure", async () =
 
   function SelectedChat() {
     const live = useLiveChatView();
-    return <HomePageView {...homePageProps()} selectedAddress={405} liveRoster={live ?? undefined} />;
+    return <HomePageView {...homePageProps()} selectedAddress={305} liveRoster={live ?? undefined} />;
   }
   vi.useFakeTimers();
   try {
@@ -104,7 +104,7 @@ it("keeps a remote conversation through an outage and closes it once its Host an
   });
   await api.checkAuth();
   const previousSelection = useStore.getState().activeId;
-  useStore.getState().setActiveId(405);
+  useStore.getState().setActiveId(305);
 
   function Draft() {
     return <input aria-label="Draft" />;
@@ -115,7 +115,7 @@ it("keeps a remote conversation through an outage and closes it once its Host an
     return <>
       <output aria-label="Roster">{live?.agents.map((agent) => agent.alias).join(",")}</output>
       <output aria-label="Conversation">{continuation?.available ? continuation.label : ""}</output>
-      <HomePageView {...homePageProps()} selectedAddress={405}
+      <HomePageView {...homePageProps()} selectedAddress={305}
         continuation={continuation && { ...continuation, answerQuestions: undefined }}
         liveRoster={live ?? undefined} Composer={Draft} />
     </>;
@@ -127,16 +127,16 @@ it("keeps a remote conversation through an outage and closes it once its Host an
       <LiveChat client={api.liveChat}><SelectedChat /></LiveChat>
     </ApiProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-    expect(screen.getByLabelText("Roster").textContent).toBe("405");
-    expect(screen.getByLabelText("Conversation").textContent).toBe("an agent");
+    expect(screen.getByLabelText("Roster").textContent).toBe("305");
+    expect(screen.getByLabelText("Conversation").textContent).toBe("Agent #305");
     const draft = screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" });
     fireEvent.change(draft, { target: { value: "A draft" } });
 
     expect(opened).toHaveBeenCalledOnce();
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     const kept = () => {
-      expect(screen.getByLabelText("Roster").textContent).toBe("405");
-      expect(screen.getByLabelText("Conversation").textContent).toBe("an agent");
+      expect(screen.getByLabelText("Roster").textContent).toBe("305");
+      expect(screen.getByLabelText("Conversation").textContent).toBe("Agent #305");
       expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
       expect(closed).not.toHaveBeenCalled();
     };
@@ -153,7 +153,7 @@ it("keeps a remote conversation through an outage and closes it once its Host an
     expect(screen.getByLabelText("Roster").textContent).toBe("");
     expect(screen.getByLabelText("Conversation").textContent).toBe("");
     expect(closed).toHaveBeenCalledOnce();
-    expect(useStore.getState().activeId).toBe(405);
+    expect(useStore.getState().activeId).toBe(305);
   } finally {
     useStore.getState().setActiveId(previousSelection);
     vi.useRealTimers();
@@ -219,34 +219,33 @@ describe("HomePage top-level render", () => {
   it("names the resumed conversation in the bar and keeps the label while Inspector mode is on", () => {
     // meiva:note
     // Inspector changes what the right column shows, not which conversation the
-    // reader is in: a bar titled "Inspector" made the agent behind it disappear
-
+    // reader is in: a bar titled "Inspector" made the agent behind it disappear.
     // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-    const continuation = makeContinuation({ label: "an agent · research", inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={405} continuation={continuation} contextPanel={{ open: true, setOpen: vi.fn() }} />);
+    const continuation = makeContinuation({ label: "Agent #305 · research", inspector: { node: "fixture-node", harness: "claude_code" } });
+    wrap(<HomePage selectedAddress={305} continuation={continuation} contextPanel={{ open: true, setOpen: vi.fn() }} />);
     const label = screen.getByTestId("header-bar").getAttribute("data-label");
-    expect(label).toBe("an agent · research");
+    expect(label).toBe("Agent #305 · research");
     expect(label).not.toContain("Inspector");
   });
   it("derives the composer mode and the timeline's turn signal from the conversation", () => {
-    const view = wrap(<HomePage selectedAddress={405} continuation={makeContinuation()} />);
+    const view = wrap(<HomePage selectedAddress={305} continuation={makeContinuation()} />);
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
     expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
-    view.rerender(<HomePage selectedAddress={405} continuation={makeContinuation({ hasActiveWork: true, canStop: true })} />);
+    view.rerender(<HomePage selectedAddress={305} continuation={makeContinuation({ hasActiveWork: true, canStop: true })} />);
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
     expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("1");
-    view.rerender(<HomePage selectedAddress={405} continuation={makeContinuation({ canSend: false })} />);
+    view.rerender(<HomePage selectedAddress={305} continuation={makeContinuation({ canSend: false })} />);
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("disabled");
   });
   it("ignores a continuation for another address than the selected one", () => {
-    wrap(<HomePage selectedAddress={406} continuation={makeContinuation()} />);
+    wrap(<HomePage selectedAddress={306} continuation={makeContinuation()} />);
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("disabled");
-    expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("406");
+    expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("306");
     expect(screen.getByRole("status").textContent).toBe("This conversation is unavailable.");
   });
   it("sends the composer's text verbatim, commands included, as one message", () => {
     const submit = vi.fn().mockResolvedValue(true);
-    wrap(<HomePage selectedAddress={405} continuation={makeContinuation({ submit })} />);
+    wrap(<HomePage selectedAddress={305} continuation={makeContinuation({ submit })} />);
     fireEvent.click(screen.getByTestId("composer-send-multi"));
     fireEvent.click(screen.getByTestId("composer-send-plain"));
     expect(submit.mock.calls).toEqual([
@@ -255,7 +254,7 @@ describe("HomePage top-level render", () => {
     ]);
   });
   it("offers the first-message composer for an empty conversation", () => {
-    wrap(<HomePage selectedAddress={405} continuation={makeContinuation()} Composer={Composer} />);
+    wrap(<HomePage selectedAddress={305} continuation={makeContinuation()} Composer={Composer} />);
     expect(screen.getByPlaceholderText("Send the first message")).toBeTruthy();
   });
 
@@ -336,13 +335,13 @@ describe("HomePage top-level render", () => {
   it("starts with the mobile right panel closed", () => {
     hooksState.isLarge = false;
     const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={405} continuation={continuation} />);
+    wrap(<HomePage selectedAddress={305} continuation={continuation} />);
     expect(screen.queryByRole("complementary", { name: "To user" })).toBeNull();
   });
   it("renders an open context panel beside HomeContent in the desktop resizable group", () => {
     const setOpen = vi.fn();
     const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={405} continuation={continuation} contextPanel={{ open: true, setOpen }} />);
+    wrap(<HomePage selectedAddress={305} continuation={continuation} contextPanel={{ open: true, setOpen }} />);
 
     // v4 nests each Panel: the group's direct child is the sizing node
     // ([data-panel]); the element that carries the panel's className wraps the
@@ -360,7 +359,7 @@ describe("HomePage top-level render", () => {
   it("offers the reopen control at the bar's right edge while the desktop panel is closed", () => {
     const setOpen = vi.fn();
     const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={405} continuation={continuation} contextPanel={{ open: false, setOpen }} />);
+    wrap(<HomePage selectedAddress={305} continuation={continuation} contextPanel={{ open: false, setOpen }} />);
     const pinned = screen.getByTestId("header-pinned-right");
     fireEvent.click(pinned.querySelector("button")!);
     expect(setOpen).toHaveBeenCalledWith(true);
@@ -398,7 +397,7 @@ describe("HomePage top-level render", () => {
       const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
       wrap(
         <HomePage
-          selectedAddress={405}
+          selectedAddress={305}
           continuation={continuation}
           sidebar={{ open: false, setOpen: setSidebarOpen }}
           contextPanel={{ open: true, setOpen: vi.fn() }}
@@ -421,7 +420,7 @@ it("shows external agent label without header badges and passes display_to_user 
   const continuation: LiveContinuationView = {
     address: 9001,
     agent: externalUuid,
-    label: "an agent · Architect",
+    label: "Agent #9001 · Architect",
     available: true,
     loading: false,
     items: [makeItem({ item_id: "1", kind: "assistant_message", payload: "Ready for review", reply_mode: "naive" })],
@@ -446,7 +445,7 @@ it("shows external agent label without header badges and passes display_to_user 
       />
     </ApiProvider>,
   );
-  expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("an agent · Architect");
+  expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("Agent #9001 · Architect");
   expect(screen.queryByTestId("header-external-badge")).toBeNull();
   expect(screen.queryByTestId("header-external-host")).toBeNull();
   expect(screen.queryByTestId("header-external-status")).toBeNull();
@@ -457,9 +456,9 @@ function renderStepsHome(pending: boolean) {
   const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [], unavailable_hosts: [] })));
   const props = homePageProps();
   const continuation: LiveContinuationView = {
-    address: 405,
+    address: 305,
     agent: "0190a000-0000-7000-8000-000000000305",
-    label: "an agent",
+    label: "Agent #305",
     available: true,
     loading: false,
     items: [],
@@ -488,7 +487,7 @@ function renderStepsHome(pending: boolean) {
   };
   wrap(
     <ApiProvider api={api}>
-      <HomePageView {...props} selectedAddress={405} continuation={continuation} />
+      <HomePageView {...props} selectedAddress={305} continuation={continuation} />
     </ApiProvider>,
   );
 }
@@ -524,7 +523,7 @@ it("places the unified dock above TimelineView stacking context and keeps Pendin
 it("renders no composer dock bar when an agent has no active dock items", () => {
   const props = homePageProps();
   const continuation = makeContinuation();
-  wrap(<HomePageView {...props} selectedAddress={405} continuation={continuation} />);
+  wrap(<HomePageView {...props} selectedAddress={305} continuation={continuation} />);
   expect(screen.queryByTestId("composer-dock")).toBeNull();
 });
 
@@ -533,7 +532,7 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
   const agentA = makeContinuation({
     address: 101,
     agent: "0190a000-0000-7000-8000-000000000101",
-    label: "an agent",
+    label: "Agent #101",
     inspector: {
       node: "fixture-node",
       harness: "claude_code",
@@ -563,7 +562,7 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
   const agentBBase = makeContinuation({
     address: 202,
     agent: "0190a000-0000-7000-8000-000000000202",
-    label: "an agent",
+    label: "Agent #202",
     steps: {
       goal: "Ship bug fix",
       steps: [
@@ -593,7 +592,7 @@ describe("New Agent address", () => {
   const PREVIOUS_AGENT = "0190a000-0000-7000-8000-00000045a180";
   const CREATED_AGENT = "0190a000-0000-7000-8000-00000045a143";
   const ROSTER = [
-    { agent: PREVIOUS_AGENT, alias: "9680", label: "Previous", node: "local", harness: "claude_code" },
+    { agent: PREVIOUS_AGENT, alias: "9002", label: "Previous", node: "local", harness: "claude_code" },
     { agent: "0190a000-0000-7000-8000-00000045a142", alias: "42", label: "Other", node: "local", harness: "claude_code" },
   ] as const satisfies readonly LiveConversationLink[];
   const DESKTOP_MEDIA = {
@@ -640,8 +639,8 @@ describe("New Agent address", () => {
   });
 
   it("drops the previous agent_id and pushes ?new=1 when the sidebar + opens New Agent", () => {
-    const browser = renderHome("/?agent_id=9680");
-    expect(useStore.getState().activeId).toBe(9680);
+    const browser = renderHome("/?agent_id=9002");
+    expect(useStore.getState().activeId).toBe(9002);
 
     fireEvent.click(screen.getByTestId("sidebar-create"));
 
@@ -653,7 +652,7 @@ describe("New Agent address", () => {
   });
 
   it("opens New Agent on a reload of ?new=1 instead of the remembered or first agent", () => {
-    const browser = renderHome("/?new=1", { "meiva.active.agent_id": "9680" });
+    const browser = renderHome("/?new=1", { "meiva.active.agent_id": "9002" });
 
     expect(screen.getByRole("region", { name: "New Agent" })).toBeTruthy();
     expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
@@ -684,14 +683,14 @@ describe("New Agent address", () => {
   });
 
   it("moves between an agent and New Agent on Back and Forward without adding entries", () => {
-    const browser = renderHome("/?agent_id=9680");
+    const browser = renderHome("/?agent_id=9002");
     fireEvent.click(screen.getByTestId("sidebar-create"));
     expect(browser.actions.pushed).toHaveLength(1);
 
-    act(() => browser.traverse("/?agent_id=9680"));
+    act(() => browser.traverse("/?agent_id=9002"));
     expect(screen.queryByRole("region", { name: "New Agent" })).toBeNull();
-    expect(useStore.getState()).toMatchObject({ activeId: 9680, creatingAgent: false });
-    expect(search(browser.href())).toBe("?agent_id=9680");
+    expect(useStore.getState()).toMatchObject({ activeId: 9002, creatingAgent: false });
+    expect(search(browser.href())).toBe("?agent_id=9002");
 
     act(() => browser.traverse("/?new=1"));
     expect(screen.getByRole("region", { name: "New Agent" })).toBeTruthy();

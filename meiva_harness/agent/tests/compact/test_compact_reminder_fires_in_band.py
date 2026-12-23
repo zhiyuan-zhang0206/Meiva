@@ -209,7 +209,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
         fixture_slices(
             default_reader=defaults(agent__sdk_expand_in_system_prompt=["shell", "files", "agents"])
         ),
-        agent_id=agent_uuid(228),
+        agent_id=agent_uuid(211),
         catalog=build_model_catalog(home=meiva_home()),
         now=system_clock().now,
         inputs=TimestampPolicy.off(),

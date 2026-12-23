@@ -1,0 +1,2328 @@
+{
+  "schema_version": 2,
+  "catalog_version": "2026-12-22-gemini-helium",
+  "currency": "USD",
+  "unit_tokens": 1000000,
+  "models": {
+    "deepseek-flash": {
+      "vendor": "deepseek",
+      "source_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "source_checked_at": "2026-09-17",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.15",
+                "cache_read": "0.003",
+                "output": "0.6"
+              },
+              "utc_daily_overrides": [
+                {
+                  "start": "01:00:00",
+                  "end": "04:00:00",
+                  "rates": {
+                    "input": "0.3",
+                    "cache_read": "0.006",
+                    "output": "1.2"
+                  }
+                },
+                {
+                  "start": "06:00:00",
+                  "end": "10:00:00",
+                  "rates": {
+                    "input": "0.3",
+                    "cache_read": "0.006",
+                    "output": "1.2"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "deepseek-v4-pro": {
+      "vendor": "deepseek",
+      "source_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "source_checked_at": "2026-10-29",
+      "effective_time_note": "Corrected 2026-10-29: the V4 Pro retirement recorded here never took effect. The pricing page's footnote (2) announced it on 2026-09-11 (\"From 12:00 Beijing Time on September 14, 2026, and until V4.1 Pro is released in the future, requests to deepseek-v4-pro will all be routed to V4.1 Flash and billed at the V4.1 Flash price\") and was rewritten the same day to \"In response to user demand, we have decided to continue providing API services for DeepSeek V4 Pro after September 14, 2026, with the billing method remaining unchanged\"; the 2026-09-10 entry of https://api-docs.deepseek.com/updates states the same reversal, and from 2026-10-17 the column carries no footnote at all. The page printed the V4 Pro band (`$0.022/$0.044` cache hit, `$0.66/$1.32` cache miss, `$1.98/$3.96` output, off-peak/peak) throughout, so no repricing happened on 2026-09-14 or on this correction date: the Flash-priced period that started at 2026-09-14T04:00:00Z was removed as a record that was never true, and the open end of this entry's band moved back from 2026-09-14T04:00:00Z to null. The two earlier periods keep their rates and start boundaries.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-08-16T16:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.435",
+                "cache_read": "0.003625",
+                "output": "0.87"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-08-16T16:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.66",
+                "cache_read": "0.022",
+                "output": "1.98"
+              },
+              "utc_daily_overrides": [
+                {
+                  "start": "01:00:00",
+                  "end": "04:00:00",
+                  "rates": {
+                    "input": "1.32",
+                    "cache_read": "0.044",
+                    "output": "3.96"
+                  }
+                },
+                {
+                  "start": "06:00:00",
+                  "end": "10:00:00",
+                  "rates": {
+                    "input": "1.32",
+                    "cache_read": "0.044",
+                    "output": "3.96"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "deepseek-v4-flash": {
+      "vendor": "deepseek",
+      "source_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "source_checked_at": "2026-09-11",
+      "effective_time_note": "DeepSeek publishes no instant for the V4.1-Flash price reduction, only the 2026-09-10 Change Log date; Meiva activates it at the start of that date in Beijing time (UTC+8) = 2026-09-09T16:00:00Z, the same midnight convention as the prior DeepSeek boundary.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-08-16T16:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.14",
+                "cache_read": "0.0028",
+                "output": "0.28"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-08-16T16:00:00Z",
+          "effective_until": "2026-09-09T16:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.22",
+                "cache_read": "0.007",
+                "output": "0.66"
+              },
+              "utc_daily_overrides": [
+                {
+                  "start": "01:00:00",
+                  "end": "04:00:00",
+                  "rates": {
+                    "input": "0.44",
+                    "cache_read": "0.014",
+                    "output": "1.32"
+                  }
+                },
+                {
+                  "start": "06:00:00",
+                  "end": "10:00:00",
+                  "rates": {
+                    "input": "0.44",
+                    "cache_read": "0.014",
+                    "output": "1.32"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-09-09T16:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.15",
+                "cache_read": "0.003",
+                "output": "0.6"
+              },
+              "utc_daily_overrides": [
+                {
+                  "start": "01:00:00",
+                  "end": "04:00:00",
+                  "rates": {
+                    "input": "0.3",
+                    "cache_read": "0.006",
+                    "output": "1.2"
+                  }
+                },
+                {
+                  "start": "06:00:00",
+                  "end": "10:00:00",
+                  "rates": {
+                    "input": "0.3",
+                    "cache_read": "0.006",
+                    "output": "1.2"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "deepseek-v4-flash-vision-exp": {
+      "vendor": "deepseek",
+      "source_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "source_checked_at": "2026-09-11",
+      "effective_time_note": "DeepSeek publishes no instant for the V4.1-Flash price reduction, only the 2026-09-10 Change Log date; Meiva activates it at the start of that date in Beijing time (UTC+8) = 2026-09-09T16:00:00Z, the same midnight convention as the prior DeepSeek boundary.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-08-16T16:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.14",
+                "cache_read": "0.0028",
+                "output": "0.28"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-08-16T16:00:00Z",
+          "effective_until": "2026-09-09T16:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.22",
+                "cache_read": "0.007",
+                "output": "0.66"
+              },
+              "utc_daily_overrides": [
+                {
+                  "start": "01:00:00",
+                  "end": "04:00:00",
+                  "rates": {
+                    "input": "0.44",
+                    "cache_read": "0.014",
+                    "output": "1.32"
+                  }
+                },
+                {
+                  "start": "06:00:00",
+                  "end": "10:00:00",
+                  "rates": {
+                    "input": "0.44",
+                    "cache_read": "0.014",
+                    "output": "1.32"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-09-09T16:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.15",
+                "cache_read": "0.003",
+                "output": "0.6"
+              },
+              "utc_daily_overrides": [
+                {
+                  "start": "01:00:00",
+                  "end": "04:00:00",
+                  "rates": {
+                    "input": "0.3",
+                    "cache_read": "0.006",
+                    "output": "1.2"
+                  }
+                },
+                {
+                  "start": "06:00:00",
+                  "end": "10:00:00",
+                  "rates": {
+                    "input": "0.3",
+                    "cache_read": "0.006",
+                    "output": "1.2"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-3.8-flash": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-09-03",
+      "effective_time_note": "Google publishes a calendar date without a timezone; Meiva activates the increase at the earliest global occurrence of 2027-01-01 (UTC+14) to avoid underestimating cost.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-12-31T10:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.75",
+                "cache_read": "0.075",
+                "output": "3.75"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-12-31T10:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.50",
+                "cache_read": "0.15",
+                "output": "7.50"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-3.7-flash": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-08-18",
+      "effective_time_note": "Google publishes a calendar date without a timezone; Meiva activates the increase at the earliest global occurrence of 2027-01-01 (UTC+14) to avoid underestimating cost.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-12-31T10:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.75",
+                "cache_read": "0.075",
+                "output": "3.75"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-12-31T10:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.50",
+                "cache_read": "0.15",
+                "output": "7.50"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-3.5-flash": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-06-27",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.5",
+                "cache_read": "0.15",
+                "output": "9.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-flash-lite-latest": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-09-10",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.30",
+                "cache_read": "0.03",
+                "output": "2.50"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-3.1-pro-preview": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-06-27",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 200000,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.2",
+                "output": "12.0"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 200001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.4",
+                "output": "18.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-embedding-2": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-08-28",
+      "effective_time_note": "Embedding-service price with no chat ProviderBinding; retained in the archive as a catalog-priced runtime model.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.20",
+                "cache_read": "0",
+                "output": "0",
+                "image_input": "0.45"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-sonnet-5": {
+      "vendor": "anthropic",
+      "source_url": "https://www.anthropic.com/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.20",
+                "output": "10.0",
+                "cache_write_5m": "2.500",
+                "cache_write_1h": "4.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-sonnet-5-5": {
+      "vendor": "anthropic",
+      "source_url": "https://platform.claude.com/docs/en/models/sonnet-5-5/overview",
+      "source_checked_at": "2026-11-20",
+      "effective_time_note": "Anthropic's release notes (https://platform.claude.com/docs/en/release-notes/overview) date the Sonnet 5.5 cache-read cut from $0.20 to $0.10 per 1M (0.1x to 0.05x of input) to October 7, 2026 and publish no instant or timezone; Meiva activates it at the latest global occurrence of that date (UTC-12) = 2026-10-07T12:00:00Z, reading the date as the day the cut starts, so ambiguous-timezone traffic never under-reports spend; if the cut only took effect by the end of that date, up to about 24h of Sonnet 5.5 cache reads after the boundary are under-reported by $0.10 per 1M.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-10-07T12:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.20",
+                "output": "10.0",
+                "cache_write_5m": "2.500",
+                "cache_write_1h": "4.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-10-07T12:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.10",
+                "output": "10.0",
+                "cache_write_5m": "2.500",
+                "cache_write_1h": "4.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-sonnet-5-6": {
+      "vendor": "anthropic",
+      "source_url": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+      "source_checked_at": "2026-12-22",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.10",
+                "output": "10.0",
+                "cache_write_5m": "2.500",
+                "cache_write_1h": "4.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-haiku-4-5-20251001": {
+      "vendor": "anthropic",
+      "source_url": "https://www.anthropic.com/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.0",
+                "cache_read": "0.10",
+                "output": "5.0",
+                "cache_write_5m": "1.250",
+                "cache_write_1h": "2.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-opus-5": {
+      "vendor": "anthropic",
+      "source_url": "https://www.anthropic.com/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "5.0",
+                "cache_read": "0.50",
+                "output": "25.0",
+                "cache_write_5m": "6.250",
+                "cache_write_1h": "10.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-opus-5-5": {
+      "vendor": "anthropic",
+      "source_url": "https://www.anthropic.com/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.20",
+                "output": "20.0",
+                "cache_write_5m": "5.000",
+                "cache_write_1h": "8.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-opus-5-6": {
+      "vendor": "anthropic",
+      "source_url": "https://platform.claude.com/docs/en/models/opus-5-6/overview",
+      "source_checked_at": "2026-12-22",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.20",
+                "output": "20.0",
+                "cache_write_5m": "5.000",
+                "cache_write_1h": "8.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-fable-5": {
+      "vendor": "anthropic",
+      "source_url": "https://www.anthropic.com/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "10.0",
+                "cache_read": "1.0",
+                "output": "50.0",
+                "cache_write_5m": "12.500",
+                "cache_write_1h": "20.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-fable-5-1": {
+      "vendor": "anthropic",
+      "source_url": "https://www.anthropic.com/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "10.0",
+                "cache_read": "0.25",
+                "output": "50.0",
+                "cache_write_5m": "12.500",
+                "cache_write_1h": "20.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-fable-5-2": {
+      "vendor": "anthropic",
+      "source_url": "https://www.anthropic.com/pricing",
+      "source_checked_at": "2026-11-16",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "8.0",
+                "cache_read": "0.20",
+                "output": "40.0",
+                "cache_write_5m": "10.000",
+                "cache_write_1h": "16.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-5.6-sol": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.4",
+                "output": "20.0",
+                "cache_write_30m": "5.000"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "8.0",
+                "cache_read": "0.8",
+                "output": "30.0",
+                "cache_write_30m": "10.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6-sol": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6-sol",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.20",
+                "output": "10.0",
+                "cache_write_30m": "2.500"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.40",
+                "output": "15.0",
+                "cache_write_30m": "5.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.1-sol": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.10",
+                "output": "10.0",
+                "cache_write_30m": "2.500"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.20",
+                "output": "15.0",
+                "cache_write_30m": "5.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.2-sol": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+      "source_checked_at": "2026-11-18",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.10",
+                "output": "10.0",
+                "cache_write_30m": "2.500"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.20",
+                "output": "15.0",
+                "cache_write_30m": "5.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.2-astra": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+      "source_checked_at": "2026-11-18",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "8.0",
+                "cache_read": "0.40",
+                "output": "40.0",
+                "cache_write_30m": "10.000"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "16.0",
+                "cache_read": "0.80",
+                "output": "60.0",
+                "cache_write_30m": "20.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.3-astra": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "source_checked_at": "2026-12-12",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "8.0",
+                "cache_read": "0.40",
+                "output": "40.0",
+                "cache_write_30m": "10.000"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "16.0",
+                "cache_read": "0.80",
+                "output": "60.0",
+                "cache_write_30m": "20.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.1-terra": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "1.0",
+                "cache_read": "0.05",
+                "output": "5.0",
+                "cache_write_30m": "1.250"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.10",
+                "output": "7.5",
+                "cache_write_30m": "2.500"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-5.6-terra": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-5.6-terra",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.20",
+                "output": "12.0",
+                "cache_write_30m": "2.500"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.40",
+                "output": "18.0",
+                "cache_write_30m": "5.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6-astra": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6-astra",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "10.0",
+                "cache_read": "1.0",
+                "output": "50.0",
+                "cache_write_30m": "12.500"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "20.0",
+                "cache_read": "2.0",
+                "output": "75.0",
+                "cache_write_30m": "25.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-5.6-luna": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "0.20",
+                "cache_read": "0.02",
+                "output": "1.20",
+                "cache_write_30m": "0.2500"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.40",
+                "cache_read": "0.04",
+                "output": "1.80",
+                "cache_write_30m": "0.5000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6-luna": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6-luna",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "0.10",
+                "cache_read": "0.01",
+                "output": "0.50",
+                "cache_write_30m": "0.1250"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.20",
+                "cache_read": "0.02",
+                "output": "0.75",
+                "cache_write_30m": "0.2500"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "qwen3.8-max": {
+      "vendor": "alibaba",
+      "source_url": "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-max",
+      "source_checked_at": "2026-08-20",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.65",
+                "cache_read": "0.206",
+                "output": "4.951"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "qwen3.8-27b": {
+      "vendor": "alibaba",
+      "source_url": "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-27b",
+      "source_checked_at": "2026-08-20",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.424",
+                "cache_read": "0.085",
+                "output": "1.696"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "qwen3.8-flash": {
+      "vendor": "alibaba",
+      "source_url": "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash",
+      "source_checked_at": "2026-09-02",
+      "effective_time_note": "The Model Studio EN page landed (checked 2026-09-02); this entry uses its published Beijing USD column. Earlier QwenCloud figures tracked the Singapore column, overstated Beijing cost, and are retired.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.113",
+                "cache_read": "0.014",
+                "output": "0.382"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "glm-5.2": {
+      "vendor": "zhipu",
+      "source_url": "https://docs.z.ai/guides/overview/pricing",
+      "source_checked_at": "2026-08-23",
+      "effective_time_note": "Zhipu published only the GLM-5.3 launch date without a timezone; Meiva activates the GLM-5 series price change at the earliest global occurrence of 2026-08-14 (UTC+14).",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-08-13T10:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.10",
+                "cache_read": "0.55",
+                "output": "3.86"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-08-13T10:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.40",
+                "cache_read": "0.26",
+                "output": "4.40"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "glm-5.3": {
+      "vendor": "zhipu",
+      "source_url": "https://docs.z.ai/guides/overview/pricing",
+      "source_checked_at": "2026-08-23",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.40",
+                "cache_read": "0.26",
+                "output": "4.40"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "glm-5.3-flash": {
+      "vendor": "zhipu",
+      "source_url": "https://docs.z.ai/guides/overview/pricing",
+      "source_checked_at": "2026-08-27",
+      "effective_time_note": "GLM-5.3-Flash ships with a 50% launch discount (docs.z.ai pricing page: strikethrough figures are list prices). The promotion ends at 24:00 on 2026-09-09 (UTC+8, per the page) = 2026-09-09T16:00:00Z; list rates apply after.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-09-09T16:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.075",
+                "cache_read": "0.015",
+                "output": "0.25"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-09-09T16:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.15",
+                "cache_read": "0.03",
+                "output": "0.50"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "glm-5.3-flashx": {
+      "vendor": "zhipu",
+      "source_url": "https://docs.z.ai/guides/overview/pricing",
+      "source_checked_at": "2026-09-19",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.37",
+                "cache_read": "0.075",
+                "output": "1.25"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "kimi-k3": {
+      "vendor": "moonshot",
+      "source_url": "https://platform.moonshot.ai/docs/pricing",
+      "source_checked_at": "2026-10-24",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "3.0",
+                "cache_read": "0.30",
+                "output": "15.0",
+                "cache_write_5m": "3.0",
+                "cache_write_1h": "6.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "kimi-k3.1-pro": {
+      "vendor": "moonshot",
+      "source_url": "https://platform.moonshot.ai/docs/pricing",
+      "source_checked_at": "2026-10-24",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.20",
+                "output": "10.0",
+                "cache_write_5m": "2.0",
+                "cache_write_1h": "4.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "kimi-k3.1-pro-highspeed": {
+      "vendor": "moonshot",
+      "source_url": "https://platform.moonshot.ai/docs/pricing",
+      "source_checked_at": "2026-10-24",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.20",
+                "output": "20.0",
+                "cache_write_5m": "4.0",
+                "cache_write_1h": "8.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "mimo-v2.5-pro": {
+      "vendor": "xiaomi",
+      "source_url": "https://platform.xiaomimimo.com",
+      "source_checked_at": "2026-06-27",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.435",
+                "cache_read": "0.0036",
+                "output": "0.87"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "mimo-v2.6-pro": {
+      "vendor": "xiaomi",
+      "source_url": "https://mimo.mi.com/docs/price/pay-as-you-go",
+      "source_checked_at": "2026-09-22",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.435",
+                "cache_read": "0.0036",
+                "output": "0.87"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "mimo-v2.6-pro-ultraspeed": {
+      "vendor": "xiaomi",
+      "source_url": "https://mimo.mi.com/docs/price/pay-as-you-go",
+      "source_checked_at": "2026-09-22",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.35",
+                "cache_read": "0.036",
+                "output": "8.70"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6-astra-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "20",
+                "cache_read": "2",
+                "output": "100",
+                "cache_write_30m": "25.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "40",
+                "cache_read": "4",
+                "output": "150",
+                "cache_write_30m": "50.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.1-sol-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "4",
+                "cache_read": "0.2",
+                "output": "20",
+                "cache_write_30m": "5.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "8",
+                "cache_read": "0.4",
+                "output": "30",
+                "cache_write_30m": "10.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.2-sol-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-11-18",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "4",
+                "cache_read": "0.2",
+                "output": "20",
+                "cache_write_30m": "5.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "8",
+                "cache_read": "0.4",
+                "output": "30",
+                "cache_write_30m": "10.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.2-astra-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-11-18",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "16",
+                "cache_read": "0.8",
+                "output": "80",
+                "cache_write_30m": "20.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "32",
+                "cache_read": "1.6",
+                "output": "120",
+                "cache_write_30m": "40.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.3-astra-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-12-12",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "16",
+                "cache_read": "0.8",
+                "output": "80",
+                "cache_write_30m": "20.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "32",
+                "cache_read": "1.6",
+                "output": "120",
+                "cache_write_30m": "40.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.1-terra-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "2",
+                "cache_read": "0.1",
+                "output": "10",
+                "cache_write_30m": "2.50"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4",
+                "cache_read": "0.2",
+                "output": "15",
+                "cache_write_30m": "5.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6-sol-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "4",
+                "cache_read": "0.4",
+                "output": "20",
+                "cache_write_30m": "5.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "8",
+                "cache_read": "0.8",
+                "output": "30",
+                "cache_write_30m": "10.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6-luna-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "0.2",
+                "cache_read": "0.02",
+                "output": "1",
+                "cache_write_30m": "0.250"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.4",
+                "cache_read": "0.04",
+                "output": "1.5",
+                "cache_write_30m": "0.500"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-5.6-sol-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "8",
+                "cache_read": "0.8",
+                "output": "40",
+                "cache_write_30m": "10.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "16",
+                "cache_read": "1.6",
+                "output": "60",
+                "cache_write_30m": "20.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-5.6-terra-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "4",
+                "cache_read": "0.4",
+                "output": "24",
+                "cache_write_30m": "5.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "8",
+                "cache_read": "0.8",
+                "output": "36",
+                "cache_write_30m": "10.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-5.6-luna-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "0.4",
+                "cache_read": "0.04",
+                "output": "2.4",
+                "cache_write_30m": "0.500"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.8",
+                "cache_read": "0.08",
+                "output": "3.6",
+                "cache_write_30m": "1.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-opus-5-fast": {
+      "vendor": "anthropic",
+      "source_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "10",
+                "cache_read": "1",
+                "output": "50",
+                "cache_write_5m": "12.50",
+                "cache_write_1h": "20"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-opus-5-5-fast": {
+      "vendor": "anthropic",
+      "source_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "8",
+                "cache_read": "0.4",
+                "output": "40",
+                "cache_write_5m": "10.00",
+                "cache_write_1h": "16"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-fable-5-2-fast": {
+      "vendor": "anthropic",
+      "source_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "source_checked_at": "2026-11-20",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "16",
+                "cache_read": "0.4",
+                "output": "80",
+                "cache_write_5m": "20.00",
+                "cache_write_1h": "32"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "claude-haiku-5-5": {
+      "vendor": "anthropic",
+      "source_url": "https://platform.claude.com/docs/en/models/haiku-5-5/overview",
+      "source_checked_at": "2026-10-08",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 100000,
+              "rates": {
+                "input": "0.10",
+                "cache_read": "0.01",
+                "output": "0.50",
+                "cache_write_5m": "0.125",
+                "cache_write_1h": "0.20"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 100001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.50",
+                "cache_read": "0.05",
+                "output": "2.50",
+                "cache_write_5m": "0.625",
+                "cache_write_1h": "1.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "jev-1.13.0": {
+      "vendor": "typesafe",
+      "source_url": "https://docs.typesafe.ai/models",
+      "source_checked_at": "2026-10-11",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.042",
+                "cache_read": "0.042",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6-luna-decisions": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/guides/decisions",
+      "source_checked_at": "2026-10-11",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.10",
+                "cache_read": "0.10",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-4-argon": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-10-14",
+      "effective_time_note": "Google publishes calendar dates without a timezone; the promo ends through 2026-11-30 and the increase starts 2026-12-01, so Meiva activates it at the earliest global occurrence of 2026-12-01 (UTC+14) to avoid underestimating cost.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-11-30T10:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.10",
+                "output": "10.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-11-30T10:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.20",
+                "output": "20.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-4-carbon": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-11-16",
+      "effective_time_note": "Google publishes calendar dates without a timezone; the promo ends through 2026-11-30 and the increase starts 2026-12-01, so Meiva activates it at the earliest global occurrence of 2026-12-01 (UTC+14) to avoid underestimating cost.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": "2026-11-30T10:00:00Z",
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2.0",
+                "cache_read": "0.10",
+                "output": "10.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        },
+        {
+          "effective_from": "2026-11-30T10:00:00Z",
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4.0",
+                "cache_read": "0.20",
+                "output": "20.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-4-hydrogen": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-11-16",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.50",
+                "cache_read": "0.075",
+                "output": "7.50"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-helium": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-12-22",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "1.50",
+                "cache_read": "0.075",
+                "output": "7.50"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-4-neon": {
+      "vendor": "google",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "source_checked_at": "2026-11-22",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "3.0",
+                "cache_read": "0.15",
+                "output": "15.0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-decision-1": {
+      "vendor": "google",
+      "source_url": "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/",
+      "source_checked_at": "2026-11-12",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.10",
+                "cache_read": "0.10",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gemini-decision-2": {
+      "vendor": "google",
+      "source_url": "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/",
+      "source_checked_at": "2026-12-16",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.10",
+                "cache_read": "0.10",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "drex-max-v1.2": {
+      "vendor": "nace",
+      "source_url": "https://console.nace.ai/docs/drex/reference/pricing",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.03",
+                "cache_read": "0.03",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "baseten-bison-1": {
+      "vendor": "baseten",
+      "source_url": "https://www.baseten.co/library/bison-1/",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.10",
+                "cache_read": "0.10",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "liquid-d1.2": {
+      "vendor": "liquid",
+      "source_url": "https://docs.liquid.ai/lfm/models/d1",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.02",
+                "cache_read": "0.02",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "liquid-d1.2-ultra": {
+      "vendor": "liquid",
+      "source_url": "https://docs.liquid.ai/lfm/models/d1",
+      "source_checked_at": "2026-11-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0.042",
+                "cache_read": "0.042",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "local-decision-*": {
+      "vendor": "local",
+      "source_url": "https://github.com/NandhaKishorM/laya/blob/v0.4.17/laya/serve.py",
+      "source_checked_at": "2026-10-29",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "0",
+                "cache_read": "0",
+                "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

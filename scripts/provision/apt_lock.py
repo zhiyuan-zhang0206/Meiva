@@ -83,14 +83,15 @@ def holders(path: Path) -> list[int]:
 
 
 def wait_for_lock(path: Path, timeout: float, interval: float) -> tuple[bool, float]:
-    waited = 0.0
+    started = time.monotonic()
     while True:
-        if lock_is_free(path):
+        free = lock_is_free(path)
+        waited = time.monotonic() - started
+        if free:
             return True, waited
         if waited >= timeout:
             return False, waited
         time.sleep(interval)
-        waited += interval
 
 
 # meiva:note

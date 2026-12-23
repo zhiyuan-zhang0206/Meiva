@@ -16,7 +16,10 @@ from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn
-from meiva_meta_harness.agent_host.invocation.settlement.stop_note import MAX_STOP_NOTES_IN_A_ROW
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
+    MAX_STOP_NOTES_IN_A_ROW,
+    is_stop_note,
+)
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
 
@@ -35,6 +38,10 @@ class Terminal:
 
 
 class SessionDriver(Protocol):
+    async def startup(self, agent: UUID) -> tuple[int, ...]:
+        """Settle what the previous Host left of `agent`; return the read inputs not to offer again."""
+        ...
+
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession: ...
 
     async def prepare_input(
@@ -126,6 +133,8 @@ class AgentLane:
     closing: bool = False
     compacting: bool = False
     unreaped: bool = False
+    # What the previous Host left is settled. Nothing is offered or switched before that.
+    settled: bool = False
     handoff: HostInboundFact | None = None
     handoff_wake: bool = False
     last_used: float = 0.0
@@ -150,6 +159,24 @@ class AgentLane:
             keys = frozenset(active.keys)
             terminal = Terminal(event, active.turn, keys, cancelled=active.cancelled)
         self.terminals.append(terminal)
+
+    def eligible(self) -> tuple[HostInboundFact, ...]:
+        """The inputs the next turn may take, in the order it takes them."""
+        through = self.controls[0].through if self.controls else None
+        if (
+            self.active is None
+            and self.handoff_wake
+            and self.handoff is not None
+            and (through is None or self.handoff.receipt.inbox_id <= through)
+        ):
+            return (self.handoff,)
+        facts = (
+            self.pending[inbox_id]
+            for inbox_id in sorted(self.pending)
+            if inbox_id not in self.parked and (through is None or inbox_id <= through)
+        )
+        # What a stop interrupted comes before the messages that arrived during it.
+        return tuple(sorted(facts, key=lambda fact: not is_stop_note(fact)))
 
     def release(self, key: str) -> None:
         batch = self.offered.pop(key, None)

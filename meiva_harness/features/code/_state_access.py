@@ -35,7 +35,7 @@ class _StateHandle(Protocol):
 
 # The state class and the real handle live in the agent-runtime face
 # (`agent_runtime.py`), loaded when a state slot first materializes (a
-# leg-2: a stateful child's slot is lazy). The surface reaches the state only
+# stateful child's slot is lazy). The surface reaches the state only
 # through `read_state` / `update_state`, which resolve the handle at each call:
 # with a live slot (`in_exec_turn()`), the slot exposes `materialize()` —
 # the framework contract on the lazy slot — which loads the face, and the call

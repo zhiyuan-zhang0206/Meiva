@@ -7,7 +7,7 @@ import base64
 import hashlib
 import json
 import stat
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from io import BytesIO
 from pathlib import Path
 from typing import cast
@@ -237,8 +237,8 @@ async def test_attached_sender_delivers_images_natively_and_files_as_staged_noti
         sent_text.append(text)
         sent_media.append(tuple(media))
 
-    async def observe() -> tuple[AttachedRunStatus, frozenset[str]]:
-        return "idle", frozenset()
+    async def observe() -> tuple[AttachedRunStatus, Mapping[int, str]]:
+        return "idle", {}
 
     state_dir = tmp_path / "agy-state"
     state_dir.mkdir()
@@ -283,8 +283,8 @@ async def test_attached_sender_sends_once_the_download_works(tmp_path: Path) -> 
     async def send(_text: str, key: str) -> None:
         sent.append(key)
 
-    async def observe() -> tuple[AttachedRunStatus, frozenset[str]]:
-        return "idle", frozenset()
+    async def observe() -> tuple[AttachedRunStatus, Mapping[int, str]]:
+        return "idle", {}
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         sender = AttachedSender(

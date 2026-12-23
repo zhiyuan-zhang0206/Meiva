@@ -1,0 +1,352 @@
+# Flaky-test checklist
+
+Read this before writing tests that touch processes, timing, ports, environment,
+or durable state, and before triaging a CI failure. It records every CI flake
+class that has occurred here and the rule that prevents it.
+
+CI uses native test outcomes and validates the resulting JUnit reports. A
+failed test stays red on canonical and fork runs alike; no external quarantine
+service or secret grants a passing verdict. The explicit backend and frontend
+serial groups still execute and fail on test failures. Their valid empty
+reports are allowed; ordinary test jobs must execute tests. See the
+[CI test gate](../../../.github/test-gate.md).
+
+| Anti-pattern | Lint verdict | Guard |
+|---|---|---|
+| Assert immediately after kill | lintable with new rule | New: AST heuristic for process-table asserts |
+| Treat one red attempt as a regression | not lintable (operational) | Existing: attempt-history triage and rerun cap |
+| Read or mutate ambient host state | lintable now | Existing: fixture-scope and environment-write lints |
+| Depend on ordering | lintable with new rule | New: fixed-port heuristic; isolation guards |
+| Leave process-global state behind | not lintable (operational) | New: root leak guard names the leaker |
+| Serialize timing races without causal investigation | not lintable (operational) | Existing: serial-group admission and exit policy |
+| Assume runner-load readiness | lintable with new rule | New: fake-timer-loop heuristic; bounded waits |
+| Pin wall-clock values or counts | lintable now | Existing: clock-lattice and timing-judgement lints |
+| Judge a duration by the real wall clock | lintable now | New: [`scripts/rules/owners/timing_judgement.py`](../../../scripts/rules/owners/timing_judgement.py) (a bound loose enough not to flake passes the defect it names) |
+| Generate visual references outside the comparison runner | not lintable (operational) | Runner-native check and refresh workflow |
+| Race a timer against a deadline to reach the asserted branch | not lintable (operational) | Operational: section 11 (establish the input, do not win the race) |
+
+## 1. Do not assert process-table disappearance immediately after a kill
+
+**Rule.** A killed process tree is gone when it has no live members. A zombie is
+not live, even while the process table still contains its PID.
+
+**Signature.** An assertion such as `assert not psutil.pid_exists(pid)` follows
+`kill`, `close`, or cancellation immediately; `is_running()` reports `True` for
+a dead process; CI reports `assert not True` and a rerun is green.
+
+**Evidence.** `ExecProcessDomain.kill_and_reap()` promises `SIGKILL` delivery, not immediate
+process-table removal. A descendant can remain a zombie until an OS reaper
+asynchronously collects it, and `pid_exists` remains true meanwhile. For a forced-shutdown
+daemon test the root-cause fix is a daemon ownership-adoption `Event`, not a test relaxation.
+
+**Correct form.** Poll with a deadline for no *live* members; treat
+`NoSuchProcess` and `STATUS_ZOMBIE` as gone. Keep the production kill contract
+unchanged unless production semantics are independently wrong.
+
+```python
+def _assert_tree_gone(pids: set[int], timeout_s: float = 5) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if all(_pid_is_gone_or_zombie(pid) for pid in pids):
+            return
+        time.sleep(0.05)
+    assert all(_pid_is_gone_or_zombie(pid) for pid in pids)
+```
+
+If production code begins reading another `psutil.Process` attribute, update
+every test double that models that probe contract.
+
+**Lintability — lintable with new rule.** An AST heuristic can flag
+`pid_exists`-style assertions in tests, following the AST approach used by the
+[fixture-scope lint](../../../scripts/lint/fixture_scope.py); zombie semantics still
+need human review.
+
+## 2. The same point twice is a regression
+
+**Rule.** Read attempt history before blaming a diff. One failed attempt
+followed by a green retry is a flake; two consecutive attempts failing at the
+same point are a regression until disproved.
+
+**Signature.** A merge-queue or CI run is red and someone proposes another
+rerun without comparing its failure location with the preceding attempt.
+
+**Evidence.** A single failed merge-queue attempt followed by a green one is noise; the same
+shard failing twice at the same `AttributeError` on a test double is a real probe-contract
+break.
+
+**Correct form.** Check attempt history first and rerun once to classify the
+failure. If the same test and failure point fail twice consecutively,
+investigate it as a regression. Do not launch a third automatic rerun without a
+filed case; appendix A defines the release gate.
+
+**Lintability — not lintable (operational).** Attempt history is CI state, so
+the rule belongs in merge-queue tooling rather than a repository lint.
+
+## 3. Redirect resources; never inherit ambient host state
+
+**Rule.** Test isolation comes from redirecting the value a process reads, then
+passing in as a parameter any durable-state source that must not inherit a worker's
+shared home.
+
+**Signature.** A result depends on process environment left by an earlier test,
+a marker under worker-shared `$MEIVA_HOME`, a real host service such as launchd,
+cron, or a messaging provider, or the user's live cluster.
+
+**Evidence.** A session-scoped e2e environment fixture leaks its keys to later tests in the
+same process, which fails serial runs while parallel CI hides the leak. A CLI test that
+durably writes a disabled-services marker under a shared `$MEIVA_HOME` makes later tests
+silently early-return. A non-pytest debug script that inherits the real environment can rewrite
+the production launchd health-probe plist and restart the cluster.
+
+**Correct form.** Let the suite's root plugins (`tests/fixtures/env_bootstrap.py`,
+`tests/fixtures/provisioning.py`) redirect `$MEIVA_HOME`, database,
+registry, ports, and session home. Give the component under test the location
+of its durable marker as a parameter (a path under `tmp_path`), rather than inheriting
+worker state. Do not use a
+non-root, session-scoped fixture to mutate process globals. The OS scheduler
+cannot be redirected: never run a
+non-pytest script that imports application modules from a worktree.
+
+**Lintability — lintable now.** The
+[fixture-scope lint](../../../scripts/lint/fixture_scope.py) rejects session-scoped
+process-global mutation outside `tests/fixtures/provisioning.py`, and it catches
+source-side environment writes. Hermetic
+durable-marker reads remain a review heuristic and new-rule candidate; see
+[the testing guide](../../../tests/README.md#host-isolation-what-a-test-run-may-touch).
+
+## 4. Do not depend on collection order or shared worker state
+
+**Rule.** Every test must own its ports and durable state. A test that passes
+alone but fails in the suite has an ordering dependency until proved otherwise.
+
+**Signature.** Fixed ports collide across xdist workers; directory or file
+order changes a result; durable state written by one test affects another; a
+failure disappears when the test runs alone.
+
+**Evidence.** A test binding `10000 + agent_id` collides across workers, because IDs start
+at 1 in every worker database. Socket tests bind `port=0` and read back the assigned port;
+timeout tests use a silent listener so another worker's stub cannot answer `/health`. An
+environment leak from `tests/e2e/` depends on it collecting before the home-isolation test,
+so their guard runs in one serial worker. A durable marker left by one test is the same kind
+of order dependency.
+
+**Correct form.** Bind `port=0`, retrieve the assigned port, and keep durable
+state per test. Do not rely on collection order. When an ordering is genuinely
+load-bearing, create an explicit serial grouping and a guard test in a
+required CI job.
+
+**Lintability — lintable with new rule.** A grep or AST rule can flag fixed-port
+binds in tests, but collection order and cross-test durable-state dependence are
+not statically decidable.
+
+## 5. Serial isolation does not fix timing races
+
+**Rule.** Find a deterministic cause before serializing a test. The `flaky`
+marker temporarily selects serial execution, not a cure for a race against
+a daemon or the OS, and never suppresses a failed verdict.
+
+**Signature.** A timing race recurs under runner load and the proposed fix is
+to add `@pytest.mark.flaky` without a root-cause analysis.
+
+**Evidence.** The serial bucket is real infrastructure: `@pytest.mark.flaky`
+runs in the backend serial job (`-m flaky -n 1`), and the frontend has
+`vitest.flaky.config.mts`. Serial execution is not a fix for every timing race: the opponent
+may be the asynchronous OS reaper or daemon readiness, not sibling tests.
+
+**Correct form.** First make the test deterministic with an ownership-adoption
+gate, bounded poll, or hermetic read. If serial execution is needed, record
+why and keep failures gating. Remove the marker after the dependency is fixed
+and validated. The historical appendix records earlier admission thresholds;
+it does not govern current marker decisions.
+
+**Lintability — not lintable (operational).** Marker admission and removal are
+reviewer decisions. CI can audit marker counts and justification, but no repository
+lint can determine whether the root cause remains unknown.
+
+## 6. Wait for the production read path, not an assumed runner speed
+
+**Rule.** A newly spawned process and fake-timer-driven UI are not observable
+on the same schedule as `Popen` or one local timer cycle.
+
+**Signature.** Immediately after `Popen`, a test reads `/proc` argv or PID-table
+state and gets `UNREADABLE` or `None` only on a busy runner. In frontend tests,
+a fixed number of `runOnlyPendingTimersAsync` cycles precedes `getByRole`, and
+CI randomly reports that no accessible element was found.
+
+**Evidence.** A fixture that spawns `sleep 60` and yields immediately can leave the child's
+argv unreadable on a busy runner. A bounded readiness wait that uses the production cmdline
+reader fixes it; post-kill reparenting and zombies are related cases. Frontend tests with
+fixed fake-timer cycles pass locally and fail sporadically under parallel load with an
+accessible-role error.
+
+**Correct form.** Wait, with a deadline, for the production read path to become
+ready before yielding a spawned PID; never probe in the execution window. Use
+condition-driven, capped timer draining, or framework polling such as
+`findByRole`. If a capped loop never reaches readiness, throw a human-readable
+error.
+
+```ts
+async function drainTimersUntil(ready: () => boolean, maxCycles = 60) {
+  for (let cycle = 0; cycle < maxCycles; cycle += 1) {
+    if (ready()) return;
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+      await Promise.resolve();
+    });
+  }
+  if (ready()) return;
+  throw new Error("the expected element never rendered");
+}
+```
+
+**Lintability — lintable with new rule.** An AST rule can identify fixed-count
+fake-timer loops; process argv readiness depends on runtime scheduling and is
+not statically decidable.
+
+## 7. Assert clock relations, not a wall-clock moment
+
+**Rule.** When timing values are load-bearing neighbours, derive assertions
+from the shared timing constants rather than a fixed instant, duration, or
+machine-speed count.
+
+**Signature.** A test pins a wall-clock moment or count while the code under
+test uses real time or a shared timing constant; a new timing constant defines a
+neighbour relation outside the timing family module.
+
+**Evidence.** The stop-clock family (`base/native_process/stop_timing.py`)
+carries the bounded shutdown waits, including `CANCEL_UNWIND_TIMEOUT_S` and
+`STOP_UNIT_GRACE_S`, and states what each one bounds beside its value. Extending launch
+confirmation without extending its neighbouring reap grace breaks a relation that exists
+only in prose.
+
+**Correct form.** Assert a relation between the timing owner's constants or
+reference the shared constant. When a count must be pinned, derive it from the
+owner or freeze time deterministically with fake timers; never assume a machine
+will reach a state by a fixed wall-clock instant.
+
+**Lintability — lintable now.** The
+[clock-lattice lint](../../../scripts/rules/owners/clock_lattice.py) rejects
+lattice-vocabulary constants outside approved family modules, and the
+[timing-judgement lint](../../../scripts/rules/owners/timing_judgement.py)
+rejects wall-clock duration bounds in tests. Pinned-count gates remain a review
+heuristic.
+
+## 8. Leave process-global state as you found it
+
+**Rule.** A test returns the process to the state it started in: environment,
+module attributes, cwd and signal handlers. Undo a change through the tool that
+records it (`monkeypatch`, `patch.dict`, a `finally`). The agent identity is the
+exception: a root fixture (`identity_restore`) puts it back after every test, so
+`pin_agent(...)` needs no undo.
+
+**Signature.** A test fails only in some shard compositions and always in the
+worker of an earlier test; it reads a key or attribute it never set;
+moving test files makes the failure appear or vanish.
+
+**Evidence.** `monkeypatch.setattr(meiva.self, "AGENT_ID", ...)` on a name the
+module `__getattr__` serves stores the dynamic value for good, so later tests in the
+same shard fail. `monkeypatch.delenv(key, raising=False)` on an absent key records
+nothing, so environment keys the code under test sets outlive the test. Both surface
+only when the test order changes.
+
+**Correct form.** `setenv(name, "")` before `delenv`; `setitem(vars(module),
+name, value)` or `mock.patch.object` for a name served by `__getattr__`;
+`monkeypatch.chdir`; restore a handler in a `finally`. The root
+[leak guard](../../../tests/docs/test-leak-guard/test-leak-guard.md) compares these after
+every test; its default `fail` mode restores after each leaker and fails it at
+its own teardown, and the CI annotation of the counts job lists what it found.
+
+**Lintability — not lintable (operational).** Whether a test restores what it
+changed is a runtime property; a static lint only sees an assignment that
+bypasses `monkeypatch`.
+
+## 9. Never assert a count on an unscoped process-global loguru sink
+
+**Rule.** `logger.add(...)` installs a sink for the whole worker process: it
+receives every record of that level from every thread and every module. Select
+the records the operation under test produced — by message, `event`, or
+`record["name"]` — and only then assert a count.
+
+**Signature.** `ValueError: too many values to unpack (expected 1)` from
+`(report,) = errors`, or `assert len(records) == 1` failing with a record nobody
+expected, in a shard where the worker is busy; the same test passes alone. The
+stray record usually comes from a background thread: telemetry loss reporting, a
+worker's own failure path, a shutdown hook.
+
+**Evidence.** A test that unpacks exactly one ERROR record can receive a second one: its own
+failure report plus a telemetry queue-loss report produced by the very emit the test provokes,
+when the emitter's queue overflows under a loaded shard. Any exact count or empty-list
+assertion on a global sink has this exposure.
+
+**Correct form.** Keep the semantic ("exactly one report for this event") and
+narrow the selection:
+
+```python
+(report,) = [m for m in captured if "skill_invoked could not be recorded" in m]
+```
+
+When "nothing was logged" is the assertion, scope it to the module that would
+log: `message.record["name"] == "<the module that would log>"`.
+
+**Lintability — not lintable (operational).** A lint could flag `logger.add(`
+in a test followed by an exact-count assertion, but which selection makes the
+count meaningful is semantic.
+
+## 10. Never judge a duration by the real wall clock
+
+**Rule.** A test asserts what the code did, not how long it took. When a budget is the
+thing under test, assert the counted fact the budget governs (envelopes sent, rounds run,
+records written, the answer the call returned). A bound that is loose enough not to flake
+on a loaded runner is loose enough to pass the defect it was written to catch — `assert
+elapsed < 0.5` proves "nothing hung", never "the budget held".
+
+**Signature.** `elapsed < X`, `duration >= X`, `time.monotonic() - started < X`, or a loop
+clock used the same way, anywhere in an `assert`. Both directions count: a lower bound
+fails a correct implementation that got faster.
+
+**Evidence.** A probe that re-consumes its budget per segment can stay green under an
+`elapsed < 0.5` assertion with the defect installed, and the same shape of bound flakes in CI.
+The repair is to replace the bound with a counted fact.
+
+**Correct form.** Inject a clock the test controls (`base/clock` timers), or assert the
+count. When the assertion only needs to stop a hang, say so — `# timing-guard: only catches
+a hang` on the line, with a bound far outside any real duration. A hang guard at 1.5× the
+budget is a flake with a comment.
+
+**Lintability — lintable now.**
+[`scripts/rules/owners/timing_judgement.py`](../../../scripts/rules/owners/timing_judgement.py) reports
+every wall-clock comparison in an `assert`; the sites that predate the rule are keyed in
+`meizel.timing_baseline.json` at the repository root, so the gate reds only on new ones. The
+rule's parts, and who owns the decision when it fires, are in
+[the rule's own document](../../../scripts/rules/docs/timing-judgement.md).
+
+## 11. Do not race a timer to produce the state you assert on
+
+**Rule.** A test establishes the state it asserts; it does not win a race for it. When a
+branch is only reachable after another thread acts, arrange the input so that branch is the
+only outcome the code can reach. A margin between a timer and a deadline is a bet whose odds
+move with machine load, and its result carries no information about the change under review.
+
+**Signature.** A `threading.Timer` or `sleep` on one side and a `timeout=` on the other, with
+a margin small enough that the assertion depends on which lands first. The failure names the
+two branches (`phase: marker != drain`) instead of a value the code computed.
+
+**Evidence.** A test that needs a receipt admitted into a one-slot queue while the worker is
+blocked, and releases the writer with a `threading.Timer` just inside the `sync` deadline,
+has a margin smaller than the timer's own overshoot. It is often red even on an idle machine,
+on `main` as much as on the branch under review, so its red identifies neither tree. With the
+race removed, a taken one-slot queue always reports `MARKER` and a two-slot queue always
+admits and reports `DRAIN`.
+
+**Correct form.** Hand the test the input the branch needs — a second queue slot, not a timer
+that opens the first one. When the state genuinely needs another thread, complete a handshake
+the test controls (an `Event` the test sets, a poll for the observed condition) rather than a
+duration it guesses.
+
+**Lintability — not lintable (operational).** A `threading.Timer` beside a `timeout=` is a
+review signal, not a verdict: the shape is legitimate when the margin is orders of magnitude
+and the assertion does not depend on which side won.
+
+For the conventions hierarchy and evidence-to-rule discipline, see
+[defensive patterns](../defensive-patterns.md) and
+[documentation maintenance](../doc-maintenance.md).

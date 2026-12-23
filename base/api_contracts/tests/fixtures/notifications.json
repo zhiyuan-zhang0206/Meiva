@@ -1,0 +1,957 @@
+{
+  "snapshots": [
+    {
+      "name": "empty",
+      "snapshot": {
+        "notifications": [],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "unread_with_alias",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000001",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Builder",
+            "body": "Built the report"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "unread_without_alias_or_body",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000002",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": null,
+            "subject": "#12",
+            "body": null
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "question",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Deploy now?",
+            "body": "Builder"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "both_kinds",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Deploy now?",
+            "body": "Builder"
+          },
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000001",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Builder",
+            "body": "Built the report"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "both_kinds_updated",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Deploy now?",
+            "body": "Builder"
+          },
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000001",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Builder",
+            "body": "Built the report and tests"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "long_question_title",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000002:32",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": null,
+            "subject": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+            "body": "#12"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "unicode_astral_subject",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000002",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": null,
+            "subject": "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀",
+            "body": "🚀 Built the **report**"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "long_alias_both_kinds",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000002:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": 9007199254740991,
+            "subject": "Deploy now?",
+            "body": "#12"
+          },
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000002",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": 9007199254740991,
+            "subject": "#12",
+            "body": "Built the report"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    },
+    {
+      "name": "two_agents",
+      "snapshot": {
+        "notifications": [
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Deploy now?",
+            "body": "Builder"
+          },
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000002",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": null,
+            "subject": "#12",
+            "body": "Other agent output"
+          }
+        ],
+        "unavailable_hosts": []
+      }
+    }
+  ],
+  "invalid_snapshots": [
+    {
+      "name": "duplicate_tag",
+      "schema_rejects": true,
+      "snapshot": {
+        "unavailable_hosts": [],
+        "notifications": [
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Deploy now?",
+            "body": "Builder"
+          },
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Deploy now? Again",
+            "body": "Builder"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unsorted_tags",
+      "schema_rejects": true,
+      "snapshot": {
+        "unavailable_hosts": [],
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000001",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Builder",
+            "body": "Built the report"
+          },
+          {
+            "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+            "kind": "question",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 7,
+            "subject": "Deploy now?",
+            "body": "Builder"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown_kind",
+      "schema_rejects": true,
+      "snapshot": {
+        "unavailable_hosts": [],
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000002",
+            "kind": "notice",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": null,
+            "subject": "#12",
+            "body": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "bad_uuid",
+      "schema_rejects": true,
+      "snapshot": {
+        "unavailable_hosts": [],
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000002",
+            "kind": "unread",
+            "agent": "0190a000-0000-4000-8000-000000000001",
+            "alias": null,
+            "subject": "#12",
+            "body": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty_tag",
+      "schema_rejects": true,
+      "snapshot": {
+        "unavailable_hosts": [],
+        "notifications": [
+          {
+            "tag": "",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": null,
+            "subject": "#12",
+            "body": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "astral_subject_too_long",
+      "schema_rejects": true,
+      "snapshot": {
+        "unavailable_hosts": [],
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000002",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000002",
+            "alias": null,
+            "subject": "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀",
+            "body": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "alias_above_js_safe_integer",
+      "schema_rejects": true,
+      "snapshot": {
+        "unavailable_hosts": [],
+        "notifications": [
+          {
+            "tag": "unread:0190a000-0000-7000-8000-000000000001",
+            "kind": "unread",
+            "agent": "0190a000-0000-7000-8000-000000000001",
+            "alias": 9007199254740992,
+            "subject": "Builder",
+            "body": "Built the report"
+          }
+        ]
+      }
+    }
+  ],
+  "viewing": [
+    {
+      "name": "visible_focused",
+      "visible": true,
+      "focused": true,
+      "viewing": true
+    },
+    {
+      "name": "visible_unfocused",
+      "visible": true,
+      "focused": false,
+      "viewing": false
+    },
+    {
+      "name": "hidden_focused",
+      "visible": false,
+      "focused": true,
+      "viewing": false
+    },
+    {
+      "name": "hidden_unfocused",
+      "visible": false,
+      "focused": false,
+      "viewing": false
+    }
+  ],
+  "reconciliation": [
+    {
+      "name": "first_snapshot_alerts_question_and_unread",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "later_output_replaces_unread_without_sound",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        },
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds_updated"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        },
+        {
+          "mode": "replace",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report and tests"
+        }
+      ]
+    },
+    {
+      "name": "identical_snapshot_makes_no_native_calls",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        },
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "empty_snapshot_retracts_every_presented_notification",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        },
+        {
+          "type": "snapshot",
+          "snapshot": "empty"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        },
+        {
+          "mode": "retract",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "",
+          "body": ""
+        },
+        {
+          "mode": "retract",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "",
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "alias_url_suppresses_unread_but_not_question",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=7"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        }
+      ]
+    },
+    {
+      "name": "uuid_url_suppresses_unread_but_not_question",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=0190a000-0000-7000-8000-000000000001"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        }
+      ]
+    },
+    {
+      "name": "another_agent_open_still_notifies",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=8"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "invalid_agent_id_is_not_viewing",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=unknown"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "multiple_agent_ids_are_not_viewing",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=7&agent_id=7"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "visible_but_unfocused_still_notifies",
+      "initial": {
+        "visible": true,
+        "focused": false,
+        "search": "?agent_id=7"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "background_window_still_notifies",
+      "initial": {
+        "visible": false,
+        "focused": false,
+        "search": "?agent_id=7"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "suppressed_unread_alerts_when_focus_leaves_the_agent",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=7"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        },
+        {
+          "type": "state",
+          "visible": true,
+          "focused": false,
+          "search": "?agent_id=7"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "suppressed_unread_alerts_when_view_switches_agent",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=7"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        },
+        {
+          "type": "state",
+          "visible": true,
+          "focused": true,
+          "search": "?agent_id=8"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        }
+      ]
+    },
+    {
+      "name": "focusing_viewed_agent_retracts_presented_unread",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "both_kinds"
+        },
+        {
+          "type": "state",
+          "visible": true,
+          "focused": true,
+          "search": "?agent_id=7"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+          "title": "Deploy now?",
+          "body": "Builder"
+        },
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "Builder",
+          "body": "Built the report"
+        },
+        {
+          "mode": "retract",
+          "agent": "0190a000-0000-7000-8000-000000000001",
+          "tag": "unread:0190a000-0000-7000-8000-000000000001",
+          "title": "",
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "unread_without_body_alerts_with_empty_body",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "unread_without_alias_or_body"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000002",
+          "tag": "unread:0190a000-0000-7000-8000-000000000002",
+          "title": "#12",
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "long_question_title_alerts_full_subject",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "long_question_title"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000002",
+          "tag": "question:0190a000-0000-7000-8000-000000000002:32",
+          "title": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+          "body": "#12"
+        }
+      ]
+    },
+    {
+      "name": "unicode_astral_subject_alerts_full_subject",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": ""
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "unicode_astral_subject"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000002",
+          "tag": "unread:0190a000-0000-7000-8000-000000000002",
+          "title": "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀",
+          "body": "🚀 Built the **report**"
+        }
+      ]
+    },
+    {
+      "name": "long_alias_url_suppresses_unread_but_not_question",
+      "initial": {
+        "visible": true,
+        "focused": true,
+        "search": "?agent_id=9007199254740991"
+      },
+      "events": [
+        {
+          "type": "snapshot",
+          "snapshot": "long_alias_both_kinds"
+        }
+      ],
+      "expected_calls": [
+        {
+          "mode": "alert",
+          "agent": "0190a000-0000-7000-8000-000000000002",
+          "tag": "question:0190a000-0000-7000-8000-000000000002:31",
+          "title": "Deploy now?",
+          "body": "#12"
+        }
+      ]
+    }
+  ],
+  "pending_clicks": [
+    {
+      "name": "older_question_tap_opens_its_agent",
+      "snapshot": "two_agents",
+      "timing": "after_snapshot",
+      "pending": {
+        "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+        "agent": "0190a000-0000-7000-8000-000000000001"
+      },
+      "expected_path": "/?agent_id=0190a000-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "unread_tap_opens_its_agent",
+      "snapshot": "two_agents",
+      "timing": "after_snapshot",
+      "pending": {
+        "tag": "unread:0190a000-0000-7000-8000-000000000002",
+        "agent": "0190a000-0000-7000-8000-000000000002"
+      },
+      "expected_path": "/?agent_id=0190a000-0000-7000-8000-000000000002"
+    },
+    {
+      "name": "cold_launch_waits_for_first_snapshot",
+      "snapshot": "two_agents",
+      "timing": "before_snapshot",
+      "pending": {
+        "tag": "unread:0190a000-0000-7000-8000-000000000002",
+        "agent": "0190a000-0000-7000-8000-000000000002"
+      },
+      "expected_path": "/?agent_id=0190a000-0000-7000-8000-000000000002"
+    },
+    {
+      "name": "stale_tap_uses_payload_agent",
+      "snapshot": "empty",
+      "timing": "after_snapshot",
+      "pending": {
+        "tag": "question:0190a000-0000-7000-8000-000000000001:31",
+        "agent": "0190a000-0000-7000-8000-000000000001"
+      },
+      "expected_path": "/?agent_id=0190a000-0000-7000-8000-000000000001"
+    }
+  ],
+  "android_click": {
+    "pending_keys": [
+      "tag",
+      "agent"
+    ],
+    "take_pending_command": "takePendingClick"
+  }
+}

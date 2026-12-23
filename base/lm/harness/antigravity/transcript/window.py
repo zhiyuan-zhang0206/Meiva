@@ -85,14 +85,6 @@ def input_wire_ids(rows: Sequence[FileRow]) -> dict[str, InputRow]:
     }
 
 
-def desktop_input_id(row: FileRow) -> str | None:
-    """An app-issued ID carried directly by a full-record input row."""
-    if row.row.get("type") != "USER_INPUT" or row.row.get("status") != "DONE":
-        return None
-    value = row.row.get("clientMessageId")
-    return value if isinstance(value, str) and value else None
-
-
 def system_message_subagent(row: FileRow) -> str | None:
     """Return the child conversation ID when a completed SYSTEM_MESSAGE row comes from a sub-agent."""
     if row.row.get("type") != "SYSTEM_MESSAGE" or row.row.get("status") != "DONE":

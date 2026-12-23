@@ -1,0 +1,71 @@
+{
+  "default_browser_port": 8280,
+  "default_entry_url": "http://127.0.0.1:8280",
+  "normalize_cases": [
+    {
+      "name": "bare_host_gets_the_deploy_browser_port",
+      "input": "box.local",
+      "expected": "http://box.local:8280/"
+    },
+    {
+      "name": "host_and_port_is_kept",
+      "input": "10.0.0.3:3100",
+      "expected": "http://10.0.0.3:3100/"
+    },
+    {
+      "name": "http_without_a_port_gets_the_deploy_browser_port",
+      "input": "http://box.local",
+      "expected": "http://box.local:8280/"
+    },
+    {
+      "name": "https_keeps_its_default_port",
+      "input": "https://Console.Example/login?next=%2F#top",
+      "expected": "https://console.example/"
+    },
+    {
+      "name": "explicit_https_port_is_kept_and_the_path_is_dropped",
+      "input": "https://box.local:8443/pages/home",
+      "expected": "https://box.local:8443/"
+    },
+    {
+      "name": "explicit_http_port_is_kept_and_the_path_is_dropped",
+      "input": "http://box.local:3100/api",
+      "expected": "http://box.local:3100/"
+    },
+    {
+      "name": "query_and_fragment_are_dropped",
+      "input": "http://box.local?x=1#fragment",
+      "expected": "http://box.local:8280/"
+    },
+    {
+      "name": "credentials_are_dropped",
+      "input": "http://user:secret@box.local:3100/api",
+      "expected": "http://box.local:3100/"
+    },
+    {
+      "name": "ipv6_host_keeps_brackets_and_explicit_port",
+      "input": "http://[::1]:3100/x",
+      "expected": "http://[::1]:3100/"
+    },
+    {
+      "name": "whitespace_is_trimmed",
+      "input": "  https://box.local/  ",
+      "expected": "https://box.local/"
+    },
+    {
+      "name": "blank_is_refused",
+      "input": "   ",
+      "error": true
+    },
+    {
+      "name": "non_http_scheme_is_refused",
+      "input": "ftp://box.local",
+      "error": true
+    },
+    {
+      "name": "missing_host_is_refused",
+      "input": "http://",
+      "error": true
+    }
+  ]
+}

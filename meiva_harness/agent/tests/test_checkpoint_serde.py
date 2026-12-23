@@ -84,7 +84,7 @@ def test_allowlist_round_trip_is_silent(state: object, caplog: pytest.LogCapture
 #
 # Freshly-written checkpoints carry the models' real module
 # (`meiva_harness.agent.state_channels`); the legacy `agent.state` names only appear in checkpoints written
-# before the split.
+# before the channels moved to that module.
 def test_default_permissive_serde_warns_for_same_types(caplog: pytest.LogCaptureFixture) -> None:
     import langgraph.checkpoint.serde.jsonplus as _jsonplus
 

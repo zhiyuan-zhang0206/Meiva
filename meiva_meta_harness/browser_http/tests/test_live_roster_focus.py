@@ -40,7 +40,7 @@ async def _roster(query: str, session_db: Path) -> tuple[int, list[tuple[str, di
 # by alias or UUID; anything else is refused before the host is asked.
 @pytest.mark.parametrize(
     ("query", "payload"),
-    [("", {}), ("?focus=11614", {"focus": "11614"}), (f"?focus={_UUID}", {"focus": _UUID})],
+    [("", {}), ("?focus=11001", {"focus": "11001"}), (f"?focus={_UUID}", {"focus": _UUID})],
 )
 async def test_the_live_roster_forwards_only_a_well_formed_focus(
     query: str, payload: dict[str, object], tmp_path: Path

@@ -45,9 +45,8 @@ def test_a_blob_names_its_class_without_the_class_existing() -> None:
 
 def test_a_name_inside_text_is_not_a_stored_class() -> None:
     # meiva:note
-
-    # measurement that reported 20 dead-type hits in `messages` was this mistake — the decoded count
-    # was zero.
+    # Byte matching reads prose as an object; decoding reads only envelopes. The measurement that
+    # reported 20 dead-type hits in `messages` was this mistake — the decoded count was zero.
     blob = ormsgpack.packb({"content": "no.such.module GhostType was here"})
 
     assert observed_checkpoint_types(blob) == frozenset()
@@ -108,9 +107,8 @@ def test_a_retired_type_is_never_also_loadable() -> None:
     assert retired_type(("nowhere.at.all", "Nothing")) is None
 
 
-def test_every_retirement_carries_the_commit_and_the_time_it_landed() -> None:
+def test_every_retirement_carries_the_time_it_landed_and_a_note() -> None:
     for entry in RETIRED_CHECKPOINT_MSGPACK_TYPES:
-        assert len(entry.retired_in) >= 10
         assert entry.retired_at.tzinfo is not None
         assert entry.note
 

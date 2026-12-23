@@ -19,7 +19,7 @@ _SESSION = str(UUID(int=1))
 _TURN = str(UUID(int=2))
 _KEY = "host-codex-input"
 _NOW = datetime(2026, 12, 20, tzinfo=UTC)
-_CAPTURE = Path(__file__).resolve().parents[5] / (
+_SAMPLE = Path(__file__).resolve().parents[5] / (
     "base/lm/harness/codex/transcript/tests/fixtures/unlisted_developer_context/rollout.jsonl"
 )
 
@@ -110,18 +110,18 @@ def _write(home: Path, session: str, rows: tuple[dict[str, object], ...]) -> Non
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
-def test_captured_codex_rollout_projects_native_record_reply(tmp_path: Path) -> None:
-    rows = tuple(json.loads(line) for line in _CAPTURE.read_text().splitlines())
+def test_a_codex_rollout_projects_native_record_reply(tmp_path: Path) -> None:
+    rows = tuple(json.loads(line) for line in _SAMPLE.read_text().splitlines())
     header = rows[0]
     session = header["payload"]["id"]
     _write(tmp_path, session, rows)
     analysis, scan = scan_codex_record(
-        tmp_path, session, ("cid-s1-a",), now=_NOW, writer_alive=False
+        tmp_path, session, ("cid-basic-1",), now=_NOW, writer_alive=False
     )
     assert analysis is not None and not scan.gaps
     (turn,) = scan.turns
     assert turn.status is ProjectedTurnStatus.COMPLETED
-    assert turn.input_keys == ("cid-s1-a",)
+    assert turn.input_keys == ("cid-basic-1",)
     assert read_codex_turn_reply(analysis, turn.result.provider_turn_id)
 
 

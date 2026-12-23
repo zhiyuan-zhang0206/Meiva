@@ -2,6 +2,7 @@ import json
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing, nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import LiteralString
@@ -198,6 +199,34 @@ def test_missing_calls_are_added_once_at_their_own_time(tmp_path: Path) -> None:
     assert (again["agents"], again["corrected_calls"], again["written"]) == (0, 0, 0)
     _undo(tmp_path, writes, "add-missing")
     assert {agent: _rows(writes, agent) for agent in _SESSIONS} == before
+
+
+def test_rows_that_are_no_cli_call_are_counted_and_left_alone(tmp_path: Path) -> None:
+    writes = _host_with_missing_calls(tmp_path)
+    # The Host's own model calls have ids without a colon; the others are forms nobody writes yet.
+    others = ("0190a0000000700080000000000000ff", "claude:msg_short", "new:a:b:c", "")
+    call = RecordedCall("claude_code", "", _HOSTED, _PRICED, tokens_in=10, tokens_out=5)
+    row = price_recorded_call(call, fallback_model=None, now=_NOW, prices=load_price_book())
+    for agent in _SESSIONS:
+        with writes.local_turn_transaction(agent, write=True) as (conn, _):
+            _ = upsert_usage_rows(conn, [replace(row, call_id=call_id) for call_id in others])
+    before = {agent: set(_rows(writes, agent)) for agent in _SESSIONS}
+
+    report = _repair(tmp_path).run(["add-missing"], free_bytes=1 << 40)
+
+    match report:
+        case {"drop-duplicates": {"rows": 0}, "add-missing": {"written": 4}}:
+            assert report["skipped_rows"] == {"claude:": 2, "new:": 2, "no prefix": 4}
+        case _:
+            pytest.fail(f"Unexpected report: {report}")
+    own = {agent: before[agent] - set(_rows(writes, agent)) for agent in _SESSIONS}
+    # Only the row whose record has the whole reply changed.
+    assert [len(own[agent]) for agent in (_FIRST, _SECOND)] == [1, 0]
+    match _repair(tmp_path).run(["add-missing"], free_bytes=1 << 40)["add-missing"]:
+        case {"agents": 0, "written": 0}:
+            pass
+        case again:
+            pytest.fail(f"The second run found work: {again}")
 
 
 def test_a_duplicate_stays_with_the_agent_that_has_the_turn(tmp_path: Path) -> None:

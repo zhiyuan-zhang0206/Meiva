@@ -140,7 +140,7 @@ describe("Node Status adapter", () => {
   it("posts attention focus updates to /api/attention/focus with keepalive support", async () => {
     const { api, fetch } = setup(() => Promise.resolve(Response.json({ accepted: true }, { status: 202 })));
     await api.login("fixture");
-    await api.recordAttentionFocus({ client_id: "tab-1", agent_id: 405 });
+    await api.recordAttentionFocus({ client_id: "tab-1", agent_id: 305 });
     await api.recordAttentionFocus({ client_id: "tab-1", agent_id: null }, { keepalive: true });
     expect(fetch.mock.calls.map(([path, init]) => [path, init.method, init.keepalive])).toEqual([
       ["/api/attention/focus", "POST", undefined],
@@ -180,7 +180,7 @@ describe("Node Schedules adapter", () => {
     schedules: [entry],
     unavailable_hosts: ["main-mini"],
     unavailable_scopes: [
-      { host: "laptop-air", scope: "local_agent", scope_agent: "a", agent_id: 405, reason: "unreadable" },
+      { host: "laptop-air", scope: "local_agent", scope_agent: "a", agent_id: 305, reason: "unreadable" },
     ],
   };
   const target = { host: "laptop-air", scope: "machine" as const, id: 1, scope_agent: null };

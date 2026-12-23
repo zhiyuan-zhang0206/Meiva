@@ -1,9 +1,6 @@
 # meiva:note
-
-# types were counted, no content) showed and that no recording of ours holds. They are built here from those shapes and are
-
-# could be made to write them cheaply (none of these could: the model has no sleep tool, and no MCP server or second
-# agent is configured).
+# Rows of a Codex rollout that the sample files do not hold. The keys and types are those CLI 0.163 to 0.166 writes; the
+# values are invented.
 # meiva:link base/lm/harness/codex/docs/rollout.md
 
 from __future__ import annotations

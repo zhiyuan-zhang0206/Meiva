@@ -1,0 +1,44 @@
+# Base Library
+
+## What it is
+
+`base/` is the foundational library layer shared by all subsystems in the Meiva project. It defines cross-process data contracts, a unified abstraction for LLM providers, cluster management primitives, structured logging, and system-level metrics. According to the layering in the root manifest, `base` is the bottom layer—agent, Meta Harness and cli can all import it, but it does not import any upper-layer modules.
+
+## Core responsibilities
+
+- **LLM provider abstraction** (`base/lm/`): model construction, billing, content normalization, and stop classification for Anthropic / DeepSeek / Google / OpenAI / Xiaomi / Moonshot / Zhipu / Alibaba. Validates model/key configuration and resolves explicit temporary withdrawals at spawn boundaries.
+- **Agent cross-process contract** (`base/api_contracts/agent_contract.py`): AgentStatus enum, exception hierarchy, wire error protocol (HTTP error transmission between the Host and the agent SDK).
+- **Message-level contract** (`meiva_harness/messages/kwargs.py`): supplements the above — `MeivaMsgType`/`MeivaMessageKwargs` (strongly-typed view of `meiva_*` metadata in `additional_kwargs`)..
+- **Structured logging** (`base/log/__init__.py` + typed startup in `base/log/process.py`): one loguru singleton over stderr and the process's local log file. A structured event (`base/telemetry/emitter.py:emit`, [telemetry primitives](../../../base/telemetry/README.md)) is one more line of that log; nothing is exported off the machine.
+- **Cluster management** (`base/cluster*.py`): **path-only identity** — clusters have no name, identity is the `$MEIVA_HOME` path (label = its basename, display only). Each home has its own record (its start intent; no host-level cluster list) and auth.
+- **Clock and timers** ([Clock and timers](../../../base/clock/README.md)): the injected cluster wall clock and the `Timers` port for elapsed time and waiting that a `Clock` carries, with its system implementation and a test double.
+- **Host substrate** (`base/host/`): OS integration (`system/`), process and file primitives, and desktop-permission status types.
+- **HTTP/RPC API contracts** (`base/api_contracts/`): HTTP response types (`ConfigFieldView`/`ConfigSectionView` etc.), route idempotency declarations (`contracts.py`). Route templates are converted per lookup and rely on Python's `re.compile` pattern cache without an additional application cache.
+- **Desktop notification contract** (`meiva_meta_harness/browser_http/notification_wire.py`): `Notification`/`NotificationSnapshot` wire shapes and stable tag builders shared by the host snapshot and the app bridge; the shared fixture lives in `base/api_contracts/tests/fixtures/notifications.json`.
+- **Configuration & bootstrapping** ([Configuration and Bootstrap](configuration/configuration.md)): host.json node bootstrap, agent settings in host.db/agent.db, owner-module defaults, launch-spec inputs, and transport-encryption precondition.
+- **Canonical Python lock** (`base/toolchain/python_lock.py`): stdlib-only source validation used by the packaged installer and the dependency-free CI lint entry point; see [Locked Python Installation](../../cli/docs/python-install.md).
+- **Installation & paths** (`base/paths/__init__.py`, `base/toolchain/editable_install.py`, `base/host/private_storage.py`): `$MEIVA_HOME` path resolution, and the read-only editable-install inspection: verifies interpreter records and refuses on a violation, caching results per source root to avoid repeated disk traversals. Also provides owner-only storage with atomic local bytes writes for secrets and uploads — see the child nodes below.
+- **Process supervision**: native service/orchestration/agent sessions, agent shells held by the pty-sessions sidecar, and daemon health/liveness — [Process Supervision](../../../meiva/support/sessions/docs/process-supervision.md).
+- **Health envelope** (`base/daemon/health_schema.py`, `base/daemon/health.py`): daemon `/healthz` return identity, liveness, readiness, components, and reasons; a degraded component is HTTP 503 for watchdog recovery.
+- **Native process identity** (`base/native_process/`): dependency-free boot scope and birth keys are separate from process observation and signaling. Linux requires exact start ticks; reconstructed wall timestamps are diagnostic. Independent observations use native keys while retained receipt bytes remain exact. Descendant enumeration is a hint: capture validates each current ancestry edge against native generations before accepting a member. Repeated captures preserve the original receipt per birth. Linux signals retain a pidfd through identity verification and delivery; a stdlib-only libc adapter serves it, independent of optional Python build bindings; unknown identity never grants cleanup or recovery authority.
+
+The graph groups component documentation under the existing `base/` package
+directories. Expand these package overviews to inspect their local contracts.
+
+## Key dependencies
+
+The domain dependency map lives in [Base library dependencies](dependencies.md).
+
+## Entry points
+The base-layer public entry points: [Base Library Entry Points](entry-points.md).
+
+## Notes
+
+- `meiva_meta_harness/host/system/macos_firewall.py` — declarative macOS Application Firewall manifest,
+  audit, status renderer, and rootless-first reconciliation with bounded
+  `sudo -n` / manual-command fallback; see
+  [session backend](../../../meiva/support/sessions/docs/session-backend.md).
+- `base` is the bottom import layer; which package may import which is in
+  [`docs/conventions/import-layering.md`](../../../docs/conventions/import-layering.md). There is no
+  internal layer restriction within base.
+- File line budget: enforced by lint; see [Python conventions](../../../docs/conventions/python-conventions.md#per-file-line-budget).

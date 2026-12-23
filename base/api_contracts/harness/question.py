@@ -154,10 +154,9 @@ def _selected_numbers(question: ChoiceQuestion, first: str) -> list[int]:
             "reply first line must contain option numbers separated by commas"
         ) from exc
     # meiva:note
-    # `0` alone chooses nothing: a comment-only answer is a complete answer
-
-    # for "none" or it cannot express it at all. Mixing 0 with real numbers is
-    # ambiguous, so it is refused rather than guessed.
+    # `0` alone chooses nothing: a comment-only answer is a complete answer, and a numbered client
+    # needs one explicit token for "none" or it cannot express it at all. Mixing 0 with real numbers
+    # is ambiguous, so it is refused rather than guessed.
     # meiva:link meiva_builtins/features/fleet/docs/questions.md
     if 0 in numbers:
         if numbers != [0]:

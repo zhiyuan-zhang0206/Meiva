@@ -165,8 +165,7 @@ function LiveCostActivitySection({
 // usage-time price is list value consumed, not money owed) and `Cost (API)` the
 // metered calls the account is billed for. A block is rendered only when its
 // amount is above zero — a zero amount is not a cost and the block disappears
-
-// same day; the unpriced count still rides the sub-line of a block that shows).
+// whole, unpriced calls included (the unpriced count still rides the sub-line of a block that shows).
 // One agent can show both: a restart can move it to another harness, and the
 // ledger keeps every call under the agent.
 // meiva:link ui/web/src/docs/frontend-components/inspector/activity.md

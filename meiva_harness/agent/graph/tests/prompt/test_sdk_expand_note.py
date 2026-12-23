@@ -1,7 +1,7 @@
 # meiva:note
 # The note that tells an agent its own SDK-expand configuration named entries this window's SDK
 # reference could not carry. Without it the only trace is a host-side warning: the agent whose
-# prompt lost a section could not learn it, correct it, or open the member on demand.
+# prompt lost a section cannot learn it, correct it, or open the member on demand.
 from __future__ import annotations
 
 from base.api_contracts.harness.values import NoteTag

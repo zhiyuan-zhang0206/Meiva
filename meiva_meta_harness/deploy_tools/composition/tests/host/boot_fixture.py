@@ -23,8 +23,15 @@ def write_bootstrap(path: Path, config: HostConfig) -> None:
 
 @asynccontextmanager
 async def booted_host(
-    home: Path, config: Path, port: int, log: str, *, browser: int | None = None
+    home: Path,
+    config: Path,
+    port: int,
+    log: str,
+    *,
+    browser: int | None = None,
+    account: Path | None = None,
 ) -> AsyncGenerator[httpx.AsyncClient]:
+    """Serve `home` in the user account `account`, or in an account whose home it also is."""
     origin = f"http://127.0.0.1:{port if browser is None else browser}"
     browser_args = (
         ()
@@ -49,7 +56,7 @@ async def booted_host(
             stdout=output,
             stderr=asyncio.subprocess.STDOUT,
             env={
-                "HOME": str(home),
+                "HOME": str(home if account is None else account),
                 "PATH": os.defpath,
                 "MEIVA_HOME": str(home),
                 "MEIVA_CONFIG_FETCH": "skip",

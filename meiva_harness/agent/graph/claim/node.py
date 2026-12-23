@@ -7,8 +7,7 @@ docs/decisions/agents/graph/2026-05-02-self-cycling-langgraph.md +
 docs/decisions/agents/messages/2026-04-26-inbound-queue.md).
 
 This module is the pipeline orchestrator; the per-axis logic lives in
-co-located modules (an earlier Task split — the original 979-line file was divided
-by the batch-claim / kind-dispatch / lifecycle-routing axes, behavior preserved):
+co-located modules, divided by the batch-claim / kind-dispatch / lifecycle-routing axes:
 
 - `_routing.py`   — ClaimGoto, the nodes a claim routes to
 - `_dispatch.py`  — per-kind dispatch: batch state, lifecycle markers, handlers, dispatch loop
@@ -32,10 +31,6 @@ agent_id read from RunnableConfig (LangGraph checkpointer standard).
 
 State type hint (`state: _state.AgentState`): static only; see `meiva_harness/agent/graph/exec/node.py` — the
 graph build, not the annotation, decides which state class a node receives.
-
-Refactored (2026-08): _Routing + resolve_routing, BatchState + per-kind
-handlers, _Outcome + decide extracted; display logic moved to _present.py;
-file split by axis under an earlier Task. cc 70 → ~8-10 per module.
 """
 
 from __future__ import annotations

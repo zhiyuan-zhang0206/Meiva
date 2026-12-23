@@ -1,0 +1,16 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "a queued input the turn absorbed is sent again with the same uuid after a resume, and the CLI runs it a second time",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "num_turns": 2
+    },
+    {
+      "subtype": "success",
+      "num_turns": 1
+    }
+  ]
+}

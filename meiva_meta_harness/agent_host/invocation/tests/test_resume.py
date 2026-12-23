@@ -209,7 +209,7 @@ def _write_claude_turn(path: Path, input_key: str, text: str) -> None:
             _ = stream.write(json.dumps(row) + "\n")
 
 
-def test_verify_startup_session_checks_the_projected_record_identity(
+def test_boot_accepts_a_completed_turn_without_reading_its_record(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -232,10 +232,9 @@ def test_verify_startup_session_checks_the_projected_record_identity(
     config = _config(home, entry)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         assert read_projected_turn_for_inbox(conn, inbox_id) is not None
-        verify_startup_session(conn, entry, config, home=home, user_home=home)
+        # The first session open reads the record: `test_host_delivery_choice.py`.
         path.unlink()
-        with pytest.raises(ResumeEvidenceError):
-            verify_startup_session(conn, entry, config, home=home, user_home=home)
+        verify_startup_session(conn, entry, config, home=home, user_home=home)
 
 
 def _project_provider_failure(writes: HostLocalWrites, text: str, session_id: str) -> None:
@@ -283,18 +282,9 @@ def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failu
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         latest = latest_projected_turn(conn)
         assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
-    # A Host restart keeps the Agent active and resumes from the completed anchor.
+    # A Host restart keeps the Agent active: the completed turn is the anchor.
     booted = provision(writes, config, home=home, user_home=home)
     assert AGENT in booted.local_agents
-    # The completed anchor still fails closed when its provider record is gone.
-    path.unlink()
-    with (
-        AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn,
-        pytest.raises(ResumeEvidenceError, match="missing from its provider record"),
-    ):
-        verify_startup_session(conn, entry, config, home=home, user_home=home)
-    booted = provision(writes, config, home=home, user_home=home)
-    assert AGENT not in booted.local_agents
 
 
 def test_startup_resume_accepts_a_provider_failure_as_the_only_turn(tmp_path: Path) -> None:
@@ -420,16 +410,13 @@ def test_restart_after_switching_away_and_back(tmp_path: Path, interrupted: bool
     home = tmp_path.resolve()
     writes = fixture_host(home)
     config = _config(home, _entry(home))
-    record = _complete_claude(writes, "completed turn")
+    _ = _complete_claude(writes, "completed turn")
     _switch(writes, config, Harness.CODEX)
     _settle(writes, "codex", ProjectedTurnStatus.COMPLETED, hours=1)
     _switch(writes, config, Harness.CLAUDE_CODE)
     if interrupted:
         _settle(writes, "claude_code", ProjectedTurnStatus.INTERRUPTED, hours=2)
     assert _boots(writes, config)
-    # Claude is resumed again, so its last completed turn must still be in its record.
-    record.unlink()
-    assert not _boots(writes, config)
 
 
 def test_restart_refuses_another_harness_turn_without_a_switch(tmp_path: Path) -> None:

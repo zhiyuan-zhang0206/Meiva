@@ -369,7 +369,7 @@ async def serve_host(
             mint_span_id=lambda: str(fresh_agent(process.clock)),
             system_timezone=process.system_timezone,
         )
-        delivery_service, provider_roster, quiesce, recover_startup = host_delivery(
+        delivery_service, provider_roster, quiesce = host_delivery(
             writes,
             process,
             home,
@@ -382,8 +382,6 @@ async def serve_host(
         provider_roster.update(
             {entry.agent: entry.harness for entry in config.agents if entry.agent in client_owned}
         )
-        for agent in local.active - client_owned:
-            await recover_startup(agent)
         await _run_live_services(
             home,
             process,

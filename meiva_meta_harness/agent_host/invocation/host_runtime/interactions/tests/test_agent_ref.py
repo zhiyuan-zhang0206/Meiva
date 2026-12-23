@@ -11,7 +11,7 @@ async def _echo(body: bytes) -> tuple[int, bytes, str]:
 
 
 async def _resolve(alias: int) -> UUID | None:
-    return _AGENT if alias == 405 else None
+    return _AGENT if alias == 305 else None
 
 
 # meiva:note
@@ -28,10 +28,10 @@ async def test_aliases_resolve_in_the_host() -> None:
         _resolve,
     )
     for path in ("/host-local/questions", "/host-local/commands"):
-        for ref in ("405", 405):
+        for ref in ("305", 305):
             status, body, _ = await routes["POST", path](json.dumps({"agent": ref}).encode())
             assert (status, json.loads(body)) == (200, {"agent": str(_AGENT)})
-    scoped = {"action": "timeline", "agent": "405", "values": {"agent": "405"}}
+    scoped = {"action": "timeline", "agent": "305", "values": {"agent": "305"}}
     _, body, _ = await routes["POST", "/host-local/user-scoped"](json.dumps(scoped).encode())
     assert json.loads(body) == {
         **scoped,
@@ -41,5 +41,5 @@ async def test_aliases_resolve_in_the_host() -> None:
     questions = routes["POST", "/host-local/questions"]
     for unchanged in (json.dumps({"agent": str(_AGENT)}).encode(), b"{}", b"not json", b"[1]"):
         assert (await questions(unchanged))[1] == unchanged
-    status, _, _ = await questions(json.dumps({"agent": "406"}).encode())
+    status, _, _ = await questions(json.dumps({"agent": "306"}).encode())
     assert status == 404

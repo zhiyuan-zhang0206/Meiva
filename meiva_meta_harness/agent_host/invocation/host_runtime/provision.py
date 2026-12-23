@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
+from base.db.sqlite.schema import discard_uninstalled
 from base.host.atomic_io import fsync_parent
 from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
@@ -132,7 +133,10 @@ def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
 
 
 def ensure_existing_agent_dbs(writes: HostLocalWrites) -> None:
-    """Run declared AGENT_DB migrations on every existing local agent.db before reads."""
+    """Run declared AGENT_DB migrations on every existing local agent.db before reads.
+
+    One that a killed Host never finished holds nothing and is deleted, so that everything after
+    this sees either no database or a complete one."""
     state_dir = writes.node.agent_state_dir
     if not state_dir.is_dir():
         return
@@ -151,6 +155,11 @@ def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> N
     with node.commit_gate:
         if database.resolve() != database:
             raise ValueError("agent database must belong to the locked daemon home")
+        if discard_uninstalled(database, timeout_s=node.timeout_s):
+            _log.warning(
+                "The database of Agent %s was never finished; it is created again",
+                database.parent.name,
+            )
         if not database.is_file():
             return
         _ = AGENT_DB.migrate_existing(database, darwin=node.darwin, timeout_s=node.timeout_s)

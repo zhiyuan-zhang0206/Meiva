@@ -1,0 +1,11 @@
+{
+  "source": "Authored sample in the format of codex app-server 0.166: an added input that an interrupt overtakes, and a command that finishes after its turn.",
+  "frames": {
+    "late_command": [
+      {"method": "item/completed", "params": {"threadId": "$thread", "turnId": "$turn", "item": {"type": "commandExecution", "id": "exec-9", "command": "sleep 5", "cwd": "workspace", "status": "failed", "exitCode": 130, "aggregatedOutput": ""}}}
+    ],
+    "end": [
+      {"method": "turn/completed", "params": {"threadId": "$thread", "turn": {"id": "$turn", "status": "interrupted", "durationMs": 9, "items": []}}}
+    ]
+  }
+}

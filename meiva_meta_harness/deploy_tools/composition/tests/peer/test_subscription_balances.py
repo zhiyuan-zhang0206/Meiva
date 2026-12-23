@@ -162,7 +162,7 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
         ("claude_gpt", "weekly", 100.0, False),
         ("claude_gpt", "session", 100.0, False),
     ]
-    stale_laptop_air = SubscriptionBalance(
+    stale_laptop = SubscriptionBalance(
         node="laptop-air",
         provider="antigravity",
         account="antigravity-388",
@@ -173,8 +173,8 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
     status = HostStatusService(
         "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (live,)
     )
-    merged = status._merge_balances((live,), _peers(now, stale_laptop_air))
-    assert merged.entries == (stale_laptop_air, live)
+    merged = status._merge_balances((live,), _peers(now, stale_laptop))
+    assert merged.entries == (stale_laptop, live)
     assert merged.unavailable_hosts == ()
 
 
@@ -322,7 +322,11 @@ def test_merge_picks_freshest_and_preserves_unavailable_hosts() -> None:
         }
     )
     status = HostStatusService(
-        "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (older_codex,)
+        "main-mini",
+        frozenset({"mini", "air", "laptop-air"}),
+        lambda: now,
+        None,
+        lambda: (older_codex,),
     )
     merged = status._merge_balances(
         (older_codex,), _peers(now, fresher_codex, ended_codex, unavailable=("office-mini",))

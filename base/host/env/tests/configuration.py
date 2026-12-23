@@ -35,20 +35,6 @@ def setting_bool(name: str) -> bool:
     return value
 
 
-def setting_int(name: str) -> int:
-    value = setting_default(name)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise TypeError(f"agent setting {name!r} is not an integer")
-    return value
-
-
-def setting_float(name: str) -> float:
-    value = setting_default(name)
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        raise TypeError(f"agent setting {name!r} is not a number")
-    return float(value)
-
-
 def setting_str(name: str) -> str:
     value = setting_default(name)
     if not isinstance(value, str):

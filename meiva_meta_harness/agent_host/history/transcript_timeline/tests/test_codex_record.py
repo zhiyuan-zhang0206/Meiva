@@ -39,21 +39,21 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support imp
 )
 
 # meiva:note
-# The timeline of a Codex thread read from its rollout: sanitized recordings of a real `codex app-server` 0.166.0
+# The timeline of a Codex thread read from its rollout: authored samples in the format of `codex app-server` 0.166.0
 # (a plain turn with a command, a turn with an image, a message added to a running turn, a file change, an
 # interrupt, a compaction and a resume; a web search and an image view; a spawned sub-agent), read through
 # the same window and live paths the Claude tests use.
 CODEX = "codex"
 FIXTURES = Path(__file__).parents[5] / "base/lm/harness/codex/transcript/tests/fixtures/rollout"
 INPUTS = {
-    "cid-a1-1": 1,
-    "cid-a1-2": 2,
-    "cid-a1-3": 3,
-    "cid-a1-steer": 4,
-    "cid-a1-4": 5,
-    "cid-a1-5": 6,
-    "cid-a1-6": 7,
-    "cid-a2-1": 8,
+    "cid-session-1": 1,
+    "cid-session-2": 2,
+    "cid-session-3": 3,
+    "cid-session-added": 4,
+    "cid-session-4": 5,
+    "cid-session-5": 6,
+    "cid-session-6": 7,
+    "cid-session-back": 8,
 }
 SESSION_KINDS = [
     "user_message",
@@ -100,7 +100,7 @@ def _read(tmp_path: Path, text: str, **kwargs: object) -> RecordFile:
 
 
 # meiva:note
-# One more copy of a recording with every id renamed, so that copies stack into a longer thread without being taken
+# One more copy of a sample with every id renamed, so that copies stack into a longer thread without being taken
 # for the same items.
 def _generation(text: str, index: int) -> str:
     renamed = re.sub(r"\b(msg_|rs_|exec-|cid-)([\w-]+)", rf"\1g{index}x\2", text)
@@ -111,7 +111,7 @@ def _generation(text: str, index: int) -> str:
     )
 
 
-def test_a_real_thread_reads_as_the_conversation_in_file_order(tmp_path: Path) -> None:
+def test_a_thread_reads_as_the_conversation_in_file_order(tmp_path: Path) -> None:
     text = _text("session")
     result = window(_read(tmp_path, text), harness=CODEX, sent=_sent())
     items = [projected.item for projected in result.items]
@@ -143,8 +143,8 @@ def test_a_real_thread_reads_as_the_conversation_in_file_order(tmp_path: Path) -
 def test_a_message_added_to_a_running_turn_is_its_own_input_in_file_order(tmp_path: Path) -> None:
     items = window(_read(tmp_path, _text("session")), harness=CODEX, sent=_sent()).items
     texts = [(p.item.kind, p.item.payload) for p in items]
-    steer = texts.index(("user_message", "input cid-a1-steer"))
-    assert texts[steer - 1][1] == "\u6211\u6b63\u5728\u8fd0\u884c\u6307\u5b9a\u547d\u4ee4\u3002"
+    steer = texts.index(("user_message", "input cid-session-added"))
+    assert texts[steer - 1][1] == "\u793a\u4f8b\u547d\u4ee4\u6b63\u5728\u6267\u884c\u3002"
     assert texts[steer + 1][0] == "tool_call", "the command finished after the message was taken in"
     assert len({p.turn for p in items[steer - 1 : steer + 4]}) == 1
 
@@ -159,20 +159,23 @@ def test_a_file_change_a_web_search_an_image_view_and_a_sub_agent_are_calls_with
 ) -> None:
     session = window(_read(tmp_path, _text("session")), harness=CODEX, sent=_sent()).items
     patch = next(p for p in session if p.item.source == "patch")
-    assert patch.item.payload == "# add: /work/note.txt\nhello"
+    assert patch.item.payload == "# add: /sample/list.txt\napples"
     tools = window(
-        _read(tmp_path, _text("tools")), harness=CODEX, sent={"cid-a3-1": [inbound(30)]}
+        _read(tmp_path, _text("tools")), harness=CODEX, sent={"cid-tools-1": [inbound(30)]}
     ).items
     assert [(p.item.kind, p.item.source) for p in tools if p.item.kind == "tool_call"] == [
         ("tool_call", "web_search"),
         ("tool_call", "view_image"),
     ]
     spawn = window(
-        _read(tmp_path, _text("spawn")), harness=CODEX, sent={"cid-a2-3": [inbound(31)]}
+        _read(tmp_path, _text("spawn")), harness=CODEX, sent={"cid-child-1": [inbound(31)]}
     ).items
     call = next(p for p in spawn if p.item.source == "spawnAgent")
     result = spawn[spawn.index(call) + 1]
-    assert result.item.kind == "tool_call_output" and "01a1d14d-8c22" in result.item.payload
+    assert (
+        result.item.kind == "tool_call_output"
+        and "00000000-0000-7000-8000-000000000235" in result.item.payload
+    )
     report = spawn[-1].item
     assert (report.kind, report.source) == ("system_note", "background_task")
     assert report.payload.startswith("status:"), "a page shows a notice only as a status line"
@@ -297,7 +300,7 @@ def test_a_row_the_reader_does_not_know_is_skipped_and_reported_once(tmp_path: P
 def test_a_file_that_is_there_in_another_form_is_told_from_one_that_is_not(
     tmp_path: Path,
 ) -> None:
-    day = tmp_path / ".codex" / "sessions" / "2026" / "11" / "13"
+    day = tmp_path / ".codex" / "sessions" / "2026" / "01" / "01"
     day.mkdir(parents=True)
     environ = {"HOME": str(tmp_path)}
     thread = "00000000-0000-7000-8000-000000000123"

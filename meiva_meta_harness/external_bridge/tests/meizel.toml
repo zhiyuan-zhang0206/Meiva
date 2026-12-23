@@ -1,0 +1,6 @@
+exports = ["antigravity_fixture.py"]
+
+[uses]
+"test_antigravity_input_hold.py" = ["antigravity_fixture.py"]
+"test_antigravity_model.py" = ["antigravity_fixture.py"]
+"test_bridge_delivery.py" = ["antigravity_fixture.py"]

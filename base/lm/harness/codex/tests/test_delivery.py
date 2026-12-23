@@ -212,7 +212,7 @@ async def test_a_turn_the_server_began_is_observed_attributed_and_completed_once
         await harness.stop()
 
 
-def _recorded_blocks(name: str) -> tuple[list[dict[str, Any]], tuple[Any, ...]]:
+def _sample_blocks(name: str) -> tuple[list[dict[str, Any]], tuple[Any, ...]]:
     path = Path(__file__).parent / "fixtures" / "multi_block_input.json"
     sent: list[dict[str, Any]] = json.loads(path.read_text())["sent"][name]
     blocks = tuple(
@@ -232,14 +232,14 @@ async def test_a_wake_of_several_messages_is_one_input_array_of_alternating_item
 ) -> None:
     harness = await start(tmp_path)
     try:
-        sent, blocks = _recorded_blocks("images")
-        await harness.session.deliver([HarnessInput("rec-cid-1", blocks)])
+        sent, blocks = _sample_blocks("images")
+        await harness.session.deliver([HarnessInput("cid-pictures", blocks)])
         start_params = harness.server.params_for("turn/start")[0]
-        assert start_params["clientUserMessageId"] == "rec-cid-1"
-        assert start_params["input"] == sent, "as the recorded app-server took it"
+        assert start_params["clientUserMessageId"] == "cid-pictures"
+        assert start_params["input"] == sent, "as the app-server takes it"
         replay(harness.server, "multi_block_input", "images")
-        assert [e.key for e in await seen(harness, InputInContext)] == ["rec-cid-1"]
-        assert (await seen(harness, TurnCompleted))[0].text == "A=red, B=blue."
+        assert [e.key for e in await seen(harness, InputInContext)] == ["cid-pictures"]
+        assert (await seen(harness, TurnCompleted))[0].text == "1=green, 2=yellow."
     finally:
         await harness.stop()
 
@@ -247,11 +247,11 @@ async def test_a_wake_of_several_messages_is_one_input_array_of_alternating_item
 async def test_several_text_blocks_without_images_stay_separate_items(tmp_path: Path) -> None:
     harness = await start(tmp_path)
     try:
-        sent, blocks = _recorded_blocks("texts")
-        await harness.session.deliver([HarnessInput("rec-cid-2", blocks)])
+        sent, blocks = _sample_blocks("texts")
+        await harness.session.deliver([HarnessInput("cid-words", blocks)])
         assert harness.server.params_for("turn/start")[0]["input"] == sent
         replay(harness.server, "multi_block_input", "texts")
-        assert [e.key for e in await seen(harness, InputInContext)] == ["rec-cid-2"]
+        assert [e.key for e in await seen(harness, InputInContext)] == ["cid-words"]
     finally:
         await harness.stop()
 

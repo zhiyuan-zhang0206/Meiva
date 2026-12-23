@@ -78,7 +78,7 @@ def test_the_listing_prints_the_key_every_other_verb_takes(
                 "host": "air",
                 "scope": "local_agent",
                 "scope_agent": "019b0000-0000-7000-8000-000000000001",
-                "agent_id": 405,
+                "agent_id": 305,
                 "reason": "legacy schedules not imported: bad trigger",
             }
         ],
@@ -93,7 +93,7 @@ def test_the_listing_prints_the_key_every_other_verb_takes(
         (f"ubuntu:local_agent:{_AGENT}:8", "ModuleNotFoundError: No module named 'x'"),
     ]
     assert "unreachable: mac" in err
-    assert "air an agent not listed: legacy schedules not imported: bad trigger" in err
+    assert "air agent 305 not listed: legacy schedules not imported: bad trigger" in err
 
 
 def test_a_key_round_trips_into_the_gateway_target(capsys: pytest.CaptureFixture[str]) -> None:

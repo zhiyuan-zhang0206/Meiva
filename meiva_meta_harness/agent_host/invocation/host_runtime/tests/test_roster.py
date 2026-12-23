@@ -256,14 +256,14 @@ def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
     writes = fixture_host(tmp_path)
 
     async def lookup_alias(alias: int) -> UUID | None:
-        return AGENT if alias == 9759 else None
+        return AGENT if alias == 9126 else None
 
     return LocalRoutes(
         writes,
         RecordedTurns(),
         {AGENT: Harness.CODEX},
         OriginPrincipal("user:fixture"),
-        alias_for={AGENT: 9759}.get,
+        alias_for={AGENT: 9126}.get,
         birth_displays=birth_displays({AGENT: _born(tmp_path, display_to_user=False)}),
         lookup_alias=lookup_alias,
         projection=ProjectionReader(writes, now=fixed_now),
@@ -281,7 +281,7 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
         "node": "mini",
         "display_to_user": False,
         "label": None,
-        "alias": 9759,
+        "alias": 9126,
         "last_active_at": None,
     }
 
@@ -326,7 +326,7 @@ async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -
     assert submit_chat(routes.writes, "hello worker") == 1
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
     timeline = route_map["POST", "/host-local/timeline"]
-    by_number = await timeline(b'{"agent": 9759}')
+    by_number = await timeline(b'{"agent": 9126}')
     by_uuid = await timeline(json.dumps({"agent": str(AGENT)}).encode())
     assert by_number[0] == 200, by_number
     assert by_number[:2] == by_uuid[:2]
@@ -338,7 +338,7 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
     routes = replace(routes, labels=UserLabels({AGENT: "Born"}.get))
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
     shown = ShownLabels(routes.writes, {AGENT: "Born"}.get, lambda _agent: False)
-    sender = timeline_sender_lookup(shown, {AGENT: 9759}.get)
+    sender = timeline_sender_lookup(shown, {AGENT: 9126}.get)
 
     async def roster_label() -> JsonValue:
         status, body = (await route_map["POST", "/host-local/roster"](b"{}"))[:2]
@@ -352,15 +352,15 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
         return status, _OBJECT.validate_json(raw)
 
     assert await roster_label() == "Born"
-    assert (shown(AGENT), sender(AGENT)) == ("Born", ("Born", 9759))
-    assert await label(9759, "  Reviewer  ") == (200, {"agent": str(AGENT), "label": "Reviewer"})
+    assert (shown(AGENT), sender(AGENT)) == ("Born", ("Born", 9126))
+    assert await label(9126, "  Reviewer  ") == (200, {"agent": str(AGENT), "label": "Reviewer"})
     assert await roster_label() == "Reviewer"
     assert (shown(AGENT), sender(AGENT)[0]) == ("Reviewer", "Reviewer")
     assert await label(str(AGENT), "Second") == (200, {"agent": str(AGENT), "label": "Second"})
-    assert await label(9759, "") == (200, {"agent": str(AGENT), "label": None})
+    assert await label(9126, "") == (200, {"agent": str(AGENT), "label": None})
     assert await roster_label() is None
     assert shown.read((AGENT,)) == {AGENT: None}
-    status, refused = await label(9759, "two\nlines")
+    status, refused = await label(9126, "two\nlines")
     assert status == 400, refused
     assert await roster_label() is None
 

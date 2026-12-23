@@ -9,6 +9,7 @@ from base.api_contracts.agent_contract import Harness
 from base.paths import repo_root
 from meiva_meta_harness.agent_host.invocation.external.harness_skills import (
     MANIFEST_NAME,
+    HarnessSkills,
     builtin_skills,
     converge_harness_skills,
     harness_skills_root,
@@ -133,3 +134,14 @@ def test_a_harness_without_a_home_is_left_alone(tmp_path: Path) -> None:
     assert report is not None
     assert report.skills_root == harness_skills_root(Harness.ANTIGRAVITY, user_home)
     assert (user_home / ".gemini" / "config" / "skills" / "meiva-guide" / "SKILL.md").is_file()
+
+
+def test_only_the_installed_host_has_skills_to_write(tmp_path: Path) -> None:
+    repo, account = _repo(tmp_path), tmp_path / "account"
+
+    installed = HarnessSkills.of_install(repo, meiva_home=account / ".meiva", user_home=account)
+
+    assert installed is not None
+    assert installed.builtins == builtin_skills(repo)
+    scratch = tmp_path / "scratch"
+    assert HarnessSkills.of_install(repo, meiva_home=scratch, user_home=account) is None

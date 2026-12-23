@@ -65,7 +65,7 @@ def _describe(m: AnyMessage) -> str:
 
 def _violation(before: list[AnyMessage], after: list[AnyMessage], detail: str) -> None:
     raise MessagesMutationError(
-        f"messages-channel mutation violated the append-only invariant "
+        f"messages-channel mutation violated the append-only invariant: "
         f"only a full wipe "
         f"(RemoveMessage(REMOVE_ALL)), a tail append, or modifying the last "
         f"message is allowed. before={len(before)} messages, "

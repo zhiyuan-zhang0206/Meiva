@@ -156,7 +156,7 @@ def external_profile_actor() -> None:
 
     process_context.bind_context(
         MeivaContext(
-            identity=AgentIdentity(agent_uuid(405), True),
+            identity=AgentIdentity(agent_uuid(305), True),
             meiva_home=resolve_meiva_home(),
             environ=os.environ,
         )
@@ -167,7 +167,7 @@ def external_profile_actor() -> None:
             {
                 "local": agent_identity.require_actor(),
                 "explicit": agent_identity.require_actor(
-                    MeivaContext(identity=AgentIdentity(agent_uuid(406), True))
+                    MeivaContext(identity=AgentIdentity(agent_uuid(306), True))
                 ),
             }
         )

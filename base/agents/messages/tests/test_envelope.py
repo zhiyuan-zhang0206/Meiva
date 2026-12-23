@@ -145,7 +145,7 @@ class TestAgentPrefix:
 
     def test_agent_prefix_includes_sender_id(self) -> None:
         assert wrap_inbound("hi", "agent:42", inputs=_ENVELOPE_INPUTS) == _note(
-            f"Peer message from an agent {_TS}:\n\nhi"
+            f"Peer message from agent #42 {_TS}:\n\nhi"
         )
 
     def test_agent_prefix_with_multiline_content(self) -> None:

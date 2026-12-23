@@ -1157,7 +1157,7 @@ jobs:
       # meiva:note
       # The hook scripts' scratch-home rule is a cross-cutting constraint, not a property of the
       # diff: the test lives in `scripts/tests/`, so a change under `gateway/` or `base/` never
-      # selects it, while exactly such a change can break a hook payload's import order
+      # selects it, while exactly such a change can break a hook payload's import order.
       # Five seconds on every pull request and every full run; no `if:`.
       - name: Every hook script enters a scratch home before application code
         run: >-

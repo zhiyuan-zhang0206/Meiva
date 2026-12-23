@@ -181,7 +181,7 @@ async def test_an_unclaimed_passive_note_rides_in_the_next_real_inputs_claim() -
 async def test_claim_system_note_kind_appends_system_note_and_continues() -> None:
     """A system-note inbound retains its content and tag when claimed."""
     runtime = scripted_inbox(
-        [_row(1, "Context from a peer.", "system_note", "agent:405", note_tag="context")],
+        [_row(1, "Context from a peer.", "system_note", "agent:305", note_tag="context")],
         agent_id=_TID,
     )
 

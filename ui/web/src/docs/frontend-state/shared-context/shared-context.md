@@ -1,0 +1,156 @@
+# Shared user context
+
+The home page displays the selected agent's workspace document beside its message
+stream. Desktop gives the narrow agent tree 16% by default, then divides messages
+and the shared-context panel 4:3. The document is the panel's body and stays
+present for every selected agent: a missing or empty document shows the empty
+state. Closing the
+panel gives its width to the conversation until a reader opens it from the
+header, a file, or an activity shortcut. `SharedContextPanel` and `InspectorPanel` are
+imported statically so mode changes have no separate loading fallback.
+
+The document's `ScrollArea` viewport owns reading-position capture and
+restoration across Inspector mode changes. Its title bar stays outside that
+viewport. A document viewed for the first time starts at the top. Within
+`[data-testid="document-content"]`,
+`ChatMarkdown` uses the compact auxiliary scale (`13px / 21px` prose,
+`15px / 14px / 13px / 12.5px` headings, `12px` code blocks and tables, and
+`11.5px` inline code), subordinate to the `15px` conversation column.
+
+Pending questions belong above the conversation composer, with one collapsed
+queue row and answers expanding over the timeline. Their forms, draft lifecycle
+and suggestion acceptance have their own node:
+[Conversation question queue](questions.md).
+
+The inspector is a mode over the right column, not a peer tab: the magnifier at
+the end of the document bar switches the column to the inspector and the same
+pressed button is the way out. What the mode keeps mounted, what the bar carries,
+and how the narrow reading view and its own scrollbar behave have their own node:
+[Inspector mode](inspector-mode/inspector-mode.md).
+
+`["to-user", agentId]` owns the root document snapshot. Linked Markdown uses
+that query-key prefix followed by its file chain. The home-machine ops
+server reads `to_user.md`; there is no format setting, HTML frame, publication
+registry or database content copy. `ChatMarkdown` owns typography, GFM, CJK
+behavior and safe links for both conversation and document surfaces. The document
+explicitly skips raw HTML. External links open in a new tab; linked Markdown
+opens in the panel and is pushed into browser history (`?agent_id=…&file=…`),
+so Back and Forward walk the same chain and a reload or a shared link restores
+it; [panel navigation history](../navigation-history.md)
+owns that contract. Other files open or download through the authenticated `files` route.
+
+The document response maps Markdown link/image destinations to readable file names.
+The backend parses Markdown with markdown-it-py, including reference-style links;
+code fences and raw HTML do not expose resources. Relative paths resolve from
+the containing Markdown file, absolute paths and `~/` paths resolve on the
+agent's home machine. `file:` URIs with an empty or localhost authority work too.
+Root-relative paths denote local files; use a full HTTP(S) URL for a web route.
+There is no required assets directory, file copy or agent-owned HTTP server.
+
+The browser submits only a chain of file names. Every read traverses that
+chain again from `to_user.md`, checking each link in the current parent document.
+Deleted references stop resolving. Symlinked resources resolve to regular files;
+the root document and workspace reject symlinks. Filesystem access runs under
+the runner's OS identity. External URLs are never fetched by this resolver.
+
+Each resource is bounded by `settings.to_user.max_resource_bytes` (64 MiB by default).
+The current transport buffers a bounded resource; it does not support ranges or large
+media streaming.
+Markdown stays capped by the configured `settings.to_user` limits — 1 MiB per
+document, 1024 local references and 16 linked-document hops by default. The
+response that serves those files returns HTML as an attachment under the passive
+CSP without script permission. The workspace viewer renders only Markdown, images
+and videos; HTML and HTM open as source code, and other binary files offer download.
+Each file the viewer opens is a browser history entry, so Back and Forward move
+between viewed files ([panel navigation history](../navigation-history.md)).
+
+The panel is a file viewer (decision record
+`docs/decisions/frontend/documents/2026-11-21-shared-context-file-viewer.md`):
+
+- **One bar of tabs and controls.** The bar has the conversation header's height, so their rules
+  meet in one line.
+  - The to-user document is the first, permanent tab, and it is the panel's home. Every linked or
+    picked file, Markdown documents included, is a closable tab. The tab list lives for the browser
+    tab's lifetime.
+  - Tabs scroll horizontally inside a scrollbar-free overflow container with vertical-wheel-to-horizontal
+    scrolling, and opening or selecting a tab automatically scrolls the active tab into view.
+  - On the right sit fill the page, the inspector toggle, and collapse.
+  - There is no Home or Back button in the tab bar: Back and Forward are the browser's. Manual
+    Refresh sits in the path bar beneath it.
+- **Auto-refresh.** The file on show is re-read every 10 s while the page is visible; media are not.
+- **Split layout and resizable file tree.** When browsing `Files`, viewing an opened workspace file, or
+  maximized, the preview sits on the left (`Select a file to preview` when on `Files` with no file
+  open) and the workspace file tree stays persistently visible on the right (with a `border-l`
+  divider). On desktop, dragging the hairline divider between preview and tree (or pressing arrow
+  keys while focused on it) resizes the tree width within `160 px`–`480 px` (capped at `55%` of the
+  panel width) and persists the choice per browser (`meiva.home.fileTreeWidth`). Clicking a file in
+  the tree opens or activates it on the left without hiding the tree on desktop. Both normal
+  side-panel mode and maximized mode use this same layout; a toggle icon in the path bar collapses
+  or expands the tree. On mobile viewports, `Files` shows the tree full-width and viewing a file
+  collapses the tree into a toggleable right-side overlay drawer.
+- **Directory caching and preloading.** Directory listings share a two-minute `staleTime` cache
+  across the tree and breadcrumb dropdowns (`["workspace-dir", scope, path]`, `gcTime` 10 minutes,
+  no window-focus refetch jitter). Loading a folder prefetches its immediate child directories
+  (bounded concurrency, capped at 10 children), opening a nested file prefetches its ancestor
+  directories, and hovering or focusing a folder row prefetches it on demand. Cold uncached loads
+  suppress spinner flashes and show calm static `Loading…` text only after 250 ms.
+- **Unified address and info bar.** Shown in both side-panel and maximized modes beneath the tab
+  bar.
+  - **Its root.** The root is the workspace the file lies in, otherwise the home directory (`~`),
+    otherwise the machine's root (`/`), each shown by its real path (a workspace as its directory,
+    never as an agent alias). The host reports the root with each file and listing, and the
+    path shows once it has.
+  - **In-place folder drop-downs.** The path reads as one, `/` between its parts (no arrows). Clicking a part drops down that folder's entries, so the file's own folder
+    lists its neighbours. Clicking a folder inside the drop-down expands or collapses it in place
+    with per-level indentation while keeping its parent folder visible above (no `..` parent
+    back-arrow row); clicking a file opens it as a tab and closes the drop-down. The bar reads from
+    the machine of the file on show, and a file opened from it keeps that machine, even above
+    another agent's workspace.
+  - **Editing, middle truncation, and refresh.** Clicking the bar's empty end turns it into a text
+    field holding the path, selected. Enter opens what was typed: a folder opens its drop-down, a
+    file opens as a tab. Escape gives up. The bar keeps one height either way, and its rule is the
+    panel's inset divider. On deep paths (more than two ancestor directories), the middle
+    directories collapse behind an interactive `…` menu while keeping the leading folder, parent
+    folder, and complete trailing filename readable (full path in the `title` tooltip). The right
+    side of the bar carries container-responsive size/update metadata, a monochrome download icon
+    button for any open workspace file (replacing the bottom download text link), a monochrome
+    `Refresh` icon button (revalidating directory listings and the active file content/blob or
+    document in place without blanking existing content), and the file-tree toggle.
+- **Reach.** What the viewer may read is `settings.to_user.file_access`: `all` (the default) lets it
+  read any file on the machine; `workspaces` limits it to agent workspaces and the agent's working
+  directory (decision record `docs/decisions/frontend/documents/2026-11-21-file-viewer-reach.md`).
+- **Width.** The panel can be dragged far to the left. The conversation keeps a 280 px minimum.
+- **Fill the page.** On desktop the viewer can take the conversation's place; the sidebar stays.
+- **What renders in place.** Markdown, images, video, audio, PDF (the browser's viewer) and source
+  code with line ranges. Other binary files offer a download.
+- **Labels.** File names show without a type icon.
+- **Linked files.** A file the to-user document links to opens like any other file, under the same
+  reach.
+Normal Markdown links are directly clickable in conversation messages and `to_user.md`;
+explicit `.meiva/workspaces/<id>/...` references keep the viewer attached to the
+active conversation's panel while routing content/raw reads and nested relative
+Markdown links or images to `<id>`'s workspace across machines.
+
+One shallow scanner per ops process polls numeric workspace roots and their
+immediate `to_user.md` target, on a worker thread. Creation,
+atomic replacement and deletion broadcast the `to_user_changed` event.
+The global fold invalidates the affected agent's
+document query and refreshes it on reconnect or when a
+runner announces a workspace panel resync after startup. Refresh and
+focus recheck the shared document's referenced file stamps so same-name
+attachment replacements receive new versioned URLs even without a body edit.
+
+Agent workspaces seed an empty `to_user.md` at boot, so the panel surface exists
+from the agent's first turn; until the agent writes, the document area shows its
+empty state, never nothing. Legacy `to_user.html` files are no longer read. Agent workspace guidance tells
+agents to rewrite their current shared context into Markdown. Removed stored
+format pins are ignored by the existing config-pin resolver.
+
+A failed refresh keeps the previous document visible with a stale snapshot
+notice. A failed initial read shows the error in the document area. Files must remain
+available on their source machine.
+This is not an offline document store or an archival snapshot.
+
+On desktop the home page mounts the panel for every selected agent (the document
+area owns its empty state); on narrow viewports the header's To user
+action opens the same panel as the reading view.

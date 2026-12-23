@@ -48,7 +48,7 @@ def test_install_executes_bounded_attempts(
         'echo attempt >> "$CALLS"\n'
         'case "$MODE" in\n'
         "  success) exit 0 ;;\n"
-        '  retry) [[ "$(wc -l < "$CALLS")" == 2 ]] ;;\n'
+        '  retry) [[ "$(wc -l < "$CALLS")" -eq 2 ]] ;;\n'
         "  failure) exit 42 ;;\n"
         "  hang) echo 'Done in 0.1s using pnpm'; sleep 30 ;;\n"
         "  ignore-term) trap '' TERM; sleep 30 ;;\n"

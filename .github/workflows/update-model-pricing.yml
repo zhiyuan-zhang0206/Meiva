@@ -40,7 +40,7 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: meiva-bot/model-pricing
+          BRANCH: dev/meiva-bot/model-pricing
         run: |
           CANDIDATE="$RUNNER_TEMP/model-pricing-candidate"
           OPEN_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq 'length')"
@@ -99,7 +99,7 @@ jobs:
       - name: Push a review branch
         if: steps.diff.outputs.changed == 'true'
         env:
-          BRANCH: meiva-bot/model-pricing
+          BRANCH: dev/meiva-bot/model-pricing
           CANDIDATE: ${{ steps.candidate.outputs.path }}
         run: |
           git -C "$CANDIDATE" config user.name 'meiva-pricing-bot'
@@ -112,7 +112,7 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: meiva-bot/model-pricing
+          BRANCH: dev/meiva-bot/model-pricing
         run: |
           PR_NUMBER="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           PR_BODY="$RUNNER_TEMP/model-pricing-pr.md"

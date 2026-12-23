@@ -1,0 +1,5 @@
+{
+  "cli": "Claude Code 2.1.355",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "no streamed request yields an event, so the CLI asks again with streaming off. No stream_event is printed, each block has its own assistant frame, and the record holds the whole message in one row. stream.jsonl holds the stdout frames, record.jsonl the transcript rows"
+}

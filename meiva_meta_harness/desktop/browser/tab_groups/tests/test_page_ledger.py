@@ -48,7 +48,7 @@ def _reconcile(records: dict[str, PageRecord], tabs: TabState, *, now: float = N
 
 
 def test_agent_id_of_title_is_the_exact_inverse_of_group_title() -> None:
-    for agent_id in (agent_uuid(0), agent_uuid(7), agent_uuid(405), agent_uuid(10**6)):
+    for agent_id in (agent_uuid(0), agent_uuid(7), agent_uuid(305), agent_uuid(10**6)):
         assert agent_id_of_title(group_title(agent_id)) == agent_id
 
 

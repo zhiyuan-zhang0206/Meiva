@@ -1,0 +1,5 @@
+{
+ "origin": "written sample, not a recording; field names, row types and order follow agy 1.5.16 acp (stdio JSON-RPC)",
+ "scenario": "run_command with a short sleep, then a final message in two chunks",
+ "clock": "t = invented seconds since session/prompt; stream.jsonl = session/update notifications, our own sent frames and the prompt result; record.jsonl = transcript_full.jsonl rows"
+}

@@ -1,0 +1,197 @@
+{
+  "valid_cases": [
+    {
+      "name": "producer_manifest",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "expected": {
+        "version_code": 1000007,
+        "version_name": "0.4.2",
+        "apk_url": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62"
+      }
+    },
+    {
+      "name": "uppercase_digest_is_normalized",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629EDFCA7D5249525BD04B5960CC64AA509332E1686DDDFA3C452F0EA3F62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "expected": {
+        "version_code": 1000007,
+        "version_name": "0.4.2",
+        "apk_url": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62"
+      }
+    },
+    {
+      "name": "unknown_extra_fields_are_ignored",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z",
+        "futureField": {
+          "note": "ignored"
+        }
+      },
+      "expected": {
+        "version_code": 1000007,
+        "version_name": "0.4.2",
+        "apk_url": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62"
+      }
+    }
+  ],
+  "invalid_cases": [
+    {
+      "name": "empty_text",
+      "text": "",
+      "error": "json"
+    },
+    {
+      "name": "malformed_json",
+      "text": "{",
+      "error": "json"
+    },
+    {
+      "name": "missing_required_fields",
+      "manifest": {
+        "versionCode": 4003
+      },
+      "error": "json"
+    },
+    {
+      "name": "zero_version_code",
+      "manifest": {
+        "versionCode": 0,
+        "versionName": "0.4.2",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "version_code"
+    },
+    {
+      "name": "negative_version_code",
+      "manifest": {
+        "versionCode": -1,
+        "versionName": "0.4.2",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "json"
+    },
+    {
+      "name": "blank_version_name",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "  ",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "version_name"
+    },
+    {
+      "name": "long_version_name",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "99999999999999999999999999999999999999999999999999999999999999999",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "version_name"
+    },
+    {
+      "name": "http_apk_url",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "http://github.com/owner/Meiva/releases/download/client-v1.0.204/a.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "apk_url"
+    },
+    {
+      "name": "non_github_apk_url",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "https://example.com/a.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "apk_url"
+    },
+    {
+      "name": "credentialed_apk_url",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "https://user:pass@github.com/x/y.apk",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "apk_url"
+    },
+    {
+      "name": "malformed_apk_url",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "not a url",
+        "sha256": "280629edfca7d5249525bd04b5960cc64aa509332e1686dddfa3c452f0ea3f62",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "apk_url"
+    },
+    {
+      "name": "short_digest",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "abc",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "sha256"
+    },
+    {
+      "name": "non_hex_digest",
+      "manifest": {
+        "versionCode": 1000007,
+        "versionName": "0.4.2",
+        "apkUrl": "https://github.com/owner/Meiva/releases/download/client-v1.0.204/meiva-app-0.4.2.apk",
+        "sha256": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "builtAt": "2026-10-17T03:04:05Z"
+      },
+      "error": "sha256"
+    }
+  ]
+}

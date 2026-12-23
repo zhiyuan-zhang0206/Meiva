@@ -172,7 +172,7 @@ async def test_meiva_schedules_create_and_run_now_reach_the_host_service(tmp_pat
     assert child.returncode == 0, err.decode()
     answer = object_of(json.loads, out)
     assert is_object_dict(answer)
-    assert answer["owner"] == 407 and answer["target"] == 407
+    assert answer["owner"] == 307 and answer["target"] == 307
     assert answer["status"] == "scheduled"
     assert answer["missing"] == "schedule 4242 does not exist"
 
@@ -211,7 +211,7 @@ async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) 
 async def test_creating_a_schedule_for_an_unknown_alias_is_refused(tmp_path: Path) -> None:
     async with _serving(tmp_path) as (path, _host):
         client = HostSDKClient(path)
-        with pytest.raises(LookupError, match="an agent is not known to this host"):
+        with pytest.raises(LookupError, match="agent 999 is not known to this host"):
             _ = await asyncio.to_thread(
                 client.create_schedule,
                 CreateSchedule(
@@ -229,27 +229,27 @@ async def test_the_socket_reads_peer_status_and_last_message(tmp_path: Path) -> 
         host.peer.turns.active_turns[ROOT] = "autonomous-turn"
         host.peer.turns.replies[CHILD] = "latest reply"
         client = HostSDKClient(path)
-        status = await asyncio.to_thread(client.agent_status, 405)
-        last = await asyncio.to_thread(client.agent_last_message, 406)
+        status = await asyncio.to_thread(client.agent_status, 305)
+        last = await asyncio.to_thread(client.agent_last_message, 306)
         host.peer.attached[ROOT] = "idle"
         shown_idle = await asyncio.to_thread(client.agent_status, ROOT)
     assert status == AgentStatusRow(
         uuid=str(ROOT),
-        alias=405,
+        alias=305,
         label=None,
         status="running",
         working=True,
         active=True,
         liveness="working",
     )
-    assert last == AgentMessageRow(uuid=str(CHILD), alias=406, label=None, text="latest reply")
+    assert last == AgentMessageRow(uuid=str(CHILD), alias=306, label=None, text="latest reply")
     assert shown_idle.status == "idling"
 
 
 async def test_peer_reads_refuse_schedule_processes(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
     caller = ScheduleProcessCaller()
-    for request in (ReadAgentStatus(target=405), ReadAgentLastMessage(target=405)):
+    for request in (ReadAgentStatus(target=305), ReadAgentLastMessage(target=305)):
         assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
             reason="unauthorized"
         )
@@ -271,7 +271,7 @@ def _read_remote_last_message(client: HostSDKClient) -> AgentMessageRow:
             ReadAgentStatus,
             AgentStatusRow(
                 uuid=str(GRANDCHILD),
-                alias=407,
+                alias=307,
                 label=None,
                 status="running",
                 working=True,
@@ -282,7 +282,7 @@ def _read_remote_last_message(client: HostSDKClient) -> AgentMessageRow:
         (
             _read_remote_last_message,
             ReadAgentLastMessage,
-            AgentMessageRow(uuid=str(GRANDCHILD), alias=407, label=None, text="remote reply"),
+            AgentMessageRow(uuid=str(GRANDCHILD), alias=307, label=None, text="remote reply"),
         ),
     ],
 )
@@ -307,10 +307,10 @@ async def test_a_remote_peer_read_requires_its_live_source_claim(
 
 async def test_peer_reads_refuse_unknown_and_ambiguous_aliases(tmp_path: Path) -> None:
     async with _serving(tmp_path) as (path, host):
-        host.agents.ambiguous.add(405)
+        host.agents.ambiguous.add(305)
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="ambiguous"):
-            _ = await asyncio.to_thread(client.agent_status, 405)
+            _ = await asyncio.to_thread(client.agent_status, 305)
         with pytest.raises(HostSDKError, match="unknown_alias"):
             _ = await asyncio.to_thread(client.agent_last_message, 999)
         assert (await asyncio.to_thread(client.agent_status, ROOT)).uuid == str(ROOT)
@@ -320,7 +320,7 @@ async def test_an_agent_caller_cannot_send_schedule_messages(tmp_path: Path) -> 
     async with _serving(tmp_path) as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
-            await asyncio.to_thread(client.send_from_schedule, 407, "tick", operation_key="k")
+            await asyncio.to_thread(client.send_from_schedule, 307, "tick", operation_key="k")
 
 
 async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_service(
@@ -336,7 +336,7 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
     )
     async with _serving(tmp_path, peer=peer) as (path, _host):
         client = HostSDKClient(path)
-        await asyncio.to_thread(client.send, 405, "hello", operation_key="sdk-send")
+        await asyncio.to_thread(client.send, 305, "hello", operation_key="sdk-send")
         local = await asyncio.to_thread(
             client.spawn, SpawnAgent(model="m", prompt="go", label="local-worker")
         )
@@ -345,7 +345,7 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
             SpawnAgent(model="m", label="remote-worker", machine="air"),
         )
         interrupted = await asyncio.to_thread(
-            client.interrupt, 405, "stop", operation_key="sdk-interrupt"
+            client.interrupt, 305, "stop", operation_key="sdk-interrupt"
         )
     assert peer.delivery is not None
     assert peer.delivery.sent == [
@@ -402,7 +402,7 @@ async def test_the_socket_carries_send_message_delivery(
     async with _serving(tmp_path, peer=RecordedPeer(delivery=recorded)) as (path, _host):
         client = HostSDKClient(path)
         await asyncio.to_thread(
-            client.send, 405, "hi", operation_key="sdk-delivery", delivery=delivery
+            client.send, 305, "hi", operation_key="sdk-delivery", delivery=delivery
         )
     assert recorded.sent == [
         (GRANDCHILD, ROOT, OperationKey("sdk-delivery"), "hi", InboxKind.PEER, stored)
@@ -413,9 +413,9 @@ async def test_peer_effects_refuse_schedule_processes(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
     caller = ScheduleProcessCaller()
     for request in (
-        SendToAgent(target=405, operation_key="k", content="hi"),
+        SendToAgent(target=305, operation_key="k", content="hi"),
         SpawnAgent(model="m", label="worker"),
-        InterruptAgent(target=405, message="stop"),
+        InterruptAgent(target=305, message="stop"),
     ):
         assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
             reason="unauthorized"
@@ -441,11 +441,11 @@ async def test_peer_effects_refuse_unknown_and_ambiguous_aliases_and_bad_machine
             _ = await asyncio.to_thread(
                 client.spawn, SpawnAgent(model="m", label="worker", machine="no-such-machine")
             )
-        host.agents.ambiguous.add(405)
+        host.agents.ambiguous.add(305)
         with pytest.raises(HostSDKError, match="ambiguous"):
-            _ = await asyncio.to_thread(client.send, 405, "hi", operation_key="k")
+            _ = await asyncio.to_thread(client.send, 305, "hi", operation_key="k")
         with pytest.raises(HostSDKError, match="ambiguous"):
-            _ = await asyncio.to_thread(client.interrupt, 405, "stop")
+            _ = await asyncio.to_thread(client.interrupt, 305, "stop")
 
 
 async def test_peer_effects_report_unavailable_without_their_service_handles(
@@ -455,13 +455,13 @@ async def test_peer_effects_report_unavailable_without_their_service_handles(
     async with _serving(tmp_path / "no-calls", peer=RecordedPeer(births=births)) as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.send, 405, "hi", operation_key="k")
+            _ = await asyncio.to_thread(client.send, 305, "hi", operation_key="k")
         with pytest.raises(HostSDKError, match="unavailable"):
             _ = await asyncio.to_thread(
                 client.spawn, SpawnAgent(model="m", label="worker", machine="air")
             )
         with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.interrupt, 405, "stop")
+            _ = await asyncio.to_thread(client.interrupt, 305, "stop")
     async with _serving(tmp_path / "no-births") as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
@@ -508,9 +508,9 @@ async def test_peer_effect_internal_lookup_errors_stay_unavailable(tmp_path: Pat
     async with _serving(tmp_path, peer=peer) as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.send, 405, "hi", operation_key="k")
+            _ = await asyncio.to_thread(client.send, 305, "hi", operation_key="k")
         with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.interrupt, 405, "stop")
+            _ = await asyncio.to_thread(client.interrupt, 305, "stop")
 
 
 _CALL = CallUsage(
@@ -551,7 +551,7 @@ async def test_self_rows_answer_an_agent_and_refuse_schedule_processes(
         identity = await asyncio.to_thread(HostSDKClient(path).identity)
         assert str(identity.agent) == str(GRANDCHILD)
         assert identity.workspace == tmp_path / "enabled-identity"
-        assert identity.alias == 407
+        assert identity.alias == 307
     host = capability_host(tmp_path / "schedule")
     caller = ScheduleProcessCaller()
     for request in (
@@ -580,7 +580,7 @@ async def test_a_schedule_send_repeats_its_operation_key_when_the_reply_is_lost(
         path = Path(directory) / "host.sock"
         async with await asyncio.start_unix_server(handle, path):
             await asyncio.to_thread(
-                HostSDKClient(path).send_from_schedule, 405, "tick", operation_key="one"
+                HostSDKClient(path).send_from_schedule, 305, "tick", operation_key="one"
             )
     assert len(requests) == 2
     assert requests[0] == requests[1]

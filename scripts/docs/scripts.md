@@ -1,0 +1,45 @@
+# Scripts
+
+## What is it
+
+`scripts/` contains Python and shell engineering tools invoked by developers, git hooks, CI, and the CLI for installation, validation, and release. Purpose subdirectories and their own children each obey the 20-direct-entry structure budget; every nested directory counts as one direct entry in its parent.
+
+## Standalone import bootstrap
+
+A script that runs straight from a checkout puts the repository root on `sys.path` itself before
+importing `meizel` or a first-party package, so those imports follow executable code and carry
+`# noqa: E402`. The reason is the bootstrap, never a circular dependency: the same file has to run
+both as `python scripts/...` and under the checkout's interpreter. A site that a reader needs to
+understand points here with `# meiva:link scripts/docs/scripts.md`.
+
+## Script Categories
+
+### Lint (`lint_*.py` + `check_*.py`)
+Split by kind: code/AST/Python-convention guards in [scripts/lint/ — Code and AST Safety Lints](../lint/docs/lint.md); document/OKF/skill/migration-format guards in [scripts/content_lint/ — Document and Content Lints](../content_lint/docs/content_lint.md).
+
+### `audit/` — read-only drift audits
+GitHub protection, reference and move inventories, runtime impact, SDK usage and
+live schema drift: [Audit scripts](../audit/docs/audit.md).
+
+### `codegen/` — derived-artifact generation and OKF tooling
+Tool and artifact owners: [Code generation tools](../codegen/docs/codegen.md).
+
+### `ci/` — CI job / test infrastructure
+CI tool owners, explicit evidence contexts and test feedback contracts:
+[CI Test Infrastructure](../ci/docs/ci.md).
+
+
+## Key Dependencies
+
+- [CLI](../../meiva_meta_harness/cli/docs/cli.md) — the `meiva` user CLI. Hosts are deployed by the agent-host deployer (`meiva update`).
+- [Test Suite](../../tests/docs/tests.md) — many lint scripts have corresponding `tests/test_lint_*.py`
+
+## Notes
+
+- `hooks/prepush-base.sh` refreshes `origin/main` once per push and passes the resolved merge base to the seven contribution checks. The dispatcher runs their existing hook IDs in the `manual` stage. If no base is available, selectors without a fallback fail and artifact freshness checks all deletion-sensitive hooks. Frontend selection includes known filesystem consumers and reports global/deletion closure as CI-only.
+- The full Meizel check shares a passing preflight or push receipt when the checkout source and
+  configuration bytes and the analyzer installation match. A scoped check never supplies this
+  receipt. Before an uncached full or debt run, the hook verifies actual bytes against the index
+  blobs Meizel's scan cache uses for apparently clean files. Debt comparison pins the base commit
+  and keys its cache on that commit and the merge base.
+- Hooks run lints, codegen, types and frontend checks. Full pytest and migration smoke stay in CI; local tests are targeted.

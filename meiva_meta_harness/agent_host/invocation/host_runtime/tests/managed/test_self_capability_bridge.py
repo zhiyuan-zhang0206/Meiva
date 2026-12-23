@@ -128,7 +128,7 @@ async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path)
         label = _OBJ.validate_python(relabeled["structuredContent"])
         assert (label["agent_uuid"], label["agent_alias"], label["label"]) == (
             str(AGENT),
-            405,
+            305,
             "Renamed",
         )
         cleared = await client_call(mcp, "set_label", {"label": ""})
@@ -220,7 +220,7 @@ async def test_status_of_a_cloud_agent_gives_its_last_contact(tmp_path: Path) ->
     _bridge, app, token = _record_free_self_app(tmp_path)
     unobserved = {
         "uuid": str(AGENT),
-        "alias": 405,
+        "alias": 305,
         "label": None,
         "status": "unavailable",
         "working": False,

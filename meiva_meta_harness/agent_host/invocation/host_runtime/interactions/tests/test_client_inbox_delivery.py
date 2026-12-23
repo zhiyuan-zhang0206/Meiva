@@ -78,10 +78,10 @@ def test_record_free_inbox_renders_delivery_immediately(tmp_path: Path) -> None:
     event = inbox.event(
         AGENT,
         queued,
-        agent_alias=405,
+        agent_alias=305,
         created_at_fallback="2026-12-19T00:00:00Z",
     )
-    assert (event.inbox_id, event.agent_uuid, event.agent_alias) == (queued, str(AGENT), 405)
+    assert (event.inbox_id, event.agent_uuid, event.agent_alias) == (queued, str(AGENT), 305)
     assert event.from_principal == "user"
     assert event.delivery is InboxDelivery.QUEUE
     assert event.created_at
@@ -90,7 +90,7 @@ def test_record_free_inbox_renders_delivery_immediately(tmp_path: Path) -> None:
     fallback = inbox.event(
         AGENT,
         queued,
-        agent_alias=405,
+        agent_alias=305,
         created_at_fallback="2026-12-19T00:00:00Z",
     )
     assert fallback.created_at == "2026-12-19T00:00:00Z"

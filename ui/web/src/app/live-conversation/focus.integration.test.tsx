@@ -65,18 +65,18 @@ afterEach(() => {
 // meiva:note
 // The focused roster asks for the opened alias immediately so the host can include hidden workers.
 it("opens a hidden worker the plain roster does not list by asking for it as the focus", async () => {
-  useStore.getState().setActiveId(11614);
-  const paths = harness((path) => ({ agents: path.endsWith("?focus=11614") ? [PARENT, HIDDEN] : [PARENT] }));
+  useStore.getState().setActiveId(11001);
+  const paths = harness((path) => ({ agents: path.endsWith("?focus=11001") ? [PARENT, HIDDEN] : [PARENT] }));
   await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(HIDDEN.agent));
-  expect(paths.filter((path) => path.startsWith(ROSTER))).toEqual([`${ROSTER}?focus=11614`]);
+  expect(paths.filter((path) => path.startsWith(ROSTER))).toEqual([`${ROSTER}?focus=11001`]);
   expect(screen.getByTestId("loading").textContent).toBe("false");
 });
 
 it("uses the selected address as the roster query input for visible agents too", async () => {
-  useStore.getState().setActiveId(405);
+  useStore.getState().setActiveId(305);
   const paths = harness(() => ({ agents: [PARENT], unavailable_hosts: [] }));
   await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(PARENT.agent));
-  expect(paths.filter((path) => path.startsWith(ROSTER))).toEqual([`${ROSTER}?focus=405`]);
+  expect(paths.filter((path) => path.startsWith(ROSTER))).toEqual([`${ROSTER}?focus=305`]);
 });
 
 // meiva:note

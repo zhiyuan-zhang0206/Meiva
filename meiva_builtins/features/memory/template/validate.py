@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import ParamSpec, TypedDict, TypeGuard
@@ -20,6 +21,26 @@ import yaml
 
 _RESERVED = {"MEMORY.md", "index.md", "AGENTS.md"}
 _BUNDLE = Path(__file__).resolve().parent
+
+
+# meiva:note
+# The pool's Markdown files: those in the git index of the checkout, as the index generator reads
+# them (`pool_ops.collect`). A draft that another agent has not staged yet therefore cannot refuse
+# everyone's commit, and a staged one is checked before it is committed. Outside a checkout, the
+# files on disk. A hook may run with GIT_DIR set, so git is asked at the checkout's root.
+def pool_files(memory: Path) -> list[Path]:
+    root = next((path for path in (memory, memory.parent) if (path / ".git").exists()), None)
+    if root is None:
+        return sorted(path for path in memory.rglob("*.md") if path.is_file())
+    listed = subprocess.run(  # noqa: S603 — fixed git argv
+        ["git", "-C", str(root), "ls-files", "-z", "--", "*.md"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    tracked = (root / name for name in listed.stdout.split("\0") if name)
+    return sorted(path for path in tracked if path.is_relative_to(memory) and path.is_file())
 
 
 _FM_KEY_LINE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*): (.*)$")
@@ -111,21 +132,16 @@ def _optional_okf_field_errors(fm: dict[str, object]) -> list[str]:
 
 def source_repos(vault: Path, repos: Mapping[str, Path] | None = None) -> dict[str, Path]:
     # meiva:note
-    # Resolve explicit mappings before conventional home checkouts and Vault repo mirrors.
+    # `/repos/<alias>/` links: an explicit mapping first, then the pool's own `repos/<alias>`
+    # (a checkout or a symlink to one), then this platform's checkout at its usual places.
     mapped = (
         {alias.name: alias.resolve() for alias in (vault / "repos").iterdir()}
         if (vault / "repos").is_dir()
         else {}
     )
-    for alias, candidate in {
-        "meiva": vault.parent / "source",
-        "exampleapp": vault.parent.parent / "exampleapp",
-    }.items():
+    for candidate in (vault.parent / "source", vault.parent.parent / "Meiva"):
         if candidate.is_dir():
-            mapped.setdefault(alias, candidate.resolve())
-    fallback = vault.parent.parent / "Meiva"
-    if fallback.is_dir():
-        mapped.setdefault("meiva", fallback.resolve())
+            mapped.setdefault("meiva", candidate.resolve())
     mapped.update(repos or {})
     return mapped
 
@@ -152,12 +168,10 @@ def _link_target(text: str, start: int) -> str | None:
     return None
 
 
-def body_links(content: str) -> list[tuple[int, str]]:
-    # meiva:note
-    # Extract inline Markdown links outside fenced and inline code, retaining line numbers.
+def _prose_lines(content: str) -> tuple[int, list[str]]:
+    """The body's lines with fenced code blanked out, and how many lines come before the body."""
     parts = note_parts(content)
     body = parts[1] if parts is not None else content
-    offset = content.count("\n") - body.count("\n")
     lines: list[str] = []
     fence = ""
     for line in body.splitlines(keepends=True):
@@ -175,12 +189,23 @@ def body_links(content: str) -> list[tuple[int, str]]:
             lines.append("\n" if line.endswith("\n") else "")
         else:
             lines.append("\n" if fence and line.endswith("\n") else "" if fence else line)
+    return content.count("\n") - body.count("\n"), lines
+
+
+# A link's text may hold brackets of its own, one level deep: `[the [old] rule](old.md)`.
+_LINK_RE = re.compile(r"(?<!!)\[(?:[^\[\]\\]|\\.|\[[^\[\]]*\])*\]\(")
+
+
+def body_links(content: str) -> list[tuple[int, str]]:
+    # meiva:note
+    # Extract inline Markdown links outside fenced and inline code, retaining line numbers.
+    offset, lines = _prose_lines(content)
     text = "".join(lines)
     text = re.sub(
         r"(?<!`)(`+)(?!`)(.*?)\1(?!`)", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S
     )
     links: list[tuple[int, str]] = []
-    for match in re.finditer(r"(?<!!)\[(?:[^\]\\]|\\.)*\]\(", text):
+    for match in _LINK_RE.finditer(text):
         target = _link_target(text, match.end())
         if target is not None:
             links.append((offset + text.count("\n", 0, match.start()) + 1, target))
@@ -217,14 +242,24 @@ def resolve_link(
     return resolved, repo
 
 
+def _is_repo_link(target: str) -> bool:
+    return target.startswith("/repos/")
+
+
 def _note_vault(note: Path) -> Path:
     return next((parent.parent for parent in note.parents if parent.name == "memory"), note.parent)
 
 
 def validate_file(
-    file_path: Path, *, vault: Path | None = None, repos: Mapping[str, Path] | None = None
+    file_path: Path,
+    *,
+    vault: Path | None = None,
+    repos: Mapping[str, Path] | None = None,
+    skip_repo_links: bool = False,
 ) -> list[str]:
-    """Validate a single OKF concept file. Returns list of error messages."""
+    """Validate a single OKF concept file. Returns list of error messages.
+
+    `skip_repo_links` leaves out links into code checkouts, which this machine may not have."""
     errors: list[str] = []
 
     if not file_path.is_file():
@@ -245,6 +280,8 @@ def validate_file(
 
     errors.extend(_optional_okf_field_errors(fm))
     for line, target in body_links(content):
+        if skip_repo_links and _is_repo_link(target):
+            continue
         try:
             resolve_link(file_path, vault or _note_vault(file_path), target, repos)
         except ValueError as exc:
@@ -287,8 +324,10 @@ def note_parts(content: str) -> tuple[dict[str, object], str] | None:
 
 # meiva:note
 # Single-note checks combine OKF validation with the character cap; reserved files skip the cap.
-def validate_note(file_path: Path) -> list[str]:
-    errors = validate_file(file_path)
+def validate_note(
+    file_path: Path, *, vault: Path | None = None, skip_repo_links: bool = False
+) -> list[str]:
+    errors = validate_file(file_path, vault=vault, skip_repo_links=skip_repo_links)
     if file_path.name in _RESERVED:
         return errors
     try:
@@ -313,16 +352,26 @@ MAX_SUBDIRS_PER_DIR = 20
 
 
 def validate_structure(bundle: Path) -> list[str]:
-    """Directory-shape limits. Returns list of error strings."""
+    """Directory-shape limits. Returns list of error strings.
+
+    Only a directory with a note below it counts: git stores no other, so counting those on disk
+    would report a cap that the committed pool does not exceed."""
     errors: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(bundle):
-        dp = Path(dirpath)
-        if any(part.startswith(".") for part in dp.relative_to(bundle).parts):
+    files: Counter[Path] = Counter()
+    subdirs: dict[Path, set[Path]] = {}
+    for path in pool_files(bundle):
+        rel = path.relative_to(bundle).parent
+        if any(part.startswith(".") for part in rel.parts):
             continue
-        md_files = [f for f in filenames if f.endswith(".md") and f != "index.md"]
-        n_files = len(md_files)
-        n_dirs = len(dirnames)
-        rel = dp.relative_to(bundle)
+        files[rel] += path.name != "index.md"
+        if path.name in _RESERVED:
+            continue
+        while rel != rel.parent:
+            subdirs.setdefault(rel.parent, set()).add(rel)
+            rel = rel.parent
+    for rel in sorted({*files, *subdirs}):
+        n_files = files[rel]
+        n_dirs = len(subdirs.get(rel, ()))
         label = str(rel) if str(rel) != "." else "(root)"
         if n_files > MAX_FILES_PER_DIR:
             errors.append(
@@ -358,7 +407,7 @@ _FACTCHECK_RE = re.compile(r"<!--\s*fact-check:\s*(!)?\s*([^\n]+?)\s*-->")
 def validate_factchecks(bundle: Path) -> list[str]:
     """Execute declared fact-checks; return list of error strings."""
     errors: list[str] = []
-    for fp in sorted(bundle.rglob("*.md")):
+    for fp in pool_files(bundle):
         try:
             content = fp.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -410,7 +459,7 @@ def _pointer_target_errors(seen: dict[str, int]) -> list[str]:
 
 
 def _pointer_notes(bundle: Path) -> list[Path]:
-    return sorted(fp for fp in bundle.rglob("*.md") if fp.is_file() and fp.name not in _RESERVED)
+    return [fp for fp in pool_files(bundle) if fp.name not in _RESERVED]
 
 
 def _pointer_coverage_errors(bundle: Path, seen: dict[str, int]) -> list[str]:
@@ -461,8 +510,8 @@ def validate_pointers(bundle: Path) -> list[str]:
     seen: dict[str, int] = {}
     bundle = bundle.resolve()
     for _, target in body_links(content):
-        if not target.split("#", 1)[0].endswith(".md"):
-            continue
+        if not target.split("#", 1)[0].endswith(".md") or _is_repo_link(target):
+            continue  # a file in a code checkout is no note; validate_file checks that link
         try:
             resolved, _repo = resolve_link(mem, bundle.parent, target)
         except ValueError:
@@ -480,22 +529,93 @@ def validate_pointers(bundle: Path) -> list[str]:
     ]
 
 
+# --- Repeated index lines ---
+# `.gitattributes` merges the index files with `merge=union`, which keeps the lines of both sides:
+# a line that both sides changed comes out twice, and nothing stops at a conflict to show it.
+
+_INDEX_BULLET_RE = re.compile(r"\s*[-*]\s+\[")
+
+
+def _repeated_line_errors(index: Path, label: str) -> list[str]:
+    try:
+        content = index.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):  # reported by validate_file
+        return []
+    errors: list[str] = []
+    offset, prose = _prose_lines(content)
+    lines = {number: line.strip() for number, line in enumerate(prose, offset + 1)}
+    first: dict[str, int] = {}
+    for number, line in lines.items():
+        if not line or line == "---" or line.startswith("#"):
+            continue
+        if line in first:
+            errors.append(
+                f"{label}: duplicate line (lines {first[line]} and {number}): {line[:80]}"
+            )
+        else:
+            first[line] = number
+    if index.name == "MEMORY.md":
+        return errors  # validate_pointers reports its repeated pointers
+    pointers: dict[str, int] = {}
+    pointer_lines: set[int] = set()
+    for number, target in body_links(content):
+        # A bullet's first link is its pointer; its description may link anywhere.
+        if number in pointer_lines or not _INDEX_BULLET_RE.match(lines[number]):
+            continue
+        pointer_lines.add(number)
+        if not target.endswith(".md"):
+            continue
+        if target in pointers:
+            errors.append(
+                f"{label}: duplicate pointer {target} (lines {pointers[target]} and {number})"
+            )
+        else:
+            pointers[target] = number
+    return errors
+
+
+def validate_indexes(bundle: Path) -> list[str]:
+    """MEMORY.md and every index.md hold no line twice, and an index.md no pointer twice."""
+    return [
+        error
+        for fp in pool_files(bundle)
+        if fp.name in {"MEMORY.md", "index.md"}
+        for error in _repeated_line_errors(fp, fp.relative_to(bundle).as_posix())
+    ]
+
+
 # meiva:note
 # Every finding for the pool at `bundle`, and how many `.md` files were checked.
-def validate_bundle(bundle: Path) -> tuple[list[str], int]:
+def validate_bundle(bundle: Path, *, skip_repo_links: bool = False) -> tuple[list[str], int]:
     errors: list[str] = []
     vault = bundle
     bundle = bundle / "memory"
     errors.extend(validate_structure(bundle))
     errors.extend(validate_factchecks(bundle))
     errors.extend(validate_pointers(bundle))
-    md_files = sorted(bundle.rglob("*.md"))
+    errors.extend(validate_indexes(bundle))
+    md_files = pool_files(bundle)
 
     for fp in md_files:
-        file_errors = validate_file(fp, vault=vault)
-        for e in file_errors:
-            errors.append(f"{fp.name}: {e}")
+        for e in validate_note(fp, vault=vault, skip_repo_links=skip_repo_links):
+            errors.append(f"{fp.relative_to(bundle).as_posix()}: {e}")
     return errors, len(md_files)
+
+
+# meiva:note
+# The single-note rules for `notes`, staged or not: the pool check reads only what git tracks.
+def validate_notes(
+    notes: list[Path], bundle: Path, *, skip_repo_links: bool = False
+) -> tuple[list[str], int]:
+    errors: list[str] = []
+    memory = (bundle / "memory").resolve()
+    for note in (path.resolve() for path in notes):
+        if not note.is_relative_to(memory):
+            errors.append(f"{note}: not inside {memory}")
+            continue
+        for e in validate_note(note, vault=bundle, skip_repo_links=skip_repo_links):
+            errors.append(f"{note.relative_to(memory).as_posix()}: {e}")
+    return errors, len(notes)
 
 
 class _BudgetRow(TypedDict):
@@ -608,6 +728,8 @@ class _Options(argparse.Namespace):
     budget_report: bool
     bundle: Path
     changed: list[str]
+    file: list[Path]
+    skip_repo_links: bool
 
 
 def main(argv: list[str]) -> int:
@@ -615,12 +737,22 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--budget-report", action="store_true", help="report-only JSON snapshot")
     parser.add_argument("--bundle", type=Path, default=_BUNDLE, help="explicit Vault directory")
     parser.add_argument("--changed", nargs="*", default=[], help="changed paths relative to Vault")
+    parser.add_argument(
+        "--file", type=Path, action="append", default=[], help="check only this note, staged or not"
+    )
+    parser.add_argument(
+        "--skip-repo-links", action="store_true", help="do not check links under /repos/"
+    )
     args = _Options()
     _ = parser.parse_args(argv, namespace=args)
     if args.budget_report:
         print(json.dumps(budget_snapshot(args.bundle, args.changed)))
         return 0
-    errors, checked = validate_bundle(args.bundle)
+    skip = args.skip_repo_links
+    if args.file:
+        errors, checked = validate_notes(args.file, args.bundle, skip_repo_links=skip)
+    else:
+        errors, checked = validate_bundle(args.bundle, skip_repo_links=skip)
     if checked == 0:
         print("No .md files found.", file=sys.stderr)
         return 1

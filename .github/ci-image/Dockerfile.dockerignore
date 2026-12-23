@@ -1,0 +1,5 @@
+# Keep the Docker build context minimal so source edits outside the CI runner
+# image inputs never invalidate BuildKit layer caching.
+*
+!.github/ci-image/**
+!.python-version

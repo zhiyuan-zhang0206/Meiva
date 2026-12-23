@@ -42,9 +42,9 @@ async def test_a_schedule_an_agent_creates_targets_and_is_owned_by_that_agent(
 ) -> None:
     row = await host.service.create_schedule(_every(), creator=CHILD)
     assert row["creator_agent_uuid"] == str(CHILD)
-    assert row["creator_alias"] == 406
+    assert row["creator_alias"] == 306
     assert row["target_agent_uuid"] == str(CHILD)
-    assert row["target_alias"] == 406
+    assert row["target_alias"] == 306
     assert row["machine"] == "mini"
     assert row["status"] == "scheduled"
     assert row["source"] == "local_agent"
@@ -56,8 +56,8 @@ async def test_a_schedule_an_agent_creates_targets_and_is_owned_by_that_agent(
 async def test_a_named_target_receives_the_message_and_an_unknown_one_is_refused(
     host: CapabilityHost,
 ) -> None:
-    row = await host.service.create_schedule(_every(target=405), creator=CHILD)
-    assert (row["target_agent_uuid"], row["target_alias"]) == (str(ROOT), 405)
+    row = await host.service.create_schedule(_every(target=305), creator=CHILD)
+    assert (row["target_agent_uuid"], row["target_alias"]) == (str(ROOT), 305)
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.create_schedule(_every(target=999), creator=CHILD)
 
@@ -68,12 +68,12 @@ async def test_a_caller_without_an_agent_identity_creates_a_node_schedule(
     with pytest.raises(ValueError, match="target_agent is required"):
         _ = await host.service.create_schedule(_every(), creator=None)
     caller = "0190a000-0000-7000-8000-000000000999"
-    row = await host.service.create_schedule(_every(target=406), creator=None, external=caller)
-    assert row["creator_agent_uuid"] == caller and row["target_alias"] == 406
+    row = await host.service.create_schedule(_every(target=306), creator=None, external=caller)
+    assert row["creator_agent_uuid"] == caller and row["target_alias"] == 306
     assert row["source"] == "machine"
     assert [r["id"] for r in await host.service.list_schedules(None)] == [row["id"]]
-    remote = await host.service.create_schedule(_every(target=407), creator=None)
-    assert remote["target_alias"] == 407
+    remote = await host.service.create_schedule(_every(target=307), creator=None)
+    assert remote["target_alias"] == 307
 
 
 async def test_manage_disables_enables_and_runs_now_through_the_engine(
@@ -115,8 +115,8 @@ async def test_cancel_removes_the_schedule_and_unknown_ones_are_refused(
 async def test_a_schedule_send_is_keyed_by_the_clients_operation_key(
     host: CapabilityHost,
 ) -> None:
-    await host.service.send_from_schedule(405, "tick", "one")
-    await host.service.send_from_schedule(405, "tick", "one")
+    await host.service.send_from_schedule(305, "tick", "one")
+    await host.service.send_from_schedule(305, "tick", "one")
     assert host.sink.sent == [("node", ROOT, "schedule-sdk:one", "tick")] * 2
 
 
@@ -127,13 +127,13 @@ async def test_a_schedule_send_refuses_unknown_targets_and_a_missing_sink(tmp_pa
     assert host.sink.sent == []
     unavailable = capability_host(tmp_path / "unavailable", with_sender=False)
     with pytest.raises(NotCurrentHostError, match="cannot deliver schedule messages"):
-        await unavailable.service.send_from_schedule(405, "tick", "one")
+        await unavailable.service.send_from_schedule(305, "tick", "one")
 
 
 def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHost) -> None:
     assert host.service.born_chain(GRANDCHILD) == (
-        BornAncestor(uuid=CHILD, alias=406, label="lead", host="mini", depth=1),
-        BornAncestor(uuid=ROOT, alias=405, label=None, host="mini", depth=2),
+        BornAncestor(uuid=CHILD, alias=306, label="lead", host="mini", depth=1),
+        BornAncestor(uuid=ROOT, alias=305, label=None, host="mini", depth=2),
     )
     assert host.service.born_chain(ROOT) == ()
 

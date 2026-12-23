@@ -2,10 +2,10 @@
 # exec node: agent-written code runs in a disposable subprocess.
 #
 # Each execute_code call runs in a fresh child process (`meiva_harness/agent/execution/child.py`),
-# so a stuck native call is SIGKILLable without touching the agent process
+# so a stuck native call is SIGKILLable without touching the agent process. Each graph step executes
 # one call and returns its delta to LangGraph. Pending calls route back to exec after that commit;
-# Pending calls route back to exec after that commit; the completed batch routes to
-# after_exec, then claim, which decides whether to wait or continue the turn.
+# the completed batch routes to after_exec, then claim, which decides whether to wait or continue
+# the turn.
 #
 # Core mechanisms:
 #   - Subprocess backend (`meiva_harness/agent/graph/exec/_subprocess.py`): the parent spawns
@@ -499,9 +499,9 @@ async def _exec_single_call(
     state_messages_update = merge_exec_notes([msg], plugin_messages)
     # Attachments registered during this execute_code call are packed into
     # a media HumanMessage appended right after the exec output — the model
-    # sees the attached files on its very next step of the SAME turn (user
+    # sees the attached files on its very next step of the SAME turn. The claim-node drain
     # (_attach_drain.py) remains as the fallback for edge paths that skip this update (a
-    # as the fallback for edge paths that skip this update (a compaction).
+    # compaction).
     attach_state = merge_attachments(state.attach, envelope_attachments)
     attach_msg = build_attach_message(
         attach_state,

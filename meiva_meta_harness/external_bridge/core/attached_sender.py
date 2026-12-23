@@ -3,7 +3,7 @@
 import asyncio
 import fcntl
 import logging
-from collections.abc import Awaitable, Callable, Generator, Sequence
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,7 +21,7 @@ from base.api_contracts.external_bridge.wire import (
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityMedia
 
-from .antigravity_record import AntigravityRecord
+from .antigravity_record import AntigravityRecord, KnownInputs
 from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from .bridge_client import BridgeClient
 
@@ -42,7 +42,7 @@ class AttachedSender:
     uploads_dir: Path
     record: AntigravityRecord
     send: Callable[[str, str], Awaitable[None]]
-    observe: Callable[[], Awaitable[tuple[AttachedRunStatus, frozenset[str]]]]
+    observe: Callable[[], Awaitable[tuple[AttachedRunStatus, Mapping[int, str] | None]]]
     active_subagents: Callable[[], tuple[AgySubagentInfo, ...]] | None = None
     live_planner_step: Callable[[], int | None] | None = None
     clock: Callable[[], float] | None = None
@@ -51,6 +51,8 @@ class AttachedSender:
     _sent: set[str] = field(default_factory=set, init=False)
     _admitted: set[str] = field(default_factory=set, init=False)
     _unsent: list[BridgePayload] = field(default_factory=list, init=False)
+    # From the last read of the app's steps; None until one succeeded.
+    _inputs: KnownInputs | None = field(default=None, init=False)
     _status: AttachedRunStatus | None = field(default=None, init=False)
     _items_since_status: bool = field(default=False, init=False)
     _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
@@ -109,11 +111,7 @@ class AttachedSender:
 
     async def _submit(self, item: BridgeInboxItem, observed_keys: frozenset[str]) -> bool:
         operation = item.operation_id
-        taken = (
-            operation in self._admitted
-            or operation in observed_keys
-            or self.record.has_input(operation)
-        )
+        taken = operation in self._admitted or operation in observed_keys
         if not taken and (operation in self._sent or not await self._send(item)):
             return False
         await self.bridge.ack(
@@ -141,7 +139,11 @@ class AttachedSender:
         while True:
             step = self.live_planner_step() if self.live_planner_step is not None else None
             try:
-                payloads = await asyncio.to_thread(self.record.read, live_planner_step=step)
+                payloads = await asyncio.to_thread(
+                    self.record.read,
+                    inputs=self._inputs or KnownInputs(),
+                    live_planner_step=step,
+                )
             except FileNotFoundError:
                 return
             self._unsent.extend(payloads)
@@ -211,14 +213,23 @@ class AttachedSender:
             reconnecting = True
             await asyncio.sleep(1)
 
+    async def sync(self) -> None:
+        """One pass: read the app's steps, publish the record, deliver the Inbox."""
+        # Sized before the steps are read: the step of every row up to here is in that read.
+        through = self.record.size()
+        status, ids = await self.observe()
+        if ids is not None:
+            self._inputs = KnownInputs(ids, through)
+        await self.publish_projection(status)
+        # Without the steps a message that the app already holds would be sent again.
+        if status != "unavailable" and self._inputs is not None:
+            await self.sweep(frozenset(self._inputs.ids.values()))
+
     async def _serve(self, wake: asyncio.Event) -> None:
         while True:
             wake.clear()
             try:
-                status, keys = await self.observe()
-                await self.publish_projection(status)
-                if status != "unavailable":
-                    await self.sweep(keys)
+                await self.sync()
             except httpx.TransportError as error:
                 _log.debug("Bridge Host connection unavailable (%s)", type(error).__name__)
             try:

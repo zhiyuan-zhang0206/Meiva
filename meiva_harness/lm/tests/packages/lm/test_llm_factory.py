@@ -109,8 +109,7 @@ class TestBuildChatModel:
     ) -> None:
         """claude-* now explicitly pins max_tokens (_CLAUDE_MAX_TOKENS) just like deepseek —
         langchain-anthropic 1.4.4's profile table didn't include claude-sonnet-5, falling back
-        to legacy 4096; thinking tokens count toward max_tokens and guaranteed truncation
-        (same failure mode as #169)."""
+        to legacy 4096; thinking tokens count toward max_tokens and guaranteed truncation."""
         llm = build_chat_model(
             "claude-sonnet-5",
             catalog=model_catalog,

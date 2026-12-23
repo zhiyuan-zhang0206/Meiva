@@ -1,0 +1,165 @@
+{
+ "source": "Authored sample in the format of codex app-server 0.166: two turns whose input holds several items (text and pictures; text only). The server gives the items back unchanged under the client id.",
+ "sent": {
+  "images": [
+   {
+    "type": "text",
+    "text": "Here is picture one."
+   },
+   {
+    "type": "image",
+    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAD0lEQVR4nGNgaGBAIOI4ANA0CAF5jtVRAAAAAElFTkSuQmCC"
+   },
+   {
+    "type": "text",
+    "text": "Here is picture two."
+   },
+   {
+    "type": "image",
+    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEUlEQVR4nGP4/58BjhiI4wAATREf4TZKEnUAAAAASUVORK5CYII="
+   },
+   {
+    "type": "text",
+    "text": "Compare them. Answer in the form 1=<colour>, 2=<colour>."
+   }
+  ],
+  "texts": [
+   {
+    "type": "text",
+    "text": "Keep the word LANTERN."
+   },
+   {
+    "type": "text",
+    "text": "Keep the word HARBOUR."
+   },
+   {
+    "type": "text",
+    "text": "Now repeat both, first to last."
+   }
+  ]
+ },
+ "frames": {
+  "images": [
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "$thread",
+     "turnId": "$turn",
+     "item": {
+      "type": "userMessage",
+      "id": "user-1",
+      "clientId": "cid-pictures",
+      "content": [
+       {
+        "type": "text",
+        "text": "Here is picture one.",
+        "text_elements": []
+       },
+       {
+        "type": "image",
+        "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAD0lEQVR4nGNgaGBAIOI4ANA0CAF5jtVRAAAAAElFTkSuQmCC",
+        "detail": null
+       },
+       {
+        "type": "text",
+        "text": "Here is picture two.",
+        "text_elements": []
+       },
+       {
+        "type": "image",
+        "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEUlEQVR4nGP4/58BjhiI4wAATREf4TZKEnUAAAAASUVORK5CYII=",
+        "detail": null
+       },
+       {
+        "type": "text",
+        "text": "Compare them. Answer in the form 1=<colour>, 2=<colour>.",
+        "text_elements": []
+       }
+      ]
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "$thread",
+     "turnId": "$turn",
+     "item": {
+      "type": "agentMessage",
+      "id": "msg-1",
+      "text": "1=green, 2=yellow.",
+      "phase": "final_answer"
+     }
+    }
+   },
+   {
+    "method": "turn/completed",
+    "params": {
+     "threadId": "$thread",
+     "turn": {
+      "id": "$turn",
+      "status": "completed",
+      "durationMs": 1,
+      "items": []
+     }
+    }
+   }
+  ],
+  "texts": [
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "$thread",
+     "turnId": "$turn",
+     "item": {
+      "type": "userMessage",
+      "id": "user-1",
+      "clientId": "cid-words",
+      "content": [
+       {
+        "type": "text",
+        "text": "Keep the word LANTERN.",
+        "text_elements": []
+       },
+       {
+        "type": "text",
+        "text": "Keep the word HARBOUR.",
+        "text_elements": []
+       },
+       {
+        "type": "text",
+        "text": "Now repeat both, first to last.",
+        "text_elements": []
+       }
+      ]
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "$thread",
+     "turnId": "$turn",
+     "item": {
+      "type": "agentMessage",
+      "id": "msg-1",
+      "text": "LANTERN HARBOUR",
+      "phase": "final_answer"
+     }
+    }
+   },
+   {
+    "method": "turn/completed",
+    "params": {
+     "threadId": "$thread",
+     "turn": {
+      "id": "$turn",
+      "status": "completed",
+      "durationMs": 1,
+      "items": []
+     }
+    }
+   }
+  ]
+ }
+}

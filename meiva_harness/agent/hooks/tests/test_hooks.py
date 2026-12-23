@@ -244,7 +244,7 @@ async def test_hook_receives_the_run_config():
     assert seen == ["42"]
 
 
-# ── activation telemetry (an earlier issue) ────────────────────────────────────────
+# ── activation telemetry ────────────────────────────────────────
 
 
 def _activations(loguru_records: LogRecords) -> list[tuple[str, str, str, str]]:

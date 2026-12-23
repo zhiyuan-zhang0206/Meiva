@@ -49,7 +49,7 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 
 FIXTURE = Path(__file__).with_name("fixtures") / "subagent_conversation.json"
-RECORDED = cast(dict[str, Any], json.loads(FIXTURE.read_text(encoding="utf-8")))
+CONVERSATION = cast(dict[str, Any], json.loads(FIXTURE.read_text(encoding="utf-8")))
 PARALLEL = cast(
     dict[str, Any],
     json.loads(FIXTURE.with_name("subagent_parallel.json").read_text(encoding="utf-8")),
@@ -88,7 +88,7 @@ def _open_spy(*paths: Path) -> Generator[list[str]]:
 
 
 def test_a_descriptor_names_the_child_and_its_label() -> None:
-    assert parse_child(RECORDED["parent_descriptor"]) == Child(CHILD, "Task Runner")
+    assert parse_child(CONVERSATION["parent_descriptor"]) == Child(CHILD, "Task Runner")
     assert parse_child({"conversationId": ""}) is None
     assert parse_child({"spawnStepIndex": 2}) is None
     assert parse_child([]) is None
@@ -100,7 +100,7 @@ def test_parallel_calls_each_get_their_own_arguments_and_output() -> None:
         ("child-a", "child-a"),
         ("child-b", "child-b"),
     ]
-    for (call, result), needle in zip(events, ("AAA-111", "BBB-222"), strict=True):
+    for (call, result), needle in zip(events, ("WORD-A", "WORD-B"), strict=True):
         assert call.name == "invoke_subagent" and needle in str(call.tool_input["Prompt"])
         assert f'"{call.tool_use_id}"' in result.content
         assert call.parent_tool_use_id is result.parent_tool_use_id is None
@@ -177,7 +177,7 @@ async def test_a_turn_reports_its_spawn_and_real_callback_without_opening_child_
         _write_record(
             child,
             [
-                *RECORDED["child_rows"],
+                *CONVERSATION["child_rows"],
                 {"type": "PLANNER_RESPONSE", "content": "PRIVATE CHILD OUTPUT"},
             ],
         )
@@ -212,11 +212,11 @@ async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spa
     home = tmp_path / "home"
     parent = _record(home, "conv-acp")
     child = _record(home, CHILD)
-    _write_record(parent, RECORDED["parent_rows"])
-    _write_record(child, RECORDED["child_rows"])
+    _write_record(parent, CONVERSATION["parent_rows"])
+    _write_record(child, CONVERSATION["child_rows"])
     descriptors = parent.parent.parent / "subagents"
     descriptors.mkdir()
-    _ = (descriptors / f"{CHILD}.json").write_text(json.dumps(RECORDED["parent_descriptor"]))
+    _ = (descriptors / f"{CHILD}.json").write_text(json.dumps(CONVERSATION["parent_descriptor"]))
     with _open_spy(child) as opened:
         harness = await start(tmp_path, resume="conv-acp")
         try:
@@ -238,10 +238,10 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
     harness = await start(tmp_path)
     session = harness.session
     child = _record(harness.home, CHILD)
-    _write_record(child, RECORDED["child_rows"])
+    _write_record(child, CONVERSATION["child_rows"])
     parent = _record(harness.home, "conv-acp")
-    planner, result = RECORDED["parent_rows"][1:3]
-    notice = RECORDED["parent_rows"][4]
+    planner, result = CONVERSATION["parent_rows"][1:3]
+    notice = CONVERSATION["parent_rows"][4]
     unfinished = {**result, "status": "RUNNING"}
     running_notice = {**notice, "status": "RUNNING"}
     if evidence == "prior_turn_result":
@@ -302,7 +302,9 @@ def _finish_attribution(
     if evidence == "descriptor":
         descriptors = parent.parent.parent / "subagents"
         descriptors.mkdir()
-        _ = (descriptors / f"{CHILD}.json").write_text(json.dumps(RECORDED["parent_descriptor"]))
+        _ = (descriptors / f"{CHILD}.json").write_text(
+            json.dumps(CONVERSATION["parent_descriptor"])
+        )
     else:
         old, new = notice_update if evidence == "notice_completion" else result_update
         updated = parent.read_text().replace(json.dumps(old), json.dumps(new), 1)

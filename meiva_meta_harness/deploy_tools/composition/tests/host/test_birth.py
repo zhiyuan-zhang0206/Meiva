@@ -120,7 +120,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
         }
     )
     assert config.workspace_root is None
-    workspace = account / ".meiva" / "workspaces" / "405"
+    workspace = account / ".meiva" / "workspaces" / "305"
     report = workspace / "reports" / "summary.md"
     report.parent.mkdir(parents=True)
     _ = report.write_text("Local fixture")

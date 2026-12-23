@@ -220,7 +220,7 @@ describe("the bottom overlay", () => {
 
 // meiva:note
 // Manual expansion keeps the clicked header where it is and releases tail following, in every
-// mode: live or settled, following or reading, and during the arrow's ride, which it cancels
+// mode: live or settled, following or reading, and during the arrow's ride, which it cancels. Later
 // growth keeps it there too.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/live-block.md
 describe("header toggle", () => {

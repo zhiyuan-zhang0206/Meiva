@@ -1,0 +1,132 @@
+# App entry and trust boundary
+
+`settings.json` in the platform app-config directory is the persisted
+non-credential configuration. `entryUrl` names the single origin (default
+`http://127.0.0.1:8280` from the host deploy owner's default browser port) that
+serves the console, authentication, API, and SSE. `backupUrls` lists the
+addresses to try when it stops answering.
+`endpoint_candidates.rs` orders those routes: local loopback (desktop only), then
+the backup addresses as the user listed them. The app has no built-in remote
+address, and the console page never receives the list. The first candidate whose `/healthz` answers with a 2xx itself wins. A
+redirect counts as unavailable. The deployment facts
+(default browser port and default entry) and the address
+normalization cases come from the shared fixture
+`meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json`, owned by the
+host deploy owner and embedded by `src-tauri/src/app_origins.rs`. The reachability watchdog applies
+this: when the configured entry stops answering it probes the other candidates in
+order and moves the window to the first healthy one. That choice is held in memory
+only (the navigation allow list follows it) and is dropped when settings change, so
+the next launch tries the configured entry first.
+
+Both platforms use one address normalization on save and on resolve: a bare
+host or `http` URL without a port gets the deploy browser port (`8280` by
+default), `https` without a port keeps the scheme default, any explicit custom
+port is kept, and credentials, paths, queries and fragments are dropped.
+Worktree clusters therefore use an explicit `host:port` origin, without a path.
+The onboarding page submits the address once. The native settings command normalizes it
+and opens the resulting entry.
+
+Tauri merges `src-tauri/Info.plist` into `Meiva.app/Contents/Info.plist`. Its
+`NSAllowsArbitraryLoadsInWebContent` setting permits WKWebView to load the
+HTTP console and reach its API over HTTP, including over the Tailscale
+`100.64.0.0/10` range. ATS continues to apply to native `URLSession` requests.
+Cross-origin `fetch` still follows browser CORS rules. The
+desktop app relies on user-configured origins. Use HTTP on trusted private
+networks and HTTPS for public targets. Android checks that HTTP endpoints
+resolve only to loopback, link-local, private LAN, or `100.64.0.0/10` addresses.
+The notification bridge polls `/api/notifications` on the console page origin
+through the same-origin session gate.
+
+The onboarding page shows Connecting while the native settings command runs.
+Android checks a submitted token and stores it in Keystore after native login
+succeeds. Rust saves the normalized settings and opens the console once when
+the connection is ready. Android reuses its webview, and desktop rebuilds its
+window. The primary HTTP probe takes at most four seconds, followed by bounded
+alternate-route probes. A failure opens the bundled screen with the reason,
+every address that was tried, and a Retry button for another attempt. When a
+desktop app tried only this computer, it opens the onboarding page instead and
+says that Meiva is not running here.
+A successful native probe establishes HTTP reachability. WKWebView can still
+fail its own provisional navigation, which is outside this probe's visibility.
+
+`src-tauri/src/window.rs` builds one webview, matches the native window
+background color (`#F0F2F4` Moonlight White in light mode, `#292824` Coal Black
+in dark mode) to the OS theme (updating on `WindowEvent::ThemeChanged` on
+desktop) alongside `prefers-color-scheme` CSS tokens in `app-ui/index.html`, and
+makes bounded HTTP probes of the entry while it connects. Native navigation
+accepts only the exact entry and gateway origins plus bundled Tauri assets.
+New-window links leave through `src-tauri/src/external.rs`: local headed
+cluster Chrome first on supported Unix desktops, then the system browser. Only HTTP(S), `mailto:`, and `tel:` may cross
+that OS-opening boundary. Cluster Chrome is located through the shared host-home
+resolver (`src-tauri/src/host_home.rs`, `MEIVA_NODE_HOME` else
+`~/.meiva/host`, parity-tested against `meiva_meta_harness/host/tests/fixtures/host_home_cases.json`):
+`<host_home>/run/chrome-mcp.<port>.sock`, or the deterministic
+`/tmp/meiva-mcp-<uid>/chrome-<port>-<digest>.sock` fallback for long homes,
+where `<digest>` is the first 12 hex digits of the SHA-256 of the resolved host
+home. The path cases and the request/response line protocol are shared fixtures
+with the Python owners (`base/paths/tests/fixtures/chrome_mcp_socket_cases.json`,
+`meiva_meta_harness/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json`).
+
+The bundled origin gets settings commands through `capabilities/local.json`.
+The configured remote console gets a narrower runtime capability with no
+credential-reading command. Desktop auto-login reads the host's unified
+`<host_home>/meiva.token` (in `MEIVA_NODE_HOME`, default `~/.meiva/host`, resolved
+by the canonical
+host-home owner) in native Rust. It requires an absolute regular non-symlink
+file inside the host home, owned by the user with no group or other permission
+bits, at most 1 KiB, holding a 32–256 character URL-safe token; a missing,
+unreadable or malformed file is refused with an error log and the value is never
+logged. Auto-login runs only when the configured `entryUrl` itself opens: an
+alternate route never receives the token and shows the console login instead.
+The native request presents the token as a Bearer header to
+`POST /api/auth/login` with the console origin in `X-Meiva-Browser-Origin` and
+`Origin`. Android accepts an optional access token
+only in the bundled form; after the first successful native login it encrypts
+the value with Android Keystore and stores ciphertext in SharedPreferences. In
+both cases the webview receives only the resulting HTTP-only session cookie; a
+401 or 403 falls back to the console login without retrying or clearing
+Android's stored token. Android loads that token through an asynchronous native
+plugin call into a process-local cache; a first window prelude may report
+`autoLogin: false` while loading, but startup login uses the same loader and
+does not block the Android main looper.
+
+Parent node: [Meiva App](app.md).
+
+## Shared app wire fixtures
+
+The desktop shell keeps its cross-language contracts pinned to the owning Python
+or Rust source through checked-in fixtures:
+
+- `meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json` — default
+  browser port, default entry and address normalization cases from
+  the host deploy owner; consumed by `urls.rs`, `settings.rs`,
+  `endpoint_candidates.rs` and the onboarding page rule.
+- `scripts/codegen/tests/fixtures/android_update_manifest.json` — producer and
+  rejection cases from `build_android_release.py`; consumed by `update.rs`.
+- `meiva_meta_harness/host/tests/fixtures/release_record_cases.json` — release
+  record cases from `loaded_commit.ReleaseRecord`; consumed by the stdlib-only
+  `meiva_meta_harness/entrypoints/web_entry.py` reader.
+- `base/paths/tests/fixtures/chrome_mcp_socket_cases.json` and
+  `meiva_meta_harness/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json` — browser
+  MCP socket paths and line protocol; consumed by `external.rs` and the Python
+  protocol/route tests.
+- `src-tauri/tests/fixtures/app_ipc_payloads.json` — `AppConfig`,
+  `SetupConfig`, `SettingsPatch`, update command results and the update prompt; consumed by
+  `commands.rs`, the `update-check.js` Node harness and the web bridge test.
+
+
+## macOS conversation title bar
+
+The non-fullscreen conversation shares its first row with the native window buttons.
+Keeping the real buttons preserves close-to-tray, minimize and the system fullscreen
+menu. The sidebar reserves their leading space; its restore button, maximized
+context-panel bar, and compact-desktop context overlay header take that space into
+account when they own the leading edge. Every attached desktop header bar can drag
+the window while buttons, tabs, scrollbar tracks, links and other interactive
+descendants keep their usual actions. Fullscreen uses the available row for content,
+and both fullscreen transitions and WebKit back-forward cache restores re-synchronize
+the native title bar style.
+
+The shell and the served console update independently. Both opt into the overlay:
+an older app, an older console, and bundled or sign-in screens retain their ordinary
+layout. Only the configured console origin receives the macOS window permissions.

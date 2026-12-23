@@ -47,7 +47,7 @@ export {
 // BAR_HEIGHT_PX + 8px breathing room — NOT an independent value: change
 // BAR_HEIGHT_PX / BAR_HEIGHT_CLASS and this must move with it, or the
 // first content row slides under the bar (the same class of layout
-// class).
+// regression).
 export const BAR_CLEAR_TOP_PADDING_CLASS = "pt-[44px]";
 
 // meiva:note

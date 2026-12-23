@@ -124,6 +124,26 @@ def ensure_database(
         _repair_private_mode(database)
 
 
+def discard_uninstalled(database: Path, *, timeout_s: float) -> bool:
+    """Delete a database whose creator was killed before it committed the schema.
+
+    Only for the process that alone creates this file, while it is not creating it."""
+    if not database.is_file():
+        return False
+    # An install writes the first page before its WAL has any, so this is no unfinished install.
+    # SQLite would delete the WAL and the commits in it, even when it only opens to read.
+    wal = Path(f"{database}-wal")
+    if database.stat().st_size == 0 and wal.is_file() and wal.stat().st_size > 0:
+        raise SchemaVersionError(f"{database}: the file is empty but its write-ahead log is not")
+    with _read_transaction(database, timeout_s=timeout_s) as conn:
+        if not _is_empty(conn, database):
+            return False
+    # The database goes last: until then a killed deletion leaves the same state to find again.
+    for suffix in ("-wal", "-shm", ""):
+        Path(f"{database}{suffix}").unlink(missing_ok=True)
+    return True
+
+
 def _migration_plan(
     current: int, target: int, migrations: tuple[SchemaMigration, ...]
 ) -> tuple[Callable[[Connection], None], ...] | None:

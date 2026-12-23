@@ -170,7 +170,7 @@ def classify_and_log_provider_error(
 # LLM stream accumulated to `final_msg` with incomplete protocol fields (upstream drift):
 # - terminal reason missing from `response_metadata` — validator cannot determine whether
 #   the model stopped normally and must not fall through as idle.
-# - terminal reason claims a tool call while `final_msg.tool_calls` is empty (bug 169).
+# - terminal reason claims a tool call while `final_msg.tool_calls` is empty.
 # - `final_msg.usage_metadata` missing on an otherwise normal terminal frame.
 #
 # Subclasses `FatalLLMStreamError` so the node's retry policy never re-streams it; the turn

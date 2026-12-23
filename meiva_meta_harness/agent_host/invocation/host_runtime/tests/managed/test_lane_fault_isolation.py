@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from pathlib import Path
+from typing import override
 from uuid import UUID
 
 import pytest
@@ -103,6 +104,10 @@ class _Driver:
         self.session = session
         self.open_error = open_error
         self.open_attempted = asyncio.Event()
+
+    async def startup(self, agent: UUID) -> tuple[int, ...]:
+        del agent
+        return ()
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del agent, first
@@ -205,3 +210,69 @@ async def test_run_lane_isolates_custom_exception_from_deliver_and_closes_sessio
         stop.set()
         wake.set()
         await asyncio.wait_for(worker, 5)
+
+
+class _SettlingDriver(_Driver):
+    """Settles one Agent only when told to, and fails first if asked."""
+
+    def __init__(self, session: _FailingSession, *, failures: int = 0) -> None:
+        super().__init__(session)
+        self.failures = failures
+        self.settling, self.release = asyncio.Event(), asyncio.Event()
+        self.order: list[str] = []
+
+    @override
+    async def startup(self, agent: UUID) -> tuple[int, ...]:
+        self.order.append("settle")
+        self.settling.set()
+        if self.failures:
+            self.failures -= 1
+            raise OSError("the record could not be read")
+        _ = await self.release.wait()
+        return ()
+
+    @override
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        self.order.append("open")
+        return await super().open_session(agent, first)
+
+
+async def test_a_lane_offers_nothing_before_the_previous_host_is_settled(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    session = _FailingSession()
+    driver = _SettlingDriver(session, failures=1)
+    delivery = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "sel")
+    wake, stop = asyncio.Event(), asyncio.Event()
+    _ = writes.accept(_request("hello"))
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        async with asyncio.timeout(5):
+            _ = await driver.settling.wait()
+            await asyncio.sleep(0.05)
+            # The failure stays in this lane, which waits for its next wake.
+            assert driver.order == ["settle"] and not worker.done()
+            wake.set()
+            await asyncio.sleep(0.05)
+            assert driver.order == ["settle", "settle"]
+            driver.release.set()
+            _ = await session.delivered.wait()
+        assert driver.order == ["settle", "settle", "open"]
+    finally:
+        stop.set()
+        wake.set()
+        await asyncio.wait_for(worker, 5)
+
+
+async def test_a_switch_settles_the_previous_host_first(tmp_path: Path) -> None:
+    driver = _SettlingDriver(_FailingSession())
+    delivery = DeliveryService(
+        fixture_host(tmp_path), system_clock(), driver, mint_selection=lambda: "sel"
+    )
+    retired = asyncio.create_task(delivery.quiesce(AGENT))
+    async with asyncio.timeout(5):
+        _ = await driver.settling.wait()
+        assert not retired.done()
+        driver.release.set()
+        await retired
+        await delivery.quiesce(AGENT)
+    assert driver.order == ["settle"]

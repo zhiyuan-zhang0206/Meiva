@@ -19,7 +19,7 @@ import { FILES_PATH, LOADING } from "@/lib/shared-copy";
 import { ancestorDirPaths, prefetchDirPaths, WorkspaceDirBranch, workspaceDirScopeKey } from "./workspace-dir";
 
 // meiva:note
-// One height whether the bar shows the path or edits it, so clicking it does not move the file below
+// One height whether the bar shows the path or edits it, so clicking it does not move the file
 // below; its rule is the panel's divider, inset at both ends like every other.
 const BAR_CLASS = cn("@container relative h-8 shrink-0 items-center px-2", BAR_DIVIDER_CLASS, FLEX);
 

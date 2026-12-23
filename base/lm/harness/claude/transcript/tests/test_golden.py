@@ -47,8 +47,8 @@ RESUMED = "05000017-0000-4000-8000-050000000017"
 DENIED = "06000004-0000-4000-8000-060000000004"
 SUBS = "0700001c-0000-4000-8000-07000000001c"
 COMPACT = "0700003e-0000-4000-8000-07000000003e"
-SYNC_AGENT, ASYNC_AGENT = "af6798fb938fb227f", "a0044dfe6d0ac4533"
-SYNC_CALL, ASYNC_CALL = "toolu_69a3fae61efb8396bfa8cabe", "toolu_4b77cb9ce62cec991f6ce8e7"
+SYNC_AGENT, ASYNC_AGENT = "a0000000000000001", "a0000000000000002"
+SYNC_CALL, ASYNC_CALL = "toolu_subagents_03", "toolu_subagents_05"
 
 
 def test_basic_turn_projects_in_transcript_order_with_stable_keys() -> None:
@@ -66,15 +66,15 @@ def test_basic_turn_projects_in_transcript_order_with_stable_keys() -> None:
     assert [(d.key) for d in drafts[:1]] == [f"claude:{BASIC}#k1-row"]
     assert len({d.key for d in drafts}) == len(drafts)
     call, output = drafts[2], drafts[3]
-    assert call.tool_use_id == output.tool_use_id == "toolu_2842a09fd49c25b472439dd8"
+    assert call.tool_use_id == output.tool_use_id == "toolu_basic_01"
     assert call.tool_name == "Bash"
     assert call.tool_input == {
-        "command": "echo hello-transcript && date +%s",
+        "command": "printf 'sample line\\n42\\n'",
         "description": call.tool_input["description"] if call.tool_input else "",
     }
     assert output.payload == "sample line\n42"
     assert output.exec_ms is not None and 0 < output.exec_ms < 1000
-    assert drafts[-1].payload.startswith("\u547d\u4ee4\u8f93\u51fa\u4e3a")
+    assert drafts[-1].payload.startswith("The output was")
     assert projector.unanswered_calls() == ()
 
 
@@ -119,7 +119,7 @@ def test_multiblock_input_expands_to_its_original_messages_with_images_on_the_ri
 def test_a_steer_absorbed_mid_turn_is_delivered_by_its_queued_command_row() -> None:
     entries = entries_of("steer")
     steer_entry = next(e for e in entries if isinstance(e, HumanInput) and e.wire_id == STEER_LATE)
-    assert steer_entry.joined_running_turn and steer_entry.key.startswith("claude:cda538d9")
+    assert steer_entry.joined_running_turn and steer_entry.key.startswith("claude:03000011")
     inputs = [sent(STEER_FIRST, "first", "run"), sent(STEER_LATE, "steer", "STEER: ...")]
     projector, projection = project(entries, inputs)
     assert [(d.input_key, d.basis, d.joined_running_turn) for d in projection.deliveries] == [
@@ -260,8 +260,8 @@ def test_a_task_notification_is_a_marker_and_its_turn_is_answered_in_place() -> 
     observed = projection.turns_observed
     notices = [d for d in in_order(projection.drafts) if d.kind.value == "system_note"]
     assert len(notices) == 2
-    assert notices[0].payload.startswith("Background task bqvf6fo84 completed: ")
-    assert notices[0].tool_use_id == "toolu_9721d49f04df4f79caffc9aa"
+    assert notices[0].payload.startswith("Background task b00000001 completed: ")
+    assert notices[0].tool_use_id == "toolu_subagents_04"
     assert notices[0].source == HarnessCause.BACKGROUND_TASK.value
     for notice, turn in zip(notices, observed[1:], strict=True):
         assert notice.turn == turn.turn
@@ -276,7 +276,7 @@ def test_a_task_notification_is_a_marker_and_its_turn_is_answered_in_place() -> 
 
 def test_background_launches_are_marked_as_background_results() -> None:
     statuses = {e.call_id: e.status for e in entries_of("subagents") if isinstance(e, ToolResult)}
-    assert statuses["toolu_9721d49f04df4f79caffc9aa"] is ToolStatus.BACKGROUND
+    assert statuses["toolu_subagents_04"] is ToolStatus.BACKGROUND
     assert statuses[ASYNC_CALL] is ToolStatus.BACKGROUND
     assert statuses[SYNC_CALL] is ToolStatus.OK
 
@@ -356,8 +356,8 @@ def test_the_cli_version_is_readable_from_a_row_for_telemetry() -> None:
     assert parse_row(ParseState(), {"type": "user"}, line=0)[1][0].key.startswith("claude:anomaly")
 
 
-OWN_FIRST = "0a8712ed"
-OWN_SECOND = "03b7e3d9"
+OWN_FIRST = "08000004"
+OWN_SECOND = "0800000e"
 
 
 def _wire(scenario: str, prefix: str) -> str:
@@ -390,7 +390,7 @@ def test_a_second_input_that_missed_the_turn_is_its_own_turn_not_a_steer() -> No
 
 
 def test_an_api_error_row_is_a_failure_that_fails_its_turn_and_costs_nothing() -> None:
-    wire = _wire("api_error", "5dbbbf43")
+    wire = _wire("api_error", "09000004")
     entries = entries_of("api_error")
     (failure,) = [e for e in entries if isinstance(e, Failure)]
     assert failure.message.startswith("There's an issue with the selected model")
@@ -412,11 +412,11 @@ def test_subagent_tokens_are_reported_separately_with_their_record_and_model() -
     spent: dict[str, int] = {}
     for spend in second.usage:
         spent[spend.record] = spent.get(spend.record, 0) + spend.usage.output_tokens
-    assert spent == {SYNC_AGENT: 252, ASYNC_AGENT: 217}
-    assert {s.model for s in second.usage} == {"claude-haiku-5-5"}
+    assert spent == {SYNC_AGENT: 73, ASYNC_AGENT: 69}
+    assert {s.model for s in second.usage} == {"claude-fake-small"}
     assert all(s.reliable for s in second.usage)
     first_turn = first.usage[0].turn
-    assert sum(u.usage.output_tokens for u in first.usage if u.turn == first_turn) == 858
+    assert sum(u.usage.output_tokens for u in first.usage if u.turn == first_turn) == 117
 
 
 def test_subagent_usage_never_enters_a_main_turn_figure() -> None:
@@ -424,7 +424,7 @@ def test_subagent_usage_never_enters_a_main_turn_figure() -> None:
     projector, early = project([*sync_sub, *async_sub], [sent(SUBS, "k", "t")])
     assert {u.record for u in early.usage} == {SYNC_AGENT, ASYNC_AGENT}
     _ = projector.feed(main)
-    assert sum(t.usage.output_tokens for t in projector.usage_by_turn().values()) == 1040
+    assert sum(t.usage.output_tokens for t in projector.usage_by_turn().values()) == 200
 
 
 def test_a_text_and_a_thinking_row_carry_the_id_the_stream_gave_their_block() -> None:
@@ -434,8 +434,8 @@ def test_a_text_and_a_thinking_row_carry_the_id_the_stream_gave_their_block() ->
         if isinstance(entry, AgentText | Reasoning)
     ]
     assert blocks == [
-        ("Reasoning", "msg_3cfc687851ef03c38e5985b4:0"),
-        ("AgentText", "msg_3cfc687851ef03c38e5985b4:1"),
+        ("Reasoning", "msg_multiblock_01:0"),
+        ("AgentText", "msg_multiblock_01:1"),
     ]
 
 

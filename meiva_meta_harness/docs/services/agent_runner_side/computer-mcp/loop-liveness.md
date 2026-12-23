@@ -1,0 +1,43 @@
+# Computer-mcp — loop liveness (the wedge guardrail)
+
+Tools execute synchronously on the event loop, so a sync call that never
+returns wedges the daemon: it stops accepting, cannot answer the healthcheck's
+ping, and cannot run its SIGTERM handler — Python reaches that handler only
+through the loop. A wedged loop therefore leaves the unit unstoppable: stop
+windows fail until the restart breaker trips, and computer use stays down
+machine-wide until a manual kill, with no stack and no shutdown line left behind.
+
+The loop-liveness watchdog bounds the blocked-loop half. The loop re-beats the
+watchdog each tick and a background thread that sees no beat for
+`computer_use_loop_stall_s` (180s, `COMPUTER_USE_CONFIG` in `meiva_meta_harness/desktop/computer/config.py`) dumps every thread's stack to
+stderr — captured by the sidecar's launchd job log — and exits(1), so the wedge
+degrades to a death launchd restarts on its normal path. The re-beat
+cadence stays inside the window (shrunk to a third of a small window), and a
+tiny window is floored, so a tuned window cannot trip a healthy daemon.
+
+The shutdown half is bounded: on stop the daemon closes
+the listener, cancels its tracked client handlers, and waits at most
+`computer_use_shutdown_drain_s` (5s, below launchd's stop
+window) for them, then for the listener, before dumping every thread's stack
+and exiting for a restart. One subtlety is load-bearing: the handler wait uses
+`asyncio.wait`, not `gather` — `gather`'s cancellation only forwards into its
+children and cannot unpark its awaiter (CPython #32684), so a `gather`-based
+bound would hang together with the drain it was meant to bound. The loop
+watchdog alone would stay silent through such a shutdown: the loop is idle,
+not blocked.
+
+Execution paths that could block unboundedly are also bounded directly where
+identified: OCR subprocess runs (the swiftc build and the recognition) go
+through `base.host.proc.run_bounded`, whose timeout kills the whole process
+tree and bounds its own post-kill drain (`meiva_meta_harness/desktop/computer/ocr/__init__.py`). The
+watchdog remains the guarantee — either serving, or gone.
+
+## Test evidence
+
+The loop-beat test puts the watchdog check interval beyond its observation
+window so a fresh beat witnesses the loop callback, independently of the checker.
+The exit stand-in raises instead of returning, preserving the production
+non-returning boundary. The `finally` block releases the cancellation-resistant
+handler after the cleanup call returns or raises, including assertion failures,
+so it cannot pin subsequent event-loop teardown. It cannot rescue a cleanup call
+that never returns. These controlled callbacks do not execute a real process exit.

@@ -1,7 +1,7 @@
 # meiva:note
 # What this tool is configured with, and the numbers it judges by. Nothing here reads the
-# world: a path is a value, a threshold is a number, and `ProbeUnavailableError` is the one failure
-# the reader of another agent's ledger can raise. `scripts/host_ops/docs/worktree-gc.meiva.okf.md`
+# world: a path is a value, a threshold is a number, and the two errors are what the
+# readers of another agent's ledger and of the off-limits files can raise. `scripts/host_ops/docs/worktree-gc.meiva.okf.md`
 # owns the reasoning behind every constant below.
 
 from __future__ import annotations
@@ -75,6 +75,13 @@ class StashReport(TypedDict, total=False):
     error: str
 
 
+class OffLimitsUnreadableError(RuntimeError):
+    # meiva:note
+    # The hold file or the never-list cannot be read. Nothing may catch this and carry on: an
+    # unread list looks like an empty one, and the next step deletes a tree.
+    pass
+
+
 class ProbeUnavailableError(RuntimeError):
     # meiva:note
     # The snapshot judge cannot be read: absent, unreadable, stale, or not JSON. A caller that
@@ -93,7 +100,7 @@ MAX_PER_RUN = 5
 # meiva:note
 # Two cool-offs on the clocks that actually move, because "the tree is older than an hour" is
 # neither of them. A tree was once reclaimed minutes after its PR
-# merged, while the result was still being read; its last commit was 2.26 h old, so every age
+# merged, while the result was still being read; its last commit was hours old, so every age
 # guard passed. The merge happens in the shared checkout (`gh pr merge`), so the tree's own
 # last commit never moves when it matters most — only `mergedAt` sees that clock.
 #

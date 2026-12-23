@@ -26,7 +26,7 @@
 # only where their prefixes are neighbors; the reader refuses a line out of order or listed twice,
 # naming its line number, and neither `--check` nor the generation sorts or writes the file back.
 # GitHub's own merge does not run the merge driver `.gitattributes` names (two pull requests that both
-# appended a line and were judged conflicting), but a local `git rebase` or `git merge` does, and
+# append a line are judged conflicting), but a local `git rebase` or `git merge` does, and
 # `merge=union` there keeps the lines of both sides instead of stopping at a conflict. A union
 # merge can leave a line out of place or a prefix both sides added twice, which the reader then
 # names so the line can be moved or removed by hand, and it brings back a line one side deleted

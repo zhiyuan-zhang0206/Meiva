@@ -323,7 +323,7 @@ def test_a_refused_commit_keeps_the_note_and_still_takes_upstream(world: _World)
 
 
 def test_union_merged_indexes_take_both_appends(world: _World) -> None:
-    world.push_upstream({".gitattributes": "memory/MEMORY.md merge=union\n"})
+    world.push_upstream({".gitattributes": (_TEMPLATE / ".gitattributes").read_text()})
     _ = world.sync()
     here, there = "- [a](t/a.md) - here\n", "- [b](t/b.md) - there\n"
     _write(world.vault, {"memory/MEMORY.md": _INDEX + here, "memory/t/a.md": "a\n"})

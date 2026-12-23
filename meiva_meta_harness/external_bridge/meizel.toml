@@ -1,4 +1,4 @@
-exports = ["chatgpt_launch.py", "cli.py", "core", "launch_agent.py"]
+exports = ["chatgpt_launch.py", "cli.py", "core", "launch_agent.py", "tests"]
 
 [uses]
 "__main__.py" = ["cli.py"]

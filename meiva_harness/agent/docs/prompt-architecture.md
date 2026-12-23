@@ -1,0 +1,413 @@
+# Meiva / Meiva Code prompt architecture
+
+Living doc (opened 2026-06-01). Where coding-agent behavioral guidance belongs —
+the Meiva-core vs `meiva_code` split, and the mechanics-vs-behavior axis under it.
+**Most of the inventory below has since shipped**; see "Status / next" for what is
+actually left.
+
+## Why this doc
+
+Benchmarking Meiva's prompt against the current Claude Code (Opus 4.8) and Codex
+(GPT-5.5) prompts surfaced two questions:
+
+1. Several behavioral dimensions those agents spell out, Meiva's prompt is silent
+   on. Which are real gaps worth closing, and which are deliberately stripped or
+   covered elsewhere (`AGENTS.md`, skills)?
+2. When we do add guidance, where does it live — the Meiva **core** system prompt,
+   or the **`meiva_code`** feature section?
+
+This doc answers (2) as a standing principle and records (1) as an inventory.
+
+## Two owners
+
+The general working rules (Keep It Simple, memory, replying to the user, tone, output shape, action
+caution, temporal awareness, future signals) hold whichever harness runs an Agent. The Meta-Harness
+writes them (`meiva_meta_harness/agent_host/invocation/composer/guidelines.py`) and
+delivers them to all four harnesses with the
+[standing context](../../../meiva_meta_harness/docs/agents/harness/recall.md). Meiva Harness's system
+prompt holds only what is about its own tools and loop. "Core" below means the first group for a general
+rule and the second for a rule about `execute_code` or the SDK.
+
+## Current prompt surface
+
+### Section taxonomy (four buckets)
+
+The prompt is assembled as **base (identity + action model) → framework
+behavioral sections → feature tool sections** (`build_system_prompt()`). The
+framework sections are grouped into four buckets and registered in this reading
+order. The grouping is **reading-order + a placement rule for new sections, not
+nested headings** — nesting (an umbrella `#` with child `##`) is deferred until
+the flat `#` list outgrows legibility; until then each section stays a flat `#`
+block with its own `prompt_*_enabled` toggle.
+
+1. **Identity & action model** — who you are + the `execute_code` contract.
+   Lives in the base prompt, always first.
+2. **SDK detail** — full contracts (signatures + docstrings) for the configured
+   namespaces, rendered directly after the SDK overview so the agent calls them
+   without a drill-down turn. Config-selected (`MEIVA_SDK_EXPAND`), default
+   `shell,files,agents`, the most frequently called modules.
+   Explicit `*` expands all public
+   namespaces except the capability surfaces (`meiva.skills`, `meiva.mcps`).
+   The frequency-driven subset keeps common contracts resident, leaving rare
+   ones to progressive disclosure via `meiva.help`. The two-bucket split is
+   load-bearing: this bucket carries **call
+   contracts**, Capabilities carries **what you can do**. Skills and MCP servers
+   are members of a capability surface rather than SDK API, so expanding them
+   here would render a full second index of exactly what Capabilities lists,
+   which is why `*` excludes the surfaces.
+4. **Conduct** — how you behave and what judgment to apply, including
+   Keep It Simple and action caution.
+5. **Capabilities** — resources you can reach: memory behavior, skills index,
+   and (appended by features) tool-usage guidance.
+
+A new behavioral section goes into the bucket it fits and is registered next to
+its bucket-mates in `system_prompt.py` (bucket-comment markers delimit them).
+Note "tool calling" is **not** a peer bucket for Meiva the way it is for a
+multi-tool agent (e.g. Claude Code's per-tool `##` catalog): Meiva has one tool
+(`execute_code`) and exposes capability through the `meiva.*` namespace, so tool
+guidance is the *spine* (base + SDK overview + feature sections), folded into
+Capabilities rather than standing as its own section.
+
+- **Core base prompt** — `meiva_harness/input_composer/prompt/_base_prompt.py:BASE_SYSTEM_PROMPT`: the
+  code-as-action contract (`execute_code`, speak via text content, empty
+  tool-call = idle) plus the `help(meiva)` SDK overview. Its `CODE_ACTION_PREAMBLE`
+  is also the bare identity when the SDK overview is disabled. The preamble's
+  `SEQUENTIAL_TOOL_CALLS_NOTE` (several calls in one response run sequentially
+  and an error does not stop later ones) is **off by default** via
+  `prompt_sequential_tool_calls_enabled` on the agent slices (default false,
+  per-agent overlay): `deepseek-flash` does not need it to avoid cross-call
+  dependency failures, and other models are enabled per agent while they are evaluated.
+- **Core expanded SDK reference** — `meiva_harness/input_composer/prompt/system_prompt.py:sdk_expand_section`,
+  rendering `effective_sdk_expand()` (the plan itself is `sdk_scope.py:expand_plan`, a function of
+  the configured list, the feature expansions and the discovered namespaces, all read once by
+  `live.py`): feature registrations
+  (a feature's declared `sdk_namespaces(expand=True)` / `sdk_expansions`, e.g. meiva_code's `cwd`) first, then
+  `sdk_expand_in_system_prompt` on the agent slices (default `shell,files,agents`),
+  deduped keep-first — full `meiva.help(meiva.<path>)` stubs right after the
+  overview. `*` recursively expands public namespaces (discovered from
+  `__all_for_meiva__`, sorted; top-level functions like `help`/`understand` are skipped
+  — the overview already prints them in full; `skills` / `mcps` are skipped as
+  capability surfaces, `CAPABILITY_SURFACES`; naming a surface explicitly
+  overrides, but a path INSIDE one — `skills.gmail`, `mcps.chrome` — is refused
+  with a warning even then, because resolving it inlines that skill's whole
+  SKILL.md body / that server's tool schemas into every prompt and records a
+  bogus `loaded` attribution; a skill body belongs in
+  `skills_to_expand_at_start`) and merges with any explicit
+  entries; an explicit nested path already included by `*` is deduplicated. MEIVA_SDK_DISABLE
+  is consulted before resolution (a disabled entry is skipped unconditionally
+  and silently, and excluded from `*`); any other resolution miss warns. The
+  `meiva_code` feature's `coding_tools_section` consults the same effective view
+  and skips a module already expanded (exact path match) — the P95 default
+  expands files and shell, and the feature promotes cwd,
+  so the coding section stays preamble-only.
+- **Core prefer-SDK nudge** — `meiva_harness/input_composer/prompt/system_prompt.py:_prefer_sdk_section`,
+  on by default via model tuning (`DEFAULT_TUNING` in `base/api_contracts/harness/model/model_catalog.py`): one line steering the agent to `meiva.*` tools over
+  plain-Python / raw-shell equivalents. Deliberately example-free — specific
+  misuse patterns get addressed if logs show them.
+- **Core CodeAct batching** — `meiva_harness/input_composer/prompt/_codeact.py:codeact_section` (registered by `system_prompt.py`),
+  **on by default** via `prompt_codeact_enabled` on the agent slices: pack several operations into one `execute_code`
+  call when no intermediate review is needed. The prompt states no separate
+  split rule; that condition already implies it. The repository
+  default is on; cluster settings and per-agent overlays can disable it.
+- **Core capabilities index** — `base/agents/prompt/capabilities.py:capabilities_section(view, servers)`,
+  a function of the `SkillView` and the configured servers that `live.py` read once:
+  always-on name + one-line description of the capabilities the agent already
+  has, under one `# Capabilities` heading — the prompt's ONE skill index.
+  Two halves: injected skills (`_skill_index_lines`, keyed by
+  `meiva.skills.<...>` path, bodies load on demand) and configured MCP tool
+  servers (`_mcp_index_lines`, keyed by `meiva.mcps.<server>`, descriptions from
+  each server's optional `description` field in its `.mcp.json`). Both keys use
+  the same form the expanded-SDK section uses.
+  `skills_to_inject_into_system_prompt` defaults to `*,meiva-workflow.*`: the selected catalog is
+  complete, and each entry renders its one-line description and `SKILL.md` file path (matching
+  `meiva.help`), while unmentioned descendants fold under real ancestor skills with a count and
+  an inspection path. Explicit sub-skill paths or `<namespace>.*` entries alongside `*` unfold
+  those sub-skills in place; namespace-only folders keep their leaf entries visible. Bodies remain
+  on demand. An explicit list without `*` narrows one agent's index — hiding entries from this
+  listing only, which is why the header says so and points at `meiva.help(meiva.skills)`.
+  The section tells the agent to match every task against the index before
+  rebuilding something it already has. It does not ask for a skill-selection
+  report in the final answer. The delegation check still makes consultation
+  mandatory as its first step and drops that step when this section renders
+  nothing.
+- **Core communication policy** — `meiva_meta_harness/agent_host/invocation/composer/guidelines.py` writes the visibility
+  syntax, the shared user-attention policy and the language rule. The attention section contains the
+  `fast_acknowledgement` guidance (cluster default `False`, per-agent `config_overlay` override) and the
+  default to queue deliveries. Load `reduce-context-switch-for-human` for detailed procedures.
+
+- **Memory behavior** — the `_MEMORY_DISCIPLINE` rule, on by default via `prompt_memory_behavior_enabled`:
+  the *when / what to remember* layer over the `meiva.memory` pool, including that a stale or wrong note
+  is corrected before the agent continues its task. The *how* (read/write/search/commit) stays in the
+  `meiva.memory` SDK docstrings. Left out when both memory indexes are switched off.
+- **Core output shape** — `guidelines.py:_OUTPUT_CONCISENESS`,
+  off by default (shared floor) via model tuning (`prompt_output_conciseness_enabled`): reply matched to the task, answer-first, reference
+  paths/lines instead of pasting output back. General-agent behavior.
+- **Core UI delivery** — `meiva_harness/input_composer/prompt/system_prompt.py:ui_delivery_section`,
+  off by default (shared floor) via model tuning (`prompt_ui_delivery_enabled`): content for the user goes through the UI,
+  never as a bare path to a Markdown file; files keep their role as persistence
+  and cross-agent handoff. Deliberately example-free — a semantic rule, not an
+  API list (signatures drift; the SDK overview / expanded reference carry the
+  concrete entry points). Complements output shape (how the *text* is written)
+  with *where the deliverable lands*.
+- **Core future signals** — `guidelines.py:_INVEST_IN_THE_FUTURE`,
+  on by default via the `prompt_invest_future_enabled` model-tuning floor: the framework's one cross-domain
+  future-signal rule. It requires the smallest closing action for a signal that
+  could improve later work and preserves worthwhile follow-ups at task close.
+- **Core action caution** — `guidelines.py:_ACTION_CAUTION`,
+  on by default via the `prompt_action_caution_enabled` model-tuning floor: confirm before hard-to-reverse / outward-facing actions
+  (one approval ≠ standing license), and treat sending to an external service as
+  publishing. Combines the irreversible-action and external-send-privacy gaps.
+- **`meiva_code` feature sections** — both in `meiva_harness/features/code/_prompt_sections.py`:
+  - `coding_tools_section`: "prefer `meiva.cwd`/`files`/`shell`", set cwd first,
+    read `AGENTS.md` before reading code, then the promoted module stubs. Its
+    always-on preamble also carries the coding conventions: worktree+PR flow and
+    verify-before-done (run the narrow check, then widen).
+  - `engineering_workflow_section`: the reproduce-then-map-the-failure-space
+    debugging mindset, opt-in by adding `meiva_code_workflow` to
+    `system_prompt_extra` on the agent slices.
+    Coding-specific, so it is owned by the feature rather than the core prompt.
+- **Efficient long-running operation** — core `_long_running_operation_section`
+  covers idle wakes, scheduled scripts, background commands and durable progress.
+- **Agent-to-agent communication** — Fleet's `fleet_self_section` covers peer
+  messaging, one reporter per milestone and delegated handoff.
+
+Everything else (git/PR protocol, scope discipline, doc discipline) is loaded at
+runtime from the project's `AGENTS.md`, not baked into the framework prompt.
+
+### Choosing default exposure
+
+Skill installation, catalog exposure, and full-body preloading are separate.
+`skills_to_expand_at_start` stays empty by default: naming a capability is not
+invoking it. General agents expose entry skills; specialist agents can supply an
+explicit `skills_to_inject_into_system_prompt` list. Root selection should follow
+the work, not alphabetical truncation:
+
+- `meiva-workflow` selects methods for non-trivial work. Alignment, calibration,
+  planning and evaluation guides are discovered through it.
+- `meiva-guide` routes Meiva operations; engineering and research root skills route
+  their own domain practices. Their individual sub-skills do not need independent
+  permanent descriptions.
+- Goal pursuit, dynamic orchestration and long-running operation are available
+  methods, loaded when chosen. They are not universally preloaded disciplines.
+- Integration entry skills advertise installed capabilities (web, mail, media).
+  Their bodies and platform adapters load only for relevant tasks.
+- Fleet and Memory entry skills accompany those built-in features. Specialized
+  organization, sweeping and self-evolution skills are task-specific, not reasons
+  for every agent to adopt a standing role.
+
+User-installed entry skills and orphan leaves remain visible under `*`. Narrow a
+specialist's explicit list deliberately instead of silently uninstalling or
+hiding its capabilities. Do not treat stale installed skills as current built-ins;
+reconcile package provenance separately from prompt rendering.
+
+For SDK exposure, rank the `sdk_call` events from the relevant hosts' local logs: each public
+SDK call writes one, carrying `fn` (the called function), and the agent
+dimension is the `agent_id` label. Group the events by the first
+segment of `fn` (the module), and count the distinct agents per module. Choose whole modules that
+cover at least 70% of the eligible call volume. Top-level functions are already in the overview;
+skills and MCPs belong in the capability index. Review the workload mix before applying a suggested
+`MEIVA_SDK_EXPAND` list. Feature-declared expansions still apply. A sample that is empty yields
+no recommendation. The shipped SDK default is `shell,files,agents`:
+these whole modules cover the large majority of eligible calls. This is a fixed
+default, not an
+adaptive per-agent percentile. `*`, explicit lists and empty overrides retain
+their meanings. Nested namespaces such as `shell.sessions` remain available
+through `meiva.help` unless explicitly expanded. Existing configured overrides
+are preserved; changing the source default does not redeploy a running cluster.
+
+## Responsibility split: Meiva core vs meiva_code
+
+Rule of thumb:
+
+- **General-agent behavior → Meiva core.** If any Meiva agent (life helper, inbox
+  sweeper, a non-coding session) would also benefit, it belongs in the core
+  prompt. Examples: how to narrate progress, output conciseness, when to ask vs
+  act, caution around irreversible actions in general.
+- **Coding-specific behavior → `meiva_code` feature.** If it only matters when
+  writing or running code, consolidate it into the feature section so non-coding
+  agents never carry it. Examples: worktree workflow, running/locating tests,
+  editing discipline (don't revert the user's unrelated working-tree changes,
+  prefer minimal focused diffs), reading `AGENTS.md`.
+- **Memory: Meiva core, and only Meiva core. `meiva_code` gets no memory layer of its
+  own — rejected, not deferred.** Memory is a cross-cutting capability owned by
+  the cluster; it does not hang off any one vertical scenario, and
+  "coding" is not special enough to earn a private one. Giving `meiva_code` its own
+  memory layer would be a layering error: a second memory system, shaped by one
+  use case, sitting beside the general one.
+
+  The thing such a layer would have stored — how this repo's tests run, how it
+  builds, its conventions — belongs in that repo's `AGENTS.md`: version-controlled,
+  visible to humans *and* every agent, reviewable when wrong. Putting shareable
+  repo facts into one agent's private memory converts a public fact into private
+  property, and makes it un-reviewable. A coding agent re-exploring a repo at the
+  start of a session is **not a defect** to be optimized away with a memory cache.
+
+  So the general memory model (what to persist across sessions, user
+  profile/preferences) lives with the general working rules, and that
+  is the whole story. Do not re-propose a per-repo `meiva_code` memory layer.
+
+The test for any new guidance: "would a non-coding Meiva agent want this?" Yes →
+core. Only-when-coding → `meiva_code`.
+
+### SDK docstring vs system prompt — where guidance lives
+
+A second axis runs orthogonal to core-vs-`meiva_code`: **mechanics vs behavior.**
+
+- **SDK docstrings** (`meiva.*`) answer *how to use a capability* — the call
+  signature, what it returns, how to commit a memory note, how `search` ranks.
+  This is reference the agent pulls up while acting.
+- **The system prompt** answers *when / whether to do something* — a behavioral
+  convention that holds regardless of which call implements it. "Persist durable
+  user preferences across sessions" is a convention; it does not belong in a
+  function docstring.
+
+So memory splits cleanly: the `meiva.memory` docstrings already carry the
+mechanics (commit-yourself, header-stamp, search→read, pull-rebase on miss), and
+the memory rule carries only the when/what. The prompt section
+deliberately does not restate the mechanics, and defers to `meiva.memory` for
+them.
+
+## Section ownership: framework vs feature
+
+Could an agent without this feature execute this rule? Yes → framework; no →
+feature. The framework owns unconditional behavioral constraints and must not
+assume a task, memory, or fleet capability exists. A feature owns how to act
+using that feature's store, task surface, or hook.
+
+| section | owner | toggle | unique content |
+|---|---|---|---|
+| `# Invest in the future` | Meta-Harness | `prompt_invest_future_enabled` (default on) | The ONE cross-domain future-signal rule: trigger, three closing actions, over-capture bias, and closing presentation. |
+| `# Remembering across sessions` | Meta-Harness | `prompt_memory_behavior_enabled` | Durable-knowledge domain instance: dual stores, fix stale, format, and verification; no generic rule restatement. |
+| Fleet task-interaction instance (PR2) | `meiva_fleet` feature | feature enabled | Lands separately with task-specific interaction guidance. |
+
+Review every section with these questions:
+
+- Is this a cross-capability principle (framework) or operational instructions
+  for an already-loaded capability (feature)?
+- Would the rule still hold with every feature disabled?
+- Is the same rule restated generically anywhere else? (exactly-one-owner check)
+
+## Communication policy (implemented)
+
+An unconditional communication policy lives in `guidelines.py`: a
+human request gets a direct answer, and `fast_acknowledgement` (cluster default `False`, per-agent `config_overlay` override) controls whether
+a concise pre-tool confirmation is emitted on new, unambiguous requests sent
+directly by the human in the conversation, not agent briefs or relays (`True`)
+or empty acknowledgements are suppressed until results/blockers (`False`).
+It owns ordinary assistant-text reply routing, including text alongside tool calls,
+and applies to unfinished human requests resumed from handoff records. Once enough
+evidence is available, answer instead of investigating unstated response requirements.
+It is always on; no setting selects a narration volume. Ordinary assistant text follows the
+current human language request, then standing user preferences from injected
+memory or project instructions, otherwise the latest human message. English
+prompts, code, logs and peer messages do not reset that preference; code,
+identifiers, quotations and artifacts retain their required language.
+
+Each visible text message is substantive communication with the user and must
+be independently useful, without watching tools execute
+or reconstructing internal steps. State what changed, why it matters to the
+user and any needed action or unresolved limitation.
+
+The shared user-attention policy identifies the actual trigger, establishes user
+benefit, then selects recipient and visibility. Completion, errors, a standing role
+or no delegator do not independently require user delivery. Requested answers and
+usable results, material changes, user-action blockers and important corrections
+remain visible. Internally recovered failures with unchanged goals and promises
+stay in truthful records and owner reports. Deliver each substantive result once. Routine calls, retries, file
+reads, bookkeeping and unchanged status stay in tool feedback or working notes.
+There is no fixed cadence. Updates stand alone instead of introducing a tool
+call. Direct answers, necessary questions and complete final deliverables remain valid; a brief-update policy does not limit
+requested explanations or necessary evidence. Automated wakes and peer messages
+require neither courtesy replies nor automatic closing summaries. Every message
+must remain self-contained and useful to the user.
+
+Reply routing, language, milestone rules, and `fast_acknowledgement` are general
+behavior, so the Meta-Harness owns them for every harness.
+
+Text alongside `execute_code` follows the configured delivery protocol. Required
+process narration can stay in Details under prefix delivery or unpublished under
+SDK delivery; naive ordinary text has no hidden-label mechanism. The common attention
+policy preserves changed commitments, adverse results, needed corrections,
+actionable blockers and user-only questions during the work. Nothing enables
+routine per-action narration, assumes the user watches in real time or
+disables the user's language preference.
+
+Deliberately **not** as prescriptive as Codex. We do **not** want:
+
+- a fixed cadence ("a user update every 20s");
+- banning specific opener phrasings ("Done —", "Got it", "Great question");
+- mandatory acknowledge-the-request-then-restate ceremony before every action.
+
+The milestone policy serves the user, without a clock-driven reporting cadence.
+Peer communication remains separate: Fleet owns directed delivery through
+`meiva.agents.send_message`. `meiva.agents.get_last_message` is a fallback read of
+the latest output when an agent forgets to send a peer message; it does not
+define the audience of ordinary assistant text or prove completion or freshness.
+
+Validation combines full-prompt contract tests with
+optional output-shape guidance enabled and disabled, and behavior review on
+representative tasks. Review whether a standing non-English preference survives
+English source/tool content, each message independently serves the user,
+routine retries stay quiet, real results or blockers
+are reported, automated wakes avoid empty closing remarks, and requested detailed
+answers retain their evidence. Contract tests prove injection and compatible
+instructions; model adherence needs actual model runs.
+
+## Gap inventory vs Claude Code + Codex
+
+Dimensions the upstream prompts cover that Meiva's is silent on, classified.
+
+### Genuine gaps worth considering (model won't reliably self-correct, AGENTS.md doesn't cover)
+
+| Dimension | Lands in | Status |
+|-----------|----------|--------|
+| Progress narration / interleaved updates | Meiva core (always-on milestone policy) | ✅ `guidelines.py` |
+| Tone / candor toward the user (honesty over flattery, directness, no condescension) | Meiva core (Gemini model or Codex harness) | ✅ `guidelines.py` |
+| Output conciseness + final-answer shape (don't dump files, reference paths) | Meiva core | ✅ `guidelines.py` |
+| Verify-before-claiming-done (run the narrow test, then widen) | `meiva_code` | ✅ `coding_tools_section` preamble |
+| Editing discipline (minimal focused diffs, comment-only-when-why, don't revert working-tree changes) | — | ❌ dropped — the model already self-applies these, and Meiva rarely edits a human-authored working tree; not worth prompt weight |
+| Caution before irreversible / outward-facing actions; external-send = publishing | Meiva core | ✅ `guidelines.py` (the two combined) |
+| Malicious-code refusal / security gating | Meiva core | ⬜ open — Meiva is the user's private agent, not a public product; a refusal stance could get in the way. Deferred pending a threat-model call |
+
+### Deliberately stripped / covered elsewhere (not real gaps)
+
+- Git/PR protocol, scope discipline, doc discipline — live in `AGENTS.md`, loaded
+  at runtime. Codex bakes an `AGENTS.md` *spec* (scope/precedence/nesting) into
+  its prompt; Meiva could add a one-liner about nesting precedence if it proves
+  necessary, but the bulk stays in `AGENTS.md`.
+- Long-term memory **mechanics**, skill catalog — [`philosophy.md`](../../../docs/conventions/philosophy.md)
+  lists memory as a removable layer; the mechanics stay in the `meiva.memory` SDK
+  docstrings, not the framework prompt. (The memory **behavior** layer — when /
+  what to remember — did land as a general working rule; see the
+  mechanics-vs-behavior split above.)
+
+### Capability-dependent (only if/when Meiva exposes the capability)
+
+- Frontend "avoid AI slop" design guidance, browser automation, sub-agent/team
+  dispatch, security-refusal posture. Add to `meiva_code` (or the relevant feature)
+  only when the matching capability is surfaced.
+
+## Ablation
+
+Every behavioral section above is a `bool` config toggle (the `prompt_*_enabled`
+settings), so each can be switched off on its own.
+
+### Shared user context
+
+The workspace guidance explains that `to_user.md` is continuously displayed beside messages.
+Markdown links may refer to relative, absolute or home-relative files on the agent's machine;
+Meiva serves those references without a publication step. Legacy HTML context must be
+rewritten into Markdown. Only Markdown, images and videos render; HTML files must
+not be used for user interaction or reports. Normal Markdown links (`[label](path-or-url)`)
+are directly clickable in every user-visible surface, including conversation messages
+and `to_user.md`.
+It imposes no document schema. The agent-ID context note includes the current file
+contents when a context is created or compacted.
+Invalid or unreadable documents produce a repair note rather than preventing the
+agent from starting. The workspace-section switch gates both guidance and loading.
+
+A soft limit nudges maintenance without a schema: the prompt states
+`to_user_soft_limit_words` (1500 by default, counted CJK-aware) and points at carrying detail in
+linked files: links and images in the panel render for the user like a normal Markdown
+editor, so a report or an image can live in its own file. Nothing is blocked,
+rewritten or truncated.

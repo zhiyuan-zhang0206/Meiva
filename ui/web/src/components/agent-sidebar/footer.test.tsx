@@ -27,11 +27,10 @@ afterEach(cleanup);
 
 describe("SidebarFooter icon row", () => {
   // meiva:note
-  // The footer's rule is its own and never aligned with the composer's (user
-
-
-  // own apparatus) nor borrows the composer's band (its `pt-3 pb-6` padding and
-  // `min-h-9` control row), which would make the footer's rule derive from the composer's.
+  // The footer's rule is its own and never aligned with the composer's: it neither tracks the
+  // composer's measured height (a divider that followed the composer's line read as its own
+  // apparatus) nor borrows the composer's band (its `pt-3 pb-6` padding and `min-h-9` control row),
+  // which would make the footer's rule derive from the composer's.
   // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/bottom-rules.md
   it("keeps its own band height instead of tracking the composer", () => {
     renderFooter(<SidebarFooter />);

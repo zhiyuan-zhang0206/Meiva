@@ -1,15 +1,15 @@
-"""Unit tests for `sanitize_thinking_blocks` — repair for the 167/168 DeepSeek drift.
+"""Unit tests for `sanitize_thinking_blocks` — repair for the DeepSeek drift.
 
 DeepSeek's anthropic-compatible endpoint intermittently misses the thinking_delta SSE event
 (only sends signature_delta + content_block_stop), so chunk accumulation yields
 `{"type": "thinking", "signature": "...", "index": 0}` with no `thinking` key.
 Sending that key-missing shape back next turn 400s ("missing field `thinking`");
-the filled `thinking=""` shape round-trips (probed against the live endpoint
+the filled `thinking=""` shape round-trips (probed against the live
 endpoint: 200).
 
 The old fail-fast guard aborted the whole turn (raise → non-stream fallback →
 doubled ~100K-token re-request) over a permanent protocol quirk (~2% of deepseek
-turns, per the 2026-07 cluster-log sweep). The sanitizer repairs the block in
+turns, per the cluster-log sweep). The sanitizer repairs the block in
 place: the turn keeps its text/tool blocks, and the WARNING keeps the drift
 rate observable.
 """
@@ -46,7 +46,7 @@ def test_sanitize_leaves_complete_thinking_block_untouched() -> None:
 
 
 def test_sanitize_fills_missing_thinking_and_preserves_signature() -> None:
-    """Signature-only thinking block (167/168 drift shape) → `thinking` filled with "",
+    """Signature-only thinking block (the drift shape) → `thinking` filled with "",
     signature + index + sibling blocks preserved, no raise — the repaired message is the
     round-trip-verified shape that must enter state.messages."""
     msg = AIMessage(

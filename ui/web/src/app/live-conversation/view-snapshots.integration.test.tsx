@@ -516,14 +516,14 @@ it("clears unread at 0ms when clicking unselected agents, deduplicates clear_cha
   const row43 = screen.getByRole("button", { name: "#43" });
   expect(screen.getAllByTestId("attention-bar")).toHaveLength(2);
 
-  // Clicking unselected manual-unread an agent clears its orange bar at 0ms with a single POST.
+  // Clicking unselected manual-unread agent #42 clears its orange bar at 0ms with a single POST.
   fireEvent.click(row42);
   expect(screen.getAllByTestId("attention-bar")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Read tail" }));
   await waitFor(() => expect(viewCalls.length).toBeGreaterThanOrEqual(1));
   expect(viewCalls.filter(({ body }) => body.action === "clear_chat_unread")).toHaveLength(1);
 
-  // Clicking unselected auto-unread an agent clears its orange bar at 0ms.
+  // Clicking unselected auto-unread agent #43 clears its orange bar at 0ms.
   fireEvent.click(row43);
   expect(screen.queryAllByTestId("attention-bar")).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Read tail" }));

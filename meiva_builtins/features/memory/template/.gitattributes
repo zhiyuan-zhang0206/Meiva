@@ -1,0 +1,4 @@
+# Index files take the lines both sides added, so pointers written on two machines at once merge
+# without a conflict. validate.py reports a line or pointer that a merge left twice.
+MEMORY.md merge=union
+index.md merge=union

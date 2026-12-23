@@ -237,8 +237,7 @@ def truncate_both_ends(
     that instead of promising the full output.
 
     Public because the meiva_code plugin reuses the same truncate-and-archive
-    logic for oversized context files (AGENTS.md / CLAUDE.md) — the user
-    ruling (2026-08-11) prescribes the exec-output overflow shape for any
+    logic for oversized context files (AGENTS.md / CLAUDE.md): the exec-output overflow shape applies to any
     content too large to fully inject: inline head+tail + archive path."""
     half = max_chars // 2
     head, tail = output[:half], output[-half:]

@@ -9,13 +9,11 @@ lands within a small bound and that the drain reached ``run()``'s cleanup, and
 carries its own kill deadline so the old unbounded shape fails as an assertion
 instead of hanging the suite.
 
-The shape was first proven on a daemon with a multi-minute ``to_thread`` scan
-; this module hosts it for the sweep-B daemons (task
-
-need a live cluster (the schema version check); everything from signal wiring
-down is production code. Each caller names its own statically imported daemon
-in a child entry next to the daemon tests and passes that entry as a literal
-command to ``spawn_child``.
+The shape was first proven on a daemon with a multi-minute ``to_thread`` scan; this module hosts it
+for the sweep-B daemons. The child stubs ``main()``'s boot gates that would need a live cluster (the
+schema version check); everything from signal wiring down is production code. Each caller names its
+own statically imported daemon in a child entry next to the daemon tests and passes that entry as a
+literal command to ``spawn_child``.
 
 Reusers must keep both assertions — the ``interrupted`` log line and the
 ``cleanup-ran`` marker: a bounded exit alone would pass even if the drain

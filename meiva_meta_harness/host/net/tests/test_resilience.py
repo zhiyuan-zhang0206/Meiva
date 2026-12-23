@@ -3,7 +3,7 @@
 Covers the four entity contracts: Policy parameterization, the one retry-loop
 implementation (retry/aretry), the one classification semantics
 (http_classifier + compositional with_ overrides), and the shared jitter /
-Retry-After helpers (design-concept.md §4.4, evaluation-record #14).
+Retry-After helpers (design-concept.md §4.4).
 """
 
 from __future__ import annotations

@@ -154,7 +154,7 @@ def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
         ).model_dump(mode="json")["publication_id"]
         == 7
     )
-    assert SetLabelResult(agent_alias=405, agent_uuid=_CALLER, label=None).label is None
+    assert SetLabelResult(agent_alias=305, agent_uuid=_CALLER, label=None).label is None
     assert (
         CloseQuestionResult(agent_alias=None, agent_uuid=_CALLER, question_id=3, closed=True).closed
         is True
@@ -208,7 +208,7 @@ def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
 _VALID_EVENT = {
     "inbox_id": 7,
     "agent_uuid": "0190a000-0000-7000-8000-000000000001",
-    "agent_alias": 405,
+    "agent_alias": 305,
     "from_principal": "user",
     "from_alias": None,
     "content": "hello",

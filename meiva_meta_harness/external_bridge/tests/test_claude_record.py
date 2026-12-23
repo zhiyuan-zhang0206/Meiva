@@ -180,7 +180,7 @@ def test_claude_record_projects_timeline_timing_and_images(tmp_path: Path) -> No
         {
             "type": "call-started",
             "sessionId": _SESSION_ID,
-            "timestamp": "2026-01-01T00:00:00.000Z",
+            "timestamp": "2026-12-21T18:55:44.931Z",
             "toolUseId": "toolu_1",
             "name": "Bash",
             "input": {"command": "ls"},

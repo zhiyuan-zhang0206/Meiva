@@ -1438,7 +1438,7 @@ func sessionInfo() -> [String: Any] {
 /// objects per process and only refreshes them on a screen-parameters
 /// notification, which a process without an event loop may never receive —
 /// the helper reported scale 2 while the live display, the same session's
-/// NSScreen, and the captured PNG all said 1x, halving every click
+/// NSScreen, and the captured PNG all said 1x, halving every
 /// click. Measuring from the live display mode avoids the cache.
 func screenSize(_ req: [String: Any]) throws -> [String: Any] {
     let id = CGMainDisplayID()

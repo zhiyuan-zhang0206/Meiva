@@ -143,7 +143,7 @@ describe("SchedulesPanel", () => {
 
     await screen.findByText("agent-job");
     expect(screen.getByText("paused-job")).toBeTruthy();
-    expect(screen.getByText("an agent")).toBeTruthy();
+    expect(screen.getByText("Agent #42")).toBeTruthy();
     expect(screen.queryByText("finished-job")).toBeNull();
     expect(screen.queryByText("cancelled-job")).toBeNull();
     expect(screen.getByText("(3/3)")).toBeTruthy();
@@ -365,7 +365,7 @@ describe("Node mode multi-host schedules", () => {
             host: "laptop-air",
             scope: "local_agent",
             scope_agent: "019b0000-0000-7000-8000-000000000001",
-            agent_id: 1609,
+            agent_id: 1109,
             reason: "legacy schedules not imported: bad trigger",
           },
         ],

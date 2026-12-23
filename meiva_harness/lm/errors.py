@@ -95,8 +95,7 @@ _CONTEXT_OVERFLOW_VOCABULARY: frozenset[str] = frozenset(
 #
 # Why both fields, and not `code` as a fallback for a missing `type`: DashScope's
 # OpenAI-compatible endpoint sends both, with `type` carrying only a broad class
-
-# `meiva_harness/lm/tests/test_qwen_live_smoke.py`)::
+# and `code` the specific reason. Captured 401 (`meiva_harness/lm/tests/test_qwen_live_smoke.py`)::
 #
 #     {'error': {'type': 'invalid_request_error',    <- broad class only
 #                'code': 'invalid_api_key', ...}}    <- the specific reason
@@ -108,11 +107,10 @@ _CONTEXT_OVERFLOW_VOCABULARY: frozenset[str] = frozenset(
 # the reported `error_type` means for the providers that already say it there.
 #
 # What is still unverified: every entry below except the DeepSeek 402 path and
-
-
-# DashScope matching both fields removes one unknown and leaves one. Removed:
-# WHICH field carries an arrears reason no longer decides whether the alert can
-# fire. Remaining: the SPELLING. Alibaba documents its arrears codes in a
+# the Google message phrase (both captured live) comes from vendor
+# documentation, not from a captured live 4xx. For DashScope matching both fields removes one
+# unknown and leaves one. Removed: WHICH field carries an arrears reason no longer decides whether
+# the alert can fire. Remaining: the SPELLING. Alibaba documents its arrears codes in a
 # single table that never says which entries the OpenAI-compatible endpoint
 # re-spells, and its compatible-mode page publishes exactly one code —
 # `invalid_api_key`, the body captured above. So the documented PascalCase is

@@ -183,7 +183,7 @@ describe("groupIntoTurns", () => {
     expect(turn.summary.total).toBe(5);
   });
 
-  it("attach items fold into the turn's details block", () => {
+  it("attach items fold into the turn's details block (user ruling 2026-08-30)", () => {
     const items = [
       item("assistant_message"),
       item("tool_call"),

@@ -50,7 +50,7 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
             "/host-local/agents/runtime",
             "Bearer " + "a" * 40,
             {
-                "agent": 405,
+                "agent": 305,
                 "override": {
                     "harness": "codex",
                     "model": "gpt-6.3-astra",
@@ -58,7 +58,7 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
                 },
             },
         ),
-        ("/host-local/agents/runtime", "Bearer " + "a" * 40, {"agent": 405, "override": None}),
+        ("/host-local/agents/runtime", "Bearer " + "a" * 40, {"agent": 305, "override": None}),
     ]
 
 
@@ -69,7 +69,7 @@ class _HandlerOptions:
 
 def _run(home: Path, *flags: str) -> None:
     connection = node_connection(
-        ["agents", "configure", "405", *flags],
+        ["agents", "configure", "305", *flags],
         {"MEIVA_NODE_HOME": str(home)},
         user_home=home,
     )
@@ -92,26 +92,26 @@ def test_configure_parser_accepts_host_config_only(tmp_path: Path) -> None:
     host_cfg = tmp_path / "host-node.json"
 
     host_args = parser.parse_args(
-        ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"]
+        ["agents", "configure", "305", "--host-config", str(host_cfg), "--model", "gpt-5"]
     )
 
     assert options(host_args, _HostConfigOptions).host_config == host_cfg
 
     preserved = node_connection(
-        ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"],
+        ["agents", "configure", "305", "--host-config", str(host_cfg), "--model", "gpt-5"],
         {"MEIVA_NODE_HOME": str(tmp_path)},
         user_home=tmp_path,
     )
     assert preserved == (
-        ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"],
+        ["agents", "configure", "305", "--host-config", str(host_cfg), "--model", "gpt-5"],
         None,
     )
     equals_preserved = node_connection(
-        ["agents", "configure", "405", f"--host-config={host_cfg}", "--model", "gpt-5"],
+        ["agents", "configure", "305", f"--host-config={host_cfg}", "--model", "gpt-5"],
         {"MEIVA_NODE_HOME": str(tmp_path)},
         user_home=tmp_path,
     )
     assert equals_preserved == (
-        ["agents", "configure", "405", f"--host-config={host_cfg}", "--model", "gpt-5"],
+        ["agents", "configure", "305", f"--host-config={host_cfg}", "--model", "gpt-5"],
         None,
     )

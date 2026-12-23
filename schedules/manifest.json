@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "builtin_schedules": [
+    {
+      "name": "harness-cli-update",
+      "description": "Per-machine daily update of installed external harness CLIs at 04:30 cluster time.",
+      "script": "jobs/harness/harness-cli-update-schedule.py",
+      "trigger_kind": "cron",
+      "cron_expr": "30 4 * * *",
+      "timeout_seconds": 1800
+    },
+    {
+      "name": "claude-auth-keepalive",
+      "description": "Per-machine Claude Code login keepalive every six hours (00:10, 06:10, 12:10 and 18:10 cluster time, outside the 09:00-12:00 and 14:00-18:00 workday peaks): one minimal `claude -p` on the cheapest model so the CLI refreshes its own login. It never calls the OAuth refresh endpoint or touches credentials, and a missing CLI or logged-out machine is recorded as a failed round without retrying.",
+      "script": "jobs/harness/claude-auth-keepalive-schedule.py",
+      "trigger_kind": "cron",
+      "cron_expr": "10 0,6,12,18 * * *"
+    },
+    {
+      "name": "memory-sync",
+      "description": "Per-machine hourly sync of the shared memory in the Vault checkout: local notes go to a pull request from this machine's own branch, a green one from the previous run is merged, and the checkout is brought up to origin/main. Conflicting notes keep the local version and fail the run.",
+      "script": "jobs/memory/memory-sync-schedule.py",
+      "trigger_kind": "every",
+      "interval_seconds": 3600
+    }
+  ]
+}

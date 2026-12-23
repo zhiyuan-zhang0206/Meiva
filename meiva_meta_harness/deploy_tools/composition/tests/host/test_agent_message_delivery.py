@@ -404,7 +404,12 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
         exchange = AgentMessagePeerExchange(
             client, lambda _node: httpx.URL(f"http://127.0.0.1:{port}")
         )
-        for sender, audience in (("laptop-air", "air"), ("evil", "air"), ("air", "air"), ("mini", "laptop-air")):
+        for sender, audience in (
+            ("laptop-air", "air"),
+            ("evil", "air"),
+            ("air", "air"),
+            ("mini", "laptop-air"),
+        ):
             packet = AgentMessagePacket(sender, audience, OTHER_AGENT, INBOX_ACCEPT, body)
             with pytest.raises(PeerHTTPStatusError) as refused:
                 _ = await exchange(packet)

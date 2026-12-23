@@ -83,7 +83,7 @@ _MEMORY_DISCIPLINE = (
     "# Remembering across sessions\n\n"
     "Use Meiva memory for durable notes. Do not read or write the harness's built-in memory.\n\n"
     "- **Three scopes.** Shared memory (meiva.memory.SHARED_PATH) holds reusable rules "
-    "and rule for the cluster. Personal memory (meiva.memory.PERSONAL_PATH) "
+    "and user rulings for the cluster. Personal memory (meiva.memory.PERSONAL_PATH) "
     "holds your own durable context across sessions and compactions. Put domain rules "
     "for descendants in `INHERIT.md` in your personal memory folder. Descendants "
     "inherit it automatically. When unsure, use personal memory.\n"

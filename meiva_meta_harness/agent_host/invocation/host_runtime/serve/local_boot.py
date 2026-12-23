@@ -248,11 +248,19 @@ async def _provision_harnesses(
     ProvisionedHost, dict[UUID, HostHarnessConfig], Callable[[AgentConfig], HostHarnessConfig]
 ]:
     config = process.config
-    skills = await asyncio.to_thread(HarnessSkills.load, repo_root())
-    await asyncio.to_thread(
-        skills.prepare_all,
-        partial(default_provider_home, user_home=process.user_home),
+    skills = await asyncio.to_thread(
+        HarnessSkills.of_install,
+        repo_root(),
+        meiva_home=process.homes.meiva_home,
+        user_home=process.user_home,
     )
+    if skills is None:
+        _log.info("built-in skills not written: this is not the account's installed Host")
+    else:
+        await asyncio.to_thread(
+            skills.prepare_all,
+            partial(default_provider_home, user_home=process.user_home),
+        )
     make_settings = partial(
         harness_config,
         config,
@@ -261,7 +269,7 @@ async def _provision_harnesses(
         user_home=process.user_home,
         meiva_home=process.homes.meiva_home,
         balances=balances,
-        prepare_home=skills.prepare,
+        prepare_home=None if skills is None else skills.prepare,
         input_settings=InputSettings(
             None if config.credentials_file is None else home / config.credentials_file,
             process.euid,

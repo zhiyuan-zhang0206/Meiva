@@ -3,8 +3,7 @@
 LLM-generated calls routinely write a parenthesized adjacent-string group with
 a trailing comma — `("line1" "line2",)` — which evaluates to a one-element
 tuple. The SDK serialized it as a JSON array, and the gateway's string wire
-fields rejected the call with a bare 422 (an earlier issue; send_message,
-2026-08-28, an agent). Per rule the SDK
+fields rejected the call with a bare 422 (send_message). The SDK
 validates its own arguments instead:
 
 - A string-expected argument (`coerce_str`) unwraps a one-element list/tuple

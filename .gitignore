@@ -101,7 +101,7 @@ outputs/*
 /commit_msg.txt
 /.precommit-all.log
 
-# Local vitest artifacts: the parallel run and the serial flaky run
+# Local vitest artifacts (task #3758, #5786): the parallel run and the serial flaky run
 # write one each, into ui/web, whether or not any test file is quarantined.
 ui/web/junit.xml
 ui/web/junit-flaky.xml

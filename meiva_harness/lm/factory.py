@@ -35,7 +35,7 @@ Their bindings live in the corresponding `meiva_harness/lm/providers/<vendor>/` 
 langchain-deepseek 1.0.1 on the thinking + tool calls + streaming path
 intermittently produces broken AIMessage (all metadata empty), and the next
 turn 400s with "reasoning_content must be passed back" killing the process.
-Upstream an earlier issue is still OPEN, three fix
+Upstream issue #34166 is still OPEN, three fix
 PRs closed without merging. DeepSeek's
 anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`) speaks
 the Anthropic Messages protocol instead (thinking in `content[type=thinking]`

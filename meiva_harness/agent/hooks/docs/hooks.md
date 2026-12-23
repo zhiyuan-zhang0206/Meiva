@@ -1,0 +1,42 @@
+# Agent Hooks
+
+## What it is
+
+Meiva's **graph-edge hook system**—a single hook container node (`before_turn`) provides the extension point in the LangGraph execution graph before each turn (for both Meiva Harness `llm` and external `harness_turn` execution). Features register instances of `Hook` subclasses; the framework calls their typed `__call__` in registration order during graph node execution, with reducer arbitration for co-writes.
+
+
+## Core Responsibilities
+
+- **`Hook` base class** (`meiva_harness/agent/hooks/_registry.py:Hook`, `ABC`): subclasses override the typed `async def __call__(self, state, runtime, config, /) -> dict | None`. The base locks the signature—under pyright strict, incompatible overrides raise `reportIncompatibleMethodOverride`; not overriding leaves an uninstantiable abstract class. Optional `.name` property (defaults to class name) labels co-write conflict messages.
+- **Hook declaration**: a feature's `contribute()` returns `FeatureContributions(before_turn=(...))` of `Hook` **instances** (not class, not bare function); nothing is registered at import. The framework's own are `meiva_harness/agent/graph/hooks/framework.py:framework_hooks()`
+- **Hook execution**: `meiva_harness/agent/graph/hooks/framework.py:hooks_at` composes one `(feature | None, hook)` sequence at `before_turn` (repair first, then features, then the remaining framework hooks); every hook receives the same original `(state, runtime, config)` and only returned deltas merge in execution order — no priority system, no intermediate state mutation. Ordering rationale: [Hook Execution](hook-execution.md)
+- **Hook points**: `HookName = HookPoint = Literal["before_turn"]` (`meiva/support/context/extensions/__init__.py`)
+- **Co-write arbitration**: two hooks writing the same state key are merged by that key's reducer; with no reducer the runner raises `RuntimeError` fail-loud instead of a silent last-wins ([Hook Execution](hook-execution.md))
+- **Instance state**: subclasses carry per-hook state/configuration in `__init__` on `self`—declarations hold instances, not bare functions. Built-in `_CompactReminderHook` / `_RepairDanglingToolPairingHook` are module-level singletons that `framework_hooks()` returns.
+- **Route override**: If the dict returned by a hook contains `"goto": NodeName`, the container node's default route is overridden; other keys are treated as part of `Command(update=...)`
+- **Activation telemetry**: a hook declared by a *feature* that returns a non-empty dict also emits one `plugin_activation` event naming the keys it wrote (`meiva/support/context/extensions/activation.py`; attribution is the feature name paired with the hook in the runner's `hooks`). Framework hooks and `None` returns record nothing, so pure observation stays free. This is the runtime half of the registration ledger and philosophy §6's obsolescence gauge — see [Feature Contributions](../../../../meiva_builtins/features/docs/contributions.md)
+
+## Key Dependencies
+
+- [Agent State](../../docs/state.md) — The hook's `state` parameter is the `AgentState` passed by LangGraph; the returned dict goes through standard LangGraph reducer merging; hooks run at the graph-node level and directly receive/return the whole state. A feature hook reads its own fields with the handle's pure `view(state)` and returns writes through `delta({...})`; `read` / `update` are the exec child's channel (`meiva.state` / `meiva.state_update` exist only there). A hook module imports no `meiva`
+- [Agent Graph (LangGraph Execution Graph)](../../graph/docs/graph.md) — Placement of the `before_turn` hook container node in the graph topology
+
+## Entry Points
+
+- `meiva_harness/agent/hooks/_registry.py:Hook` — Base class; subclasses override `__call__`
+- `meiva_harness/agent/graph/hooks/framework.py:framework_hooks()` — The framework's own hooks at `before_turn`
+- `meiva_harness/agent/graph/hooks/framework.py:hooks_at()` — Composes feature and framework hooks for graph build, with repair before features at `before_turn`
+- `meiva_harness/agent/hooks/_registry.py:make_hook_runner()` — The hook loop; `meiva_harness/agent/graph/hooks/node.py:hook_node()` wraps it at graph build time
+- `meiva_harness/agent/hooks/__init__.py` — Public API re-exports (`Hook`, `HookName`, `make_hook_runner`)
+- `meiva_harness/agent/hooks/history_dump.py:dump_history()` — the pre-compact JSONL dump of the conversation: [History Dump](history-dump.md)
+
+## Notes
+
+- Workspace cwd validation (`ValidateCwdAfterInitHook`) runs directly inside `init_context_node` before the standing message head is laid down.
+- A hook returning `None` means "no modification"—it produces no state update
+- Built-in `before_turn` hooks (repair / compact reminder / capability-index drift) — the unconditional built-ins and their registration order: [Built-in before_llm Hooks](../../graph/hooks/docs/builtin-before-llm.md).
+- Feature hooks are also `Hook` subclasses (e.g., `meiva_harness/features/self_evolution/agent_runtime.py`, `meiva_harness/features/code/agent_runtime.py`), written in the same style as built-in hooks—feature authors don't need to care about built-in vs feature distinction.
+
+`tests/fakes.py` gives fake cursors `fetchone=None` and `fetchall=[]` to mean no
+pending interruption. A truthy default mock can falsely trigger cancellation
+or termination probes and their watcher path.

@@ -56,6 +56,18 @@ def _reader_descriptors(io: asyncio.SubprocessTransport) -> Iterator[int]:
             yield pipe.fileno()
 
 
+async def close_after_exit(
+    process: asyncio.subprocess.Process, io: asyncio.SubprocessTransport, *, timeout_s: float
+) -> None:
+    """Let the event loop collect the exit code, then close the pipes.
+
+    `io.close()` polls the child. If that collects the exit code first, asyncio reports 255.
+    """
+    with contextlib.suppress(TimeoutError):
+        _ = await asyncio.wait_for(process.wait(), timeout=timeout_s)
+    io.close()
+
+
 @dataclass(frozen=True, slots=True)
 class StdioMcpServer:
     name: str
@@ -417,7 +429,7 @@ class AcpTransport:
             if family is not None:
                 family.close()
                 self._family = None
-            io.close()
+            await close_after_exit(process, io, timeout_s=self._settle_seconds)
             await self._close_streams(process)
         self.close_isolated = self._owned is not None and self._returncode is not None
 

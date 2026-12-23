@@ -49,9 +49,9 @@ function makeLiveContinuation(
   readActivity: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>,
 ): LiveContinuationView {
   return {
-    address: 405,
+    address: 305,
     agent: CURRENT_AGENT_UUID,
-    label: "an agent",
+    label: "Agent #305",
     readDocument: vi.fn(),
     readActivity,
     available: true,

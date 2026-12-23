@@ -1,0 +1,125 @@
+{
+  "note": "Timing judgements that predate the rule (the #5821 inventory, re-scanned). Regenerate with --write-baseline and treat the diff as the review.",
+  "sites": [
+    {
+      "path": "meiva_harness/agent/graph/exec/tests/test_exec_process.py",
+      "function": "test_a_detached_output_holder_cannot_hold_the_run_past_the_drain_bound",
+      "comparison": "time.monotonic() - started < N"
+    },
+    {
+      "path": "meiva_meta_harness/tests/domain/test_turn_resources.py",
+      "function": "test_uncooperative_completion_returns_bounded_without_joining",
+      "comparison": "loop.time() - started < N"
+    },
+    {
+      "path": "base/clock/tests/test_timers.py",
+      "function": "test_manual_sleep_records_the_request_and_moves_the_virtual_clock",
+      "comparison": "time.monotonic() - real_start < N"
+    },
+    {
+      "path": "base/clock/tests/test_timers.py",
+      "function": "test_manual_sleep_records_the_request_and_moves_the_virtual_clock",
+      "comparison": "timers.monotonic() == N"
+    },
+    {
+      "path": "base/clock/tests/test_timers.py",
+      "function": "test_system_timers_wait_for_real",
+      "comparison": "time.monotonic() - before >= N"
+    },
+    {
+      "path": "base/clock/tests/test_timers.py",
+      "function": "test_the_clock_awaits_through_its_timers_without_waiting",
+      "comparison": "time.monotonic() - real_start < N"
+    },
+    {
+      "path": "base/host/env/tests/test_port_lease.py",
+      "function": "_lease_reports",
+      "comparison": "remaining > N"
+    },
+    {
+      "path": "meiva_meta_harness/host/tests/daemon_shutdown.py",
+      "function": "wait_bounded_exit",
+      "comparison": "elapsed < EXIT_BOUND_S"
+    },
+    {
+      "path": "tests/components/meiva/sdk/support/sessions/pty/tests/test_client_connect_wait.py",
+      "function": "test_a_wait_pauses_between_attempts_before_giving_up",
+      "comparison": "time.monotonic() - started >= N"
+    },
+    {
+      "path": "meiva_meta_harness/tests/base/config/env/test_file_lock_bounded.py",
+      "function": "test_a_second_process_waits_for_the_first",
+      "comparison": "waited >= N"
+    },
+    {
+      "path": "tests/components/meiva/sdk/tests/namespaces/web/test_web.py",
+      "function": "test_fetch_batch_runs_concurrently",
+      "comparison": "time.monotonic() - started < N"
+    },
+    {
+      "path": "tests/components/meiva/sdk/tests/namespaces/web/test_web_deepseek.py",
+      "function": "test_batch_request_starts_stay_inside_the_configured_rate_window",
+      "comparison": "floor_elapsed >= N / N - _FLOOR_SLACK_S"
+    },
+    {
+      "path": "tests/components/meiva/sdk/tests/namespaces/web/test_web_search.py",
+      "function": "test_search_batch_runs_concurrently",
+      "comparison": "time.monotonic() - started < N"
+    },
+    {
+      "path": "scripts/tests/test_test_selector.py",
+      "function": "test_real_repository_map_covers_the_tree_and_stays_fine_grained",
+      "comparison": "elapsed < N"
+    },
+    {
+      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "function": "test_embed_compressed_trickle_deadline",
+      "comparison": "elapsed < N"
+    },
+    {
+      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "function": "test_embed_framing_drip_deadline",
+      "comparison": "elapsed < N"
+    },
+    {
+      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "function": "test_embed_slow_error_body_preserves_status",
+      "comparison": "elapsed < N"
+    },
+    {
+      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "function": "test_embed_trickle_total_deadline",
+      "comparison": "elapsed < N"
+    },
+    {
+      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "function": "test_sync_embed_slow_resolver_deadline",
+      "comparison": "N <= elapsed < N"
+    },
+    {
+      "path": "tests/integration/mmh_services/test_memory_indexer.py",
+      "function": "test_cold_start_reconcile_beats_liveness_across_chunks",
+      "comparison": "elapsed > N"
+    },
+    {
+      "path": "meiva_meta_harness/desktop/browser/tests/test_browser_mcp_daemon_stop.py",
+      "function": "test_sigterm_during_hung_connect_interrupts_immediately",
+      "comparison": "time.monotonic() - start < N"
+    },
+    {
+      "path": "meiva_meta_harness/desktop/browser/tests/test_browser_mcp_daemon_tab_groups.py",
+      "function": "test_a_stuck_grouping_neither_delays_new_page_nor_holds_the_daemon_lock",
+      "comparison": "time.monotonic() - started < N"
+    },
+    {
+      "path": "meiva_meta_harness/desktop/browser/tests/test_profile_seed_exit.py",
+      "function": "_expect",
+      "comparison": "remaining > N"
+    },
+    {
+      "path": "tests/integration/mmh_services/test_daemon_shutdown_bound.py",
+      "function": "wait_bounded_exit",
+      "comparison": "elapsed < _EXIT_BOUND_S"
+    }
+  ]
+}

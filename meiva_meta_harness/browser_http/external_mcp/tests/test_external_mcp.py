@@ -183,7 +183,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             session_hdrs,
         )
         assert spawned["isError"] is False
-        assert OBJ.validate_python(spawned["structuredContent"])["alias"] == 406
+        assert OBJ.validate_python(spawned["structuredContent"])["alias"] == 306
         assert backend.peer_calls == [
             (
                 "spawn_agent",
@@ -389,7 +389,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
         )
         page_data = OBJ.validate_python(agents_page["structuredContent"])
         assert page_data == {
-            "agents": [{"uuid": "u-405", "alias": 405, "label": "Lead"}],
+            "agents": [{"uuid": "u-305", "alias": 305, "label": "Lead"}],
             "total": 1,
             "next_cursor": None,
             "unavailable_hosts": [],
@@ -401,9 +401,9 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             )
         ]
 
-        status_res = await call_tool(client, 12, "get_status", {"agent": 405}, session_hdrs)
+        status_res = await call_tool(client, 12, "get_status", {"agent": 305}, session_hdrs)
         assert OBJ.validate_python(status_res["structuredContent"])["status"] == "idling"
-        last_res = await call_tool(client, 13, "get_last_message", {"agent": 405}, session_hdrs)
+        last_res = await call_tool(client, 13, "get_last_message", {"agent": 305}, session_hdrs)
         assert OBJ.validate_python(last_res["structuredContent"])["text"] == "ok"
         sent_res = await call_tool(
             client,
@@ -411,7 +411,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             "send_message",
             {
                 "caller": fixture_agent_uuid(1),
-                "to": 405,
+                "to": 305,
                 "content": "ping",
                 "operation_key": "msg-1",
             },
@@ -420,26 +420,26 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
         assert sent_res["structuredContent"] == {"result": "delivered"}
         assert backend.peer_calls[-1] == (
             "send_message",
-            {"caller": claimed_uuid, "to": 405, "content": "ping", "operation_key": "msg-1"},
+            {"caller": claimed_uuid, "to": 305, "content": "ping", "operation_key": "msg-1"},
         )
 
         interrupted = await call_tool(
             client,
             15,
             "interrupt_agent",
-            {"agent": 405, "message": "Stop and re-read spec", "operation_key": "int-1"},
+            {"agent": 305, "message": "Stop and re-read spec", "operation_key": "int-1"},
             hdrs,
         )
         assert OBJ.validate_python(interrupted["structuredContent"]) == {
-            "uuid": "u-405",
-            "alias": 405,
+            "uuid": "u-305",
+            "alias": 305,
             "label": "Lead",
             "interrupted": True,
             "inbox_id": 1,
         }
         assert backend.peer_calls[-1] == (
             "interrupt_agent",
-            {"agent": 405, "message": "Stop and re-read spec", "operation_key": "int-1"},
+            {"agent": 305, "message": "Stop and re-read spec", "operation_key": "int-1"},
         )
 
 
@@ -461,7 +461,7 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
         for name, arguments in (
             ("get_status", {}),
             ("get_status", {"agent": True}),
-            ("get_status", {"agent": 405, "extra": True}),
+            ("get_status", {"agent": 305, "extra": True}),
             ("get_last_message", {}),
             ("get_last_message", {"agent": "   "}),
             ("list_machines", {"extra": True}),
@@ -485,7 +485,7 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Check health",
-                "target_agent": 405,
+                "target_agent": 305,
             },
             hdrs,
         )

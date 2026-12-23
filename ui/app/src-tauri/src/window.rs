@@ -76,24 +76,28 @@ fn connect_entry(
     tauri::async_runtime::spawn(async move {
         let probe_settings = settings.clone();
         let available = tauri::async_runtime::spawn_blocking(move || {
-            let fallbacks = crate::endpoint_candidates::fallback_candidates(
+            let mut fallbacks = crate::endpoint_candidates::fallback_candidates(
                 &probe_settings,
                 &primary.entry,
                 cfg!(desktop),
-                cfg!(target_os = "android"),
             );
+            if cfg!(target_os = "android") {
+                fallbacks.retain(urls::is_private_host);
+            }
+            let failure_page = FailurePage::of(&primary, &fallbacks, cfg!(desktop));
             choose_route(primary, &fallbacks, reuse_session)
+                .map_err(|failure| failure_page.url(failure))
         })
         .await
-        .unwrap_or(Err(EntryFailure::Http));
+        .unwrap_or_else(|_| Err(FailurePage::Unreachable.url(EntryFailure::Http)));
         let state = app.state::<AppState>();
         if state.settings() != settings {
             return;
         }
         let Route { entry, login } = match available {
             Ok(route) => route,
-            Err(failure) => {
-                navigate_to_page(&window, &unreachable_page(failure));
+            Err(page) => {
+                navigate_to_page(&window, &page);
                 return;
             }
         };
@@ -107,7 +111,7 @@ fn connect_entry(
         grant_remote_ipc(&app, &entry.entry);
         if let Err(err) = window.navigate(entry.entry) {
             log::error!("could not open the console: {err}");
-            navigate_to_page(&window, &unreachable_page(EntryFailure::Http));
+            navigate_to_page(&window, &FailurePage::Unreachable.url(EntryFailure::Http));
         }
     });
 }
@@ -400,8 +404,32 @@ fn classify_probe_status(status: StatusCode) -> Result<(), EntryFailure> {
     Err(EntryFailure::Http)
 }
 
-fn unreachable_page(failure: EntryFailure) -> String {
-    format!("index.html?reason={}#unreachable", failure.query_value())
+/// The bundled screen a failed connection opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailurePage {
+    /// Only this computer could answer, so the user may have to name another one.
+    LocalHostDown,
+    Unreachable,
+}
+
+impl FailurePage {
+    fn of(primary: &Endpoints, fallbacks: &[Url], desktop: bool) -> Self {
+        let local = |url: &Url| urls::is_loopback(url);
+        if desktop && local(&primary.entry) && fallbacks.iter().all(local) {
+            Self::LocalHostDown
+        } else {
+            Self::Unreachable
+        }
+    }
+
+    fn url(self, failure: EntryFailure) -> String {
+        match (self, failure) {
+            (Self::LocalHostDown, EntryFailure::Unreachable) => {
+                "index.html?reason=local-host-down#setup".to_string()
+            }
+            _ => format!("index.html?reason={}#unreachable", failure.query_value()),
+        }
+    }
 }
 
 /// Navigate to one of the bundled screens, whose origin differs per platform.
@@ -491,7 +519,7 @@ mod route_tests {
 
     use tauri::Url;
 
-    use super::{choose_route, EntryFailure, Route};
+    use super::{choose_route, EntryFailure, FailurePage, Route};
     use crate::urls::Endpoints;
 
     const TOKEN: &str = "fixture-access-token-aaaaaaaaaaaaaaaaaaaa";
@@ -598,6 +626,43 @@ mod route_tests {
         assert_eq!(route.entry, primary.entry());
         assert!(primary.received_token());
         assert_eq!(fallback.requests(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn setup_opens_only_when_nothing_but_this_computer_was_tried() {
+        let url = |raw: &str| Url::parse(raw).expect("url");
+        let local = Endpoints {
+            entry: url("http://127.0.0.1:8280/"),
+        };
+        let legacy = Endpoints {
+            entry: url("http://localhost:3000/"),
+        };
+        let remote = Endpoints {
+            entry: url("http://10.0.0.9:8280/"),
+        };
+        let page = |primary: &Endpoints, fallbacks: &[Url], desktop| {
+            FailurePage::of(primary, fallbacks, desktop).url(EntryFailure::Unreachable)
+        };
+        let setup = "index.html?reason=local-host-down#setup";
+        let failed = "index.html?reason=unreachable#unreachable";
+        assert_eq!(page(&local, &[], true), setup);
+        assert_eq!(
+            page(&legacy, std::slice::from_ref(&local.entry), true),
+            setup
+        );
+        assert_eq!(
+            page(&local, std::slice::from_ref(&remote.entry), true),
+            failed
+        );
+        assert_eq!(
+            page(&remote, std::slice::from_ref(&local.entry), true),
+            failed
+        );
+        assert_eq!(page(&local, &[], false), failed);
+        assert_eq!(
+            FailurePage::of(&local, &[], true).url(EntryFailure::UpdateWindow),
+            "index.html?reason=update-window#unreachable"
+        );
     }
 
     #[test]

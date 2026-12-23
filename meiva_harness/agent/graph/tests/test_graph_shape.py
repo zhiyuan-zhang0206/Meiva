@@ -82,7 +82,7 @@ async def _stream(
     state: AgentState,
     context: MeivaContext,
     *,
-    agent_id: int = 6984,
+    agent_id: int = 6201,
 ) -> AsyncIterator[Mapping[str, object]]:
     async for chunk in graph.astream(  # pyright: ignore[reportUnknownMemberType]
         state,
@@ -133,7 +133,7 @@ async def test_compiled_graph_rejects_external_harnesses(harness: Harness) -> No
 async def test_every_graph_node_rejects_external_harnesses(harness: Harness) -> None:
     ctx = make_context(harness)
     rt = Runtime(context=ctx)
-    cfg: RunnableConfig = {"configurable": {"thread_id": "6984"}}
+    cfg: RunnableConfig = {"configurable": {"thread_id": "6201"}}
     state = AgentState(messages=[SystemMessage(content="prompt"), HumanMessage(content="hi")])
 
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
@@ -141,7 +141,7 @@ async def test_every_graph_node_rejects_external_harnesses(harness: Harness) -> 
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await claim_node(state, rt, cfg)
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
-        _ = await settle_claimed_batch(ctx, state, agent_uuid(6984), [])
+        _ = await settle_claimed_batch(ctx, state, agent_uuid(6201), [])
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await hook_node("before_turn", "llm", [])(state, rt, cfg)
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):

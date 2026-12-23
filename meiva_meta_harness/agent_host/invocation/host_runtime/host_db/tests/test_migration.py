@@ -299,16 +299,16 @@ def _version_4_host(
     downgrade_to_version_4(host_db)
     entries: list[tuple[str, str, dict[str, JsonValue]]] = [
         (_ROOT, "configured", {"directory_facts": _facts("user", "", shown=True)}),
-        (_IMPORTED, "configured", {"directory_facts": _facts("agent:228", "Output", shown=False)}),
+        (_IMPORTED, "configured", {"directory_facts": _facts("agent:211", "Output", shown=False)}),
         (
             _BORN,
             "managed",
-            {"managed_birth": {"parent": _IMPORTED, "alias": 9709, "label": "born"}},
+            {"managed_birth": {"parent": _IMPORTED, "alias": 9121, "label": "born"}},
         ),
         (
             _ADOPTED,
             "managed",
-            {"managed_birth": {"spawner": _ROOT, "alias": 9725, "display_to_user": False}},
+            {"managed_birth": {"spawner": _ROOT, "alias": 9125, "display_to_user": False}},
         ),
         (_REMOTE, "route", {"host_node": "air"}),
     ]
@@ -322,7 +322,7 @@ def _version_4_host(
         )
         _ = conn.executemany("INSERT INTO host_remote_agent_numbers VALUES (?, ?)", remote)
         _ = conn.executemany(
-            "INSERT INTO host_agent_numbers VALUES (?, ?)", [(_BORN, 9709), (_ADOPTED, 9725)]
+            "INSERT INTO host_agent_numbers VALUES (?, ?)", [(_BORN, 9121), (_ADOPTED, 9125)]
         )
         _ = conn.executemany(
             "INSERT INTO host_agent_registry (agent_uuid, kind, status, display_to_user, "
@@ -357,8 +357,8 @@ def test_version_4_agents_keep_their_parent_label_and_visibility(tmp_path: Path)
     state_dir = tmp_path / "state"
     host_db = _version_4_host(
         state_dir,
-        imported=[(228, _ROOT), (2697, _IMPORTED), (9709, _BORN)],
-        remote=[(_REMOTE, 9710), (_ROOT, 228)],
+        imported=[(211, _ROOT), (2101, _IMPORTED), (9121, _BORN)],
+        remote=[(_REMOTE, 9122), (_ROOT, 211)],
     )
 
     assert ensure_host_db(state_dir) == host_db
@@ -398,9 +398,9 @@ def _named(agent: str, parent: str | None, label: str | None, *, shown: bool) ->
 @pytest.mark.parametrize(
     ("imported", "remote", "refusal"),
     [
-        pytest.param([(228, _ROOT)], [(_ROOT, 229)], ValueError, id="one-agent-two-numbers"),
-        pytest.param([(228, _ROOT), (9709, _REMOTE)], [], sqlite3.IntegrityError, id="one-number"),
-        pytest.param([(228, _ROOT), (77, _BORN)], [], ValueError, id="birth-under-another-number"),
+        pytest.param([(211, _ROOT)], [(_ROOT, 212)], ValueError, id="one-agent-two-numbers"),
+        pytest.param([(211, _ROOT), (9121, _REMOTE)], [], sqlite3.IntegrityError, id="one-number"),
+        pytest.param([(211, _ROOT), (77, _BORN)], [], ValueError, id="birth-under-another-number"),
     ],
 )
 def test_version_4_numbers_that_disagree_stop_the_migration(

@@ -1,0 +1,5 @@
+{
+  "cli": "Claude Code 2.1.355",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "thinking, a blank text block, thinking, two texts and two calls, all in the first message, then the results and an answer. The blank block has a transcript row but no assistant frame. stream.jsonl holds the stdout frames, record.jsonl the transcript rows. The uuid of the input row is the one `key_uuid` derives from the input key in the test"
+}

@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "unset_uses_default_host_layout",
+      "user_home": "/Users/ada",
+      "environ": {},
+      "expected": "/Users/ada/.meiva/host"
+    },
+    {
+      "name": "meiva_home_is_not_host_home",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_HOME": "/Volumes/work/meiva"},
+      "expected": "/Users/ada/.meiva/host"
+    },
+    {
+      "name": "blank_node_home_counts_as_unset",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "   "},
+      "expected": "/Users/ada/.meiva/host"
+    },
+    {
+      "name": "absolute_node_home_wins_over_meiva_home",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "/scratch/host", "MEIVA_HOME": "/Volumes/work/meiva"},
+      "expected": "/scratch/host"
+    },
+    {
+      "name": "tilde_expands_against_the_given_user_home",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "~/hosts/alpha"},
+      "expected": "/Users/ada/hosts/alpha"
+    },
+    {
+      "name": "bare_tilde_is_the_given_user_home",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "~"},
+      "expected": "/Users/ada"
+    },
+    {
+      "name": "doubled_slash_after_tilde_stays_under_user_home",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "~//hosts/alpha"},
+      "expected": "/Users/ada/hosts/alpha"
+    },
+    {
+      "name": "relative_node_home_is_refused",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "relative/host"},
+      "error": true
+    },
+    {
+      "name": "dot_relative_node_home_is_refused",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "./host"},
+      "error": true
+    },
+    {
+      "name": "another_users_tilde_is_refused",
+      "user_home": "/Users/ada",
+      "environ": {"MEIVA_NODE_HOME": "~other/host"},
+      "error": true
+    }
+  ]
+}

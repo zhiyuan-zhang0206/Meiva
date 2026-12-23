@@ -8,7 +8,6 @@
  * "ReferenceError: window is not defined" from react-dom's scheduler under
  * CI's parallel forks. The fix landed in vitest.setup.ts as
  * afterEach(cleanup), which unmounts and clears those intervals per test.
-
  */
 import { Bot } from "lucide-react";
 import { Profiler } from "react";
@@ -160,12 +159,12 @@ describe("messageCardConfig", () => {
       item("system_note", {
         note_type: "peer_message",
         source: `agent:${id}`,
-        input_sender_alias: "9934",
+        input_sender_alias: "9103",
         input_sender_label: "Worker",
       }),
     );
     expect(aliasCfg?.icon?.displayName).toBe("MessagesSquare");
-    expect(aliasCfg?.title).toBe("Peer message · Worker");
+    expect(aliasCfg?.title).toBe("Peer message · Worker (#9103)");
 
     const labelCfg = messageCardConfig(
       item("system_note", { note_type: "peer_message", source: `agent:${id}`, input_sender_label: "Gateway Sessions" }),
@@ -177,12 +176,12 @@ describe("messageCardConfig", () => {
       item("system_note", {
         note_type: "peer_message",
         source: `agent:${id}`,
-        input_sender_alias: "9934",
+        input_sender_alias: "9103",
         input_sender_label: "Gateway Sessions",
       }),
     );
     expect(bothCfg?.icon?.displayName).toBe("MessagesSquare");
-    expect(bothCfg?.title).toBe("Peer message · Gateway Sessions");
+    expect(bothCfg?.title).toBe("Peer message · Gateway Sessions (#9103)");
   });
 
   it("keeps external peer messages collapsed with MessagesSquare icon and peer badge", () => {

@@ -23,7 +23,7 @@ from meiva_meta_harness.agent_host.invocation.provider.reply_stream import Provi
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 _SESSION = "10000001-0000-4000-8000-100000000001"
-_KEY = "work-fixture-input"
+_KEY = "streamed-blocks-input"
 _STREAMING = Path(claude_fakes.__file__).parent / "fixtures" / "streaming"
 
 

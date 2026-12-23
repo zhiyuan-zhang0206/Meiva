@@ -167,7 +167,7 @@ def test_handle_update_rejects_targeted_removal_of_checkpoint_message():
     reducer, so the violation fails inside the exec turn (before any commit).
 
     (This test used to pin the raw accumulation semantics for a targeted
-    RemoveMessage; the ruling made that shape illegal, and the accumulation
+    RemoveMessage; that shape is now illegal, and the accumulation
     machinery is now covered by the REMOVE_ALL test below and the appends
     test after it.)"""
 

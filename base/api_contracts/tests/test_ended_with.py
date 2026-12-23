@@ -18,7 +18,7 @@ from base.api_contracts import ended_with
         ("budget", None),
         ("deferred:time", "waiting for the 09:00 window"),
         ("waiting:ci:8341", None),
-        ("waiting:peer:6107", "its answer decides the next step"),
+        ("waiting:peer:6001", "its answer decides the next step"),
     ],
 )
 def test_accepts_every_value_of_the_closed_set(value: str, reason: str | None) -> None:

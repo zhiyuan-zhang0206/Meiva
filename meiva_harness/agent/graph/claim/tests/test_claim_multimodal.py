@@ -293,7 +293,7 @@ def test_claim_measures_and_forwards_image_dimensions_into_timeline_items(tmp_pa
     [
         ("user", None),
         ("reply", "Reply from the human"),
-        ("agent:39", "Peer message from an agent"),
+        ("agent:39", "Peer message from agent #39"),
         ("external_agent:mcp", "Peer message from an unidentified agent"),
         ("schedule:8", "Schedule fire from MMH schedule #8"),
         ("watcher:3", "Watcher notice from MMH watcher #3"),

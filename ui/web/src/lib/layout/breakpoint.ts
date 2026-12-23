@@ -7,7 +7,7 @@
 // compact branches) converge to one: breakpoint + conditional render.
 //
 // Tiers — 320 (smallest supported phone) / 390 (typical
-// precedent) / 768 (Tailwind md — the narrow/full-width boundary the timeline
+// phone) / 768 (Tailwind md — the narrow/full-width boundary the timeline
 // and sidebar already use) / lg (1024 — the desktop split boundary fleet and
 // the inspector use). 320 and 390 are also the e2e layout-test tiers (I1–I6).
 

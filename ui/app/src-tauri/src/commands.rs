@@ -21,6 +21,18 @@ pub struct AppConfig {
     pub entry_url: Option<String>,
 }
 
+/// What the bundled setup and failure screens read. The backup addresses stay out of
+/// [`AppConfig`], which every console page receives.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupConfig {
+    #[serde(flatten)]
+    pub app: AppConfig,
+    pub backup_urls: Vec<String>,
+    /// Every address the last connection attempt tried, in order.
+    pub tried_urls: Vec<String>,
+}
+
 /// Where the user is sent when the in-app update path cannot run. The release
 /// workflow keeps this page pointing at the newest rolling build.
 const UPDATE_DOWNLOAD_PAGE: &str = "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest";
@@ -42,14 +54,28 @@ impl AppConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct SettingsPatch {
     pub entry_url: Option<String>,
+    pub backup_urls: Option<Vec<String>>,
     /// Android only: optional first-login access token; never persisted here.
     pub access_token: Option<String>,
     pub auto_login: Option<bool>,
 }
 
 #[tauri::command]
-pub fn app_config(app: AppHandle, state: State<'_, AppState>) -> AppConfig {
-    AppConfig::build(&app, &state)
+pub fn app_config(app: AppHandle, state: State<'_, AppState>) -> SetupConfig {
+    let settings = state.settings();
+    let tried = crate::urls::resolve(&settings).map_or_else(Vec::new, |primary| {
+        let fallbacks = crate::endpoint_candidates::fallback_candidates(
+            &settings,
+            &primary.entry,
+            cfg!(desktop),
+        );
+        std::iter::once(primary.entry).chain(fallbacks).collect()
+    });
+    SetupConfig {
+        app: AppConfig::build(&app, &state),
+        backup_urls: settings.backup_urls,
+        tried_urls: tried.iter().map(ToString::to_string).collect(),
+    }
 }
 
 #[tauri::command]
@@ -77,6 +103,16 @@ fn check_cleartext_target(url: &tauri::Url) -> Result<(), String> {
     Ok(())
 }
 
+/// The form in which a user-supplied address is stored.
+///
+/// Validate before persisting: a stored address that cannot be parsed would strand the app on
+/// the onboarding screen with no way back.
+fn accept_address(raw: &str) -> Result<String, String> {
+    let url = crate::urls::normalize_server_address(raw)?;
+    check_cleartext_target(&url)?;
+    Ok(url.to_string())
+}
+
 /// Persist a settings patch and queue the resulting entry-window update.
 #[tauri::command]
 pub async fn app_save_settings(
@@ -86,11 +122,13 @@ pub async fn app_save_settings(
 ) -> Result<(), String> {
     let mut settings = state.settings();
     if let Some(raw) = patch.entry_url {
-        // Validate before persisting: a stored address that cannot be parsed
-        // would strand the app on the onboarding screen with no way back.
-        let url = crate::urls::normalize_server_address(&raw)?;
-        check_cleartext_target(&url)?;
-        settings.entry_url = Some(url.to_string());
+        settings.entry_url = Some(accept_address(&raw)?);
+    }
+    if let Some(raw) = patch.backup_urls {
+        settings.backup_urls = raw
+            .iter()
+            .map(|address| accept_address(address))
+            .collect::<Result<_, _>>()?;
     }
     if let Some(value) = patch.auto_login {
         settings.auto_login = value;
@@ -315,7 +353,10 @@ pub async fn app_install_update(app: AppHandle) -> InstallOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppConfig, InstallOutcome, SettingsPatch, UpdateCheck, UpdateInfo};
+    use super::{
+        accept_address, AppConfig, InstallOutcome, SettingsPatch, SetupConfig, UpdateCheck,
+        UpdateInfo,
+    };
     use crate::command_names::COMMANDS;
     use crate::window::REMOTE_PERMISSIONS;
 
@@ -415,6 +456,36 @@ mod tests {
     }
 
     #[test]
+    fn setup_config_matches_the_shared_ipc_payload() {
+        let fixture = ipc_fixture();
+        let config = SetupConfig {
+            app: AppConfig {
+                version: "1.2.3".to_string(),
+                platform: "android",
+                entry_url: Some("http://127.0.0.1:8280/".to_string()),
+            },
+            backup_urls: vec!["https://meiva.example.com/".to_string()],
+            tried_urls: vec![
+                "http://127.0.0.1:8280/".to_string(),
+                "https://meiva.example.com/".to_string(),
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&config).expect("serialize SetupConfig"),
+            fixture["setup_config"]
+        );
+    }
+
+    #[test]
+    fn a_stored_address_is_normalized_and_an_invalid_one_is_refused() {
+        assert_eq!(
+            accept_address(" box.local ").as_deref(),
+            Ok("http://box.local:8280/")
+        );
+        assert!(accept_address("ftp://box.local").is_err());
+    }
+
+    #[test]
     fn settings_patch_matches_the_shared_ipc_payloads() {
         let fixture = ipc_fixture();
         let full: SettingsPatch = serde_json::from_value(fixture["settings_patch"].clone())
@@ -422,10 +493,15 @@ mod tests {
         assert_eq!(full.entry_url.as_deref(), Some("box.local"));
         assert_eq!(full.access_token.as_deref(), Some("fixture-token"));
         assert_eq!(full.auto_login, Some(false));
+        assert_eq!(
+            full.backup_urls.as_deref(),
+            Some(["https://meiva.example.com".to_string()].as_slice())
+        );
         let partial: SettingsPatch =
             serde_json::from_value(fixture["settings_patch_partial"].clone())
                 .expect("deserialize partial SettingsPatch");
         assert_eq!(partial.entry_url.as_deref(), Some("box.local"));
+        assert_eq!(partial.backup_urls, None);
         assert_eq!(partial.access_token, None);
         assert_eq!(partial.auto_login, None);
     }

@@ -90,9 +90,9 @@ def test_a_missing_heading_appends_after_the_existing_preamble(tmp_path: Path) -
 
 # meiva:note
 # The root counts are the rebuild's own derived output, so it proves them itself: after writing
-# `MEMORY.md` it recounts from a fresh enumeration and refuses a file that disagrees (405,
+# `MEMORY.md` it recounts from a fresh enumeration and refuses a file that disagrees. Gating
 # them in the pool's PR check instead would red every PR that adds a note, because they trail by
-# because they trail by design until the next daily rebuild.
+# design until the next daily rebuild.
 def test_a_root_count_that_disagrees_with_the_notes_is_refused(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

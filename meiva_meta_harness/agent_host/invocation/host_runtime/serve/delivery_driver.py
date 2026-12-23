@@ -28,6 +28,7 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     read_discovery_key_scope,
     startup_external_scan,
+    verify_external_turn,
 )
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
@@ -39,6 +40,8 @@ from meiva_meta_harness.agent_host.invocation.external.meiva_harness_session imp
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
+    ProjectedTurn,
+    ProjectedTurnStatus,
     ProjectionGap,
     RecordScan,
     TurnObservation,
@@ -67,8 +70,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     stop_open_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    latest_projected_turn,
     read_projected_sessions,
     read_projected_turn_for_inbox,
+    record_input_keys,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
@@ -82,6 +87,9 @@ from .delivery_session import RecordDrain, Terminal
 from .startup import ObservationCommit, ProfileFor, record_observations, startup_keys
 
 _TAIL_VISIBILITY_WAIT = (0.05, 0.15, 0.35)
+# Every lane starts at once. Settling reads records in a subprocess or a parser, so a Host that
+# crashed with many turns open would otherwise take every worker thread the web routes also need.
+_SETTLING_AT_ONCE = 4
 
 
 @dataclass(slots=True)
@@ -97,6 +105,10 @@ class HostDrivers:
     # has that configuration; changing it reopens admission.
     # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
     config_halts: dict[UUID, MeivaHarnessConfig | HostHarnessConfig] = field(default_factory=dict)
+    _verified: set[tuple[UUID, Harness]] = field(default_factory=set)
+    _settling: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(_SETTLING_AT_ONCE)
+    )
 
     async def ready(self, agent: UUID) -> bool:
         active = self.harness.active_harness(agent)
@@ -161,10 +173,44 @@ class HostDrivers:
             return await self.meiva.open_session(agent)
         profile = self.harness.settings[agent]
         try:
+            await self._verify_record(agent, profile.harness)
             return await self.harness.open_session(agent, first)
         except HarnessConfigurationError:
             self.config_halts[agent] = profile
             raise
+
+    async def _verify_record(self, agent: UUID, harness: Harness) -> None:
+        """Refuse to resume a session whose record lost the last completed turn.
+
+        Once per Host and harness: after that, this Host wrote what the record holds. It reads the
+        whole record, so it waits for the first session instead of running for every Agent at boot.
+        """
+        if (agent, harness) in self._verified:
+            return
+        source = self._current_source(agent)
+        turn, keys = await asyncio.to_thread(self._last_completed, agent, harness)
+        if source is not None and turn is not None:
+            try:
+                await asyncio.to_thread(
+                    verify_external_turn,
+                    source,
+                    keys,
+                    session_id=turn.result.session_id,
+                    turn_key=turn.turn_key,
+                    now=self.harness.clock.now(),
+                )
+            except (OSError, RuntimeError, ValueError) as error:
+                raise HarnessConfigurationError(str(error)) from error
+        self._verified.add((agent, harness))
+
+    def _last_completed(
+        self, agent: UUID, harness: Harness
+    ) -> tuple[ProjectedTurn | None, tuple[str, ...]]:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            turn = latest_projected_turn(
+                conn, harness=harness.value, status=ProjectedTurnStatus.COMPLETED
+            )
+            return turn, record_input_keys(conn)
 
     async def prepare_input(
         self, agent: UUID, session: HarnessSession, batch: HarnessTurn
@@ -450,14 +496,29 @@ class HostDrivers:
         await self._book_recorded_calls(agent, source.harness, dict.fromkeys(known))
 
     async def startup(self, agent: UUID) -> tuple[int, ...]:
+        """Settle what the previous Host left; only an Agent with an unsettled turn needs its
+        record read for that."""
+        async with self._settling:
+            return await self._startup(agent)
+
+    async def _startup(self, agent: UUID) -> tuple[int, ...]:
         keys = await asyncio.to_thread(startup_keys, self.writes, agent)
         if keys is None:
             return ()
-        analyses = RecordAnalysisBatch(load_record_analysis)
-        scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
-        parked = await self.recover(agent, scan, analyses)
+        parked: tuple[int, ...] = ()
+        if await asyncio.to_thread(self._unsettled, agent):
+            analyses = RecordAnalysisBatch(load_record_analysis)
+            scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
+            parked = await self.recover(agent, scan, analyses)
         await self._book_known_sessions(agent)
         return parked
+
+    def _unsettled(self, agent: UUID) -> bool:
+        """Whether a turn is still open, or an offered input belongs to no projected turn."""
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            if read_open_turn(conn) is not None:
+                return True
+        return bool(self._unprojected_batches(agent))
 
     async def recover(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
@@ -474,7 +535,6 @@ class HostDrivers:
         # After the note: it already explains the inputs of the turn it is about.
         unexplained = await asyncio.to_thread(self._unexplained, agent, scan.gaps)
         _ = await self._commit(agent, RecordScan(gaps=unexplained))
-        self.writes.waker.wake(agent)
         return parked
 
     def _mark_crashed(self, agent: UUID) -> TurnStop | None:

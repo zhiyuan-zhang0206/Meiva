@@ -1,0 +1,42 @@
+{
+  "answers": {
+    "q0": {
+      "confidence": 0.95,
+      "noul": 0.95,
+      "type": "noul"
+    },
+    "q2": {
+      "confidence": 0.9,
+      "score": 0.9,
+      "probabilities": {
+        "1": 0.9,
+        "0": 0.1
+      },
+      "legend": {
+        "1": "Clean",
+        "0": "Dirty"
+      },
+      "type": "score"
+    },
+    "q1": {
+      "confidence": 0.99,
+      "choice": "blue",
+      "probabilities": {
+        "blue": 0.99,
+        "red": 0.01
+      },
+      "type": "choice"
+    }
+  },
+  "usage": {
+    "total_tokens": 200,
+    "total_input_tokens": 200,
+    "input_tokens_by_modality": [
+      {
+        "modality": "text",
+        "tokens": 200
+      }
+    ],
+    "total_output_tokens": 0
+  }
+}

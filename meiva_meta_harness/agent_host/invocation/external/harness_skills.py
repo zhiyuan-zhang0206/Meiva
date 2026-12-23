@@ -5,6 +5,9 @@ read skills only from their own directories. The host is the one writer of the e
 there: `<skills dir>/.meiva-skills.json` names each Meiva-owned entry and the digest of the copy
 Meiva wrote. Every other entry belongs to the user or the CLI and is never written or removed.
 
+Those homes belong to the account, not to one `MEIVA_HOME`, so only the account's installed Host
+writes them (`base.paths.home.is_prod_install`). Any other Host leaves all three untouched.
+
 Each replacement is one staged copy plus two renames, so a crash leaves either the old or the new
 copy (and at worst a dot-prefixed staging directory, which the next converge removes). A failure
 is reported by the caller and the host keeps serving; the manual fix is to delete the named
@@ -25,6 +28,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.agent_contract import Harness
+from base.paths.home import is_prod_install
 from meiva.support.packages.skills import (
     SkillFormatError,
     builtin_skill_dirs,
@@ -210,12 +214,15 @@ def sync_harness_home(
 
 @dataclass(frozen=True, slots=True)
 class HarnessSkills:
-    """The built-in skills this host's code ships, converged into each external harness home."""
+    """The built-in skills the installed Host ships, converged into each external harness home."""
 
     builtins: Mapping[str, BuiltinSkill]
 
     @classmethod
-    def load(cls, repo: Path) -> HarnessSkills:
+    def of_install(cls, repo: Path, *, meiva_home: Path, user_home: Path) -> HarnessSkills | None:
+        """The skills at `repo`, or None when this is not the account's installed Host."""
+        if not is_prod_install(repo=repo, home=meiva_home, user_home=user_home):
+            return None
         return cls(builtin_skills(repo))
 
     def prepare(self, harness: Harness, provider_home: Path) -> None:

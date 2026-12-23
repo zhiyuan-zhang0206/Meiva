@@ -1,11 +1,10 @@
 import os
-import sys
 from pathlib import Path
 
 from base.log import logger
 from base.paths import agent_host_lock_path, run_dir
 
-__all__ = ["AlreadyRunningError", "HeldInstanceLock", "take_instance_lock"]
+__all__ = ["AlreadyRunningError", "HeldInstanceLock"]
 
 
 # meiva:note
@@ -22,9 +21,12 @@ def _acquire_instance_lock(run_dir: Path, name: str) -> int:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
+        holder = os.read(fd, 32).decode(errors="replace").strip()
         os.close(fd)
+        named = f"process {holder}" if holder else "another process"
         raise AlreadyRunningError(
-            f"another process already holds the instance lock {lock_path}"
+            f"{named} already serves this home and holds the instance lock {lock_path}; stop it or "
+            "use another home"
         ) from exc
     # The pid is a note for people reading the lock file; the fd's flock is what decides
     # ownership. O_CLOEXEC keeps it from being inherited by an exec child.
@@ -44,6 +46,9 @@ def _release_instance_lock(fd: int) -> None:
     os.close(fd)
 
 
+# meiva:note
+# One agent host serves a home. The lock on `<home>/run/agent_host.lock` lasts as long as
+# the host and its fd is never inherited by an exec child. A second host exits at once.
 class HeldInstanceLock:
     def __init__(self, configured_home: Path) -> None:
         self._home = configured_home.resolve()
@@ -77,17 +82,3 @@ class HeldInstanceLock:
         if fd is not None:
             self._fd = None
             _release_instance_lock(fd)
-
-
-# meiva:note
-# One agent host serves a home. The lock on `<home>/run/agent_host.lock` lasts as long as
-# the host and its fd is never inherited by an exec child. A second host exits at once.
-def take_instance_lock(home: Path) -> HeldInstanceLock:
-    try:
-        return HeldInstanceLock(home)
-    except AlreadyRunningError as exc:
-        logger.error(
-            "[agent-host] {error}; another agent host is serving this home, exiting",
-            error=str(exc),
-        )
-        sys.exit(1)

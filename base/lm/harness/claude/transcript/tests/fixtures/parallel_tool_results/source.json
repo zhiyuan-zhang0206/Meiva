@@ -1,0 +1,5 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "two calls made in parallel: the row of the second call hangs off the row of the first, and each result row files under the row that carried its call, so the parent of the first result is not the tip. The uuid of the input row is the one `key_uuid` derives from the input key in the test"
+}

@@ -108,18 +108,18 @@ def _seed_pool_and_code_repo(tmp_path: Path) -> dict[str, object]:
     )
 
     home = tmp_path / "home"
-    ws_recent = home / "workspaces" / "405" / "memory" / "MEMORY.md"
+    ws_recent = home / "workspaces" / "305" / "memory" / "MEMORY.md"
     ws_recent.parent.mkdir(parents=True, exist_ok=True)
-    _ = ws_recent.write_text("# an agent Memory\n", encoding="utf-8")
+    _ = ws_recent.write_text("# Agent 305 Memory\n", encoding="utf-8")
     recent_ts = _dt.datetime(2026, 11, 8, 12, 0, tzinfo=_dt.UTC).timestamp()
     os.utime(ws_recent, (recent_ts, recent_ts))
 
-    ws_inherit = home / "workspaces" / "405" / "memory" / "inherit" / "domain.md"
+    ws_inherit = home / "workspaces" / "305" / "memory" / "inherit" / "domain.md"
     ws_inherit.parent.mkdir(parents=True, exist_ok=True)
     _ = ws_inherit.write_text("# Inherited Rule\n", encoding="utf-8")
     os.utime(ws_inherit, (recent_ts, recent_ts))
 
-    ws_empty = home / "workspaces" / "405" / "memory" / "empty.md"
+    ws_empty = home / "workspaces" / "305" / "memory" / "empty.md"
     _ = ws_empty.write_text("", encoding="utf-8")
     os.utime(ws_empty, (recent_ts, recent_ts))
 

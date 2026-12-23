@@ -114,10 +114,9 @@ export function isSilentEphemeralPayload(payload: string): boolean {
 
 // meiva:note
 // Nothing the agent reads is filtered out of the timeline any more: every NoteTag
-// renders, including the wake and visibility notes that used to be swallowed
-
-// a compact that already happened, a cancelled run, a compact request - because
-// those are markers of machinery, not content the agent read. A recognised
+// renders, including the wake and visibility notes that used to be swallowed. Only the ephemeral
+// bookkeeping payloads stay hidden - a compact that already happened, a cancelled run, a compact
+// request - because those are markers of machinery, not content the agent read. A recognised
 // NoteTag is never judged by its payload, so a note whose body happens to read
 // like machinery still renders.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/markers.md

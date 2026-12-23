@@ -160,7 +160,7 @@ def test_a_reply_has_one_publication_identity_however_it_is_read(tmp_path: Path)
 _PROVIDER_FIXTURES = FIXTURES.parents[3]
 _AGY_INPUT = "agy-parent"
 _CLAUDE_INPUT = "claude-parent"
-_CODEX_INPUT = "cid-a2-3"
+_CODEX_INPUT = "cid-child-1"
 
 
 def _parent_sample(harness: str) -> tuple[str, str]:
@@ -202,7 +202,7 @@ def _record_paths(home: Path, harness: str) -> tuple[Path, Path]:
             project = home / ".claude/projects/project"
             return project / "main.jsonl", project / "main/subagents/agent-child.jsonl"
         case "codex":
-            sessions = home / ".codex/sessions/2026/11/12"
+            sessions = home / ".codex/sessions/2026/01/01"
             prefix = "rollout-2026-01-01T00-00-00-"
             return (
                 sessions / f"{prefix}00000000-0000-7000-8000-000000000212.jsonl",

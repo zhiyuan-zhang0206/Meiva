@@ -141,8 +141,8 @@ def test_a_pool_nested_in_another_checkout_walks_the_filesystem(tmp_path: Path) 
 
 # meiva:note
 # The index cannot see a draft, and the run used to look identical either way:
-# wrote eleven notes, ten reached the index, and neither `validate.py` nor `gen --check` said a
-# word -- the missing note was never part of the bundle they inspect). The generator now names the
+# neither `validate.py` nor `gen --check` said a word, because the missing note was never part of
+# the bundle they inspect. The generator now names the
 # skipped files on stderr. It still does not index them: an untracked draft stays invisible to the
 # validator too, so the two sides keep agreeing.
 def test_an_untracked_draft_is_named_on_stderr_and_never_indexed(tmp_path: Path) -> None:

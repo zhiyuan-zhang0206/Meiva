@@ -1,8 +1,7 @@
 // Local ESLint rule: forbid Title Case in user-facing copy.
 //
-
-
-// it down.
+// Why: the frontend has a firm sentence-case convention (AGENTS.md). Title Case kept
+// creeping back after manual sweeps, so this rule locks it down.
 //
 // Detection signature — deliberately narrow to keep false positives low:
 // two OR MORE *consecutive* words that each begin with an uppercase letter,

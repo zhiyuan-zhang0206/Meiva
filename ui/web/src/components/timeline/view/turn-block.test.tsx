@@ -135,7 +135,7 @@ describe("TurnBlock component", () => {
 
     // meiva:note
     // No inner scrollport and no height cap: the body is part of the timeline's
-    // own flow, so the block is exactly as tall as its content (rule
+    // own flow, so the block is exactly as tall as its content (user ruling
     // 2026-11-09).
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
     expect(screen.queryByTestId("turn-scroll-viewport")).toBeNull();
@@ -567,7 +567,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
 
     const seg2Live = [
       ...seg1,
-      blockItem("user_message", "h40.0", { source: "agent:228", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      blockItem("user_message", "h40.0", { source: "agent:211", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
       blockItem("tool_call", "h50.0", { started_at: iso(70 * MIN), ended_at: null }),
     ];
 
@@ -604,7 +604,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
 
     const settled = [
       ...seg1,
-      blockItem("user_message", "h40.0", { source: "agent:228", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      blockItem("user_message", "h40.0", { source: "agent:211", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
       blockItem("tool_call", "h50.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
       blockItem("tool_call_output", "h60.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
     ];

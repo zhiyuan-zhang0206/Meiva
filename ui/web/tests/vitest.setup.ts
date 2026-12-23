@@ -70,7 +70,7 @@ globalThis.IntersectionObserver = ImmediateIntersectionObserver;
 // silently round-trips against that real gateway — and only breaks in CI,
 // where nothing is listening. That gap let two real leaks (providers.test.tsx,
 // status/page.test.tsx) sit unnoticed until a CI job hit a flood of
-// ECONNREFUSED; see commit 31191bb5 for the bisection. Make every real
+// ECONNREFUSED. Make every real
 // network path throw immediately, everywhere, by default — a test that
 // genuinely owns the network boundary (api.test.ts, useEventStream.test.ts,
 // upload-XHR tests) installs its own vi.stubGlobal(...) override for the one

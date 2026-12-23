@@ -5,8 +5,8 @@
 # ui/web, and the shared git-hook / editable-venv guards.
 #
 #   bash scripts/setup-worktree.sh <task> [--branch NAME] [--base REF]
-#       Create <main clone>/.worktrees/<task> on branch meiva-<task> (or <task>
-#       itself when it already starts with meiva-) off a freshly fetched
+#       Create <main clone>/.worktrees/<task> on branch dev/meiva-<task> (or
+#       dev/<task> when it already starts with meiva-) off a freshly fetched
 #       origin/main, then bootstrap it. Run it from the main clone or from any
 #       worktree; the new one always lands under the main clone's .worktrees/.
 #   bash scripts/setup-worktree.sh
@@ -76,7 +76,7 @@ create_worktree() {
     || die "task '$TASK' must be a plain directory name (letters, digits, '.', '_', '-'; no slashes)"
   local wanted_branch="$BRANCH" holder current
   if [ -z "$BRANCH" ]; then
-    case "$TASK" in meiva-*) BRANCH="$TASK" ;; *) BRANCH="meiva-$TASK" ;; esac
+    case "$TASK" in meiva-*) BRANCH="dev/$TASK" ;; *) BRANCH="dev/meiva-$TASK" ;; esac
   fi
   WORKTREE="$MAIN_ROOT/.worktrees/$TASK"
 
@@ -113,8 +113,7 @@ create_worktree() {
   # are only correct until the next merge elsewhere. When you need to know what main actually
   # is right now, ask GitHub (`gh api repos/{owner}/{repo}/commits/main --jq .sha`), not this
   # ref; and when a push fails on someone else's commit, that is the stale base, not your code.
-
-
+  # `scripts/hooks/prepush-base.sh` refreshes it best-effort for the same reason.
   BASE="${BASE:-origin/main}"
   case "$BASE" in
     origin/*)

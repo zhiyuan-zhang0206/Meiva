@@ -2,8 +2,7 @@
 /**
  * Build-artifact integrity assertion for the minified production bundle.
  *
-
-
+ * Guards one failure class: a dependency whose dist marks a side-effectful call
  * `@__PURE__` (radix's esbuild keep-names emit; @radix-ui/react-scroll-area
  * 1.2.15+ — bisected, 1.2.14 clean) is silently emptied
  * by the production minifier. SWC compress trusts the annotation and drops the

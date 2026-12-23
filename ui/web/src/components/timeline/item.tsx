@@ -284,11 +284,10 @@ function Thumbnail({
 
 // meiva:note
 // Attach item body: the caption lines rendered one per row, each delivered image's
-
-
-// caption line of each image (1:1 with `images`), so a line matches at most one image and
-// skipped entries (no image, "not delivered" reason) fall through as plain rows. The
-// leading notice line renders dimmed and small.
+// thumbnail directly under its own line (label1 → image1 → label2 → image2). Pairing is structural:
+// `imageCaptions` holds the exact backend-generated caption line of each image (1:1 with `images`),
+// so a line matches at most one image and skipped entries (no image, "not delivered" reason) fall
+// through as plain rows. The leading notice line renders dimmed and small.
 // meiva:link meiva_harness/agent/messages/docs/message-format.md
 function AttachContent({
   payload,

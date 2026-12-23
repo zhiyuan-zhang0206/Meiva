@@ -1,0 +1,17 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "an interrupted command, then a second input whose process is killed before it answers",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "error_during_execution",
+      "stop_reason": "tool_use",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 20,
+      "cache_read_input_tokens": 110,
+      "output_tokens": 30,
+      "num_turns": 3
+    }
+  ]
+}

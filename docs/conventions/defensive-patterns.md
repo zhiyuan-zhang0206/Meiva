@@ -1,0 +1,450 @@
+# Defensive patterns
+
+Hard-won bug-class rules. Every pattern here is a class of defect that actually
+shipped, or nearly shipped, in this repo — not a general best-practices list.
+
+**Read before** designing a new subsystem, writing lifecycle, release, or infrastructure-touching code,
+before adding a protective test or lint, and before acting on a diagnosis.
+
+Each entry is a rule plus a pointer to the evidence. The narrative — what broke,
+why every safety net missed it — lives in `docs/postmortems/`; this page is the
+distillation, and it is the half people actually re-read. The pipeline runs one
+way: a postmortem produces guardrails, and the guardrails that generalize condense
+into an entry here. See [`doc-maintenance.md`](doc-maintenance.md) for how the two
+sit among the other axes.
+
+## Design and scope
+
+### Complexity must name the failure it prevents
+
+Before designing a subsystem, write down three things:
+
+- how far the problem must be solved at this system's real scale;
+- how established tools solve the same problem, by name;
+- the simplest sufficient design, and why it falls short.
+
+Every mechanism beyond that design must name the failure it prevents: one that has happened, or a credible one that cannot be handled by hand when it happens. A mechanism that cannot name one is cost.
+
+Make the simplest path run end to end on the real topology before adding breadth. A path exercised only through stubs has not been built.
+
+Review asks "can this be deleted, and what would handle the case on site?" as well as "is this correct?". Before patching a symptom, ask whether the mechanism should exist at all; The rules on compatibility shims and rare failures are [design principles](architecture/design-principles.md) 2 and 3.
+Evidence: [`docs/postmortems/0009`](../postmortems/0009-complexity-must-name-the-failure-it-prevents.md).
+
+### A migration preserves current behavior
+
+A migration moves what is in use today and changes nothing observable. Turning something on
+(delivering unused provider keys, enabling dormant agents, starting billing) is a separate,
+explicit decision, never a side effect. For example, moving secrets out of `.env` into the
+credential file does not deliver provider keys that had no consumer before the move. A missing
+required input fails fast and visibly (one failed turn naming it), never an endless retry.
+
+### Design from what the domain object owns, then probe
+
+Start from what the object owns (an agent owns its database, workspace and transcripts), not
+from the current code structure, and audit every mechanism against that target. Check key
+runtime behavior with a small real probe before concluding; a theory about a CLI or a host is a
+hypothesis until a probe confirms it.
+
+## Release and long-lived processes
+
+### A rollout cannot deliver its own protection
+
+The first deployment of any safety mechanism is unprotected by that mechanism.
+Plan the manual and verification steps of such a rollout as if the old code were
+running, because it is; assume the new safeguard is live from the *next* rollout.
+Check before relying on one: `git cat-file -e <old-sha>:<path>`, or grep the
+commit you are deploying **from**.
+Evidence: [`docs/postmortems/0001`](../postmortems/0001-a-rollout-cannot-deliver-its-own-protection.md).
+
+### A running process does not adopt a tree checked out underneath it
+
+A daemon, watchdog, orchestrator, or agent keeps executing the code it imported.
+"The file on disk says otherwise" is not a rebuttal. Retain the executing image
+and run replacement from an independently owned executor. A checkout mutation
+cannot upgrade an already running orchestrator.
+Evidence: [`docs/postmortems/0001`](../postmortems/0001-a-rollout-cannot-deliver-its-own-protection.md).
+
+### A supervisor cannot replace itself from inside its own process tree
+
+Scheduler unload operations terminate the job they own, including descendants
+performing recovery on its behalf. Before converging an OS job, PROVE process
+ownership against the scheduler's own view — the job's live pid inside this
+process's ancestry — never against the inherited environment: only the job's
+direct child reads `XPC_SERVICE_NAME`, every exec'd descendant reads `"0"`, and
+a guard keyed on that value silently misses exactly where recovery passes run
+([`docs/postmortems/0008`](../postmortems/0008-the-inherited-scheduler-identity-can-lie.md)).
+The label comparison may stay as the direct child's fast path (a match
+defers; only the direct child has ever matched), never as the proof for
+descendant callers, which read `"0"` and must prove ownership against the
+live process tree. On proven ownership, leave the durable spec untouched and
+defer replacement to an external reconciler so the pending change remains
+detectable.
+Evidence: [`docs/postmortems/0005`](../postmortems/0005-a-supervisor-cannot-replace-itself.md).
+
+### A flag cannot fix the rollout that introduces it
+
+A parameter only arrives if the caller knows to pass it, and on the deciding
+rollout the caller predates the parameter. When a leg needs a new fact, design it
+to **read the fact itself** rather than be handed it — the same fact reached
+entirely inside the new code. Persist and verify the operation identity before
+effects; a newly introduced caller flag cannot authorize its own first deployment.
+Current start readiness always requires the complete selected roster to be ready.
+Evidence: [`docs/postmortems/0001`](../postmortems/0001-a-rollout-cannot-deliver-its-own-protection.md).
+
+### A failed restart must not look like a user stop
+
+"Expected down" comes from a recorded user intent, never from residual
+state: a classifier that reads "not as desired" as "the user meant it" turns
+a failed self-rescue into silence. A restart whose second half fails is a
+retryable, alertable state, and any unit that should be running but is held down
+raises an alert from state, not from a threshold. A lock taken by a failed
+restart needs a reconcile path other than `--force`, and a bounded retry needs an
+escalation outcome instead of ending in silence.
+Evidence: [`docs/postmortems/0010`](../postmortems/0010-a-failed-restart-must-not-look-like-an-operator-stop.md).
+
+### A watched process must be able to die for its restart
+
+A long-lived process whose work is synchronous needs a death path, not only a
+health probe: when its loop blocks in a sync call it stops accepting, cannot
+answer the probe, and cannot run its stop handler (Python reaches asyncio
+signal handlers only through the loop) — so every supervisor stop window
+passes, the restart breaker holds the unit down, and a human has to kill it
+([`docs/postmortems/0011`](../postmortems/0011-a-process-that-cannot-be-stopped-cannot-be-restarted.md)).
+Give such servers a loop-liveness watchdog: no beat from the loop for a
+configured window ⇒ dump every thread's stack and exit, so the wedge degrades
+to a crash the supervisor restarts with evidence; bound the identified
+blocking paths directly too, but the watchdog is the guarantee — either
+serving, or gone. The watchdog alone is not enough: it stays silent when the
+loop is *idle* on a wait that never resolves — see the next entry.
+
+### A shutdown drain is a deadline, not a wait
+
+Cancelling the in-flight work and then awaiting it without a bound turns
+shutdown into a second wedge, past every earlier bound: the listener is
+closed (every connect refused, so the process reads as dead), the stop signal
+is already consumed, and no later SIGTERM changes anything
+([`docs/postmortems/0011`](../postmortems/0011-a-process-that-cannot-be-stopped-cannot-be-restarted.md)).
+Make the bound structural: `asyncio.gather`'s `cancel()` only forwards into
+its children and leaves the awaiting task parked on a future that never
+completes (CPython #32684), so a timeout around a gather whose children ignore
+cancellation never fires — complete the wait with a timer of its own
+(`asyncio.wait(..., timeout=)`). When the deadline passes, trip the same last
+resort as the liveness watchdog — dump every thread's stack and exit for a
+restart — instead of waiting longer.
+
+A failure takes the same path without any signal. A serving TaskGroup whose task
+raises closes every listener, and `asyncio.run` then waits up to CPython's
+300-second `THREAD_JOIN_TIMEOUT` for the default executor before interpreter
+teardown joins its workers without a bound: a live process that serves nothing.
+A low soft limit on file descriptors under a service manager, which turns SQLite opens into
+`unable to open database file`, is one way to reach it. A daemon runs on
+`asyncio.Runner`, drains its loop and leaves through `hard_exit` on every path, and
+raises its own descriptor limit at start (`raise_fd_limit`) rather than relying on a
+plist key.
+
+### A stop that removes the message plane needs an outside rescuer
+
+An operation whose stop leg takes down the surface it runs on, reports through and is
+watched by — a drill, a data-plane move, a maintenance window — must name, before the
+first stop leg, an actor outside the blast radius, a progress record on a surviving
+machine, the staged recovery commands with a pre-authorized force tier, and a silence
+bound. The executor is a turn and can be cancelled correctly, seconds after the stop
+succeeds, with the restore still ahead of it; and "the stop exited 0" is one leg of the
+window, not the window, because nothing remembers that the home was meant to be serving
+again by a declared time. Detection is not the gap: an out-of-band alarm that ends at a
+notice channel has found no responder, and a stopped home past its window looks exactly
+like a healthy maintenance stop.
+Evidence: [`docs/postmortems/0012`](../postmortems/0012-a-stop-that-removes-the-message-plane-needs-an-outside-rescuer.md).
+
+### An editable install is a cross-checkout pointer
+
+An editable install writes its source path into the **active virtualenv**; the
+working directory does not constrain which environment a polluted
+`VIRTUAL_ENV` selects. Clear that variable for every worktree `uv` command,
+verify `.pth` targets and their `direct_url.json` records when explicitly
+preparing that installation, and inspect those targets before deleting a
+checkout. Startup must not repair a different installation, and no code rewrites
+an editable install: a violation is reported and a user re-runs the locked
+`uv sync`.
+Evidence: [`docs/postmortems/0006`](../postmortems/0006-an-editable-install-is-a-cross-checkout-pointer.md).
+
+### Isolation that one command can undo is a convention, not a boundary
+
+If a single operational act — restarting a service, dropping a database, clearing
+a cache — can take out every tenant, the tenants were never isolated; they were
+co-located under a rule someone had to keep. Discriminators held correct by
+configuration (a database name, a key prefix, a channel prefix, an ACL user)
+are that rule wearing a schema. Prefer the structural version: a separate
+instance under a separate home, so the blast radius is set by what the thing *is*
+rather than by how carefully the user aimed. This is why every Meiva host
+owns its own SQLite files under its own home.
+Evidence: [`docs/postmortems/0004`](../postmortems/0004-isolation-one-command-can-undo.md).
+
+### An operation over "all X" covers the X that existed when it ran
+
+A grant, a sync, a permission sweep, a capability probe cached at boot, a config
+snapshot read once — anything that enumerates a population and acts on each member
+is a **loop**, however much its name reads like a policy. Nothing about the moment
+it runs reveals the gap: every member is covered, the test passes, the user
+sees the right thing. The gap opens when a member joins later, and by then the
+operation is long finished and nobody is watching the join.
+
+A SQL `GRANT ... ON ALL TABLES` is close to a perfect specimen,
+because "ALL TABLES" actively reads as a standing rule while meaning *all tables
+that exist this instant* — the server expands it into per-object entries at
+execution time and nothing carries forward. Prefer the platform's standing form
+where one exists (a default-privileges rule), and note it needs a partner: a
+standing rule is not retroactive, so the one-time operation still has to be re-run
+once to cover the members already there. Where no standing form exists, re-run at
+the moment the population changes — not on a timer, and not on every start, which
+buys nothing and puts a privileged connection on a hot path.
+
+The test that catches this must put the calls in the **live** order: establish,
+then add a member, then check. A fixture that builds the whole world first and
+applies the operation last covers every member by construction and can never fail,
+so a grant matrix asserted over many tables can stay
+green while the class stays open. Same family as *a guard only guards if the regression actually fails it*.
+
+### A path in a shared directory is trusted only after checking whose it is
+
+A fixed name under a world-writable directory (`/tmp/meiva-pty-<uid>`) is a
+name anyone on the machine can create first. Checking it on one side is not
+enough: the side that only *connects* is the one an impostor answers. Both the
+creator and every consumer `lstat` the path and require the expected type (a
+real directory, a real socket, never a symlink), owner and mode, and refuse with
+the manual fix instead of repairing a path they did not just create or routing
+around it. Evidence: the pty-sessions service checked its fallback
+socket directory, but clients dialed whatever socket they found there
+(`meiva/support/sessions/pty/socket_dir.py` now holds the one check both use).
+
+## Tests and guards
+
+### A dead dependency is a fact about the dependency, not about one seam
+
+A test asserting behavior under a downed dependency must close **every** route to
+it, not the route the current implementation happens to take. Make `connect`
+*and* `pool` fail, each through the dependency the code receives (a patch closes only
+the one name it spells); otherwise the fixture silently retargets itself the next time
+the implementation changes seam, and the test keeps passing while guarding nothing.
+Evidence: [`docs/postmortems/0002`](../postmortems/0002-db-down-tests-pass-for-the-wrong-reason.md)
+records the original `no_db` / `dead_db` fixture failure.
+
+### A real-infrastructure suite fails open
+
+A mocked suite fails closed: an unmocked call blows up. A suite that provisions
+real infrastructure — as Meiva's does, a throwaway SQLite home per test — fails
+*open*: an unmocked call succeeds against an empty table, and "it returned
+nothing" is not "it could not reach the database". Reason about absence
+explicitly; the environment will not do it for you.
+Evidence: [`docs/postmortems/0002`](../postmortems/0002-db-down-tests-pass-for-the-wrong-reason.md).
+
+### A guard only guards if the regression actually fails it
+
+When adding a protective test, lint, or assertion, introduce the regression it
+targets, watch it go red, and revert — in the same PR. A green result from a test
+that cannot go red is indistinguishable from a green result that means something.
+
+**Revert by sha, not by stash.** `git stash push <implementation file>` stashes
+only *uncommitted* changes, so once the fix is committed — the usual case for a
+test written against a fix that already landed — it silently stashes nothing, the
+implementation stays in place, and the test passes. That reads as "I proved it
+red-before" while proving the opposite, which is worse than no proof because it
+manufactures confidence. Use `git checkout <sha-before-the-fix> -- <file>`, re-run,
+then `git checkout HEAD -- <file>`; confirm the revert actually landed (`git diff`,
+or grep the file for a token from the fix) rather than trusting the command.
+**The same failure has a second door: the code under test never runs.** A guard
+whose trigger the framework silently declines is as green and as worthless as one
+whose revert never landed. A retry test that raises `ValueError`, which
+`langgraph.types.default_retry_on` explicitly REFUSES to retry, runs the node
+once, and an assertion counting retry attempts measures nothing. Ask what would
+have to execute for this assertion to be meaningful, then confirm it did (count
+the calls, assert the elapsed time, watch it go red) rather than inferring it
+from a pass. A third door — the guard itself being neutralized — is its own
+entry below.
+Evidence: [`docs/postmortems/0002`](../postmortems/0002-db-down-tests-pass-for-the-wrong-reason.md);
+procedure in [testing guide](testing.md).
+
+### Verify the world, not the self-report
+
+An end-to-end assertion must re-run the command or re-read the file **externally**,
+and assert that untouched files are byte-identical. Never grep an agent's own
+output for success claims: an agent that merely *says* it did the thing passes a
+keyword probe, and so does one that did the thing wrong and narrated it well. The
+report is the thing under test, not the evidence.
+
+### The blast radius is where the consumers' guards live
+
+Not where the diff's lines are. `base/` sits at the bottom of the import
+layering, so every layer above consumes it — and this repo deliberately places
+exhaustiveness assertions over enums and field sets in the **consumer's** test
+file, as review forcing functions. Edit-adjacency is structurally blind to them.
+A `base/` change requires full-suite coverage in CI. Locally, select bounded
+consumer tests by dependency; never launch the full backend suite locally
+(see the testing guide).
+Evidence: [`docs/postmortems/0003`](../postmortems/0003-touched-areas-is-not-the-blast-radius.md).
+
+### Prefer a mechanical guard where the boundary is nameable
+
+A rule someone has to remember loses to a hook that fails with a clear message.
+Better still is a boundary that needs no guard: derived sets
+(`meiva_harness/agent/state.py:_BASE_STATE_FIELDS`, from `model_fields`; the frontend `NOTE_TAGS`,
+generated from the backend `NoteTag` enum and kept fresh by a codegen hook in place
+of the regex lint that once compared two hand-kept copies) cannot go stale. Reach for the
+written rule only where the boundary genuinely resists naming.
+Evidence: [`docs/postmortems/0003`](../postmortems/0003-touched-areas-is-not-the-blast-radius.md).
+
+### A health check that does not depend on what it certifies stays green through the outage
+
+A check whose code path shares nothing with the path that breaks will keep
+answering 200 while the system is down — and its greenness is then actively
+harmful, because it is the thing people consult before believing the alarm. An
+HTTP health route that never touches the event bus certifies a healthy
+cluster while every agent on it is dead. Make a check exercise
+the dependency it vouches for, or scope its claim down to what it actually
+touches.
+Evidence: [`docs/postmortems/0004`](../postmortems/0004-isolation-one-command-can-undo.md).
+
+Enforced form: a check qualifies when it
+either imports the subsystem it certifies (a store check that opens the database and reads a row) or
+probes the certified surface end-to-end — a real RPC against the serving
+endpoint, a protocol ping the daemon must answer. A **port-open-only probe is
+the failure shape**: it stays green while the thing behind the port is
+unusable, so nobody restarts it. A process-liveness probe must scope its claim
+to liveness — the daemon keepalive checks do, via identity-verified `/healthz`
+plus a `Liveness` beat that certifies the work loop is still ticking, not that
+the subsystem's work succeeds. Each probe states the fact it
+certifies beside its definition.
+
+### A guard that shares a mechanism with the failure cannot catch it
+
+The health-check rule above, turned on tests. `asyncio.wait_for` is the reflexive
+hang guard in an async suite — and it bounds by **cancelling** what it wraps. So
+against code that suppresses `CancelledError`, which shutdown paths do precisely
+to survive teardown, the cancellation is swallowed and `wait_for` never returns.
+The guard hangs alongside the thing it was guarding, and the suite reports
+nothing at all.
+
+Two shapes show this. A close method that awaits cancelled tasks under a
+`suppress(CancelledError, Exception)` also eats the `wait_for` meant to bound its
+test. And a *fake* faithful enough to a blocked C call is unkillable at loop
+teardown: the property that makes it a good stand-in hangs the run. In both cases
+the guard and the failure run through one mechanism.
+
+Give the guard a mechanism the failure cannot share. `asyncio.wait([task],
+timeout=...)` observes without cancelling, so "it never returned" becomes a
+boolean to assert on instead of a hang; the cleanup then has to release whatever
+the code is blocked on *before* cancelling the waiter, or the teardown inherits
+the same trap. Then confirm it: reintroducing the unbounded await must fail
+quickly instead of hanging.
+
+**A hanging test is worse than a failing one and worse than a silently-green
+one.** A red gets triaged; a hang gets rerun and shrugged at, because it reads as
+infrastructure flakiness rather than as a caught regression — which is how a real
+regression buys itself weeks. When a guard's failure mode is "no verdict", fixing
+that comes before trusting the guard.
+
+## Debugging
+
+### A credentials error is not a server error
+
+`AuthenticationError`, a 401 — each names the credential that was
+presented, not the health of what rejected it. No restart of any server changes
+what a client sends, so restarting is not a cheap thing to try first: it has no
+causal path to the symptom, and its one reliable effect is on whatever state the
+server holds only in memory. Read the error as the statement it is, then find the
+config that holds the wrong value.
+Evidence: [`docs/postmortems/0004`](../postmortems/0004-isolation-one-command-can-undo.md).
+
+### A secret you must inspect is a secret you must not print
+
+When the thing being inspected *is* the credential file — `unit.json`, `.env`, `manifests.json`, another credentials
+file — report coordinates and shape, not bytes:
+
+- identify an occurrence by `sha256` prefix and byte offset, and compare occurrences by those;
+- ask a JSON file for its key list (`jq 'keys'`) instead of its contents;
+- report line numbers, lengths and key names, and substitute the value before printing any line
+  that needs context. `line[:120]` is not a redaction; it is a bet on where the value sits.
+
+Why: the leak is the record, not the reader's context window. Output written while investigating
+lands in `agent_host.log` and the unit's `output.log`, so one `cat` makes
+two copies that rotation keeps for a week — and the search that reports a leak becomes a second
+occurrence of it. A pretty-printed read of such a file, unlike a model dump (pydantic `Secret` fields render
+masked), writes the value into the log in the clear.
+
+Boundary: masking at the sink (`base/log/redaction.py`, mask-on-the-way-to-disk only) covers a
+value logged as a structured field under a secret-named key, and nothing else. Printed text — a
+message, an exec output, a file read whole — reaches disk as written, so this rule is the only
+control for it.
+
+The same constraint binds a scanner: the string a diagnostic searches for ends up in its own
+output, so a leak report quotes counts, positions and hashes, never the match.
+
+### A mechanism that predicts the symptom is a hypothesis, not a diagnosis
+
+A causal story that accounts for what you observed is not thereby the cause —
+several will. Before acting on one, name the cheapest experiment whose outcome
+differs between your mechanism and the alternatives, and run it. It is usually one
+command: set the variable, start the missing daemon, shorten the path. The tell
+that you have skipped this step is a fix justified by "this would explain it"
+rather than by an observation. Same discipline as *a guard only guards if the
+regression actually fails it*, applied to diagnosis rather than to test-writing.
+Example: a test that fails on a long path can look like "it needs a tmux server" (disproved by
+starting one when the module under test uses no tmux) or "the pytest tmp counter grew a digit"
+(true but incomplete, since `TMPDIR` is a second, independent input to the path length). Running
+it with a short `TMPDIR` tells the difference.
+
+### Agreeing on the failing test names is not agreeing on the failure
+
+Rival mechanisms usually agree on *which* tests fail and disagree on *what the
+failure looks like*. Discriminate on the observed values, never the names: find
+the branch that produces those values and ask which mechanism can reach it. Then
+**force** the loser rather than call it unlikely — making the suspect call fail on
+every invocation costs seconds and turns "probably not that" into "provably not
+that". A mechanism you merely argued down stays available as an explanation for
+the next thing that breaks nearby.
+Example: when the reported values can only arise on one branch, one candidate
+remains. Force the rival, such as a subprocess timeout under load, by raising
+`subprocess.TimeoutExpired` on every call; if the assertions still pass, it is ruled out. That
+takes seconds, against a full suite run that only suggests it.
+
+### A status document is not a status
+
+Tools report state as a rendered document — a checklist, a comment, a summary
+line — and the state lives in a structured field, not in the document's
+vocabulary. Grepping the prose for `conflict|failed|dequeue|skipped` matches
+condition *names*, including satisfied ones and negated ones, so the filter fires
+on a perfectly healthy report: a queue status comment lists
+`- [ ] check-skipped=backend (pytest + pyright)` on a PR whose backend check
+**passed**, because the state is in the box, not in the word. Read the field that
+carries it — that same comment ships `{"version": 1, "state": "merged", ...}` as a
+machine payload directly above the prose — or ask the API (`gh pr view --json
+state,mergedAt`, `scripts/ci/cli.py`). The same discipline as *discriminate on
+the observed values, never the names*, applied to tool output instead of test
+output: a monitor keyed on vocabulary answers a question nobody asked, and it
+answers it confidently.
+
+
+### A matching install stamp is not a matching node_modules
+
+A stamp hashed from the lockfile proves the lockfile has not changed since the
+last install — it cannot see what a foreign tool did to node_modules afterwards.
+pnpm ignores `package-lock.json` entirely: it re-resolves ranges, installs, and leaves both
+lockfile and stamp byte-identical, so every
+deployment pass trusts a tree the lockfile never described. The prod bundle then
+ships whatever the drifted dependency's new build emits, which can break the UI while the
+lockfile and stamp still match (docs/postmortems/0007).
+
+Why: the check answered "did the lockfile change", and the question the
+pipeline actually needed was "does node_modules still match the lockfile".
+
+How to apply: when a stamp or hash gates an installation, verify the
+installation state it is meant to represent — here, `node_modules/.modules.yaml`
+presence, absence of foreign package-manager markers (`.package-lock.json`,
+`.yarn-integrity`), plus installed versions of direct dependencies vs
+`ui/web/pnpm-lock.yaml`, falling back to a clean reinstall on any drift. A repair must
+also remove the evidence it was triggered by: `pnpm install` never deletes a foreign marker, so
+without clearing it after the install succeeds, a leftover marker reports drift (and pays a
+no-op install) on every later start. And
+when prod behavior and clean builds disagree, diff the dependency state the
+build consumed before reaching for cache theories: deterministic minifiers
+produce identical output from identical input.

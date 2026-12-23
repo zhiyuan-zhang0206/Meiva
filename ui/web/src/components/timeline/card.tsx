@@ -43,10 +43,9 @@ export interface CardConfig {
   readonly icon: LucideIcon | null;
   readonly title: string | null;
   // meiva:note
-
-
-  // secondary card (attach, system inbound, notes, memory, lifecycle, notices, errors)
-  // starts collapsed.
+  // Default body visibility within an opened TurnBlock, live or settled alike: only the agent's
+  // text output (`agent_chat`) opens by default; every other secondary card (attach, system
+  // inbound, notes, memory, lifecycle, notices, errors) starts collapsed.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   readonly fixedDefault: boolean;
   // meiva:note

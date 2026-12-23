@@ -1,0 +1,54 @@
+# Self-evolution evidence block and coverage grading
+
+[meiva-self-evolution skill — Mining regressions from real runs](meiva-self-evolution.md)
+
+New records use `schema_version = 3` and carry the evidence fields below.
+A reader takes a missing grade in pre-evidence records as `None`.
+
+## Fields
+
+| Field | Meaning |
+| --- | --- |
+| `telemetry_events`, `audit_events` | event-stream lengths |
+| `tokens_in`, `tokens_out`, `turns` | `llm_usage` totals, `turn_end` count |
+| `task_prompt_chars`, `prompt_source` | stripped prompt length and its `_task_prompt` branch |
+| `final_output_chars`, `terminal_status` | stripped last-message length; `agents_meta.status` |
+| `episode_closed` | idle agent with a completed turn and final output |
+| `inbound_total`, `inbound_claimed` | chat inbounds; how many carry `claimed_at` |
+| `exec_ok`, `exec_failed` | exec event outcomes |
+
+`watchers` is deliberately absent: the current recorder has no watcher state.
+
+## Grading
+
+1. `telemetry_events == 0` → `none` / `no_telemetry`
+2. `tokens_in + tokens_out == 0` (telemetry present) → `none` / `no_telemetry`
+3. `task_prompt_chars == 0` → `partial` / `no_task`
+4. Neither an observed episode boundary nor a historical `terminated` status → `partial` / `no_terminal`
+5. Otherwise → `complete`, no reason
+
+An idle agent with a completed turn and final output qualifies for scoring. Historical
+termination can also close an episode, using legacy metadata or durable termination evidence
+from the sampled window.
+
+
+## unknown label
+
+`label.label(rec)` still owns the outcome tier, but `evidence_grade` gates it:
+`none` or `partial` evidence is `unknown`, because the dataset cannot tell a
+broken run from an unobserved one. The gate wins over `failed` / `fumbled`, and a
+record with no `evidence_grade` key takes the rule label exactly as before.
+
+The contract statement is the tier definition; in one line: `unknown` is neither
+success nor failure, and `ok` means no objective failure signal, not high
+quality. The tier reads fields directly (not `.get`), so a missing one fails
+fast; `evidence_grade` is the one optional key.
+
+### Downstream
+
+`mine.BAD_LABELS` and `label.REGRESSION_LABELS` both stay `("failed", "fumbled")`:
+`unknown` carries no attributable signal, so it never enters a failure cluster,
+never triggers the scan's ALERT exit, and never appears in its "worth mining"
+list — unknown-only windows exit 0. The scan still reports all four buckets plus
+the unknown reason split. Turning a high unknown share into a data-quality alert
+is a separate coverage sentinel.

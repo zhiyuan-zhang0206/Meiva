@@ -285,7 +285,7 @@ async def test_host_documents_authorize_nested_links_and_images(
         external = host / ".codex" / "visualizations" / "project"
         external.mkdir(parents=True)
         report = external / "README.md"
-        sibling = host / "workspaces" / "1818" / "reports" / "shared.md"
+        sibling = host / "workspaces" / "1118" / "reports" / "shared.md"
         sibling.parent.mkdir(parents=True)
         _ = sibling.write_text(_SHOWN)
         nested = external / "review \u5de5\u4f5c.md"

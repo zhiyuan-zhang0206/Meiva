@@ -23,7 +23,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     ProjectionGap,
-    RecordScan,
     TurnObservation,
     projection_gap,
 )
@@ -55,10 +54,6 @@ from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 _REPLAY_CHUNK_SIZE = 32
 
 type ProfileFor = Callable[[UUID, str], RecordProfile | None]
-type StartupObservations = Callable[
-    [UUID, tuple[str, ...], RecordAnalysisBatch],
-    RecordScan,
-]
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,26 +67,6 @@ class ProjectedCommit:
 class ObservationCommit:
     turns: tuple[ProjectedCommit, ...] = ()
     gaps: tuple[ProjectionGap, ...] = ()
-
-
-async def recover_startup(
-    writes: HostLocalWrites,
-    clock: Clock,
-    profile_for: ProfileFor,
-    startup_observations: StartupObservations,
-    agent: UUID,
-) -> ObservationCommit:
-    """Project the existing durable record before offering unconsumed input."""
-    keys = await asyncio.to_thread(startup_keys, writes, agent)
-    if keys is None:
-        return ObservationCommit()
-    analyses = RecordAnalysisBatch(load_record_analysis)
-    scan = await asyncio.to_thread(startup_observations, agent, keys, analyses)
-    committed = await record_observations(
-        writes, clock, profile_for, agent, scan.turns, scan.gaps, analyses=analyses
-    )
-    writes.waker.wake(agent)
-    return committed
 
 
 def startup_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...] | None:

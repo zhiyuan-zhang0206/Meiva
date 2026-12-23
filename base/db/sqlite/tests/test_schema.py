@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from base.db.sqlite.schema import SchemaVersionError, SqliteSchema, ensure_database
+from base.db.sqlite.schema import (
+    SchemaVersionError,
+    SqliteSchema,
+    discard_uninstalled,
+    ensure_database,
+)
 
 _DDL = """
 CREATE TABLE items (
@@ -134,6 +139,69 @@ def test_read_if_installed_has_nothing_to_read_until_the_install_commits(tmp_pat
     )
     assert during == [False]
     assert installed()
+
+
+@pytest.mark.parametrize(("version", "table"), [(0, True), (7, True), (7, False)])
+def test_discard_uninstalled_keeps_every_file_that_holds_something(
+    tmp_path: Path, version: int, table: bool
+) -> None:
+    database = tmp_path / "legacy.db"
+    before = _seed_legacy(database, table=table, version=version)
+    assert not discard_uninstalled(database, timeout_s=0)
+    assert database.read_bytes() == before
+
+
+def _seed_commit_in_wal(origin: Path, database: Path, *, main_file: bool) -> bytes:
+    """A database whose tables are committed, but only in the WAL a killed owner left."""
+    source = origin / "source.db"
+    with closing(sqlite3.connect(source, autocommit=True)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchall() == [("wal",)]
+        before = source.read_bytes()
+        _ = conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+        assert source.read_bytes() == before
+        wal = Path(f"{source}-wal").read_bytes()
+    _ = database.write_bytes(before if main_file else b"")
+    _ = Path(f"{database}-wal").write_bytes(wal)
+    return wal
+
+
+def test_discard_uninstalled_keeps_tables_that_are_only_in_the_wal(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    wal = _seed_commit_in_wal(tmp_path, database, main_file=True)
+    assert not discard_uninstalled(database, timeout_s=0)
+    assert Path(f"{database}-wal").read_bytes() == wal
+    with closing(sqlite3.connect(database)) as conn:
+        assert conn.execute("SELECT name FROM sqlite_schema").fetchall() == [("items",)]
+
+
+def test_discard_uninstalled_refuses_an_emptied_file_beside_its_wal(tmp_path: Path) -> None:
+    """SQLite deletes the WAL of a file without bytes, even when it opens it read-only."""
+    database = tmp_path / "owner.db"
+    wal = _seed_commit_in_wal(tmp_path, database, main_file=False)
+    with pytest.raises(SchemaVersionError, match="its write-ahead log is not"):
+        _ = discard_uninstalled(database, timeout_s=0)
+    assert database.read_bytes() == b""
+    assert Path(f"{database}-wal").read_bytes() == wal
+
+
+def test_discard_uninstalled_removes_what_a_killed_install_left(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    assert not discard_uninstalled(database, timeout_s=0)
+    left = tmp_path / "left"
+    left.mkdir()
+
+    def copy_uncommitted(_conn: sqlite3.Connection) -> None:
+        for path in tmp_path.glob("owner.db*"):
+            _ = (left / path.name).write_bytes(path.read_bytes())
+
+    ensure_database(database, _SCHEMA, darwin=False, timeout_s=0, initialize=copy_uncommitted)
+    assert (left / "owner.db").stat().st_size > 0
+    assert discard_uninstalled(left / "owner.db", timeout_s=0)
+    assert list(left.iterdir()) == []
+
+    with _SCHEMA.write(database, darwin=False, timeout_s=0):
+        assert not discard_uninstalled(database, timeout_s=0)
+    assert database.exists()
 
 
 @pytest.mark.parametrize(("version", "table"), [(0, True), (7, True), (7, False)])

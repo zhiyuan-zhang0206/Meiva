@@ -541,7 +541,7 @@ describe("Status popover focus and loading indicators", () => {
 
 describe("release differences", () => {
   it("names each Host's release only when they differ", async () => {
-    const observed = "";
+    const observed = "2026-12-13T10:41:56Z";
     const node = (name: string, release: string) => ({
       node: name, state: "responding" as const, observed_at: observed, agent_count: null, up_since_at: null,
       release, services: [],

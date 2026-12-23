@@ -262,7 +262,7 @@ def uninstall(ledger: tuple[tuple[object, str], ...]) -> None:
     dynamic member surfaces (``meiva.skills``'s index scans the skills tree and reads
     the install registry) and must not run at teardown, where a test's
     deliberately-broken state can make it raise — teardowns then
-    (macOS local: 8 teardowns exploded after the test bodies had gone green).
+    explode after the test bodies have gone green.
     """
     # O(1) early-out: the ledger is empty when nothing was wrapped. Without it every
     # per-test teardown would pay for a full restore pass that could only find nothing.

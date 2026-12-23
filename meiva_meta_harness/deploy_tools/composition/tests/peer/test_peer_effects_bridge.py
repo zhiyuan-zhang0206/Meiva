@@ -71,21 +71,21 @@ async def test_bridge_peer_send_and_interrupt_validate_strict_outputs(tmp_path: 
             "send_message",
             {
                 "caller": str(AGENT),
-                "to": "405",
+                "to": "305",
                 "content": "peer hello",
                 "operation_key": "peer-send-1",
             },
         )
-        idle_interrupt = await tool_call(client, "interrupt_agent", {"agent": "405"})
+        idle_interrupt = await tool_call(client, "interrupt_agent", {"agent": "305"})
         interrupted = await tool_call(
             client,
             "interrupt_agent",
-            {"agent": 405, "message": "stop", "operation_key": "peer-int-1"},
+            {"agent": 305, "message": "stop", "operation_key": "peer-int-1"},
         )
         assert sent == {"result": "delivered"}
         assert idle_interrupt == {
             "uuid": str(AGENT),
-            "alias": 405,
+            "alias": 305,
             "label": None,
             "interrupted": False,
             "inbox_id": None,
@@ -121,7 +121,7 @@ async def test_bridge_peer_send_stores_the_chosen_delivery(
         await _init_session(client)
         arguments: dict[str, object] = {
             "caller": str(AGENT),
-            "to": "405",
+            "to": "305",
             "content": "delivery ping",
             "operation_key": f"delivery-send-{delivery}",
         }
@@ -147,7 +147,7 @@ async def test_bridge_peer_effects_admit_only_matching_known_callers(
         for name, arguments in (
             (
                 "send_message",
-                {"to": 405, "content": "must not deliver", "operation_key": "bad-send"},
+                {"to": 305, "content": "must not deliver", "operation_key": "bad-send"},
             ),
             ("spawn_agent", {"model": "must-not-spawn", "label": "worker"}),
         ):
@@ -336,14 +336,14 @@ async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path
         try:
             delivery.queue_compact(AGENT, "test-open-session")
             assert await asyncio.wait_for(session.started.get(), 3) == "background-first"
-            row = await bridge.capabilities.read_peer_status(405, ExternalCaller(None))
+            row = await bridge.capabilities.read_peer_status(305, ExternalCaller(None))
             assert row.status == "running"
             result = await bridge.capabilities.interrupt_agent(
-                405, ExternalCaller(None), message=None, operation_key=None
+                305, ExternalCaller(None), message=None, operation_key=None
             )
             assert result == InterruptAgentResult(
                 uuid=str(AGENT),
-                alias=405,
+                alias=305,
                 label=None,
                 interrupted=True,
                 inbox_id=None,

@@ -14,9 +14,8 @@ from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     # Annotation-only reference (`ProviderBinding.build`): the registration
-    # path must not import the LangChain chat-model stack (exec-child boot,
-
-    # does not use the type).
+    # path must not import the LangChain chat-model stack (exec-child boot;
+    # `_TYPE_CHECKING_ALLOWED`: heavy dependency on a path that does not use the type).
     from langchain_core.language_models.chat_models import BaseChatModel
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec

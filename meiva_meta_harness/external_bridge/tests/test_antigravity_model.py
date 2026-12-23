@@ -1,6 +1,7 @@
 """The model and effort that the Bridge reports for an Antigravity session."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID
 
@@ -16,6 +17,7 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
+from meiva_meta_harness.external_bridge.tests.antigravity_fixture import read_record
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000001"),
@@ -86,7 +88,7 @@ def test_antigravity_record_takes_model_and_effort_from_the_last_reply(
     line3 = second_row + "\n"
     _ = record.write_text(line1 + line2 + line3)
     reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    _ = reader.read()
+    _ = read_record(reader)
     assert (reader.last_model, reader.last_effort) == ("gemini-4-argon", "xhigh")
     assert reader.at_end
 
@@ -106,8 +108,8 @@ async def _publish_once(
     async def send(_text: str, _key: str) -> None:
         return None
 
-    async def observe() -> tuple[AttachedRunStatus, frozenset[str]]:
-        return "idle", frozenset()
+    async def observe() -> tuple[AttachedRunStatus, Mapping[int, str]]:
+        return "idle", {}
 
     host.events.clear()
     active = (

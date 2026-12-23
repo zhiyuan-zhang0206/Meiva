@@ -1,5 +1,5 @@
 import json
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
@@ -29,6 +29,12 @@ from meiva_meta_harness.external_bridge.core.antigravity_record import Antigravi
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
+from meiva_meta_harness.external_bridge.tests.antigravity_fixture import (
+    input_row,
+    input_step,
+    read_record,
+    write_rows,
+)
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000001"),
@@ -98,18 +104,13 @@ def _sender(root: Path, http: httpx.AsyncClient) -> Generator[AttachedSender]:
         assert text == _ITEM.content
         with (root / "calls").open("a") as log:
             _ = log.write(f"{key}\n")
-        row = {
-            "type": "USER_INPUT",
-            "status": "DONE",
-            "created_at": "2026-12-20T08:00:00Z",
-            "clientMessageId": key,
-            "content": f"<USER_REQUEST>{text}</USER_REQUEST>",
-        }
-        with (root / "record.jsonl").open("a") as record:
-            _ = record.write(json.dumps(row) + "\n")
+        write_rows(root / "record.jsonl", input_row(0, text))
 
-    async def observe() -> tuple[AttachedRunStatus, frozenset[str]]:
-        return "idle", frozenset()
+    async def observe() -> tuple[AttachedRunStatus, Mapping[int, str]]:
+        # The app's steps name the message that it was sent.
+        calls = root / "calls"
+        sent = calls.read_text().splitlines() if calls.exists() else []
+        return "idle", dict(enumerate(sent))
 
     yield AttachedSender(
         bridge,
@@ -129,8 +130,7 @@ async def test_lost_host_ack_is_retried_after_restart_from_the_record(tmp_path: 
                 await sender.sweep(frozenset())
         host.drop_ack_reply = False
         with _sender(tmp_path, http) as restarted:
-            await restarted.publish_projection("idle")
-            await restarted.sweep(frozenset())
+            await restarted.sync()
             (hint,) = [hint async for hint in restarted.bridge.hints()]
             assert hint.inbox_watermark == _ITEM.inbox_id
     (first, replay) = host.requests
@@ -202,10 +202,10 @@ def test_native_projection_waits_for_complete_rows_and_rereads_a_replaced_record
         '"tool_calls":[],"created_at":"2026-12-20T08:00:00Z"}'
     )
     _ = record.write_text(row)
-    assert projection.read() == []
+    assert read_record(projection) == []
     with record.open("a") as stream:
         _ = stream.write("\n")
-    (item,) = projection.read()
+    (item,) = read_record(projection)
     assert isinstance(item, BridgeProjection)
     assert item.item.kind == "assistant_message"
     assert item.item.payload == "Selected native reply"
@@ -213,7 +213,7 @@ def test_native_projection_waits_for_complete_rows_and_rereads_a_replaced_record
     detached = tmp_path / "detached.jsonl"
     _ = detached.write_text(row.replace("Selected native reply", "A different reply") + "\n")
     _ = detached.replace(record)
-    (replacement,) = projection.read()
+    (replacement,) = read_record(projection)
     assert isinstance(replacement, BridgeProjection)
     assert replacement.provider_item_id == item.provider_item_id
     assert replacement.item.payload == "A different reply"
@@ -317,7 +317,7 @@ def test_native_projection_includes_subagent_calls_and_outputs(tmp_path: Path) -
     _ = record.write_text(
         "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
     )
-    payloads = AntigravityRecord(record, session_id=_BINDING.native_session_id).read()
+    payloads = read_record(AntigravityRecord(record, session_id=_BINDING.native_session_id))
     items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
 
     calls = [item for item in items if item.kind == "tool_call"]
@@ -340,7 +340,7 @@ def test_native_projection_tags_typed_system_notes(tmp_path: Path) -> None:
     _ = record.write_text(
         "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
     )
-    payloads = AntigravityRecord(record, session_id=_BINDING.native_session_id).read()
+    payloads = read_record(AntigravityRecord(record, session_id=_BINDING.native_session_id))
     notes = [
         p.item for p in payloads if isinstance(p, BridgeProjection) and p.item.kind == "system_note"
     ]
@@ -370,14 +370,8 @@ def _summary_and_tail_response(
         )
     if method == "GetCascadeTrajectorySteps":
         if fail_tail:
-            # Simulate an oversized tail response beyond the response limit.
-            return httpx.Response(200, content=b"x" * (32 * 1024 * 1024 + 1))
-        step = {
-            "type": "CORTEX_STEP_TYPE_USER_INPUT",
-            "status": "CORTEX_STEP_STATUS_DONE",
-            "userInput": {"clientMessageId": "msg-1"},
-        }
-        return httpx.Response(200, json={"steps": [step]})
+            return httpx.Response(200, content=b"not json")
+        return httpx.Response(200, json={"steps": [input_step("msg-1")]})
     raise AssertionError(f"Unexpected RPC method {method}")
 
 
@@ -434,28 +428,28 @@ async def test_session_observe_tracks_active_subagents_and_degrades_gracefully()
             ),
         ):
             subagents = case
-            assert await session.observe() == ("idle", frozenset({"msg-1"}))
+            assert await session.observe() == ("idle", {0: "msg-1"})
             assert [s.external_id for s in session.last_subagents] == expected_ids
             assert [s.active_descendants_count for s in session.last_subagents] == expected_desc
         assert list_calls == 3
 
         # Subagent query error degrades cleanly to idle while keeping server handle
         fail_list = True
-        assert await session.observe() == ("idle", frozenset({"msg-1"}))
+        assert await session.observe() == ("idle", {0: "msg-1"})
         assert session.server is server
         assert list_calls == 4
 
         # Live main trajectory skips subagent query completely
         fail_list = False
         trajectory_status = "CASCADE_RUN_STATUS_RUNNING"
-        assert await session.observe() == ("running", frozenset({"msg-1"}))
+        assert await session.observe() == ("running", {0: "msg-1"})
         assert list_calls == 4
 
         # Never calls full GetCascadeTrajectory
         assert "GetCascadeTrajectory" not in calls
 
 
-async def test_session_observe_degrades_only_client_ids_on_oversized_tail() -> None:
+async def test_session_observe_degrades_only_client_ids_on_unreadable_steps() -> None:
     server = AntigravityServer("127.0.0.1:4103", "fixture-csrf")
     calls: list[str] = []
 
@@ -469,7 +463,7 @@ async def test_session_observe_degrades_only_client_ids_on_oversized_tail() -> N
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         session = AntigravitySession("cascade-example", http, connect, server=server)
-        assert await session.observe() == ("idle", frozenset())
+        assert await session.observe() == ("idle", None)
         assert session.server is server
     assert calls == ["GetAllCascadeTrajectories", "GetCascadeTrajectorySteps"]
 
@@ -481,6 +475,8 @@ async def test_session_observe_reads_subagents_from_summaries_without_full_traje
 
     def handle(request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[-1]
+        if method == "GetCascadeTrajectorySteps":
+            return httpx.Response(200, json={})
         calls.append(method)
         assert method == "GetAllCascadeTrajectories"
         return httpx.Response(
@@ -502,10 +498,10 @@ async def test_session_observe_reads_subagents_from_summaries_without_full_traje
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         session = AntigravitySession("cascade-example", http, connect, server=server)
-        assert await session.observe() == ("idle", frozenset())
+        assert await session.observe() == ("idle", {})
         assert [(s.external_id, s.working) for s in session.last_subagents] == [("child-1", True)]
         child_status = "CASCADE_RUN_STATUS_IDLE"
-        assert await session.observe() == ("idle", frozenset())
+        assert await session.observe() == ("idle", {})
         assert session.last_subagents == ()
     assert calls == ["GetAllCascadeTrajectories", "GetAllCascadeTrajectories"]
 
@@ -521,10 +517,10 @@ def test_antigravity_record_reads_a_multi_block_record_to_its_end(tmp_path: Path
     assert record.stat().st_size > 600_000
 
     reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    payloads = reader.read()
+    payloads = read_record(reader)
     assert not reader.at_end
     while not reader.at_end:
-        payloads += reader.read()
+        payloads += read_record(reader)
     assert reader.offset == record.stat().st_size
     assert len([p for p in payloads if isinstance(p, BridgeProjection)]) == 180
 
@@ -561,28 +557,22 @@ def _write_media_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
 def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_path: Path) -> None:
     record, small_png, large_png, missing, outside = _write_media_fixture(tmp_path)
     rows: list[dict[str, object]] = [
-        {
-            "step_index": 1,
-            "source": "USER_EXPLICIT",
-            "type": "USER_INPUT",
-            "status": "DONE",
-            "created_at": "2026-12-21T08:30:51Z",
-            "content": "<USER_REQUEST>\nCheck screenshot\n</USER_REQUEST>",
-            "media": [
+        input_row(
+            1,
+            "Check screenshot",
+            created_at="2026-12-21T08:30:51Z",
+            media=[
                 {"mime_type": "image/png", "uri": str(small_png)},
                 {"mime_type": "image/jpeg", "uri": str(missing)},
                 {"mime_type": "image/png", "uri": str(outside)},
             ],
-        },
-        {
-            "step_index": 2,
-            "source": "USER_EXPLICIT",
-            "type": "USER_INPUT",
-            "status": "DONE",
-            "created_at": "2026-12-21T08:31:00Z",
-            "content": "<USER_REQUEST>\nLarge screenshot\n</USER_REQUEST>",
-            "media": [{"mime_type": "image/png", "uri": str(large_png)}],
-        },
+        ),
+        input_row(
+            2,
+            "Large screenshot",
+            created_at="2026-12-21T08:31:00Z",
+            media=[{"mime_type": "image/png", "uri": str(large_png)}],
+        ),
         {
             "step_index": 3,
             "type": "PLANNER_RESPONSE",
@@ -593,7 +583,7 @@ def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_pat
         },
     ]
     _ = record.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
-    payloads = AntigravityRecord(record, session_id=_BINDING.native_session_id).read()
+    payloads = read_record(AntigravityRecord(record, session_id=_BINDING.native_session_id))
     first, second = (
         p.item
         for p in payloads
@@ -756,7 +746,7 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
     idle_sub = AgySubagentInfo(external_id="sub-2", running=False, label="Done")
 
     restarted = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    _ = restarted.read()
+    _ = read_record(restarted)
     items = restarted.background_items(now=now, active_subagents=(active_sub, idle_sub))
     assert [(item.kind, item.item_id, item.active_workers_count) for item in items] == [
         ("schedule", "cascade-example/task-10", 0),
@@ -781,6 +771,8 @@ async def test_session_observe_extracts_subagents_even_when_main_running() -> No
 
     def handle(request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[-1]
+        if method == "GetCascadeTrajectorySteps":
+            return httpx.Response(200, json={})
         calls.append(method)
         assert method == "GetAllCascadeTrajectories"
         return httpx.Response(
@@ -814,7 +806,7 @@ async def test_session_observe_extracts_subagents_even_when_main_running() -> No
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         session = AntigravitySession("cascade-example", http, connect, server=server)
-        assert await session.observe() == ("running", frozenset())
+        assert await session.observe() == ("running", {})
         assert [(s.external_id, s.label, s.running) for s in session.last_subagents] == [
             ("child-live", "Active Worker", True)
         ]
@@ -861,12 +853,7 @@ async def test_attached_sender_publishes_background_deltas_and_clears_on_unavail
 def test_antigravity_record_projects_authoritative_work_item_timing(tmp_path: Path) -> None:
     record = tmp_path / "transcript_full.jsonl"
     rows: list[dict[str, object]] = [
-        {
-            "type": "USER_INPUT",
-            "status": "DONE",
-            "created_at": "2026-12-21T18:00:05Z",
-            "content": "<USER_REQUEST>Check timing</USER_REQUEST>",
-        },
+        input_row(0, "Check timing", created_at="2026-12-21T18:00:05Z"),
         {
             "type": "PLANNER_RESPONSE",
             "status": "DONE",
@@ -913,7 +900,7 @@ def test_antigravity_record_projects_authoritative_work_item_timing(tmp_path: Pa
     ]
     _ = record.write_text("".join(json.dumps(row) + "\n" for row in rows))
     reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    payloads = reader.read()
+    payloads = read_record(reader)
     items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
     summary = [(item.kind, item.started_at, item.ended_at) for item in items]
     assert summary == [

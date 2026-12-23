@@ -187,7 +187,7 @@ class MemoryBackend:
         return dict(row)
 
     async def caller_exists(self, agent_uuid: str) -> bool:
-        return agent_uuid == "u-405" or agent_uuid in self.agents_by_uuid
+        return agent_uuid == "u-305" or agent_uuid in self.agents_by_uuid
 
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         return agent_uuid in self.agents_by_uuid
@@ -419,7 +419,7 @@ class MemoryBackend:
         self.directory_reads.append((query, context.principal))
         return AgentDirectoryPage[int](
             unavailable_hosts=(),
-            agents=(AgentDirectoryRow(uuid="u-405", alias=405, label="Lead"),),
+            agents=(AgentDirectoryRow(uuid="u-305", alias=305, label="Lead"),),
             next_cursor=None,
             total=1,
         )

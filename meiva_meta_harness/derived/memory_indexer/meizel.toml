@@ -1,9 +1,9 @@
-exports = ["backends", "cli.py", "config.py", "daemon.py", "embeddings", "patrol_status.py", "recall_regression.py", "tests"]
+exports = ["backends", "cli.py", "config.py", "daemon.py", "embeddings", "patrol_status.py", "tests"]
 
 [uses]
 "config.py" = ["backends", "patrol_plan.py"]
 "daemon.py" = ["backends", "cli.py", "config.py", "embeddings", "patrol_plan.py", "patrol_status.py"]
-"tests" = ["cli.py", "config.py", "daemon.py", "patrol_plan.py", "recall_regression.py"]
+"tests" = ["cli.py", "config.py", "daemon.py", "patrol_plan.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -11,4 +11,3 @@ exports = ["backends", "cli.py", "config.py", "daemon.py", "embeddings", "patrol
 
 [roots]
 "daemon.py" = { kinds = ["argv", "clock", "home", "pid"], why = "Service process entry parses its explicit launch flags, reads its API keys from the credentials file named by --credentials-file and the home it runs under before composing its resources; it hands the system timers to its patrol loop; it reads its own pid once to claim its pidfile" }
-"recall_regression.py" = { kinds = ["argv"], why = "The user script entry reads its command line (argv) once, as the process entry" }

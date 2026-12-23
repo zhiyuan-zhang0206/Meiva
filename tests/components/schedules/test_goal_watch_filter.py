@@ -107,7 +107,7 @@ def test_watch_reads_status_until_idle_through_a_host_refusal(
     *reads, _identity, wake = host.requests
     assert reads == [ReadAgentStatus(target=42)] * 3
     assert isinstance(wake, SendToAgent)
-    assert "target an agent idled" in wake.content
+    assert "target agent 42 idled" in wake.content
 
 
 def test_watch_retries_unavailable_as_a_failed_status_observation(

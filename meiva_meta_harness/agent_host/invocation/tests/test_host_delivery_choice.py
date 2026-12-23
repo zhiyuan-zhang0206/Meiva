@@ -37,10 +37,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRo
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurnStatus,
+)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    read_delivery_batches,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
     read_projected_turn_for_inbox,
@@ -241,23 +245,47 @@ async def test_a_session_stopped_before_its_first_input_starts_fresh(tmp_path: P
     assert _launches(config)[1:] == [("new", session)]
 
 
-async def test_a_lost_conversation_halts_after_one_resume(tmp_path: Path) -> None:
+def _session_record(config: HostHarnessConfig) -> Path:
+    ((_, session),) = _launches(config)
+    (record,) = (config.provider_home / "projects").glob(f"*/{session}.jsonl")
+    return record
+
+
+def _refusals(writes: HostLocalWrites) -> list[str]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows = conn.execute(
+            "SELECT payload FROM timeline_items WHERE item_id LIKE 'session-refused:%'"
+        ).fetchall()
+    return [str(payload) for (payload,) in rows]
+
+
+@pytest.mark.parametrize("lost", ["the record", "the last completed turn"])
+async def test_a_record_without_the_last_completed_turn_refuses_the_first_session(
+    tmp_path: Path, lost: str
+) -> None:
     machine = _machine(tmp_path)
     async with _process(machine) as first:
         done = first.accept("First input", InboxDelivery.STEER)
         _ = await _wait_turn(first.writes, done)
-    ((_, session),) = _launches(machine.config)
-    (record,) = (machine.config.provider_home / "projects").glob(f"*/{session}.jsonl")
-    record.unlink()
+    record = _session_record(machine.config)
+    if lost == "the record":
+        record.unlink()
+    else:
+        _ = record.write_text(record.read_text(encoding="utf-8").splitlines(keepends=True)[0])
 
     async with _process(machine) as second:
+        # An Agent nobody uses keeps quiet about it.
+        await second.delivery.quiesce(AGENT)
+        assert _refusals(second.writes) == []
         pending = second.accept("Second input", InboxDelivery.STEER)
         await _wait_until(lambda: AGENT in second.driver.config_halts, "no halt")
         for _ in range(3):
             second.wake.set()
             await asyncio.sleep(0.1)
-        assert _launches(machine.config)[1:] == [("resume", session)]
+        assert _launches(machine.config)[1:] == []
         assert not await second.driver.ready(AGENT)
+        (refusal,) = _refusals(second.writes)
+        assert "The projected turn is missing from its provider record" in refusal
         with AGENT_DB.read(
             second.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:

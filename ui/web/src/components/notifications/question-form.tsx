@@ -16,9 +16,8 @@ export function answerFromDraft(question: QuestionSpec, draft: QuestionDraft): Q
     return draft.text.trim() ? { text: draft.text.trim() } : null;
   }
   // meiva:note
-  // Choosing nothing is allowed in both kinds: a comment alone is a whole answer
-
-  // shared Submit action resolves the batch.
+  // Choosing nothing is allowed in both kinds: a comment alone is a whole answer. A blank draft
+  // becomes a skipped result when the shared Submit action resolves the batch.
   // meiva:link meiva_builtins/features/fleet/docs/questions.md
   const count = draft.optionIds.length;
   if (count > 1 && question.type === "single_select") return null;

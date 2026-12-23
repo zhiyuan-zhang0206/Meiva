@@ -1,0 +1,17 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "origin": "authored sample: only the row format follows this CLI version; every id, time, count and text is invented",
+  "scenario": "the rows of `kill`, then the same session resumed with a third input",
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "stop_reason": "end_turn",
+      "input_tokens": 1,
+      "cache_creation_input_tokens": 21,
+      "cache_read_input_tokens": 111,
+      "output_tokens": 31,
+      "num_turns": 1
+    }
+  ]
+}

@@ -21,6 +21,7 @@ from base.host.env.process_lifecycle import ProcessKind
 
 from .contracts import (
     PROBE_MAX_AGE_S,
+    OffLimitsUnreadableError,
     ProbeUnavailableError,
     Settings,
     StashReport,
@@ -160,14 +161,14 @@ def surface_report(root: str | Path) -> SurfaceReport:
     # Registered trees vs directories under `<root>/.worktrees` — both directions, scoped.
     #
     # `git worktree list` is the only enumeration this tool may act on: a directory is not
-    # evidence that a tree is registered. But the two surfaces can disagree, and before
+    # evidence that a tree is registered. But the two surfaces can disagree, and once
     # nothing looked:
     #
     #   * a registered tree whose directory is gone (a zombie registration — `prune` clears it)
     #   * a directory whose `.git` points *into this repo* but is not registered (a ghost that
     #     holds disk and that no `prune` will ever free)
     #
-    # The scope is the whole point. `~/.meiva/worktrees/` on office-mini holds four healthy
+    # The scope is the whole point. `~/.meiva/worktrees/` can hold healthy
     # worktrees of another checkout, registered in *that* repo; a parent-directory diff
     # would have called them ghosts and a "cleanup" would have deleted live work. So a
     # directory counts only when its `.git` file resolves inside this root's git dir; anything
@@ -210,21 +211,30 @@ def surface_report(root: str | Path) -> SurfaceReport:
     return report
 
 
+def read_holds(settings: Settings) -> dict[str, object]:
+    try:
+        with settings.hold.open(encoding="utf-8") as handle:
+            holds = object_of(json.load, handle)
+    except (OSError, ValueError) as exc:
+        raise OffLimitsUnreadableError(f"cannot read hold file {settings.hold}: {exc}") from exc
+    if not is_object_dict(holds):
+        raise OffLimitsUnreadableError(f"hold file {settings.hold} is not a JSON object")
+    return dict(holds)
+
+
 def held(settings: Settings, name: str) -> str | None:
     # meiva:note
-    # The hold 312 keeps for trees a human declared off-limits, read read-only.
+    # The hold another agent keeps for trees a human declared off-limits, read read-only.
     #
     # A hold is not this tool's state, so it is only consulted — never rewritten; the
     # expired-notice bookkeeping stays where it belongs. Only the probe path can honour it
     # through the probe's own verdict, so the gate consults it directly as well.
-    try:
-        with settings.hold.open(encoding="utf-8") as handle:
-            holds = object_dict(object_of(json.load, handle))
-    except (OSError, ValueError):
+    holds = read_holds(settings)
+    if name not in holds:
         return None
-    entry = holds.get(name)
+    entry = holds[name]
     if not is_object_dict(entry):
-        return None
+        raise OffLimitsUnreadableError(f"hold file {settings.hold}: {name} is not a JSON object")
     expires = entry.get("expires_at")
     if isinstance(expires, str) and expires:
         with suppress(ValueError):
@@ -240,14 +250,14 @@ def never_patterns(settings: Settings) -> list[str]:
     try:
         with settings.never.open(encoding="utf-8") as handle:
             lines = [line.strip() for line in handle]
-    except OSError:
-        return []
+    except (OSError, ValueError) as exc:
+        raise OffLimitsUnreadableError(f"cannot read never-list {settings.never}: {exc}") from exc
     return [line for line in lines if line and not line.startswith("#")]
 
 
 def probe_rows(settings: Settings) -> tuple[list[TreeRow], dict[str, object]]:
     # meiva:note
-    # Read 312's probe from its ledger; return (tree rows, the ledger line that carried them).
+    # Read the probe from its ledger; return (tree rows, the ledger line that carried them).
     #
     # The line — not the rows — carries `probe_sha`/`probe_path`/`repo`, so the
     # caller can record *which* judge ran this round instead of only that one did.

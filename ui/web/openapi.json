@@ -1,0 +1,5030 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Meiva frontend contracts",
+    "version": "1.0.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "ActiveSchedule": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "source": {
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "scheduled",
+              "running",
+              "stopped",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "enum": [
+              "at",
+              "cron",
+              "every"
+            ],
+            "title": "Trigger Kind",
+            "type": "string"
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
+          "run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run At"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "next_launch_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Launch At"
+          }
+        },
+        "required": [
+          "id",
+          "external_id",
+          "source",
+          "name",
+          "status",
+          "trigger_kind",
+          "cron_expr",
+          "interval_seconds",
+          "run_at",
+          "timezone",
+          "next_launch_at"
+        ],
+        "title": "ActiveSchedule",
+        "type": "object"
+      },
+      "AdvanceChatSeen": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "advance_chat_seen",
+            "title": "Action",
+            "type": "string"
+          },
+          "up_to_seq": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Up To Seq",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "up_to_seq"
+        ],
+        "title": "AdvanceChatSeen",
+        "type": "object"
+      },
+      "AgentAlias": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "AgentCost": {
+        "description": "Usage-time price and reported tokens for one agent over the requested window.",
+        "properties": {
+          "cost_usd": {
+            "minimum": 0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "cost_usd_api": {
+            "description": "API calls valued at their usage-time USD list prices.",
+            "minimum": 0,
+            "title": "Cost Usd Api",
+            "type": "number"
+          },
+          "cost_usd_subscription": {
+            "description": "List value the calls a subscription covered would have cost; not money owed.",
+            "minimum": 0,
+            "title": "Cost Usd Subscription",
+            "type": "number"
+          },
+          "unpriced_calls": {
+            "minimum": 0,
+            "title": "Unpriced Calls",
+            "type": "integer"
+          },
+          "unpriced_calls_api": {
+            "description": "Metered calls with no usage-time price snapshot; they contribute 0.",
+            "minimum": 0,
+            "title": "Unpriced Calls Api",
+            "type": "integer"
+          },
+          "unpriced_calls_subscription": {
+            "description": "Subscription-covered calls with no usage-time price snapshot; they contribute 0.",
+            "minimum": 0,
+            "title": "Unpriced Calls Subscription",
+            "type": "integer"
+          },
+          "llm_calls": {
+            "minimum": 0,
+            "title": "Llm Calls",
+            "type": "integer"
+          },
+          "incomplete_usage_reports": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Incomplete Usage Reports",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "minimum": 0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "minimum": 0,
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "tokens_cached": {
+            "minimum": 0,
+            "title": "Tokens Cached",
+            "type": "integer"
+          },
+          "tokens_reasoning": {
+            "minimum": 0,
+            "title": "Tokens Reasoning",
+            "type": "integer"
+          },
+          "cache_hit_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Pct"
+          }
+        },
+        "required": [
+          "cost_usd",
+          "cost_usd_api",
+          "cost_usd_subscription",
+          "unpriced_calls",
+          "unpriced_calls_api",
+          "unpriced_calls_subscription",
+          "llm_calls",
+          "tokens_in",
+          "tokens_out",
+          "tokens_cached",
+          "tokens_reasoning",
+          "cache_hit_pct"
+        ],
+        "title": "AgentCost",
+        "type": "object"
+      },
+      "AgentInspectStatistics": {
+        "description": "Window-dependent usage of one agent, read from the usage ledger.\n\n``window_hours`` identifies the requested view; ``applied_window_hours`` echoes the served hour window.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "integer"
+          },
+          "window_hours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatsWindowHours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applied_window_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied Window Hours"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/AgentCost"
+          }
+        },
+        "required": [
+          "agent_id",
+          "cost"
+        ],
+        "title": "AgentInspectStatistics",
+        "type": "object"
+      },
+      "AgentLivenessState": {
+        "enum": [
+          "working",
+          "active",
+          "idle",
+          "unavailable"
+        ],
+        "type": "string"
+      },
+      "AgentRoster": {
+        "additionalProperties": false,
+        "description": "The browser roster and any hosts its read could not reach.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/LiveRosterAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "unavailable_hosts": {
+            "$ref": "#/components/schemas/UnavailableHosts"
+          }
+        },
+        "required": [
+          "agents",
+          "unavailable_hosts"
+        ],
+        "title": "AgentRoster",
+        "type": "object"
+      },
+      "AgentStepsSnapshot": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "else": {
+              "properties": {
+                "goal": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "goal"
+              ]
+            },
+            "if": {
+              "properties": {
+                "steps": {
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "steps"
+              ]
+            },
+            "then": {
+              "properties": {
+                "goal": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "goal"
+              ]
+            }
+          }
+        ],
+        "properties": {
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepItem"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "max_visible_items": {
+            "default": 6,
+            "maximum": 30,
+            "minimum": 1,
+            "title": "Max Visible Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "goal",
+          "steps",
+          "updated_at",
+          "max_visible_items"
+        ],
+        "title": "AgentStepsSnapshot",
+        "type": "object"
+      },
+      "AnswerQuestions": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "title": "Expected Ids",
+            "type": "array"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionResult"
+            },
+            "minItems": 1,
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expected_ids",
+          "results"
+        ],
+        "title": "AnswerQuestions",
+        "type": "object"
+      },
+      "AttachedSendReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "operation_key": {
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "inbox_id": {
+            "$ref": "#/components/schemas/InboxId"
+          },
+          "inbox_operation_id": {
+            "title": "Inbox Operation Id",
+            "type": "string"
+          },
+          "inserted": {
+            "title": "Inserted",
+            "type": "boolean"
+          },
+          "attachment_payload": {
+            "title": "Attachment Payload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "operation_key",
+          "digest",
+          "inbox_id",
+          "inbox_operation_id",
+          "inserted",
+          "attachment_payload"
+        ],
+        "title": "AttachedSendReceipt",
+        "type": "object"
+      },
+      "AttachmentDiscarded": {
+        "additionalProperties": false,
+        "properties": {
+          "discarded": {
+            "const": true,
+            "default": true,
+            "title": "Discarded",
+            "type": "boolean"
+          }
+        },
+        "title": "AttachmentDiscarded",
+        "type": "object"
+      },
+      "AttachmentId": {
+        "format": "uuid4",
+        "type": "string"
+      },
+      "AttachmentIds": {
+        "items": {
+          "$ref": "#/components/schemas/AttachmentId"
+        },
+        "maxItems": 16,
+        "type": "array"
+      },
+      "AttachmentInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AttachmentId"
+          },
+          "name": {
+            "pattern": "^[^/\\\\\\x00-\\x1f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "exclusiveMinimum": 0,
+            "maximum": 52428800,
+            "title": "Size",
+            "type": "integer"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "content_type"
+        ],
+        "title": "AttachmentInfo",
+        "type": "object"
+      },
+      "AttachmentStaged": {
+        "additionalProperties": false,
+        "properties": {
+          "received": {
+            "maximum": 52428800,
+            "minimum": 0,
+            "title": "Received",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "received"
+        ],
+        "title": "AttachmentStaged",
+        "type": "object"
+      },
+      "AttachmentWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AttachmentId"
+          },
+          "name": {
+            "pattern": "^[^/\\\\\\x00-\\x1f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "exclusiveMinimum": 0,
+            "maximum": 52428800,
+            "title": "Size",
+            "type": "integer"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "data": {
+            "title": "Data",
+            "type": "string"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "content_type",
+          "data",
+          "next_offset"
+        ],
+        "title": "AttachmentWindow",
+        "type": "object"
+      },
+      "AttentionFocusIn": {
+        "additionalProperties": false,
+        "description": "One change of what the console shows the user, or the same state again as a heartbeat. The unload beacon sends the same body as an application/json Blob.",
+        "properties": {
+          "client_id": {
+            "description": "Per-tab random id.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Client Id",
+            "type": "string"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent in view, or null when the user looks at no agent.",
+            "title": "Agent Id"
+          }
+        },
+        "required": [
+          "client_id",
+          "agent_id"
+        ],
+        "title": "AttentionFocusIn",
+        "type": "object"
+      },
+      "AuthAck": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "AuthAck",
+        "type": "object"
+      },
+      "AuthCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "authenticated": {
+            "title": "Authenticated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "authenticated"
+        ],
+        "title": "AuthCheck",
+        "type": "object"
+      },
+      "BrowserError": {
+        "additionalProperties": false,
+        "not": {
+          "properties": {
+            "error": {
+              "type": "null"
+            },
+            "code": {
+              "type": "null"
+            }
+          },
+          "type": "object"
+        },
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryable"
+          }
+        },
+        "title": "BrowserError",
+        "type": "object"
+      },
+      "CancelTurnReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "turn_id": {
+            "$ref": "#/components/schemas/LiveTurnID"
+          },
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent",
+          "turn_id",
+          "cancel_requested"
+        ],
+        "title": "CancelTurnReceipt",
+        "type": "object"
+      },
+      "ChatViewReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "chat_view": {
+            "$ref": "#/components/schemas/ChatViewState"
+          }
+        },
+        "required": [
+          "agent",
+          "chat_view"
+        ],
+        "title": "ChatViewReceipt",
+        "type": "object"
+      },
+      "ChatViewState": {
+        "additionalProperties": false,
+        "properties": {
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          },
+          "seen_seq": {
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Seen Seq",
+            "type": "string"
+          },
+          "manual_unread_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Unread Revision"
+          },
+          "has_open_question": {
+            "title": "Has Open Question",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hidden",
+          "unread",
+          "seen_seq",
+          "manual_unread_revision",
+          "has_open_question"
+        ],
+        "title": "ChatViewState",
+        "type": "object"
+      },
+      "ChatViewWrite": {
+        "discriminator": {
+          "mapping": {
+            "advance_chat_seen": "#/components/schemas/AdvanceChatSeen",
+            "clear_chat_unread": "#/components/schemas/ClearChatUnread",
+            "mark_chat_unread": "#/components/schemas/MarkChatUnread",
+            "set_chat_visibility": "#/components/schemas/SetChatVisibility"
+          },
+          "propertyName": "action"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SetChatVisibility"
+          },
+          {
+            "$ref": "#/components/schemas/AdvanceChatSeen"
+          },
+          {
+            "$ref": "#/components/schemas/MarkChatUnread"
+          },
+          {
+            "$ref": "#/components/schemas/ClearChatUnread"
+          }
+        ]
+      },
+      "ChoiceQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "note_suggestion": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Suggestion"
+          },
+          "type": {
+            "enum": [
+              "single_select",
+              "multi_select"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Options",
+            "type": "array"
+          },
+          "allow_other": {
+            "const": false,
+            "default": false,
+            "description": "Other is not an option.",
+            "title": "Allow Other",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "options"
+        ],
+        "title": "ChoiceQuestion",
+        "type": "object"
+      },
+      "ClearChatUnread": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "clear_chat_unread",
+            "title": "Action",
+            "type": "string"
+          },
+          "observed_revision": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Observed Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "observed_revision"
+        ],
+        "title": "ClearChatUnread",
+        "type": "object"
+      },
+      "CommandItem": {
+        "additionalProperties": false,
+        "description": "One composer command, as surfaced in the `/`-autocomplete: name +\ndescription + `instruction_hint` (placeholder for the single natural-language\ninstruction typed after the name). The body is intentionally absent —\nexpansion happens server-side in the agent's claim node, so the template\nnever reaches the browser.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "instruction_hint": {
+            "title": "Instruction Hint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "instruction_hint"
+        ],
+        "title": "CommandItem",
+        "type": "object"
+      },
+      "CommandsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/components/schemas/CommandItem"
+            },
+            "title": "Commands",
+            "type": "array"
+          }
+        },
+        "required": [
+          "commands"
+        ],
+        "title": "CommandsResponse",
+        "type": "object"
+      },
+      "CompactQueuedReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "compact_queued",
+            "title": "Kind",
+            "type": "string"
+          },
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "operation_key": {
+            "title": "Operation Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "agent",
+          "operation_key"
+        ],
+        "title": "CompactQueuedReceipt",
+        "type": "object"
+      },
+      "CreateAgentHarness": {
+        "$ref": "#/components/schemas/Harness"
+      },
+      "CreateAgentHarnessOption": {
+        "additionalProperties": false,
+        "description": "Launchability and probed models for one harness on one host.",
+        "properties": {
+          "harness": {
+            "$ref": "#/components/schemas/CreateAgentHarness"
+          },
+          "launchable": {
+            "title": "Launchable",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "models": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CreateAgentModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "harness",
+          "launchable"
+        ],
+        "title": "CreateAgentHarnessOption",
+        "type": "object"
+      },
+      "CreateAgentMachineRow": {
+        "additionalProperties": false,
+        "description": "One machine entry in the browser's create-agent options response.",
+        "properties": {
+          "node": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Node",
+            "type": "string"
+          },
+          "local": {
+            "title": "Local",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "responding",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "harnesses": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CreateAgentHarnessOption"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "node",
+          "local",
+          "state"
+        ],
+        "title": "CreateAgentMachineRow",
+        "type": "object"
+      },
+      "CreateAgentModelOption": {
+        "additionalProperties": false,
+        "description": "One selectable model and its probed reasoning-effort ladder.",
+        "properties": {
+          "id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "reasoning_effort_options": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoning Effort Options",
+            "type": "array"
+          },
+          "reasoning_effort_default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort Default"
+          },
+          "missing_credential": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Credential"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "CreateAgentModelOption",
+        "type": "object"
+      },
+      "CreateAgentOptionsSnapshot": {
+        "additionalProperties": false,
+        "description": "Machines, harnesses, models, and effort options returned to the browser.",
+        "properties": {
+          "machines": {
+            "items": {
+              "$ref": "#/components/schemas/CreateAgentMachineRow"
+            },
+            "title": "Machines",
+            "type": "array"
+          },
+          "unavailable_hosts": {
+            "$ref": "#/components/schemas/UnavailableHosts",
+            "default": []
+          }
+        },
+        "required": [
+          "machines"
+        ],
+        "title": "CreateAgentOptionsSnapshot",
+        "type": "object"
+      },
+      "CreateAgentResult": {
+        "additionalProperties": false,
+        "description": "Created Agent identity returned after durable registration and activation.",
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAlias"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "node": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Node",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/CreateAgentHarness"
+          },
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Model",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "agent",
+          "alias",
+          "node",
+          "harness",
+          "model"
+        ],
+        "title": "CreateAgentResult",
+        "type": "object"
+      },
+      "CreateAgentSubmission": {
+        "additionalProperties": false,
+        "description": "User request to create a new top-level Agent on a selected host.",
+        "properties": {
+          "machine": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Machine",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/CreateAgentHarness"
+          },
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Model",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "label": {
+            "$ref": "#/components/schemas/LabelText",
+            "default": ""
+          }
+        },
+        "required": [
+          "machine",
+          "harness",
+          "model"
+        ],
+        "title": "CreateAgentSubmission",
+        "type": "object"
+      },
+      "FileRoot": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "workspace",
+              "home",
+              "machine"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "agent_id"
+        ],
+        "title": "FileRoot",
+        "type": "object"
+      },
+      "Harness": {
+        "enum": [
+          "meiva",
+          "claude_code",
+          "codex",
+          "antigravity"
+        ],
+        "title": "Harness",
+        "type": "string"
+      },
+      "HarnessNoteDescriptor": {
+        "additionalProperties": false,
+        "description": "Declarative display metadata for one Meta Harness or Harness `system_note` type.",
+        "properties": {
+          "layer": {
+            "enum": [
+              "meta_harness",
+              "harness"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note_type": {
+            "$ref": "#/components/schemas/NoteTypeKey"
+          },
+          "label": {
+            "$ref": "#/components/schemas/NoteLabel"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/NoteIconKey"
+          }
+        },
+        "required": [
+          "layer",
+          "note_type",
+          "label",
+          "icon"
+        ],
+        "title": "HarnessNoteDescriptor",
+        "type": "object"
+      },
+      "HostAttentionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "switches": {
+            "minimum": 0,
+            "title": "Switches",
+            "type": "integer"
+          },
+          "looks": {
+            "minimum": 0,
+            "title": "Looks",
+            "type": "integer"
+          },
+          "glances": {
+            "minimum": 0,
+            "title": "Glances",
+            "type": "integer"
+          },
+          "looks_without_message": {
+            "minimum": 0,
+            "title": "Looks Without Message",
+            "type": "integer"
+          },
+          "focused_seconds": {
+            "minimum": 0,
+            "title": "Focused Seconds",
+            "type": "number"
+          },
+          "mean_look_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Look Seconds"
+          },
+          "quiet_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quiet Seconds"
+          },
+          "messages": {
+            "minimum": 0,
+            "title": "Messages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "switches",
+          "looks",
+          "glances",
+          "looks_without_message",
+          "focused_seconds",
+          "mean_look_seconds",
+          "quiet_seconds",
+          "messages"
+        ],
+        "title": "HostAttentionSummary",
+        "type": "object"
+      },
+      "HostChatQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "source_item_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Source Item Id",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_item_id",
+          "role",
+          "text"
+        ],
+        "title": "HostChatQuote",
+        "type": "object"
+      },
+      "HostScheduleEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "schedule_key": {
+            "title": "Schedule Key",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HostScheduleScope"
+          },
+          "scope_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Agent"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "action": {
+            "enum": [
+              "message",
+              "script"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "created_by_agent_uuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Agent Uuid"
+          },
+          "created_by_alias": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Alias"
+          },
+          "trigger_kind": {
+            "$ref": "#/components/schemas/TriggerKind"
+          },
+          "run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run At"
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "title": "Timeout Seconds",
+            "type": "integer"
+          },
+          "next_launch_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Launch At"
+          }
+        },
+        "required": [
+          "schedule_key",
+          "host",
+          "scope",
+          "id",
+          "name",
+          "action",
+          "enabled",
+          "status",
+          "trigger_kind",
+          "timezone",
+          "timeout_seconds"
+        ],
+        "title": "HostScheduleEntry",
+        "type": "object"
+      },
+      "HostScheduleScope": {
+        "enum": [
+          "machine",
+          "local_agent"
+        ],
+        "type": "string"
+      },
+      "HostScheduleScopeIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HostScheduleScope"
+          },
+          "scope_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Agent"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "scope",
+          "reason"
+        ],
+        "title": "HostScheduleScopeIssue",
+        "type": "object"
+      },
+      "HostScheduleTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HostScheduleScope"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9223372036854775807,
+            "title": "Id",
+            "type": "integer"
+          },
+          "scope_agent": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Agent"
+          }
+        },
+        "required": [
+          "host",
+          "scope",
+          "id"
+        ],
+        "title": "HostScheduleTarget",
+        "type": "object"
+      },
+      "HostSchedulesSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/HostScheduleEntry"
+            },
+            "title": "Schedules",
+            "type": "array"
+          },
+          "unavailable_hosts": {
+            "$ref": "#/components/schemas/UnavailableHosts"
+          },
+          "unavailable_scopes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HostScheduleScopeIssue"
+            },
+            "title": "Unavailable Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "observed_at",
+          "schedules",
+          "unavailable_hosts"
+        ],
+        "title": "HostSchedulesSnapshot",
+        "type": "object"
+      },
+      "HostTurnActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "title": "Agents",
+            "type": "integer"
+          },
+          "started": {
+            "title": "Started",
+            "type": "integer"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agents",
+          "started",
+          "completed",
+          "failed"
+        ],
+        "title": "HostTurnActivity",
+        "type": "object"
+      },
+      "HostUsageWindow": {
+        "enum": [
+          0,
+          1,
+          6,
+          24,
+          72,
+          168,
+          720
+        ],
+        "type": "integer"
+      },
+      "ImageDimensions": {
+        "additionalProperties": false,
+        "properties": {
+          "width": {
+            "exclusiveMinimum": 0,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "exclusiveMinimum": 0,
+            "title": "Height",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "ImageDimensions",
+        "type": "object"
+      },
+      "InboxDelivery": {
+        "enum": [
+          "steer",
+          "queue"
+        ],
+        "title": "InboxDelivery",
+        "type": "string"
+      },
+      "InboxId": {
+        "exclusiveMinimum": 0,
+        "maximum": 9223372036854775807,
+        "type": "integer"
+      },
+      "InboxSubmission": {
+        "additionalProperties": false,
+        "description": "The browser inbox body specialized with the agent submission types.",
+        "properties": {
+          "operation_key": {
+            "minLength": 1,
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostChatQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attachment_ids": {
+            "$ref": "#/components/schemas/AttachmentIds"
+          }
+        },
+        "required": [
+          "operation_key",
+          "content"
+        ],
+        "title": "InboxSubmission",
+        "type": "object"
+      },
+      "ItemDeltaFrame": {
+        "additionalProperties": false,
+        "description": "Ephemeral streaming text delta frame keyed by `item_id`, `base_rev`, and `delta_seq`.",
+        "properties": {
+          "type": {
+            "const": "item_delta",
+            "default": "item_delta",
+            "title": "Type",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "base_rev": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Base Rev",
+            "type": "string"
+          },
+          "delta_seq": {
+            "minimum": 1,
+            "title": "Delta Seq",
+            "type": "integer"
+          },
+          "delta": {
+            "title": "Delta",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "base_rev",
+          "delta_seq",
+          "delta"
+        ],
+        "title": "ItemDeltaFrame",
+        "type": "object"
+      },
+      "ItemUpsertFrame": {
+        "additionalProperties": false,
+        "description": "Durable insert/update/terminal overwrite or reconnect catch-up frame.",
+        "properties": {
+          "type": {
+            "const": "item_upsert",
+            "default": "item_upsert",
+            "title": "Type",
+            "type": "string"
+          },
+          "rev": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Rev",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/TimelineItemV4"
+          },
+          "delta_seq": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Seq"
+          }
+        },
+        "required": [
+          "rev",
+          "item"
+        ],
+        "title": "ItemUpsertFrame",
+        "type": "object"
+      },
+      "LabelResult": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid",
+            "title": "Agent",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "agent",
+          "label"
+        ],
+        "title": "LabelResult",
+        "type": "object"
+      },
+      "LabelSubmission": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/LabelText"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "LabelSubmission",
+        "type": "object"
+      },
+      "LabelText": {
+        "maxLength": 256,
+        "type": "string"
+      },
+      "LiveAgentParent": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "title": "LiveAgentParent",
+        "type": "object"
+      },
+      "LiveContextUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "used_tokens": {
+            "minimum": 0,
+            "title": "Used Tokens",
+            "type": "integer"
+          },
+          "window_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Tokens"
+          }
+        },
+        "required": [
+          "used_tokens"
+        ],
+        "title": "LiveContextUsage",
+        "type": "object"
+      },
+      "LiveHostModel": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/_DisplayText"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "reasoning_effort"
+        ],
+        "title": "LiveHostModel",
+        "type": "object"
+      },
+      "LiveHostUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "unavailable_hosts": {
+            "$ref": "#/components/schemas/UnavailableHosts"
+          },
+          "scope": {
+            "const": "live_host_usage",
+            "default": "live_host_usage",
+            "title": "Scope",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "window_hours": {
+            "$ref": "#/components/schemas/HostUsageWindow"
+          },
+          "recording_since": {
+            "format": "date-time",
+            "title": "Recording Since",
+            "type": "string"
+          },
+          "activity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostTurnActivity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatsTokens"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "subscription_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscription Cost Usd"
+          },
+          "openai_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openai Cost Usd"
+          },
+          "anthropic_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anthropic Cost Usd"
+          },
+          "google_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Cost Usd"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostAttentionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "unavailable_hosts",
+          "node",
+          "as_of",
+          "window_hours",
+          "recording_since",
+          "activity",
+          "running"
+        ],
+        "title": "LiveHostUsage",
+        "type": "object"
+      },
+      "LiveNodeID": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "LiveOperations": {
+        "additionalProperties": false,
+        "properties": {
+          "stop": {
+            "title": "Stop",
+            "type": "boolean"
+          },
+          "attachments": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachments"
+          },
+          "workspace_files": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Files"
+          }
+        },
+        "required": [
+          "stop"
+        ],
+        "title": "LiveOperations",
+        "type": "object"
+      },
+      "LiveRosterAgent": {
+        "additionalProperties": false,
+        "description": "One visible hosted or external agent in the browser roster.",
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/_RosterHarness"
+          },
+          "node": {
+            "$ref": "#/components/schemas/LiveNodeID"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/LiveOperations"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "idling"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "chat_view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatViewState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_schedules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ActiveSchedule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Schedules"
+          },
+          "host_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveHostModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subagents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveSubagent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagents"
+          },
+          "shells": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveShell"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shells"
+          },
+          "active_shells_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Shells Count",
+            "type": "integer"
+          },
+          "active_workers_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workers Count"
+          },
+          "working": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "liveness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentLivenessState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_descendants_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Descendants Count"
+          },
+          "active_hidden_descendants_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Hidden Descendants Count"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveAgentParent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cluster",
+                  "external"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spawned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spawned At"
+          }
+        },
+        "required": [
+          "agent",
+          "harness",
+          "node",
+          "capabilities",
+          "alias"
+        ],
+        "title": "LiveRosterAgent",
+        "type": "object"
+      },
+      "LiveShell": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "pattern": "^(?:shell|harness):[A-Za-z0-9_.:-]{1,128}$",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "shell",
+            "default": "shell",
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "default": "platform",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "const": "running",
+            "default": "running",
+            "title": "Status",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "inspectable": {
+            "default": false,
+            "title": "Inspectable",
+            "type": "boolean"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "shell_session_id": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell Session Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "title": "LiveShell",
+        "type": "object"
+      },
+      "LiveSubagent": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "default": "platform",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "idling"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/_RosterHarness"
+          },
+          "node": {
+            "minLength": 1,
+            "title": "Node",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "last_active_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active At"
+          },
+          "display_to_user": {
+            "default": false,
+            "title": "Display To User",
+            "type": "boolean"
+          },
+          "active_shells_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Shells Count",
+            "type": "integer"
+          },
+          "active_schedules_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Schedules Count",
+            "type": "integer"
+          },
+          "active_workers_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Workers Count",
+            "type": "integer"
+          },
+          "working": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "liveness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentLivenessState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_live_schedule": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Live Schedule"
+          },
+          "has_live_background": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Live Background"
+          },
+          "active_descendants_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Descendants Count"
+          },
+          "active_hidden_descendants_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Hidden Descendants Count"
+          }
+        },
+        "required": [
+          "status",
+          "harness",
+          "node"
+        ],
+        "title": "LiveSubagent",
+        "type": "object"
+      },
+      "LiveSubscriptionBalances": {
+        "additionalProperties": false,
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionBalance"
+            },
+            "maxItems": 128,
+            "title": "Entries",
+            "type": "array"
+          },
+          "unavailable_hosts": {
+            "$ref": "#/components/schemas/UnavailableHosts"
+          }
+        },
+        "required": [
+          "observed_at",
+          "entries",
+          "unavailable_hosts"
+        ],
+        "title": "LiveSubscriptionBalances",
+        "type": "object"
+      },
+      "LiveTurnID": {
+        "maxLength": 256,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "type": "string"
+      },
+      "MarkChatUnread": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "mark_chat_unread",
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "MarkChatUnread",
+        "type": "object"
+      },
+      "NodeObservationState": {
+        "enum": [
+          "responding",
+          "unavailable",
+          "unverified"
+        ],
+        "type": "string"
+      },
+      "NodeServiceKind": {
+        "enum": [
+          "entry_gateway",
+          "local_agent_host",
+          "agent_host_peer"
+        ],
+        "type": "string"
+      },
+      "NodeServiceState": {
+        "enum": [
+          "responding",
+          "unavailable",
+          "unverified"
+        ],
+        "type": "string"
+      },
+      "NodeStatusObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeObservationState"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/NodeStatusService"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "agent_count": {
+            "title": "Agent Count",
+            "type": "null"
+          },
+          "up_since_at": {
+            "title": "Up Since At",
+            "type": "null"
+          }
+        },
+        "required": [
+          "node",
+          "state",
+          "observed_at",
+          "services"
+        ],
+        "title": "NodeStatusObservation",
+        "type": "object"
+      },
+      "NodeStatusService": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "$ref": "#/components/schemas/NodeServiceKind"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeServiceState"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "state",
+          "observed_at"
+        ],
+        "title": "NodeStatusService",
+        "type": "object"
+      },
+      "NodeStatusSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "const": "live_node_hosts",
+            "default": "live_node_hosts",
+            "title": "Scope",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeStatusObservation"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "unavailable_hosts": {
+            "$ref": "#/components/schemas/UnavailableHosts"
+          },
+          "full_cluster_status": {
+            "const": "unavailable",
+            "default": "unavailable",
+            "title": "Full Cluster Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observed_at",
+          "nodes",
+          "unavailable_hosts"
+        ],
+        "title": "NodeStatusSnapshot",
+        "type": "object"
+      },
+      "NoteIconKey": {
+        "pattern": "^[a-z][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "NoteLabel": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "NoteTypeKey": {
+        "pattern": "^[a-z][a-z0-9_]{0,63}$",
+        "type": "string"
+      },
+      "Notification": {
+        "additionalProperties": false,
+        "description": "One on-screen notification, identified by a stable opaque tag.",
+        "properties": {
+          "tag": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Tag",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationKind"
+          },
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAlias"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          }
+        },
+        "required": [
+          "tag",
+          "kind",
+          "agent",
+          "alias",
+          "subject",
+          "body"
+        ],
+        "title": "Notification",
+        "type": "object"
+      },
+      "NotificationKind": {
+        "enum": [
+          "question",
+          "unread"
+        ],
+        "type": "string"
+      },
+      "NotificationSnapshot": {
+        "additionalProperties": false,
+        "description": "The complete current notification set.\n\nTags are unique and sorted so consecutive snapshots compare as one canonical\nvalue on the wire and in every client.",
+        "properties": {
+          "notifications": {
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "title": "Notifications",
+            "type": "array"
+          },
+          "unavailable_hosts": {
+            "$ref": "#/components/schemas/UnavailableHosts"
+          }
+        },
+        "required": [
+          "notifications",
+          "unavailable_hosts"
+        ],
+        "title": "NotificationSnapshot",
+        "type": "object"
+      },
+      "OpenQuestionsFeed": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/PendingQuestion"
+            },
+            "title": "Open",
+            "type": "array"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "OpenQuestionsFeed",
+        "type": "object"
+      },
+      "PendingQuestion": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "question": {
+            "discriminator": {
+              "mapping": {
+                "multi_select": "#/components/schemas/ChoiceQuestion",
+                "single_select": "#/components/schemas/ChoiceQuestion",
+                "text": "#/components/schemas/TextQuestion"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChoiceQuestion"
+              },
+              {
+                "$ref": "#/components/schemas/TextQuestion"
+              }
+            ],
+            "title": "Question"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "content",
+          "question",
+          "created_at"
+        ],
+        "title": "PendingQuestion",
+        "type": "object"
+      },
+      "QuestionAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "option_ids": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Option Ids",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          }
+        },
+        "title": "QuestionAnswer",
+        "type": "object"
+      },
+      "QuestionAnswerReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "operation_key": {
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "inbox_id": {
+            "$ref": "#/components/schemas/InboxId"
+          }
+        },
+        "required": [
+          "agent",
+          "operation_key",
+          "inbox_id"
+        ],
+        "title": "QuestionAnswerReceipt",
+        "type": "object"
+      },
+      "QuestionOption": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "QuestionOption",
+        "type": "object"
+      },
+      "QuestionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "minimum": 1,
+            "title": "Id",
+            "type": "integer"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "QuestionResult",
+        "type": "object"
+      },
+      "QuestionSubmission": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_key": {
+            "minLength": 1,
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "answers": {
+            "$ref": "#/components/schemas/AnswerQuestions"
+          }
+        },
+        "required": [
+          "operation_key",
+          "answers"
+        ],
+        "title": "QuestionSubmission",
+        "type": "object"
+      },
+      "QuestionsChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "questions_changed",
+            "title": "Code",
+            "type": "string"
+          },
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/PendingQuestion"
+            },
+            "title": "Open",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "open"
+        ],
+        "title": "QuestionsChanged",
+        "type": "object"
+      },
+      "QuestionsStepsFrame": {
+        "additionalProperties": false,
+        "description": "Which questions are open and when the steps last changed. Sent like `RunStateFrame`.\n\nIt names the contents and leaves them out: open questions can be larger than one frame may\nbe. A page that holds something else reads them again.",
+        "properties": {
+          "type": {
+            "const": "questions_steps",
+            "default": "questions_steps",
+            "title": "Type",
+            "type": "string"
+          },
+          "open_question_ids": {
+            "items": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "title": "Open Question Ids",
+            "type": "array"
+          },
+          "steps_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps Updated At"
+          }
+        },
+        "required": [
+          "open_question_ids",
+          "steps_updated_at"
+        ],
+        "title": "QuestionsStepsFrame",
+        "type": "object"
+      },
+      "Quote": {
+        "additionalProperties": false,
+        "properties": {
+          "source_agent_id": {
+            "exclusiveMinimum": 0,
+            "title": "Source Agent Id",
+            "type": "integer"
+          },
+          "source_item_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Source Item Id",
+            "type": "string"
+          },
+          "source_message_id": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Message Id"
+          },
+          "source_inbound_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Inbound Id"
+          },
+          "source_block_idx": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Block Idx"
+          },
+          "author": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Author",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "source_seq": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Seq"
+          }
+        },
+        "required": [
+          "source_agent_id",
+          "source_item_id",
+          "author",
+          "text"
+        ],
+        "title": "Quote",
+        "type": "object"
+      },
+      "ResyncFrame": {
+        "additionalProperties": false,
+        "description": "Signals that the client must discard streaming buffers and refetch a snapshot page.",
+        "properties": {
+          "type": {
+            "const": "resync",
+            "default": "resync",
+            "title": "Type",
+            "type": "string"
+          },
+          "head_seq": {
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Head Seq",
+            "type": "string"
+          },
+          "head_rev": {
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Head Rev",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ResyncReason"
+          }
+        },
+        "required": [
+          "head_seq",
+          "head_rev",
+          "reason"
+        ],
+        "title": "ResyncFrame",
+        "type": "object"
+      },
+      "ResyncReason": {
+        "enum": [
+          "cursor_ahead",
+          "cursor_behind",
+          "slow_consumer"
+        ],
+        "type": "string"
+      },
+      "RunStateFrame": {
+        "additionalProperties": false,
+        "description": "Whether the Agent runs, and in which turn. Sent first on every stream, then on each change.\n\nAn attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`.",
+        "properties": {
+          "type": {
+            "const": "run_state",
+            "default": "run_state",
+            "title": "Type",
+            "type": "string"
+          },
+          "active_turn_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Turn Id"
+          },
+          "run_status": {
+            "enum": [
+              "running",
+              "idle",
+              "unavailable"
+            ],
+            "title": "Run Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_status"
+        ],
+        "title": "RunStateFrame",
+        "type": "object"
+      },
+      "ScheduleDeleteReply": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "deleted",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ScheduleDeleteReply",
+        "type": "object"
+      },
+      "ScheduleLogsView": {
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "lines"
+        ],
+        "title": "ScheduleLogsView",
+        "type": "object"
+      },
+      "ScheduleRunView": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "ran_at": {
+            "format": "date-time",
+            "title": "Ran At",
+            "type": "string"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled For"
+          }
+        },
+        "required": [
+          "id",
+          "ran_at",
+          "ok",
+          "agent_id",
+          "note"
+        ],
+        "title": "ScheduleRunView",
+        "type": "object"
+      },
+      "SdkCall": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "count"
+        ],
+        "title": "SdkCall",
+        "type": "object"
+      },
+      "SendReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "operation_key": {
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "inbox_id": {
+            "$ref": "#/components/schemas/InboxId"
+          },
+          "inbox_operation_id": {
+            "title": "Inbox Operation Id",
+            "type": "string"
+          },
+          "inserted": {
+            "title": "Inserted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent",
+          "operation_key",
+          "digest",
+          "inbox_id",
+          "inbox_operation_id",
+          "inserted"
+        ],
+        "title": "SendReceipt",
+        "type": "object"
+      },
+      "SetChatVisibility": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "set_chat_visibility",
+            "title": "Action",
+            "type": "string"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "hidden"
+        ],
+        "title": "SetChatVisibility",
+        "type": "object"
+      },
+      "StatsTokens": {
+        "description": "`/api/stats/dashboard` token sub-section — windowed LLM usage aggregation.\n\n`cache_hit_pct` uses only input with cache metering, rounded to 2 decimals;\nnonzero input with no cache metering produces null.\ninput=0 degrades to 0 to avoid div-by-zero.",
+        "properties": {
+          "input": {
+            "minimum": 0,
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "minimum": 0,
+            "title": "Output",
+            "type": "integer"
+          },
+          "cache_read": {
+            "minimum": 0,
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cache_hit_pct": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Pct"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_hit_pct"
+        ],
+        "title": "StatsTokens",
+        "type": "object"
+      },
+      "StatsWindowHours": {
+        "enum": [
+          0,
+          1,
+          6,
+          24,
+          72,
+          168,
+          720
+        ],
+        "title": "StatsWindowHours",
+        "type": "integer"
+      },
+      "StepItem": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "done",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "format": "date-time",
+            "title": "Status Changed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "status_changed_at"
+        ],
+        "title": "StepItem",
+        "type": "object"
+      },
+      "SubscriptionAccountID": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+        "type": "string"
+      },
+      "SubscriptionBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/SubscriptionAccountID"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/SubscriptionProvider"
+          },
+          "node": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Node",
+            "type": "string"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "windows": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionWindow"
+            },
+            "maxItems": 4,
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account",
+          "provider",
+          "node"
+        ],
+        "title": "SubscriptionBalance",
+        "type": "object"
+      },
+      "SubscriptionProvider": {
+        "enum": [
+          "codex",
+          "claude",
+          "antigravity"
+        ],
+        "type": "string"
+      },
+      "SubscriptionWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "default": "default",
+            "enum": [
+              "default",
+              "gemini",
+              "claude_gpt"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "name": {
+            "enum": [
+              "primary",
+              "secondary",
+              "session",
+              "weekly"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "remaining_percent": {
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Remaining Percent",
+            "type": "number"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          }
+        },
+        "required": [
+          "name",
+          "remaining_percent"
+        ],
+        "title": "SubscriptionWindow",
+        "type": "object"
+      },
+      "TextQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "note_suggestion": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Suggestion"
+          },
+          "type": {
+            "const": "text",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "TextQuestion",
+        "type": "object"
+      },
+      "TimelineBodyState": {
+        "description": "Payload availability state for a timeline item.",
+        "enum": [
+          "available",
+          "unavailable",
+          "truncated"
+        ],
+        "title": "TimelineBodyState",
+        "type": "string"
+      },
+      "TimelineItemKind": {
+        "description": "Locked 6-kind closed vocabulary for Timeline v4.",
+        "enum": [
+          "user_message",
+          "assistant_message",
+          "reasoning",
+          "tool_call",
+          "tool_call_output",
+          "system_note"
+        ],
+        "title": "TimelineItemKind",
+        "type": "string"
+      },
+      "TimelineItemMeta": {
+        "additionalProperties": false,
+        "description": "Strict validated optional metadata stored in `timeline_items.meta_json`.",
+        "properties": {
+          "images": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Images"
+          },
+          "image_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ImageDimensions"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Dimensions"
+          },
+          "image_captions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Captions"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TimelineUploadFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "attachments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AttachmentInfo"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachments"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostChatQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "browser_send_id": {
+            "anyOf": [
+              {
+                "pattern": "^web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Send Id"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Origin"
+          },
+          "input_sender_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Sender Label"
+          },
+          "input_sender_alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Sender Alias"
+          },
+          "suggestions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestions"
+          },
+          "sdk_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SdkCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdk Calls"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
+          },
+          "tool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Name"
+          },
+          "tool_use_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Use Id"
+          },
+          "tool_is_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Is Error"
+          },
+          "compact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compact Id"
+          },
+          "reply_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "naive",
+                  "prefix",
+                  "bridge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Mode"
+          },
+          "non_human_wake": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Non Human Wake"
+          },
+          "explicit_visibility": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explicit Visibility"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "provider_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Turn Id"
+          },
+          "checkpoint_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Id"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Detail"
+          },
+          "gap_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Key"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          }
+        },
+        "title": "TimelineItemMeta",
+        "type": "object"
+      },
+      "TimelineItemStatus": {
+        "description": "5-state monotonic lifecycle for timeline items.",
+        "enum": [
+          "pending",
+          "streaming",
+          "completed",
+          "failed",
+          "interrupted"
+        ],
+        "title": "TimelineItemStatus",
+        "type": "string"
+      },
+      "TimelineItemV4": {
+        "additionalProperties": false,
+        "description": "One persisted row of `timeline_items` exposed on HTTP `/timeline` and SSE `/stream`.",
+        "properties": {
+          "seq": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Seq",
+            "type": "string"
+          },
+          "rev": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Rev",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "parent_item_id": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Item Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TimelineItemKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TimelineItemStatus"
+          },
+          "note_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteTypeKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note_harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "show_timestamp": {
+            "default": true,
+            "title": "Show Timestamp",
+            "type": "boolean"
+          },
+          "payload": {
+            "title": "Payload",
+            "type": "string"
+          },
+          "body_state": {
+            "$ref": "#/components/schemas/TimelineBodyState",
+            "default": "available"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "inbox_id": {
+            "anyOf": [
+              {
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inbox Id"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/TimelineItemMeta"
+          }
+        },
+        "required": [
+          "seq",
+          "rev",
+          "item_id",
+          "kind",
+          "status",
+          "payload"
+        ],
+        "title": "TimelineItemV4",
+        "type": "object"
+      },
+      "TimelinePageV4": {
+        "additionalProperties": false,
+        "description": "One cursor-sliced page from `GET /api/agents/{agent}/timeline`.",
+        "properties": {
+          "head_seq": {
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Head Seq",
+            "type": "string"
+          },
+          "head_rev": {
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Head Rev",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineItemV4"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_before_seq": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before Seq"
+          },
+          "next_after_seq": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After Seq"
+          },
+          "active_turn_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Turn Id"
+          },
+          "run_status": {
+            "enum": [
+              "running",
+              "idle",
+              "unavailable"
+            ],
+            "title": "Run Status",
+            "type": "string"
+          },
+          "server_now": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+            "title": "Server Now",
+            "type": "string"
+          }
+        },
+        "required": [
+          "head_seq",
+          "head_rev",
+          "items",
+          "run_status",
+          "server_now"
+        ],
+        "title": "TimelinePageV4",
+        "type": "object"
+      },
+      "TimelineStreamFrame": {
+        "discriminator": {
+          "mapping": {
+            "item_delta": "#/components/schemas/ItemDeltaFrame",
+            "item_upsert": "#/components/schemas/ItemUpsertFrame",
+            "questions_steps": "#/components/schemas/QuestionsStepsFrame",
+            "resync": "#/components/schemas/ResyncFrame",
+            "run_state": "#/components/schemas/RunStateFrame"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ItemUpsertFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ItemDeltaFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ResyncFrame"
+          },
+          {
+            "$ref": "#/components/schemas/RunStateFrame"
+          },
+          {
+            "$ref": "#/components/schemas/QuestionsStepsFrame"
+          }
+        ]
+      },
+      "TimelineUploadFile": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "content_type": {
+            "minLength": 1,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "url": {
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "content_type",
+          "url"
+        ],
+        "title": "TimelineUploadFile",
+        "type": "object"
+      },
+      "TriggerKind": {
+        "enum": [
+          "at",
+          "cron",
+          "every"
+        ],
+        "type": "string"
+      },
+      "UnavailableHosts": {
+        "items": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "WorkspaceDirEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "dir",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "kind",
+          "size",
+          "modified_at"
+        ],
+        "title": "WorkspaceDirEntry",
+        "type": "object"
+      },
+      "WorkspaceDirListing": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "$ref": "#/components/schemas/FileRoot"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceDirEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "root",
+          "parent",
+          "entries",
+          "truncated"
+        ],
+        "title": "WorkspaceDirListing",
+        "type": "object"
+      },
+      "WorkspaceDocumentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          }
+        },
+        "required": [
+          "content",
+          "modified_at"
+        ],
+        "title": "WorkspaceDocumentResponse",
+        "type": "object"
+      },
+      "WorkspaceFileChunk": {
+        "properties": {
+          "content_base64": {
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          }
+        },
+        "required": [
+          "content_base64",
+          "name",
+          "size",
+          "content_type",
+          "version",
+          "next_offset"
+        ],
+        "title": "WorkspaceFileChunk",
+        "type": "object"
+      },
+      "WorkspaceFileResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "$ref": "#/components/schemas/FileRoot"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "extension": {
+            "title": "Extension",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "binary": {
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "root",
+          "name",
+          "extension",
+          "content",
+          "size",
+          "binary",
+          "modified_at"
+        ],
+        "title": "WorkspaceFileResponse",
+        "type": "object"
+      },
+      "_DisplayText": {
+        "maxLength": 256,
+        "minLength": 1,
+        "pattern": "\\S",
+        "type": "string"
+      },
+      "_RosterHarness": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    }
+  }
+}

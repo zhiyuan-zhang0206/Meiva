@@ -11,7 +11,7 @@
 # still joined at exit). The exit lost that race by ~2 s and the unit stood
 # half-stopped until the watchdog respawned it. So
 # this daemon family — watchdog, memory_indexer, heartbeat,
-# events_maintenance, memory_search — to the sibling daemons' established shape
+# events_maintenance, memory_search — has the sibling daemons' established shape
 # (``asyncio.Runner`` + an explicit cancellation drain + a hard exit that skips
 # teardown; see ``services/agent_ops/daemon.py``),
 # and these regressions lock the property in per daemon.

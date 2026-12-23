@@ -13,26 +13,26 @@ async def test_peer_tool_strict_schemas_reject_invalid_arguments_unit() -> None:
     ) as client:
         session_hdrs = await init_session(client, hdrs)
         for name, arguments in (
-            ("send_message", {"caller": "u-405", "to": 405}),
-            ("send_message", {"caller": "u-405", "to": True, "content": "hi"}),
+            ("send_message", {"caller": "u-305", "to": 305}),
+            ("send_message", {"caller": "u-305", "to": True, "content": "hi"}),
             (
                 "send_message",
-                {"caller": "u-405", "to": 405, "content": "hi", "delivery": "later"},
+                {"caller": "u-305", "to": 305, "content": "hi", "delivery": "later"},
             ),
-            ("send_message", {"caller": "u-405", "to": 405, "content": "hi", "extra": True}),
-            ("spawn_agent", {"caller": "u-405", "model": "m"}),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "label": None}),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "label": ""}),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "label": "   "}),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "label": "a\nb"}),
+            ("send_message", {"caller": "u-305", "to": 305, "content": "hi", "extra": True}),
+            ("spawn_agent", {"caller": "u-305", "model": "m"}),
+            ("spawn_agent", {"caller": "u-305", "model": "m", "label": None}),
+            ("spawn_agent", {"caller": "u-305", "model": "m", "label": ""}),
+            ("spawn_agent", {"caller": "u-305", "model": "m", "label": "   "}),
+            ("spawn_agent", {"caller": "u-305", "model": "m", "label": "a\nb"}),
             (
                 "spawn_agent",
-                {"caller": "u-405", "model": "m", "label": "worker", "harness": "bogus"},
+                {"caller": "u-305", "model": "m", "label": "worker", "harness": "bogus"},
             ),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "label": "worker", "extra": True}),
+            ("spawn_agent", {"caller": "u-305", "model": "m", "label": "worker", "extra": True}),
             ("interrupt_agent", {}),
-            ("interrupt_agent", {"agent": 405, "message": 1}),
-            ("interrupt_agent", {"agent": 405, "extra": True}),
+            ("interrupt_agent", {"agent": 305, "message": 1}),
+            ("interrupt_agent", {"agent": 305, "extra": True}),
         ):
             rejected = await call_tool(client, 16, name, arguments, session_hdrs)
             assert rejected["isError"] is True, (name, arguments)
@@ -76,7 +76,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             session_hdrs,
         )
         assert OBJ.validate_python(spawned["structuredContent"]) == {
-            "alias": 406,
+            "alias": 306,
             "uuid": "u-406",
             "harness": "antigravity",
             "model": "gemini-4-hydrogen",
@@ -86,7 +86,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             client,
             3,
             "send_message",
-            {"caller": fixture_agent_uuid(1), "to": 405, "content": "ping"},
+            {"caller": fixture_agent_uuid(1), "to": 305, "content": "ping"},
             session_hdrs,
         )
         assert sent["structuredContent"] == {"result": "delivered"}
@@ -94,12 +94,12 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             client,
             4,
             "interrupt_agent",
-            {"agent": 405, "message": "stop"},
+            {"agent": 305, "message": "stop"},
             session_hdrs,
         )
         assert OBJ.validate_python(interrupted["structuredContent"]) == {
-            "uuid": "u-405",
-            "alias": 405,
+            "uuid": "u-305",
+            "alias": 305,
             "label": "Lead",
             "interrupted": True,
             "inbox_id": 1,

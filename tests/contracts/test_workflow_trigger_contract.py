@@ -3,11 +3,11 @@
 # meiva:note
 # Why a table and not a rule: `ci.yml` once lost its `pull_request` trigger, and the
 # documentation that still claimed it had one became the reason a merge gate was retired -- the
-# retired -- the reader trusted the stale copy, and the repository spent a day with no pull-request
-# CI at all. A document cannot be kept in sync by willpower; what the trigger set is has to be a
-# value somebody must edit on purpose, in a diff a reviewer sees. This table is that value. Adding
-# a workflow, removing one, or changing any `on:` block turns this test red, and the fix is to say
-# out loud what changed -- not to teach the test to accept it.
+# reader trusted the stale copy, and the repository spent a day with no pull-request CI at all. A
+# document cannot be kept in sync by willpower; what the trigger set is has to be a value somebody
+# must edit on purpose, in a diff a reviewer sees. This table is that value. Adding a workflow,
+# removing one, or changing any `on:` block turns this test red, and the fix is to say out loud what
+# changed -- not to teach the test to accept it.
 # meiva:link .github/ci-workflow.md
 from __future__ import annotations
 

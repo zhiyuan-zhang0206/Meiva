@@ -492,12 +492,12 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         raise ValueError("caller refused")
 
     context = McpToolContext(principal=None, require_caller=refuse)
-    status = await tools["get_status"].call({"agent": 405}, context)
+    status = await tools["get_status"].call({"agent": 305}, context)
     assert status["status"] == "idling"
     assert seen == []
     with pytest.raises(ValueError, match="caller refused"):
         _ = await tools["send_message"].call(
-            {"caller": str(ROOT), "to": 405, "content": "hi"}, context
+            {"caller": str(ROOT), "to": 305, "content": "hi"}, context
         )
     assert seen == [str(ROOT)]
 
@@ -512,7 +512,7 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
                 "name": "n",
                 "trigger_kind": "every",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "interval_seconds": 60,
                 "unknown": True,
             },
@@ -523,7 +523,7 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
                 "name": "n",
                 "trigger_kind": "every",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "interval_seconds": 60,
                 "caller": None,
             },
@@ -534,7 +534,7 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
                 "name": "n",
                 "trigger_kind": "every",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "interval_seconds": 29,
             },
         ),
@@ -544,7 +544,7 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
                 "name": "n",
                 "trigger_kind": "at",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
                 "run_at": "2026-12-18T09:00:00",
             },
         ),
@@ -554,7 +554,7 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
                 "name": "n",
                 "trigger_kind": "cron",
                 "message": "m",
-                "target_agent": 405,
+                "target_agent": 305,
             },
         ),
         (
@@ -596,28 +596,28 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         (GetStatusQuery, {"agent": 2**63}),
         (GetStatusQuery, {"agent": None}),
         (GetStatusQuery, {"agent": 405.0}),
-        (GetStatusQuery, {"agent": 405, "extra": True}),
+        (GetStatusQuery, {"agent": 305, "extra": True}),
         (GetLastMessageQuery, {}),
         (GetLastMessageQuery, {"agent": "   "}),
         (GetLastMessageQuery, {"agent": True}),
-        (GetLastMessageQuery, {"agent": 405, "extra": True}),
-        (ListMachinesQuery, {"agent": 405}),
+        (GetLastMessageQuery, {"agent": 305, "extra": True}),
+        (ListMachinesQuery, {"agent": 305}),
         (ListMachinesQuery, {"extra": True}),
         (SendMessageQuery, {}),
-        (SendMessageQuery, {"to": 405, "content": "hi"}),
-        (SendMessageQuery, {"caller": "", "to": 405, "content": "hi"}),
-        (SendMessageQuery, {"caller": None, "to": 405, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 405}),
+        (SendMessageQuery, {"to": 305, "content": "hi"}),
+        (SendMessageQuery, {"caller": "", "to": 305, "content": "hi"}),
+        (SendMessageQuery, {"caller": None, "to": 305, "content": "hi"}),
+        (SendMessageQuery, {"caller": ROOT, "to": 305}),
         (SendMessageQuery, {"caller": ROOT, "to": "   ", "content": "hi"}),
         (SendMessageQuery, {"caller": ROOT, "to": True, "content": "hi"}),
         (SendMessageQuery, {"caller": ROOT, "to": 0, "content": "hi"}),
         (SendMessageQuery, {"caller": ROOT, "to": 2**63, "content": "hi"}),
         (SendMessageQuery, {"caller": ROOT, "to": 405.0, "content": "hi"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": ""}),
-        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "   "}),
-        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "operation_key": 1}),
-        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "delivery": "later"}),
-        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "extra": True}),
+        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": ""}),
+        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "   "}),
+        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "operation_key": 1}),
+        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "delivery": "later"}),
+        (SendMessageQuery, {"caller": ROOT, "to": 305, "content": "hi", "extra": True}),
         (SpawnAgentQuery, {}),
         (SpawnAgentQuery, {"model": "m"}),
         (SpawnAgentQuery, {"caller": "", "model": "m"}),
@@ -637,9 +637,9 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         (InterruptAgentQuery, {}),
         (InterruptAgentQuery, {"agent": "   "}),
         (InterruptAgentQuery, {"agent": True}),
-        (InterruptAgentQuery, {"agent": 405, "message": 1}),
-        (InterruptAgentQuery, {"agent": 405, "operation_key": 1}),
-        (InterruptAgentQuery, {"agent": 405, "extra": True}),
+        (InterruptAgentQuery, {"agent": 305, "message": 1}),
+        (InterruptAgentQuery, {"agent": 305, "operation_key": 1}),
+        (InterruptAgentQuery, {"agent": 305, "extra": True}),
     ],
 )
 def test_mcp_queries_fail_fast_on_invalid_arguments(
@@ -670,8 +670,8 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
         "message": "tick",
         "interval_seconds": 60,
     }
-    alias = CreateScheduleQuery.model_validate({**base, "target_agent": " 405 "})
-    assert alias.target_agent == "405" and "caller" not in alias.model_fields_set
+    alias = CreateScheduleQuery.model_validate({**base, "target_agent": " 305 "})
+    assert alias.target_agent == "305" and "caller" not in alias.model_fields_set
     uuid = CreateScheduleQuery.model_validate(
         {
             **base,
@@ -682,20 +682,20 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     assert isinstance(uuid.target_agent, str) and uuid.caller is not None
     read = MemoryReadQuery.model_validate({"path": " notes/a.md "})
     assert read.path == "notes/a.md"
-    status = GetStatusQuery.model_validate({"agent": " 405 "})
-    assert status.agent == "405"
+    status = GetStatusQuery.model_validate({"agent": " 305 "})
+    assert status.agent == "305"
     last = GetLastMessageQuery.model_validate({"agent": "0190a000-0000-7000-8000-000000000001"})
     assert last.agent == "0190a000-0000-7000-8000-000000000001"
     assert ListMachinesQuery.model_validate({}).model_dump() == {}
-    sent = SendMessageQuery.model_validate({"caller": "u-1", "to": " 405 ", "content": " hi "})
-    assert (sent.caller, sent.to, sent.content, sent.delivery) == ("u-1", "405", " hi ", None)
+    sent = SendMessageQuery.model_validate({"caller": "u-1", "to": " 305 ", "content": " hi "})
+    assert (sent.caller, sent.to, sent.content, sent.delivery) == ("u-1", "305", " hi ", None)
     queued = SendMessageQuery.model_validate(
-        {"caller": "u-1", "to": 405, "content": "hi", "delivery": "queue"}
+        {"caller": "u-1", "to": 305, "content": "hi", "delivery": "queue"}
     )
     assert queued.delivery is InboxDelivery.QUEUE
     with pytest.raises(ValidationError):
         _ = SendMessageQuery.model_validate(
-            {"caller": "u-1", "to": 405, "content": "hi", "delivery": 1}
+            {"caller": "u-1", "to": 305, "content": "hi", "delivery": 1}
         )
     spawned = SpawnAgentQuery.model_validate(
         {
@@ -708,7 +708,7 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     )
     assert spawned.harness is Harness.CODEX
     assert spawned.label == "worker"
-    interrupted = InterruptAgentQuery.model_validate({"agent": 405, "message": "  "})
+    interrupted = InterruptAgentQuery.model_validate({"agent": 305, "message": "  "})
     assert interrupted.message == "  "
 
 
@@ -718,7 +718,7 @@ def test_mcp_schedule_run_at_requires_an_aware_one_shot() -> None:
     for bad_run_at in ("yesterday", "2026-12-18T09:00:00"):
         with pytest.raises(ValidationError):
             _ = CreateScheduleQuery.model_validate(
-                {**base, "target_agent": 405, "run_at": bad_run_at}
+                {**base, "target_agent": 305, "run_at": bad_run_at}
             )
     for recurring in (
         {"trigger_kind": "cron", "cron_expr": "0 * * * *"},
@@ -726,7 +726,7 @@ def test_mcp_schedule_run_at_requires_an_aware_one_shot() -> None:
     ):
         with pytest.raises(ValidationError, match="only supported"):
             _ = CreateScheduleQuery.model_validate(
-                {**base, **recurring, "target_agent": 405, "run_at": run_at}
+                {**base, **recurring, "target_agent": 305, "run_at": run_at}
             )
 
 
@@ -772,11 +772,11 @@ def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
     sdk_request = CreateSchedule.model_validate(
         {
             **base,
-            "target": 405,
+            "target": 305,
             "run_at": datetime(2026, 12, 18, 9, 0, tzinfo=UTC),
         }
     )
-    mcp_query = CreateScheduleQuery.model_validate({**base, "target_agent": 405, "run_at": run_at})
+    mcp_query = CreateScheduleQuery.model_validate({**base, "target_agent": 305, "run_at": run_at})
     assert schedule_spec(sdk_request) == ScheduleSpec(
         name=mcp_query.name,
         trigger_kind=mcp_query.trigger_kind,
@@ -794,7 +794,7 @@ def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
         _ = CreateSchedule.model_validate(
             {
                 **base,
-                "target": 405,
+                "target": 305,
                 "run_at": datetime.fromisoformat("2026-12-18T09:00:00"),
             }
         )
@@ -807,9 +807,9 @@ def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
 @pytest.mark.parametrize(
     ("model", "args"),
     [
-        (ReadAgentStatus, {"action": "agent_status", "target": "405"}),
+        (ReadAgentStatus, {"action": "agent_status", "target": "305"}),
         (ReadAgentStatus, {"action": "agent_status", "target": True}),
-        (ReadAgentStatus, {"action": "agent_status", "target": 405, "extra": True}),
+        (ReadAgentStatus, {"action": "agent_status", "target": 305, "extra": True}),
         (ReadAgentLastMessage, {"action": "agent_last_message"}),
         (ReadAgentLastMessage, {"action": "agent_last_message", "target": 0}),
     ],
@@ -822,9 +822,9 @@ def test_sdk_peer_read_requests_fail_fast_on_invalid_wire_arguments(
 
 
 def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
-    status = ReadAgentStatus.model_validate({"action": "agent_status", "target": 405})
+    status = ReadAgentStatus.model_validate({"action": "agent_status", "target": 305})
     last = ReadAgentLastMessage.model_validate({"action": "agent_last_message", "target": ROOT})
-    assert status.model_dump(mode="json") == {"action": "agent_status", "target": 405}
+    assert status.model_dump(mode="json") == {"action": "agent_status", "target": 305}
     assert isinstance(status.target, int)
     assert last.model_dump(mode="json") == {
         "action": "agent_last_message",
@@ -836,14 +836,14 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
     ("model", "args"),
     [
         (SendToAgent, {"action": "send", "target": True, "operation_key": "k", "content": "x"}),
-        (SendToAgent, {"action": "send", "target": "405", "operation_key": "k", "content": "x"}),
-        (SendToAgent, {"action": "send", "target": 405, "operation_key": "k"}),
-        (SendToAgent, {"action": "send", "target": 405, "content": "x"}),
+        (SendToAgent, {"action": "send", "target": "305", "operation_key": "k", "content": "x"}),
+        (SendToAgent, {"action": "send", "target": 305, "operation_key": "k"}),
+        (SendToAgent, {"action": "send", "target": 305, "content": "x"}),
         (
             SendToAgent,
             {
                 "action": "send",
-                "target": 405,
+                "target": 305,
                 "operation_key": "k",
                 "content": "x",
                 "delivery": "later",
@@ -853,7 +853,7 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
             SendToAgent,
             {
                 "action": "send",
-                "target": 405,
+                "target": 305,
                 "operation_key": "k",
                 "content": "x",
                 "delivery": 1,
@@ -861,7 +861,7 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
         ),
         (
             SendToAgent,
-            {"action": "send", "target": 405, "operation_key": "k", "content": "x", "extra": True},
+            {"action": "send", "target": 305, "operation_key": "k", "content": "x", "extra": True},
         ),
         (SpawnAgent, {"action": "spawn"}),
         (SpawnAgent, {"action": "spawn", "model": "   ", "label": "worker"}),
@@ -878,12 +878,12 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
             {"action": "spawn", "model": "m", "label": "worker", "display_to_user": "false"},
         ),
         (SpawnAgent, {"action": "spawn", "model": "m", "label": "worker", "extra": True}),
-        (InterruptAgent, {"action": "agent_interrupt", "target": 405}),
-        (InterruptAgent, {"action": "agent_interrupt", "target": 405, "message": "   "}),
+        (InterruptAgent, {"action": "agent_interrupt", "target": 305}),
+        (InterruptAgent, {"action": "agent_interrupt", "target": 305, "message": "   "}),
         (InterruptAgent, {"action": "agent_interrupt", "target": True, "message": "stop"}),
         (
             InterruptAgent,
-            {"action": "agent_interrupt", "target": 405, "message": "stop", "extra": True},
+            {"action": "agent_interrupt", "target": 305, "message": "stop", "extra": True},
         ),
     ],
 )
@@ -895,12 +895,12 @@ def test_sdk_peer_effect_requests_fail_fast_on_invalid_wire_arguments(
 
 
 def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
-    send = SendToAgent(target=405, operation_key="op-1", content="hi")
+    send = SendToAgent(target=305, operation_key="op-1", content="hi")
     spawn = SpawnAgent(model="m", label="worker", harness=Harness.CODEX)
-    interrupt = InterruptAgent(target=405, message="stop")
+    interrupt = InterruptAgent(target=305, message="stop")
     assert send.model_dump(mode="json") == {
         "action": "send",
-        "target": 405,
+        "target": 305,
         "operation_key": "op-1",
         "content": "hi",
         "delivery": None,
@@ -917,7 +917,7 @@ def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
     }
     assert interrupt.model_dump(mode="json") == {
         "action": "agent_interrupt",
-        "target": 405,
+        "target": 305,
         "message": "stop",
         "operation_key": None,
     }
@@ -926,12 +926,12 @@ def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        {"target": "405", "operation_key": "one", "content": "tick"},
-        {"target": 405, "operation_key": "", "content": "tick"},
-        {"target": 405, "content": "tick"},
-        {"target": 405, "operation_key": "one"},
-        {"target": 405, "operation_key": "one", "content": 2},
-        {"target": 405, "operation_key": "one", "content": "tick", "extra": True},
+        {"target": "305", "operation_key": "one", "content": "tick"},
+        {"target": 305, "operation_key": "", "content": "tick"},
+        {"target": 305, "content": "tick"},
+        {"target": 305, "operation_key": "one"},
+        {"target": 305, "operation_key": "one", "content": 2},
+        {"target": 305, "operation_key": "one", "content": "tick", "extra": True},
     ],
 )
 def test_schedule_send_fails_fast_on_invalid_wire_arguments(args: dict[str, object]) -> None:
@@ -940,6 +940,6 @@ def test_schedule_send_fails_fast_on_invalid_wire_arguments(args: dict[str, obje
 
 
 def test_schedule_process_requests_keep_their_wire_shape() -> None:
-    args = {"target": 405, "operation_key": "one", "content": "tick"}
+    args = {"target": 305, "operation_key": "one", "content": "tick"}
     send = SendFromSchedule.model_validate(args)
     assert send.model_dump(mode="json") == {"action": "schedule_send", **args}

@@ -213,12 +213,12 @@ def test_creates_the_worktree_off_fresh_origin_main_and_bootstraps_in_order(
 
     path = world.worktree("t1")
     assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines()[-1] == _ready_line(path, "meiva-t1")
+    assert done.stdout.splitlines()[-1] == _ready_line(path, "dev/meiva-t1")
     assert world.git(path, "rev-parse", "HEAD") == landed != stale_main
-    assert world.git(path, "branch", "--show-current") == "meiva-t1"
+    assert world.git(path, "branch", "--show-current") == "dev/meiva-t1"
     # Branching off origin/main must not make a later bare `git push` resolve to main.
     tracking = subprocess.run(
-        ["git", "config", "--get", "branch.meiva-t1.merge"],
+        ["git", "config", "--get", "branch.dev/meiva-t1.merge"],
         cwd=path,
         env=world.env(),
         capture_output=True,
@@ -248,7 +248,7 @@ def test_from_inside_another_worktree_the_new_one_lands_under_the_main_clone(
     done = world.setup("t2", cwd=world.worktree("t1"))
 
     assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines()[-1] == _ready_line(world.worktree("t2"), "meiva-t2")
+    assert done.stdout.splitlines()[-1] == _ready_line(world.worktree("t2"), "dev/meiva-t2")
     assert not (world.worktree("t1") / ".worktrees").exists()
 
 
@@ -261,7 +261,7 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
 
     assert (first.returncode, again.returncode) == (0, 0), again.stderr
     assert "already exists" in again.stdout
-    assert again.stdout.splitlines()[-1] == _ready_line(path, "meiva-t1")
+    assert again.stdout.splitlines()[-1] == _ready_line(path, "dev/meiva-t1")
     assert world.git(path, "rev-parse", "HEAD") == head
     assert world.git(world.main, "worktree", "list").count("\n") == 1  # main + t1 only
     fit = world.stubs / "fit-python"
@@ -306,7 +306,7 @@ def test_a_path_that_is_not_a_worktree_is_never_overwritten(world: _World) -> No
     assert done.returncode != 0
     assert "not a worktree" in done.stderr
     assert (squatter / "keep.txt").read_text() == "mine\n"
-    assert not world.branch_exists("meiva-t1")
+    assert not world.branch_exists("dev/meiva-t1")
     assert world.calls() == []
 
 
@@ -323,7 +323,7 @@ def test_a_registered_worktree_whose_directory_is_gone_points_at_prune(world: _W
 def test_a_branch_checked_out_elsewhere_is_named_in_the_error(world: _World) -> None:
     assert world.setup("t1").returncode == 0
 
-    done = world.setup("t2", "--branch", "meiva-t1")
+    done = world.setup("t2", "--branch", "dev/meiva-t1")
 
     assert done.returncode != 0
     assert f"checked out at {world.worktree('t1')}" in done.stderr
@@ -331,12 +331,12 @@ def test_a_branch_checked_out_elsewhere_is_named_in_the_error(world: _World) -> 
 
 
 def test_an_existing_unused_branch_is_refused_not_reused(world: _World) -> None:
-    world.git(world.main, "branch", "meiva-t3", "origin/main")
+    world.git(world.main, "branch", "dev/meiva-t3", "origin/main")
 
     done = world.setup("t3")
 
     assert done.returncode != 0
-    assert "already exists" in done.stderr and "git branch -d meiva-t3" in done.stderr
+    assert "already exists" in done.stderr and "git branch -d dev/meiva-t3" in done.stderr
     assert not world.worktree("t3").exists()
 
 
@@ -373,7 +373,7 @@ def test_a_failed_bootstrap_keeps_the_worktree_and_resumes_on_rerun(world: _Worl
     resumed = world.setup(cwd=path)
 
     assert resumed.returncode == 0, resumed.stderr
-    assert resumed.stdout.splitlines()[-1] == _ready_line(path, "meiva-t1")
+    assert resumed.stdout.splitlines()[-1] == _ready_line(path, "dev/meiva-t1")
 
 
 def test_unhealthy_shared_hooks_stop_the_bootstrap_before_any_install(tmp_path: Path) -> None:
@@ -454,7 +454,11 @@ def test_branch_naming_base_override_and_task_validation(world: _World) -> None:
 
     agent_style = world.setup("meiva-77-demo", "--base", sha)
     assert agent_style.returncode == 0, agent_style.stderr
-    assert world.branch_exists("meiva-77-demo") and not world.branch_exists("meiva-meiva-77-demo")
+    assert world.branch_exists("dev/meiva-77-demo")
+    assert not world.branch_exists("dev/meiva-meiva-77-demo")
+    assert agent_style.stdout.splitlines()[-1] == _ready_line(
+        world.worktree("meiva-77-demo"), "dev/meiva-77-demo"
+    )
 
     custom = world.setup("t5", "--branch", "feature/five")
     assert custom.returncode == 0, custom.stderr
@@ -504,7 +508,7 @@ def test_refuses_prod_source_under_home_and_allows_dev_clone(tmp_path: Path) -> 
     ok = dev.setup("7391", HOME=str(home))
 
     assert ok.returncode == 0, ok.stderr
-    assert ok.stdout.splitlines()[-1] == _ready_line(dev.worktree("7391"), "meiva-7391")
+    assert ok.stdout.splitlines()[-1] == _ready_line(dev.worktree("7391"), "dev/meiva-7391")
 
 
 def test_refuses_prod_source_via_symlinks_and_subdirectories(tmp_path: Path) -> None:
@@ -557,4 +561,4 @@ def test_refuses_custom_meiva_home_source_and_allows_sibling_prefix(tmp_path: Pa
     sibling = _World(tmp_path / "sibling", main=home / ".meiva/source-dev")
     ok = sibling.setup("7391", HOME=str(home))
     assert ok.returncode == 0, ok.stderr
-    assert ok.stdout.splitlines()[-1] == _ready_line(sibling.worktree("7391"), "meiva-7391")
+    assert ok.stdout.splitlines()[-1] == _ready_line(sibling.worktree("7391"), "dev/meiva-7391")

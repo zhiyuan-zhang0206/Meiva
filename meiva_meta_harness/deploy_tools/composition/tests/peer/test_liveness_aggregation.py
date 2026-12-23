@@ -107,16 +107,16 @@ def _rows_by_id(body: bytes) -> dict[str, dict[str, object]]:
 
 
 async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -> None:
-    writes = _writes(tmp_path.resolve(), (_ROOT_228, _CHILD_2697, _HIDDEN_H1))
+    writes = _writes(tmp_path.resolve(), (_ROOT_211, _CHILD_2101, _HIDDEN_H1))
     roster = {
-        _ROOT_228: Harness.ANTIGRAVITY,
-        _CHILD_2697: Harness.ANTIGRAVITY,
+        _ROOT_211: Harness.ANTIGRAVITY,
+        _CHILD_2101: Harness.ANTIGRAVITY,
         _HIDDEN_H1: Harness.ANTIGRAVITY,
     }
-    numbers = {_ROOT_228: 228, _CHILD_2697: 2697, _HIDDEN_H1: 9001}
+    numbers = {_ROOT_211: 211, _CHILD_2101: 2101, _HIDDEN_H1: 9001}
     identities = {
-        _CHILD_2697: WorkerIdentity(_ROOT_228, "Child 2697", True, "m"),
-        _HIDDEN_H1: WorkerIdentity(_CHILD_2697, "Hidden H1", False, "m"),
+        _CHILD_2101: WorkerIdentity(_ROOT_211, "Child 2101", True, "m"),
+        _HIDDEN_H1: WorkerIdentity(_CHILD_2101, "Hidden H1", False, "m"),
     }
     harness_work: dict[UUID, tuple[BackgroundItem, ...]] = {
         _HIDDEN_H1: (
@@ -144,14 +144,14 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         HostLocalAPI(
             writes=writes,
             apply=_unused_apply,
-            local_agents=lambda: (_ROOT_228, _CHILD_2697, _HIDDEN_H1),
+            local_agents=lambda: (_ROOT_211, _CHILD_2101, _HIDDEN_H1),
             activity=activity.read,
             local_children=activity.children,
             workers=identities,
         ),
         exchange=None,
     )
-    root_liveness = (await relay.agent_liveness(_ROOT_228)).derived
+    root_liveness = (await relay.agent_liveness(_ROOT_211)).derived
     assert (root_liveness.state, root_liveness.working, root_liveness.active) == (
         "active",
         False,
@@ -160,8 +160,8 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
     status, body, _ = await relay.live_roster(b"{}")
     assert status == 200
     rows = _rows_by_id(body)
-    root = rows[str(_ROOT_228)]
-    child = rows[str(_CHILD_2697)]
+    root = rows[str(_ROOT_211)]
+    child = rows[str(_CHILD_2101)]
     assert (
         root["active"],
         root["working"],
@@ -196,14 +196,14 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
 async def test_bridge_working_false_with_active_descendant_timeline_roster_and_sdk(
     tmp_path: Path,
 ) -> None:
-    writes = _writes(tmp_path.resolve(), (_ROOT_228,))
-    with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+    writes = _writes(tmp_path.resolve(), (_ROOT_211,))
+    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     binding = BridgeBinding(
-        agent_uuid=_ROOT_228,
+        agent_uuid=_ROOT_211,
         binding_id="d" * 32,
         provider="antigravity",
-        native_session_id="cascade-228",
+        native_session_id="cascade-211",
     )
     status_event = BridgeStatus(
         status="running",
@@ -227,7 +227,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
             ),
         ],
     )
-    with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
         apply_events(
             conn,
             binding,
@@ -243,8 +243,8 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     turns = RecordedTurns()
     activity = UserActivity(
         writes,
-        {_ROOT_228: Harness.ANTIGRAVITY},
-        {_ROOT_228: 228}.get,
+        {_ROOT_211: Harness.ANTIGRAVITY},
+        {_ROOT_211: 211}.get,
         schedule_work,
         {},
         {},
@@ -255,13 +255,13 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     routes = LocalRoutes(
         writes,
         turns,
-        {_ROOT_228: Harness.ANTIGRAVITY},
+        {_ROOT_211: Harness.ANTIGRAVITY},
         OriginPrincipal("user:fixture"),
         read_attached_in_conn=reader.read_in_conn,
         projection=ProjectionReader(writes, now=lambda: _NOW),
     )
     http_status, body, _ = await routes.read_timeline(
-        UserTimelinePage(agent=_ROOT_228).model_dump_json().encode()
+        UserTimelinePage(agent=_ROOT_211).model_dump_json().encode()
     )
     assert http_status == 200
     page = TimelinePageV4.model_validate_json(body)
@@ -271,7 +271,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         HostLocalAPI(
             writes=writes,
             apply=_unused_apply,
-            local_agents=lambda: (_ROOT_228,),
+            local_agents=lambda: (_ROOT_211,),
             activity=activity.read,
             local_children=activity.children,
         ),
@@ -279,7 +279,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     )
     roster_status, roster_body, _ = await relay.live_roster(b"{}")
     assert roster_status == 200
-    row = _rows_by_id(roster_body)[str(_ROOT_228)]
+    row = _rows_by_id(roster_body)[str(_ROOT_211)]
     assert (
         row["status"],
         row["working"],
@@ -306,18 +306,18 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     local_calls = LocalAgentCalls(
         writes, turns, reader.read_if_attached, None, read_liveness=relay.agent_liveness
     )
-    status_result = await local_calls.execute(_ROOT_228, ReadStatus(), OriginPrincipal("user"))
+    status_result = await local_calls.execute(_ROOT_211, ReadStatus(), OriginPrincipal("user"))
     assert status_result == StatusResult(
         status="idling", working=False, active=True, liveness="active"
     )
     interrupt_result = await local_calls.execute(
-        _ROOT_228,
+        _ROOT_211,
         Interrupt(turn_id=None, operation_key="op-1", message=None),
         OriginPrincipal("user"),
     )
     assert interrupt_result == InterruptResult(interrupted=False, inbox_id=None)
     peer_snapshot = await read_peer_liveness(
-        cluster_uuid=_ROOT_228,
+        cluster_uuid=_ROOT_211,
         host_node="mini",
         local_node="mini",
         read_running=turns.running_turn_id,
@@ -333,40 +333,40 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     ) == ("idling", False, True, "active")
 
     # Going unavailable must never collapse to idle.
-    with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
         apply_events(
             conn,
             binding,
             [BridgeStatus(status="unavailable", working=False)],
         )
     http_status, body, _ = await routes.read_timeline(
-        UserTimelinePage(agent=_ROOT_228).model_dump_json().encode()
+        UserTimelinePage(agent=_ROOT_211).model_dump_json().encode()
     )
     assert http_status == 200
     unavailable_page = TimelinePageV4.model_validate_json(body)
     assert unavailable_page.run_status == "unavailable"
     with nullcontext():
         _, unavailable_body, _ = await relay.live_roster(b"{}")
-        assert _rows_by_id(unavailable_body)[str(_ROOT_228)]["liveness"] == "unavailable"
+        assert _rows_by_id(unavailable_body)[str(_ROOT_211)]["liveness"] == "unavailable"
 
 
 async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
     tmp_path: Path,
 ) -> None:
-    writes = _writes(tmp_path.resolve(), (_ROOT_228,))
-    with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+    writes = _writes(tmp_path.resolve(), (_ROOT_211,))
+    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     binding = BridgeBinding(
-        agent_uuid=_ROOT_228,
+        agent_uuid=_ROOT_211,
         binding_id="d" * 32,
         provider="claude_code",
-        native_session_id="session-228",
+        native_session_id="session-211",
     )
     reader = AttachedRunStatusReader(writes, lambda _agent: binding)
     activity = UserActivity(
         writes,
-        {_ROOT_228: Harness.CLAUDE_CODE},
-        {_ROOT_228: 228}.get,
+        {_ROOT_211: Harness.CLAUDE_CODE},
+        {_ROOT_211: 211}.get,
         reader.background_work,
         {},
         {},
@@ -378,7 +378,7 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
         HostLocalAPI(
             writes=writes,
             apply=_unused_apply,
-            local_agents=lambda: (_ROOT_228,),
+            local_agents=lambda: (_ROOT_211,),
             activity=activity.read,
             local_children=activity.children,
         ),
@@ -386,7 +386,7 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
     )
 
     async def row(*items: BridgeBackgroundItem) -> tuple[object, ...]:
-        with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+        with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
             apply_events(
                 conn,
                 binding,
@@ -394,7 +394,7 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
             )
         status, body, _ = await relay.live_roster(b"{}")
         assert status == 200
-        found = _rows_by_id(body)[str(_ROOT_228)]
+        found = _rows_by_id(body)[str(_ROOT_211)]
         return (
             found["working"],
             found["liveness"],
@@ -421,17 +421,17 @@ async def test_a_stopped_main_loop_with_background_work_is_active_not_working(
 
 
 async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Path) -> None:
-    writes = _writes(tmp_path.resolve(), (_ROOT_228, _CHILD_2697))
-    with writes.local_turn_transaction(_ROOT_228, write=True) as (conn, _):
+    writes = _writes(tmp_path.resolve(), (_ROOT_211, _CHILD_2101))
+    with writes.local_turn_transaction(_ROOT_211, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
-    with writes.local_turn_transaction(_CHILD_2697, write=True) as (conn, _):
+    with writes.local_turn_transaction(_CHILD_2101, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     with host_db_connection(writes.node.host_db) as conn:
-        record_agent_contact(conn, str(_ROOT_228), _NOW.isoformat())
+        record_agent_contact(conn, str(_ROOT_211), _NOW.isoformat())
     activity = UserActivity(
         writes,
-        {_ROOT_228: Harness.CODEX, _CHILD_2697: Harness.CODEX},
-        {_ROOT_228: 228, _CHILD_2697: 2697}.get,
+        {_ROOT_211: Harness.CODEX, _CHILD_2101: Harness.CODEX},
+        {_ROOT_211: 211, _CHILD_2101: 2101}.get,
         lambda _agent: (),
         {},
         {},
@@ -443,7 +443,7 @@ async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Pat
         HostLocalAPI(
             writes=writes,
             apply=_unused_apply,
-            local_agents=lambda: (_ROOT_228, _CHILD_2697),
+            local_agents=lambda: (_ROOT_211, _CHILD_2101),
             activity=activity.read,
             local_children=activity.children,
         ),
@@ -454,7 +454,7 @@ async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Pat
     rows = _rows_by_id(body)
     assert {row["liveness"] for row in rows.values()} == {"unavailable"}
     assert rows[str(_ROOT_211)]["last_seen_at"] == "2026-12-21T12:00:00Z"
-    assert "last_seen_at" not in rows[str(_CHILD_2697)]
+    assert "last_seen_at" not in rows[str(_CHILD_2101)]
 
 
 async def test_harness_schedule_preserves_description_until_scheduled_at_and_fallback(
@@ -462,7 +462,7 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
 ) -> None:
     until_epoch = datetime(2026, 12, 22, 8, 0, tzinfo=UTC).timestamp()
     fire_epoch = datetime(2026, 12, 21, 15, 30, tzinfo=UTC).timestamp()
-    writes = _writes(tmp_path.resolve(), (_ROOT_228,))
+    writes = _writes(tmp_path.resolve(), (_ROOT_211,))
     items = (
         BackgroundItem(BackgroundKind.SCHEDULE, "Check CI", item_id="s1", until=until_epoch),
         BackgroundItem(
@@ -476,7 +476,7 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
     )
     activity = UserActivity(
         writes,
-        {_ROOT_228: Harness.ANTIGRAVITY},
+        {_ROOT_211: Harness.ANTIGRAVITY},
         lambda _agent: None,
         lambda _agent: items,
         {},
@@ -484,7 +484,7 @@ async def test_harness_schedule_preserves_description_until_scheduled_at_and_fal
         running_turn_id=lambda _agent: None,
     )
     row = await activity.read(
-        _ROOT_228,
+        _ROOT_211,
         LiveOperations(stop=True),
         lambda _state: None,
         include_schedules=True,
@@ -507,8 +507,8 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
 
     caps = LiveOperations(stop=True)
     entries = {
-        _ROOT_228: LiveUserAgent(
-            agent=_ROOT_228,
+        _ROOT_211: LiveUserAgent(
+            agent=_ROOT_211,
             harness=Harness.ANTIGRAVITY,
             node="mini",
             capabilities=caps,
@@ -541,7 +541,7 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
             ),
             worker_observations=(
                 WorkerObservation(
-                    parent=_ROOT_228,
+                    parent=_ROOT_211,
                     worker=LiveSubagent(
                         source="platform",
                         agent=_IDLE_HIDDEN,
@@ -555,7 +555,7 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
                     ),
                 ),
                 WorkerObservation(
-                    parent=_ROOT_228,
+                    parent=_ROOT_211,
                     worker=LiveSubagent(
                         source="platform",
                         agent=_ACTIVE_HIDDEN,

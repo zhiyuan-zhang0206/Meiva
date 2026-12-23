@@ -25,6 +25,7 @@ _RUNTIME_SUFFIXES = {
     ".html",
 }
 _EXTENSIONLESS_RUNTIME_FILES = {
+    "meiva_builtins/features/memory/template/.gitattributes",
     "meiva_builtins/features/memory/template/.githooks/pre-commit",
     "meiva_builtins/features/memory/template/memory/machines/.gitkeep",
 }

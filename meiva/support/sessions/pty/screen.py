@@ -70,10 +70,9 @@ def _heal_orphan_stubs(screen: pyte.HistoryScreen) -> None:
     full-screen TUI) leaves the empty stub standing on its own, and
     ``Screen.display`` then fails on it — ``wcwidth(char[0])`` on the empty
     string raises ``IndexError: string index out of range`` (pyte 0.8.2), which
-    surfaced as "internal error in capture" for the whole session (2026-10-03,
-    codex sessions). A stub slot still preceded by its two-cell
-    character is skipped by ``display`` either way, so a space is invisible
-    there; for an orphaned half it is the blank a real terminal shows.
+    surfaced as "internal error in capture" for the whole session (codex sessions). A stub slot
+    still preceded by its two-cell character is skipped by ``display`` either way, so a space is
+    invisible there; for an orphaned half it is the blank a real terminal shows.
     """
     for y in range(screen.lines):
         row = screen.buffer[y]

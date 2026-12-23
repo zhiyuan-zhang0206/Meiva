@@ -309,10 +309,8 @@ filterwarnings = [
 [tool.coverage.run]
 relative_files = true
 # CI enables coverage with --cov and reads the source packages from here.
-
-
-
-
+# agent/meiva/gateway/base/ui is the historical set; cli joined later.
+# ops/services/meiva_builtins are measured into the same coverage data, but gated
 # separately by scripts/ci/coverage_gates.py's per-risk-domain minimum line
 # floors instead of the 85% combined gate — their standalone coverage (ops 48%
 # via tests/ops; services and meiva_builtins lower) would take the combined
@@ -376,13 +374,12 @@ directory = "htmlcov"
 # attribute, wrong call signature) + enforces type annotation completeness in this repo.
 # Every strict rule that produces actionable signal here stays at error level and blocks merge.
 # The seven reportUnknown*/reportMissing* rules are global errors: the whole repository, tests
-
-# at 857e6f3ae). The remaining basedpyright-only rules are a ladder of their own:
+# included, is at 0. The remaining basedpyright-only rules are a ladder of their own:
 #   reportAny                      25702 (8553 outside tests dirs; base 1957, scripts 1474,
 #                                   services 1298, cli 1173, meiva_builtins 1130, gateway 772,
-#                                   meiva 278, an agent, meizel 185, ops 79)
+#                                   meiva 278, agent 207, meizel 185, ops 79)
 #   reportExplicitAny               6589 (2329 outside tests dirs; base 877, services 457,
-#                                   scripts 248, meiva_builtins 234, meiva 138, an agent,
+#                                   scripts 248, meiva_builtins 234, meiva 138, agent 136,
 #                                   cli 132, gateway 83, ops 13, meizel 11)
 #   reportUnusedCallResult         18291 (3212 outside tests dirs; base 726, scripts 595,
 #                                   services 573, cli 474, meiva_builtins 299, gateway 171)

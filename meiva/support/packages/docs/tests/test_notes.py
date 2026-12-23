@@ -79,7 +79,7 @@ class TestParseNote:
         assert note.description == "A note"
         assert note.tags == ("meiva-internal",)
         assert note.timestamp is not None  # datetime → str()
-        assert note.meiva_agent == "1609"
+        assert note.meiva_agent == "1109"
         assert note.meiva_machine == "gateway-host"
         assert note.body == "\n# Alpha\n"
 

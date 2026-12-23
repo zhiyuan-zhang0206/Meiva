@@ -188,8 +188,8 @@ def test_the_retired_schedule_verbs_no_longer_parse(verb: str) -> None:
 
 
 def test_agents_label_parses_an_empty_text_as_a_clear() -> None:
-    args = parse_args(["agents", "--node-config", "connection.json", "label", "9759", ""])
-    assert (args.agents_cmd, args.agent_id, args.text) == ("label", 9759, "")
+    args = parse_args(["agents", "--node-config", "connection.json", "label", "9126", ""])
+    assert (args.agents_cmd, args.agent_id, args.text) == ("label", 9126, "")
 
 
 def test_host_launch_args_reject_removed_browser_token_file_flag(tmp_path: Path) -> None:

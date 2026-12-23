@@ -115,9 +115,8 @@ def test_stage_contract() -> None:
 
 
 def test_pyright_hook_scoped_to_branch_diff() -> None:
-
-
-    # removed from prepush-guard.sh -- the wrapper script computes the file
+    # pyright is scoped to the branch's own changed .py files (no full-repo runs locally), so its
+    # entry is one level removed from prepush-guard.sh -- the wrapper script computes the file
     # list itself and then delegates to prepush-guard.sh internally.
     config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
     hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
