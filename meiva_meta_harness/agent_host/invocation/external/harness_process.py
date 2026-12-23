@@ -34,12 +34,14 @@ class HarnessProcessRecord:
         self._installed: dict[UUID, OwnedTree] = {}
 
     def install(self, agent: UUID, pid: int) -> None:
-        self.reap(agent)
         tree = capture_owned_tree(pid, process_control=SYSTEM_PROCESS_CONTROL)
+        if tree is not None:
+            # Before the first step that can wait for the database.
+            self._installed[agent] = tree
+        self.reap(agent)
         if tree is None:
             # It already ended; its session reports that.
             return
-        self._installed[agent] = tree
         with self._writes.local_turn_transaction(agent, write=True) as (conn, _):
             _ = conn.execute(
                 "INSERT INTO host_harness_process (singleton, pid, pgid, started_at) "
@@ -66,7 +68,8 @@ class HarnessProcessRecord:
                 "DELETE FROM host_harness_process WHERE singleton = 1 AND pid = ? AND started_at = ?",
                 (tree.pid, tree.started_at),
             )
-        _ = self._installed.pop(agent, None)
+        if self._installed.get(agent) == tree:
+            del self._installed[agent]
 
 
 def _stop(agent: UUID, tree: OwnedTree, *, at_once: bool) -> None:

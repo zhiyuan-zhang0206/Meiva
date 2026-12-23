@@ -113,9 +113,9 @@ def _leave_unfinished(after_s: float) -> None:
 
 # meiva:note
 # The one limit of a stop. Lanes, listeners, background tasks and the drain of the loop all wait for
-# their own work without one. The timer has a thread of its own, so it also ends a Host whose loop is
-# blocked. Nothing disarms it: the process ends earlier when all of that is done in time. A write that
-# is cut off is a transaction that never committed, as after a crash.
+# their own work without one. The timer has a thread of its own, so once it runs it needs no loop.
+# Nothing disarms it: the process ends earlier when all of that is done in time. A write that is cut
+# off is a transaction that never committed, as after a crash.
 async def leave_in_time(stop: asyncio.Event, after_s: float) -> None:
     """End the process `after_s` seconds after `stop`, whatever still runs then."""
     _ = await stop.wait()

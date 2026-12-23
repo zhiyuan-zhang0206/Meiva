@@ -52,5 +52,7 @@ every minute without a word to the user.
 
 - The Host needs up to 25 s for a harness that hangs, and as long for many of them.
 - A compaction that a stop cuts off reports nothing. The user can ask for it again.
+- The stop starts on the event loop. A synchronous call that blocks the loop also delays the kill and
+  the exit; then launchd ends the Host at 30 s, and the next Host settles it as after a crash.
 - A write that the exit cuts off never committed. When the database hung from the start of the stop,
   its cause is not recorded either, and the next Host reports an end without a clean stop.
