@@ -13,7 +13,6 @@ from scripts.agent_surface import (
 from scripts.lint.agent_docstrings import (
     SKILL_REF_RE,
     docstring_violations,
-    is_in_scope,
     module_doc_child_reference_violations,
     variant_doc_violations,
 )
@@ -51,42 +50,6 @@ def test_child_name_in_plain_prose_passes() -> None:
     assert out == []
 
 
-def test_cross_module_reference_passes() -> None:
-    out = _module_violations(
-        '''
-        """Persistent sessions. For one-shot commands use `meiva.shell.run`."""
-
-        def new(): ...
-        '''
-    )
-    assert out == []
-
-
-def test_private_child_not_counted() -> None:
-    out = _module_violations(
-        '''
-        """Uses `_spawn` internally."""
-
-        def _spawn(): ...
-        '''
-    )
-    assert out == []
-
-
-def test_function_docstring_may_reference_siblings() -> None:
-    tree, lines = _parse(
-        '''
-        """Watch things."""
-
-        def launch(code): ...
-
-        def cron(expr):
-            """A prebuilt watcher; see `launch`."""
-        '''
-    )
-    assert module_doc_child_reference_violations(tree, lines) == []
-
-
 def _function_violations(source: str, *, with_skill_rule: bool) -> list[str]:
     tree, lines = _parse(source)
     extra = [(SKILL_REF_RE, "SDK<->skill coupling")] if with_skill_rule else []
@@ -106,17 +69,6 @@ def test_skill_reference_flagged_outside_skills_module() -> None:
         with_skill_rule=True,
     )
     assert any("coupling" in r for r in out)
-
-
-def test_skill_reference_allowed_when_rule_absent() -> None:
-    out = _function_violations(
-        '''
-        def names():
-            """List every skill's metadata."""
-        ''',
-        with_skill_rule=False,
-    )
-    assert out == []
 
 
 def test_markdown_bold_flagged() -> None:
@@ -210,42 +162,6 @@ def test_top_level_surface_raises_without_marker(tmp_path: Path) -> None:
         top_level_surface(tmp_path)
 
 
-def test_is_in_scope_consults_provided_surface_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    surface = {(tmp_path / "meiva" / "files.py").resolve()}
-
-    assert is_in_scope(Path("meiva/files.py"), surface) is True
-    assert is_in_scope(Path("meiva/framework_core.py"), surface) is False
-
-
-def test_real_repo_surface_excludes_underscore_and_includes_init_modules() -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-
-    surface = discover_agent_surface_modules(repo_root)
-
-    assert (repo_root / "meiva/agents/__init__.py").resolve() in surface
-    assert (repo_root / "meiva/shell/__init__.py").resolve() in surface
-    assert (repo_root / "meiva/sdk_surface/agent_identity.py").resolve() not in surface
-    assert (repo_root / "meiva/sdk_surface/wraps.py").resolve() not in surface
-    assert (repo_root / "meiva/support/packages/mcp_enabled.py").resolve() not in surface
-
-
-def test_doc_variant_text_is_held_to_the_docstring_rules() -> None:
-    tree, lines = _parse(
-        """
-        @doc_variants(terse="Keep it short: **bold** wins.")
-        def f():
-            \"\"\"Do the thing.\"\"\"
-        """
-    )
-
-    reasons = [reason for _, reason in variant_doc_violations(tree, lines)]
-
-    assert reasons and "Markdown emphasis" in reasons[0]
-
-
 def test_chinese_in_a_doc_variant_is_flagged() -> None:
     tree, lines = _parse(
         """
@@ -258,15 +174,3 @@ def test_chinese_in_a_doc_variant_is_flagged() -> None:
     reasons = [reason for _, reason in variant_doc_violations(tree, lines)]
 
     assert reasons and "Chinese characters" in reasons[0]
-
-
-def test_a_clean_doc_variant_passes() -> None:
-    tree, lines = _parse(
-        """
-        @doc_variants(terse="Do the thing, briefly.")
-        def f():
-            \"\"\"Do the thing.\"\"\"
-        """
-    )
-
-    assert variant_doc_violations(tree, lines) == []

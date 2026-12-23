@@ -22,17 +22,18 @@ SCOPE = select_packages(
 )
 
 # meiva:note
-# The rule's lists as this repository declares them (`REAL_ALLOWLISTS`) and as a synthetic root sees
-# them (`ALLOWLISTS`). A test root declares no file and no site of its own, so `ALLOWLISTS` empties
-# the three tables whose entries name a real file or a real site; every other list — pure
+# The rule's lists as a synthetic root sees them. A test root declares no file and no site of its
+# own, so `ALLOWLISTS` empties the three tables whose entries name a real file or a real site; every other list — pure
 # constructors, sink callees — stays the repository's own, because a test
 # module is judged against the same constructors the gate exempts.
 #
 # The lists are a value now: a test that wants an entry builds the value it judges instead of
 # editing a global — `replace(CONFIG, allow=replace(ALLOWLISTS, allowed={...}))` — and passes it.
 # Nothing a test writes can reach another test.
-REAL_ALLOWLISTS = from_policy(
-    allowances.parse((_HOST / "meizel.policy.toml").read_text(encoding="utf-8"))[0]
+ALLOWLISTS = replace(
+    from_policy(allowances.parse((_HOST / "meizel.policy.toml").read_text(encoding="utf-8"))[0]),
+    sink_facades={},
+    allowed={},
+    pure_repo_callees={},
 )
-ALLOWLISTS = replace(REAL_ALLOWLISTS, sink_facades={}, allowed={}, pure_repo_callees={})
 CONFIG = Config(scope=SCOPE, allow=ALLOWLISTS)

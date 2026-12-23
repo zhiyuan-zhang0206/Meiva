@@ -1,4 +1,4 @@
-exports = ["clock_lattice.py", "clock_lattice_cli.py", "decisions.py", "timing_judgement_cli.py"]
+exports = ["clock_lattice_cli.py", "decisions.py", "timing_judgement_cli.py"]
 
 [uses]
 "clock_lattice_cli.py" = ["clock_lattice.py"]

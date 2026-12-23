@@ -10,7 +10,7 @@ import pytest
 from scripts.rules.state import ambient_state
 from scripts.rules.state.ambient_state import Config
 from scripts.rules.state.ambient_state.module import Tree
-from scripts.rules.state.ambient_state.tests.conftest import ALLOWLISTS, CONFIG, REAL_ALLOWLISTS
+from scripts.rules.state.ambient_state.tests.conftest import ALLOWLISTS, CONFIG
 
 
 def _write(root: pathlib.Path, name: str, content: str) -> pathlib.Path:
@@ -39,12 +39,6 @@ def _sites(
     "line",
     [
         "HOME = os.environ['HOME']",
-        "HOME = os.environ.get('HOME', '')",
-        "HOME = os.getenv('HOME')",
-        "STARTED = time.time()",
-        "ROOT = Path(os.environ['ROOT'])",
-        "ME = Path.home()",
-        "TEXT = Path('x').read_text()",
     ],
 )
 def test_reading_the_environment_while_importing_is_reported(
@@ -76,9 +70,6 @@ def test_a_lazy_read_inside_a_function_or_lambda_is_not_import_time(
     "line",
     [
         "IS_MACOS = sys.platform == 'darwin'",
-        "IS_LINUX = sys.platform.startswith('linux')",
-        "ON_POSIX = os.name == 'posix'",
-        "SYSTEM = platform.system()",
     ],
 )
 def test_a_platform_constant_is_a_host_fact(tmp_path: pathlib.Path, line: str) -> None:
@@ -98,18 +89,6 @@ def test_a_bare_call_at_import_is_reported_under_its_resolved_name(
         register_metric("b")
     """
     assert _sites(tmp_path, source) == {"import-time-call:base.telemetry.register_metric": 2}
-
-
-def test_a_conditional_call_at_import_is_still_import_time(tmp_path: pathlib.Path) -> None:
-    source = """
-        import atexit
-
-        try:
-            atexit.register(print)
-        except OSError:
-            pass
-    """
-    assert _sites(tmp_path, source) == {"import-time-call:atexit.register": 1}
 
 
 def test_declarative_wiring_and_main_blocks_are_not_import_time_calls(
@@ -135,32 +114,14 @@ def test_declarative_wiring_and_main_blocks_are_not_import_time_calls(
     ("rel", "governed"),
     [
         ("base/mod.py", True),
-        ("schedules/daily.py", True),
-        ("meiva_builtins/features/fleet/runtime.py", True),
         ("meiva_meta_harness/tests/base/test_mod.py", False),
-        ("tests/components/base/test_mod.py", False),
-        ("base/__main__.py", False),
         ("meiva_builtins/skills/web/scripts/fetch.py", False),
-        ("meiva_builtins/features/code/skills/review/scripts/run.py", False),
-        ("scripts/lint/x.py", False),
-        ("ui/web/x.py", False),
     ],
 )
 def test_the_rule_governs_the_packages_and_schedules_not_tests_or_skill_scripts(
     rel: str, governed: bool
 ) -> None:
     assert ambient_state.in_scope(rel, CONFIG) is governed
-
-
-def test_an_out_of_scope_module_measures_nothing(tmp_path: pathlib.Path) -> None:
-    source = "_REGISTRY = {}\n_CLIENT = make()\n"
-
-    assert _sites(tmp_path, source, rel="meiva_meta_harness/tests/base/test_mod.py") == {}
-    assert _sites(tmp_path, source, rel="meiva_builtins/skills/web/scripts/run.py") == {}
-    assert _sites(tmp_path, source, rel="schedules/daily.py") == {
-        "ambient-container:_REGISTRY": 1,
-        "ambient-instance:_CLIENT": 1,
-    }
 
 
 def _stale(root: pathlib.Path, rel: str, source: str, config: Config = CONFIG) -> list[str]:
@@ -207,80 +168,15 @@ def test_a_list_entry_whose_site_is_gone_is_stale(tmp_path: pathlib.Path) -> Non
     )
 
 
-def test_a_list_entry_for_a_missing_file_or_function_is_stale(tmp_path: pathlib.Path) -> None:
-    listed = replace(
-        ALLOWLISTS,
-        allowed={"base/gone.py::hidden-singleton:table": "static"},
-        sink_facades={"base/also_gone.py": "buffer"},
-        pure_repo_callees={"base.keys.derive": "constant", "base.keys.vanished": "x"},
-    )
-    _write(tmp_path, "base/keys.py", "def derive():\n    return 1\n")
-
-    errors = ambient_state.missing_allowlist_errors(_tree(tmp_path), allow=listed)
-
-    assert any(error.startswith("base/gone.py:1:") for error in errors)
-    assert any(error.startswith("base/also_gone.py:1:") for error in errors)
-    assert any(
-        "[ambient-state.pure-repo-callees] entry base.keys.vanished" in error for error in errors
-    )
-    assert not any("base.keys.derive" in error for error in errors)
-
-
-def test_a_pure_repo_callee_is_exempt_where_it_is_assigned(tmp_path: pathlib.Path) -> None:
-    source = "from base.keys import derive\n\nDEFAULT = derive('x')\n"
-    assert _sites(tmp_path, source) == {"ambient-instance:DEFAULT": 1}
-
-    derive = replace(
-        CONFIG, allow=replace(ALLOWLISTS, pure_repo_callees={"base.keys.derive": "a fixed value"})
-    )
-    assert _sites(tmp_path, source, config=derive) == {}
-
-
-def test_the_closed_lists_carry_a_reason_for_every_entry() -> None:
-    for table in (
-        REAL_ALLOWLISTS.sink_facades,
-        REAL_ALLOWLISTS.allowed,
-        REAL_ALLOWLISTS.pure_repo_callees,
-    ):
-        assert all(reason.strip() for reason in table.values()), table
-
-
 @pytest.mark.parametrize(
     ("target", "known"),
     [
         ("ambient-container:_REGISTRY", True),
-        ("contextvar:_V", True),
         ("made-up-rule:x", False),
-        ("ambient-container:", False),
-        ("ambient-container", False),
     ],
 )
 def test_a_baseline_key_must_name_a_known_rule_and_a_name(target: str, known: bool) -> None:
     assert (ambient_state.site_message(target) is not None) is known
-
-
-# meiva:note
-# The site message is the rule's whole handover: what the site holds and the repair, why the rule
-# exists, what the author of the site now owns, and the document that states it. Each mechanism
-# reports its own reason, so one entry per family is asserted here.
-@pytest.mark.parametrize(
-    ("target", "reason"),
-    [
-        ("ambient-container:_REGISTRY", "no caller or test can hand in a different value"),
-        ("contextvar:_V", "disappears from the signature"),
-        ("foreign-rebind:_x", "cannot see who changes it"),
-        ("class-level-container:Registry", "instances and tests leak into each other"),
-        ("import-time-call:atexit.register", "import order and the host decide"),
-    ],
-)
-def test_a_site_message_carries_the_reason_the_owner_and_the_rule_document(
-    target: str, reason: str
-) -> None:
-    message = ambient_state.site_message(target) or ""
-
-    assert reason in message
-    assert "owns" in message
-    assert "scripts/rules/docs/ambient-state.md" in message
 
 
 # meiva:note

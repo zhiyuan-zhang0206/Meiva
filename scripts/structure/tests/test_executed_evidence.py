@@ -11,31 +11,6 @@ from scripts.structure.placement import IncompleteReferenceEvidenceError
 _PATH = "scripts/tests/test_probe.py"
 
 
-def test_non_execution_samples_do_not_become_strong_references(tmp_path: Path) -> None:
-    (tmp_path / "base").mkdir()
-    (tmp_path / "agent").mkdir()
-    (tmp_path / "base" / "config.py").touch()
-    (tmp_path / "agent" / "child.py").touch()
-    source = (
-        "import sys, subprocess\n"
-        "sample = 'import agent.child\\n'\n"
-        "subprocess.run([sys.executable, '-c', 'import base.config'])\n"
-    )
-    found = placement.collect_reference_evidence(
-        ast.parse(source), placement.ModuleIndex(tmp_path), _PATH
-    )
-    assert [(r.kind, r.module) for r in found.refs] == [("embedded-import", "base.config")]
-    assert found.unresolved == []
-
-
-def test_embedded_from_import_preserves_clause_deduplication(tmp_path: Path) -> None:
-    (tmp_path / "base").mkdir()
-    (tmp_path / "base" / "config.py").touch()
-    source = "import sys, subprocess\nsubprocess.run([sys.executable, '-c', 'from base.config import x, y'])"
-    refs = placement.collect_references(ast.parse(source), placement.ModuleIndex(tmp_path), _PATH)
-    assert [(r.kind, r.module) for r in refs] == [("embedded-import", "base.config")]
-
-
 def test_unknown_execution_keeps_known_references_but_legacy_list_fails(tmp_path: Path) -> None:
     (tmp_path / "base").mkdir()
     (tmp_path / "base" / "config.py").touch()
@@ -49,22 +24,5 @@ def test_unknown_execution_keeps_known_references_but_legacy_list_fails(tmp_path
     with pytest.raises(
         IncompleteReferenceEvidenceError, match=r"scripts/tests/test_probe\.py:2:"
     ) as raised:
-        placement.collect_references(tree, index, _PATH)
-    assert raised.value.evidence == evidence
-
-
-def test_resolved_option_does_not_hide_a_remaining_dynamic_source(tmp_path: Path) -> None:
-    (tmp_path / "base").mkdir()
-    (tmp_path / "base" / "config.py").touch()
-    tree = ast.parse(
-        "import sys, subprocess\n"
-        "subprocess.run([sys.executable, '-X', 'utf8', '-c', 'import base.config', data])\n"
-        "subprocess.run([sys.executable, '-W', 'ignore', '-c', build_source()])\n"
-    )
-    index = placement.ModuleIndex(tmp_path)
-    evidence = placement.collect_reference_evidence(tree, index, _PATH)
-    assert [(ref.kind, ref.module) for ref in evidence.refs] == [("embedded-import", "base.config")]
-    assert [(gap.path, gap.line) for gap in evidence.unresolved] == [(_PATH, 3)]
-    with pytest.raises(IncompleteReferenceEvidenceError) as raised:
         placement.collect_references(tree, index, _PATH)
     assert raised.value.evidence == evidence

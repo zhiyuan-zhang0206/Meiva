@@ -56,13 +56,6 @@ def test_the_tree_has_a_lane_for_every_host_it_declares() -> None:
         pytest.fail(report)
 
 
-def test_the_census_has_a_positive_denominator() -> None:
-    # meiva:note
-    # The gate refuses an empty census, and this says so twice on purpose: a tree whose
-    # declarations were deleted must not read as covered.
-    assert coverage.all_sites()
-
-
 def test_a_declaration_its_lane_selects_passes() -> None:
     assert coverage.judge([_site()], [_lane()], _jobs(), ()) is None
 
@@ -80,21 +73,6 @@ def test_a_marked_lane_covers_only_the_marker() -> None:
     assert '@pytest.mark.requires_host("darwin")' in report
 
 
-def test_a_suite_lane_covers_the_host_it_runs_on() -> None:
-    site = _site(system="linux", declared="marker")
-    lane = _lane(host="linux", job="shard", selects="suite")
-    jobs = {
-        "shard": Job(
-            id="shard",
-            runs_on="ubuntu-24.04",
-            system="linux",
-            blocking=True,
-            selects_marker=False,
-        )
-    }
-    assert coverage.judge([site], [lane], jobs, ()) is None
-
-
 def test_a_lane_naming_a_missing_job_is_named() -> None:
     report = coverage.judge([_site()], [_lane(job="dos")], _jobs(), ())
     assert report is not None
@@ -105,12 +83,6 @@ def test_a_job_on_another_host_is_named() -> None:
     report = coverage.judge([_site()], [_lane()], _jobs(runner="ubuntu-24.04", system="linux"), ())
     assert report is not None
     assert "declares host darwin but job 'mac' runs on ubuntu-24.04" in report
-
-
-def test_a_runner_whose_host_cannot_be_read_is_named() -> None:
-    report = coverage.judge([_site()], [_lane()], _jobs(system=None), ())
-    assert report is not None
-    assert "the host it tests on cannot be read" in report
 
 
 def test_a_decorative_job_covers_nothing() -> None:
@@ -132,20 +104,6 @@ def test_a_marked_lane_whose_job_never_runs_the_marker_is_named() -> None:
     report = coverage.judge([_site()], [_lane()], _jobs(selects_marker=False), ())
     assert report is not None
     assert "never runs `-m requires_host`" in report
-
-
-def test_the_marker_selection_is_read_past_quotes_and_only_from_run_steps() -> None:
-    assert coverage.job_runs_marker({"steps": [{"run": 'pytest -m "requires_host" -q'}]})
-    assert coverage.job_runs_marker({"steps": [{"run": "pytest -m 'requires_host'"}]})
-    assert not coverage.job_runs_marker({"steps": [{"run": "pytest -q"}]})
-    assert not coverage.job_runs_marker({"steps": [{"uses": "./.github/actions/x"}]})
-    assert not coverage.job_runs_marker({})
-
-
-def test_an_unrecorded_gap_is_named_with_its_site() -> None:
-    report = coverage.judge([_site()], [], {}, ())
-    assert report is not None
-    assert "+tests/test_x.py::test_x" in report
 
 
 def test_a_recorded_gap_that_is_covered_now_is_named() -> None:

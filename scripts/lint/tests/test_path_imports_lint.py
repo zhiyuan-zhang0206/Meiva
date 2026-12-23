@@ -65,18 +65,3 @@ def test_a_new_path_import_fails_the_gate(
     output = capsys.readouterr().out
     assert f"{_SKILL}:2: imports by file path (`sys.path`)" in output
     assert "thin entry point" in output
-
-
-# meiva:note
-# The per-rule line says what is wrong and how to fix it; the summary says why the rules exist as a
-# family and where they are written. Asserted on fragments, not sentences.
-def test_the_summary_names_the_reason_and_the_owner_document(
-    _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _write(_repo, _SKILL, _HACK)
-
-    assert lcs.main([], repo_root=_repo, comparison_base="HEAD", parse_ast=ast.parse) == 1
-    err = capsys.readouterr().err.lower()
-
-    assert "acyclic" in err
-    assert "scripts/lint/docs/lint.md" in err

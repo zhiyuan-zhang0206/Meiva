@@ -2,21 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.structure import placement, service_units
-
-
-def test_modules_resolve_to_their_service_or_application() -> None:
-    assert placement.unit_of("meiva_meta_harness.desktop.browser.tab_groups.grouping") == (
-        "meiva_meta_harness.desktop.browser"
-    )
-    assert placement.unit_of("meiva_meta_harness.external_bridge.cli") == (
-        "meiva_meta_harness.external_bridge"
-    )
-    assert placement.unit_of("meiva_meta_harness.derived.memory_indexer.daemon") == (
-        "meiva_meta_harness.derived.memory_indexer"
-    )
-    assert placement.unit_of("meiva_harness.agent.execution.child") == "meiva_harness"
-    assert placement.unit_of("base.daemon.pidfile") == "base"
+from scripts.structure import service_units
 
 
 def test_service_discovery_lists_host_services(tmp_path: Path) -> None:

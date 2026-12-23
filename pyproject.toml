@@ -751,9 +751,6 @@ root = "scripts/lint/tests"
 root = "scripts/model_registry/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "scripts/structure/budgets/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "scripts/structure/imports/tests"
 
 [[tool.pyright.executionEnvironments]]
