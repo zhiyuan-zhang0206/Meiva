@@ -1,6 +1,6 @@
 """What the two Hosts of a move say to each other."""
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Iterator
 from enum import StrEnum
 from typing import Annotated, Protocol
 from uuid import UUID
@@ -69,20 +69,17 @@ class ActivateReply(StrictJSON):
 
 
 class AbandonRequest(StrictJSON):
-    """Give up a transfer, unless the target already has the Agent."""
+    """Give up a transfer, unless the target has accepted it."""
 
     agent: UUID
     transfer_id: TransferId
 
 
 class AbandonReply(StrictJSON):
-    present: bool
+    accepted: bool
+    """The target took the Agent by this transfer, even if it has since moved on."""
     left: tuple[str, ...] = ()
     """What had been placed there and was changed since: it stays."""
-
-
-# Which of the other Hosts has the Agent; None for one that did not answer.
-type Holders = Callable[[], Awaitable[Mapping[str, bool | None]]]
 
 
 class Target(Protocol):
@@ -97,5 +94,5 @@ class Target(Protocol):
     async def activate(self, request: ActivateRequest) -> ActivateReply: ...
 
     async def abandon(self, request: AbandonRequest) -> AbandonReply:
-        """After a reply that it does not have the Agent, it never will from this transfer."""
+        """After a reply that it has not accepted the transfer, it never will."""
         ...

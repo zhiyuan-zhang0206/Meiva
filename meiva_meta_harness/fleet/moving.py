@@ -347,13 +347,7 @@ class HostMoves:
             return
         if entry is None or entry.moving is None:
             raise MoveRefusedError("this Agent has no unfinished move")
-        target = entry.moving.target
-        await self.source.cancel(
-            agent,
-            _PeerTarget(self, target),
-            lambda: self._holders(agent, self._peers - {target}),
-            report,
-        )
+        await self.source.cancel(agent, _PeerTarget(self, entry.moving.target), report)
 
     async def _leaving(self, agent: UUID, request: MoveCommand, *, here: bool) -> str | None:
         """Another Host to run the command on; None when it is this one."""

@@ -14,7 +14,7 @@ The Agent registry lives in `state/host.db`, and that database is its single sou
 | Table | Holds |
 |---|---|
 | `host_agent_registry` | One row per Agent on this host, and no row for any other. `runner` says who runs its turns: `host` (this host runs the harness), `bridge` (the user's own Claude Code, Codex or Antigravity session, attached through the Bridge) or `cloud` (a cloud client, attached through the remote MCP endpoint). `entry_json` is the rest of the validated entry, with the Agent's `parent` (the UUID of the caller that created it), its birth `label` and `display_to_user`; `position` keeps the roster order. A directory under `state/agents/` with no row is unused: the host does not open, migrate or remove it. |
-| `host_registry_documents` | The internal `registry_import` marker. Its presence says the registry is seeded; it records the digest of the `host.json` (or the once imported roster) it was seeded from. |
+| `host_registry_documents` | The internal `registry_import` marker, whose presence says the registry is seeded and which records the digest of the `host.json` (or the once imported roster) it was seeded from; and one `move:<transfer_id>` per [move](../../moving/docs/moving.md) this Host was the target of, `accepted` or `given-up`, written once. |
 | `fleet_aliases` | This host's table of [fleet aliases](#fleet-aliases): `(agent_uuid, alias)`, unique in both directions, plus `claim` and `claimed_at` while an entry is only reserved. The registry does not copy them. |
 
 A Meiva Harness entry's `meiva_harness.thread_id` is present only for an Agent born with a

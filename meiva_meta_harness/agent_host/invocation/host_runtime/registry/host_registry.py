@@ -17,11 +17,14 @@ from ..host_db import ensure_host_db
 from ..registry_store import (
     RegistryConflictError,
     RegistryRow,
+    TransferVerdict,
+    decide_transfer,
     import_marker,
     mark_imported,
     registry_database,
     stored_entries,
     stored_entry,
+    transfer_verdict,
     upsert_rows,
 )
 
@@ -126,6 +129,30 @@ class HostRegistry:
     def register(self, entry: AgentConfig) -> None:
         with self.write() as conn:
             self.register_in(conn, entry)
+
+    def transfer_verdict(self, transfer_id: str) -> TransferVerdict | None:
+        with self.write() as conn:
+            return transfer_verdict(conn, transfer_id)
+
+    def accept_move(self, entry: AgentConfig, transfer_id: str) -> None:
+        """Register an Agent a transfer brought, and record that this Host accepted it."""
+        with self.write() as conn:
+            decide_transfer(
+                conn, transfer_id, TransferVerdict.ACCEPTED, recorded_at=self.recorded_at()
+            )
+            self.register_in(conn, entry)
+
+    def give_up_move(self, agent: UUID, transfer_id: str) -> bool:
+        """Never accept this transfer; False when it already was, or the Agent is here."""
+        with self.write() as conn:
+            verdict = transfer_verdict(conn, transfer_id)
+            if verdict is TransferVerdict.ACCEPTED or stored_entry(conn, str(agent)) is not None:
+                return False
+            if verdict is None:
+                decide_transfer(
+                    conn, transfer_id, TransferVerdict.GIVEN_UP, recorded_at=self.recorded_at()
+                )
+        return True
 
     def register_in(self, conn: Connection, entry: AgentConfig) -> None:
         prior = stored_entry(conn, str(entry.agent))
