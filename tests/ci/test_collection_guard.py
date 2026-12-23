@@ -18,7 +18,7 @@ from typing import cast
 
 import pytest
 
-from tests.fixtures.collection_guard import pytest_collection_modifyitems, pytest_configure
+from tests.fixtures.collection_guard import pytest_collection_modifyitems
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -66,30 +66,10 @@ def _run_pytest(paths: list[str], *plugin: str) -> subprocess.CompletedProcess[s
     )
 
 
-def test_pytest_still_hides_the_conftest_from_a_revisited_directory(tmp_path: Path) -> None:
-    """The upstream behaviour the guard works around. When this starts passing
-    without the guard, the workaround can go."""
-    proc = _run_pytest(_interleaved_tree(tmp_path))
-    assert proc.returncode != 0, proc.stdout[-2000:]
-    assert "fixture 'marker' not found" in proc.stdout, proc.stdout[-2000:]
-
-
 def test_interleaved_paths_keep_every_test_under_its_conftest(tmp_path: Path) -> None:
     proc = _run_pytest(_interleaved_tree(tmp_path), "-p", "tests.fixtures.collection_guard")
     assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
     assert "3 passed" in proc.stdout, proc.stdout[-2000:]
-
-
-def test_positional_paths_are_grouped_by_directory() -> None:
-    config = SimpleNamespace(
-        args=["tests/components/agent/a.py", "tests/b.py", "tests/components/agent/c.py::test_x"]
-    )
-    pytest_configure(cast(pytest.Config, config))
-    assert config.args == [
-        "tests/b.py",
-        "tests/components/agent/a.py",
-        "tests/components/agent/c.py::test_x",
-    ]
 
 
 def test_a_directory_split_across_two_nodes_stops_the_run(

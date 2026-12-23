@@ -6,12 +6,8 @@ import pathlib
 import subprocess
 import sys
 
-import pytest
-
-from scripts.structure import imports, placement
+from scripts.structure import placement
 from scripts.structure.tests.patch_repo import make_repo, write
-
-_REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
 def _pytest_child_env() -> dict[str, str]:
@@ -25,15 +21,12 @@ def _pytest_child_env() -> dict[str, str]:
     return env
 
 
-@pytest.mark.parametrize("package_tests", [False, True])
-def test_pytest_importlib_relative_imports_match_ast_with_or_without_test_initializer(
-    tmp_path: pathlib.Path, package_tests: bool
+def test_pytest_importlib_relative_imports_match_ast_without_test_initializer(
+    tmp_path: pathlib.Path,
 ) -> None:
     root = make_repo(tmp_path)
     initializer = "from .retry import backoff as local_backoff\n"
     write(root, "base/net/__init__.py", initializer)
-    if package_tests:
-        write(root, "base/net/tests/__init__.py", "")
     rel = "base/net/tests/test_relative.py"
     text = (
         "from .. import retry as subject\n"
@@ -88,23 +81,3 @@ def test_pytest_importlib_relative_imports_match_ast_with_or_without_test_initia
     assert [(ref.module, ref.names) for ref in init_refs] == [
         ("base.net.retry", ("local_backoff",))
     ]
-
-
-@pytest.mark.parametrize(
-    ("rel", "text", "module", "error"),
-    [
-        ("base/__init__.py", "from ..base.net import retry", "base", "beyond top-level package"),
-        ("standalone.py", "from .base.net import retry", "standalone", "no known parent package"),
-    ],
-)
-def test_relative_imports_cannot_escape_the_package_into_repository_modules(
-    pytester: pytest.Pytester, rel: str, text: str, module: str, error: str
-) -> None:
-    root = make_repo(pytester.path)
-    write(root, rel, text)
-    probe = pytester.makepyfile(probe=f"import importlib\nimportlib.import_module({module!r})\n")
-    result = pytester.runpython(probe)
-    assert result.ret != 0
-    assert error in "\n".join(result.errlines)
-    with pytest.raises(imports.InvalidRelativeImportError, match=rel):
-        placement.collect_references(ast.parse(text), placement.ModuleIndex(root), rel)

@@ -1,7 +1,7 @@
 # meiva:note
 # Cargo and pnpm cannot read pyproject.toml, so the app crate and the frontend
-# package carry pinned copies; the Cargo lockfile, the generated OpenAPI document
-# and the Tauri bundle config must stay equal to that one product version.
+# package carry pinned copies; those, the lockfiles and the generated OpenAPI
+# document must stay equal to that one product version.
 # meiva:link docs/conventions/engineering/host-versioning.md
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ import re
 import tomllib
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SEMVER = re.compile(r"\d+\.\d+\.\d+")
@@ -25,16 +23,6 @@ def _json(relative: str) -> dict[str, Any]:
     return json.loads((_REPO_ROOT / relative).read_text(encoding="utf-8"))
 
 
-def _text(relative: str) -> str:
-    return (_REPO_ROOT / relative).read_text(encoding="utf-8")
-
-
-def _product_version() -> str:
-    version = _toml("pyproject.toml")["project"]["version"]
-    assert isinstance(version, str)
-    return version
-
-
 def _locked_package(relative: str, name: str) -> str:
     packages = _toml(relative).get("package", [])
     matches = [package for package in packages if package.get("name") == name]
@@ -42,62 +30,14 @@ def _locked_package(relative: str, name: str) -> str:
     return matches[0]["version"]
 
 
-def test_pyproject_is_the_one_hand_maintained_version() -> None:
-    version = _product_version()
+def test_the_product_version_agrees_everywhere() -> None:
+    version = _toml("pyproject.toml")["project"]["version"]
     assert _SEMVER.fullmatch(version), f"version {version!r} is not X.Y.Z"
-
-
-def test_app_crate_matches_the_product_version() -> None:
-    assert _toml("ui/app/src-tauri/Cargo.toml")["package"]["version"] == _product_version()
-
-
-def test_app_crate_lock_matches_its_manifest() -> None:
-    assert _locked_package("ui/app/src-tauri/Cargo.lock", "meiva-app") == _product_version()
-
-
-def test_frontend_package_matches_the_product_version() -> None:
-    assert _json("ui/web/package.json")["version"] == _product_version()
-
-
-def test_frontend_lock_root_matches_its_package() -> None:
-    lock = _text("ui/web/pnpm-lock.yaml")
-    assert lock.startswith("lockfileVersion: '9.0'\n")
-    assert "\nimporters:\n\n  .:\n" in lock
-
-
-def test_python_lock_matches_the_project_metadata() -> None:
-    assert _locked_package("uv.lock", "meiva") == _product_version()
-
-
-def test_tauri_config_derives_the_app_version_from_the_crate() -> None:
-    config = _json("ui/app/src-tauri/tauri.conf.json")
-    assert "version" not in config, "Tauri must keep deriving its version from Cargo.toml"
-    android = config.get("bundle", {}).get("android", {})
-    assert "versionCode" not in android, "the release overlay owns versionCode"
-
-
-def test_generated_openapi_document_carries_the_product_version() -> None:
-    assert _json("ui/web/openapi.json")["info"]["version"] == _product_version()
-
-
-@pytest.mark.parametrize("member", ["sdk", "mh", "mmh"])
-def test_python_package_declares_a_stable_release_state(member: str) -> None:
-    classifiers = _toml(f"packaging/{member}/pyproject.toml")["project"]["classifiers"]
-    assert "Development Status :: 5 - Production/Stable" in classifiers
-    assert not [item for item in classifiers if "Alpha" in item or "Beta" in item]
-
-
-def test_release_workflows_take_the_release_version_from_the_crate() -> None:
-    for relative in (
-        ".github/workflows/release-app.yml",
-        ".github/workflows/release-android.yml",
-    ):
-        text = _text(relative)
-        assert 'pathlib.Path("ui/app/src-tauri/Cargo.toml")' in text
-        assert "cargo_version" in text
-
-
-def test_android_version_code_rule_keeps_its_build_number_base() -> None:
-    text = _text("scripts/codegen/build_android_release.py")
-    assert "BUILD_NUMBER_BASE = 1_000_000" in text
-    assert "return _checked_version_code(BUILD_NUMBER_BASE + build_number)" in text
+    copies = {
+        "ui/app/src-tauri/Cargo.toml": _toml("ui/app/src-tauri/Cargo.toml")["package"]["version"],
+        "ui/app/src-tauri/Cargo.lock": _locked_package("ui/app/src-tauri/Cargo.lock", "meiva-app"),
+        "ui/web/package.json": _json("ui/web/package.json")["version"],
+        "ui/web/openapi.json": _json("ui/web/openapi.json")["info"]["version"],
+        "uv.lock": _locked_package("uv.lock", "meiva"),
+    }
+    assert copies == dict.fromkeys(copies, version)

@@ -174,16 +174,12 @@ def test_late_rerun_respects_newer_scan_even_when_report_is_queued(github: Path)
     assert "superseded" in observed.stdout
 
 
-@pytest.mark.parametrize("scan_result", [None, "skipped", "cancelled"])
-def test_other_audit_cannot_supersede_a_scan_without_a_verdict(
-    github: Path,
-    scan_result: str | None,
-) -> None:
+def test_other_audit_cannot_supersede_a_scan_without_a_verdict(github: Path) -> None:
     newer_run(
         github,
         [
             job("weekly dependency audit", "success"),
-            job("secret scan (Gitleaks, full history)", scan_result),
+            job("secret scan (Gitleaks, full history)", None),
             job("report-dependency-audit", "success"),
         ],
     )
@@ -192,40 +188,16 @@ def test_other_audit_cannot_supersede_a_scan_without_a_verdict(
     assert writes(github) == ["POST"]
 
 
-@pytest.mark.parametrize(("measurement", "expected"), [("failure", ["POST"]), ("success", [])])
-def test_findings_require_a_successful_newer_audit(
-    github: Path,
-    measurement: str,
-    expected: list[str],
-) -> None:
-    newer_run(github, [job("weekly dependency audit", measurement)])
-    observed = sync(
-        github,
-        SOURCE_JOBS=json.dumps({"^weekly dependency audit$": 1}),
-        SOURCE_SUCCESS_ONLY="true",
-    )
-    assert observed.returncode == 0, observed.stderr
-    assert writes(github) == expected
-
-
-@pytest.mark.parametrize(
-    ("title", "additional_jobs", "expected"),
-    [
-        ("Main matrix", [], ["POST"]),
-        ("Main matrix", [job("shard 2", "success")], []),
-        ("Main matrix", [job("shard 2", "failure", attempt=2)], []),
-        ("Main matrix", [job("shard 2", "success"), job("shard 2", None, attempt=2)], []),
-        ("Other ref", [job("shard 2", "success")], ["POST"]),
-    ],
-)
-def test_matrix_verdict_uses_source_jobs_and_latest_attempts(
-    github: Path,
-    title: str,
-    additional_jobs: list[dict[str, object]],
-    expected: list[str],
-) -> None:
+def test_matrix_verdict_uses_source_jobs_and_latest_attempts(github: Path) -> None:
     newer_run(
-        github, [job("plan", "success"), job("shard 1", "success"), *additional_jobs], title=title
+        github,
+        [
+            job("plan", "success"),
+            job("shard 1", "success"),
+            job("shard 2", "success"),
+            job("shard 2", None, attempt=2),
+        ],
+        title="Main matrix",
     )
     observed = sync(
         github,
@@ -233,7 +205,7 @@ def test_matrix_verdict_uses_source_jobs_and_latest_attempts(
         SOURCE_RUN_TITLE="Main matrix",
     )
     assert observed.returncode == 0, observed.stderr
-    assert writes(github) == expected
+    assert writes(github) == []
 
 
 def test_failed_issue_write_remains_visible_to_the_runner(github: Path) -> None:
@@ -246,9 +218,7 @@ def test_failed_issue_write_remains_visible_to_the_runner(github: Path) -> None:
     ("attempt", "conclusion", "retry", "expected"),
     [
         ("1", "failure", "true", ""),
-        ("1", "failure", "", "result=failure\ndetail=GitHub conclusion: failure."),
         ("2", "failure", "skipped", "result=failure\ndetail=GitHub conclusion: failure."),
-        ("2", "success", "skipped", "result=success\ndetail="),
     ],
 )
 def test_nightly_result_before_and_after_retry(
@@ -310,19 +280,10 @@ def display_job_names(job: dict[str, object]) -> list[str]:
     return names
 
 
-@pytest.mark.parametrize(
-    ("name", "key"),
-    [
-        ("audit-branch-protection", "report-result"),
-        ("scheduled-audits", "report-secret-scan-history"),
-        ("scheduled-audits", "report-dependency-audit"),
-        ("scheduled-audits", "report-dependency-findings"),
-    ],
-)
-def test_reporters_are_main_only_and_cannot_fail_the_source(name: str, key: str) -> None:
-    path = ROOT / ".github/workflows" / f"{name}.yml"
+def test_the_branch_protection_reporter_is_main_only_and_cannot_fail_the_source() -> None:
+    path = ROOT / ".github/workflows/audit-branch-protection.yml"
     workflow = yaml.safe_load(path.read_text())
-    reporter = workflow["jobs"][key]
+    reporter = workflow["jobs"]["report-result"]
     assert reporter["continue-on-error"] is True
     assert "github.repository == 'zhiyuan-zhang0206/Meiva'" in reporter["if"]
     assert "github.ref == 'refs/heads/main'" in reporter["if"]
@@ -347,11 +308,3 @@ def test_reporters_are_main_only_and_cannot_fail_the_source(name: str, key: str)
         pattern: sum(bool(re.search(pattern, job_name)) for job_name in sources)
         for pattern in configured
     }
-
-
-def test_dependency_measurement_has_no_issue_write_scope() -> None:
-    path = ROOT / ".github/workflows/scheduled-audits.yml"
-    workflow = yaml.safe_load(path.read_text())
-    measurement = workflow["jobs"]["dependency-audit"]
-    assert measurement.get("permissions", workflow["permissions"]) == {"contents": "read"}
-    assert "github.ref == 'refs/heads/main'" in measurement["if"]

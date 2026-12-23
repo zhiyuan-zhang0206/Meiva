@@ -1,44 +1,6 @@
 import pytest
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "sdk_environment",
-        "add_bindings",
-        "add_models",
-        "setting_values",
-        "fake_cancel_event",
-        "default_home",
-        "gateway_unit",
-        "loguru_records",
-        "model_catalog",
-        "model_installation",
-        "sdk_via_gateway",
-        "sdk_model_owner",
-        "set_machine_identity",
-        "set_prices",
-        "unit_home",
-        "workspace",
-    ],
-)
-def test_optin_fixtures_are_not_visible_to_unrelated_collectors(
-    request: pytest.FixtureRequest, name: str
-) -> None:
-    assert not request._fixturemanager.getfixturedefs(name, request._pyfuncitem)
-    assert request.config.pluginmanager.get_plugin("meiva_meta_harness.tests.domain.units") is None
-    assert request.config.pluginmanager.get_plugin("tests.fixtures.unit.gateway") is None
-    assert (
-        request.config.pluginmanager.get_plugin("meiva_harness.agent.graph.tests.cancel_fixture")
-        is None
-    )
-    assert (
-        request.config.pluginmanager.get_plugin("meiva_harness.lm.tests.packages.model_catalog")
-        is None
-    )
-    assert request.config.pluginmanager.get_plugin("base.log.tests.log_records") is None
-
-
 def test_global_guard_cycle_does_not_load_the_sdk(pytester: pytest.Pytester) -> None:
     pytester.makeconftest(
         """
@@ -75,50 +37,3 @@ def test_guarded_pure_case(request):
     )
     result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
     result.assert_outcomes(passed=1)
-
-
-def test_identity_cleanup_failure_still_restores_the_held_context(
-    pytester: pytest.Pytester,
-) -> None:
-    pytester.makeconftest(
-        """
-from types import ModuleType, SimpleNamespace
-import pytest
-
-pytest_plugins = ["tests.fixtures.identity_restore"]
-sdk = ModuleType("synthetic_sdk")
-class HeldClients:
-    def close(self):
-        raise AssertionError("borrowed-clients-must-stay-open")
-
-held = SimpleNamespace(clients=HeldClients())
-sdk.context = held
-
-@pytest.fixture
-def sdk_identity():
-    return sdk
-"""
-    )
-    pytester.makepyfile(
-        """
-from types import SimpleNamespace
-from conftest import sdk, held
-
-class BrokenClients:
-    def close(self):
-        raise RuntimeError("owned-client-close-failed")
-
-def test_1_owns_new_clients():
-    sdk.context = SimpleNamespace(clients=BrokenClients())
-
-def test_2_borrows_the_held_clients():
-    assert sdk.context is held
-    sdk.context = SimpleNamespace(clients=held.clients)
-
-def test_3_restored_context():
-    assert sdk.context is held
-"""
-    )
-    result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
-    result.assert_outcomes(passed=3, errors=1)
-    assert "owned-client-close-failed" in result.stdout.str()

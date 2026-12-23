@@ -464,9 +464,8 @@ reportUnusedCallResult = "warning"
 # entry. The entries are GENERATED, one per tests directory, sorted by root: run
 # `.venv/bin/python scripts/codegen/gen_pyright_test_environments.py` after adding, moving or
 # removing a tests directory under a listed prefix (the pre-commit hook
-# `lint-pyright-test-environments` and tests/ci/test_pyright_test_environments.py fail until you
-# do). Do not edit between the markers. The generator and this region go when the last prefix
-# leaves that file, that is when reportAny is a global error.
+# `lint-pyright-test-environments` fails until you do). Do not edit between the markers. The
+# generator and this region go when the last prefix leaves that file, that is when reportAny is a global error.
 # BEGIN GENERATED pyright tests environments (scripts/codegen/gen_pyright_test_environments.py; edit nothing between the markers)
 [[tool.pyright.executionEnvironments]]
 root = "base/agents/messages/tests"

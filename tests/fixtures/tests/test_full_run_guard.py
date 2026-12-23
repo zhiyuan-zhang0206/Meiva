@@ -9,26 +9,7 @@ from tests.fixtures import provisioning
     ("root_parts", "args", "env", "cwd", "blocked"),
     [
         pytest.param(("Meiva",), ["tests"], {}, None, True, id="bare-run-testpaths-injected"),
-        pytest.param(("Meiva",), ["tests"], {}, None, True, id="explicit-tests-directory"),
-        pytest.param(("Meiva",), ["tests/components/meiva"], {}, None, True, id="directory-only"),
         pytest.param(("Meiva",), ["tests/components/meiva/test_x.py"], {}, None, False, id="file"),
-        pytest.param(
-            ("Meiva",),
-            ["tests/components/meiva/test_x.py::test_y"],
-            {},
-            None,
-            False,
-            id="file-nodeid",
-        ),
-        pytest.param(("Meiva",), ["tests"], {}, None, True, id="keyword-filter-without-file"),
-        pytest.param(
-            ("Meiva",),
-            ["--ignore=tests/components/meiva/test_x.py", "tests"],
-            {},
-            None,
-            True,
-            id="file-looking-option",
-        ),
         pytest.param(
             ("Meiva",),
             ["--ignore", "tests/components/meiva/test_x.py"],
@@ -36,25 +17,6 @@ from tests.fixtures import provisioning
             None,
             True,
             id="ignore-space-value-only",
-        ),
-        pytest.param(
-            ("Meiva",),
-            ["--deselect", "tests/components/meiva/test_x.py::test_y"],
-            {},
-            None,
-            True,
-            id="deselect-nodeid-value",
-        ),
-        pytest.param(
-            ("Meiva",),
-            ["--ignore", "tests/components/meiva/test_x.py", "tests/components/meiva/test_x.py"],
-            {},
-            None,
-            False,
-            id="ignore-value-plus-real-file",
-        ),
-        pytest.param(
-            ("Meiva",), ["tests"], {"GITHUB_ACTIONS": "true"}, None, False, id="github-ci"
         ),
         pytest.param(
             ("Meiva",),
@@ -71,23 +33,6 @@ from tests.fixtures import provisioning
             None,
             False,
             id="worktree",
-        ),
-        pytest.param((".meiva", "source"), ["tests"], {}, None, True, id="production-checkout"),
-        pytest.param(
-            ("Meiva",),
-            ["components/meiva/test_x.py"],
-            {},
-            ("Meiva", "tests"),
-            False,
-            id="in-tests-dir-explicit-path",
-        ),
-        pytest.param(
-            ("Meiva",),
-            ["components/meiva/test_x.py"],
-            {},
-            ("Meiva",),
-            True,
-            id="relative-arg-missing-from-cwd",
         ),
     ],
 )

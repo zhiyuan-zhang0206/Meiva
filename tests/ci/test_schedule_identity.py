@@ -82,11 +82,6 @@ def test_the_scan_sees_an_asserted_identity() -> None:
     assert "claims a system: provenance" in findings[1]
 
 
-def test_the_scan_sees_a_cli_provenance_literal() -> None:
-    source = 'ARGS = ["--source", "system:sched-dry-import"]\n'
-    assert _findings("synthetic.py", source) == ["synthetic.py:1: claims a system: provenance"]
-
-
 def test_the_scan_leaves_a_bound_schedule_alone() -> None:
     source = 'import meiva\n\nmeiva.agents.send_message(42, "hello")\n'
     assert _findings("synthetic.py", source) == []

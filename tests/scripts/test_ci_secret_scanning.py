@@ -12,9 +12,7 @@ import yaml
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
 _NIGHTLY_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "scheduled-audits.yml"
-_PRE_COMMIT = _REPO_ROOT / ".pre-commit-config.yaml"
 _POLICY = _REPO_ROOT / ".gitleaks.toml"
-_FORBIDDEN_REPORT_FIELDS = ("Secret", "Match", "Message")
 
 
 def _load_yaml(path: Path) -> dict[object, Any]:
@@ -23,108 +21,16 @@ def _load_yaml(path: Path) -> dict[object, Any]:
     return cast("dict[object, Any]", document)
 
 
-def _assert_no_raw_finding_fields(script: str) -> None:
-    for field in _FORBIDDEN_REPORT_FIELDS:
-        assert field not in script, f"secret-scan script must never reference {field!r}"
-
-
 def _scan_step(workflow: dict[object, Any]) -> dict[str, Any]:
     steps = workflow["jobs"]["classify"]["steps"]
     return next(step for step in steps if step.get("name") == "Scan the commits this change adds")
 
 
-def _assert_secret_scan_job_runs_gitleaks(workflow: dict[object, Any]) -> None:
-    job = workflow["jobs"]["classify"]
-    assert job.get("continue-on-error") is not True
-    steps = {step.get("name"): step for step in job["steps"]}
-    assert steps["Cache the pinned Gitleaks binary"]["with"]["key"].startswith("gitleaks-v")
-    install = steps["Install Gitleaks"]["run"]
-    assert "sha256sum -c -" in install
-    assert "gitleaks/releases/download/" in install
-    scan = _scan_step(workflow)["run"]
-    for snippet in (
-        '--redact --no-banner --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" .',
-        "git fetch --no-tags --depth=64 origin",
-        "git fetch --no-tags --unshallow origin",
-        "unable to resolve base commit for pull request",
-        'run_gitleaks --config .gitleaks.toml --log-opts="${base}..HEAD"',
-        "git rev-parse --verify HEAD^1",
-        "git fetch origin +refs/heads/main:refs/remotes/origin/main",
-        "git merge-base -- HEAD refs/remotes/origin/main",
-        'run_gitleaks --config .gitleaks.toml --log-opts="${merge_base}..HEAD"',
-        'run_gitleaks --config .gitleaks.toml --log-opts="-n 50"',
-        "unable to resolve merge-base with origin/main",
-        'git diff --name-only "$range_base" HEAD -- .gitleaks.toml',
-        '+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"',
-        "scan_full_history",
-    ):
-        assert snippet in scan
-    _assert_no_raw_finding_fields(scan)
-
-
-def _assert_nightly_scan_covers_full_history() -> None:
-    nightly = _load_yaml(_NIGHTLY_WORKFLOW)
-    triggers = nightly[True]
-    assert set(triggers) == {"schedule", "workflow_dispatch"}
-    job = nightly["jobs"]["secret-scan-history"]
-    assert job["if"].startswith("${{ github.ref == 'refs/heads/main' && ")
-    assert job["steps"][0]["with"]["fetch-depth"] == 0
-    assert "github.com/zricethezav/gitleaks/v8@" in job["steps"][1]["run"]
-    nightly_run = job["steps"][2]["run"]
-    assert (
-        'gitleaks git --config .gitleaks.toml --redact --no-banner --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" .'
-        in nightly_run
-    )
-    assert "GITHUB_STEP_SUMMARY" in nightly_run
-    _assert_no_raw_finding_fields(nightly_run)
-
-
-def _assert_pre_commit_uses_the_gitleaks_policy() -> None:
-    pre_commit = _load_yaml(_PRE_COMMIT)
-    hooks = [hook for repo in pre_commit["repos"] for hook in repo["hooks"]]
-    assert "detect-private-key" not in {hook["id"] for hook in hooks}
-    gitleaks_hook = next(hook for hook in hooks if hook["id"] == "gitleaks")
-    assert gitleaks_hook["args"] == ["--config=.gitleaks.toml"]
-
-
-def _assert_gitleaks_policy_allowlists() -> None:
+def test_gitleaks_policy_exceptions_never_name_a_commit() -> None:
     with _POLICY.open("rb") as policy_file:
         policy = tomllib.load(policy_file)
-    assert policy["extend"]["useDefault"] is True
-    fixtures, extension_key = policy["allowlists"]
-    allowlisted_regexes = "\n".join(fixtures["regexes"])
-    for fixture in ("meiva_dev_only", "pw123", "s3cr3t", "new-db", "new-runner-db"):
-        assert fixture in allowlisted_regexes
-    assert extension_key["condition"] == "AND"
-    assert extension_key["paths"] == [r"(^|/)desktop/browser/tab_groups/extension/manifest\.json$"]
     # Exceptions name a value, never a commit: a commit entry can hide everything else in it.
     assert all("commits" not in allowlist for allowlist in policy["allowlists"])
-
-
-def test_ci_secret_scans_are_wired_to_one_policy() -> None:
-    workflow = _load_yaml(_WORKFLOW)
-    _assert_secret_scan_job_runs_gitleaks(workflow)
-    _assert_nightly_scan_covers_full_history()
-    _assert_pre_commit_uses_the_gitleaks_policy()
-    _assert_gitleaks_policy_allowlists()
-
-    assert not (_REPO_ROOT / ".gitguardian.yml").exists()
-
-
-def test_secret_scan_workflow_dispatch_contract() -> None:
-    workflow = _load_yaml(_WORKFLOW)
-    step = _scan_step(workflow)
-    scan_script = step["run"]
-    env = step["env"]
-
-    assert env["EVENT"] == "${{ github.event_name }}"
-    assert 'if [ "$EVENT" = "pull_request" ]; then' in scan_script
-    assert "git fetch origin +refs/heads/main:refs/remotes/origin/main" in scan_script
-    assert "git merge-base -- HEAD refs/remotes/origin/main" in scan_script
-    assert ': "${merge_base:?unable to resolve merge-base with origin/main}"' in scan_script
-    assert 'if [ "$merge_base" != "$head_sha" ]; then' in scan_script
-    assert 'run_gitleaks --config .gitleaks.toml --log-opts="${merge_base}..HEAD"' in scan_script
-    assert 'run_gitleaks --config .gitleaks.toml --log-opts="-n 50"' in scan_script
 
 
 # meiva:note

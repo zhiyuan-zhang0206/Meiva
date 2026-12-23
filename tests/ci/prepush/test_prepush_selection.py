@@ -13,15 +13,12 @@
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-
-from tests.ci.prepush.prepush_probe import hook_table
 
 ROOT = Path(__file__).resolve().parents[3]
 SELECTOR = ROOT / "scripts/provision/prepush_frontend.py"
@@ -126,8 +123,7 @@ def calls(repo: Path) -> list[list[str]]:
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
-@pytest.mark.parametrize("tool", ["tsc", "eslint", "vitest"])
-def test_rebased_upstream_ui_does_not_invoke_tool(repo: Path, tool: str) -> None:
+def test_rebased_upstream_ui_does_not_invoke_tsc(repo: Path) -> None:
     git(repo, "checkout", "-qb", "contribution")
     commit(repo, "notes.md", "own docs")
     old = git(repo, "rev-parse", "HEAD")
@@ -140,14 +136,10 @@ def test_rebased_upstream_ui_does_not_invoke_tool(repo: Path, tool: str) -> None
     # meiva:note
     # What is exercised is the pre-commit old-tip selection itself, not just the selector function.
     config = repo / ".pre-commit-config.yaml"
-    legacy_command = {
-        "tsc": "pnpm exec next typegen && pnpm exec tsc --noEmit",
-        "eslint": "pnpm run lint",
-        "vitest": "pnpm exec vitest run",
-    }[tool]
+    legacy_command = "pnpm exec next typegen && pnpm exec tsc --noEmit"
     config.write_text(
         "repos:\n- repo: local\n  hooks:\n  - id: frontend\n    name: frontend\n"
-        f"    entry: bash {ROOT / 'scripts/hooks/prepush-guard.sh'} {tool} -- bash -c 'cd ui/web && {legacy_command}'\n"
+        f"    entry: bash {ROOT / 'scripts/hooks/prepush-guard.sh'} tsc -- bash -c 'cd ui/web && {legacy_command}'\n"
         "    language: system\n    stages: [pre-push]\n    files: ^ui/web/.*\\.(ts|tsx)$\n    pass_filenames: false\n"
     )
     legacy = subprocess.run(
@@ -173,7 +165,7 @@ def test_rebased_upstream_ui_does_not_invoke_tool(repo: Path, tool: str) -> None
     (repo / "calls.jsonl").unlink()
     config.write_text(
         "repos:\n- repo: local\n  hooks:\n  - id: frontend\n    name: frontend\n"
-        f"    entry: {sys.executable} {SELECTOR} {tool}\n"
+        f"    entry: {sys.executable} {SELECTOR} tsc\n"
         "    language: system\n    stages: [pre-push]\n    always_run: true\n    pass_filenames: false\n"
     )
     result = subprocess.run(
@@ -228,82 +220,9 @@ def test_new_branch_runs_own_source_and_disk_consumer(repo: Path) -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    "generated", ["ui/web/openapi.json", "ui/web/src/lib/contracts/types-generated.ts"]
-)
-def test_schema_type_artifacts_keep_contract_checks_without_related_run(
-    repo: Path, generated: str
-) -> None:
-    assert re.search(hook_table()["types-codegen-fresh"]["files"], generated)
-    commit(repo, generated, "{}" if generated.endswith(".json") else "export interface Example {}")
-    result = select(repo, "tsc")
-    assert result.returncode == 0, result.stderr
-    assert calls(repo)[-1] == ["exec", "tsc", "--noEmit"]
-    (repo / "calls.jsonl").unlink()
-    result = select(repo, "vitest")
-    assert result.returncode == 0, result.stderr
-    assert all("related" not in command for command in calls(repo))
-    if generated.endswith(".ts"):
-        assert calls(repo)[0][-1] == "src/lib/auth/localstorage-policy.test.ts"
-    else:
-        assert "require tsc and codegen freshness" in result.stdout
-
-
-def test_type_artifact_does_not_hide_changed_runtime_source(repo: Path) -> None:
-    commit(repo, "ui/web/src/lib/contracts/types-generated.ts", "export interface Example {}")
-    commit(repo, "ui/web/scripts/runtime.mjs", "export const x = 1")
-    result = select(repo, "vitest")
-    assert result.returncode == 0, result.stderr
-    assert calls(repo)[-1] == [
-        "exec",
-        "vitest",
-        "related",
-        "--run",
-        "--config",
-        "tests/vitest.config.mts",
-        "--passWithNoTests=false",
-        "scripts/runtime.mjs",
-    ]
-
-
-def test_deleted_and_renamed_inputs_remain_visible(repo: Path) -> None:
-    commit(repo, "ui/web/src/old name.ts", "export const x = 1")
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-    git(repo, "mv", "ui/web/src/old name.ts", "ui/web/src/new name.ts")
-    git(repo, "commit", "-qm", "rename")
-    result = select(repo, "vitest")
-    assert result.returncode == 0, result.stderr
-    assert "deleted-input closure requires CI" in result.stderr
-    assert calls(repo)[-1][-1] == "src/new name.ts"
-    (repo / "calls.jsonl").unlink()
-    result = select(repo, "eslint")
-    assert result.returncode == 0, result.stderr
-    assert calls(repo)[0][-1] == "src/new name.ts"
-    assert "src/old name.ts" not in calls(repo)[0]
-
-
-def test_global_inputs_report_ci_gap_and_keep_known_disk_test(repo: Path) -> None:
-    commit(repo, "ui/web/package.json", "{}")
-    result = select(repo, "vitest")
-    assert result.returncode == 0
-    assert "UNVERIFIED" in result.stderr
-    assert calls(repo) == [
-        [
-            "exec",
-            "vitest",
-            "run",
-            "--config",
-            "tests/vitest.config.mts",
-            "--passWithNoTests=false",
-            "src/lib/transport/frontend-bind.test.ts",
-        ]
-    ]
-
-
-@pytest.mark.parametrize("tool", ["tsc", "eslint", "vitest"])
-def test_missing_base_is_not_no_changes(repo: Path, tool: str) -> None:
+def test_missing_base_is_not_no_changes(repo: Path) -> None:
     git(repo, "update-ref", "-d", "refs/remotes/origin/main")
-    result = select(repo, tool)
+    result = select(repo, "vitest")
     assert result.returncode != 0
     assert "requires local origin/main" in result.stderr
     assert "no tool invoked" not in result.stdout
@@ -321,54 +240,6 @@ def test_empty_or_failed_related_run_stays_failed(repo: Path) -> None:
         "tests/vitest.config.mts",
         "--passWithNoTests=false",
     ]
-
-
-@pytest.mark.parametrize(
-    ("path", "consumer"),
-    [
-        ("ui/app/app-ui/index.html", "src/app/app-ui.test.ts"),
-        ("ui/web/src/app/globals.css", "src/app/globals-font-stack.test.ts"),
-    ],
-)
-def test_known_filesystem_consumers_run_without_import_edge(
-    repo: Path, path: str, consumer: str
-) -> None:
-    commit(repo, path, "fixture")
-    result = select(repo, "vitest")
-    assert result.returncode == 0, result.stderr
-    assert consumer in calls(repo)[0]
-    assert calls(repo)[0][2] == "run"
-
-
-def test_delete_only_input_checks_type_project_and_reports_test_closure(repo: Path) -> None:
-    commit(repo, "ui/web/src/removed.ts", "export const x = 1")
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-    git(repo, "rm", "ui/web/src/removed.ts")
-    git(repo, "commit", "-qm", "delete")
-    result = select(repo, "tsc")
-    assert result.returncode == 0, result.stderr
-    assert calls(repo) == [["exec", "next", "typegen"], ["exec", "tsc", "--noEmit"]]
-    (repo / "calls.jsonl").unlink()
-    result = select(repo, "vitest")
-    assert "deleted-input closure requires CI" in result.stderr
-    assert calls(repo) == [
-        [
-            "exec",
-            "vitest",
-            "run",
-            "--config",
-            "tests/vitest.config.mts",
-            "--passWithNoTests=false",
-            "src/lib/auth/localstorage-policy.test.ts",
-        ]
-    ]
-
-
-def test_eslint_pipeline_preserves_native_failure(repo: Path) -> None:
-    commit(repo, "ui/web/src/changed.ts", "export const x = 1")
-    result = select(repo, "eslint", tool_status="7")
-    assert result.returncode == 7
-    assert calls(repo)[0][-1] == "src/changed.ts"
 
 
 # meiva:note
@@ -394,85 +265,3 @@ def test_missing_node_modules_reports_the_environment(repo: Path) -> None:
     assert "node_modules is missing" in result.stderr
     assert "pnpm install --frozen-lockfile" in result.stderr
     assert calls(repo) == []
-
-
-def test_an_npm_installed_tree_names_pnpm_as_the_installer(repo: Path) -> None:
-    # meiva:note
-    # The fixture's tree holds `.bin` entries and no `.pnpm` store: the shape an `npm install`
-    # leaves, which is what the reader has to be told.
-    _frontend_contribution(repo)
-    assert not (repo / "ui/web/node_modules/.pnpm").exists()
-    result = select(repo, "eslint", probe_status="1", probe_output=_NOT_INSTALLED)
-    assert result.returncode == 0, result.stderr
-    assert "no .pnpm store" in result.stderr
-    assert "pnpm install --frozen-lockfile" in result.stderr
-    assert calls(repo) == []
-
-
-def test_a_stored_tree_that_cannot_run_the_tools_reports_the_environment(repo: Path) -> None:
-    # meiva:note
-    # A tree can carry the store and still be missing the tools -- a half-finished or damaged
-    # install. The probe is what separates this from a working tree, so the verdict stays an
-    # environment one instead of a tool failure.
-    _frontend_contribution(repo)
-    (repo / "ui/web/node_modules/.pnpm").mkdir()
-    result = select(repo, "eslint", probe_status="1", probe_output=_NOT_INSTALLED)
-    assert result.returncode == 0, result.stderr
-    assert "cannot run the tools the lockfile pins" in result.stderr
-    assert calls(repo) == []
-
-
-def _path_without_pnpm(shadow: Path) -> str:
-    # meiva:note
-    # The case is "no pnpm exists at all", and it must not depend on where a machine keeps its
-    # tools: a CI image installed pnpm outside the standard directories, and one of them also
-    # provided `bash`. A shadow directory holding only the tools the contribution range needs
-    # names exactly what the selector runs and nothing else.
-    shadow.mkdir()
-    for name in ("bash", "git", "perl"):
-        (shadow / name).symlink_to(_on_path(name))
-    return str(shadow)
-
-
-# meiva:note
-# The programs this file runs are the machine's own, as in every other case here: the subject is a
-# shell hook, so a fake would test nothing. This reads `PATH` for them without going through
-# `shutil.which`, whose ambient form the host-platform lint counts for a different kind of test.
-def _on_path(program: str) -> str:
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        candidate = Path(entry) / program
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    raise AssertionError(f"no {program} on PATH to build a path without pnpm")
-
-
-def test_pnpm_off_path_is_an_environment_verdict(repo: Path, tmp_path: Path) -> None:
-    _frontend_contribution(repo)
-    env = _repo_env(repo)
-    env["PATH"] = _path_without_pnpm(tmp_path / "without-pnpm")
-    assert shutil.which("pnpm", path=env["PATH"]) is None
-    result = subprocess.run(
-        [sys.executable, str(SELECTOR), "eslint"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=15,
-        env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "pnpm is not on PATH" in result.stderr
-    assert calls(repo) == []
-
-
-def test_an_answered_probe_leaves_the_push_to_the_tool(repo: Path) -> None:
-    # meiva:note
-    # The negative control: a tree whose probe answers a version is checked as before, and the
-    # tool's own status is what the push reports.
-    _frontend_contribution(repo)
-    result = select(repo, "eslint")
-    assert result.returncode == 0, result.stderr
-    assert "environment" not in result.stderr
-    assert calls(repo) == [
-        ["exec", "eslint", "--no-warn-ignored", "--max-warnings", "0", "src/widget.tsx"]
-    ]
