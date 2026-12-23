@@ -98,7 +98,7 @@ def h_memory_init(args: argparse.Namespace) -> int:
     facts = MemoryInitFacts(
         home=runtime.home, memory_keep_local=chosen.keep_local, memory_remote=chosen.remote
     )
-    return cmd_memory_init(machine=runtime.machine, facts=facts)
+    return cmd_memory_init(host_identity=runtime.host_identity, facts=facts)
 
 
 def _server_object_json(value: str) -> str:

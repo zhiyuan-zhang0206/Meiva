@@ -113,7 +113,7 @@ def _build_node(
     home: Path,
     node_name: str,
     *,
-    host_node: str,
+    relay_owner: str,
     known_hosts: frozenset[str] = frozenset({"mini", "air"}),
 ) -> HostLocalWrites:
     home.mkdir(parents=True, exist_ok=True)
@@ -121,7 +121,7 @@ def _build_node(
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
     writes.activate(_RELAY_AGENT)
-    record_hosted(writes.node.host_db, *((_RELAY_AGENT,) if node_name == host_node else ()))
+    record_hosted(writes.node.host_db, *((_RELAY_AGENT,) if node_name == relay_owner else ()))
     return writes
 
 
@@ -133,7 +133,7 @@ def _build_remote_host_relay(
     known_hosts: frozenset[str] = frozenset({"mini", "air"}),
     has_workspace: Callable[[UUID], bool] | None = None,
 ) -> tuple[LocalRoutes, UserRelay]:
-    writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini", known_hosts=known_hosts)
+    writes_b = _build_node(tmp_path / "node-b", "mini", relay_owner="mini", known_hosts=known_hosts)
     prices = load_price_book()
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
         _ = write_agent_steps(
@@ -276,7 +276,7 @@ async def _relay_http(
     _, relay_b = _build_remote_host_relay(
         tmp_path, context_usage=context_usage, known_hosts=receiver_hosts
     )
-    writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
+    writes_a = _build_node(tmp_path / "node-a", "air", relay_owner="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "ghost":
@@ -562,7 +562,7 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
 # An agent this node knows but whose placement lives on another node is never served from the local
 # copy: with no relay to forward to, the answer is "not hosted on this node", not a local read.
 async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -> None:
-    writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
+    writes_a = _build_node(tmp_path / "node-a", "air", relay_owner="mini")
     routes_a = LocalRoutes(
         writes_a,
         _NoDelivery(),
@@ -598,7 +598,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
     def _no_skills(_home: Path, _environ: object) -> tuple[()]:
         return ()
 
-    writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
+    writes_b = _build_node(tmp_path / "node-b", "mini", relay_owner="mini")
     routes_b = LocalRoutes(
         writes_b,
         _NoDelivery(),
@@ -629,7 +629,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         exchange=None,
     )
 
-    writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
+    writes_a = _build_node(tmp_path / "node-a", "air", relay_owner="mini")
     reachable = [True]
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
@@ -740,7 +740,7 @@ async def test_live_roster_carries_the_agent_context_meter(tmp_path: Path) -> No
 
 
 async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Path) -> None:
-    writes = _build_node(tmp_path / "node", "mini", host_node="mini")
+    writes = _build_node(tmp_path / "node", "mini", relay_owner="mini")
     delivery = _NoDelivery()
     routes = LocalRoutes(
         writes,
@@ -795,7 +795,7 @@ async def test_client_run_activity_capabilities(
 
 
 async def test_bridge_workspace_routes_serve_document_list_and_content(tmp_path: Path) -> None:
-    writes = _build_node(tmp_path / "node-b", "mini", host_node="mini")
+    writes = _build_node(tmp_path / "node-b", "mini", relay_owner="mini")
     workspace = tmp_path.resolve() / "bridge-ws"
     workspace.mkdir(mode=0o700)
     _ = (workspace / "to_user.md").write_text("# Shared Context\nhello bridge\n")

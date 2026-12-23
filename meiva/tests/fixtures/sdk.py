@@ -36,7 +36,7 @@ def sdk_environment(machine_identity: MachineIdentityReader) -> Iterator[MeivaCo
     context = MeivaContext(
         identity=fixture_identity(1),
         clients=default_clients(),
-        machine=machine_identity,
+        host_identity=machine_identity,
         clock_factory=lambda: system_clock(os.environ),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),

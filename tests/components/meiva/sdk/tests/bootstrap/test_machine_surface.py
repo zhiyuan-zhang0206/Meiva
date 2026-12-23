@@ -24,13 +24,13 @@ def test_self_exports_machine_consts() -> None:
     from base.api_contracts.machine_identity import MachineFacts
     from meiva.support.context import MeivaContext
 
-    machine = MachineFacts.of(
+    host_identity = MachineFacts.of(
         name="test",
         host="localhost",
         description=None,
     )
     prior = getattr(meiva, "context", None)
-    process_context.bind_context(MeivaContext(machine=machine))
+    process_context.bind_context(MeivaContext(host_identity=host_identity))
     try:
         assert meiva.self.MACHINE_SPEC == ("test", "")
     finally:

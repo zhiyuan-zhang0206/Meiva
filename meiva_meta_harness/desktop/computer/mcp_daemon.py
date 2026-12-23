@@ -489,9 +489,9 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     )
 
 
-def _safe_machine_name(machine: MachineFacts) -> str:
+def _safe_machine_name(host_identity: MachineFacts) -> str:
     try:
-        return machine.name()
+        return host_identity.name()
     except MachineNameMissing:
         return socket.gethostname()
 
@@ -506,11 +506,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.COMPUTER_MCP
     )
     launch = resolve_launch(name=args.machine_name)
-    machine = MachineFacts.of(name=launch.name)
+    host_identity = MachineFacts.of(name=launch.name)
     clock = system_clock(env)
     init_gateway_process(
         name="computer-mcp",
-        machine_reader=lambda: _safe_machine_name(machine),
+        machine_reader=lambda: _safe_machine_name(host_identity),
         image=image,
         home=process_home,
     )

@@ -19,9 +19,9 @@ def main() -> None:
     from meiva.support.context import MeivaContext
 
     config = TestMachineConfig()
-    machine = ConfiguredMachineIdentity(config)
-    machine.set(name="explicit", description="owned")
-    process_context.bind_context(MeivaContext(machine=machine))
+    host_identity = ConfiguredMachineIdentity(config)
+    host_identity.set(name="explicit", description="owned")
+    process_context.bind_context(MeivaContext(host_identity=host_identity))
     spec = meiva.self.MACHINE_SPEC
     report = {
         "spec": list(spec),

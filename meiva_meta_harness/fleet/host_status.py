@@ -42,7 +42,7 @@ def _ordered_probe_hosts(
     preferred_probe_hosts: tuple[str, ...] = (),
 ) -> tuple[str, ...]:
     all_nodes = endpoints | {node}
-    listed = dict.fromkeys(host for host in preferred_probe_hosts if host in all_nodes)
+    listed = dict.fromkeys(name for name in preferred_probe_hosts if name in all_nodes)
     rest = sorted(all_nodes - listed.keys())
     return (*listed.keys(), *rest)
 

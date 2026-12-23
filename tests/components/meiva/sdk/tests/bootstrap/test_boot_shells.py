@@ -71,7 +71,7 @@ def test_a_launched_context_takes_the_system_zone_and_the_stated_node() -> None:
     try:
         clock = launched.require_clock()
         assert (clock.timezone, clock.authoritative_timezone) == ("Asia/Tokyo", "Asia/Tokyo")
-        assert launched.require_machine().name() == "node-a"
+        assert launched.require_host_identity().name() == "node-a"
     finally:
         launched.clients.close()
 

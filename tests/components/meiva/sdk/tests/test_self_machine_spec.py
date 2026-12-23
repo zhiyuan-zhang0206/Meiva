@@ -40,7 +40,9 @@ def _machine(name: str, description: str | None) -> MachineFacts:
 
 @pytest.mark.usefixtures("restore_context")
 def test_machine_spec_tuple_with_description() -> None:
-    process_context.bind_context(MeivaContext(machine=_machine("test-host", "voice IO + browser")))
+    process_context.bind_context(
+        MeivaContext(host_identity=_machine("test-host", "voice IO + browser"))
+    )
     spec = self_mod.MACHINE_SPEC
     assert spec == ("test-host", "voice IO + browser")
     assert isinstance(spec, self_mod.MachineSpec)
@@ -51,7 +53,7 @@ def test_machine_spec_tuple_with_description() -> None:
 
 @pytest.mark.usefixtures("restore_context")
 def test_machine_spec_tuple_empty_when_no_description() -> None:
-    process_context.bind_context(MeivaContext(machine=_machine("runner-a", None)))
+    process_context.bind_context(MeivaContext(host_identity=_machine("runner-a", None)))
     assert self_mod.MACHINE_SPEC == ("runner-a", "")
 
 
@@ -76,8 +78,8 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
 
     config = TestMachineConfig()
     config.set_field("machine_name", "")
-    machine = ConfiguredMachineIdentity(config)
-    context = MeivaContext(machine=machine)
+    host_identity = ConfiguredMachineIdentity(config)
+    context = MeivaContext(host_identity=host_identity)
     process_context.bind_context(context)
     config.set_field("machine_name", "explicit")
     config.set_field("machine_description", "owned")
@@ -86,15 +88,15 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
     config.set_field("machine_description", "mutated")
     assert self_mod.MACHINE_SPEC == ("explicit", "owned")
     assert context.identity is None
-    process_context.bind_context(replace(context, machine=_machine("other", None)))
+    process_context.bind_context(replace(context, host_identity=_machine("other", None)))
     assert self_mod.MACHINE_SPEC == ("other", "")
-    assert machine.name() == "explicit"
+    assert host_identity.name() == "explicit"
     assert installed() is installation_before
     assert sdk_install.load_attempted() is load_attempted_before
 
 
 @pytest.mark.usefixtures("restore_context")
 def test_owned_machine_preserves_missing_name_error() -> None:
-    process_context.bind_context(MeivaContext(machine=_machine("", None)))
+    process_context.bind_context(MeivaContext(host_identity=_machine("", None)))
     with pytest.raises(MachineNameMissing):
         _ = self_mod.MACHINE_SPEC

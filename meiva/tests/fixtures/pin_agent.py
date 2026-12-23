@@ -48,7 +48,7 @@ def pin_agent(
     actor: str | None = None,
     clock_factory: Callable[[], Clock] | None = None,
     clients: ClientSet | None = None,
-    machine: MachineIdentityReader | None = None,
+    host_identity: MachineIdentityReader | None = None,
     harness: Harness = Harness.MEIVA,
     meiva_home: Path | None = None,
 ) -> None:
@@ -58,7 +58,9 @@ def pin_agent(
             meiva_home=resolve_meiva_home() if meiva_home is None else meiva_home,
             identity=fixture_identity(agent_id, owns_loop=owns_loop, actor=actor),
             harness=harness,
-            machine=machine if machine is not None else (None if bound is None else bound.machine),
+            host_identity=host_identity
+            if host_identity is not None
+            else (None if bound is None else bound.host_identity),
             clients=clients
             if clients is not None
             else (bound.clients if bound else snapshot_clients()),
@@ -84,11 +86,11 @@ def exec_context(
     actor: str | None = None,
     resources: HostedTurnResources | None = None,
 ) -> MeivaContext:
-    machine = ConfiguredMachineIdentity(TestMachineConfig())
+    host_identity = ConfiguredMachineIdentity(TestMachineConfig())
     return MeivaContext(
         meiva_home=resolve_meiva_home(),
         identity=fixture_identity(agent_id, actor=actor),
-        machine=machine,
+        host_identity=host_identity,
         hosted_resources=resources,
         clients=default_clients(),
         clock_factory=lambda: system_clock(os.environ),

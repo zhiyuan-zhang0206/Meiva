@@ -15,11 +15,11 @@ from meiva_meta_harness.operations.toolchain.git.memory_repo import (
 #
 # Memory repository branch validation belongs to this user-requested provisioning path,
 # never to converge or service startup.
-def cmd_memory_init(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> int:
+def cmd_memory_init(*, host_identity: MachineIdentityReader, facts: MemoryInitFacts) -> int:
     print("initializing memory resources...")
     print("  · meiva_memory")
     try:
-        scaffold(machine=machine, facts=facts)
+        scaffold(host_identity=host_identity, facts=facts)
     except (MemoryBranchMismatch, MemoryRemoteMissing) as exc:
         print(f"  ✗ {exc}", file=sys.stderr)
         return 1

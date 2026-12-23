@@ -18,5 +18,5 @@ from meiva_meta_harness.pty_sessions.tests.client.pty_reaper import pty_reaper a
 @pytest.fixture
 def installed_machine_identity(command_runtime: CommandRuntime) -> MachineIdentityReader:
     """Give this case's explicit owner the provenance of an installed unit."""
-    command_runtime.machine.set(name="unit-test-machine")
-    return command_runtime.machine
+    command_runtime.host_identity.set(name="unit-test-machine")
+    return command_runtime.host_identity

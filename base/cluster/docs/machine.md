@@ -38,11 +38,11 @@ failures. Overrides are selected before reads, so an overridden field is not fet
 
 `MachineIdentityReader` is the shared read-only contract of `MachineFacts` and the `ConfiguredMachineIdentity`
 owner. The configured owner and its cache/set/reset behavior remain for live command
-repair; `CommandRuntime.machine` retains that concrete mutation-capable type. Read-only consumers
+repair; `CommandRuntime.host_identity` retains that concrete mutation-capable type. Read-only consumers
 accept the shared contract, without treating a reader owner as a frozen value.
 
-`MeivaContext.machine` carries the exact root-owned identity. SDK machine reads use
-`meiva.context.require_machine()` and reject an absent context or a partial context
+`MeivaContext.host_identity` carries the exact root-owned identity. SDK machine reads use
+`meiva.context.require_host_identity()` and reject an absent context or a partial context
 without a machine. An explicit context may carry a machine without an agent;
 reading its name/description constructs no features, database or execution state.
 Graph turns borrow the host's owner. The execution child reconstructs its own

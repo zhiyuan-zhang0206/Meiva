@@ -157,7 +157,7 @@ def execute_round(
     attributes["slot_timestamp_seconds"] = slot.timestamp()
     init_gateway_process(
         name=PROCESS_NAME,
-        machine_reader=inputs.machine.name,
+        machine_reader=inputs.host_identity.name,
         image=inputs.image,
         home=inputs.home,
     )

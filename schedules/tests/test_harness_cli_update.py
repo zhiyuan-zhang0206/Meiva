@@ -89,7 +89,7 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
 
     inputs = ScheduleInputs(
         LoadedCommit(_REPO_ROOT, None),
-        machine=machine_identity,
+        host_identity=machine_identity,
         home=home,
     )
 
@@ -169,7 +169,7 @@ def test_execute_round_raises_on_failure(
 
     inputs = ScheduleInputs(
         LoadedCommit(_REPO_ROOT, None),
-        machine=machine_identity,
+        host_identity=machine_identity,
         home=home,
     )
 

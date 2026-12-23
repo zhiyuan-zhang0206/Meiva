@@ -44,7 +44,7 @@ def test_a_fresh_entry_binds_its_machine(tmp_path: Path) -> None:
     with fresh_schedule_entry(
         image=image, home=tmp_path / "home", environment=data_plane_environment()
     ) as inputs:
-        assert meiva.context.require_machine() is inputs.machine
+        assert meiva.context.require_host_identity() is inputs.host_identity
 
 
 def _unreached(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
@@ -163,7 +163,7 @@ def test_schedule_preserves_loop_error(tmp_path: Path) -> None:
             image=image, home=tmp_path / "home", environment=data_plane_environment()
         ) as inputs,
     ):
-        assert meiva.context.require_machine() is inputs.machine
+        assert meiva.context.require_host_identity() is inputs.host_identity
         raise primary
 
     assert caught.value is primary

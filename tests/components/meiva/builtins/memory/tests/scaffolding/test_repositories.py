@@ -46,7 +46,7 @@ def test_existing_runner_mismatch_preserves_authored_work() -> None:
     init_local_repo("main", target)
     (target / "draft.md").write_text("unpublished")
     with pytest.raises(MemoryBranchMismatch, match="expected 'machine-runner'"):
-        scaffold(machine=_RUNNER, facts=_facts())
+        scaffold(host_identity=_RUNNER, facts=_facts())
     assert run_git("branch", "--show-current", cwd=target) == "main"
     assert (target / "draft.md").read_text() == "unpublished"
     assert not (target / "memory" / "MEMORY.md").exists()
@@ -59,24 +59,24 @@ def test_existing_authoring_checkout_does_not_need_a_remote() -> None:
     curated.parent.mkdir(exist_ok=True)
     curated.write_text("curated")
     before = run_git("rev-parse", "HEAD", cwd=target)
-    scaffold(machine=_RUNNER, facts=_facts())
+    scaffold(host_identity=_RUNNER, facts=_facts())
     assert run_git("rev-parse", "HEAD", cwd=target) == before
     assert curated.read_text() == "curated"
     assert run_git("config", "--get", "core.hooksPath", cwd=target) == ".githooks"
-    scaffold(machine=_RUNNER, facts=_facts())
+    scaffold(host_identity=_RUNNER, facts=_facts())
     assert curated.read_text() == "curated"
 
 
 def test_a_checkout_the_sync_schedule_moved_is_accepted() -> None:
     target = vault_dir(home=meiva_home())
     init_local_repo("sync/runner", target)
-    scaffold(machine=_RUNNER, facts=_facts())
+    scaffold(host_identity=_RUNNER, facts=_facts())
     assert run_git("branch", "--show-current", cwd=target) == "sync/runner"
     assert (target / "memory" / "MEMORY.md").is_file()
 
 
 def test_keep_local_runner_creates_a_local_checkout() -> None:
-    scaffold(machine=_RUNNER, facts=_facts(keep_local=True))
+    scaffold(host_identity=_RUNNER, facts=_facts(keep_local=True))
     root = vault_dir(home=meiva_home())
     assert run_git("branch", "--show-current", cwd=root) == "machine-runner"
     assert run_git("remote", cwd=root) == ""
@@ -89,7 +89,7 @@ def test_keep_local_strips_all_remotes_of_an_existing_checkout() -> None:
     init_local_repo("machine-runner", target)
     run_git("remote", "add", "origin", "/unused-origin", cwd=target)
     run_git("remote", "add", "backup", "/unused-backup", cwd=target)
-    scaffold(machine=_RUNNER, facts=_facts(keep_local=True))
+    scaffold(host_identity=_RUNNER, facts=_facts(keep_local=True))
     assert run_git("remote", cwd=target) == ""
 
 
@@ -104,7 +104,7 @@ def test_a_fresh_checkout_clones_the_remote_the_facts_name(tmp_path: Path) -> No
     remote = tmp_path / "remote.git"
     run_git("clone", "--bare", str(source), str(remote), cwd=tmp_path)
 
-    scaffold(machine=_RUNNER, facts=_facts(remote=str(remote)))
+    scaffold(host_identity=_RUNNER, facts=_facts(remote=str(remote)))
 
     root = vault_dir(home=meiva_home())
     assert run_git("rev-parse", "HEAD", cwd=root) == head
@@ -114,7 +114,7 @@ def test_a_fresh_checkout_clones_the_remote_the_facts_name(tmp_path: Path) -> No
 
 def test_a_fresh_checkout_without_a_remote_or_keep_local_fails_instead_of_starting_empty() -> None:
     with pytest.raises(MemoryRemoteMissing, match="--remote"):
-        scaffold(machine=_RUNNER, facts=_facts())
+        scaffold(host_identity=_RUNNER, facts=_facts())
     assert not (vault_dir(home=meiva_home()) / ".git").exists()
 
 
@@ -127,7 +127,7 @@ def test_the_checkout_sits_under_the_home_the_facts_name(tmp_path: Path) -> None
     explicit.mkdir()
     assert explicit != meiva_home()
 
-    scaffold(machine=_RUNNER, facts=_facts(keep_local=True, home=explicit))
+    scaffold(host_identity=_RUNNER, facts=_facts(keep_local=True, home=explicit))
 
     assert (vault_dir(home=explicit) / ".githooks" / "pre-commit").is_file()
     assert not vault_dir(home=meiva_home()).exists()
@@ -136,12 +136,12 @@ def test_the_checkout_sits_under_the_home_the_facts_name(tmp_path: Path) -> None
 def test_existing_broken_checkout_preserves_the_git_exception() -> None:
     (vault_dir(home=meiva_home()) / ".git").mkdir(parents=True)
     with pytest.raises(subprocess.CalledProcessError):
-        scaffold(machine=_RUNNER, facts=_facts())
+        scaffold(host_identity=_RUNNER, facts=_facts())
 
 
 def test_fresh_clone_git_failure_is_classified(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="unrecognized failure shape") as failure:
-        scaffold(machine=_RUNNER, facts=_facts(remote=str(tmp_path / "not-a-repository")))
+        scaffold(host_identity=_RUNNER, facts=_facts(remote=str(tmp_path / "not-a-repository")))
     assert isinstance(failure.value.__cause__, subprocess.CalledProcessError)
 
 

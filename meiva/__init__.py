@@ -154,13 +154,13 @@ _init_complete = False
 # clients instead.
 def ensure_sdk_surface_installed(
     *,
-    machine: _MachineIdentityReader | None = None,
+    host_identity: _MachineIdentityReader | None = None,
     context: MeivaContext | None = None,
 ) -> None:
     from . import boot
 
     boot.ensure_sdk_surface_installed(
-        machine=machine,
+        host_identity=host_identity,
         context=context,
         clients=None,
     )

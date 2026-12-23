@@ -50,7 +50,7 @@ def command_runtime(tmp_path: Path) -> CommandRuntime:
     return CommandRuntime(
         pid=os.getppid(),
         home=meiva_home(),
-        machine=ConfiguredMachineIdentity(
+        host_identity=ConfiguredMachineIdentity(
             HostNodeFields(machine_name=os.environ["MEIVA_MACHINE_NAME"])
         ),
         helper=refuse_helper,
@@ -73,4 +73,4 @@ def command_runtime(tmp_path: Path) -> CommandRuntime:
 @pytest.fixture
 def command_machine(command_runtime: CommandRuntime) -> ConfiguredMachineIdentity:
     """Borrow only the machine capability from this invocation's existing owner."""
-    return command_runtime.machine
+    return command_runtime.host_identity

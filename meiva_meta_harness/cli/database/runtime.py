@@ -109,7 +109,7 @@ class CommandRuntime:
     home: Path
     # meiva:note
     # The machine this invocation acts for, named by its host's `host.json` (`host_node.py`).
-    machine: ConfiguredMachineIdentity
+    host_identity: ConfiguredMachineIdentity
     # meiva:note
     # The permissions-helper factory, or None on a platform that has no helper (Linux). None is
     # only ever the answer to "does this platform have a helper": no setting, environment
@@ -176,7 +176,7 @@ class CommandRuntime:
         return cls(
             pid=os.getpid(),
             home=home,
-            machine=ConfiguredMachineIdentity(
+            host_identity=ConfiguredMachineIdentity(
                 HostNodeSource(host.environ, user_home=session.user_home)
             ),
             helper=helper_for(

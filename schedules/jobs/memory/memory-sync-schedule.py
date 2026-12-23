@@ -29,7 +29,7 @@ if __name__ == "__main__":
         try:
             outcome = sync_memory(
                 vault,
-                machine=inputs.machine.name(),
+                machine=inputs.host_identity.name(),
                 run=vault_runner(vault, environment, python_dir=Path(sys.executable).parent),
             )
         except MemorySyncError as error:

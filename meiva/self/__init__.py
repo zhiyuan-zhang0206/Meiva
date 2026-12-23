@@ -69,8 +69,8 @@ def __getattr__(name: str) -> object:
 
         return meiva.sdk_surface.agent_identity.agent_id()
     if name == "MACHINE_SPEC":
-        machine = process_context.current_context().require_machine()
-        return MachineSpec(machine.name(), machine.description() or "")
+        host_identity = process_context.current_context().require_host_identity()
+        return MachineSpec(host_identity.name(), host_identity.description() or "")
     raise AttributeError(f"module 'meiva.self' has no attribute {name!r}")
 
 

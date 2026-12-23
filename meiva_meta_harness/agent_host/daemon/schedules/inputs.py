@@ -14,5 +14,5 @@ __all__ = ["ScheduleInputs"]
 @dataclass(frozen=True)
 class ScheduleInputs:
     image: LoadedCommit
-    machine: MachineIdentityReader = field(kw_only=True)
+    host_identity: MachineIdentityReader = field(kw_only=True)
     home: Path = field(kw_only=True)

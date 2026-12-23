@@ -309,7 +309,7 @@ class HarnessRuntime:
             ),
             catalog=self._catalog,
             identity=AgentIdentity(spec.agent, owns_loop=True, workspace=spec.workspace),
-            machine=MachineFacts.of(name=spec.node),
+            host_identity=MachineFacts.of(name=spec.node),
             clients=ClientSet(),
             meiva_home=spec.meiva_home,
             host_home=spec.host_home,
