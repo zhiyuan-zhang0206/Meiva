@@ -17,8 +17,8 @@ schedules) unchanged. Decision:
 Client side, in this package:
 
 - `client.py` — one short unix-socket connection per request, so a restarted
-  agent simply dials again. Queries (`has_session`, `list_sessions`,
-  `live_sessions`) read a service that is not listening as "no sessions"
+  agent simply dials again. Queries (`has_session`, `list_sessions`)
+  read a service that is not listening as "no sessions"
   (`ServiceDownError`); mutating requests raise, after a bounded wait for a
   service still coming up. `kill` of a session with no service is a noop.
 - `protocol.py` — the wire: one JSON object per line, `{id, method, ...}` in,

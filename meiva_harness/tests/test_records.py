@@ -11,8 +11,9 @@ import pytest
 
 from base.api_contracts.harness.arp.jsonl import RecordBatch, RecordRequest, input_uuid
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema, ensure_database
-from meiva_harness.storage.record import ConsumedInput, consumed_input_keys, record_consumed_inputs
+from meiva_harness.storage.record import ConsumedInput, record_consumed_inputs
 from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
+from meiva_harness.tests.consumed_inputs import consumed_input_keys
 
 
 def _record(key: str, inbox_id: int, *, checkpoint: str = "cp-1") -> ConsumedInput:

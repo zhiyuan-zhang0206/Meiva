@@ -5,7 +5,7 @@
 # agent host restarting simply dials again. It stays light (sockets and the
 # closure's data types): it runs inside every process that touches a shell.
 #
-# Queries (`has_session`, `list_sessions`, `live_sessions`) read a service that is
+# Queries (`has_session`, `list_sessions`) read a service that is
 # not running as "no sessions", which is true: its sessions ended with it.
 # Mutating requests raise `ServiceUnavailableError` instead, after a bounded wait for a
 # service that is still coming up (a start races its own clients).
@@ -32,7 +32,6 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva.support.sessions.pty import protocol
 from meiva.support.sessions.pty.closure import Outcome
 from meiva.support.sessions.pty.paths import CAPTURE_MAX_LINES, check_service_socket
-from meiva.support.sessions.record import SessionRecord
 
 # Long enough to cover the service's longest single-session op (a graceful kill
 # waits up to its own bound before escalating); connecting stays instant.
@@ -90,16 +89,6 @@ class SessionInfo:
     cwd: str
     started_at: float
     initial_command: str | None = None
-
-    def record(self) -> SessionRecord:
-        return SessionRecord(
-            self.pid,
-            self.create_time,
-            self.cmd,
-            self.cwd,
-            self.started_at,
-            self.starttime,
-        )
 
 
 # meiva:note
@@ -284,11 +273,6 @@ def list_sessions(
     if rows is None:
         raise TypeError("sessions is missing or not a list")
     return [_session_info(row) for row in rows]
-
-
-def live_sessions(prefix: str = "", *, socket_path: Path) -> dict[str, SessionRecord]:
-    """Every live session's record by name: the shape the page server reconciles over."""
-    return {info.name: info.record() for info in list_sessions(prefix, socket_path=socket_path)}
 
 
 def create_session(

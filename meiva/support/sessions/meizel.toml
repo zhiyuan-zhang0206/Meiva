@@ -2,7 +2,6 @@ exports = ["backend.py", "env_forwarding.py", "log_prefix.py", "protocol.py", "p
 
 [uses]
 "backend.py" = ["protocol.py", "pty"]
-"pty" = ["record.py"]
 
 [purity]
 "__init__.py" = "strict"

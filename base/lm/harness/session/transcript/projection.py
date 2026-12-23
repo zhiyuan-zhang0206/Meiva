@@ -1,23 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from base.lm.harness.session.transcript.drafts import (
     AnomalyReport,
     Delivery,
     DraftKind,
     MatchBasis,
-    MessageUsage,
     Projection,
     Redelivery,
     SentInput,
     TimelineDraft,
     TurnClosed,
     TurnObserved,
-    UsageTally,
 )
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
@@ -111,7 +109,7 @@ class RecentMap[K, V]:
 # What the projector remembers, and for how long. Everything that grows with the conversation is bounded, so the
 # projector's memory does not depend on its length: the keys of projected entries (a safety net against reading the
 # same entry twice; the reader never repeats a row), the open and recent calls, the turns seen and closed,
-# the per-message usage and the reported anomalies are each the latest N, the oldest forgotten first.
+# and the reported anomalies are each the latest N, the oldest forgotten first.
 # What a forgotten item meant is stated where it matters: a result whose call was forgotten waits like any other
 # result whose call has not arrived. Nothing is held for long. A result whose call has not been read is held for
 # at most `HOLD_ENTRIES` further entries (or until `feed(release_held=True)`); then it is put on the timeline
@@ -120,7 +118,6 @@ class RecentMap[K, V]:
 SEEN_LIMIT = 20_000
 CALLS_LIMIT = 4_096
 TURNS_LIMIT = 1_024
-USAGE_LIMIT = 8_192
 REPORTED_LIMIT = 1_024
 HOLD_ENTRIES = 2_000
 
@@ -137,8 +134,8 @@ class _Orphaned:
 
 # meiva:note
 # The one projection: entries in, timeline drafts and delivery conclusions out. It is the only place
-# that decides how a call is paired with its output, how an input we sent is recognised in the record
-# and what a turn's spend is. Non-main records contribute only anomalies and separate usage tallies.
+# that decides how a call is paired with its output and how an input we sent is recognised in the
+# record. Non-main records contribute only anomalies.
 # It does no I/O and reads no clock; its only state is what the entries so far established, so the same
 # entries in the same order give the same projection, and an entry whose key was already projected gives
 # nothing. A command result that arrives before its call waits for the call, and the drafts carry their
@@ -159,8 +156,6 @@ class Projector:
         self._inferred: RecentSet[str] = RecentSet(TURNS_LIMIT)
         self._closed: RecentSet[str] = RecentSet(TURNS_LIMIT)
         self._orphans: dict[str, _Orphaned] = {}
-        self._usage: RecentMap[tuple[str, str], TokenUsage] = RecentMap(USAGE_LIMIT)
-        self._unreliable: RecentSet[tuple[str, str]] = RecentSet(USAGE_LIMIT)
         self._reported: RecentSet[tuple[str, str]] = RecentSet(REPORTED_LIMIT)
         self._out = _Out()
 
@@ -210,12 +205,6 @@ class Projector:
                 ),
             )
 
-    def usage_by_turn(self) -> dict[str, UsageTally]:
-        return self._tally(lambda record: record == MAIN_RECORD, by_turn=True)
-
-    def usage_by_record(self) -> dict[str, UsageTally]:
-        return self._tally(lambda _: True, by_turn=False)
-
     # meiva:note
     # The size of each thing the projector remembers, by name, for a test or a gauge to check that it stays bounded.
     def memory_sizes(self) -> dict[str, int]:
@@ -224,7 +213,6 @@ class Projector:
             "calls": len(self._calls),
             "turns": len(self._turns_seen),
             "closed": len(self._closed),
-            "usage": len(self._usage),
             "orphans": len(self._orphans),
             "reported": len(self._reported),
         }
@@ -235,28 +223,15 @@ class Projector:
     def undelivered(self) -> tuple[SentInput, ...]:
         return tuple(self._unsettled)
 
-    def _tally(self, keep: Callable[[str], bool], *, by_turn: bool) -> dict[str, UsageTally]:
-        tallies: dict[str, UsageTally] = {}
-        for (record, ref), entry in self._usage.items():
-            if not keep(record):
-                continue
-            name = (entry.turn or _IMPLICIT_TURN) if by_turn else record
-            previous = tallies.get(name, UsageTally(usage=Usage(), messages=0, reliable=True))
-            tallies[name] = UsageTally(
-                usage=previous.usage + entry.usage,
-                messages=previous.messages + 1,
-                reliable=previous.reliable and (record, ref) not in self._unreliable,
-            )
-        return tallies
-
     def _dispatch(self, entry: AnyEntry) -> None:
-        if entry.record != MAIN_RECORD and not isinstance(entry, (Anomaly, TokenUsage)):
+        if entry.record != MAIN_RECORD and not isinstance(entry, Anomaly):
             return
         match entry:
             case Anomaly():
                 self._on_anomaly(entry)
             case TokenUsage():
-                self._on_usage(entry)
+                # The Host books usage from the record itself; the timeline shows none.
+                pass
             case ToolCall():
                 self._on_call(entry)
             case ToolResult():
@@ -326,32 +301,6 @@ class Projector:
             return
         self._reported.add(mark)
         self._out.anomalies.append(AnomalyReport(entry.anomaly, entry.detail, entry.key))
-
-    def _on_usage(self, entry: TokenUsage) -> None:
-        ident = (entry.record, entry.message_ref)
-        if ident in self._usage:
-            if not entry.reliable:
-                self._unreliable.add(ident)
-            return
-        turn = (
-            entry.turn or _IMPLICIT_TURN
-            if entry.record != MAIN_RECORD
-            else (entry.turn or self._turn(entry))
-        )
-        stored = entry if entry.turn == turn else replace(entry, turn=turn)
-        self._usage[ident] = stored
-        if not entry.reliable:
-            self._unreliable.add(ident)
-        self._out.usage.append(
-            MessageUsage(
-                record=entry.record,
-                message_ref=entry.message_ref,
-                turn=stored.turn,
-                usage=entry.usage,
-                model=entry.model,
-                reliable=entry.reliable,
-            )
-        )
 
     def _on_text(self, entry: AgentText | Reasoning) -> None:
         if not entry.text.strip():
@@ -545,7 +494,6 @@ class _Out:
         self.observed: list[TurnObserved] = []
         self.closed: list[TurnClosed] = []
         self.anomalies: list[AnomalyReport] = []
-        self.usage: list[MessageUsage] = []
         self.redelivered: list[Redelivery] = []
 
     def freeze(self) -> Projection:
@@ -556,7 +504,6 @@ class _Out:
             turns_observed=tuple(self.observed),
             turns_closed=tuple(self.closed),
             anomalies=tuple(self.anomalies),
-            usage=tuple(self.usage),
             redelivered=tuple(self.redelivered),
         )
 

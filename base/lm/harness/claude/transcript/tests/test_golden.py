@@ -9,11 +9,9 @@ from base.lm.harness.claude.transcript.tests.support import (
     kinds,
     parse_all,
     project,
-    result_usage,
     rows,
     sent,
     source,
-    total,
 )
 from base.lm.harness.session.transcript.drafts import (
     InboundPart,
@@ -28,7 +26,6 @@ from base.lm.harness.session.transcript.entries import (
     HumanInput,
     Interrupt,
     Reasoning,
-    TokenUsage,
     ToolCall,
     ToolResult,
     ToolStatus,
@@ -91,17 +88,6 @@ def test_basic_turn_delivers_its_input_and_opens_and_closes_one_turn() -> None:
     assert projector.undelivered() == ()
 
 
-def test_usage_sums_once_per_message_and_equals_the_result_message() -> None:
-    entries = entries_of("basic")
-    rows_of_usage = [e for e in entries if isinstance(e, TokenUsage)]
-    assert len(rows_of_usage) == 4
-    assert len({e.message_ref for e in rows_of_usage}) == 2
-    projector, _ = project(entries, [sent(BASIC, "k1", "x")])
-    (tally,) = projector.usage_by_turn().values()
-    assert tally.messages == 2 and tally.reliable
-    assert tally.usage == result_usage("basic", 0)
-
-
 def test_multiblock_input_expands_to_its_original_messages_with_images_on_the_right_one() -> None:
     parts = [
         InboundPart(ref="row-1", text="First block: look at the next image.", images=("img-1",)),
@@ -130,8 +116,6 @@ def test_a_steer_absorbed_mid_turn_is_delivered_by_its_queued_command_row() -> N
     kinds_seen = kinds(drafts)
     assert kinds_seen.index("user_message", 1) == kinds_seen.index("tool_call_output") + 1
     assert projector.undelivered() == ()
-    assert sum(t.messages for t in projector.usage_by_turn().values()) == 3
-    assert total(projector.usage_by_turn()) == result_usage("steer", 0)
 
 
 def test_the_queued_command_timestamp_is_older_but_the_order_is_the_files_own() -> None:
@@ -159,7 +143,7 @@ def test_parallel_tool_calls_of_one_message_pair_with_their_own_results() -> Non
 
 def test_interrupts_close_their_turns_and_the_half_answer_is_kept_unfinished() -> None:
     inputs = [sent(w, f"k{i}", "t") for i, w in enumerate((INT_ONE, INT_TWO, INT_THREE))]
-    projector, projection = project(entries_of("interrupt"), inputs)
+    _, projection = project(entries_of("interrupt"), inputs)
     assert [t.reason for t in projection.turns_closed] == [
         "interrupted",
         "interrupted",
@@ -170,10 +154,6 @@ def test_interrupts_close_their_turns_and_the_half_answer_is_kept_unfinished() -
     )
     assert len(projection.deliveries) == 3
     _check_interrupt_drafts(in_order(projection.drafts))
-    tallies = list(projector.usage_by_turn().values())
-    assert [t.reliable for t in tallies] == [True, False, True]
-    assert tallies[0].usage == result_usage("interrupt", 0)
-    assert tallies[2].usage == result_usage("interrupt", 2)
 
 
 def _check_interrupt_drafts(drafts: list[TimelineDraft]) -> None:
@@ -185,12 +165,11 @@ def _check_interrupt_drafts(drafts: list[TimelineDraft]) -> None:
 
 def test_a_denied_call_gets_its_output_and_the_turn_completes() -> None:
     entries = entries_of("denied")
-    projector, projection = project(entries, [sent(DENIED, "k", "t")])
+    _, projection = project(entries, [sent(DENIED, "k", "t")])
     outputs = [d for d in projection.drafts if d.kind.value == "tool_call_output"]
     assert [d.tool_status for d in outputs] == [ToolStatus.DENIED, ToolStatus.DENIED]
     assert all(d.payload.startswith("Claude requested permissions") for d in outputs)
     assert [t.reason for t in projection.turns_closed] == ["completed"]
-    assert total(projector.usage_by_turn()) == result_usage("denied", 0)
 
 
 def test_a_killed_process_loses_its_last_message_and_resume_appends_to_the_same_file() -> None:
@@ -227,17 +206,10 @@ def _subagent_entries() -> tuple[list[AnyEntry], list[AnyEntry], list[AnyEntry]]
     )
 
 
-def test_subagent_usage_stays_apart_from_parent_turns() -> None:
+def test_subagent_records_stay_off_the_parent_timeline() -> None:
     entries = interleaved("subagents", (SYNC_AGENT, ASYNC_AGENT))
-    projector, projection = project(entries, [sent(SUBS, "k", "t")])
+    _, projection = project(entries, [sent(SUBS, "k", "t")])
     assert all(d.record == "main" for d in projection.drafts)
-    by_turn = projector.usage_by_turn()
-    assert set(by_turn) == {t.turn for t in projection.turns_observed}
-    first_turn = projection.turns_observed[0].turn
-    assert by_turn[first_turn].usage == result_usage("subagents", 0)
-    by_record = projector.usage_by_record()
-    assert set(by_record) == {"main", SYNC_AGENT, ASYNC_AGENT}
-    assert all(by_record[a].messages == 2 for a in (SYNC_AGENT, ASYNC_AGENT))
 
 
 def test_cli_started_turns_come_from_task_notifications_and_are_answered_in_place() -> None:
@@ -397,30 +369,6 @@ def test_an_api_error_row_is_a_failure_that_fails_its_turn_and_costs_nothing() -
     assert [t.reason for t in projection.turns_closed] == ["failed"]
     assert not any(d.kind.value == "assistant_message" for d in projection.drafts)
     assert projection.anomalies == () and projector.undelivered() == ()
-
-
-def test_subagent_tokens_are_reported_separately_with_their_record_and_model() -> None:
-    main, sync_sub, async_sub = _subagent_entries()
-    projector, _ = project([], [sent(SUBS, "k", "t")])
-    first = projector.feed(main)
-    assert {u.record for u in first.usage} == {"main"}
-    second = projector.feed([*sync_sub, *async_sub])
-    spent: dict[str, int] = {}
-    for spend in second.usage:
-        spent[spend.record] = spent.get(spend.record, 0) + spend.usage.output_tokens
-    assert spent == {SYNC_AGENT: 73, ASYNC_AGENT: 69}
-    assert {s.model for s in second.usage} == {"claude-fake-small"}
-    assert all(s.reliable for s in second.usage)
-    first_turn = first.usage[0].turn
-    assert sum(u.usage.output_tokens for u in first.usage if u.turn == first_turn) == 117
-
-
-def test_subagent_usage_never_enters_a_main_turn_figure() -> None:
-    main, sync_sub, async_sub = _subagent_entries()
-    projector, early = project([*sync_sub, *async_sub], [sent(SUBS, "k", "t")])
-    assert {u.record for u in early.usage} == {SYNC_AGENT, ASYNC_AGENT}
-    _ = projector.feed(main)
-    assert sum(t.usage.output_tokens for t in projector.usage_by_turn().values()) == 200
 
 
 def test_a_text_and_a_thinking_row_carry_the_id_the_stream_gave_their_block() -> None:

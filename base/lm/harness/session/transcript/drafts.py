@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
-from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from base.lm.harness.session.transcript.entries import AnomalyKind, Order, ToolStatus
 
 # meiva:note
@@ -108,27 +108,6 @@ class TurnClosed:
 
 
 @dataclass(frozen=True, slots=True)
-class UsageTally:
-    usage: Usage
-    messages: int
-    reliable: bool
-
-
-# meiva:note
-# One model message's spend, reported once, when the projection first reads it: `record` says whose it is (the
-# main record or a sub-agent's), so a sub-agent's tokens stay apart from the main turn figure. `reliable` is
-# False for a message cut short.
-@dataclass(frozen=True, slots=True)
-class MessageUsage:
-    record: str
-    message_ref: str
-    turn: str | None
-    usage: Usage
-    model: str | None
-    reliable: bool
-
-
-@dataclass(frozen=True, slots=True)
 class AnomalyReport:
     anomaly: AnomalyKind
     detail: str
@@ -155,6 +134,5 @@ class Projection:
     turns_observed: tuple[TurnObserved, ...] = ()
     turns_closed: tuple[TurnClosed, ...] = ()
     anomalies: tuple[AnomalyReport, ...] = ()
-    usage: tuple[MessageUsage, ...] = ()
     active_turn: str | None = None
     redelivered: tuple[Redelivery, ...] = ()

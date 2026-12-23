@@ -73,7 +73,6 @@ def test_the_session_record_carries_identity_and_launch_facts(unit_home: Path) -
     assert info.cmd == session.SHELL_COMMAND
     assert info.started_at > 0
     assert psutil.Process(info.pid).is_running()
-    assert info.record().pid == info.pid
 
 
 def test_list_filters_by_prefix_and_has_reflects_liveness(unit_home: Path) -> None:
@@ -85,7 +84,7 @@ def test_list_filters_by_prefix_and_has_reflects_liveness(unit_home: Path) -> No
         "meiva-test-a-1",
         "meiva-test-a-2",
     ]
-    assert sorted(client.live_sessions(socket_path=service_socket())) == [
+    assert [s.name for s in client.list_sessions(socket_path=service_socket())] == [
         "meiva-test-a-1",
         "meiva-test-a-2",
         "meiva-test-b-1",
@@ -287,7 +286,7 @@ def test_a_session_ends_with_its_shell(unit_home: Path) -> None:
     assert wait_for(lambda: not client.has_session(name, socket_path=service_socket())), (
         "session must die with its shell"
     )
-    assert name not in client.live_sessions(socket_path=service_socket())
+    assert name not in [s.name for s in client.list_sessions(socket_path=service_socket())]
     assert not (unit_home / "run" / "pty").exists(), "no per-session record directory"
 
 
@@ -387,7 +386,7 @@ def test_a_zombie_shell_is_not_a_live_session(unit_home: Path) -> None:
     os.kill(shell.pid, signal.SIGSTOP)
     os.kill(shell.pid, signal.SIGKILL)
     assert wait_for(lambda: not client.has_session(name, socket_path=service_socket()))
-    assert name not in client.live_sessions(socket_path=service_socket())
+    assert name not in [s.name for s in client.list_sessions(socket_path=service_socket())]
 
 
 def test_initial_command_provenance_is_opt_in_and_keeps_original_allocation(

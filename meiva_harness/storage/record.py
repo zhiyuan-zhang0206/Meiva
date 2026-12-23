@@ -91,30 +91,6 @@ def record_consumed_inputs(conn: Connection, records: Sequence[ConsumedInput]) -
         )
 
 
-def consumed_input_keys(conn: Connection, keys: Sequence[str]) -> frozenset[str]:
-    """The subset of ``keys`` whose deterministic input uuid the record marks consumed."""
-    if not keys:
-        return frozenset()
-    by_uuid = {input_uuid(key): key for key in keys}
-    rows = object_sequence(
-        conn.execute(
-            "SELECT input_uuid FROM consumed_inputs "
-            "WHERE input_uuid IN (SELECT value FROM json_each(?))",
-            (json.dumps(tuple(by_uuid)),),
-        ).fetchall()
-    )
-    consumed = {_text(row) for row in rows}
-    return frozenset(key for uuid, key in by_uuid.items() if uuid in consumed)
-
-
-def _text(row: object) -> str:
-    match row:
-        case (str() as value,):
-            return value
-        case _:
-            raise ValueError("malformed consumed input row")
-
-
 def stop_seal_interrupted(seal: CheckpointSeal) -> bool:
     """Whether a seal records a stopped interrupt or stall."""
     return any(
