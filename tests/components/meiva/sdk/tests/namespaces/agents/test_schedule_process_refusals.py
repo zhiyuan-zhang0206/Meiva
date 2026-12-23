@@ -7,7 +7,6 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.host.host_capability_wire import SendFromSchedule
 from meiva import agents, schedules
 from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import (
@@ -15,6 +14,7 @@ from meiva.support.host_sdk import (
     HostSDKRequest,
     HostSDKResult,
     SendDelivered,
+    SendFromSchedule,
 )
 from meiva.tests.fixtures.host_sdk import bound_host
 
