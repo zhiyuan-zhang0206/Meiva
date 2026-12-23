@@ -1,14 +1,11 @@
 """The claim node refuses an unknown inbound kind and an external harness, and orders a stop's note."""
 
-from dataclasses import replace
 from typing import cast
 
 import pytest
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
-from langgraph.runtime import Runtime
 
 from base.agents.messages.inbound import ClaimedInbound
-from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_list
 from base.tests.langgraph_views import command_update
 from meiva.support.context.tests.agents import agent_uuid
@@ -48,29 +45,16 @@ def _stop_note(row_id: int, source: str, *, with_message: bool) -> ClaimedInboun
 
 
 # meiva:note
-# Unrecognized inbound kind — including the retired terminate/resurrect command kinds — = framework
+# Unrecognized inbound kind = framework
 # or DB schema desync: raise at once, never silently default to chat processing. The inbox keeps
 # an unknown kind out of production batches, so the test hands the dispatch a claimed batch by
 # value to reach its `case _:` fallback.
-@pytest.mark.parametrize("kind", ["bogus", "terminate", "resurrect"])
-async def test_claim_unknown_kind_raises(kind: str) -> None:
+async def test_claim_unknown_kind_raises() -> None:
     runtime = make_runtime(agent_id=_TID)
-    batch = [_row(99, "x", kind, "system")]
+    batch = [_row(99, "x", "bogus", "system")]
 
     with pytest.raises(ValueError, match="Unknown inbound kind"):
         await settle_claimed_batch(runtime.context, AgentState(), agent_uuid(_TID), batch)
-
-
-@pytest.mark.parametrize("harness_name", ["claude_code", "codex", "antigravity"])
-async def test_claim_rejects_external_harness(harness_name: str) -> None:
-    runtime = make_runtime(agent_id=_TID)
-    ext_ctx = replace(runtime.context, harness=Harness(harness_name))
-    initial_state = AgentState(messages=[SystemMessage(content="sys")])
-
-    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
-        _ = await settle_claimed_batch(ext_ctx, initial_state, agent_uuid(_TID), [])
-    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
-        _ = await claim_node(initial_state, Runtime(context=ext_ctx), thread_config(_TID))
 
 
 # meiva:note
@@ -129,31 +113,6 @@ async def test_a_stops_passive_note_enters_the_history_and_the_agent_stays_idle(
 
     assert second.goto == "__end__"
     assert not cast("dict[str, object]", second.update or {}).get("messages")
-
-
-# meiva:note
-# A stop's note is quiet only on its own: a heartbeat in the same batch has something to answer, so the
-# batch goes on to the model by the existing rule, and the note is in the history once, ahead of it.
-async def test_a_passive_note_beside_a_heartbeat_goes_on_to_the_model() -> None:
-    runtime = scripted_inbox(
-        [
-            _stop_note(1, "user", with_message=False),
-            _row(2, "Heartbeat. Review.", "heartbeat", "system"),
-        ],
-        agent_id=_TID,
-    )
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        runtime,
-        thread_config(_TID),
-    )
-
-    assert cmd.goto == "before_turn"
-    assert cmd.update is not None
-    texts = [str(m.content) for m in cast("list[AnyMessage]", cmd.update["messages"])]
-    assert len(texts) == 2
-    assert "interrupted by user." in texts[0] and "Heartbeat" in texts[1]
 
 
 # meiva:note

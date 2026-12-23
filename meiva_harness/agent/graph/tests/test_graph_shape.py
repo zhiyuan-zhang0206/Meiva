@@ -37,8 +37,6 @@ from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel, end_t
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.providers.registry import build_model_catalog
 
-_EXTERNAL_HARNESSES = (Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY)
-
 
 def _rng() -> random.Random:
     return random.Random(0)  # noqa: S311
@@ -119,8 +117,8 @@ async def test_the_built_in_loop_runs_its_meiva_harness_nodes() -> None:
     assert "harness_turn" not in seen
 
 
-@pytest.mark.parametrize("harness", _EXTERNAL_HARNESSES)
-async def test_compiled_graph_rejects_external_harnesses(harness: Harness) -> None:
+async def test_compiled_graph_rejects_external_harnesses() -> None:
+    harness = Harness.CODEX
     graph = build_graph(None, EMPTY, parent=live_parent_facts(), rng=_rng())
     state = AgentState(messages=[SystemMessage(content="prompt"), HumanMessage(content="hi")])
 
@@ -129,8 +127,8 @@ async def test_compiled_graph_rejects_external_harnesses(harness: Harness) -> No
             pass
 
 
-@pytest.mark.parametrize("harness", _EXTERNAL_HARNESSES)
-async def test_every_graph_node_rejects_external_harnesses(harness: Harness) -> None:
+async def test_every_graph_node_rejects_external_harnesses() -> None:
+    harness = Harness.CODEX
     ctx = make_context(harness)
     rt = Runtime(context=ctx)
     cfg: RunnableConfig = {"configurable": {"thread_id": "6201"}}

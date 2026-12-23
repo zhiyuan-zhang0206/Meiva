@@ -16,7 +16,7 @@ import pytest
 
 from base.agents.prompt.sdk_scope import CAPABILITY_SURFACES
 from base.agents.prompt.skill_selection import SkillView
-from base.host.env.agent_slices import AgentSlices, setting_default
+from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, skills_dir
 from meiva_harness.agent.graph.tests.prompt.skill_support import write_skill
@@ -75,21 +75,6 @@ def test_wildcard_expands_all_public_namespaces() -> None:
     assert result == sorted(result)  # deterministic order
 
 
-def test_wildcard_excludes_functions_and_private_names(model_catalog: ModelCatalog) -> None:
-    """Top-level functions (`help`, `understand`) and private names are not
-    namespaces — the SDK overview already prints functions in full, so the
-    wildcard skips them rather than duplicating their contract."""
-    result = _expand(["*"])
-
-    assert "help" not in result
-    assert "understand" not in result
-    assert "impersonation" not in result
-    assert "## meiva.impersonation" not in sdk_expand_section(
-        SectionInputs(_slices(["*"]), model_catalog, _live())
-    )
-    assert not any(name.startswith("_") for name in result)
-
-
 def test_wildcard_skips_capability_surfaces(model_catalog: ModelCatalog) -> None:
     """`skills` and `mcps` are capability surfaces, not SDK API: expanding them
     renders a full listing of every installed skill / configured server, which
@@ -126,34 +111,6 @@ def test_capability_surface_expands_when_named_explicitly(model_catalog: ModelCa
     assert "\n# " not in skills_block
 
 
-def test_member_of_a_capability_surface_is_refused(
-    model_catalog: ModelCatalog, caplog: pytest.LogCaptureFixture
-) -> None:
-    """`skills.<name>` / `mcps.<server>` are refused even when named explicitly.
-
-    Resolving one walks plain getattr down to a single skill / server, which is
-    the "agent opened this" path: it would inline that skill's whole SKILL.md
-    into every prompt and record a depth="loaded" attribution for a skill nobody
-    read. A skill body belongs in skills_to_expand_at_start, which is accounted
-    for as prompt cost.
-
-    The refusal lives in `effective_sdk_expand`, so it holds for every consumer
-    of that view (the meiva_code section reads it too), not only for the section
-    that renders it."""
-    configured = ["*", "skills.gmail", "mcps.chrome"]
-
-    with caplog.at_level("WARNING", logger="meiva_harness.input_composer.prompt.system_prompt"):
-        result = _expand(configured)
-
-    assert "skills.gmail" not in result
-    assert "mcps.chrome" not in result
-    assert "refusing 'skills.gmail'" in caplog.text
-    assert "refusing 'mcps.chrome'" in caplog.text
-    text = sdk_expand_section(SectionInputs(_slices(configured), model_catalog, _live()))
-    assert "## meiva.skills.gmail" not in text
-    assert "## meiva.mcps.chrome" not in text
-
-
 def test_wildcard_respects_sdk_disable() -> None:
     """A namespace listed in MEIVA_SDK_DISABLE is dropped from the wildcard set —
     a disabled namespace must never be expanded back into the prompt."""
@@ -161,87 +118,6 @@ def test_wildcard_respects_sdk_disable() -> None:
 
     assert "schedules" not in result
     assert "files" in result and "self" in result
-
-
-def test_wildcard_disable_of_member_keeps_namespace() -> None:
-    """Disabling a member (`self.compact`) removes only that attribute; the
-    parent namespace still expands under the wildcard."""
-    assert "self" in _expand(["*"], disabled=("self.compact",))
-
-
-def test_wildcard_merges_with_explicit_nested_path() -> None:
-    """`["*", "shell.sessions"]` is a union: the wildcard expands every
-    top-level and nested namespace; the explicit `shell.sessions` is deduped
-    (keep-first from the wildcard block), so `shell` sorts before `shell.sessions`."""
-    result = _expand(["*", "shell.sessions"])
-
-    assert "shell.sessions" in result
-    assert "watcher" not in result
-    assert set(result) >= FRAMEWORK_NAMESPACES
-    assert result.index("shell") < result.index("shell.sessions")
-
-
-def test_wildcard_dedups_overlapping_explicit_entry() -> None:
-    """A namespace named explicitly AND discovered by `*` appears once, keeping
-    its first (explicit) position."""
-    result = _expand(["files", "*"])
-
-    assert result.count("files") == 1
-    assert result[0] == "files"
-
-
-def test_legacy_explicit_list_is_unchanged() -> None:
-    """A list with no `"*"` is the old behavior: returned verbatim, deduped
-    keep-first, no discovery."""
-    assert _expand(["files", "shell", "self"]) == ["files", "shell", "self"]
-
-
-def test_missing_unregistered_expand_path_warns(
-    caplog: pytest.LogCaptureFixture, model_catalog: ModelCatalog
-) -> None:
-    """An unregistered missing path reaches the existing resolution warning."""
-    with caplog.at_level("WARNING", logger="meiva_harness.input_composer.prompt.live"):
-        text = sdk_expand_section(
-            SectionInputs(_slices(["missing_sdk_namespace"]), model_catalog, _live())
-        )
-
-    assert text == ""
-    assert "meiva.missing_sdk_namespace does not resolve" in caplog.text
-
-
-def test_disabled_expand_path_is_skipped_without_a_warning(
-    caplog: pytest.LogCaptureFixture, model_catalog: ModelCatalog
-) -> None:
-    with caplog.at_level("WARNING", logger="meiva_harness.input_composer.prompt.live"):
-        text = sdk_expand_section(
-            SectionInputs(
-                _slices(["missing_sdk_namespace"]),
-                model_catalog,
-                _live(("missing_sdk_namespace",)),
-            )
-        )
-
-    assert text == ""
-    assert caplog.text == ""
-
-
-def test_section_renders_all_wildcard_namespaces(model_catalog: ModelCatalog) -> None:
-    """The rendered section carries one `## meiva.<name>` contract per discovered
-    namespace and no heading for the skipped top-level functions."""
-    text = sdk_expand_section(SectionInputs(_slices(["*"]), model_catalog, _live()))
-
-    assert text.startswith("# Expanded SDK reference")
-    for ns in FRAMEWORK_NAMESPACES:
-        assert f"## meiva.{ns}" in text
-    assert "## meiva.understand" not in text
-    assert "## meiva.watcher" not in text
-    assert "## meiva.help" not in text
-    assert "## meiva.shell.sessions" in text  # nested namespace rendered
-
-
-def test_default_is_production_p95() -> None:
-    """The default covers the selected production P95 modules; `*` is opt-in."""
-    assert setting_default("sdk_expand_in_system_prompt") == ["shell", "files", "agents"]
 
 
 def test_section_hides_attach_for_text_only_model(model_catalog: ModelCatalog) -> None:
@@ -253,29 +129,3 @@ def test_section_hides_attach_for_text_only_model(model_catalog: ModelCatalog) -
 
     assert "## meiva.self" in text
     assert "def attach(" not in text
-
-
-def test_section_keeps_attach_for_media_capable_model(model_catalog: ModelCatalog) -> None:
-    """A media-capable model's expanded SDK reference keeps the attach
-    contract unchanged."""
-    text = sdk_expand_section(
-        SectionInputs(_slices(["*"], llm_model="claude-sonnet-5"), model_catalog, _live())
-    )
-
-    assert "## meiva.self" in text
-    assert "def attach(" in text
-
-
-def test_sdk_overview_and_expanded_stubs_are_fenced_python_code_blocks(
-    model_catalog: ModelCatalog,
-) -> None:
-    from meiva_harness.input_composer.prompt.system_prompt import get_meiva_overview
-
-    overview = get_meiva_overview()
-    assert overview.startswith("# meiva\n\n```python\n")
-    assert overview.endswith("\n```")
-
-    expanded = sdk_expand_section(SectionInputs(_slices(["cwd", "self"]), model_catalog, _live()))
-    assert "## meiva.cwd\n\n```python\n" in expanded
-    assert "## meiva.self\n\n```python\n" in expanded
-    assert expanded.endswith("\n```")

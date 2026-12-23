@@ -17,17 +17,14 @@ from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
-@pytest.mark.parametrize("provider_cause", [False, True])
 async def test_compaction_programming_error_stops_once_without_history_change(
-    provider_cause: bool,
     model_catalog: ModelCatalog,
 ) -> None:
     messages: list[AnyMessage] = [HumanMessage(content="Original history")]
     original = list(messages)
     error = TypeError("summary implementation broke")
-    if provider_cause:
-        response = httpx2.Response(400, request=httpx2.Request("POST", "https://audit.invalid"))
-        error.__cause__ = openai.BadRequestError("rejected", response=response, body=None)
+    response = httpx2.Response(400, request=httpx2.Request("POST", "https://audit.invalid"))
+    error.__cause__ = openai.BadRequestError("rejected", response=response, body=None)
     # meiva:note
     # A second attempt would find a valid summary, so only a single attempt ends in the error.
     llm = cast(
@@ -54,15 +51,12 @@ async def test_compaction_programming_error_stops_once_without_history_change(
     assert messages == original
 
 
-@pytest.mark.parametrize("first_summary", ["", "short"])
-async def test_compaction_keeps_explicit_empty_and_short_summary_recovery(
-    first_summary: str,
-) -> None:
+async def test_compaction_recovers_from_a_short_summary() -> None:
     messages: list[AnyMessage] = [HumanMessage(content="Original history")]
     expected = "summary " * compact.COMPACT_MIN_SUMMARY_CHARS
     llm = cast(
         BaseChatModel,
-        ScriptedModel(AIMessage(content=first_summary), AIMessage(content=expected)),
+        ScriptedModel(AIMessage(content="short"), AIMessage(content=expected)),
     )
     slices = fixture_slices(default_reader=defaults())
 

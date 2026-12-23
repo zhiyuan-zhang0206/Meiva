@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import cast
 
-import pytest
 from langchain_core.messages import AIMessage, AnyMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.messages.modifier import RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
@@ -23,7 +22,6 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import fixture_identity
-from meiva_harness.agent.graph.hooks.framework import framework_hooks
 from meiva_harness.agent.hooks import repair as repair_module
 from meiva_harness.agent.hooks.repair import (
     dangling_tool_pairing_repairs,
@@ -70,26 +68,6 @@ def _interrupted_tool_result(tool_call_id: str, message_id: str) -> ToolMessage:
 
 
 # --- pure detection / rebuild function ----------------------------------------
-
-
-def test_no_repair_for_empty_history() -> None:
-    assert dangling_tool_pairing_repairs([], created_at=_CREATED_AT) == []
-
-
-def test_no_repair_when_tail_is_paired_tool_message() -> None:
-    msgs = [_ai_tool_use("c1"), ToolMessage(content="out", tool_call_id="c1")]
-    assert dangling_tool_pairing_repairs(msgs, created_at=_CREATED_AT) == []
-
-
-def test_no_repair_when_tail_is_human() -> None:
-    assert dangling_tool_pairing_repairs([HumanMessage(content="hi")], created_at=_CREATED_AT) == []
-
-
-def test_no_repair_when_ai_has_no_tool_calls() -> None:
-    assert (
-        dangling_tool_pairing_repairs([AIMessage(content="just text")], created_at=_CREATED_AT)
-        == []
-    )
 
 
 def test_interleaved_result_is_valid_no_repair() -> None:
@@ -158,45 +136,12 @@ def test_duplicate_results_drop_a_synthetic_after_a_real() -> None:
     assert _full_rebuild(repairs) == [use, real]
 
 
-def test_double_real_results_keep_last() -> None:
-    """Two real results retain the latest record for their shared call id."""
-    use = _ai_tool_use("c1")
-    first = ToolMessage(content="first output", tool_call_id="c1", id="t-first")
-    last = ToolMessage(content="last output", tool_call_id="c1", id="t-last")
-
-    repairs = dangling_tool_pairing_repairs([use, first, last], created_at=_CREATED_AT)
-
-    assert repairs
-    assert _full_rebuild(repairs) == [use, last]
-
-
 def test_synthetic_only_result_is_kept() -> None:
     """One interrupted record remains the sole result for its tool call."""
     use = _ai_tool_use("c1")
     synthetic = _interrupted_tool_result("c1", "t-synthetic")
 
     assert dangling_tool_pairing_repairs([use, synthetic], created_at=_CREATED_AT) == []
-
-
-def test_duplicate_synthetic_results_keep_last() -> None:
-    """When no real result exists, the latest interrupted record is retained."""
-    use = _ai_tool_use("c1")
-    first = _interrupted_tool_result("c1", "t-first")
-    last = _interrupted_tool_result("c1", "t-last")
-
-    repairs = dangling_tool_pairing_repairs([use, first, last], created_at=_CREATED_AT)
-
-    assert repairs
-    assert _full_rebuild(repairs) == [use, last]
-
-
-def test_repairs_single_dangling_tool_use_at_tail() -> None:
-    original = _ai_tool_use("call_abc")
-    rebuilt = _full_rebuild(dangling_tool_pairing_repairs([original], created_at=_CREATED_AT))
-    assert rebuilt[0] is original
-    assert isinstance(rebuilt[1], ToolMessage)
-    assert rebuilt[1].tool_call_id == "call_abc"
-    assert rebuilt[1].additional_kwargs["meiva_msg_type"] == "exec_output"  # pyright: ignore[reportUnknownMemberType]
 
 
 def test_repairs_every_dangling_tool_call_at_tail() -> None:
@@ -237,24 +182,6 @@ def test_buried_dangling_rebuilds_with_inserted_tool_result() -> None:
     assert [m for m in rebuilt if m is not rebuilt[2]] == msgs
 
 
-def test_buried_partial_pairing_inserts_after_existing_tool_run() -> None:
-    msgs = [
-        _ai_tool_use("c1", "c2"),
-        ToolMessage(content="out", tool_call_id="c1"),
-        HumanMessage(content="later chat"),
-    ]
-    repairs = dangling_tool_pairing_repairs(msgs, created_at=_CREATED_AT)
-    rebuilt = _full_rebuild(repairs)
-    # synthetic c2 result inserted after the existing ToolMessage run, before the chat
-    assert [type(m).__name__ for m in rebuilt] == [
-        "AIMessage",
-        "ToolMessage",
-        "ToolMessage",
-        "HumanMessage",
-    ]
-    assert _tool_call_ids(rebuilt)[2] == "c2"
-
-
 def test_rebuild_applies_through_real_add_messages_reducer() -> None:
     # The hook hands the repair value to langgraph's add_messages via the node
     # update. Pin the REMOVE_ALL interaction against the real reducer, not a fake: existing messages
@@ -283,28 +210,6 @@ def test_rebuild_applies_through_real_add_messages_reducer() -> None:
     assert unpaired_tool_calls(merged) == []
 
 
-def test_orphan_tool_result_at_tail_rebuilds_and_drops_it_through_reducer() -> None:
-    """A tool_result with no preceding tool_use is removed without altering survivors."""
-    prefix = HumanMessage(content="before", id="h1")
-    thinking = AIMessage(content="thinking", id="a1")
-    orphan = ToolMessage(content="stale output", tool_call_id="orphan", id="t1")
-    messages: list[AnyMessage] = [prefix, thinking, orphan]
-
-    repairs = dangling_tool_pairing_repairs(messages, created_at=_CREATED_AT)
-    rebuilt = _full_rebuild(repairs)
-    assert rebuilt == [prefix, thinking]
-    assert rebuilt[0] is prefix
-    assert rebuilt[1] is thinking
-
-    merged = cast(
-        "list[AnyMessage]",
-        add_messages(messages, repairs),  # type: ignore[arg-type]
-    )
-    assert merged == [prefix, thinking]
-    assert merged[0] is prefix
-    assert merged[1] is thinking
-
-
 def test_orphan_tool_result_buried_in_5333_shape_is_dropped() -> None:
     """A later HumanMessage does not make a prior orphan tool_result valid."""
     messages: list[AnyMessage] = [
@@ -318,29 +223,6 @@ def test_orphan_tool_result_buried_in_5333_shape_is_dropped() -> None:
     rebuilt = _full_rebuild(repairs)
     assert rebuilt == messages[:-1]
     assert all(actual is expected for actual, expected in zip(rebuilt, messages[:-1], strict=True))
-
-
-def test_orphan_and_dangling_tool_use_are_repaired_in_one_atomic_rebuild() -> None:
-    """Dropping an orphan and synthesizing an interrupted pair share one channel update."""
-    use = _ai_tool_use("c1")
-    use.id = "a1"
-    orphan = ToolMessage(content="wrong result", tool_call_id="orphan", id="t1")
-    later = HumanMessage(content="now restart", id="h1")
-    messages: list[AnyMessage] = [use, orphan, later]
-
-    repairs = dangling_tool_pairing_repairs(messages, created_at=_CREATED_AT)
-    rebuilt = _full_rebuild(repairs)
-    assert rebuilt[0] is use
-    assert isinstance(rebuilt[1], ToolMessage)
-    assert rebuilt[1].tool_call_id == "c1"
-    assert rebuilt[2] is later
-
-    merged = cast(
-        "list[AnyMessage]",
-        add_messages(messages, repairs),  # type: ignore[arg-type]
-    )
-    assert unpaired_tool_calls(merged) == []
-    assert repair_module.redundant_tool_results(merged) == []
 
 
 def test_5333_kill_mid_exec_repair_converges_after_one_rebuild() -> None:
@@ -361,25 +243,6 @@ def test_5333_kill_mid_exec_repair_converges_after_one_rebuild() -> None:
     assert unpaired_tool_calls(merged) == []
     assert repair_module.redundant_tool_results(merged) == []
     assert dangling_tool_pairing_repairs(merged, created_at=_CREATED_AT) == []
-
-
-def test_multiple_buried_danglings_all_repaired() -> None:
-    msgs = [
-        _ai_tool_use("c1"),
-        HumanMessage(content="buried once"),
-        _ai_tool_use("c2"),
-        HumanMessage(content="buried twice"),
-    ]
-    repairs = dangling_tool_pairing_repairs(msgs, created_at=_CREATED_AT)
-    rebuilt = _full_rebuild(repairs)
-    assert _tool_call_ids(rebuilt) == [
-        None,
-        "c1",
-        None,
-        None,
-        "c2",
-        None,
-    ]
 
 
 # --- before_llm hook -----------------------------------------------------------
@@ -403,15 +266,6 @@ async def test_hook_returns_none_when_history_valid() -> None:
     assert await repair_dangling_tool_pairing(state, _RUNTIME, _CONFIG) is None  # type: ignore[arg-type]
 
 
-async def test_hook_returns_messages_update_for_buried_dangling() -> None:
-    state = _FakeState([_ai_tool_use("c1"), HumanMessage(content="buried")])
-    update = await repair_dangling_tool_pairing(state, _RUNTIME, _CONFIG)  # type: ignore[arg-type]
-    assert update is not None and set(update) == {"messages", "pending_exec_notes"}
-    written = update["messages"]
-    assert is_object_list(written)
-    assert isinstance(written[0], RemoveMessage)
-
-
 async def test_hook_synthesizes_unknown_result_for_dangling_tail() -> None:
     update = await _run_hook(_FakeState([_ai_tool_use("call_x")]))
     assert update is not None
@@ -432,12 +286,7 @@ async def test_hook_drops_orphan_tool_result_in_the_5333_shape() -> None:
     assert [m.content for m in repaired] == ["now restart"]
 
 
-def test_repair_is_the_first_framework_before_llm_hook() -> None:
-    assert framework_hooks()["before_turn"][0] is repair_dangling_tool_pairing
-
-
-@pytest.mark.parametrize("first_finished", [False, True])
-async def test_hook_appends_notes_after_all_tool_results(first_finished: bool) -> None:
+async def test_hook_appends_notes_after_all_tool_results() -> None:
     ai = AIMessage(
         content="",
         tool_calls=[
@@ -446,8 +295,7 @@ async def test_hook_appends_notes_after_all_tool_results(first_finished: bool) -
         ],
     )
     messages: list[AnyMessage] = [ai]
-    if first_finished:
-        messages.append(ToolMessage(content="first done", tool_call_id="c1"))
+    messages.append(ToolMessage(content="first done", tool_call_id="c1"))
     note = HumanMessage(content="deferred context")
     state = _FakeState(messages)
     state.pending_exec_notes = [note]

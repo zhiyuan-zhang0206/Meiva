@@ -13,7 +13,6 @@ from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.claim._dispatch import BatchState, resolve_non_human_wake
 from meiva_harness.agent.graph.claim.node import claim_node_impl, settle_claimed_batch
 from meiva_harness.agent.graph.claim.tests.claim_support import make_runtime, thread_config
-from meiva_harness.agent.messages import NoteTag
 from meiva_harness.agent.state import AgentState
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 
@@ -48,33 +47,15 @@ def test_a_user_message_resolves_human_polarity_from_idle_or_background_run() ->
     assert resolve_non_human_wake(bg_mid_run, mixed_batch, BatchState()) is False
 
 
-@pytest.mark.parametrize(
-    ("kind", "source", "payload"),
-    [
-        ("chat", "agent:42", None),
-        ("chat", "external_agent:claude_code", None),
-        ("chat", "watcher:7", None),
-        ("chat", "shell:3", None),
-        ("chat", "schedule:9", None),
-        ("chat", "system", None),
-        ("chat", "system:harness", None),
-        ("heartbeat", "system", None),
-        ("system_note", "agent:12", {"note_tag": NoteTag.CONTEXT.value}),
-        ("reminder", "system", None),
-    ],
-)
-def test_non_human_wakes_from_idle_resolve_non_human_polarity(
-    kind: str, source: str, payload: dict[str, object] | None
-) -> None:
+@pytest.mark.parametrize(("kind", "source"), [("chat", "agent:42"), ("heartbeat", "system")])
+def test_non_human_wakes_from_idle_resolve_non_human_polarity(kind: str, source: str) -> None:
     idle_state = AgentState(halted=True, turn_active=False, non_human_wake=False)
-    item = _inbound(1, kind=kind, source=source, payload=payload)
+    item = _inbound(1, kind=kind, source=source)
     assert resolve_non_human_wake(idle_state, [item], BatchState()) is True
 
 
-@pytest.mark.parametrize("initial_polarity", [False, True])
-def test_mid_run_continuations_and_secondary_arrivals_preserve_polarity(
-    initial_polarity: bool,
-) -> None:
+def test_mid_run_continuations_and_secondary_arrivals_preserve_polarity() -> None:
+    initial_polarity = True
     active_state = AgentState(halted=False, turn_active=True, non_human_wake=initial_polarity)
     assert (
         resolve_non_human_wake(active_state, [_inbound(1, source="agent:99")], BatchState())

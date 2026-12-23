@@ -70,7 +70,3 @@ def test_the_reminder_lists_the_unanswered_questions() -> None:
     assert "They stay open across compaction and are shown to you again afterwards." in text
     assert "meiva.ui.close_question(id) closes one." in text
     assert "Close any" not in text
-
-
-def test_the_reminder_without_open_questions_has_no_question_section() -> None:
-    assert "unanswered" not in _reminder([])

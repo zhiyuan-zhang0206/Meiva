@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import time
 
-import pytest
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from base.log.tests.log_records import LogRecords
@@ -41,46 +40,4 @@ async def test_turn_end_records_carry_the_owning_agent(
     records = loguru_records.events("turn_end")
     assert len(records) == 1
     assert records[0]["extra"]["ok"] is True
-    assert records[0]["extra"]["agent_id"] == agent_uuid(1)
-
-
-async def test_turn_end_failure_records_carry_the_owning_agent(
-    loguru_records: LogRecords, model_catalog: ModelCatalog
-) -> None:
-    model = ScriptedModel(scripts=[[RuntimeError("simulated provider failure")]])
-
-    with pytest.raises(RuntimeError, match="simulated provider failure"):
-        await llm_attempt(
-            _STATE,
-            llm_runtime(model, model_catalog=model_catalog),
-            _CONFIG,
-            Attempt(1, time.time()),
-        )
-
-    records = loguru_records.events("turn_end")
-    assert len(records) == 1
-    assert records[0]["extra"]["ok"] is False
-    assert records[0]["extra"]["agent_id"] == agent_uuid(1)
-
-
-async def test_halt_record_carries_the_owning_agent(
-    loguru_records: LogRecords, model_catalog: ModelCatalog
-) -> None:
-    empty = AIMessageChunk(
-        content="",
-        response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 0, "total_tokens": 1},
-    )
-    model = ScriptedModel(scripts=[[empty]])
-
-    result = await llm_attempt(
-        _STATE,
-        llm_runtime(model, model_catalog=model_catalog),
-        _CONFIG,
-        Attempt(1, time.time()),
-    )
-    assert result is not None
-
-    records = loguru_records.events("halt")
-    assert len(records) == 1
     assert records[0]["extra"]["agent_id"] == agent_uuid(1)

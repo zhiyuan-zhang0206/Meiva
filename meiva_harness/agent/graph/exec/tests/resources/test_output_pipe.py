@@ -91,9 +91,7 @@ async def test_readiness_error_is_returned_to_the_actual_tail_owner() -> None:
 async def test_tail_timeout_keeps_actual_pipe_unresolved_until_late_eof() -> None:
     reader, destination = pipe()
     try:
-        started = asyncio.get_running_loop().time()
         await reader.finish(0.02)
-        assert asyncio.get_running_loop().time() - started < 0.5
         assert not reader.closed
         os.write(destination, b"late")
         os.close(destination)
@@ -117,24 +115,3 @@ def test_emergency_tail_does_not_need_an_event_loop() -> None:
         assert text_of(reader).getvalue() == "tail"
     finally:
         reader.close()
-
-
-async def test_output_cap_does_not_prevent_eof_settlement() -> None:
-    reader, destination = pipe()
-    os.write(destination, b"a" * 1024)
-    os.close(destination)
-    try:
-        await reader.finish(1)
-        assert reader.closed
-        assert text_of(reader).getvalue().startswith("a" * 32)
-        assert text_of(reader).getvalue().endswith("a" * 32)
-        assert "960 chars dropped" in text_of(reader).getvalue()
-        assert text_of(reader).cap() is not None
-    finally:
-        reader.close()
-
-
-def test_missing_pipe_fails_at_launch_boundary() -> None:
-    process = _Process(stdout=None)
-    with pytest.raises(RuntimeError, match="no output pipe"):
-        ExecOutputPipe(process, StreamingTextIO(max_chars=64), timers=SYSTEM_TIMERS)

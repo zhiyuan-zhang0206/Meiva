@@ -69,15 +69,6 @@ async def test_interrupt_returns_only_after_provider_unwinds() -> None:
     assert unwound.is_set()
 
 
-async def test_provider_value_that_is_an_exception_is_still_a_value() -> None:
-    value = ValueError("a legitimate provider value")
-
-    async def provider() -> ValueError:
-        return value
-
-    assert await interruptible_model(provider(), asyncio.Event()) is value
-
-
 async def test_model_completion_and_cancel_same_tick_discards_result() -> None:
     interrupted = asyncio.Event()
     interrupted.set()

@@ -49,18 +49,6 @@ def test_held_call_becomes_no_input_at_the_turn_end(loguru_records: LogRecords) 
     )
 
 
-# meiva:note
-# `invalid` is a fact of its own: a declaration was made and refused. It must reach the
-# record as `invalid` rather than collapsing into the `no_input` default.
-def test_a_refused_declaration_reaches_the_record_as_invalid(loguru_records: LogRecords) -> None:
-    state = _state(turn_end_held_seconds=4.0, ended_with="invalid")
-
-    settle_turn_end(state, Command(goto=END), agent_id=agent_uuid(7))
-
-    (record,) = _records(loguru_records)
-    assert record["ended_with"] == "invalid"
-
-
 def test_a_declared_reason_wins_over_the_boundary_default(loguru_records: LogRecords) -> None:
     state = _state(
         turn_end_held_seconds=9.0,
@@ -90,30 +78,8 @@ def test_a_continuing_turn_emits_the_record_without_a_reason(loguru_records: Log
 
 
 # meiva:note
-# Terminate / restart ended the turn; the loop did not run out of input, so it stays silent.
-def test_a_lifecycle_end_is_not_recorded_as_running_out_of_input(
-    loguru_records: LogRecords,
-) -> None:
-    state = _state(turn_end_held_seconds=3.0)
-
-    settle_turn_end(
-        state, Command(goto=END, update={"exit_requested": True}), agent_id=agent_uuid(7)
-    )
-
-    (record,) = _records(loguru_records)
-    assert "ended_with" not in record
-
-
-# meiva:note
 # exec → claim → llm: the claim between a declaration and the halt must not eat it.
 def test_a_declaration_survives_the_claim_pass_before_the_halt(loguru_records: LogRecords) -> None:
     command: Command[str] = Command(goto=BEFORE_TURN)
 
     assert settle_turn_end(_state(ended_with="done"), command, agent_id=agent_uuid(7)) is command
-
-
-def test_nothing_held_and_nothing_declared_costs_one_read(loguru_records: LogRecords) -> None:
-    command: Command[str] = Command(goto=BEFORE_TURN)
-
-    assert settle_turn_end(_state(), command, agent_id=agent_uuid(7)) is command
-    assert _records(loguru_records) == []

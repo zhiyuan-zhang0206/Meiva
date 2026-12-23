@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import pytest
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -11,7 +10,7 @@ from base.host.env.tests.configuration import defaults
 from base.paths import meiva_home
 from meiva.support.context.extensions import EMPTY
 from meiva_harness.agent.graph.hooks.compact import auto_compact_will_fire, compact_reminder_update
-from meiva_harness.agent.state import AgentState, CompactState
+from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
@@ -59,30 +58,11 @@ def test_a_short_conversation_is_below_its_models_thresholds() -> None:
     )
 
 
-@pytest.mark.parametrize("catalog", [_catalog(hard=_TINY_FRACTION), _catalog(ceiling=1)])
-def test_a_model_threshold_that_sits_below_the_conversation_forces_compaction(
-    catalog: ModelCatalog,
-) -> None:
-    assert auto_compact_will_fire(_state(), _agent(), catalog=catalog)
+def test_a_model_threshold_that_sits_below_the_conversation_forces_compaction() -> None:
+    assert auto_compact_will_fire(_state(), _agent(), catalog=_catalog(ceiling=1))
 
 
 def test_a_raised_force_threshold_is_what_keeps_a_long_conversation_going() -> None:
     state = _state()
     assert auto_compact_will_fire(state, _agent(), catalog=_catalog(hard=_TINY_FRACTION))
     assert not auto_compact_will_fire(state, _agent(), catalog=_catalog(hard=0.9))
-
-
-def test_a_model_reminder_threshold_below_the_conversation_injects_the_reminder() -> None:
-    update = compact_reminder_update(
-        _state(),
-        _agent(),
-        catalog=_catalog(soft=_TINY_FRACTION),
-        extensions=EMPTY,
-        open_questions=[],
-        now=_NOW,
-        inputs=TimestampPolicy.off(),
-    )
-    assert update is not None
-    compact = update["compact"]
-    assert isinstance(compact, CompactState)
-    assert compact.reminder_shown

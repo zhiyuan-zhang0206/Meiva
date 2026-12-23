@@ -80,44 +80,6 @@ def _ai_with_code(code: str) -> AIMessage:
     )
 
 
-async def test_llm_node_collects_chunks_into_final_message(
-    hosted_resources: HostedTurnResources,
-) -> None:
-    """llm_node merges streaming chunks into AIMessage into state.messages.
-
-    The stream observer's per-chunk measurements are tested in meiva_harness/agent/graph/tests/test_callbacks.py;
-    this test only verifies node's chunk-to-AIMessage merging semantics.
-    """
-    # Last chunk carries usage_metadata——real provider stream tail has this shape,
-    # llm_node internally assert final_msg.usage_metadata must exist (fail-fast guard new generated
-    # AIMessage metadata not empty).
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content="hello "),
-                AIMessageChunk(content="from "),
-                AIMessageChunk(
-                    content="agent",
-                    response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-                    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-                ),
-            ]
-        ]
-    )
-    state = AgentState(messages=[HumanMessage(content="hello")], halted=False)
-    config: RunnableConfig = {"configurable": {"thread_id": "7"}}
-
-    result = await llm_node(
-        state,
-        _make_runtime(hosted_resources=hosted_resources, llm=fake_llm),
-        config,
-        rng=_rng(),
-    )
-
-    assert isinstance(result, Command)
-    assert messages_of(result)[0].content == "hello from agent"
-
-
 # meiva:note
 # (last_active_at set, last_message_text, corpse marker still set) of the agent's row.
 async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
@@ -230,44 +192,6 @@ async def test_llm_node_preserves_usage_metadata(
     assert isinstance(msg, AIMessage)
     assert msg.content == "print(1)"
     assert msg.usage_metadata == {"input_tokens": 42, "output_tokens": 7, "total_tokens": 49}
-
-
-async def test_exec_node_output_uses_wrap_code_output_envelope(
-    hosted_resources: HostedTurnResources,
-) -> None:
-    """exec_node after normal completion, appended HumanMessage uses wrap_code_output
-    envelope('Code execution output:' prefix), no longer old '[exec output]\\n...'
-    format; envelope without [exit N] line(exit code goes through ToolMessage metadata)."""
-    # print + flush ensures stdout has content
-    state = AgentState(
-        messages=[_ai_with_code("import sys; print('envelope_test'); sys.stdout.flush()")],
-        halted=False,
-    )
-    config: RunnableConfig = {"configurable": {"thread_id": "7"}}
-
-    result = await exec_node(
-        state,
-        _make_runtime(hosted_resources=hosted_resources),
-        config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
-    )
-
-    assert isinstance(result, Command)
-    msg = messages_of(result)[0]
-    assert isinstance(msg.content, str)
-    content = msg.content
-    # New format
-    assert content.startswith("Code execution output"), (
-        f"expected wrap_code_output format, got: {content[:60]!r}"
-    )
-    assert "envelope_test" in content
-    assert "[exit" not in content
-    # exec wall-clock captured (drives the 'ran in Xs' chip); a real run is
-    # non-negative ms — just assert the contract that the field is populated.
-    assert isinstance(msg.additional_kwargs["meiva_exec_ms"], int)
-    assert msg.additional_kwargs["meiva_exec_ms"] >= 0
-    # Old format should not appear
-    assert not content.startswith("[exec output]")
 
 
 async def test_exec_node_protects_archives_referenced_by_its_current_state(

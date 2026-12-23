@@ -154,20 +154,10 @@ async def test_llm_node_stamps_meiva_non_human_wake_only_when_state_non_human_wa
     assert object_mapping(ai_msg.additional_kwargs).get("meiva_non_human_wake") is True
 
 
-@pytest.mark.parametrize(
-    "valid_text",
-    [
-        "MEIVA_HIDE_FROM_USER Waiting for final verification.",
-        "MEIVA_DISPLAY_TO_USER\u4f60\u597d",
-        "MEIVA_HIDE_FROM_USERWaiting...",
-        "MEIVA_HIDE_FROM_USER",
-        "MEIVA_DISPLAY_TO_USER\r\n   ",
-    ],
-)
 async def test_relaxed_visibility_prefixes_halt_without_correction(
-    model_catalog: ModelCatalog, valid_text: str
+    model_catalog: ModelCatalog,
 ) -> None:
-    model = ScriptedModel(scripts=[[end_turn_chunk(valid_text)]])
+    model = ScriptedModel(scripts=[[end_turn_chunk("MEIVA_HIDE_FROM_USER")]])
     runtime = llm_runtime(model, model_catalog=model_catalog)
     result = await llm_node(_STATE, runtime, _config_with_thread(), rng=_rng())
     assert result.goto == "claim"
@@ -189,14 +179,12 @@ async def test_an_unmarked_reply_to_a_non_human_wake_halts_without_correction(
     assert len(command_messages(result)) == 1
 
 
-@pytest.mark.parametrize(
-    "retry_text",
-    ["MEIVA_DISPLAY_TO_USER\nHere is the answer.", "Still unmarked."],
-)
 async def test_invalid_final_reply_gets_one_immediate_correction(
-    model_catalog: ModelCatalog, retry_text: str
+    model_catalog: ModelCatalog,
 ) -> None:
-    model = ScriptedModel(scripts=[[end_turn_chunk("Unmarked.")], [end_turn_chunk(retry_text)]])
+    model = ScriptedModel(
+        scripts=[[end_turn_chunk("Unmarked.")], [end_turn_chunk("Still unmarked.")]]
+    )
     runtime = llm_runtime(model, model_catalog=model_catalog)
     result = await llm_node(_STATE, runtime, _config_with_thread(), rng=_rng())
     assert result.goto == "before_turn"

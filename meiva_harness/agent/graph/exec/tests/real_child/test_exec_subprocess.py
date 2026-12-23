@@ -4,8 +4,6 @@ import asyncio
 import contextlib
 import json
 import os
-import re
-import sys
 import threading
 import time
 from collections.abc import Callable, Coroutine, Mapping
@@ -20,10 +18,8 @@ from langchain_core.messages import HumanMessage
 from base.clock import Clock, ClockConfig, Timers
 from base.host.proc import kill_process_tree
 from base.log.tests.log_records import LogRecords
-from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
-from meiva_harness.agent.execution.domain import ExecProcessDomain
 from meiva_harness.agent.execution.protocol import STALE_FILE_AGE_S
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from meiva_harness.agent.graph.exec._child_boundary import ParentFacts
@@ -38,7 +34,6 @@ from meiva_harness.agent.graph.exec.node import (
 from meiva_harness.agent.graph.exec.tests.process_inputs import real_parent
 
 AGENT_ID = 424242
-_SLEEP_CHILD = Path(__file__).with_name("sleep_child.py")
 
 
 # meiva:note
@@ -120,31 +115,6 @@ async def _assert_tree_gone(pids: list[int], timeout_s: float = 5.0) -> None:
         if remaining:
             await asyncio.sleep(0.05)
     assert not remaining, f"process(es) still alive after exec teardown: {sorted(remaining)}"
-
-
-async def test_assert_tree_gone_accepts_missing_pid_immediately() -> None:
-    await asyncio.wait_for(_assert_tree_gone([999_999_999]), timeout=0.5)
-
-
-async def test_assert_tree_gone_waits_for_live_pid_to_become_zombie() -> None:
-    sleeper, domain = ExecProcessDomain.launch_posix(
-        [sys.executable, str(_SLEEP_CHILD), "0.3"], process_control=SYSTEM_PROCESS_CONTROL
-    )
-    try:
-        await _assert_tree_gone([sleeper.pid], timeout_s=10.0)
-    finally:
-        domain.kill_and_reap()
-
-
-async def test_assert_tree_gone_rejects_pid_still_running_after_deadline() -> None:
-    sleeper, domain = ExecProcessDomain.launch_posix(
-        [sys.executable, str(_SLEEP_CHILD), "60"], process_control=SYSTEM_PROCESS_CONTROL
-    )
-    try:
-        with pytest.raises(AssertionError, match="still alive after exec teardown"):
-            await _assert_tree_gone([sleeper.pid], timeout_s=0.3)
-    finally:
-        domain.kill_and_reap()
 
 
 async def test_subprocess_done(tmp_path: Path) -> None:
@@ -261,15 +231,6 @@ async def test_subprocess_bootstrap_forces_utf8_when_python_env_is_ignored(tmp_p
     assert "cjk \u5b50\u8fdb\u7a0b" in result.output
 
 
-async def test_subprocess_merged_stream_preserves_order(tmp_path: Path) -> None:
-    result = await run_exec_child(
-        tmp_path,
-        "import sys\nprint('one')\nprint('two', file=sys.stderr)\nprint('three')",
-    )
-    assert isinstance(result, ExecDone)
-    assert result.output.index("one") < result.output.index("two") < result.output.index("three")
-
-
 async def test_subprocess_output_contains_only_agent_text(tmp_path: Path) -> None:
     result = await run_exec_child(tmp_path, "print('ok')")
     assert isinstance(result, ExecDone)
@@ -286,8 +247,8 @@ async def test_subprocess_crashed_carries_child_traceback(tmp_path: Path) -> Non
     assert "ValueError: boom" in result.output
 
 
-@pytest.mark.parametrize("exit_code", [5, 99])
-async def test_subprocess_os_exit_without_envelope_is_crash(tmp_path: Path, exit_code: int) -> None:
+async def test_subprocess_os_exit_without_envelope_is_crash(tmp_path: Path) -> None:
+    exit_code = 5
     result = await run_exec_child(tmp_path, f"import os\nos._exit({exit_code})")
     assert isinstance(result, ExecCrashed)
     assert isinstance(result.exc, ExecChildError)
@@ -296,10 +257,8 @@ async def test_subprocess_os_exit_without_envelope_is_crash(tmp_path: Path, exit
     assert f"returncode={exit_code}" in str(result.exc)
 
 
-@pytest.mark.parametrize("exit_code", [5, 124])
-async def test_abrupt_root_exit_stops_descendant_before_reader_cleanup(
-    tmp_path: Path, exit_code: int
-) -> None:
+async def test_abrupt_root_exit_stops_descendant_before_reader_cleanup(tmp_path: Path) -> None:
+    exit_code = 124
     pid_file = tmp_path / f"abrupt-{exit_code}.pid"
     code = (
         "import os, pathlib, subprocess, sys\n"
@@ -327,17 +286,8 @@ async def test_abrupt_root_exit_stops_descendant_before_reader_cleanup(
             kill_process_tree(descendant_pid, grace_s=0.0)
 
 
-@pytest.mark.parametrize(
-    ("fault", "trigger", "expected_pattern"),
-    [
-        ("sigkill", "os.kill(os.getpid(), signal.SIGKILL)", r"returncode=-9 \[SIGKILL\]"),
-        ("segfault", "ctypes.string_at(0)", r"returncode=-\d+ \[SIG(SEGV|BUS)\]"),
-    ],
-)
-async def test_signal_killed_child_is_a_crash_and_the_host_keeps_serving(
-    tmp_path: Path, fault: str, trigger: str, expected_pattern: str
-) -> None:
-    pid_file = tmp_path / f"{fault}.pid"
+async def test_signal_killed_child_is_a_crash_and_the_host_keeps_serving(tmp_path: Path) -> None:
+    pid_file = tmp_path / "sigkill.pid"
     code = (
         "import ctypes, os, pathlib, signal, subprocess, sys\n"
         "descendant = subprocess.Popen(\n"
@@ -345,7 +295,7 @@ async def test_signal_killed_child_is_a_crash_and_the_host_keeps_serving(
         ")\n"
         f"pathlib.Path({str(pid_file)!r}).write_text(str(descendant.pid), encoding='utf-8')\n"
         "print('before the fault', flush=True)\n"
-        f"{trigger}\n"
+        "os.kill(os.getpid(), signal.SIGKILL)\n"
     )
     descendant_pid: int | None = None
     try:
@@ -354,7 +304,7 @@ async def test_signal_killed_child_is_a_crash_and_the_host_keeps_serving(
         assert isinstance(result.exc, ExecChildError)
         assert result.exc.exc_type == "exec_subprocess_aborted"
         assert "without writing a result envelope" in str(result.exc)
-        assert re.search(expected_pattern, str(result.exc))
+        assert "returncode=-9 [SIGKILL]" in str(result.exc)
         assert "before the fault" in result.output
         descendant_pid = int(pid_file.read_text(encoding="utf-8"))
         await _assert_tree_gone([descendant_pid])

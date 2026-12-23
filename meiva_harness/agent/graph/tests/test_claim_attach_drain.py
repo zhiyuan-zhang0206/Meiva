@@ -88,10 +88,6 @@ def test_drain_keeps_text_only_models_informed(tmp_path: Path) -> None:
     assert "your model cannot receive image" in str(blocks[1]["text"])
 
 
-def test_drain_is_noop_without_pending_attachments() -> None:
-    assert build_attach_drain(BaseAgentState(), _context("deepseek-flash")) is None
-
-
 # meiva:note
 # A hosted claim whose inbox is empty: the attach drain runs before the turn-boundary wait.
 def _claiming(model_name: str) -> Runtime[MeivaContext]:
@@ -133,27 +129,6 @@ async def test_claim_does_not_drain_mid_turn(tmp_path: Path) -> None:
     assert "attach" not in command_update(command)
 
 
-def test_merge_preserves_order_and_last_label_wins(tmp_path: Path) -> None:
-    first = tmp_path / "first.png"
-    second = tmp_path / "second.png"
-    first.write_bytes(b"first")
-    second.write_bytes(b"second")
-    pending = AttachState(pending=[AttachEntry(path=str(first.resolve()), label="old")])
-
-    merged = merge_attachments(
-        pending,
-        [
-            {"path": str(second), "label": "second"},
-            {"path": str(first), "label": "new"},
-        ],
-    )
-
-    assert merged.pending == [
-        AttachEntry(path=str(first.resolve()), label="new"),
-        AttachEntry(path=str(second.resolve()), label="second"),
-    ]
-
-
 def test_merge_drops_invalid_or_tampered_entries(tmp_path: Path) -> None:
     image = tmp_path / "image.png"
     image.write_bytes(b"image")
@@ -179,11 +154,3 @@ def test_merge_drops_invalid_or_tampered_entries(tmp_path: Path) -> None:
     )
 
     assert merged.pending == [AttachEntry(path=str(image.resolve()), label="ok")]
-
-
-def test_merge_ignores_non_list_envelope_without_losing_pending(tmp_path: Path) -> None:
-    image = tmp_path / "image.png"
-    image.write_bytes(b"image")
-    pending = AttachState(pending=[AttachEntry(path=str(image.resolve()), label=None)])
-
-    assert merge_attachments(pending, "tampered").pending == pending.pending

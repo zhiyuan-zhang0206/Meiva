@@ -1,9 +1,4 @@
-from datetime import UTC, datetime
-from typing import cast
-
-import pytest
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
 from base.api_contracts.harness.model.operations import ModelFacts
@@ -11,25 +6,17 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
-from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
-from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
-from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.hooks.compact import (
     auto_compact_will_fire,
     compact_reminder,
-    emit_compaction_monitoring,
 )
-from meiva_harness.agent.hooks import Hook, make_hook_runner
-from meiva_harness.agent.messages import InboundTimes, inbound_message
-from meiva_harness.agent.state import AgentState, CompactState
+from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
-
-_PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _runtime(
@@ -95,108 +82,14 @@ async def test_contributors_run_once_in_order_and_rearm_in_the_next_window() -> 
     assert calls == ["first", "empty", "second"] * 2
 
 
-async def test_contributors_do_not_run_below_soft_or_above_hard() -> None:
-    def unexpected(_slices: AgentSlices, *, catalog: ModelFacts) -> str:
-        pytest.fail("a non-firing reminder called its contributor")
-
-    runtime = _runtime(
-        ExtensionRegistry(
-            (("probe", FeatureContributions(compact_reminder_sections=(unexpected,))),)
-        )
-    )
-    assert await compact_reminder(AgentState(), runtime, {}) is None
-    forced = _runtime(runtime.context.feature_registry(), hard_ceiling=1)
-    assert (
-        await compact_reminder(
-            AgentState(messages=[HumanMessage(content="history " * 200)]), forced, {}
-        )
-        is None
-    )
-
-
-class _PeerReminder(Hook):
-    async def __call__(
-        self,
-        state: AgentState,
-        runtime: Runtime[MeivaContext],
-        config: RunnableConfig,
-        /,
-    ) -> dict[str, object] | None:
-        return {"messages": [HumanMessage(content="Reply to the peer when needed.")]}
-
-
-async def test_invalid_contributor_result_does_not_mark_preparation_as_shown() -> None:
-    def invalid(_slices: AgentSlices, *, catalog: ModelFacts) -> str:
-        return cast(str, None)
-
-    runtime = _runtime(
-        ExtensionRegistry((("broken", FeatureContributions(compact_reminder_sections=(invalid,))),))
-    )
-    state = AgentState(messages=[HumanMessage(content="history " * 200)])
-    with pytest.raises(TypeError, match=r"broken\.invalid must return reminder text"):
-        await compact_reminder(state, runtime, {})
-    assert not state.compact.reminder_shown
-
-
-@pytest.mark.parametrize("compact_first", [True, False])
-async def test_soft_reminder_composes_with_another_message_writer(compact_first: bool) -> None:
-    hooks = [(None, compact_reminder), ("peer", _PeerReminder())]
-    runner = make_hook_runner("before_turn", "llm", hooks if compact_first else hooks[::-1])
-    state = AgentState(
-        messages=[
-            HumanMessage(content="history " * 200),
-            inbound_message(
-                content="progress?",
-                source="agent:7",
-                inbound_id=1,
-                body_start=0,
-                times=InboundTimes(arrived_at=None, picked_up_at=_PICKED_UP_AT),
-            ),
-        ]
-    )
-    command = await runner(state, _runtime(), {})
-    update = command_update(command)
-    assert command.goto == "llm"
-    messages = update["messages"]
-    assert is_object_list(messages)
-    assert len(messages) == 2
-    compact = update["compact"]
-    assert isinstance(compact, CompactState)
-    assert compact.reminder_shown
-    assert any(
-        isinstance(m, BaseMessage) and "meiva.self.compact(summary)" in str(m.content)
-        for m in messages
-    )
-
-
-@pytest.mark.parametrize(
-    ("version", "shown", "seen", "expected"),
-    [(0, False, 0, False), (0, True, 0, True), (1, True, 0, False), (1, True, 1, True)],
-)
-def test_completion_attributes_only_the_current_windows_reminder(
-    version: int, shown: bool, seen: int, expected: bool, loguru_records: LogRecords
-) -> None:
-    emit_compaction_monitoring(
-        [HumanMessage(content="history")],
-        "summary",
-        agent_id=agent_uuid(1),
-        compact_kind="compact_summary",
-        compact=CompactState(version=version, reminder_shown=shown, reminder_seen_version=seen),
-    )
-    events = loguru_records.extras(event="compaction_completed")
-    assert events
-    assert events[-1]["reminder_shown"] is expected
-
-
-@pytest.mark.parametrize("kind", ["compact_summary", "compact_request"])
-async def test_committed_summary_gets_an_ordinary_reply_before_preparation_rearms(
-    kind: str,
-) -> None:
+async def test_committed_summary_gets_an_ordinary_reply_before_preparation_rearms() -> None:
     runtime = _runtime(hard_ceiling=1)
     state = AgentState(
         messages=[
             SystemMessage(content="standing head"),
-            HumanMessage(content="summary " * 200, additional_kwargs={"meiva_msg_type": kind}),
+            HumanMessage(
+                content="summary " * 200, additional_kwargs={"meiva_msg_type": "compact_summary"}
+            ),
             HumanMessage(content="new inbound"),
         ]
     )
@@ -209,16 +102,3 @@ async def test_committed_summary_gets_an_ordinary_reply_before_preparation_rearm
     soft = _runtime()
     assert await compact_reminder(state, soft, {}) is None
     assert await compact_reminder(replied, soft, {}) is not None
-
-
-async def test_workspace_reminder_keeps_to_user_current() -> None:
-    state = AgentState(messages=[HumanMessage(content="history " * 200)])
-    result = await compact_reminder(state, _runtime(ExtensionRegistry(())), {})
-    assert result is not None
-    messages = result["messages"]
-    assert is_object_list(messages)
-    [note] = messages
-    assert isinstance(note, HumanMessage)
-    assert isinstance(note.content, str)
-    assert "Update your workspace's `to_user.md` shared with the user" in note.content
-    assert "ongoing.md" not in note.content

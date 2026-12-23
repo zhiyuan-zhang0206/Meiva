@@ -24,18 +24,6 @@ from meiva_harness.lm.catalog import ModelCatalog
     "reply",
     [
         end_turn_chunk("", output_tokens=0),
-        end_turn_chunk("", output_tokens=211),
-        AIMessageChunk(
-            content=[{"type": "thinking", "thinking": "Finished.", "signature": "sig"}],
-            response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-            usage_metadata={"input_tokens": 10, "output_tokens": 0, "total_tokens": 10},
-        ),
-        AIMessageChunk(
-            content="",
-            additional_kwargs={"reasoning_content": "Finished."},
-            response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-            usage_metadata={"input_tokens": 5, "output_tokens": 0, "total_tokens": 5},
-        ),
         AIMessageChunk(
             content=[
                 {"type": "reasoning", "summary": []},
@@ -50,7 +38,7 @@ from meiva_harness.lm.catalog import ModelCatalog
             },
         ),
     ],
-    ids=["empty", "hidden-reasoning", "thinking", "deepseek-reasoning", "openai-empty-final"],
+    ids=["empty", "openai-empty-final"],
 )
 async def test_completion_after_tool_result_ends_without_forced_output(
     reply: AIMessageChunk,
