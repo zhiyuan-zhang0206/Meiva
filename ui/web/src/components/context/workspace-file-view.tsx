@@ -16,6 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
+import { useWatchFile } from "@/lib/context/watched-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import type { HostWorkspace } from "@/lib/transport/host/live";
 import { LOADING } from "@/lib/shared-copy";
@@ -76,12 +77,6 @@ interface WorkspaceFileViewProps {
 }
 
 // meiva:note
-// An open file follows its changes on its own (the path bar also offers manual Refresh): the file
-// on show is read again on this interval while the page is visible, and media are not re-read. An
-// SVG is text, so it is; after its image failed to load it waits for a Refresh as other media do.
-export const FILE_REFRESH_MS = 10_000;
-
-// meiva:note
 // A media element says only that it failed. Reading the file's details over the Chat API gets the
 // node's reason; when that works, the bytes themselves could not be loaded or played. The failure
 // belongs to one address and one read of the file: a later read tries the media again.
@@ -101,14 +96,13 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const nestedVia = sourceItemId ? [...(via ?? []), requestPath] : undefined;
   const fileKey = ["workspace-file", user.scope, requestPath];
   const [failure, setFailure] = useState<MediaFailure | null>(null);
+  const queryKey = sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via];
   const query = useQuery({
-    queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via],
+    queryKey,
     queryFn: ({ signal }) => user.workspace.content(requestPath, signal, sourceItemId, via),
-    staleTime: FILE_REFRESH_MS,
+    staleTime: 0,
     refetchOnWindowFocus: (query) => query.state.data?.binary !== true,
-    refetchInterval: (query) =>
-      query.state.data?.binary === true || failure?.readAt === query.state.dataUpdatedAt ? false : FILE_REFRESH_MS,
-    refetchOnMount: sourceItemId === undefined ? true : "always",
+    refetchOnMount: "always",
   });
   const { error, refetch } = query;
   const checkPending = sourceItemId !== undefined && !query.isFetchedAfterMount && query.isFetching;
@@ -121,7 +115,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const namedAnchor = target.anchor;
 
   // meiva:note
-  // The highlighted lines are brought into view once, when the file first arrives: the periodic
+  // The highlighted lines are brought into view once, when the file first arrives: a later
   // re-read must not pull a reader who scrolled away back to them.
   const scrolledToRange = useRef(false);
   const hasData = data !== undefined;
@@ -158,6 +152,19 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
       (error: unknown) => report(errText(error)),
     );
   };
+
+  // meiva:note
+  // An open file follows its changes on its own (the path bar also offers manual Refresh): the
+  // Agent's Host reports them on the conversation's stream. Media are not re-read. An SVG is text,
+  // so it is; after its image failed to load it waits for a Refresh as other media do. `isFetched`
+  // stays true while a failed read is tried again, so a missing file is watched without a break.
+  useWatchFile(
+    user.scope,
+    query.isFetched && query.data?.binary !== true && mediaReason === null
+      ? { path: requestPath, source_item_id: sourceItemId, via }
+      : undefined,
+    queryKey,
+  );
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";
 

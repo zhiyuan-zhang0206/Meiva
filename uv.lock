@@ -1446,6 +1446,7 @@ dependencies = [
     { name = "meiva-sdk" },
     { name = "starlette" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "watchfiles" },
     { name = "websockets" },
 ]
 
@@ -1457,6 +1458,7 @@ requires-dist = [
     { name = "meiva-sdk", editable = "packaging/sdk" },
     { name = "starlette", specifier = ">=1.6.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.40" },
+    { name = "watchfiles", specifier = ">=1.2" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
 

@@ -55,7 +55,7 @@ activity data is unavailable.
 
 ## Core principles
 
-- **Stream hints, Query reads**: the selected conversation's stream carries drafts and change hints; durable state is always refetched through Query. The Agent list is pushed over its own stream; snapshot-only surfaces poll while visible/enabled.
+- **Stream hints, Query reads**: the selected conversation's stream carries drafts and change hints; durable state is always refetched through Query. The Agent list is pushed over its own stream. Nothing polls: a surface reads when it opens and again when a stream says that what it shows changed.
 - **Single writer**: each cache/flag has exactly one writer.
 
 ## Deeper topics

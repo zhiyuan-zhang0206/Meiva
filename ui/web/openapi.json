@@ -1284,6 +1284,28 @@
         "title": "CreateAgentSubmission",
         "type": "object"
       },
+      "FileChangedFrame": {
+        "additionalProperties": false,
+        "description": "One of the files the page asked to watch changed, or may have before the watch stood.\nIt names the file by its place in the request and leaves the content out.",
+        "properties": {
+          "type": {
+            "const": "file_changed",
+            "default": "file_changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "watch": {
+            "minimum": 0,
+            "title": "Watch",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "watch"
+        ],
+        "title": "FileChangedFrame",
+        "type": "object"
+      },
       "FileRoot": {
         "additionalProperties": false,
         "properties": {
@@ -4666,6 +4688,7 @@
       "TimelineStreamFrame": {
         "discriminator": {
           "mapping": {
+            "file_changed": "#/components/schemas/FileChangedFrame",
             "item_delta": "#/components/schemas/ItemDeltaFrame",
             "item_upsert": "#/components/schemas/ItemUpsertFrame",
             "questions_steps": "#/components/schemas/QuestionsStepsFrame",
@@ -4689,6 +4712,9 @@
           },
           {
             "$ref": "#/components/schemas/QuestionsStepsFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FileChangedFrame"
           }
         ]
       },

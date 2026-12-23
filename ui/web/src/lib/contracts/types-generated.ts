@@ -187,6 +187,10 @@ export interface components {
             reasoning_effort?: string | null;
             label: components["schemas"]["LabelText"];
         };
+        FileChangedFrame: {
+            type: "file_changed";
+            watch: number;
+        };
         FileRoot: {
             kind: "workspace" | "home" | "machine";
             path: string;
@@ -626,7 +630,7 @@ export interface components {
             turn_started_at?: string | null;
             server_now: string;
         };
-        TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"] | components["schemas"]["RunStateFrame"] | components["schemas"]["QuestionsStepsFrame"];
+        TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"] | components["schemas"]["RunStateFrame"] | components["schemas"]["QuestionsStepsFrame"] | components["schemas"]["FileChangedFrame"];
         TimelineUploadFile: {
             name: string;
             size: number;

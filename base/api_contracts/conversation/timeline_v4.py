@@ -363,7 +363,20 @@ class QuestionsStepsFrame(_Wire):
     steps_updated_at: AwareDatetime | None
 
 
+class FileChangedFrame(_Wire):
+    """One of the files the page asked to watch changed, or may have before the watch stood.
+    It names the file by its place in the request and leaves the content out."""
+
+    type: Literal["file_changed"] = "file_changed"
+    watch: Annotated[int, Field(ge=0)]
+
+
 type TimelineStreamFrame = Annotated[
-    ItemUpsertFrame | ItemDeltaFrame | ResyncFrame | RunStateFrame | QuestionsStepsFrame,
+    ItemUpsertFrame
+    | ItemDeltaFrame
+    | ResyncFrame
+    | RunStateFrame
+    | QuestionsStepsFrame
+    | FileChangedFrame,
     Field(discriminator="type"),
 ]

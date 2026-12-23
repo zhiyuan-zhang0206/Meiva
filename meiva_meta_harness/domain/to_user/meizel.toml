@@ -1,7 +1,8 @@
-exports = ["delivery", "file_hold.py", "file_stream.py", "host_links.py", "host_workspace.py", "questions.py", "steps"]
+exports = ["delivery", "file_hold.py", "file_watch.py", "file_stream.py", "host_links.py", "host_workspace.py", "questions.py", "steps"]
 
 [uses]
 "file_stream.py" = ["host_workspace.py"]
+"file_watch.py" = ["host_workspace.py"]
 "host_workspace.py" = ["file_hold.py", "host_links.py"]
 "tests" = ["file_hold.py", "file_stream.py", "host_workspace.py"]
 

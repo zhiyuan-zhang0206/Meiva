@@ -1,12 +1,11 @@
 // meiva:note
-// The live conversation's workspace document: mount and window focus re-read it, and while it is
-// shown it is polled until the node refuses it for good.
+// The live conversation's workspace document: mount and window focus re-read it, and so does a
+// change the Agent's Host reports while it is shown.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 "use client";
 
 import { skipToken, useQuery } from "@tanstack/react-query";
 import type { AgentUuid, LiveWorkspaceDocumentKind } from "../contracts/types";
-import { ApiError } from "../transport/api";
 import type { LiveContinuationView } from "../transport/transport-context";
 
 export function liveWorkspaceQueryKey(agent: AgentUuid | undefined, node: string | undefined) {
@@ -21,7 +20,5 @@ export function useLiveWorkspaceDocument(conversation: Pick<LiveContinuationView
     retry: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
-    refetchInterval: ({ state }) => shown && read !== undefined &&
-      !(state.error instanceof ApiError && !state.error.retryable) ? 5_000 : false,
   });
 }

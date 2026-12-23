@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -8,6 +8,7 @@ import { Composer } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import { TimelineView } from "@/components/timeline";
 import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types";
+import { useWatchFile } from "@/lib/context/watched-files";
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
@@ -244,6 +245,46 @@ describe("useLiveConversation v4 single-track flow", () => {
     names([], at);
     await waitFor(() => expect(conv?.steps?.steps.map((step) => step.title)).toEqual(["Look"]));
     expect(reads).toEqual({ questions: 3, steps: 2 });
+  });
+
+  it("asks the stream to watch the file on show and reads that one again when it changed", async () => {
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
+    const streams: { url: string; emit: (frame: LiveChatFrame) => void }[] = [];
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        return Promise.resolve(v4Page([], { head_seq: "0", head_rev: "0" }));
+      },
+      (url, signal, emit) => {
+        streams.push({ url, emit });
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      },
+      noAgentList,
+    );
+    let reads = 0;
+    function ShownFile() {
+      const file = useQuery({ queryKey: ["shown-file"], queryFn: () => Promise.resolve(++reads) });
+      useWatchFile(`${row.agent}:${row.node}`, file.isFetched ? { path: "report.md" } : undefined, ["shown-file"]);
+      return null;
+    }
+    renderWithBrowser(
+      <PageProvider page={fakePagePort(new FakePage())}>
+        <WallClockProvider wallNow={() => 0}>
+          <QueryClientProvider client={new QueryClient()}>
+            <Harness client={client} />
+            <ShownFile />
+          </QueryClientProvider>
+        </WallClockProvider>
+      </PageProvider>,
+    );
+    const watching = () => streams.find(({ url }) => url.includes(`watch=${encodeURIComponent('{"path":"report.md"}')}`));
+    await waitFor(() => expect(watching()).toBeDefined());
+    expect(reads).toBe(1);
+
+    act(() => watching()?.emit({ type: "file_changed", watch: 0 }));
+    await waitFor(() => expect(reads).toBe(2));
   });
 
   it("submits with hardcoded steer delivery and cancels active_turn_id", async () => {

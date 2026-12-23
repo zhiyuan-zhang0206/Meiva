@@ -1,7 +1,7 @@
 import asyncio
 import errno
 import logging
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 from base.agents.to_user.models import WorkspaceDocumentResponse
-from meiva.support.to_user.document import read_workspace_document
+from meiva.support.to_user.document import read_workspace_document, workspace_document_path
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachedReceipt,
@@ -22,6 +22,7 @@ from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.file_stream import FileStream, file_stream, fixed_stream
+from meiva_meta_harness.domain.to_user.file_watch import WatchedDocument, WatchTarget, watch_files
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import (
     HostFileMediaRead,
@@ -30,6 +31,7 @@ from meiva_meta_harness.domain.to_user.host_workspace import (
     WorkspaceFileChangedError,
     open_host_file,
     read_host_workspace,
+    watched_path,
 )
 
 from ..capabilities.user.contracts import (
@@ -39,6 +41,8 @@ from ..capabilities.user.contracts import (
     user_receipt,
 )
 from .quote_admission import valid_host_quote
+
+_DOCUMENT_BYTES = 1 << 20
 
 
 def file_error(status: int, code: str) -> JSONAnswer:
@@ -91,7 +95,7 @@ class UserFiles:
         try:
             with self.writes.local_turn_transaction(self.agent, write=False):
                 content, modified = read_workspace_document(
-                    workspace, query.kind, max_bytes=1 << 20
+                    workspace, query.kind, max_bytes=_DOCUMENT_BYTES
                 )
         except (OSError, ValueError):
             return user_json(503, BrowserError(error="workspace document is unavailable").wire())
@@ -187,3 +191,38 @@ class LocalFileStreams:
         except (OSError, ValueError) as error:
             return fixed_stream(*_file_failure(error))
         return file_stream(opened, request)
+
+
+@dataclass(frozen=True, slots=True)
+class LocalFileWatch:
+    """Hears changes of the files a page shows of an Agent this Host runs.
+
+    Raises `NotCurrentHostError` when the Agent has left this Host."""
+
+    writes: HostLocalWrites
+    workspaces: Mapping[UUID, Path]
+    policy: LinkedFilePolicy | None = None
+
+    async def follow(
+        self,
+        agent: UUID,
+        targets: Sequence[WatchTarget],
+        changed: Callable[[int], None],
+        stop: asyncio.Event,
+    ) -> None:
+        paths = await asyncio.to_thread(self._paths, agent, targets)
+        await watch_files(paths, changed, stop)
+
+    def _paths(self, agent: UUID, targets: Sequence[WatchTarget]) -> list[Path | None]:
+        """What reading each target would open; None for one that cannot be read."""
+        workspace = self.workspaces.get(agent)
+        if workspace is None:
+            return []
+        with self.writes.local_turn_transaction(agent, write=False):
+            pass
+        return [
+            workspace_document_path(workspace, target.document, max_bytes=_DOCUMENT_BYTES)
+            if isinstance(target, WatchedDocument)
+            else watched_path(workspace, target, policy=self.policy)
+            for target in targets
+        ]

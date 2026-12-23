@@ -45,6 +45,8 @@ class RosterPart:
     notifications: str
     """A digest: it differs when the Host's notification snapshot may."""
     schedules: str
+    balances: str
+    """A digest of the subscription readings the Host has stored."""
 
 
 def _digest(values: Iterable[object]) -> str:
@@ -91,10 +93,12 @@ class RosterFeed:
         now: Callable[[], datetime],
         release: str | None,
         *,
+        balances: Callable[[], Iterable[object]] = tuple,
         coalesce_s: float = COALESCE_S,
     ) -> None:
         self.api, self.changes, self.release = api, changes, release
         self._now = now
+        self._balances = balances
         self._coalesce_s = coalesce_s
         self.part: RosterPart | None = None
         self._focuses: Counter[RosterFocus] = Counter()
@@ -106,6 +110,7 @@ class RosterFeed:
         seq = self.changes.seq
         snapshot, records = await self.api.read_roster(*focuses)
         node_schedules = await asyncio.to_thread(self.api.read_node_schedules)
+        balances = await asyncio.to_thread(self._balances)
         return RosterPart(
             seq,
             self.release,
@@ -121,6 +126,7 @@ class RosterFeed:
                     ),
                 )
             ),
+            _digest(balances),
         )
 
     def watch(self, focuses: Iterable[RosterFocus], changed: asyncio.Event) -> Callable[[], None]:

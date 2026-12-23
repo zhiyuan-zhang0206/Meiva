@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import { SUBSCRIPTION_ACCOUNT_KEY_PREFIXES } from "@/lib/contracts/constants-generated";
@@ -8,11 +9,12 @@ import type { SubscriptionBalance, SubscriptionWindow } from "@/lib/contracts/ty
 import { formatRelative, formatResetCountdown } from "@/lib/format/time";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { FLEX, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
-import { useApi } from "@/lib/transport/transport-context";
+import { usePageVisible } from "@/lib/transport/page-visible";
+import { useApi, usePage } from "@/lib/transport/transport-context";
 import { cn } from "@/lib/format/utils";
 import { STATUS_PANEL_UPDATING } from "@/lib/shared-copy";
 
-const REFRESH_MS = 60_000;
+const QUERY_KEY = ["node", "status", "subscription-balances"] as const;
 const MINUTE_MS = 60_000;
 
 const providerLabels = {
@@ -195,13 +197,28 @@ function BalanceCardView({ card, now }: { card: BalanceCard; now: Date }) {
 
 export function SubscriptionBalances({ now }: { now: Date }) {
   const api = useApi();
+  const queryClient = useQueryClient();
+  const { page } = usePage();
+  const visible = usePageVisible(page);
   const query = useQuery({
-    queryKey: ["node", "status", "subscription-balances"],
+    queryKey: QUERY_KEY,
     queryFn: ({ signal }) => api.nodeStatus.balances(signal),
-    refetchInterval: REFRESH_MS,
-    staleTime: REFRESH_MS,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
     retry: false,
   });
+  // A read answers with what the Hosts have stored and has one of them look again; the Host that
+  // stores a new reading says so.
+  useEffect(() => {
+    if (!visible) return;
+    const held = api.liveChat.followList({
+      changed(kind) {
+        if (kind === "balances") void queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+      },
+    });
+    held.update({ open: true });
+    return () => held.close();
+  }, [api, queryClient, visible]);
   const rows = query.isError ? [] : query.data?.entries ?? [];
   const cards = rows.flatMap((row) => balanceCards(row, now, query.isError,
     rows.some((other) => other.provider === row.provider && other.account !== row.account)));

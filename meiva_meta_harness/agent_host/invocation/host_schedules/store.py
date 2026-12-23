@@ -384,6 +384,15 @@ def running_runs(conn: sqlite3.Connection) -> tuple[RunRow, ...]:
     return tuple(_run(row_values(row)) for row in object_sequence(rows))
 
 
+def run_states(conn: sqlite3.Connection) -> tuple[tuple[object, ...], ...]:
+    """Which runs are kept and how each stands: differs when one starts or ends."""
+    rows = conn.execute(
+        "SELECT schedule_id, nominal_fire_at, state FROM schedule_runs "
+        "ORDER BY schedule_id, nominal_fire_at"
+    ).fetchall()
+    return tuple(row_values(row) for row in object_sequence(rows))
+
+
 def recent_runs(conn: sqlite3.Connection, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
     rows = conn.execute(
         f"SELECT {_RUN_COLUMNS} FROM schedule_runs WHERE schedule_id = ? "  # noqa: S608

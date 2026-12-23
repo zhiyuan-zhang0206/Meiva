@@ -17,6 +17,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversation import (
     LocalConversation,
 )
+from meiva_meta_harness.domain.to_user.file_watch import MAX_WATCH_CHARS, WatchTarget
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.listener import StreamPeerRoute
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
@@ -26,6 +27,8 @@ _PATH = "/host-local/user-peer-stream"
 _CONTENT = "text/event-stream"
 _RESPONDER = "X-Meiva-Stream-Host"
 _AGENT = "X-Meiva-Stream-Agent"
+# The watched files and the rest of the request.
+_REQUEST_LIMIT = 2 * MAX_WATCH_CHARS
 
 
 class _Request(BaseModel):
@@ -33,6 +36,7 @@ class _Request(BaseModel):
     ingress: str
     agent: UUID7
     after_rev: int | None = None
+    watch: tuple[WatchTarget, ...] = ()
 
 
 def _require_responder(headers: httpx.Headers, host: str, agent: UUID) -> None:
@@ -56,19 +60,22 @@ class ConversationEndpoint:
 
     @asynccontextmanager
     async def open(
-        self, address: UUID | int, after_rev: int | None = None, hint: str | None = None
+        self,
+        address: UUID | int,
+        after_rev: int | None = None,
+        hint: str | None = None,
+        watch: tuple[WatchTarget, ...] = (),
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
         agent = await self.local.agent(address)
         if self.relay.local.hosted_here(agent):
-            async with self.local.open_local(agent, after_rev=after_rev) as frames:
+            async with self.local.open_local(agent, after_rev=after_rev, watch=watch) as frames:
                 yield frames
             return
         directory, exchange = self.relay.directory, self.relay.exchange
         if directory is None or exchange is None:
             raise ConversationStreamUnavailableError(404)
-        body = (
-            _Request(ingress=self.host, agent=agent, after_rev=after_rev).model_dump_json().encode()
-        )
+        request = _Request(ingress=self.host, agent=agent, after_rev=after_rev, watch=watch)
+        body = request.model_dump_json().encode()
         try:
             async with AsyncExitStack() as stack:
                 home, response = await self._enter_at_home(stack, exchange, agent, body, hint)
@@ -125,7 +132,9 @@ class ConversationEndpoint:
         async with AsyncExitStack() as stack:
             try:
                 frames = await stack.enter_async_context(
-                    self.local.open_local(request.agent, after_rev=request.after_rev)
+                    self.local.open_local(
+                        request.agent, after_rev=request.after_rev, watch=request.watch
+                    )
                 )
             except ConversationStreamUnavailableError as exc:
                 return exc.status, b'{"error":"stream unavailable"}', "application/json"
@@ -137,4 +146,4 @@ class ConversationEndpoint:
             )
 
     def route(self) -> StreamPeerRoute:
-        return StreamPeerRoute(_PATH, self.receive, 1024)
+        return StreamPeerRoute(_PATH, self.receive, _REQUEST_LIMIT)

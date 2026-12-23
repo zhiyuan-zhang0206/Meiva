@@ -69,8 +69,9 @@ changing the window applies only to the open application. `Active Agents` leads 
 grid (`status-host-activity`): the distinct agents, across the responding Hosts,
 with a turn that started or ended inside the window. It is a windowed count, **not**
 live `active` liveness (see the [canonical liveness vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#agent-liveness-and-descendant-vocabulary)). The cards distinguish an
-observed zero from a missing metric. **Balances** polls `/api/status/balances`
-once a minute while the popover is open. The Host reads stored local balance
+observed zero from a missing metric. **Balances** reads `/api/status/balances`
+when the popover opens, when the window gets focus again, and when the Agent list stream says that a
+Host stored a new reading. The Host reads stored local balance
 samples and pulls the enrolled Hosts' samples on demand using the Fleet's Pure
 Pull deadline. Cards name the provider, never the reporting Host. When several accounts use the
 same provider, configured aliases appear in the titles and generated account

@@ -76,6 +76,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
     LocalFileStreams,
+    LocalFileWatch,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
@@ -738,7 +739,11 @@ async def _run_live_services(
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         local_conversation = LocalConversation(
-            writes, watch, local_routes.agent_by_alias, local_routes.read_run
+            writes,
+            watch,
+            local_routes.agent_by_alias,
+            local_routes.read_run,
+            LocalFileWatch(writes, workers.workspaces, process.linked_files).follow,
         )
         conversation = _relay_conversation(op_relay, local_conversation)
         files = FileEndpoint(
@@ -747,7 +752,7 @@ async def _run_live_services(
             op_relay,
         )
         roster_streams = compose_roster_streams(
-            listeners, local_api, op_relay, alias_sync.wake, process
+            listeners, local_api, op_relay, alias_sync.wake, process, balances.read_stored
         )
         await maybe_start_browser_server(
             tasks,
