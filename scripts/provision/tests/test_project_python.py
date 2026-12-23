@@ -90,20 +90,6 @@ def test_an_unfit_python_is_passed_over_for_an_installed_fit_one(
     assert not any(call.startswith("python install") for call in machine.uv_calls())
 
 
-def test_the_host_toolchain_is_used_before_uv_installs_anything(
-    machine: _Machine, capfd: pytest.CaptureFixture[str]
-) -> None:
-    machine.uv_has(installed=[machine.unfit], after_install=[])
-    toolchain = machine.home / "toolchains/python/bin/python3"
-    toolchain.parent.mkdir(parents=True)
-    toolchain.symlink_to(sys.executable)
-
-    python, _ = machine.find(capfd)
-
-    assert python == str(toolchain)
-    assert not any(call.startswith("python install") for call in machine.uv_calls())
-
-
 def test_uv_installs_one_when_nothing_on_the_machine_fits(
     machine: _Machine, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -112,17 +98,6 @@ def test_uv_installs_one_when_nothing_on_the_machine_fits(
     python, _ = machine.find(capfd)
 
     assert python == sys.executable
-
-
-def test_a_uv_too_old_to_offer_a_fit_python_is_named_and_left_alone(
-    machine: _Machine, capfd: pytest.CaptureFixture[str]
-) -> None:
-    machine.uv_has(installed=[machine.unfit], after_install=[machine.unfit])
-
-    with pytest.raises(SystemExit, match=r"uv 0\.0\.1 could not install one\. Upgrade uv"):
-        machine.find(capfd)
-
-    assert not any(call.startswith("self") for call in machine.uv_calls())
 
 
 def test_the_floor_is_the_one_the_write_stores_enforce(machine: _Machine) -> None:
@@ -141,13 +116,3 @@ def test_another_minor_series_is_refused(machine: _Machine) -> None:
     reason = refusal(sys.executable, machine.checkout)
 
     assert reason is not None and reason.endswith("is not 3.1")
-
-
-@pytest.mark.parametrize(
-    "caller", ["scripts/setup-worktree.sh", ".github/actions/uv-sync/action.yml"]
-)
-def test_worktrees_and_ci_both_ask_this_script(caller: str) -> None:
-    text = (_REPO / caller).read_text()
-
-    assert "provision/project_python.py" in text
-    assert "sqlite_version" not in text

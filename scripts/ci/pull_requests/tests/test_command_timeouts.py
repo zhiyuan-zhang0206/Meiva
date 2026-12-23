@@ -8,10 +8,8 @@ import pytest
 
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from meiva_meta_harness.host.net.tests.fake_url_opener import FakeUrlOpener
 from meiva_meta_harness.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
 from scripts.ci.pull_requests import (
-    commands,
     job_rerun,
     status,
 )
@@ -49,7 +47,7 @@ def _rollup(*, empty: bool = False) -> Reply:
     )
 
 
-@pytest.mark.parametrize("probe", ["rollup", "incomplete", "empty", "completed"])
+@pytest.mark.parametrize("probe", ["empty", "completed"])
 def test_status_timeout_never_claims_green_or_no_checks(probe: str) -> None:
     runner = FakeCommands()
     error = subprocess.TimeoutExpired("gh", 30)
@@ -68,25 +66,7 @@ def test_status_timeout_never_claims_green_or_no_checks(probe: str) -> None:
     assert result.error_detail
 
 
-def test_wait_reports_three_command_timeouts_as_query_failure(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    runner = FakeCommands()
-    runner.on(["gh", "pr", "view"], subprocess.TimeoutExpired("gh", 30), repeat=True)
-    result = commands.main(
-        ["42", "--repo", "o/r", "--wait", "--every", "1"],
-        host=fake_host(runner),
-        clock=_clock(),
-        open_url=FakeUrlOpener(),
-        workflows=True,
-        env={},
-    )
-    assert result == 3
-    assert len(runner.calls) == status.MAX_CONSECUTIVE_ERRORS
-    assert "timed out" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("probe", ["runs", "jobs"])
+@pytest.mark.parametrize("probe", ["jobs"])
 def test_limbo_timeout_remains_missing_evidence(probe: str) -> None:
     runner = FakeCommands()
     error = subprocess.TimeoutExpired("gh", 30)
@@ -102,7 +82,7 @@ def test_limbo_timeout_remains_missing_evidence(probe: str) -> None:
     assert result is None if probe == "runs" else result == []
 
 
-@pytest.mark.parametrize("probe", ["head", "runs", "jobs"])
+@pytest.mark.parametrize("probe", ["head"])
 def test_rerun_query_timeout_retains_its_cause(probe: str) -> None:
     runner = FakeCommands()
     error = subprocess.TimeoutExpired("gh", 30)

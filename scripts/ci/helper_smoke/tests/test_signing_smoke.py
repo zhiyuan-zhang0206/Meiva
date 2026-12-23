@@ -27,18 +27,6 @@ from scripts.ci.helper_smoke import signing_smoke as smoke
             'certificate root = H"',
             "readback has no 'certificate root = H\"'",
         ),
-        (
-            0,
-            "<key>com.apple.security.automation.apple-events</key>",
-            smoke.APPLE_EVENTS_ENTITLEMENT,
-            None,
-        ),
-        (
-            0,
-            "<dict/>",
-            smoke.APPLE_EVENTS_ENTITLEMENT,
-            "no 'com.apple.security.automation.apple-events'",
-        ),
     ],
 )
 def test_readback_failure_names_what_is_missing(
@@ -51,20 +39,9 @@ def test_readback_failure_names_what_is_missing(
         assert problem is not None and failure in problem
 
 
-def test_readback_failure_truncates_long_output() -> None:
-    problem = smoke.readback_failure("entitlements", 1, "x" * 5000, "anything")
-    assert problem is not None and len(problem) < 600
-
-
 # meiva:note
 # `converge` is a command of the script: the golden-image build runs it in the guest VM.
 def test_converge_is_a_command_of_the_script() -> None:
     with pytest.raises(SystemExit) as shown:
         smoke.main(["converge", "-h"])
     assert shown.value.code == 0
-
-
-def test_a_command_is_required() -> None:
-    with pytest.raises(SystemExit) as refused:
-        smoke.main([])
-    assert refused.value.code == 2

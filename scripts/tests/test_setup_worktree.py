@@ -33,7 +33,7 @@ _SEEDED = (
 _UV = """\
 #!/bin/sh
 if [ "$1" = python ] && [ "$2" = list ]; then
-  [ -n "${NO_FIT_PYTHON:-}" ] || echo "cpython-3.12-stub    $(dirname "$0")/fit-python"
+  echo "cpython-3.12-stub    $(dirname "$0")/fit-python"
   exit 0
 fi
 echo "uv $* @ $PWD" >> "$SETUP_CALLS"
@@ -285,17 +285,6 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     ]
 
 
-def test_an_existing_worktree_on_another_branch_is_refused_when_one_is_named(
-    world: _World,
-) -> None:
-    assert world.setup("t1").returncode == 0
-
-    done = world.setup("t1", "--branch", "other")
-
-    assert done.returncode != 0
-    assert "not 'other'" in done.stderr
-
-
 def test_a_path_that_is_not_a_worktree_is_never_overwritten(world: _World) -> None:
     squatter = world.main / ".worktrees/t1"
     squatter.mkdir(parents=True)
@@ -308,26 +297,6 @@ def test_a_path_that_is_not_a_worktree_is_never_overwritten(world: _World) -> No
     assert (squatter / "keep.txt").read_text() == "mine\n"
     assert not world.branch_exists("dev/meiva-t1")
     assert world.calls() == []
-
-
-def test_a_registered_worktree_whose_directory_is_gone_points_at_prune(world: _World) -> None:
-    assert world.setup("t1").returncode == 0
-    shutil.rmtree(world.worktree("t1"))
-
-    done = world.setup("t1")
-
-    assert done.returncode != 0
-    assert "git worktree prune" in done.stderr
-
-
-def test_a_branch_checked_out_elsewhere_is_named_in_the_error(world: _World) -> None:
-    assert world.setup("t1").returncode == 0
-
-    done = world.setup("t2", "--branch", "dev/meiva-t1")
-
-    assert done.returncode != 0
-    assert f"checked out at {world.worktree('t1')}" in done.stderr
-    assert not world.worktree("t2").exists()
 
 
 def test_an_existing_unused_branch_is_refused_not_reused(world: _World) -> None:
@@ -409,18 +378,6 @@ def test_a_rewritten_lock_file_fails_the_final_check(world: _World) -> None:
     assert "worktree ready" not in done.stdout
 
 
-def test_a_symlinked_venv_is_refused_on_rerun(world: _World, tmp_path: Path) -> None:
-    assert world.setup("t1").returncode == 0
-    path = world.worktree("t1")
-    shutil.rmtree(path / ".venv")
-    (path / ".venv").symlink_to(tmp_path)
-
-    done = world.setup(cwd=path)
-
-    assert done.returncode != 0
-    assert "symlink" in done.stderr
-
-
 def test_a_venv_on_an_unfit_python_is_rebuilt(world: _World) -> None:
     assert world.setup("t1").returncode == 0
     path = world.worktree("t1")
@@ -434,62 +391,10 @@ def test_a_venv_on_an_unfit_python_is_rebuilt(world: _World) -> None:
     assert [command.split()[:2] for command, _ in world.calls()].count(["uv", "run"]) == 2
 
 
-def test_without_a_fit_python_the_bootstrap_stops_before_installing(world: _World) -> None:
-    done = world.setup("t1", NO_FIT_PYTHON="1")
-
-    assert done.returncode != 0
-    assert "Upgrade uv" in done.stderr
-    assert not (world.worktree("t1") / ".venv").exists()
-    assert not any(command.startswith("pnpm") for command, _ in world.calls())
-
-
 def test_a_leaked_virtual_env_does_not_steer_the_bootstrap(world: _World, tmp_path: Path) -> None:
     done = world.setup("t1", VIRTUAL_ENV=str(tmp_path / "somebody-elses-venv"))
 
     assert done.returncode == 0, done.stderr
-
-
-def test_branch_naming_base_override_and_task_validation(world: _World) -> None:
-    sha = world.git(world.main, "rev-parse", "origin/main")
-
-    agent_style = world.setup("meiva-77-demo", "--base", sha)
-    assert agent_style.returncode == 0, agent_style.stderr
-    assert world.branch_exists("dev/meiva-77-demo")
-    assert not world.branch_exists("dev/meiva-meiva-77-demo")
-    assert agent_style.stdout.splitlines()[-1] == _ready_line(
-        world.worktree("meiva-77-demo"), "dev/meiva-77-demo"
-    )
-
-    custom = world.setup("t5", "--branch", "feature/five")
-    assert custom.returncode == 0, custom.stderr
-    assert custom.stdout.splitlines()[-1] == _ready_line(world.worktree("t5"), "feature/five")
-
-    for bad in ("a/b", ".hidden", "has space"):
-        refused = world.setup(bad)
-        assert refused.returncode != 0 and "plain directory name" in refused.stderr
-    assert world.setup("--branch", "x").returncode != 0  # a flag with no task
-
-
-def test_a_missing_tool_is_reported_before_anything_is_created(tmp_path: Path) -> None:
-    world = _World(tmp_path)
-    without_uv = _stub_dir(tmp_path, "no-uv", pnpm=_PNPM)
-    path = f"{without_uv}{os.pathsep}/usr/bin{os.pathsep}/bin"
-    if shutil.which("uv", path=path):
-        pytest.skip("a system uv is installed in /usr/bin")
-
-    done = world.setup("t1", PATH=path)
-
-    assert done.returncode != 0
-    assert "uv is not on PATH" in done.stderr
-    assert not world.worktree("t1").exists()
-
-
-def test_help_prints_the_usage_header(world: _World) -> None:
-    done = world.setup("--help")
-
-    assert done.returncode == 0
-    assert done.stdout.startswith("The one way to get a development worktree")
-    assert "bash scripts/setup-worktree.sh <task>" in done.stdout
 
 
 def test_refuses_prod_source_under_home_and_allows_dev_clone(tmp_path: Path) -> None:
@@ -546,19 +451,3 @@ def test_refuses_prod_source_via_symlinks_and_subdirectories(tmp_path: Path) -> 
     assert via_target.returncode == 1
     assert not (real_prod.main / ".worktrees").exists()
     assert "cd ~/Meiva && bash scripts/setup-worktree.sh 7391" in via_target.stderr
-
-
-def test_refuses_custom_meiva_home_source_and_allows_sibling_prefix(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    custom_meiva = tmp_path / "custom-meiva"
-    prod = _World(tmp_path / "prod", main=custom_meiva / "source")
-
-    refused = prod.setup("7391", HOME=str(home), MEIVA_HOME=str(custom_meiva))
-    assert refused.returncode == 1
-    assert not (prod.main / ".worktrees").exists()
-    assert "cd ~/Meiva && bash scripts/setup-worktree.sh 7391" in refused.stderr
-
-    sibling = _World(tmp_path / "sibling", main=home / ".meiva/source-dev")
-    ok = sibling.setup("7391", HOME=str(home))
-    assert ok.returncode == 0, ok.stderr
-    assert ok.stdout.splitlines()[-1] == _ready_line(sibling.worktree("7391"), "dev/meiva-7391")

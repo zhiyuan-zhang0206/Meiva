@@ -35,12 +35,6 @@
   "meiva_meta_harness/desktop/permissions_helper/tests/permissions_helper/test_grant_prompt_once.py": [
     "skip('swiftc is unavailable')"
   ],
-  "scripts/provision/tests/test_apt_lock.py": [
-    "skipif(not Path('/proc').is_dir())"
-  ],
-  "scripts/tests/test_setup_worktree.py": [
-    "skip('a system uv is installed in /usr/bin')"
-  ],
   "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_profile.py": [
     "skip('no model declares a help doc style yet')"
   ],

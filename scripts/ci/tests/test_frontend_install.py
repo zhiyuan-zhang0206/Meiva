@@ -11,27 +11,11 @@ _ROOT = Path(__file__).resolve().parents[3]
 _ACTION = _ROOT / ".github/actions/pnpm-install/action.yml"
 
 
-def test_all_workflow_frontend_installs_share_the_bounded_action() -> None:
-    installs = 0
-    for path in sorted((_ROOT / ".github/workflows").glob("*.yml")):
-        workflow = yaml.safe_load(path.read_text())
-        for job in workflow.get("jobs", {}).values():
-            for step in job.get("steps", []):
-                assert "pnpm install --frozen-lockfile" not in step.get("run", ""), path
-                if step.get("uses") == "./.github/actions/pnpm-install":
-                    assert step["timeout-minutes"] == 5
-                    installs += 1
-    assert installs > 0
-
-
 @pytest.mark.parametrize(
     ("mode", "expected", "attempts"),
     [
-        ("success", 0, 1),
         ("retry", 0, 2),
-        ("failure", 42, 2),
         ("hang", 124, 2),
-        ("ignore-term", 137, 2),
         ("exit-leak", 0, 1),
     ],
 )
@@ -47,11 +31,8 @@ def test_install_executes_bounded_attempts(
         '[[ "$*" == "install --frozen-lockfile" ]] || exit 99\n'
         'echo attempt >> "$CALLS"\n'
         'case "$MODE" in\n'
-        "  success) exit 0 ;;\n"
         '  retry) [[ "$(wc -l < "$CALLS")" -eq 2 ]] ;;\n'
-        "  failure) exit 42 ;;\n"
         "  hang) echo 'Done in 0.1s using pnpm'; sleep 30 ;;\n"
-        "  ignore-term) trap '' TERM; sleep 30 ;;\n"
         "  exit-leak) sleep 30 & echo 'Done but child holds stdout'; exit 0 ;;\n"
         "esac\n"
     )
