@@ -125,7 +125,7 @@ def entry_of(
     *,
     host: str,
     scope_agent: str | None,
-    alias: int | None,
+    scope_alias: int | None,
     creator_alias: int | None,
     running: bool,
     paused: str | None = None,
@@ -155,7 +155,7 @@ def entry_of(
         last_error=paused if paused is not None and row.enabled else row.last_error,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        agent_id=alias,
+        scope_alias=scope_alias,
         created_by_agent_uuid=creator_uuid_of(row),
         created_by_alias=creator_alias,
         trigger_kind=trigger.kind,
@@ -171,7 +171,7 @@ def entry_of(
 # meiva:note
 # A script run in the shape `meiva schedules runs` lists. The id is stable for a slot, derived
 # from the schedule id and the nominal instant.
-def run_view_of(run: RunRow, *, alias: int | None) -> ScheduleRunView:
+def run_view_of(run: RunRow) -> ScheduleRunView:
     identity = f"{run.schedule_id}:{run.nominal_fire_at.isoformat()}"
     ok = None if run.state is RunState.RUNNING else run.state is RunState.SUCCEEDED
     note = (
@@ -183,7 +183,6 @@ def run_view_of(run: RunRow, *, alias: int | None) -> ScheduleRunView:
         id=int(sha256(identity.encode("ascii")).hexdigest()[:12], 16) + 1,
         ran_at=run.started_at,
         ok=ok,
-        agent_id=alias,
         note=note,
         scheduled_for=run.nominal_fire_at,
     )

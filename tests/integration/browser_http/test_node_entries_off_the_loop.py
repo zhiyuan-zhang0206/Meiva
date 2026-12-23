@@ -40,7 +40,7 @@ from tests.integration.browser_http.node_user_fixture import configure_user_rela
 _OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _ANSWERS: JsonValue = {"expected_ids": [1], "results": [{"id": 1, "reply": "Yes"}]}
-_FOCUS: JsonValue = {"client_id": "tab", "agent_id": None}
+_FOCUS: JsonValue = {"client_id": "tab", "agent_uuid": None}
 # The built-in schedules must not run on the machine that runs this test.
 _NO_SCHEDULE: JsonValue = {"host": "mini", "scope": "machine", "id": 999}
 _PATH: dict[str, str] = {

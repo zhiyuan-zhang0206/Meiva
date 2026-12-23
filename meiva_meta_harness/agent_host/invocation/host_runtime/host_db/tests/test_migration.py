@@ -26,6 +26,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
     FleetAliasStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
+    downgrade_attention_to_version_11,
     downgrade_host_to_version_10,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
@@ -41,6 +42,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     insert_schedule,
 )
 from meiva_meta_harness.storage.schemas.host import HOST_DB_VERSION
+from meiva_meta_harness.storage.schemas.turn_activity import USER_SENDS_DB
 
 _SCHEMA_ROWS = TypeAdapter(list[tuple[str, str]])
 _ENTRY_ROWS = TypeAdapter(list[tuple[str, str]])
@@ -63,7 +65,7 @@ EXPECTED_HOST_TABLES = frozenset(
 )
 EXPECTED_HOST_INDEXES = frozenset(
     {
-        "idx_user_attention_started",
+        "idx_user_attention_window",
         "bridge_bindings_current",
         "bridge_native_current",
     }
@@ -132,7 +134,7 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
             conn,
             host="mini",
             client_id="browser-fixture",
-            agent_id=1,
+            agent_uuid=target,
             at=now,
             span_id="span-fixture",
         )
@@ -493,3 +495,42 @@ def test_a_version_6_host_opens_with_no_alias(
     with closing(sqlite3.connect(host_db)) as conn:
         assert conn.execute("SELECT name FROM host_registry_documents").fetchall() == []
     assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
+
+
+def test_the_attention_rows_that_named_an_alias_are_dropped_on_upgrade(tmp_path: Path) -> None:
+    host_db = ensure_host_db(tmp_path / "state")
+    downgrade_attention_to_version_11(host_db)
+    at = "2026-12-20T10:30:00.000000Z"
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _ = conn.executemany(
+            "INSERT INTO user_attention_spans VALUES (?, 'mini', 'tab', ?, ?, ?, ?)",
+            [("aliased", 7, at, at, at), ("away", None, at, at, at)],
+        )
+        _ = conn.execute("PRAGMA user_version = 11")
+
+    _ = ensure_host_db(tmp_path / "state")
+
+    with host_db_connection(host_db, read_only=True) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (HOST_DB_VERSION,)
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert _schema_objects(conn) == (EXPECTED_HOST_TABLES, EXPECTED_HOST_INDEXES)
+        assert conn.execute("SELECT span_id, agent_uuid FROM user_attention_spans").fetchall() == [
+            ("away", None)
+        ]
+
+
+def test_the_recorded_sends_that_named_an_alias_are_dropped_on_upgrade(tmp_path: Path) -> None:
+    database = tmp_path / "turn-activity.sqlite3"
+    with closing(sqlite3.connect(database)) as conn:
+        _ = conn.executescript(
+            "CREATE TABLE user_sends (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "agent_id INTEGER NOT NULL, sent_at TEXT NOT NULL) STRICT;"
+            "CREATE INDEX user_sends_window ON user_sends(sent_at);"
+            "INSERT INTO user_sends (agent_id, sent_at) VALUES (7, '2026-12-20T10:30:00Z');"
+            "PRAGMA user_version = 1;"
+        )
+
+    USER_SENDS_DB.ensure(database, darwin=False, timeout_s=2)
+
+    with USER_SENDS_DB.read(database, timeout_s=2) as conn:
+        assert conn.execute("SELECT id, agent_uuid, sent_at FROM user_sends").fetchall() == []

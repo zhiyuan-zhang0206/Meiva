@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 
 class AttentionFocusIn(BaseModel):
@@ -16,6 +16,6 @@ class AttentionFocusIn(BaseModel):
     )
 
     client_id: str = Field(min_length=1, max_length=64, description="Per-tab random id.")
-    agent_id: int | None = Field(
-        gt=0, description="The agent in view, or null when the user looks at no agent."
+    agent_uuid: UUID7 | None = Field(
+        description="The agent in view, or null when the user looks at no agent."
     )

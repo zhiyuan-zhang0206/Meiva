@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.api_contracts.host.status import HostAttentionSummary
@@ -38,7 +39,7 @@ def record_attention_focus(
     *,
     host: str,
     client_id: str,
-    agent_id: int | None,
+    agent_uuid: UUID | None,
     at: datetime,
     span_id: str,
 ) -> None:
@@ -49,10 +50,18 @@ def record_attention_focus(
         _ = conn.execute(
             """
             INSERT OR IGNORE INTO user_attention_spans (
-                span_id, source_host, client_id, agent_id, started_at, ended_at, updated_at
+                span_id, source_host, client_id, agent_uuid, started_at, ended_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (span_id, host, client_id, agent_id, at_str, at_str, at_str),
+            (
+                span_id,
+                host,
+                client_id,
+                None if agent_uuid is None else str(agent_uuid),
+                at_str,
+                at_str,
+                at_str,
+            ),
         )
 
     if conn.in_transaction:
@@ -117,24 +126,19 @@ class HostAttentionService:
     mint_span_id: Callable[[], str] | None = None
     default_timezone: str | tzinfo | None = None
 
-    def initialize(self, cutoff: datetime) -> None:
+    def initialize(self) -> None:
+        """Create or upgrade the send store. The user's own record is kept for good."""
         USER_SENDS_DB.ensure(self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S)
-        with USER_SENDS_DB.write(
-            self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S
-        ) as conn:
-            _ = conn.execute("DELETE FROM user_sends WHERE sent_at < ?", (format_utc_us(cutoff),))
 
-    def record_user_send(self, agent_id: int, at: datetime | None = None) -> None:
-        if agent_id <= 0:
-            return
+    def record_user_send(self, agent_uuid: UUID, at: datetime | None = None) -> None:
         sent_at = self.clock() if at is None else at
         try:
             with USER_SENDS_DB.write(
                 self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S
             ) as conn:
                 _ = conn.execute(
-                    "INSERT INTO user_sends (agent_id, sent_at) VALUES (?, ?)",
-                    (agent_id, format_utc_us(sent_at)),
+                    "INSERT INTO user_sends (agent_uuid, sent_at) VALUES (?, ?)",
+                    (str(agent_uuid), format_utc_us(sent_at)),
                 )
         except (OSError, SQLiteError, WriteConnectionRejectedError):
             logger.warning("Unable to record user send for attention summary")
@@ -151,7 +155,7 @@ class HostAttentionService:
                 conn,
                 host=self.node,
                 client_id=request.client_id,
-                agent_id=request.agent_id,
+                agent_uuid=request.agent_uuid,
                 at=now,
                 span_id=span_id,
             )

@@ -25,7 +25,7 @@ const SCHEDULE: ScheduleSummary = {
   last_error: null,
   created_at: "2026-06-01T00:00:00Z",
   updated_at: "2026-06-29T09:00:00Z",
-  agent_id: null,
+  scope_alias: null,
   created_by_agent_uuid: null,
   created_by_alias: null,
   trigger_kind: "every",
@@ -124,7 +124,7 @@ describe("SchedulesPanel", () => {
       scope_agent: "019b0000-0000-7000-8000-00000000002a",
       name: "agent-job",
       action: "message",
-      agent_id: 42,
+      scope_alias: 42,
     });
     const completed = scheduleRow({
       id: 4,
@@ -234,7 +234,7 @@ describe("SchedulesPanel", () => {
     transport.nodeSchedules.list.mockResolvedValue(snapshot([errored]));
     transport.nodeSchedules.logs.mockResolvedValue({ source: "latest", lines: ["log-line-1"] });
     transport.nodeSchedules.runs.mockResolvedValue([
-      { id: 7, ran_at: "2026-06-29T09:00:00Z", ok: true, agent_id: 5, note: "did the thing" },
+      { id: 7, ran_at: "2026-06-29T09:00:00Z", ok: true, note: "did the thing" },
     ]);
     wrap(<SchedulesPanel />);
     await screen.findByText("custom-nightly");
@@ -252,9 +252,9 @@ describe("SchedulesPanel", () => {
     transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
     transport.nodeSchedules.logs.mockResolvedValue({ source: "none", lines: [] });
     transport.nodeSchedules.runs.mockResolvedValue([
-      { id: 9, ran_at: "2026-06-30T09:00:00Z", ok: null, agent_id: null, note: null },
-      { id: 8, ran_at: "2026-06-29T09:00:00Z", ok: false, agent_id: null, note: "interrupted" },
-      { id: 7, ran_at: "2026-06-29T08:00:00Z", ok: true, agent_id: null, note: null },
+      { id: 9, ran_at: "2026-06-30T09:00:00Z", ok: null, note: null },
+      { id: 8, ran_at: "2026-06-29T09:00:00Z", ok: false, note: "interrupted" },
+      { id: 7, ran_at: "2026-06-29T08:00:00Z", ok: true, note: null },
     ]);
     wrap(<SchedulesPanel />);
     await screen.findByText("custom-nightly");

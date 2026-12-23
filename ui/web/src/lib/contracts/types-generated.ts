@@ -89,7 +89,7 @@ export interface components {
         };
         AttentionFocusIn: {
             client_id: string;
-            agent_id: number | null;
+            agent_uuid: string | null;
         };
         AuthAck: {
             ok: true;
@@ -224,7 +224,7 @@ export interface components {
             last_error?: string | null;
             created_at?: string | null;
             updated_at?: string | null;
-            agent_id?: number | null;
+            scope_alias?: number | null;
             created_by_agent_uuid?: string | null;
             created_by_alias?: number | null;
             trigger_kind: components["schemas"]["TriggerKind"];
@@ -522,7 +522,6 @@ export interface components {
             id: number;
             ran_at: string;
             ok: boolean | null;
-            agent_id: number | null;
             note: string | null;
             scheduled_for?: string | null;
         };

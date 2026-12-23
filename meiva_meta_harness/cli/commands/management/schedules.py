@@ -136,11 +136,10 @@ def _control(client: httpx.Client, target: HostScheduleTarget, verb: _Control) -
 
 def _runs(client: httpx.Client, target: HostScheduleTarget, limit: int) -> None:
     resp = _checked(client.get(f"{_SCHEDULES}/runs", params=_params(target, limit=limit)))
-    print("ran_at\tok\tagent\tnote")
+    print("ran_at\tok\tnote")
     for run in _RUNS.validate_json(resp.content):
         ok = "-" if run.ok is None else str(run.ok)
-        agent = "-" if run.agent_id is None else str(run.agent_id)
-        print(run.ran_at.isoformat(), ok, agent, run.note or "", sep="\t")
+        print(run.ran_at.isoformat(), ok, run.note or "", sep="\t")
 
 
 def _logs(client: httpx.Client, target: HostScheduleTarget, lines: int) -> None:

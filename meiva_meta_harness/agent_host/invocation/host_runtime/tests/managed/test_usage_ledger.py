@@ -579,7 +579,7 @@ async def test_activity_reads_exact_window_from_canonical_ledger_and_projection(
         False,
         lambda: _NOW,
     )
-    attention.initialize(_NOW - timedelta(days=30))
+    attention.initialize()
     reader = LocalHostActivity(
         "mini",
         lambda: _NOW,
@@ -614,21 +614,27 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
         lambda: now,
         mint_span_id=lambda: next(seq),
     )
-    attention.initialize(now - timedelta(days=30))
+    attention.initialize()
 
     status, _, _ = await attention.record_focus(
-        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":305}')
+        AttentionFocusIn.model_validate_json(
+            b'{"client_id":"tab-a","agent_uuid":"0190a000-0000-7000-8000-000000000305"}'
+        )
     )
     assert status == 202
     now += timedelta(seconds=20)
-    attention.record_user_send(305, now - timedelta(seconds=5))
+    attention.record_user_send(
+        UUID("0190a000-0000-7000-8000-000000000305"), now - timedelta(seconds=5)
+    )
     status, _, _ = await attention.record_focus(
-        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":306}')
+        AttentionFocusIn.model_validate_json(
+            b'{"client_id":"tab-a","agent_uuid":"0190a000-0000-7000-8000-000000000306"}'
+        )
     )
     assert status == 202
     now += timedelta(minutes=2)
     status, _, _ = await attention.record_focus(
-        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":null}')
+        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_uuid":null}')
     )
     assert status == 202
 
@@ -636,7 +642,7 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
     until = now + timedelta(microseconds=1)
     spans, sends = attention.read(start, until)
     events = tuple(event for span in spans for event in span.events())
-    messages = tuple(UserSend(at=row.at, agent_id=row.agent_id) for row in sends)
+    messages = tuple(UserSend(at=row.at, agent_uuid=row.agent_uuid) for row in sends)
     snap = summarize_host_attention(events, messages, since=start, until=until)
     assert (snap.switches, snap.looks, snap.glances, snap.looks_without_message, snap.messages) == (
         1,
@@ -908,3 +914,17 @@ async def test_unreadable_turn_evidence_records_a_gap_and_a_later_read_commits(
 
     assert not (await record(RecordAnalysisBatch(load_record_analysis))).gaps
     assert stored()[0]
+
+
+def test_recorded_user_sends_are_kept_across_host_starts(tmp_path: Path) -> None:
+    host_db = ensure_host_db(tmp_path / "home" / "state")
+    turn_db = tmp_path / "home" / "turn-activity.sqlite3"
+    attention = HostAttentionService(turn_db, host_db, "mini", False, lambda: _NOW)
+    attention.initialize()
+    long_ago = _NOW - timedelta(days=200)
+    attention.record_user_send(UUID("0190a000-0000-7000-8000-000000000305"), long_ago)
+
+    attention.initialize()
+
+    _, sends = attention.read(long_ago - timedelta(hours=1), long_ago + timedelta(hours=1))
+    assert [send.at for send in sends] == [long_ago]

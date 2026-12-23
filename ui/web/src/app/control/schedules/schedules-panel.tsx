@@ -100,8 +100,8 @@ export function SchedulesPanel() {
     (schedule) => schedule.status !== "completed" && schedule.status !== "cancelled",
   );
   const shown = registered.filter((schedule) => {
-    if (filter === "system") return schedule.agent_id == null;
-    if (filter === "agent") return schedule.agent_id != null;
+    if (filter === "system") return schedule.scope_alias == null;
+    if (filter === "agent") return schedule.scope_alias != null;
     return true;
   });
 

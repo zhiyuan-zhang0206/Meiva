@@ -348,7 +348,9 @@ def _attention_totals(
     sends = {(source.node, send.id): send for source in sources for send in source.user_sends}
     return summarize_host_attention(
         tuple(event for key in sorted(spans) for event in spans[key].events()),
-        tuple(UserSend(at=sends[key].at, agent_id=sends[key].agent_id) for key in sorted(sends)),
+        tuple(
+            UserSend(at=sends[key].at, agent_uuid=sends[key].agent_uuid) for key in sorted(sends)
+        ),
         since=since,
         until=until,
         default_timezone=zone,
@@ -392,11 +394,6 @@ class HostBalanceHandles:
 class HostUsageServices:
     activity: LocalHostActivity
     usage_ledger: HostUsageLedgerService
-    alias_for: Callable[[UUID], int | None]
-
-    def observe_user_send(self, agent: UUID) -> None:
-        if (alias := self.alias_for(agent)) is not None:
-            self.activity.attention.record_user_send(alias)
 
     def query_activity(self, agent: UUID, hours: int | None) -> AgentInspectStatistics:
         return self.usage_ledger.query_activity(agent, hours=hours)
@@ -436,12 +433,11 @@ def prepare_usage_services(
         mint_span_id=mint_span_id,
         default_timezone=system_timezone,
     )
-    attention.initialize(now() - _RETENTION)
+    attention.initialize()
     usage_ledger = HostUsageLedgerService(writes=writes, now=now, lookup_alias=alias_for)
     return HostUsageServices(
         activity=LocalHostActivity(
             config.node, now, writes, list_agents, usage_ledger.prices, attention
         ),
         usage_ledger=usage_ledger,
-        alias_for=alias_for,
     )

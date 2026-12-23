@@ -667,7 +667,7 @@ async def _run_live_services(
             steps=HostSteps(writes, process.clock.now),
             models=harness.models,
             usage_activity=usage.query_activity,
-            on_user_send=usage.observe_user_send,
+            on_user_send=usage.activity.attention.record_user_send,
             commands=HostCommands(home=process.homes.meiva_home, environ=process.environ),
             labels=UserLabels(mcp_bridge.labels.birth),
             birth_displays=displays,

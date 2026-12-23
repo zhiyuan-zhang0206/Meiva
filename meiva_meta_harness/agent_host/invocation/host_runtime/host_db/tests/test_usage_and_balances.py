@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -73,14 +74,15 @@ def test_attention_merges_current_local_evidence_across_hosts(tmp_path: Path) ->
     since = t0 - timedelta(minutes=5)
     until = t0 + timedelta(minutes=10)
     events: list[FocusEvent] = []
-    for node, agent, offset in (("mini", 101, 0), ("air", 102, 2)):
+    first, second = (UUID(f"0190a000-0000-7000-8000-00000000000{n}") for n in (1, 2))
+    for node, agent, offset in (("mini", first, 0), ("air", second, 2)):
         db = ensure_host_db(tmp_path / node / "state")
         with host_db_connection(db) as conn:
             record_attention_focus(
                 conn,
                 host=node,
                 client_id="tab-1",
-                agent_id=agent,
+                agent_uuid=agent,
                 at=t0 + timedelta(minutes=offset),
                 span_id=f"span-{agent}",
             )
@@ -90,9 +92,9 @@ def test_attention_merges_current_local_evidence_across_hosts(tmp_path: Path) ->
                 for span in read_host_focus_spans(conn, host=node, since=since, until=until)
                 for event in span.events()
             )
-    assert [(event.client_id, event.agent_id) for event in events] == [
-        ("tab-1", 101),
-        ("tab-1", 102),
+    assert [(event.client_id, event.agent_uuid) for event in events] == [
+        ("tab-1", first),
+        ("tab-1", second),
     ]
     for zone, expected in ((None, None), ("Europe/London", 480.0), ("Asia/Shanghai", 0.0)):
         summary = summarize_host_attention(

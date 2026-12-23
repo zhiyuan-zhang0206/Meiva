@@ -9,7 +9,7 @@ import { UploadButton } from "@/components/conversation/upload-button";
 import { NewAgentView } from "@/components/new-agent";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
-import type { AgentUuid } from "@/lib/contracts/types";
+import { liveConversationAddress, type AgentUuid } from "@/lib/contracts/types";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { TimelineView } from "@/components/timeline";
 import { useConversationSelection } from "@/lib/agents/use-conversation-selection";
@@ -34,17 +34,13 @@ export default function HomePage() {
 export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
   const live = useLiveChatView();
   const selectedId = useStore((state) => state.activeId);
-  const presentedAgentId = useMemo(() => {
-    if (selectedId === null) return null;
-    if (typeof selectedId === "number") return selectedId;
-    const matched = live?.agents.find((row) => row.agent === selectedId);
-    if (matched?.alias == null) return null;
-    const parsed = Number(matched.alias);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-  }, [selectedId, live?.agents]);
+  const presentedAgentUuid = useMemo(
+    () => live?.agents.find((row) => liveConversationAddress(row) === selectedId)?.agent ?? null,
+    [selectedId, live?.agents],
+  );
   return (
     <>
-      <FocusReporter presentedAgentId={presentedAgentId} />
+      <FocusReporter presentedAgentUuid={presentedAgentUuid} />
       <HomePageWiring bfcacheId={bfcacheId} selectedAddress={selectedId} />
     </>
   );

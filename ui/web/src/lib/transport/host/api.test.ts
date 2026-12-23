@@ -140,8 +140,8 @@ describe("Node Status adapter", () => {
   it("posts attention focus updates to /api/attention/focus with keepalive support", async () => {
     const { api, fetch } = setup(() => Promise.resolve(Response.json({ accepted: true }, { status: 202 })));
     await api.login("fixture");
-    await api.recordAttentionFocus({ client_id: "tab-1", agent_id: 305 });
-    await api.recordAttentionFocus({ client_id: "tab-1", agent_id: null }, { keepalive: true });
+    await api.recordAttentionFocus({ client_id: "tab-1", agent_uuid: "0190a000-0000-7000-8000-000000000305" });
+    await api.recordAttentionFocus({ client_id: "tab-1", agent_uuid: null }, { keepalive: true });
     expect(fetch.mock.calls.map(([path, init]) => [path, init.method, init.keepalive])).toEqual([
       ["/api/attention/focus", "POST", undefined],
       ["/api/attention/focus", "POST", true],
@@ -164,7 +164,7 @@ describe("Node Schedules adapter", () => {
     last_error: null,
     created_at: null,
     updated_at: null,
-    agent_id: null,
+    scope_alias: null,
     created_by_agent_uuid: null,
     created_by_alias: null,
     trigger_kind: "cron",
@@ -190,7 +190,7 @@ describe("Node Schedules adapter", () => {
       if (path === "/api/schedules") return Promise.resolve(Response.json(snapshot));
       if (path.startsWith("/api/schedules/runs")) {
         return Promise.resolve(Response.json([
-          { id: 10, ran_at: observedAt, ok: true, agent_id: null, note: null, scheduled_for: observedAt },
+          { id: 10, ran_at: observedAt, ok: true, note: null, scheduled_for: observedAt },
         ]));
       }
       if (path.startsWith("/api/schedules/logs")) {

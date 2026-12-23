@@ -1,5 +1,7 @@
 // meiva:link meiva_meta_harness/domain/inbox/attention/README.md
 
+import type { AgentUuid } from "../contracts/types";
+
 export const IDLE_AFTER_MS = 5 * 60_000;
 
 export const IDLE_CHECK_MS = 30_000;
@@ -16,9 +18,9 @@ export function isIdle(presence: Presence, now: number): boolean {
 }
 
 export function attendedAgent(facts: {
-  readonly agentOnPage: number | null;
+  readonly agentOnPage: AgentUuid | null;
   readonly visible: boolean;
   readonly idle: boolean;
-}): number | null {
+}): AgentUuid | null {
   return facts.visible && !facts.idle ? facts.agentOnPage : null;
 }

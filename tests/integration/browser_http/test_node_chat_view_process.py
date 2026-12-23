@@ -151,9 +151,9 @@ async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
             await _assert_chat_view_after_restart(local, remote, marked)
 
     with USER_SENDS_DB.read(target / "turn-activity.sqlite3", timeout_s=3) as conn:
-        assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == [(42,)]
+        assert conn.execute("SELECT agent_uuid FROM user_sends").fetchall() == [(str(AGENT),)]
     with USER_SENDS_DB.read(source / "turn-activity.sqlite3", timeout_s=3) as conn:
-        assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == []
+        assert conn.execute("SELECT agent_uuid FROM user_sends").fetchall() == []
 
 
 def _is_visible_assistant(row: dict[str, JsonValue]) -> bool:

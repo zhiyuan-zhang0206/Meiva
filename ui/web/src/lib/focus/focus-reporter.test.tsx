@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { BrowserProvider } from "../browser/browser-provider";
 import { fakeBrowser, type FakeBrowser } from "../browser/testing";
-import type { AttentionFocusIn } from "../contracts/types";
+import type { AgentUuid, AttentionFocusIn } from "../contracts/types";
 import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
 import { useStore } from "../state/store";
 import { transport } from "@/lib/transport/tests/fake-api";
@@ -14,8 +14,10 @@ import { ApiProvider, PageProvider, WallClockProvider } from "../transport/trans
 import { FocusReporter } from "./focus-reporter";
 import { IDLE_AFTER_MS, IDLE_CHECK_MS } from "./focus-plan";
 
-let posts: (number | null)[];
-let keepalivePosts: { agentId: number | null; keepalive?: boolean }[];
+const [A3, A4, A5] = [3, 4, 5].map((n) => `0190a000-0000-7000-8000-00000000000${n}` as AgentUuid);
+
+let posts: (string | null)[];
+let keepalivePosts: { agentUuid: string | null; keepalive?: boolean }[];
 let browser: FakeBrowser;
 let page: FakePage;
 
@@ -23,19 +25,19 @@ function mount() {
   const api: Api = {
     ...transport,
     recordAttentionFocus: (body: AttentionFocusIn, options?: { keepalive?: boolean }) => {
-      posts.push(body.agent_id);
-      keepalivePosts.push({ agentId: body.agent_id, keepalive: options?.keepalive });
+      posts.push(body.agent_uuid);
+      keepalivePosts.push({ agentUuid: body.agent_uuid, keepalive: options?.keepalive });
       return Promise.resolve();
     },
   };
   page = new FakePage();
   const port = { page, diagnostics: { warn: () => undefined, error: () => undefined } };
-  const reporter = (agentId: number | null) => (
+  const reporter = (agentUuid: AgentUuid | null) => (
     <ApiProvider api={api}>
       <BrowserProvider browser={browser}>
         <PageProvider page={port}>
           <WallClockProvider wallNow={() => Date.now()}>
-            <FocusReporter presentedAgentId={agentId} />
+            <FocusReporter presentedAgentUuid={agentUuid} />
           </WallClockProvider>
         </PageProvider>
       </BrowserProvider>
@@ -43,7 +45,7 @@ function mount() {
   );
   const view = render(reporter(null));
   return {
-    present: (agentId: number | null) => view.rerender(reporter(agentId)),
+    present: (agentUuid: AgentUuid | null) => view.rerender(reporter(agentUuid)),
     unmount: view.unmount,
   };
 }
@@ -64,27 +66,27 @@ afterEach(() => {
 it("posts the presented agent on each change and nothing before the first look", () => {
   const { present } = mount();
   expect(posts).toEqual([]);
-  present(3);
-  present(4);
+  present(A3);
+  present(A4);
   present(null);
-  expect(posts).toEqual([3, 4, null]);
+  expect(posts).toEqual([A3, A4, null]);
 });
 
 it("repeats the look as a heartbeat while it lasts", () => {
   const { present } = mount();
-  present(3);
+  present(A3);
   act(() => {
     for (let elapsed = 0; elapsed < ATTENTION_HEARTBEAT_MS; elapsed += 60_000) {
       page.defaultView.dispatchEvent(new Event("pointerdown"));
       vi.advanceTimersByTime(60_000);
     }
   });
-  expect(posts).toEqual([3, 3]);
+  expect(posts).toEqual([A3, A3]);
 });
 
 it("ends the look when the reader goes idle and resumes it on input", () => {
   const { present } = mount();
-  present(3);
+  present(A3);
   act(() => {
     vi.advanceTimersByTime(IDLE_AFTER_MS + IDLE_CHECK_MS);
   });
@@ -92,42 +94,42 @@ it("ends the look when the reader goes idle and resumes it on input", () => {
   act(() => {
     page.defaultView.dispatchEvent(new Event("keydown"));
   });
-  expect(posts.at(-1)).toBe(3);
+  expect(posts.at(-1)).toBe(A3);
 });
 
 it("ends the look on blur at once", () => {
   const { present } = mount();
-  present(3);
+  present(A3);
   act(() => page.focus(false));
-  expect(posts).toEqual([3, null]);
+  expect(posts).toEqual([A3, null]);
 });
 
 it("ends an open look when the page unmounts", () => {
   const { present, unmount } = mount();
-  present(3);
+  present(A3);
   unmount();
-  expect(posts).toEqual([3, null]);
+  expect(posts).toEqual([A3, null]);
 });
 
 it("skips sidebar selections that never become the presented conversation", () => {
   const { present } = mount();
   act(() => useStore.setState({ activeId: 3 }));
-  present(3);
+  present(A3);
   act(() => useStore.setState({ activeId: 4 }));
-  expect(posts).toEqual([3]);
+  expect(posts).toEqual([A3]);
   act(() => useStore.setState({ activeId: 5 }));
-  expect(posts).toEqual([3]);
-  present(5);
-  expect(posts).toEqual([3, 5]);
+  expect(posts).toEqual([A3]);
+  present(A5);
+  expect(posts).toEqual([A3, A5]);
 });
 
 it("uses keepalive recordAttentionFocus instead of beacon when the page hides", () => {
   const { present } = mount();
-  present(3);
+  present(A3);
   act(() => page.show(false));
   expect(browser.actions.beaconed).toHaveLength(0);
   expect(keepalivePosts).toEqual([
-    { agentId: 3, keepalive: undefined },
-    { agentId: null, keepalive: true },
+    { agentUuid: A3, keepalive: undefined },
+    { agentUuid: null, keepalive: true },
   ]);
 });

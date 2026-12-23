@@ -25,7 +25,6 @@ class ScheduleRunView(BaseModel):
     id: int
     ran_at: datetime
     ok: bool | None
-    agent_id: int | None
     note: str | None
     scheduled_for: datetime | None = None
 
@@ -57,7 +56,7 @@ class HostScheduleEntry(BaseModel):
     last_error: str | None = None
     created_at: AwareDatetime | None = None
     updated_at: AwareDatetime | None = None
-    agent_id: int | None = None
+    scope_alias: int | None = None
     created_by_agent_uuid: str | None = None
     created_by_alias: int | None = None
     trigger_kind: TriggerKind
