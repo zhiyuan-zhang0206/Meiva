@@ -11,7 +11,6 @@ exports = ["api.ts", "deploy-state.ts", "host", "operation-key.ts", "page-visibl
 "system-transport.test.ts" = ["operation-key.ts", "system-transport.ts"]
 "system-transport.ts" = ["transport.ts"]
 "tests" = ["api.ts", "host", "transport-context.tsx"]
-"transport-context.test.tsx" = ["api.ts", "tests", "transport-context.tsx"]
 "transport-context.tsx" = ["host", "transport.ts"]
 
 [purity]

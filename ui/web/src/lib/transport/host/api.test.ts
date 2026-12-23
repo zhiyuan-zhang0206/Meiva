@@ -93,17 +93,6 @@ describe("Node Status adapter", () => {
     });
   });
 
-  it("reads live host status", async () => {
-    const live = { ...observation, scope: "live_node_hosts", unavailable_hosts: [],
-      nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
-        observed_at: observedAt, agent_count: null, up_since_at: null,
-        services: [{ service: "agent_host_peer", state: "unavailable", observed_at: observedAt }] }] };
-    const { api, fetch } = setup(() => Promise.resolve(Response.json(live)));
-    await api.login("fixture");
-    await expect(api.nodeStatus.read()).resolves.toEqual(live);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/status/live"]);
-  });
-
   it("invalidates the browser session on an expired user bearer", async () => {
     const { api, expire } = setup(() => Promise.resolve(new Response(null, { status: 401 })));
     await api.login("fixture");

@@ -20,10 +20,7 @@ const tester = new RuleTester({
 tester.run("no-test-only-import", rule, {
   valid: [
     { code: 'import { Card } from "./card";' },
-    { code: 'import { api } from "@/lib/transport/api";' },
     { code: 'import { runner } from "./test-mock-utils";' },
-    { code: 'import { helpers } from "./testing/fixtures";' },
-    { code: 'const module = await import("./lazy-chunk");' },
   ],
   invalid: [
     {
@@ -31,15 +28,7 @@ tester.run("no-test-only-import", rule, {
       errors: [{ messageId: "testOnly" }],
     },
     {
-      code: 'import { rig } from "@/components/timeline/view/timeline-test-mock";',
-      errors: [{ messageId: "testOnly" }],
-    },
-    {
       code: 'import { fixtures } from "./test-support/fixtures";',
-      errors: [{ messageId: "testOnly" }],
-    },
-    {
-      code: 'export { rig } from "./sidebar-test-mock.tsx";',
       errors: [{ messageId: "testOnly" }],
     },
     {

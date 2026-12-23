@@ -1,7 +1,6 @@
 exports = ["image-dimensions-cache.ts", "reveal", "timeline-plan.ts", "timeline-width.ts", "timeline.ts"]
 
 [uses]
-"timeline-width.test.ts" = ["timeline-width.ts"]
 "timeline.test.ts" = ["timeline.ts"]
 "timeline.ts" = ["timeline-plan.ts"]
 

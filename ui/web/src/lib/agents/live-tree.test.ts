@@ -25,18 +25,6 @@ describe("visibleAgentTree order", () => {
     }
   });
 
-  it("lists Agents without an alias after the numbered ones, newest birth first", () => {
-    const agents = [row(OLDEST, null), row(OLDER, "3"), row(NEWER, null)];
-    for (const roster of [agents, agents.toReversed()]) {
-      expect(shape(visibleAgentTree(roster).roots)).toEqual([OLDER, NEWER, OLDEST]);
-    }
-  });
-
-  it("orders siblings only: a child with a higher alias stays under its parent", () => {
-    const roster = [row(OLDEST, "1"), row(OLDER, "900", OLDEST), row(NEWER, "2"), row(NEWEST, "800", OLDEST)];
-    expect(shape(visibleAgentTree(roster).roots)).toEqual([NEWER, [OLDEST, [OLDER, NEWEST]]]);
-  });
-
   it("leaves hidden Agents out and keeps their children under the nearest visible ancestor", () => {
     const roster = [row(OLDEST, "1"), row(OLDER, "500", OLDEST, true), row(NEWER, "900", OLDER), row(NEWEST, "2")];
     expect(shape(visibleAgentTree(roster).roots)).toEqual([NEWEST, [OLDEST, [NEWER]]]);

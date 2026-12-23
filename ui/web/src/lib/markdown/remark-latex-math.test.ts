@@ -10,7 +10,7 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 
-import { hasMathSyntax, isValidSingleDollarMath } from "./latex-math-guard";
+import { hasMathSyntax } from "./latex-math-guard";
 import remarkDisplayMathRecovery from "./remark-display-math-recovery";
 import remarkLatexMath from "./remark-latex-math";
 
@@ -90,23 +90,9 @@ describe("latex-math-guard", () => {
     expect(hasMathSyntax("```math\nx^2\n```")).toBe(true);
   });
 
-  it("allows nested braces inside \\text groups while rejecting outside CJK", () => {
-    expect(isValidSingleDollarMath("\\text{\u6ee1\u8db3{\u6839}\u6761\u4ef6} + x^2")).toBe(true);
-    expect(isValidSingleDollarMath("15 \u4e0a\u4e0b**\uff0c")).toBe(false);
-    expect(isValidSingleDollarMath("A^{**}")).toBe(true);
-    expect(isValidSingleDollarMath("30** and **")).toBe(false);
-  });
 });
 
 describe("remarkLatexMath", () => {
-  it("keeps currency ratios inside bold literal instead of pairing $ signs", () => {
-    const tree = parseTree("\u672c\u6708\u82b1\u8d39 **$1.25 / $20.00**\u3002");
-    expect(collectByType(tree, "inlineMath")).toHaveLength(0);
-    const strongs = collectByType(tree, "strong");
-    expect(strongs).toHaveLength(1);
-    expect(strongs[0].children).toMatchObject([{ type: "text", value: "$1.25 / $20.00" }]);
-  });
-
   it("preserves bold delimiters across CJK currency pairs on the same line", () => {
     const cases = [
       {

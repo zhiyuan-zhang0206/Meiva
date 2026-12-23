@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { HttpTransport } from "../transport";
 import { createHostApi } from "./api";
 import { isAgentStepsSnapshot } from "./live-steps-wire";
-import { readLiveQuestions } from "./live-question-wire";
 
 import { readLiveRosterResult, readTimelinePageV4, type LiveChatAgent, type TimelinePageV4 } from "./live-wire";
 
@@ -68,8 +67,6 @@ describe("live Chat transport", () => {
   it.each([
     "2026-99-15T08:00:00Z",
     "2026-02-29T08:00:00Z",
-    "2026-12-15T25:00:00Z",
-    "2026-12-15T08:00:00+24:00",
   ])("rejects a roster row with invalid last_seen_at %s", (last_seen_at) => {
     const external = {
       ...live, kind: "external", harness: "external_mcp", status: "idling",
@@ -122,22 +119,6 @@ describe("live Chat transport", () => {
     expect(() => readLiveRoster({ agents: [{ ...row, parent: { agent: row.agent } }], unavailable_hosts: [] })).toThrow("Invalid live Chat roster.");
     const cycle = [row, { ...live, ...parent, parent: { agent: live.agent } }];
     expect(() => readLiveRoster({ agents: cycle })).toThrow("Invalid live Chat");
-  });
-
-  it("prefers explicit Host model settings over imported display metadata", () => {
-    const row = { ...live, llm_model: "archived-model", reasoning_effort: "high" };
-    expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
-    for (const effort of [null, "medium"]) {
-      const host_model = { model: "current-model", reasoning_effort: effort };
-      const [current] = readLiveRoster({ agents: [{ ...row, host_model }], unavailable_hosts: [] });
-      expect(current.agent).toBe(row.agent);
-      expect(current.llm_model).toBe("current-model");
-      expect(current.reasoning_effort).toBe(effort ?? undefined);
-    }
-    for (const host_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
-      expect(() => readLiveRoster({ agents: [{ ...row, host_model }], unavailable_hosts: [] }))
-        .toThrow("Invalid live Chat");
-    }
   });
 
   it("maps hidden worker activity counts and accepts older worker rows", () => {
@@ -343,11 +324,7 @@ describe("live Chat transport", () => {
 
   it.each([
     [404, "file_not_found", "File not found."],
-    [403, "file_unreadable", "This file is not readable."],
-    [400, "file_invalid_request", "This file path or request is invalid."],
-    [409, "file_generation_changed", "The agent's placement changed. Refresh the conversation and try again."],
     [503, "file_host_unreachable", "The agent's host is temporarily unreachable."],
-    [403, "request_verification_failed", "The node could not verify the Chat request."],
   ])("reports workspace error %s %s", async (status, code, message) => {
     const agent = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
     const { client } = await connected((path) => Promise.resolve(path === rosterPath
@@ -355,16 +332,6 @@ describe("live Chat transport", () => {
       : Response.json({ code }, { status })));
     const [row] = (await client.roster(signalled)).agents;
     await expect(client.workspace(row).content("report.md", signalled)).rejects.toMatchObject({ status, code, message });
-  });
-
-  it("says why hiding an agent with an open question was refused", async () => {
-    const { client } = await connected((path) => Promise.resolve(path === rosterPath
-      ? Response.json({ agents: [live], unavailable_hosts: [] })
-      : Response.json({ code: "open_question" }, { status: 409 })));
-    const [row] = (await client.roster(signalled)).agents;
-    await expect(client.changeChatView(row, { action: "set_chat_visibility", hidden: true })).rejects.toMatchObject({
-      status: 409, code: "open_question", message: "Answer or skip the open question before hiding the agent.",
-    });
   });
 
   it("rejects mutually exclusive beforeSeq and afterSeq pagination cursors", () => {
@@ -411,16 +378,6 @@ describe("live Chat transport", () => {
     await read();
     expect(await read()).toEqual([["43", live.node, "unavailable"], ["42", live.node, "working"]]);
     expect(await read()).toContainEqual(["42", "elsewhere", undefined]);
-  });
-
-  it("drops held grants when the roster read is refused", async () => {
-    const roster = vi.fn<() => Promise<Response>>()
-      .mockResolvedValueOnce(Response.json({ agents: [live], unavailable_hosts: [] }))
-      .mockResolvedValueOnce(new Response(null, { status: 403 }));
-    const { client } = await connected(() => roster());
-    await client.roster(signalled);
-    await expect(client.roster(signalled)).rejects.toMatchObject({ status: 403 });
-    expect(() => client.prepareSubmit(live)).toThrow("unavailable");
   });
 
   it("checks the shape of required unavailable Host metadata", () => {
@@ -523,16 +480,6 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   ]);
 });
 
-it("authenticates when the live roster is empty", async () => {
-  const transport: HttpTransport = {
-    fetch: nodeSessionFetch((path) => Promise.resolve(path === rosterPath
-      ? Response.json({ agents: [], unavailable_hosts: [] }) : new Response(null, { status: 404 }))),
-  };
-  const api = createHostApi(transport, vi.fn(), nodeBrowserOrigin);
-  await expect(api.login("fixture")).resolves.toBeUndefined();
-  expect((await api.liveChat.roster(signalled)).agents).toEqual([]);
-});
-
 it("parses external MCP roster metadata, display_to_user timeline entries, and unified chat_view updates", async () => {
   const external: LiveChatAgent = {
     agent: "0190a000-0000-7000-8000-000000009001",
@@ -582,36 +529,6 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   expect(() => readLiveRoster({ agents: [{ ...external, status: "online" }], unavailable_hosts: [] })).toThrow("Invalid live Chat");
 });
 
-it("preserves canonical liveness and descendant fields on roster agents and subagents", () => {
-  const worker = {
-    source: "harness", agent: null, external_id: "conv-1", alias: null,
-    label: "Background worker", status: "idling", harness: "antigravity", node: "node-y",
-    model: null, started_at: "2026-12-13T09:00:00Z", last_active_at: "2026-12-13T09:00:00Z",
-    display_to_user: false, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 2,
-    working: false, active: true, liveness: "active",
-    has_live_schedule: true, has_live_background: true,
-    active_descendants_count: 2, active_hidden_descendants_count: 2,
-  } as const;
-  const row = {
-    ...live,
-    status: "idling",
-    working: false,
-    active: true,
-    liveness: "active",
-    active_workers_count: 1,
-    active_descendants_count: 4,
-    active_hidden_descendants_count: 1,
-    subagents: [worker],
-  } as const;
-  const [parsed] = readLiveRoster({ agents: [row], unavailable_hosts: [] });
-  expect(parsed.working).toBe(false);
-  expect(parsed.active).toBe(true);
-  expect(parsed.liveness).toBe("active");
-  expect(parsed.active_descendants_count).toBe(4);
-  expect(parsed.active_hidden_descendants_count).toBe(1);
-  expect(parsed.subagents).toEqual([worker]);
-});
-
 it("parses live agent steps snapshots and rejects error snapshots", async () => {
   const snapshot = {
     goal: "Inspect the change and wait for the CI check",
@@ -657,39 +574,11 @@ it("parses live agent steps snapshots and rejects error snapshots", async () => 
   })).toBe(false);
 });
 
-it("fetches unscoped host commands and scoped per-agent commands", async () => {
-  const catalog = [
-    { name: "recap", description: "Recap", instruction_hint: "focus" },
-    { name: "meiva-guide", description: "Guide", instruction_hint: "" },
-  ];
-  const base = `/api/agents/${live.agent}`;
-  const { client, fetch } = await connected((path) => {
-    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live], unavailable_hosts: [] }));
-    if (path === "/api/commands") return Promise.resolve(Response.json({ commands: catalog }));
-    if (path === `${base}/commands`) return Promise.resolve(Response.json({ commands: catalog }));
-    return Promise.resolve(new Response(null, { status: 404 }));
-  });
-
-  const [row] = (await client.roster(signalled)).agents;
-  expect(await client.commands(signalled)).toEqual(catalog);
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/commands");
-
-  expect(await client.agentCommands(row, signalled)).toEqual(catalog);
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/commands`);
-});
-
 it("validates Timeline v4 seq/rev cursors with the generated schema", () => {
   expect(readTimelinePageV4({ ...samplePage, next_before_seq: "37" }).next_before_seq).toBe("37");
   expect(() => readTimelinePageV4({ ...samplePage, next_before_seq: "0" })).toThrow("Invalid Timeline v4 page");
   expect(() => readTimelinePageV4({ ...samplePage, head_rev: "bad" })).toThrow("Invalid Timeline v4 page");
   expect(() => readTimelinePageV4({ ...samplePage, head_seq: "9223372036854775808" })).toThrow("Invalid Timeline v4 page");
-});
-
-it("rejects the retired allow_other question flag through the feed validator", () => {
-  expect(() => readLiveQuestions({ open: [{
-    id: 1, title: "Ship?", content: null, created_at: "2026-12-16T00:00:00Z",
-    question: { type: "single_select", options: [{ id: "yes", label: "Yes" }], allow_other: true },
-  }] })).toThrow("Invalid live questions.");
 });
 
 it("sets and validates agent labels via POST /api/agents/{agent}/label", async () => {

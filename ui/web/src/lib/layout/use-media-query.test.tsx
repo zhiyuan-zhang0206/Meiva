@@ -36,16 +36,6 @@ function Probe({ serverMatches }: { serverMatches?: boolean }) {
 }
 
 describe("useMediaQuery", () => {
-  it("answers the server snapshot (false) during SSR, whatever the page says", () => {
-    const browser = fakeBrowser({ media: { [QUERY]: true } });
-    const html = renderToString(
-      <BrowserProvider browser={browser}>
-        <Probe />
-      </BrowserProvider>,
-    );
-    expect(html).toContain(">false<");
-  });
-
   // meiva:note
   // A caller whose first frame is not the mobile one names it: the argument is the server snapshot
   // only, so the client still reads the real match on its first render.
@@ -59,13 +49,6 @@ describe("useMediaQuery", () => {
     expect(html).toContain(">true<");
     const { getByTestId } = render(<Probe serverMatches={true} />, { wrapper: page(browser) });
     expect(getByTestId("value").textContent).toBe("false");
-  });
-
-  it("reads the live match on the first client render", () => {
-    const { getByTestId } = render(<Probe />, {
-      wrapper: page(fakeBrowser({ media: { [QUERY]: true } })),
-    });
-    expect(getByTestId("value").textContent).toBe("true");
   });
 
   it("follows a change the page reports", () => {

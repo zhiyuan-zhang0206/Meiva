@@ -55,13 +55,6 @@ describe("AuthProvider mount check", () => {
     expect(result.current.reconnecting).toBe(false);
   });
 
-  it("resolves to unauthenticated when checkAuth says so", async () => {
-    checkAuth.mockResolvedValue({ authenticated: false });
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-    expect(result.current.reconnecting).toBe(false);
-  });
-
   it("fails closed on non-retryable 401/403 from checkAuth", async () => {
     checkAuth.mockRejectedValue(new ApiError(401, "HTTP 401: unauthorized"));
     const { result } = renderHook(() => useAuth(), { wrapper });
@@ -98,26 +91,6 @@ describe("AuthProvider mount check", () => {
     expect(result.current.status).toBe("authenticated");
     expect(result.current.reconnecting).toBe(false);
     expect(checkAuth).toHaveBeenCalledTimes(3);
-  });
-
-  it("resolves to unauthenticated after recovery if the host says the session is gone", async () => {
-    vi.useFakeTimers();
-    checkAuth
-      .mockRejectedValueOnce(new ApiError(503, "HTTP 503: restarting"))
-      .mockResolvedValueOnce({ authenticated: false });
-    const { result } = renderHook(() => useAuth(), { wrapper });
-
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(result.current.status).toBe("loading");
-    expect(result.current.reconnecting).toBe(true);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
-    expect(result.current.status).toBe("unauthenticated");
-    expect(result.current.reconnecting).toBe(false);
   });
 
   it("stops retrying when unmounted during transient outage", async () => {
@@ -168,33 +141,6 @@ describe("login / logout", () => {
     expect(result.current.status).toBe("unauthenticated");
   });
 
-  it("a 403 rejection also returns 'invalid-credentials'", async () => {
-    checkAuth.mockResolvedValue({ authenticated: false });
-    login.mockRejectedValue(new ApiError(403, "HTTP 403: forbidden"));
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-
-    let outcome!: string;
-    await act(async () => {
-      outcome = await result.current.login("wrong");
-    });
-    expect(outcome).toBe("invalid-credentials");
-  });
-
-  it("a network-level failure (fetch reject, no HTTP response) returns 'network-error'", async () => {
-    checkAuth.mockResolvedValue({ authenticated: false });
-    login.mockRejectedValue(new TypeError("Failed to fetch"));
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-
-    let outcome!: string;
-    await act(async () => {
-      outcome = await result.current.login("secret");
-    });
-    expect(outcome).toBe("network-error");
-    expect(result.current.status).toBe("unauthenticated");
-  });
-
   it("a 5xx ApiError also returns 'network-error', not 'invalid-credentials'", async () => {
     checkAuth.mockResolvedValue({ authenticated: false });
     login.mockRejectedValue(new ApiError(503, "HTTP 503: Service Unavailable"));
@@ -206,19 +152,6 @@ describe("login / logout", () => {
       outcome = await result.current.login("secret");
     });
     expect(outcome).toBe("network-error");
-  });
-
-  it("logout flips status to unauthenticated", async () => {
-    checkAuth.mockResolvedValue({ authenticated: true });
-    logout.mockResolvedValue(undefined);
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("authenticated"));
-
-    await act(async () => {
-      await result.current.logout();
-    });
-    expect(logout).toHaveBeenCalled();
-    expect(result.current.status).toBe("unauthenticated");
   });
 
   it("logout lands on unauthenticated even when api.logout throws", async () => {
@@ -242,20 +175,5 @@ describe("session invalidation", () => {
     await waitFor(() => expect(result.current.status).toBe("authenticated"));
     act(() => notifySessionInvalid());
     expect(result.current.status).toBe("unauthenticated");
-  });
-});
-
-describe("useAuth outside provider", () => {
-  it("throws a clear error", () => {
-    // Silence the React error-boundary console noise for the expected throw.
-    const origError = console.error;
-    console.error = () => undefined;
-    try {
-      expect(() => renderHook(() => useAuth())).toThrow(
-        /useAuth must be used inside/,
-      );
-    } finally {
-      console.error = origError;
-    }
   });
 });

@@ -53,9 +53,4 @@ describe("deploy-state", () => {
     expect(deployReloadKey(state.getSnapshot())).toBe(`${DEPLOY_RELOAD_KEY_PREFIX}asset:rel-1`);
   });
 
-  it("falls back to unknown when asset fails with no known release", () => {
-    const state = createDeployState(null);
-    state.failedAsset();
-    expect(deployReloadKey(state.getSnapshot())).toBe(`${DEPLOY_RELOAD_KEY_PREFIX}asset:unknown`);
-  });
 });

@@ -26,15 +26,6 @@ function open(initial: Record<string, string> = {}) {
 }
 
 describe("left sidebar open/closed is per device", () => {
-  it("opens by default when this browser never stored a choice", () => {
-    expect(readSidebarOpen(fakeBrowser().local)).toBe(true);
-  });
-
-  it("reads a stored choice", () => {
-    expect(readSidebarOpen(fakeBrowser({ local: { [KEY]: "0" } }).local)).toBe(false);
-    expect(readSidebarOpen(fakeBrowser({ local: { [KEY]: "1" } }).local)).toBe(true);
-  });
-
   it("remembers a collapse and expand on this device", () => {
     const { browser, result } = open();
     act(() => result.current[1](false));

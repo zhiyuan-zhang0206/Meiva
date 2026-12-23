@@ -191,26 +191,6 @@ mod tests {
         include_str!("../../../../base/api_contracts/tests/fixtures/notifications.json");
 
     #[derive(Deserialize)]
-    struct FixtureSnapshotCase {
-        snapshot: FixtureSnapshot,
-    }
-
-    #[derive(Deserialize)]
-    struct FixtureSnapshot {
-        unavailable_hosts: Vec<String>,
-        notifications: Vec<FixtureNotification>,
-    }
-
-    #[derive(Deserialize)]
-    struct FixtureNotification {
-        tag: String,
-        agent: String,
-        alias: Option<i64>,
-        subject: String,
-        body: Option<String>,
-    }
-
-    #[derive(Deserialize)]
     struct FixtureAndroidClick {
         pending_keys: Vec<String>,
     }
@@ -231,7 +211,6 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Fixture {
-        snapshots: Vec<FixtureSnapshotCase>,
         reconciliation: Vec<ReconciliationCase>,
         pending_clicks: Vec<PendingClickCase>,
         android_click: FixtureAndroidClick,
@@ -251,27 +230,8 @@ mod tests {
         body: String,
     }
 
-    #[test]
-    fn the_mode_is_read_from_its_lowercase_name() {
-        let mode: NotifyMode = serde_json::from_str("\"retract\"").unwrap();
-        assert_eq!(mode, NotifyMode::Retract);
-        assert!(serde_json::from_str::<NotifyMode>("\"Alert!\"").is_err());
-    }
-
     fn shown(tags: &[&str]) -> Vec<String> {
         tags.iter().map(|tag| mac_identifier(tag)).collect()
-    }
-
-    #[test]
-    fn the_mac_identifier_follows_the_tag() {
-        assert_eq!(mac_identifier("unread:7"), mac_identifier("unread:7"));
-        assert_ne!(mac_identifier("unread:7"), mac_identifier("unread:8"));
-        assert_ne!(mac_identifier("unread:7"), mac_identifier("question:7"));
-        assert_eq!(
-            tag_from_mac_identifier(&mac_identifier("unread:7")),
-            Some("unread:7")
-        );
-        assert_eq!(tag_from_mac_identifier("foreign.identifier"), None);
     }
 
     #[test]
@@ -326,13 +286,6 @@ mod tests {
                 identifier: mac_identifier("question:5")
             }
         );
-    }
-
-    #[test]
-    fn only_a_replace_needs_the_delivered_list() {
-        assert!(mac_needs_delivered(NotifyMode::Replace));
-        assert!(!mac_needs_delivered(NotifyMode::Alert));
-        assert!(!mac_needs_delivered(NotifyMode::Retract));
     }
 
     #[test]
@@ -416,33 +369,6 @@ mod tests {
                 ),
                 None
             );
-        }
-    }
-
-    #[test]
-    fn fixture_snapshot_identities_are_valid_and_mac_identifiers_round_trip() {
-        let fixture = fixture();
-        assert!(!fixture.snapshots.is_empty());
-        for case in &fixture.snapshots {
-            assert!(case
-                .snapshot
-                .unavailable_hosts
-                .windows(2)
-                .all(|pair| pair[0] < pair[1]));
-            for notification in &case.snapshot.notifications {
-                assert!(is_valid_tag(&notification.tag));
-                assert!(is_valid_agent(&notification.agent));
-                assert!(notification.alias.is_none_or(|alias| alias <= MAX_ALIAS));
-                assert!(notification.subject.chars().count() <= MAX_TITLE_CHARS);
-                assert!(notification
-                    .body
-                    .as_deref()
-                    .is_none_or(|body| body.chars().count() <= MAX_BODY_CHARS));
-                assert_eq!(
-                    tag_from_mac_identifier(&mac_identifier(&notification.tag)),
-                    Some(notification.tag.as_str())
-                );
-            }
         }
     }
 

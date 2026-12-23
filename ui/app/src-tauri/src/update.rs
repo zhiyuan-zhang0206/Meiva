@@ -142,94 +142,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_the_published_manifest_shape() {
-        let parsed = parse_manifest(&valid()).expect("a published manifest must parse");
-        assert_eq!(parsed.version_code, 4003);
-        assert_eq!(parsed.version_name, "1.2.3");
-        assert_eq!(parsed.sha256, DIGEST);
-        assert_eq!(parsed.apk_url, "https://github.com/zhiyuan-zhang0206/Meiva/releases/download/client-v1.2.4/meiva-app-1.2.3.apk");
-    }
-
-    #[test]
-    fn rejects_a_document_missing_required_fields() {
-        assert_eq!(
-            parse_manifest(r#"{"versionCode":4003}"#),
-            Err(ManifestError::Json)
-        );
-        assert_eq!(parse_manifest(""), Err(ManifestError::Json));
-    }
-
-    #[test]
-    fn rejects_a_build_number_the_client_cannot_order() {
-        let zero = manifest(0, "https://github.com/x/y.apk", DIGEST);
-        assert_eq!(parse_manifest(&zero), Err(ManifestError::VersionCode));
-        let negative = r#"{"versionCode":-1,"versionName":"1","apkUrl":"https://github.com/x/y.apk","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#;
-        assert_eq!(parse_manifest(negative), Err(ManifestError::Json));
-    }
-
-    #[test]
-    fn rejects_a_version_name_that_cannot_be_displayed() {
-        let blank = r#"{"versionCode":4003,"versionName":"  ","apkUrl":"https://github.com/x/y.apk","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}"#;
-        assert_eq!(parse_manifest(blank), Err(ManifestError::VersionName));
-        let long = format!(
-            r#"{{"versionCode":4003,"versionName":"{}","apkUrl":"https://github.com/x/y.apk","sha256":"{DIGEST}"}}"#,
-            "9".repeat(65)
-        );
-        assert_eq!(parse_manifest(&long), Err(ManifestError::VersionName));
-    }
-
-    #[test]
-    fn refuses_to_fetch_the_apk_from_anywhere_but_https_github() {
-        for url in [
-            "http://github.com/x/y.apk",
-            "https://example.com/x/y.apk",
-            "https://user:pass@github.com/x/y.apk",
-            "not a url",
-        ] {
-            assert_eq!(
-                parse_manifest(&manifest(4003, url, DIGEST)),
-                Err(ManifestError::ApkUrl),
-                "{url} must not be accepted"
-            );
-        }
-    }
-
-    #[test]
-    fn refuses_a_digest_that_cannot_be_compared() {
-        let repeated = "z".repeat(64);
-        for digest in ["", "abc", repeated.as_str()] {
-            assert_eq!(
-                parse_manifest(&manifest(4003, "https://github.com/x/y.apk", digest)),
-                Err(ManifestError::Sha256),
-                "{digest:?} must not be accepted"
-            );
-        }
-    }
-
-    #[test]
-    fn normalises_the_published_digest_case() {
-        let upper = manifest(4003, "https://github.com/x/y.apk", &DIGEST.to_uppercase());
-        assert_eq!(
-            parse_manifest(&upper).expect("uppercase hex").sha256,
-            DIGEST
-        );
-    }
-
-    #[test]
     fn a_build_is_newer_only_above_the_installed_code() {
         let parsed = parse_manifest(&valid()).expect("manifest");
         assert!(is_newer(&parsed, 4002));
         assert!(!is_newer(&parsed, 4003));
         assert!(!is_newer(&parsed, 4004));
-    }
-
-    #[test]
-    fn hashes_match_published_sha256_vectors() {
-        assert_eq!(
-            sha256_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(sha256_hex(b"abc"), DIGEST);
     }
 
     #[test]

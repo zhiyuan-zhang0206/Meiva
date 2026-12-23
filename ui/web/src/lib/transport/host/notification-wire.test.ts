@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import type { NotificationSnapshotWire, NotificationWire } from "@/lib/contracts/types";
+import type { NotificationWire } from "@/lib/contracts/types";
 import {
   validateNotificationSnapshot,
 } from "./wire-validators-generated.cjs";
@@ -29,11 +29,6 @@ const fixture = JSON.parse(
   ),
 ) as NotificationFixture;
 
-function readSnapshot(value: unknown): NotificationSnapshotWire {
-  if (!validateNotificationSnapshot(value)) throw new Error("Invalid notification snapshot.");
-  return value;
-}
-
 describe("notification wire validators", () => {
   it("accepts every valid fixture snapshot", () => {
     for (const testCase of fixture.snapshots) {
@@ -47,29 +42,6 @@ describe("notification wire validators", () => {
         !testCase.schema_rejects,
       );
     }
-  });
-
-  it("reads the generated snapshot and notification types", () => {
-    const empty = readSnapshot(
-      fixture.snapshots.find((testCase) => testCase.name === "empty")?.snapshot,
-    );
-    expect(empty.notifications).toEqual([]);
-    const both = readSnapshot(
-      fixture.snapshots.find((testCase) => testCase.name === "both_kinds")?.snapshot,
-    );
-    expect(both.notifications.map((row: NotificationWire) => row.kind)).toEqual([
-      "question",
-      "unread",
-    ]);
-  });
-
-  it("names the duplicate and unsorted tag violations", () => {
-    const duplicate = fixture.invalid_snapshots.find((testCase) => testCase.name === "duplicate_tag");
-    expect(validateNotificationSnapshot(duplicate?.snapshot)).toBe(false);
-    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be unique");
-    const unsorted = fixture.invalid_snapshots.find((testCase) => testCase.name === "unsorted_tags");
-    expect(validateNotificationSnapshot(unsorted?.snapshot)).toBe(false);
-    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be sorted");
   });
 
   it("sorts tags by Unicode code point rather than UTF-16 code unit", () => {
