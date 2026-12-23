@@ -79,16 +79,16 @@ The panel is a file viewer (decision record
     Refresh sits in the path bar beneath it.
 - **Auto-refresh.** The file on show is re-read every 10 s while the page is visible; media are not.
   An SVG is, until its image fails to load; then the reason stays on show until Refresh.
-- **Split layout and resizable file tree.** When browsing `Files`, viewing an opened workspace file, or
-  maximized, the preview sits on the left (`Select a file to preview` when on `Files` with no file
-  open) and the workspace file tree stays persistently visible on the right (with a `border-l`
-  divider). On desktop, dragging the hairline divider between preview and tree (or pressing arrow
-  keys while focused on it) resizes the tree width within `160 px`–`480 px` (capped at `55%` of the
-  panel width) and persists the choice per browser (`meiva.home.fileTreeWidth`). Clicking a file in
-  the tree opens or activates it on the left without hiding the tree on desktop. Both normal
-  side-panel mode and maximized mode use this same layout; a toggle icon in the path bar collapses
-  or expands the tree. On mobile viewports, `Files` shows the tree full-width and viewing a file
-  collapses the tree into a toggleable right-side overlay drawer.
+- **Split layout and resizable file tree.** The preview sits on the left and the workspace file tree
+  on the right (with a `border-l` divider). `Files` with no file open shows the tree beside `Select a
+  file to preview`. A file on show, and the document while maximized, have the full width: the tree
+  is folded away until the path bar's toggle icon opens it. Putting anything else on show (picked in
+  the tree or the path bar, a tab, a link in the conversation) folds it away again, and so does
+  picking the file already on show. On desktop, dragging the hairline divider between preview and
+  tree (or pressing arrow keys while focused on it) resizes the tree width within `160 px`–`480 px`
+  (capped at `55%` of the panel width) and persists the choice per browser
+  (`meiva.home.fileTreeWidth`). On mobile viewports, `Files` shows the tree full-width, and the tree
+  opened over a file is a right-side overlay drawer.
 - **Directory caching and preloading.** Directory listings share a two-minute `staleTime` cache
   across the tree and breadcrumb dropdowns (`["workspace-dir", scope, path]`, `gcTime` 10 minutes,
   no window-focus refetch jitter). Loading a folder prefetches its immediate child directories
