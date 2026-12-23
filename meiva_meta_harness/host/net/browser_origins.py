@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 from urllib.parse import urlsplit
 
-__all__ = ["browser_origin_of", "parse_node_browser_origin"]
+__all__ = ["browser_origin_of", "local_browser_origins", "parse_node_browser_origin"]
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -30,6 +30,12 @@ def browser_origin_of(url: str) -> str | None:
     if not parts.scheme or not parts.hostname:
         return None
     return _origin(parts.scheme, parts.hostname, port)
+
+
+# meiva:note
+# The origins a browser on this machine shows for a plain HTTP listener on `port`.
+def local_browser_origins(port: int) -> tuple[str, str]:
+    return _origin("http", "127.0.0.1", port), _origin("http", "localhost", port)
 
 
 # meiva:note

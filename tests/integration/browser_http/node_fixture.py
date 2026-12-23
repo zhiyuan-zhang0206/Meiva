@@ -230,17 +230,8 @@ async def start_host(
     log: BinaryIO,
     *,
     browser_port: int | None = None,
-    browser_origin: str | None = None,
 ) -> asyncio.subprocess.Process:
-    browser = (
-        ()
-        if browser_port is None
-        else (
-            "--browser-port",
-            str(browser_port),
-            *(("--browser-origin", browser_origin) if browser_origin else ()),
-        )
-    )
+    browser = () if browser_port is None else ("--browser-port", str(browser_port))
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",

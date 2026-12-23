@@ -836,7 +836,7 @@ async def test_browser_session_survives_host_restart_and_logout_is_durable(
     gateway_port, host_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     origin = f"http://127.0.0.1:{gateway_port}"
     config = configure_node(tmp_path, host_port)
-    start = partial(start_host, tmp_path, config, browser_port=gateway_port, browser_origin=origin)
+    start = partial(start_host, tmp_path, config, browser_port=gateway_port)
     headers = {"X-Meiva-Browser-Origin": origin, "Origin": origin}
     auth = "/api/auth"
     async with httpx.AsyncClient(base_url=origin, headers=headers) as browser:

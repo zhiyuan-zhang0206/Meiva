@@ -17,6 +17,7 @@ from base.clock import Clock
 from base.daemon.health import RouteHandler
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
+from meiva_meta_harness.host.net.browser_origins import local_browser_origins
 
 from .app import CallHost, build_browser_fastapi_app, with_release_header
 from .live_chat import OpenConversationStream
@@ -68,12 +69,15 @@ def build_browser_listener(
         raise ValueError("Both TLS files are required when configuring TLS")
     if not ip_address(host).is_loopback and not tls:
         raise ValueError("A non-loopback browser listener bind requires TLS")
+    # A plain listener is loopback only, so its own addresses need no configuration. Every other
+    # origin, another local port included, still has to be listed.
+    local_origins = () if tls else local_browser_origins(port)
     return BrowserListenerConfig(
         host=host,
         port=port,
         token_digest=token_digest,
         mint_session=mint_session,
-        browser_origins=browser_origins,
+        browser_origins=tuple(dict.fromkeys((*local_origins, *browser_origins))),
         session_db_path=session_db_path,
         tls_cert_file=tls_cert_file,
         tls_key_file=tls_key_file,
