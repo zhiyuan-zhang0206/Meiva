@@ -200,16 +200,28 @@ specialist's explicit list deliberately instead of silently uninstalling or
 hiding its capabilities. Do not treat stale installed skills as current built-ins;
 reconcile package provenance separately from prompt rendering.
 
-For SDK exposure, rank the `sdk_call` events from the relevant hosts' local logs: each public
-SDK call writes one, carrying `fn` (the called function), and the agent
-dimension is the `agent_id` label. Group the events by the first
-segment of `fn` (the module), and count the distinct agents per module. Choose whole modules that
-cover at least 70% of the eligible call volume. Top-level functions are already in the overview;
-skills and MCPs belong in the capability index. Review the workload mix before applying a suggested
-`MEIVA_SDK_EXPAND` list. Feature-declared expansions still apply. A sample that is empty yields
-no recommendation. The shipped SDK default is `shell,files,agents`:
-these whole modules cover the large majority of eligible calls. This is a fixed
-default, not an
+For SDK exposure, rank the calls the timelines record. Each `execute_code` call of the meiva
+harness keeps its tally in `meta_json.sdk_calls` (`method`, `count`) in that agent's `agent.db`.
+Run this on each relevant host:
+
+```bash
+for db in "${MEIVA_NODE_HOME:-$HOME/.meiva/host}"/state/agents/*/agent.db; do
+  sqlite3 -cmd 'PRAGMA query_only = 1' "$db" "
+    SELECT '$db', json_extract(call.value, '\$.method'), json_extract(call.value, '\$.count')
+    FROM timeline_items, json_each(meta_json, '\$.sdk_calls') AS call
+    WHERE kind = 'tool_call' AND json_extract(meta_json, '\$.harness') = 'meiva'"
+done | awk -F'|' '
+  { split($2, part, "."); calls[part[1]] += $3; if (!seen[part[1], $1]++) agents[part[1]]++ }
+  END { for (module in calls) print calls[module], agents[module], module }' | sort -rn
+```
+
+It prints, per module (the first segment of the method), the call count and the number of
+distinct agents. An execution that was stopped before it returned records no calls.
+Choose whole modules that cover at least 70% of the eligible call volume. Top-level functions are
+already in the overview; skills and MCPs belong in the capability index. Review the workload mix
+before applying a suggested `MEIVA_SDK_EXPAND` list. Feature-declared expansions still apply. A
+sample that is empty yields no recommendation. The shipped SDK default is `shell,files,agents`:
+these whole modules cover the large majority of eligible calls. This is a fixed default, not an
 adaptive per-agent percentile. `*`, explicit lists and empty overrides retain
 their meanings. Nested namespaces such as `shell.sessions` remain available
 through `meiva.help` unless explicitly expanded. Existing configured overrides

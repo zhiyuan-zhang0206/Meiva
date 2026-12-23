@@ -1,7 +1,4 @@
 exports = ["caller", "media", "plans", "render"]
 
-[uses]
-"plans" = ["caller"]
-
 [purity]
 "." = "strict"

@@ -1,4 +1,4 @@
-exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discovery.py", "extensions.py", "harness_cli.py", "help.py", "install.py", "installation.py", "metering.py", "model_endpoint.py", "process_context.py", "pure", "sdk_disable.py", "settings.py", "skill_sources.py", "tests", "validation.py"]
+exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discovery.py", "extensions.py", "harness_cli.py", "help.py", "install.py", "installation.py", "call_counting.py", "model_endpoint.py", "process_context.py", "pure", "sdk_disable.py", "settings.py", "skill_sources.py", "tests", "validation.py"]
 
 [uses]
 "model_endpoint.py" = ["harness_cli.py"]
@@ -9,9 +9,9 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "discovery.py" = ["pure"]
 "extensions.py" = ["install.py", "installation.py", "pure"]
 "help.py" = ["__init__.py", "discovery.py", "pure"]
-"install.py" = ["__init__.py", "installation.py", "metering.py", "pure", "sdk_disable.py"]
+"install.py" = ["__init__.py", "installation.py", "call_counting.py", "pure", "sdk_disable.py"]
 "installation.py" = ["__init__.py"]
-"metering.py" = ["discovery.py", "installation.py", "process_context.py", "pure"]
+"call_counting.py" = ["discovery.py", "process_context.py", "pure"]
 "process_context.py" = ["__init__.py", "validation.py"]
 "sdk_disable.py" = ["__init__.py", "installation.py", "pure"]
 "settings.py" = ["installation.py", "process_context.py", "sdk_disable.py"]
@@ -22,7 +22,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 [dynamic-attrs]
 "discovery.py" = "reads the members each SDK namespace lists in __all_for_meiva__; the names are the live surface, framework and plugins together"
 "help.py" = "finds the SDK namespace that holds a documented target by walking the live surface names; the namespaces include those plugins register"
-"metering.py" = "wraps and restores the (parent, attr) routines of the meter surface, which is the live SDK surface including plugin namespaces"
+"call_counting.py" = "wraps and restores the (parent, attr) routines of the counted surface, which is the live SDK surface including plugin namespaces"
 "sdk_disable.py" = "applies the user's MEIVA_SDK_DISABLE entries by name, and DisabledSDKModule is a sentinel that answers any attribute with the disable error"
 
 [roots]
@@ -40,8 +40,8 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "extensions.py" = { mode = "off", why = "the plugin load: it imports the enabled plugins' faces, uninstalls the replaced surface and runs the install, in that order; what a replacing load carries over is decided by the pure pure/plans/installation/lifecycle_plan.py" }
 "help.py" = "strict"
 "installation.py" = "strict"
-"install.py" = { mode = "off", why = "the one writer of the meiva module: applies SDK disables and metering, rolls them back and swaps the installation slot" }
-"metering.py" = { mode = "off", why = "the wrapping half of SDK usage metering: it walks the live namespace, decides from the live attributes whether a target still needs a recorder, writes the recorders over the public routines and runs every call through the telemetry owner with the caller's provenance; what makes a callable a recorder, what stripping or restoring one leaves, how the walk tells members apart, the MCP call name and the identity stamped on a call are decided by the pure pure/plans/metering/recorder_plan.py and meter_plan.py" }
+"install.py" = { mode = "off", why = "the one writer of the meiva module: applies SDK disables and call counting, rolls them back and swaps the installation slot" }
+"call_counting.py" = { mode = "off", why = "the wrapping half of SDK call counting: it walks the live namespace, decides from the live attributes whether a target still needs a recorder, writes the recorders over the public routines and counts every call in the execution tally; what makes a callable a recorder, what stripping or restoring one leaves, how the walk tells members apart and the MCP call name are decided by the pure pure/plans/call_counting/recorder_plan.py and surface_plan.py" }
 "sdk_disable.py" = "strict"
 "settings.py" = { mode = "off", why = "the single producer of the handles a `meiva.*` free function asks for: this process's `DatabaseHandle`, its clock and the running agent's settings. The clients a bound context carries are built once by `meiva/boot.py`; nothing else resolves settings for the SDK namespace" }
 "skill_sources.py" = "strict"

@@ -1,4 +1,4 @@
-"""Install and remove the SDK's metering, settings, context reader and skill roots."""
+"""Install and remove the SDK's call counting, settings, context reader and skill roots."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from . import meiva_module
 from .installation import (
     LOADING,
     SLOT,
+    CallCountingAdded,
     Installation,
     InstallOptions,
     Loading,
-    MeteringAdded,
     Reversal,
     SDKDisabled,
     SdkSurface,
@@ -49,10 +49,10 @@ def _run(undo: list[Reversal], primary: BaseException | None = None) -> None:
             match record:
                 case SDKDisabled():
                     record.restore()
-                case MeteringAdded():
-                    from . import metering
+                case CallCountingAdded():
+                    from . import call_counting
 
-                    metering.uninstall(record.targets)
+                    call_counting.uninstall(record.targets)
                 case _:
                     assert_never(record)
         except BaseException as exc:
@@ -64,7 +64,7 @@ def _run(undo: list[Reversal], primary: BaseException | None = None) -> None:
 
 # meiva:note
 # Install `surface` into `meiva` over the framework namespaces. `resolve_properties` is False for
-# a process that must not evaluate a dynamic namespace's property surface while metering
+# a process that must not evaluate a dynamic namespace's property surface while counting
 # (an external harness process, the shared host). Raises `RuntimeError` when a
 # previous installation is still in place (`uninstall()` first), or `BaseException` on an
 # application/cleanup failure after undoing the applied pieces.
@@ -78,7 +78,7 @@ def install(
         raise RuntimeError(
             "the SDK surface is already installed; uninstall() it before installing another surface"
         )
-    from . import metering, sdk_disable
+    from . import call_counting, sdk_disable
 
     prior = slot()
     setattr(meiva_module(), SLOT, LOADING)
@@ -87,10 +87,12 @@ def install(
     try:
         if disabled:
             sdk_disable.apply_entries(disabled, undo=undo)
-        metered = metering.install(
-            surface=metering.read_surface(meiva_module(), resolve_properties=resolve_properties),
+        counted = call_counting.install(
+            surface=call_counting.read_surface(
+                meiva_module(), resolve_properties=resolve_properties
+            ),
         )
-        undo.append(MeteringAdded(metered))
+        undo.append(CallCountingAdded(counted))
     except BaseException as exc:
         _run(undo, exc)
         setattr(meiva_module(), SLOT, prior)
@@ -98,7 +100,7 @@ def install(
     installation = Installation(
         read_project_context=surface.read_project_context,
         skill_providers=surface.skill_sources,
-        metered=metered,
+        counted=counted,
         disabled=frozenset(disabled),
         disable_batches=(tuple(disabled),),
         undo=tuple(undo),

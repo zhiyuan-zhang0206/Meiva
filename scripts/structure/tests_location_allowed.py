@@ -151,10 +151,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "exercises the SDK surface changelog script on temporary Git history",
     ),
-    "tests/components/meiva/sdk/tests/test_metering_meiva.py": (
-        "integration",
-        "proves SDK install-time accounting through the runtime telemetry configuration",
-    ),
     "tests/integration/browser_http/test_node_user_schedules_process.py": (
         "integration",
         "drives the Host process, its SQLite schedule store and the live browser roster endpoint",

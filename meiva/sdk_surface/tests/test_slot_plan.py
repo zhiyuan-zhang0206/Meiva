@@ -61,7 +61,7 @@ def test_anything_beyond_mounted_skill_roots_keeps_an_installation_when_the_last
 
     for extra in (
         replace(base, read_project_context=read_project_context),
-        replace(base, metered=((object(), "read"),)),
+        replace(base, counted=((object(), "read"),)),
         replace(base, disabled=frozenset({"monitor"})),
         replace(base, undo=(SDKDisabled(lambda: None),)),
     ):

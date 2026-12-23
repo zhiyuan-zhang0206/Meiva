@@ -10,4 +10,4 @@ exports = ["cancel_fixture.py", "test_llm_helpers.py"]
 "test_agent_traceback.py" = "executes agent-style code to check how its traceback is rendered"
 
 [debt.restricted-python]
-"test_metering_graph.py#dynamic attribute name" = { count = 2, owner = "meiva_harness/agent/graph/tests", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }
+"test_call_counting_graph.py#dynamic attribute name" = { count = 2, owner = "meiva_harness/agent/graph/tests", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }

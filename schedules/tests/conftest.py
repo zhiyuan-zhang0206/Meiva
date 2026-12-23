@@ -2,7 +2,7 @@ from base.cluster.tests.machine_identity import machine_identity as machine_iden
 from base.paths.tests.homes import unit_home as unit_home
 from meiva.tests.fixtures.sdk import sdk_environment as sdk_environment
 from meiva.tests.fixtures.sdk import sdk_identity as sdk_identity
-from meiva.tests.fixtures.sdk import sdk_metering as sdk_metering
+from meiva.tests.fixtures.sdk import sdk_call_counting as sdk_call_counting
 from base.host.env.tests.configuration import setting_values as setting_values
 from meiva_harness.lm.tests.packages.model_catalog import model_catalog as model_catalog
 from meiva_harness.lm.tests.packages.model_owner import model_installation as model_installation

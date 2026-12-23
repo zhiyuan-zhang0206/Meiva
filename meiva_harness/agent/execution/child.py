@@ -251,7 +251,7 @@ def run_code(
     import meiva
     from meiva.sdk_surface import process_context
     from meiva.sdk_surface.help import HelpRouter
-    from meiva.support.sdk import telemetry as sdk_usage_telemetry
+    from meiva.support.sdk.tally import SdkCallTally, tally_entries
     from meiva_harness.agent.execution.agent_traceback import (
         format_agent_traceback,
         format_full_traceback,
@@ -273,7 +273,7 @@ def run_code(
         "__name__": "__agent_code__",
         "__builtins__": builtins_map,
     }
-    tally = sdk_usage_telemetry.SdkCallTally()
+    tally = SdkCallTally()
     execution_context = process_context.current_context()
     operation_ids = None if execution_identity is None else OperationIds(execution_identity)
     process_context.bind_context(
@@ -299,7 +299,7 @@ def run_code(
         sys.stdout.write(format_agent_traceback(exc))
         sys.stdout.flush()
     finally:
-        payload.sdk_calls = sdk_usage_telemetry.tally_entries(tally.snapshot())
+        payload.sdk_calls = tally_entries(tally.snapshot())
         process_context.bind_context(execution_context)
 
 

@@ -32,17 +32,17 @@ When a directory is full, its existing scope declaration names exact consumer
 files, including child files when the full child has no declaration of its own.
 
 `meiva.tests.fixtures.sdk` owns the public fixture capabilities `sdk_environment`,
-`sdk_identity` and `sdk_metering` beside actual SDK consumers. Its exact component
+`sdk_identity` and `sdk_call_counting` beside actual SDK consumers. Its exact component
 entry and static `__all__` name these definitions; the lightweight identity slot
 protocol and its minimal context/client-close contracts are defined and exported
-by `identity_restore`; the real SDK module satisfies the writable slot directly. The root identity and metering guards depend on ordinary fixture
-overrides (`sdk_identity`, `sdk_metering`); their defaults carry no SDK state.
+by `identity_restore`; the real SDK module satisfies the writable slot directly. The root identity and call-counting guards depend on ordinary fixture
+overrides (`sdk_identity`, `sdk_call_counting`); their defaults carry no SDK state.
 Each test assembles its SDK root from the default process clients and its
 explicit `machine_identity`. The context and lazy DB factory
 borrow that same machine owner. Repinning changes agent identity while borrowing
 those clients, machine and clock. Teardown closes the owned ClientSet after the
 identity and recorder guards finish, then restores the preceding context.
-Recorder teardown restores `Installation.metered` before monkeypatch restores
+Recorder teardown restores `Installation.counted` before monkeypatch restores
 the installation slot; full plugin teardown remains its separate owner. Direct
 recorder callers restore their own returned ledger in `finally`.
 

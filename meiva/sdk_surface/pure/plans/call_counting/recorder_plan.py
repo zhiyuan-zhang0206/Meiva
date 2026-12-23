@@ -1,7 +1,7 @@
 # meiva:note
-# What the SDK usage recorder is and where it goes, decided over the callables the installer
+# What the SDK call-counting recorder is and where it goes, decided over the callables the installer
 # read: whether a callable is a recorder, what stripping the recorders leaves and what an
-# uninstall puts back. The metering shell (`metering.py`)
+# uninstall puts back. The shell (`call_counting.py`)
 # walks the live namespace and writes the recorders; these functions only choose, so the
 # identity rule that tells a recorder from a wrapper that copied its attributes is tested as
 # values.

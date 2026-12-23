@@ -7,9 +7,9 @@ from base.cluster.tests.machine_identity import machine_identity as machine_iden
 from base.host.env.tests.configuration import setting_values as setting_values
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths.tests.homes import unit_home as unit_home
+from meiva.tests.fixtures.sdk import sdk_call_counting as sdk_call_counting
 from meiva.tests.fixtures.sdk import sdk_environment as sdk_environment
 from meiva.tests.fixtures.sdk import sdk_identity as sdk_identity
-from meiva.tests.fixtures.sdk import sdk_metering as sdk_metering
 from meiva_harness.agent.graph.exec._crop import CropLimits
 from meiva_harness.agent.graph.exec.output import OutputLimits
 from meiva_harness.lm.tests.packages.model_catalog import add_bindings as add_bindings

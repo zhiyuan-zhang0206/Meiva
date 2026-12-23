@@ -43,7 +43,7 @@ def test_the_following_case_receives_its_own_context(
 ) -> None:
     assert meiva.context is sdk_environment
     assert agent_uuid(1) == meiva.self.AGENT_ID
-    assert {"_restore_agent_identity", "_restore_metering"} <= set(request.fixturenames)
+    assert {"_restore_agent_identity", "_restore_call_counting"} <= set(request.fixturenames)
 
 
 @pytest.mark.parametrize("close_fails", [False, True])

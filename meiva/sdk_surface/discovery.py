@@ -2,8 +2,8 @@
 
 The kind predicates, the `Constant` wrapper, and the module/class child
 walkers that power `help()` rendering, SDK-expand discovery, doc linting, and
-metering. `agent_visible_names` is the single source of truth the rest of the
-framework imports (`meiva_harness/agent/graph/prompt/system_prompt.py`, `meiva/sdk_surface/metering.py`,
+call counting. `agent_visible_names` is the single source of truth the rest of the
+framework imports (`meiva_harness/agent/graph/prompt/system_prompt.py`, `meiva/sdk_surface/call_counting.py`,
 `scripts/content_lint/lint_doc_symbols.py`). Split out of `meiva/__init__.py`; the package
 entry re-exports the names tests and framework code reach as `meiva.<name>`.
 """
@@ -118,7 +118,7 @@ class UndeclaredSurfaceError(TypeError):
 def agent_visible_names(container: object, *, resolve_properties: bool = True) -> list[str]:
     """Agent-visible member names of an `meiva` namespace container - the single
     source of truth for `help()` rendering, SDK-expand discovery, doc linting,
-    and metering instrumentation.
+    and call-counting instrumentation.
 
     Every container declares its surface in `__all_for_meiva__` (`_static_agent_surface`): a
     module, a plugin namespace (the installer writes one from the namespace's public vars when
@@ -126,7 +126,7 @@ def agent_visible_names(container: object, *, resolve_properties: bool = True) -
     `meiva.skills` and its nodes). A container that declares none is a bug in whoever built it,
     so this raises instead of guessing from `dir()` or the module's routines. The dynamic
     sub-namespaces a module serves via `__getattr__` are never listed - MCP server proxies are
-    metered at their call funnel, not enumerated here.
+    counted at their call funnel, not enumerated here.
 
     Raises:
         UndeclaredSurfaceError: `container` declares no `__all_for_meiva__` list.

@@ -1,5 +1,5 @@
 # meiva:note
-# A throwaway `meiva.<name>` namespace for a test that needs the SDK to meter or wrap a function it
+# A throwaway `meiva.<name>` namespace for a test that needs the SDK to count or wrap a function it
 # controls: a real module on the agent surface (`__all_for_meiva__`), registered under `sys.modules`
 # and as an attribute of `meiva`, all undone when the test ends.
 

@@ -586,7 +586,6 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "meiva_harness/history/timeline.py",
         "meiva_meta_harness/browser_http/contracts/schedules.py",
         "base/api_contracts/harness/timeline_item.py",
-        "meiva/support/sdk/telemetry.py",
         "ui/web/src/lib/contracts/types-generated.ts",
         "ui/web/openapi.json",
         "meiva_harness/messages/kwargs.py",

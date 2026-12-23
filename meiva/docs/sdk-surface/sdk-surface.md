@@ -24,7 +24,7 @@ Host capabilities (agents, schedules, questions and memory search) go through th
 process); `attachment_transport.py` resolves the client. A call with no socket
 fails before it does anything.
 
-The decisions of the surface are strict modules under `meiva/sdk_surface/pure/`: the surface-load plan and the batch `max_concurrent` contract (`plans/`), the installation slot and carry-over rules (`plans/installation/`), the recorder and call identity of metering (`plans/metering/`), the caller identity and actor rules, the media-registration gate, refusals and file facts (`media/attach/`), and the stub text of a signature (`render/`). `agent_identity.py` reads the process, builds facts and executes the answer; `attachment_transport.py`, `batch.py`, `extensions.py`, `install.py`, and `metering.py` are `none` shells that run a plan against threads, files or the live `meiva` module.
+The decisions of the surface are strict modules under `meiva/sdk_surface/pure/`: the surface-load plan and the batch `max_concurrent` contract (`plans/`), the installation slot and carry-over rules (`plans/installation/`), the recorder and surface rules of call counting (`plans/call_counting/`), the caller identity and actor rules, the media-registration gate, refusals and file facts (`media/attach/`), and the stub text of a signature (`render/`). `agent_identity.py` reads the process, builds facts and executes the answer; `attachment_transport.py`, `batch.py`, `extensions.py`, `install.py`, and `call_counting.py` are `none` shells that run a plan against threads, files or the live `meiva` module.
 
 ### Files & Shell
 - [meiva.files — File System](../files.md) — File read/write: read / write / edit / delete / glob / append

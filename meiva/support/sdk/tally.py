@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from threading import Lock
 
@@ -24,3 +25,13 @@ class SdkCallTally:
         """Copy completed call counts while other execution threads may still run."""
         with self._lock:
             return dict(self._counts)
+
+
+def tally_entries(tally: Mapping[str, int]) -> list[dict[str, object]]:
+    """Materialize a recording tally as the wire list that rides the exec result:
+    ``[{"method": "<ns>.<fn>", "count": N}, ...]``, sorted by descending count then
+    method — the collapsed-code chip's render order (JSON dicts, one per fn)."""
+    entries: list[dict[str, object]] = []
+    for fn, count in sorted(tally.items(), key=lambda item: (-item[1], item[0])):
+        entries.append({"method": fn, "count": count})
+    return entries

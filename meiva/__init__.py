@@ -222,7 +222,7 @@ from .understand import understand as understand
 # alias imports which the type checker already honors). `const` and the
 # exception classes are deliberately absent: they are plugin-author / framework API,
 # importable but out of the agent's view. The SDK install (`meiva.sdk_surface.install`)
-# uses this list for metering after applying MEIVA_SDK_DISABLE entries.
+# uses this list for call counting after applying MEIVA_SDK_DISABLE entries.
 __all_for_meiva__ = [
     "agents",
     "cwd",
@@ -313,7 +313,7 @@ _init_complete = True
 # and does not export a process-wide MEIVA_AGENT_ID; gateway / cli do not carry
 # it either. Only an agent-launched child reaches this load — the one
 # import-time trigger the ambient-state lint keeps for the meiva package.
-# Metering installs with the SDK surface (`meiva.sdk_surface.install.install`),
+# Call counting installs with the SDK surface (`meiva.sdk_surface.install.install`),
 # not here.
 #
 # The formal execution entry validates its request and supplies its own boot

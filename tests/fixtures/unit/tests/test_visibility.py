@@ -67,7 +67,7 @@ def test_guarded_pure_case(request):
     assert "meiva.sdk_surface.install" not in sys.modules
     assert {"base.db", "base.telemetry", "meiva_meta_harness.cli.commands.probe",
                 "meiva_meta_harness.desktop.permissions_helper"}.isdisjoint(sys.modules)
-    assert {"_restore_agent_identity", "_restore_metering",
+    assert {"_restore_agent_identity", "_restore_call_counting",
             "_guard_process_exec"} <= set(request.fixturenames)
     assert request.config.pluginmanager.get_plugin("permissions-helper-door-guard") is not None
     assert request.getfixturevalue("sdk_identity") is None

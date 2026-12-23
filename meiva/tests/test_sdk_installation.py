@@ -132,13 +132,13 @@ def test_installing_twice_raises_until_uninstall() -> None:
     _install()
 
 
-def test_load_extensions_installs_metering() -> None:
-    """`load_extensions` installs the SDK-usage recorder over the final `meiva.*` surface, so every
-    agent's SDK calls get metered."""
+def test_load_extensions_installs_call_counting() -> None:
+    """`load_extensions` installs the call-counting recorder over the final `meiva.*` surface, so every
+    agent's SDK calls get counted."""
     from meiva.sdk_surface import extensions
 
     extensions.load_extensions()
 
     installation = installed()
     assert installation is not None
-    assert installation.metered, "the recorder was installed over the surface"
+    assert installation.counted, "the recorder was installed over the surface"
