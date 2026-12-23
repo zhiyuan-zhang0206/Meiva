@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
@@ -324,7 +324,7 @@ describe("UnifiedComposerDock", () => {
     expect(onSelectAgent).toHaveBeenCalledWith(CHILD_AGENT);
   });
 
-  it("renders read-only Pending messages with quotes and file chips and without Cancel button", () => {
+  it("renders read-only Pending messages with quotes and file cards and without Cancel button", () => {
     renderDock({
       pendingMessages: [
         makePending({
@@ -596,5 +596,63 @@ describe("UnifiedComposerDock pending arrivals", () => {
     expect(selected()).toBe("dock-tab-questions");
     update({ pendingMessages: queued(1) });
     expect(selected()).toBe("dock-tab-questions");
+  });
+});
+
+describe("UnifiedComposerDock pending attachments", () => {
+  const host = { agent: "a", readAttachment: () => Promise.resolve(new Blob(["x"])) };
+  const upload = (name: string, content_type: string) => ({
+    name, content_type, size: 2048, url: `host-attachment:a:${name}`,
+  });
+  const images = ["one.png", "two.png", "three.png"].map((name) => upload(name, "image/png"));
+
+  function openPanel(message: Partial<PendingChatMessage>) {
+    renderDock({ host, pendingMessages: [makePending({ id: 1, ...message })] });
+    fireEvent.click(screen.getByTestId("dock-tab-pending"));
+    return screen.getByTestId("dock-panel-pending");
+  }
+
+  async function thumbnails(panel: HTMLElement, count: number) {
+    await waitFor(() => expect(within(panel).queryAllByTestId("attach-thumbnail")).toHaveLength(count));
+    expect(within(panel).queryByTestId("attachment-loading")).toBeNull();
+  }
+  const cards = (panel: HTMLElement) => within(panel).queryAllByTestId("timeline-upload-file");
+
+  it("draws each of three images once, as a thumbnail and not as a file card", async () => {
+    const panel = openPanel({ content: "look at these", files: images });
+    await thumbnails(panel, 3);
+    expect(panel.querySelectorAll("img")).toHaveLength(3);
+    expect(cards(panel)).toHaveLength(0);
+    for (const image of images) expect(within(panel).queryByText(image.name)).toBeNull();
+  });
+
+  it("draws an image as a thumbnail and any other file as one card", async () => {
+    const panel = openPanel({ files: [upload("one.png", "image/png"), upload("report.pdf", "application/pdf")] });
+    await thumbnails(panel, 1);
+    expect(cards(panel)).toHaveLength(1);
+    expect(within(panel).getAllByText("report.pdf")).toHaveLength(1);
+    expect(within(panel).queryByText("one.png")).toBeNull();
+  });
+
+  it("draws no attachment row for a message without attachments", () => {
+    const panel = openPanel({ content: "text only" });
+    expect(within(panel).getByTestId("pending-text").textContent).toBe("text only");
+    expect(within(panel).queryByTestId("pending-attachments")).toBeNull();
+  });
+
+  it.each(["", "[image]", "[files]"])("draws no text line for attachments sent with body %j", async (content) => {
+    const panel = openPanel({ content, files: images });
+    await thumbnails(panel, 3);
+    expect(within(panel).queryByTestId("pending-text")).toBeNull();
+  });
+
+  it("keeps a long body on its own truncated line above the attachments", async () => {
+    const content = `${"a very long first line ".repeat(30)}\nand a second line`;
+    const panel = openPanel({ content, files: images });
+    await thumbnails(panel, 3);
+    const text = within(panel).getByTestId("pending-text");
+    expect(text.textContent).toBe(content);
+    expect(text.className).toContain("truncate");
+    expect(text.nextElementSibling).toBe(within(panel).getByTestId("pending-attachments"));
   });
 });

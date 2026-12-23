@@ -1,13 +1,13 @@
 "use client";
 
-import { Bot, CheckCircle2, CirclePause, FileText, MinusCircle } from "lucide-react";
+import { Bot, CheckCircle2, CirclePause, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { QuotePreview } from "../quote-preview";
+import { MessageAttachment, type AttachmentReader } from "@/components/content/attachments";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
 import type { DockDescendant } from "@/lib/agents/live-tree";
-import { useHostFileUrl } from "@/lib/context/host-file-url";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
@@ -18,7 +18,7 @@ import type {
 } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatUptime } from "@/lib/format/time";
-import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
+import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
 import { useWallNow } from "@/lib/transport/transport-context";
@@ -26,11 +26,6 @@ import { useWallNow } from "@/lib/transport/transport-context";
 const DEFAULT_MAX_VISIBLE_ITEMS = 6;
 const ROW_HEIGHT_REM = 2.0;
 const DOCK_BODY_MAX_HEIGHT_CLASS = "max-h-[min(16rem,45dvh)] overscroll-y-contain";
-
-export interface AttachmentReader {
-  readonly agent: string;
-  readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
-}
 
 export function userPending(items: readonly PendingChatMessage[]): PendingChatMessage[] {
   return items.filter((it) => it.sender === "user" || Boolean(it.files?.length));
@@ -239,13 +234,6 @@ export function RunningDockPanel({
   );
 }
 
-function PendingHostImage({ host, id, alt }: { host: AttachmentReader; id: string; alt: string }) {
-  const read = host.readAttachment;
-  const { url } = useHostFileUrl(host.agent, id, read ? (signal) => read(id, signal) : undefined);
-  if (url === null) return null;
-  return <picture><img src={url} alt={alt} className="h-10 w-10 rounded border border-border object-cover" /></picture>;
-}
-
 function PendingQuoteLine({ quote }: { quote: ChatQuote }) {
   return (
     <div data-testid="pending-quote" data-quote-exclude className="text-[11px] text-muted-foreground">
@@ -263,63 +251,29 @@ export function PendingDockPanel({
   host?: AttachmentReader;
 }) {
   if (items.length === 0) return null;
-  const hostPrefix = host && `host-attachment:${host.agent}:`;
 
   return (
     <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
       <ul data-testid="dock-panel-pending" className="divide-y divide-border/40 px-3 py-1.5">
         {items.map((it, index) => {
+          const files = it.files ?? [];
           const prevHasFiles = index > 0 && Boolean(items[index - 1]?.files?.length);
-          const hostImages = hostPrefix ? (it.files ?? []).filter((file) =>
-            file.url.startsWith(hostPrefix) && isRasterImageType(file.content_type) &&
-            file.size <= 8 * 1024 * 1024,
-          ) : [];
+          // The stored body of an attachments-only message is empty or a placeholder.
           const hideText =
-            (hostImages.length > 0 && it.content === "[image]") ||
-            ((Boolean(it.files?.length) || prevHasFiles) && it.content === "[files]");
-          const rowContent = (
-            <div className={cn("items-center gap-1.5", FLEX, MIN_W_0)}>
-              {hideText ? null : <span className="truncate text-foreground">{it.content}</span>}
-              {it.files?.length ? (
-                <span className={cn("flex-wrap gap-1", FLEX, MIN_W_0)}>
-                  {it.files.map((f, idx) => (
-                    <span
-                      key={`${idx}:${f.url}`}
-                      data-testid="pending-file-chip"
-                      className={cn(
-                        "items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px]",
-                        FLEX,
-                      )}
-                    >
-                      <FileText aria-hidden className="size-3 shrink-0" />
-                      <span className="max-w-32 truncate">{f.name}</span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {formatFileSize(f.size)}
-                      </span>
-                    </span>
-                  ))}
-                </span>
-              ) : null}
-              {host && hostPrefix && hostImages.length > 0 ? (
-                <span className={cn("shrink-0 gap-1", FLEX)}>
-                  {hostImages.map((file) => (
-                    <PendingHostImage key={file.url} host={host} id={file.url.slice(hostPrefix.length)} alt={"pending image"} />
-                  ))}
-                </span>
-              ) : null}
-            </div>
-          );
-          if (!it.quote) {
-            return (
-              <li key={it.id} className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX, MIN_W_0)}>
-                {rowContent}
-              </li>
-            );
-          }
+            !it.content ||
+            (files.length > 0 && it.content === "[image]") ||
+            ((files.length > 0 || prevHasFiles) && it.content === "[files]");
           return (
-            <li key={it.id} className={cn("min-h-7 gap-0.5 py-1 text-[13px] leading-[18px]", FLEX, FLEX_COL, MIN_W_0)}>
-              <PendingQuoteLine quote={it.quote} />
-              {rowContent}
+            <li key={it.id} className={cn("min-h-7 justify-center gap-1 py-1 text-[13px] leading-[18px]", FLEX, FLEX_COL, MIN_W_0)}>
+              {it.quote ? <PendingQuoteLine quote={it.quote} /> : null}
+              {hideText ? null : <span data-testid="pending-text" className="truncate text-foreground">{it.content}</span>}
+              {files.length > 0 ? (
+                <div data-testid="pending-attachments" className={cn("flex-wrap items-center gap-1.5", FLEX, MIN_W_0)}>
+                  {files.map((file, idx) => (
+                    <MessageAttachment key={`${idx}:${file.url}`} file={file} host={host} compact />
+                  ))}
+                </div>
+              ) : null}
             </li>
           );
         })}
