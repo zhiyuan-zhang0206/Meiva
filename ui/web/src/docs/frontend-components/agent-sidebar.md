@@ -126,7 +126,11 @@ unhides it. `meiva agents ls` lists hidden Agents with `visible` set to `no`.
 
 Every live row's context menu (long-press on touch, right-click on desktop) offers
 **Rename** (also triggered by double-click on desktop), and when the host grants
-it, **Hide** and **Mark unread**.
+it, **Hide** and **Mark unread**. A hosted Agent's menu also has **Move to
+another Host…**: a dialog that picks an online Host and a reason, shows the
+[move](../../../../../meiva_meta_harness/agent_host/moving/docs/moving.md)'s
+progress, and offers **Finish the move** or **Keep it here** for one that is
+committed and not finished.
 
 ## Inline rename
 

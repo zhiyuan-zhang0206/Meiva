@@ -722,7 +722,7 @@ async def _run_live_services(
             home=home,
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
-            # The move command answers as a stream, so the browser's routes do not take it.
+            # The move command answers as a stream, so it is not one of the bytes routes.
             extra_routes={**extra_routes, **moves.local_route()},
             body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )
@@ -746,6 +746,7 @@ async def _run_live_services(
             clock=process.clock,
             open_conversation=(conversation or local_conversation).open,
             open_file=files.open,
+            move_command=moves.command,
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         _start_host_background(

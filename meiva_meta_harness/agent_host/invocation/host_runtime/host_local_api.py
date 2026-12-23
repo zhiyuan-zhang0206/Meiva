@@ -171,8 +171,12 @@ class HostLocalAPI:
     def node(self) -> str:
         return self.writes.node.local_node
 
+    def _agents_here(self) -> tuple[UUID, ...]:
+        # One held for a move is not active here and is still the user's to see and read.
+        return tuple(dict.fromkeys((*self.local_agents(), *tuple(self.writes.paused))))
+
     def hosted_here(self, agent: UUID) -> bool:
-        return agent in self.local_agents()
+        return agent in self._agents_here()
 
     async def scoped(self, raw: bytes) -> JSONAnswer:
         request = parse_scoped_user(raw)
@@ -301,7 +305,7 @@ class HostLocalAPI:
     # reported itself incomplete in its own answer. The user's choice is therefore read in the
     # cached roster pass. The user's focus is listed even if hidden.
     async def _local_routes(self, focus: RosterFocus | None) -> list[AgentRoute]:
-        agents = tuple(self.local_agents())
+        agents = self._agents_here()
 
         def project(agent: UUID, conn: Connection, _state: object) -> tuple[UUID, bool | None]:
             return agent, read_user_choice(conn)
@@ -381,6 +385,8 @@ def roster_answer(
             key=lambda row: row.agent,
             content=lambda row: row.model_dump_json(),
             what="Agent",
+            # Until a move is finished, the Host the Agent is leaving is the one that can.
+            freshness=lambda row: "" if row.moving_to is None else "moving",
         )
     }
     workers = tuple(

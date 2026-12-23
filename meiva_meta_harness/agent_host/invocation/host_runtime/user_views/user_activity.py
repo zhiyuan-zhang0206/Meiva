@@ -415,7 +415,7 @@ class UserActivity:
             return self._project_activity(
                 agent,
                 conn,
-                hosted.runner,
+                hosted,
                 harness,
                 capabilities,
                 include_schedules=include_schedules,
@@ -448,7 +448,7 @@ class UserActivity:
         self,
         agent: UUID,
         conn: Connection,
-        runner: Runner,
+        hosted: Hosted,
         harness: Harness,
         capabilities: LiveOperations,
         *,
@@ -457,6 +457,7 @@ class UserActivity:
     ) -> LiveUserAgent:
         alias = self.alias_for(agent)
         node = self.writes.node.local_node
+        runner = hosted.runner
         capabilities = self._effective_capabilities(agent, runner, capabilities)
         attached = (
             None
@@ -489,6 +490,7 @@ class UserActivity:
             shells=platform_shells or None,
             active_shells_count=shell_count,
             has_live_background=shell_count > 0 if include_shells else None,
+            moving_to=hosted.moving_to,
         )
 
     def _effective_capabilities(

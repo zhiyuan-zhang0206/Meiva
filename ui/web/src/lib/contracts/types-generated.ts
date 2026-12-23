@@ -358,6 +358,7 @@ export interface components {
             llm_model?: components["schemas"]["_DisplayText"] | null;
             reasoning_effort?: components["schemas"]["_DisplayText"] | null;
             spawned_at?: string | null;
+            moving_to?: components["schemas"]["LiveNodeID"] | null;
         };
         LiveShell: {
             task_id: string;

@@ -333,6 +333,9 @@ class HostMoves:
                 return
         if not request.cancel:
             to, message = request.to, request.message
+            # Finishing a committed move takes the message it was committed with.
+            if message is None and entry is not None and entry.moving is not None:
+                message = entry.moving.message
             if to is None or message is None:
                 raise MoveRefusedError("a move needs a target and a message")
             await self.source.move(agent, to, message, _PeerTarget(self, to), report)

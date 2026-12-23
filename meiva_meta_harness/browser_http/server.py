@@ -19,6 +19,7 @@ from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
 from base.api_contracts.conversation.open_question import QuestionsChanged
 from base.clock import Clock
 from base.daemon.health import RouteHandler
+from base.daemon.http_transport import ServedRoute
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
 from meiva_meta_harness.host.net.browser_origins import local_browser_origins
@@ -195,6 +196,7 @@ def build_browser_listener_app(
     clock: Clock,
     open_conversation: OpenConversationStream | None = None,
     open_file: OpenFileStream | None = None,
+    move_command: ServedRoute | None = None,
 ) -> FastAPI:
     return build_browser_fastapi_app(
         local_route_caller(routes),
@@ -210,6 +212,7 @@ def build_browser_listener_app(
         updating=browser.updating,
         open_conversation=open_conversation,
         open_file=open_file,
+        move_command=move_command,
     )
 
 
@@ -223,6 +226,7 @@ async def maybe_start_browser_server(
     clock: Clock,
     open_conversation: OpenConversationStream | None = None,
     open_file: OpenFileStream | None = None,
+    move_command: ServedRoute | None = None,
 ) -> None:
     if browser is None:
         return
@@ -235,6 +239,7 @@ async def maybe_start_browser_server(
             clock=clock,
             open_conversation=open_conversation,
             open_file=open_file,
+            move_command=move_command,
         )
     )
     release = f"rel-{browser.commit_sha}" if browser.commit_sha is not None else "unknown"

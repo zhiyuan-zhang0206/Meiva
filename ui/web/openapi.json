@@ -2541,6 +2541,16 @@
               }
             ],
             "title": "Spawned At"
+          },
+          "moving_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveNodeID"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

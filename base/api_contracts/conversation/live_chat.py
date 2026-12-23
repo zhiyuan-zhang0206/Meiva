@@ -289,6 +289,8 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     spawned_at: (
         Annotated[AwareDatetime, Field(json_schema_extra={"pattern": r"(?:Z|\+00:00)$"})] | None
     ) = Field(default=None, exclude_if=_unset)
+    # The Host of a move that is committed and not finished: finish it or cancel it.
+    moving_to: LiveNodeID | None = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
     def validate_parent(self) -> Self:
