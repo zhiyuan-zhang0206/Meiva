@@ -73,8 +73,8 @@ from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.process import run_harness
 from meiva_harness.record_wire import database_path, read_records
 from meiva_harness.runtime import build_slices, harness_environment
-from meiva_harness.storage.record import consumed_input_keys
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
+from meiva_harness.tests.consumed_inputs import consumed_input_keys
 from meiva_harness.tests.fake_model import make_slow_model
 from meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec
 

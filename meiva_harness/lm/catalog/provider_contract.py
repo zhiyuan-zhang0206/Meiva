@@ -23,12 +23,6 @@ from base.host.env.agent_env import ModelOverrides, PromptCacheTtl
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.compat.stop import StopSpec
 
-# Increment for breaking contract changes; additive optional fields stay on the
-# current version. A plugin written against an older shape keeps working —
-# consumers of a new field must degrade when it is absent. (Mirrors the
-# plugin-spec-v2 ``engines.meiva`` host-compatibility idea.)
-PROVIDER_API_VERSION = 5
-
 
 class InferenceSpeed(StrEnum):
     """Actual service speed normalized by a provider's response adapter."""

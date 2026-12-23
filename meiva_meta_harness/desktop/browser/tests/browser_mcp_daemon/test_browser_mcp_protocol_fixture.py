@@ -10,12 +10,13 @@ from typing import cast
 
 import pytest
 from mcp import types
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
-from meiva_meta_harness.desktop.browser.protocol import RESPONSE, WIRE_REQUEST
+from meiva_meta_harness.desktop.browser.protocol import WIRE_REQUEST, Response
 from meiva_meta_harness.desktop.browser.wire_server import WireBrowser, serve_line
 
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "browser_mcp_protocol.json"
+_RESPONSE: TypeAdapter[Response] = TypeAdapter(Response)
 
 
 def build_fixture() -> dict[str, object]:
@@ -126,8 +127,8 @@ def test_valid_request_cases_parse_through_the_daemon_parser() -> None:
     _RESPONSES,
     ids=[case.name for case in _RESPONSES],
 )
-def test_response_cases_parse_through_the_protocol_reader(case: _ResponseCase) -> None:
-    parsed = RESPONSE.validate_python(case.response)
+def test_response_cases_match_the_protocol_response_union(case: _ResponseCase) -> None:
+    parsed = _RESPONSE.validate_python(case.response)
     if case.response.get("ok") is True:
         assert parsed["ok"] is True
     else:
@@ -176,7 +177,7 @@ def test_the_rust_new_page_request_round_trips_through_the_real_line_server() ->
             None,
         )
     )
-    reply = RESPONSE.validate_json(bytes(writer.data))
+    reply = _RESPONSE.validate_json(bytes(writer.data))
     assert reply["id"] == _request_id(request)
     assert reply["ok"] is True
     assert daemon.calls == [("new_page", {"url": url})]

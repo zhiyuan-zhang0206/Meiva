@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 
-from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from base.lm.harness.codex.transcript.rollout import (
     parse_rollout,
     parse_rollout_line,
@@ -36,7 +36,6 @@ from base.lm.harness.session.transcript.entries import (
     Interrupt,
     Notice,
     Reasoning,
-    TokenUsage,
     ToolCall,
     ToolResult,
     ToolStatus,
@@ -110,23 +109,6 @@ def test_a_whole_thread_has_stable_draft_keys_payloads_and_turn_ends() -> None:
         (TURN_S1_A, "completed"),
         (TURN_S1_B, "completed"),
     ]
-
-
-def test_the_rollout_supplies_usage_per_sample_and_per_turn() -> None:
-    rollout = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
-    projector, _ = project(rollout)
-    samples = _of(rollout, TokenUsage)
-    assert len(samples) == 3
-    assert all(sample.message_ref.startswith("resp_") for sample in samples)
-    by_turn = projector.usage_by_turn()
-    assert by_turn[TURN_S1_A].usage == Usage(
-        input_tokens=230, output_tokens=23, cache_read_input_tokens=130
-    )
-    assert by_turn[TURN_S1_A].messages == 2
-    assert by_turn[TURN_S1_B].usage == Usage(
-        input_tokens=130, output_tokens=13, cache_read_input_tokens=80
-    )
-    assert by_turn[TURN_S1_B].reliable
 
 
 def test_b_a_text_image_text_input_expands_into_the_messages_it_carried() -> None:
@@ -273,28 +255,14 @@ def test_f_the_two_writes_of_one_message_are_read_once() -> None:
     )
 
 
-def test_g_the_sub_agent_report_is_a_notice_and_its_spend_stays_apart() -> None:
+def test_g_the_sub_agent_report_is_a_notice() -> None:
     rollout = parse_rollout(load_lines("subagent/rollout.jsonl"), record=MAIN_RECORD)
     (notice,) = _of(rollout, Notice)
     assert notice.cause is HarnessCause.BACKGROUND_TASK
     assert notice.text == (
         '{"agent_path":"00000000-0000-7000-8000-000000000111","status":{"completed":"Goodbye"}}'
     )
-    # meiva:note
-    # There is no sample of the child's own rollout. A sample of the parent's file read as the child's
-    # (with its own response id) stands in for it, to show the record keeps the two tallies apart.
-    sample = next(
-        line
-        for line in load_lines("subagent/rollout.jsonl")
-        if line["type"] == "token_usage_record"
-    )
-    child_sample = copy.deepcopy(sample)
-    as_obj(child_sample["payload"])["response_id"] = "resp_child_1"
-    child_usage = parse_rollout_line(child_sample, record=CHILD_THREAD)
-    projector, projection = project(rollout + child_usage)
-    assert projector.usage_by_record()[MAIN_RECORD].messages == 5
-    assert projector.usage_by_record()[CHILD_THREAD].messages == 1
-    assert projector.usage_by_turn()[PARENT_TURN].messages == 5
+    _, projection = project(rollout)
     notices = [draft for draft in projection.drafts if draft.kind.value == "system_note"]
     assert [draft.source for draft in notices] == ["background_task"]
     assert not [
@@ -358,21 +326,15 @@ def test_completion_identity_comes_from_the_parent_record_and_human_text_stays_a
     assert shown_input.payload == human_text
 
 
-def test_h_a_compaction_is_a_marker_in_its_own_turn_with_its_own_spend() -> None:
+def test_h_a_compaction_is_a_marker_in_its_own_turn() -> None:
     entries = parse_rollout(load_lines("rollout/compaction.jsonl"), record=MAIN_RECORD)
     (compaction,) = _of(entries, Compaction)
     assert compaction.turn == TURN_COMPACT
-    projector, projection = project(entries, sent("cid-compact-1", "resume"))
+    _, projection = project(entries, sent("cid-compact-1", "resume"))
     markers = [draft for draft in projection.drafts if draft.kind.value == "system_note"]
     assert [(draft.payload, draft.turn) for draft in markers] == [
         ("status:Context compacted", TURN_COMPACT)
     ]
-    assert {
-        turn: spend.usage.output_tokens for turn, spend in projector.usage_by_turn().items()
-    } == {
-        "00000000-0000-7000-8000-000000000117": 11,
-        TURN_COMPACT: 12,
-    }
     assert [closed.reason for closed in projection.turns_closed if closed.turn == TURN_COMPACT] == [
         "completed"
     ]

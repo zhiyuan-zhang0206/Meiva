@@ -56,7 +56,6 @@ from dataclasses import replace
 from base.api_contracts.harness.model.model_catalog import ReferenceTps
 from base.lm.decision.provider import ProviderRegistrationError as ProviderRegistrationError
 from base.lm.provider_keys import ProviderKeys as ProviderKeys
-from meiva_harness.lm.catalog.provider_contract import PROVIDER_API_VERSION as PROVIDER_API_VERSION
 from meiva_harness.lm.catalog.provider_contract import AttachPolicy as AttachPolicy
 from meiva_harness.lm.catalog.provider_contract import BuildContext as BuildContext
 from meiva_harness.lm.catalog.provider_contract import InferenceSpeed as InferenceSpeed

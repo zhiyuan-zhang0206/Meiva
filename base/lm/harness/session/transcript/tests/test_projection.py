@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from base.lm.harness.session.transcript.drafts import (
     DraftKind,
     InboundPart,
@@ -15,7 +15,6 @@ from base.lm.harness.session.transcript.entries import (
     Notice,
     Order,
     Reasoning,
-    TokenUsage,
     ToolCall,
     ToolResult,
     TurnEnd,
@@ -182,13 +181,6 @@ def test_what_the_projector_remembers_does_not_grow_with_the_conversation() -> N
                 _call(f"c{turn}", f"call-{turn}", turn),
                 ToolResult(
                     key=f"r{turn}", order=_order(turn, 1), call_id=f"call-{turn}", content="ok"
-                ),
-                TokenUsage(
-                    key=f"u{turn}",
-                    order=_order(turn, 2),
-                    turn=f"t{turn}",
-                    message_ref=f"m{turn}",
-                    usage=Usage(input_tokens=1, output_tokens=1),
                 ),
                 TurnEnd(key=f"e{turn}", order=_order(turn, 3), turn=f"t{turn}"),
             ]

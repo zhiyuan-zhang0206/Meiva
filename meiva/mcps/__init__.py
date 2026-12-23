@@ -36,9 +36,6 @@ from meiva.mcps.config import (
     MCPError as MCPError,
 )
 from meiva.mcps.config import (
-    MCPToolNotFound as MCPToolNotFound,
-)
-from meiva.mcps.config import (
     ToolInfo as ToolInfo,
 )
 from meiva.mcps.config import (

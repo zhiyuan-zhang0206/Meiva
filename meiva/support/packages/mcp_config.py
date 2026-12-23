@@ -23,23 +23,7 @@ class MCPError(Exception):
     pass
 
 
-# meiva:note
-# Preserves the public SDK exception name (`MCPServerNotFound`), matching stdlib
-# `FileNotFoundError` rather than an `*Error` suffix.
-# meiva:link meiva/mcps/docs/mcps.md
-class MCPServerNotFound(MCPError):  # noqa: N818
-    pass
-
-
 class MCPConnectError(MCPError):
-    pass
-
-
-# meiva:note
-# Preserves the public SDK exception name (`MCPToolNotFound`), matching
-# `MCPServerNotFound` and stdlib `FileNotFoundError`.
-# meiva:link meiva/mcps/docs/mcps.md
-class MCPToolNotFound(MCPError):  # noqa: N818
     pass
 
 
