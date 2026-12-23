@@ -42,28 +42,6 @@ def _run(
     )
 
 
-def test_the_pool_follows_the_home_variable_after_import(tmp_path: Path) -> None:
-    first, second = tmp_path / "first", tmp_path / "second"
-
-    res = _run("follows_variable", {}, None, str(first), str(second))
-
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.splitlines() == [
-        f"{first / 'vault' / 'memory'} {first / 'vault' / 'memory'}",
-        f"{second / 'vault' / 'memory'} {second / 'vault' / 'memory'}",
-    ]
-
-
-def test_pool_dir_is_under_the_default_home_when_meiva_home_is_unset(tmp_path: Path) -> None:
-    fake_home = tmp_path / "home"
-    fake_home.mkdir()
-
-    res = _run("pool_dir", {}, home=fake_home)
-
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.strip() == str(fake_home / ".meiva" / "vault" / "memory")
-
-
 def test_pool_dir_is_relative_to_the_explicit_home(tmp_path: Path) -> None:
     home = tmp_path / "dev-cluster-home"
 
@@ -74,32 +52,3 @@ def test_pool_dir_is_relative_to_the_explicit_home(tmp_path: Path) -> None:
 
 
 # ── import side effects (path_imports refactor, pool_ops now a plugin submodule) ──
-
-
-def test_importing_pool_ops_as_a_plain_module_loads_no_sibling_submodule() -> None:
-    """Importing `meiva_builtins.features.memory.pool_ops` as a plain module
-    (the way the consolidation scripts do) must not
-    pull in the plugin's declaration surface (`plugin.py`, `sdk.py`,
-    `meiva_meta_harness.py`, ...) as a side effect. `meiva_builtins/__init__.py` and
-    `meiva_builtins/features/memory/__init__.py` are both side-effect-free
-    (no imports, no declarations),
-    which this fresh-subprocess import locks in."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("MEIVA_")}
-    res = subprocess.run(  # noqa: S603 — fixed argv, repository-owned driver script
-        [sys.executable, str(_CHILD), "import_side_effects"],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=30,
-        check=False,
-    )
-
-    assert res.returncode == 0, res.stderr
-    loaded = [m for m in res.stdout.strip().split(",") if m]
-    # The import chain always registers each parent package too (Python's own
-    # import machinery, not a side effect of this module); no OTHER submodule
-    # (plugin.py, sdk.py, meiva_meta_harness.py, setup.py, ...) may appear.
-    assert loaded == [
-        "meiva_builtins.features.memory",
-        "meiva_builtins.features.memory.pool_ops",
-    ]

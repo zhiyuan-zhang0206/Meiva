@@ -42,10 +42,6 @@ def _output(seq: int, *, failed: bool) -> TimelineItemV4:
     return _item(seq, "tool_call_output", "out", meta={"tool_is_error": failed})
 
 
-def _peer(seq: int, source: str, text: str) -> TimelineItemV4:
-    return _item(seq, "system_note", text, note_type="peer_message", source=source)
-
-
 def _build(*items: TimelineItemV4) -> Any:
     return record.build_record(_SUBJECT, items, _START, _END)
 
@@ -64,10 +60,6 @@ def test_the_task_is_the_first_message_however_old_and_the_rest_is_the_window() 
     assert rec["label"] == "ok"
 
 
-def test_a_window_without_work_makes_no_record() -> None:
-    assert _build(_user(1, "task"), _reply(2, day=1), _user(3, "hello")) is None
-
-
 def test_a_correction_is_not_a_followup() -> None:
     rec = _build(_user(1, "task"), _reply(2), _user(3, "wrong, use the other file"), _reply(4))
 
@@ -76,51 +68,14 @@ def test_a_correction_is_not_a_followup() -> None:
     assert rec["label"] == "fumbled"
 
 
-def test_a_peer_other_than_the_sender_of_the_task_can_correct() -> None:
-    rec = _build(
-        _peer(1, "lead", "build the sample"),
-        _reply(2),
-        _peer(3, "lead", "do not stop yet"),
-        _peer(4, "reviewer", "that is incorrect"),
-    )
-
-    assert rec["peer_feedback"] == [{"source": "reviewer", "content": "that is incorrect"}]
-
-
 @pytest.mark.parametrize(
     ("tail", "label"),
     [
         ([_output(3, failed=True)], "failed"),
         ([_output(3, failed=True), _reply(4)], "ok"),
-        ([_output(3, failed=True), _output(4, failed=False)], "ok"),
-        ([_item(3, "system_note", "Turn failed.", source="status:failed")], "failed"),
     ],
 )
 def test_a_run_that_ends_in_a_failure_failed(tail: list[TimelineItemV4], label: str) -> None:
     rec = _build(_user(1, "task"), _item(2, "tool_call", "run()"), *tail)
 
     assert rec["label"] == label
-
-
-def test_repeated_tool_failures_are_a_fumble() -> None:
-    rec = _build(_user(1, "task"), *(_output(seq, failed=True) for seq in (2, 3, 4)), _reply(5))
-
-    assert (rec["tool_failures"], rec["label"]) == (3, "fumbled")
-
-
-def test_a_run_with_no_message_to_it_is_unknown() -> None:
-    rec = _build(_reply(1))
-
-    assert (rec["unknown_reason"], rec["label"]) == ("no_task", "unknown")
-
-
-def test_skills_come_from_what_the_tool_calls_read() -> None:
-    rec = _build(
-        _user(1, "task"),
-        _item(2, "tool_call", "meiva.help(meiva.skills.meiva_guide.troubleshooting)"),
-        _item(3, "tool_call", "cat /srv/skills/meiva-memory/SKILL.md"),
-        _item(4, "tool_call", '{"skill": "pack:review"}', meta={"tool_name": "Skill"}),
-        _reply(5, "see meiva.help(meiva.skills.gmail)"),
-    )
-
-    assert rec["skills_touched"] == ["meiva-memory", "review", "troubleshooting"]

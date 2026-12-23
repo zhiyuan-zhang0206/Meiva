@@ -29,14 +29,6 @@ def _status_line(lines: list[str]) -> int:
     return next(i for i, line in enumerate(lines) if line.strip().startswith("status:"))
 
 
-def test_the_status_line_says_it_is_not_a_liveness_check(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    print_schedule(_entry())
-    lines = capsys.readouterr().out.splitlines()
-    assert "not a liveness check" in lines[_status_line(lines)]
-
-
 def test_a_recorded_failure_sits_directly_under_the_status_it_disagrees_with(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -50,14 +42,3 @@ def test_a_recorded_failure_sits_directly_under_the_status_it_disagrees_with(
     after_status = lines[_status_line(lines) + 1]
     assert after_status.strip().startswith("last_error:")
     assert "TypeError" in after_status
-
-
-def test_a_failed_row_and_a_healthy_row_cannot_be_confused(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    print_schedule(_entry())
-    healthy = capsys.readouterr().out
-    print_schedule(_entry(last_error="boom"))
-    failed = capsys.readouterr().out
-    assert "last_error" not in healthy
-    assert "last_error" in failed

@@ -96,6 +96,24 @@ describe("SchedulesPanel", () => {
     await waitFor(() => expect(start).toHaveBeenCalledWith(target(2)));
   });
 
+  it("delete: a declined confirmation deletes nothing", async () => {
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
+    const remove = transport.nodeSchedules.delete.mockResolvedValue({ status: "deleted" });
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    window.confirm = confirm;
+    wrap(<SchedulesPanel />);
+
+    await screen.findByText("custom-nightly");
+    const button = screen.getByRole("button", { name: "Delete" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    // Only the confirmed second click reaches the host.
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(target(12)));
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it("run now: calls runNow when enabled and is disabled when paused", async () => {
     const paused = scheduleRow({
       id: 2,

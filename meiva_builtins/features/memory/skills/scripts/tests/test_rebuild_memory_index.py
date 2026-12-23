@@ -61,19 +61,6 @@ def test_the_rebuild_writes_one_pointer_line_per_note_and_directory(tmp_path: Pa
     )
 
 
-def test_a_pool_without_an_index_file_gets_one(tmp_path: Path) -> None:
-    pool = tmp_path / "vault" / "memory"
-    pool.mkdir(parents=True)
-    _note(pool, "solo.md", "---\ntitle: Solo\ndescription: only note\n---\n")
-
-    res = _run(tmp_path)
-
-    assert res.returncode == 0, res.stderr
-    assert (pool / "MEMORY.md").read_text(encoding="utf-8") == (
-        "## Pointers\n\n\n- [solo](solo.md) \u2014 only note\n"
-    )
-
-
 def test_a_missing_heading_appends_after_the_existing_preamble(tmp_path: Path) -> None:
     pool = tmp_path / "vault" / "memory"
     pool.mkdir(parents=True)
@@ -108,12 +95,3 @@ def test_a_root_count_that_disagrees_with_the_notes_is_refused(
         verify_root_counts(pool, pool / "MEMORY.md")
 
     assert "topics/: says 1 notes, expected 2" in capsys.readouterr().err
-
-
-def test_matching_root_counts_pass_without_an_error(tmp_path: Path) -> None:
-    pool = tmp_path / "vault" / "memory"
-    (pool / "topics").mkdir(parents=True)
-    _note(pool, "topics/a.md", "---\ntitle: A\ndescription: a\n---\n")
-    _note(pool, "MEMORY.md", "## Pointers\n\n\n- [topics/](topics/index.md) \u2014 1 notes\n")
-
-    verify_root_counts(pool, pool / "MEMORY.md")

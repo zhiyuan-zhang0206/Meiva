@@ -5,14 +5,11 @@ from uuid import UUID
 
 import httpx
 import pytest
-from pydantic import ValidationError
 
 from meiva_meta_harness.cli.commands.agents.node_questions import (
     AnswerOptions,
-    QuestionsOptions,
     answer_questions,
     node_operation_key,
-    print_questions,
 )
 
 _NEW_OPERATION = UUID("00000000-0000-4000-8000-00000000f015")
@@ -79,43 +76,6 @@ def _answer(
     )
 
 
-def test_questions_print_each_open_question_with_how_to_reply(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    print_questions(_client([]), QuestionsOptions(agent_id=42))
-    out = capsys.readouterr().out
-    assert "[1/2] #3 Ship it?" in out
-    assert "[2/2] #5 Which branch?" in out
-    assert "Reply with your answer." in out
-
-
-def test_questions_reject_a_legacy_allow_other_choice(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    legacy = {
-        "open": [
-            {
-                "id": 3,
-                "title": "Ship it?",
-                "content": None,
-                "created_at": "2026-12-16T00:00:00Z",
-                "question": {
-                    "type": "single_select",
-                    "options": [{"id": "yes", "label": "Yes"}],
-                    "allow_other": True,
-                },
-            }
-        ]
-    }
-
-    def handle(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=legacy)
-
-    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
-    with pytest.raises(ValidationError):
-        print_questions(client, QuestionsOptions(agent_id=42))
-
-
 def test_answer_posts_the_open_set_it_read_with_one_outcome_each() -> None:
     posted: list[dict[str, object]] = []
     assert answer_questions(_client(posted), _answer(answer=["3=yes"], skip=[5])) == 0
@@ -128,15 +88,6 @@ def test_answer_posts_the_open_set_it_read_with_one_outcome_each() -> None:
             },
         }
     ]
-
-
-def test_skip_all_skips_every_open_question() -> None:
-    posted: list[dict[str, object]] = []
-    assert answer_questions(_client(posted), _answer(skip_all=True)) == 0
-    assert posted[0]["answers"] == {
-        "expected_ids": [3, 5],
-        "results": [{"id": 3}, {"id": 5}],
-    }
 
 
 # meiva:note

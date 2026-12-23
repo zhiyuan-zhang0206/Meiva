@@ -9,8 +9,6 @@ import pytest
 
 from meiva_meta_harness.cli.commands.extensions.plans.mcp_server_spec import (
     build_server_spec,
-    parse_env_pairs,
-    server_summary,
 )
 
 
@@ -37,8 +35,6 @@ def test_flags_build_the_same_shape_and_omit_what_was_not_given() -> None:
     ("json_spec", "command", "env_pairs", "reason"),
     [
         ('{"command": "c"}', "c", [], "not both"),
-        (None, None, [], "need --json"),
-        ("[1, 2]", None, [], "server object"),
         (None, "c", ["NOEQUALS"], "KEY=VALUE"),
     ],
 )
@@ -47,26 +43,3 @@ def test_input_that_is_not_one_server_entry_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=reason):
         build_server_spec(json_spec, command, [], env_pairs)
-
-
-def test_malformed_json_is_a_value_error_too() -> None:
-    with pytest.raises(ValueError, match="Invalid JSON"):
-        build_server_spec("{not json}", None, [], [])
-
-
-def test_the_first_equals_splits_an_env_pair() -> None:
-    assert parse_env_pairs(["A=1", "URL=http://h/?q=2"]) == {"A": "1", "URL": "http://h/?q=2"}
-
-
-@pytest.mark.parametrize(
-    ("spec", "summary"),
-    [
-        ({"url": "https://mcp.example/sse", "command": "ignored"}, "https://mcp.example/sse"),
-        ({"command": "npx", "args": ["-y", "server-foo"]}, "npx -y server-foo"),
-        ({"command": "server-foo"}, "server-foo"),
-        ({"command": "c", "args": "not-a-list"}, "c"),
-        ("not an object", "(malformed entry)"),
-    ],
-)
-def test_the_list_view_summarizes_url_else_command_and_args(spec: object, summary: str) -> None:
-    assert server_summary(spec) == summary

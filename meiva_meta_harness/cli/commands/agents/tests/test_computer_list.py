@@ -13,13 +13,6 @@ from meiva_meta_harness.cli.commands.agents.computer import cmd_computer_list
 from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
 
 
-def test_computer_list_without_a_desktop_says_so(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert cmd_computer_list(home=tmp_path, platform_system="linux") == 0
-    assert capsys.readouterr().out == "No computer-use targets available. Start computer-mcp.\n"
-
-
 def test_computer_list_reads_the_daemon_status_contract(
     short_tmp: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

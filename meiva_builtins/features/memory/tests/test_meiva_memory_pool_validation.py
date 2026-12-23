@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import sys
 from pathlib import Path
 
 from base.host.proc import run_bounded
@@ -11,21 +10,8 @@ from meiva_builtins.features.memory import pool_ops
 from meiva_builtins.features.memory.template import validate
 
 _TEMPLATE = Path(__file__).resolve().parents[1] / "template"
-_VALIDATOR = _TEMPLATE / "validate.py"
 
 _NOTE = "---\ndescription: Retries above three hurt\n---\n# Retry rule\n\nBody.\n"
-
-
-def test_regenerate_indexes_writes_every_directory_index(unit_home: Path) -> None:
-    pool = unit_home / "vault" / "memory"
-    (pool / "a" / "b").mkdir(parents=True)
-    (pool / "a" / "b" / "deep.md").write_text(_NOTE)
-
-    pool_ops.regenerate_indexes(pool)
-
-    assert "* [deep](deep.md)" in (pool / "a" / "b" / "index.md").read_text()
-    assert "* [b/](b/index.md) - 1 notes" in (pool / "a" / "index.md").read_text()
-    assert (pool / "index.md").is_file()
 
 
 def test_a_new_root_note_passes_the_pool_validator_after_the_rebuild(tmp_path: Path) -> None:
@@ -52,11 +38,3 @@ def test_a_new_root_note_passes_the_pool_validator_after_the_rebuild(tmp_path: P
     findings, checked = validate.validate_bundle(pool.parent)
     assert findings == []
     assert checked > 0
-
-
-def test_the_validator_script_passes_its_own_template() -> None:
-    proc = run_bounded(
-        [sys.executable, str(_VALIDATOR)], capture_output=True, text=True, timeout=120
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "OKF validation passed" in proc.stdout

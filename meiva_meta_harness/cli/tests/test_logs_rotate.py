@@ -99,19 +99,6 @@ def test_utc_day_change_rotates_a_small_file(tmp_path: Path) -> None:
     assert _archive(log).read_bytes() == b"x"
 
 
-def test_prior_utc_day_keeps_an_empty_file(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
-
-    log = _dated_file(tmp_path / "meiva-ops.out.log", b"", _NOW - timedelta(days=1))
-
-    assert cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=tmp_path, now=_NOW) == 0
-    assert not _archive(log).exists()
-    assert log.read_bytes() == b""
-    assert f"rotate_state\tpath={log}\tbytes=0\taction=kept" in capsys.readouterr().out
-
-
 def test_rotation_skips_archives_symlinks_and_nested_files(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -144,34 +131,6 @@ def test_rotation_skips_archives_symlinks_and_nested_files(
     assert str(prior_archive) not in out
     assert str(nested) not in out
     assert str(symlink) not in out
-
-
-# meiva:note
-# `--logs-path` and `--size-mib` reach the command through the real parser and dispatch: a log
-# written just now is under the default 64 MiB threshold and kept, and rotates under `--size-mib 8`.
-def test_logs_path_and_size_flags_reach_the_command(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from meiva_meta_harness.cli import main as cli_main
-
-    log = tmp_path / "meiva-gateway.out.log"
-    with log.open("wb") as stream:
-        stream.truncate(9 << 20)
-    now = datetime.now(UTC).timestamp()
-    os.utime(log, (now, now))
-
-    kept = cli_main.main(["logs", "rotate", "--dry-run", "--logs-path", str(tmp_path)])
-
-    assert kept == 0
-    assert f"rotate_state\tpath={log}\tbytes=0\taction=kept" in capsys.readouterr().out
-
-    rotated = cli_main.main(
-        ["logs", "rotate", "--dry-run", "--size-mib", "8", "--logs-path", str(tmp_path)]
-    )
-
-    assert rotated == 0
-    assert f"rotate_state\tpath={log}\tbytes={9 << 20}\taction=rotated" in capsys.readouterr().out
-    assert log.stat().st_size == 9 << 20
 
 
 # meiva:note

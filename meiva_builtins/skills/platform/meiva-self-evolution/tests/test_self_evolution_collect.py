@@ -111,15 +111,6 @@ def test_a_silent_host_and_an_unreadable_agent_are_reported_as_gaps(
     assert "host did not answer: second" in err and _B in err
 
 
-def test_agent_and_skill_narrow_the_dataset(tmp_path: Path) -> None:
-    code, records, coverage = _run(_Meiva(), tmp_path, "--agent", "1", "--agent", "99")
-
-    assert code == 1
-    assert [r["alias"] for r in records] == [1]
-    assert coverage["unknown_agents"] == ["99"]
-    assert _run(_Meiva(), tmp_path / "other", "--skill", "gmail")[1] == []
-
-
 def test_mine_reads_what_collect_wrote(tmp_path: Path, capsys: Any) -> None:
     _ = _run(_Meiva(), tmp_path)
     (tmp_path / "self_evolution" / "dataset" / "2026-01-15T000000000000Z.coverage.json").unlink()

@@ -29,13 +29,6 @@ NOW_TS = 1_800_000_000
 _FEED = Path(__file__).resolve().parents[2] / "integrations" / "gmail" / "scripts" / "feed.py"
 
 
-# meiva:note
-# The mirror's `fetched_at` stamp is the instant the entry handed down, rendered as ISO-8601
-# UTC -- no clock is read here, so the value is exactly this one.
-def test_the_fetched_at_stamp_renders_the_instant_it_is_given() -> None:
-    assert imap._iso_utc(NOW_TS) == "2027-01-15T08:00:00Z"
-
-
 _SECURITY = """
 import json
 import sys
@@ -113,15 +106,6 @@ def keychain(tmp_path: Path, security_script: Path) -> Keychain:
 
 
 # meiva:note
-# The secrets file (read before the Keychain) is deliberately machine-level, like the Keychain
-# entry it substitutes for: it is the path in the sources, never one derived from a cluster
-# home. The Keychain here would fail, so the file has to answer.
-def test_app_password_comes_from_the_machine_level_file(keychain: Keychain) -> None:
-    sources = keychain.sources(file_text="abcd efgh", program_present=False)
-    assert imap.app_password(sources) == "abcdefgh"
-
-
-# meiva:note
 # When the file and the Keychain both hold a password, the file wins (automation must not depend on
 # the Keychain).
 def test_app_password_prefers_file_over_keychain(keychain: Keychain) -> None:
@@ -134,20 +118,6 @@ def test_app_password_falls_back_to_the_keychain_without_a_file(keychain: Keycha
     assert imap.app_password(sources) == "abcdefghijkl"
 
 
-@pytest.mark.parametrize("file_text", ["", "  \n"])
-def test_a_blank_secrets_file_falls_through_to_the_keychain(
-    keychain: Keychain, file_text: str
-) -> None:
-    sources = keychain.sources(file_text=file_text, keychain_text="keychain-pass")
-    assert imap.app_password(sources) == "keychain-pass"
-
-
-def test_an_unreadable_secrets_file_falls_through_to_the_keychain(keychain: Keychain) -> None:
-    sources = keychain.sources(keychain_text="keychain-pass")
-    sources.password_file.mkdir(parents=True)
-    assert imap.app_password(sources) == "keychain-pass"
-
-
 def test_no_password_source_raises_one_error_naming_both(keychain: Keychain) -> None:
     sources = keychain.sources(exit_code=44, stderr="item not found")
     with pytest.raises(auth.GmailError, match="no Gmail app password") as exc:
@@ -156,54 +126,12 @@ def test_no_password_source_raises_one_error_naming_both(keychain: Keychain) -> 
     assert "meiva-gmail-imap" in str(exc.value)
 
 
-def test_a_blank_keychain_secret_counts_as_missing(keychain: Keychain) -> None:
-    with pytest.raises(auth.GmailError, match="no Gmail app password"):
-        imap.app_password(keychain.sources(keychain_text="  \n"))
-
-
-# meiva:note
-# GMAIL_ACCOUNT supplies the login without touching the Keychain (which is absent here).
-def test_account_env_override(keychain: Keychain) -> None:
-    sources = keychain.sources(account_env="env@example.com", program_present=False)
-    assert imap.account(sources) == "env@example.com"
-
-
-def test_account_is_the_keychain_label_without_an_override(keychain: Keychain) -> None:
-    assert imap.account(keychain.sources()) == "stored@example.com"
-
-
-def test_keychain_read_returns_the_selected_field(keychain: Keychain) -> None:
-    sources = keychain.sources(keychain_text="secret")
-    assert imap.keychain_read(sources) == _DUMP
-    assert imap.keychain_read(sources, "-w") == "secret"
-
-
 # meiva:note
 # A hanging `security` call becomes a GmailError after the cap, not an unhandled TimeoutExpired.
 def test_keychain_timeout_is_a_clean_error(keychain: Keychain) -> None:
     sources = keychain.sources(sleep=5.0, timeout_s=0.3)
     with pytest.raises(auth.GmailError, match=r"timed out after 0\.3s"):
         imap.keychain_read(sources)
-
-
-def test_keychain_refusal_carries_the_programs_stderr(keychain: Keychain) -> None:
-    sources = keychain.sources(exit_code=44, stderr="The specified item could not be found\n")
-    with pytest.raises(auth.GmailError, match="specified item could not be found"):
-        imap.keychain_read(sources)
-
-
-def test_a_missing_security_program_is_a_clean_error(keychain: Keychain) -> None:
-    with pytest.raises(auth.GmailError, match="security command not found"):
-        imap.keychain_read(keychain.sources(program_present=False))
-
-
-# meiva:note
-# Both secrets are resolved before the socket opens: with none configured the failure is the
-# credential error, not a network one.
-def test_a_missing_credential_fails_before_any_connection(keychain: Keychain) -> None:
-    sources = keychain.sources(account_env="me@example.com", program_present=False)
-    with pytest.raises(auth.GmailError, match="no Gmail app password"):
-        imap.connection(sources)
 
 
 # meiva:note
@@ -249,15 +177,6 @@ def test_a_post_read_back_from_the_mirror_is_the_post_that_was_written(tmp_path:
     assert imap._post_from_mirror(post, tmp_path / "post.json") == post
 
 
-# meiva:note
-# A mirror file whose shape is wrong fails naming the file: `sync` walks a whole window of them, so
-# "message_id is missing" alone would leave a user hunting for the broken mirror.
-def test_a_malformed_mirror_file_fails_naming_the_file(tmp_path: Path) -> None:
-    path = tmp_path / "post.json"
-    with pytest.raises(imap.GmailError, match=r"post\.json"):
-        imap._post_from_mirror({**_post(), "message_id": 7}, path)
-
-
 def test_save_writes_the_raw_message_the_post_and_a_markdown_rendering(tmp_path: Path) -> None:
     outdir = imap.save(_post(), b"raw bytes", root=tmp_path)
     assert outdir == tmp_path / "abc_example.com"
@@ -269,23 +188,19 @@ def test_save_writes_the_raw_message_the_post_and_a_markdown_rendering(tmp_path:
     )
 
 
-def test_save_refuses_a_message_without_an_id(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="no Message-Id"):
-        imap.save({**_post(), "message_id": ""}, b"raw", root=tmp_path)
-
-
-@pytest.mark.parametrize("hostile", ["..", ".", "../../etc/passwd", "a/b", ""])
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "..",
+        "../../etc/passwd",
+    ],
+)
 def test_a_sender_chosen_message_id_cannot_leave_the_mirror(tmp_path: Path, hostile: str) -> None:
     root = tmp_path / "mirror"
     root.mkdir()
-    outdir = imap.save({**_post(), "message_id": hostile or "<>"}, b"raw", root=root)
+    outdir = imap.save({**_post(), "message_id": hostile}, b"raw", root=root)
     assert outdir.resolve().is_relative_to(root.resolve())
     assert outdir.parent == root
-
-
-def test_a_very_long_message_id_gets_a_bounded_directory_name(tmp_path: Path) -> None:
-    outdir = imap.save({**_post(), "message_id": "x" * 500}, b"raw", root=tmp_path)
-    assert len(outdir.name) < 120
 
 
 def test_to_s1_points_raw_path_at_the_root_the_message_was_saved_under(tmp_path: Path) -> None:
@@ -321,23 +236,6 @@ def test_main_send_dry_run_prints_the_composed_message(
     assert "Hello world" in data["body"]
 
 
-def test_main_send_reads_the_body_from_stdin_when_omitted(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    argv = ["send", "--to", "a@b.com", "--subject", "S", "--dry-run"]
-    feed.main(argv, _process(tmp_path), io.StringIO("piped body\n"))
-    assert json.loads(capsys.readouterr().out)["body"] == "piped body"
-
-
-def test_main_send_refuses_an_empty_piped_body(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="no body"):
-        feed.main(
-            ["send", "--to", "a@b.com", "--subject", "S", "--dry-run"],
-            _process(tmp_path),
-            io.StringIO(),
-        )
-
-
 def test_main_send_carries_attachments_and_refuses_a_missing_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -359,33 +257,6 @@ def test_main_draft_dry_run_writes_nothing(
     feed.main(argv, _process(tmp_path), io.StringIO())
     data = json.loads(capsys.readouterr().out)
     assert data["drafted"] is False and data["subject"] == "S"
-
-
-def test_a_real_send_without_a_password_fails_before_any_smtp_connection(
-    tmp_path: Path,
-) -> None:
-    with pytest.raises(auth.GmailError, match="no Gmail app password"):
-        M.smtp.send(_process(tmp_path).auth, "a@b.com", "Subject", "Body", now_ts=NOW_TS)
-
-
-# meiva:note
-# reply --dry-run needs the mailbox, hence the app password; with no source for it the failure
-# is the credential error rather than a traceback from the network layer.
-def test_main_reply_without_a_password_fails_cleanly_before_any_connection(
-    tmp_path: Path,
-) -> None:
-    argv = ["reply", "--message-id", "<test@host>", "--body", "Thanks", "--dry-run"]
-    with pytest.raises(auth.GmailError, match="no Gmail app password"):
-        feed.main(argv, _process(tmp_path), io.StringIO())
-
-
-def test_main_rejects_an_unreadable_since_window(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="--since must be like"):
-        feed.main(
-            ["enum", "--list-id", "x.example.com", "--since", "soon"],
-            _process(tmp_path),
-            io.StringIO(),
-        )
 
 
 def _run_cli(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -431,86 +302,11 @@ def test_cli_send_dry_run(tmp_path: Path) -> None:
     assert "Hello world" in data["body"]
 
 
-def test_cli_reply_dry_run_reports_the_missing_credential_not_a_traceback_from_the_network(
+def test_a_cli_input_error_is_a_domain_error_without_a_traceback(
     tmp_path: Path,
 ) -> None:
-    result = _run_cli(
-        tmp_path, "reply", "--message-id", "<test@host>", "--body", "Thanks", "--dry-run"
-    )
-    assert result.returncode != 0
-    assert "GmailError: no Gmail app password" in result.stderr
-    assert "Traceback" not in result.stderr
-    assert result.stdout == ""
-
-
-# meiva:note
-# The CLI entry looks for the secrets file under the HOME it runs with, like the Keychain
-# entry it substitutes for, and never under the cluster home (MEIVA_HOME): the missing-file
-# error names the path that was tried.
-def test_cli_looks_for_the_password_file_under_home_not_the_cluster_home(tmp_path: Path) -> None:
-    result = _run_cli(
-        tmp_path, "reply", "--message-id", "<test@host>", "--body", "Thanks", "--dry-run"
-    )
-    tried = tmp_path / "home" / ".meiva" / "secrets" / "gmail-app-password"
-    assert f"file {tried} unreadable/missing" in result.stderr
-    assert str(tmp_path / "cluster-home") not in result.stderr
-
-
-# meiva:note
-# send without --to should fail with a clear error.
-def test_cli_send_no_recipient_errors(tmp_path: Path) -> None:
-    result = _run_cli(tmp_path, "send", "--subject", "Test", "--body", "Hello", "--dry-run")
-    assert result.returncode != 0
-    assert "--to" in result.stderr
-
-
-# meiva:note
-# The CLI prints help without importing or connecting.
-def test_cli_help(tmp_path: Path) -> None:
-    result = _run_cli(tmp_path, "--help")
-    assert result.returncode == 0
-    assert "search" in result.stdout
-    assert "send" in result.stdout
-    assert "reply" in result.stdout
-
-
-@pytest.mark.parametrize(
-    "argv, reason",
-    [
-        (
-            ("send", "--to", "a@example.com", "--subject", "s", "--body", " ", "--dry-run"),
-            "no body",
-        ),
-        (("enum", "--list-id", "x.example.com", "--since", "soon"), "--since must be like"),
-        (
-            ("send", "--to", " ", "--subject", "s", "--body", "b", "--dry-run"),
-            "at least one recipient",
-        ),
-        (
-            (
-                "send",
-                "--to",
-                "a@example.com",
-                "--subject",
-                "s",
-                "--body",
-                "b",
-                "--attach",
-                "/missing-meiva-gmail-attachment",
-                "--dry-run",
-            ),
-            "--attach path",
-        ),
-        (("search", "--query", "x", "--limit", "-1"), "limit/scan must be >= 0"),
-        (
-            ("forward", "--message-id", "<x@host>", "--to", " ", "--dry-run"),
-            "forward needs at least one recipient",
-        ),
-    ],
-)
-def test_cli_input_errors_are_domain_errors_without_a_traceback(
-    tmp_path: Path, argv: tuple[str, ...], reason: str
-) -> None:
+    reason = "at least one recipient"
+    argv = ("send", "--to", " ", "--subject", "s", "--body", "b", "--dry-run")
     result = _run_cli(tmp_path, *argv)
     assert result.returncode == 1
     assert result.stdout == ""

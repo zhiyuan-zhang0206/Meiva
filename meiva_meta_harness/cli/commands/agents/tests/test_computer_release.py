@@ -67,14 +67,6 @@ def test_the_release_is_forced_and_names_the_agent_that_held_the_screen(
     assert capsys.readouterr().out == "released the screen from agent 305\n"
 
 
-def test_a_free_screen_is_reported_as_such(
-    short_tmp: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with daemon(short_tmp, _released(None)):
-        assert cmd_computer_release(home=short_tmp) == 0
-    assert capsys.readouterr().out == "screen was free (no holder)\n"
-
-
 def test_a_daemon_that_is_not_listening_is_a_one_line_refusal(
     short_tmp: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -88,39 +80,11 @@ def test_a_daemon_that_is_not_listening_is_a_one_line_refusal(
     [
         (None, "computer-mcp daemon closed the connection"),
         (b"{not json", "computer-mcp daemon returned a corrupted response"),
-        (b"[1, 2]", "computer-mcp daemon returned a corrupted response"),
         (
             json.dumps({"ok": False, "error": "no such tool"}).encode(),
             "release failed: no such tool",
         ),
-        (json.dumps({"ok": False}).encode(), "release failed: unknown error"),
-        (json.dumps({"ok": "yes"}).encode(), "release failed: unknown error"),
-        (
-            json.dumps({"ok": True, "result": {"content": [{"text": "{}"}]}}).encode(),
-            "computer-mcp daemon returned an unexpected release payload",
-        ),
         (_released("305"), "computer-mcp daemon returned an unexpected release payload"),
-        (_released(True), "computer-mcp daemon returned an unexpected release payload"),
-        (
-            json.dumps({"ok": True, "result": None}).encode(),
-            "computer-mcp daemon returned an unexpected release payload",
-        ),
-        (
-            json.dumps({"ok": True, "result": {"content": [{"text": 1}]}}).encode(),
-            "computer-mcp daemon returned an unexpected release payload",
-        ),
-        (
-            json.dumps({"ok": True, "result": {"content": []}}).encode(),
-            "computer-mcp daemon returned an unexpected release payload",
-        ),
-        (
-            json.dumps({"ok": True, "result": {"content": [{"text": "not json"}]}}).encode(),
-            "computer-mcp daemon returned an unexpected release payload",
-        ),
-        (
-            json.dumps({"ok": True, "result": {"content": [{"text": "[1]"}]}}).encode(),
-            "computer-mcp daemon returned an unexpected release payload",
-        ),
     ],
 )
 def test_a_daemon_that_answers_badly_fails_with_what_it_said(

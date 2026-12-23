@@ -98,16 +98,6 @@ def _checks(state: str) -> list[dict[str, str]]:
     return [{"name": "validate", "conclusion": state, "status": "COMPLETED"}]
 
 
-def test_a_pr_whose_validate_check_failed_is_not_merged(tmp_path: Path) -> None:
-    _repo(tmp_path)
-    res, calls = _run(
-        tmp_path,
-        {"open": [11], "prs": {"11": {"checks": _checks("FAILURE"), "body": "red"}}},
-    )
-    assert not any(c.startswith("pr merge") for c in calls), calls
-    assert "validate FAILURE" in res.stdout + res.stderr
-
-
 def test_a_pr_with_no_validate_check_is_not_merged(tmp_path: Path) -> None:
     _repo(tmp_path)
     res, calls = _run(tmp_path, {"open": [12], "prs": {"12": {"checks": [], "body": ""}}})

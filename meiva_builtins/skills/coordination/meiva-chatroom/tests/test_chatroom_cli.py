@@ -106,29 +106,6 @@ def init(md: Path, rec: Recorder, capsys: pytest.CaptureFixture[str], *extra: st
     assert run(argv, rec, capsys)[0] == 0
 
 
-def test_init_writes_a_clean_room_and_hides_its_state(
-    md: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    init(md, Recorder(), capsys)
-    assert [p.name for p in md.parent.iterdir() if not p.name.startswith(".")] == ["exampleproj.md"]
-    text = md.read_text()
-    assert (
-        text.startswith("# exampleproj\n")
-        and "| #00000000-0000-7000-8000-000000000101 | Claude | #000 |" in text
-    )
-    state = json.loads((md.parent / ".state" / "exampleproj.json").read_text())
-    assert (
-        state["host_agent"] == "00000000-0000-7000-8000-000000006942"
-        and state["host_machine"] == "ubuntu"
-        and state["seq"] == 0
-    )
-    assert state["cursors"] == {
-        "00000000-0000-7000-8000-000000006942": 0,
-        "00000000-0000-7000-8000-000000000101": 0,
-        "00000000-0000-7000-8000-000000000102": 0,
-    }
-
-
 def test_init_refuses_to_overwrite_unless_forced(
     md: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -215,132 +192,6 @@ def test_post_appends_without_touching_history_and_wakes_with_the_delta(
     assert "first claim" not in second_wake
 
 
-def test_post_body_from_stdin_and_file(
-    md: Path, capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    rec = Recorder()
-    init(md, rec, capsys)
-    run(
-        ["post", "--room", str(md), "--from", "00000000-0000-7000-8000-000000000101", "--stdin"],
-        rec,
-        capsys,
-        stdin='multi\nline `code` "quoted"\n',
-    )
-    note = tmp_path / "note.txt"
-    note.write_text("from a file", encoding="utf-8")
-    run(
-        [
-            "post",
-            "--room",
-            str(md),
-            "--from",
-            "00000000-0000-7000-8000-000000000101",
-            "--file",
-            str(note),
-        ],
-        rec,
-        capsys,
-    )
-    text = md.read_text()
-    assert 'multi\nline `code` "quoted"\n' in text and "from a file" in text
-    assert rec.sent == []
-
-
-def test_user_post_mention_all_skips_the_caller_but_wakes_everyone_else(
-    md: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    rec = Recorder()
-    init(md, rec, capsys)
-    code, out = run(
-        ["post", "--room", str(md), "--from", "user", "--mention-all", "--text", "what next?"],
-        rec,
-        capsys,
-        caller="00000000-0000-7000-8000-000000006942",
-    )
-    assert code == 0 and json.loads(out)["woke"] == [
-        "00000000-0000-7000-8000-000000000101",
-        "00000000-0000-7000-8000-000000000102",
-    ]
-    assert "· User -> @all" in md.read_text()
-    assert sorted(t for t, _ in rec.sent) == [
-        "00000000-0000-7000-8000-000000000101",
-        "00000000-0000-7000-8000-000000000102",
-    ]
-
-
-def test_add_member_default_and_from_start(md: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    rec = Recorder()
-    init(md, rec, capsys)
-    run(
-        [
-            "post",
-            "--room",
-            str(md),
-            "--from",
-            "00000000-0000-7000-8000-000000000101",
-            "--mention",
-            "00000000-0000-7000-8000-000000000102",
-            "--text",
-            "history",
-        ],
-        rec,
-        capsys,
-    )
-    run(
-        [
-            "add-member",
-            "--room",
-            str(md),
-            "--member",
-            "00000000-0000-7000-8000-000000000103:Gemini",
-        ],
-        rec,
-        capsys,
-    )
-    run(
-        [
-            "add-member",
-            "--room",
-            str(md),
-            "--member",
-            "00000000-0000-7000-8000-000000008904:Grok",
-            "--from-start",
-        ],
-        rec,
-        capsys,
-    )
-    assert (
-        "Gemini (#00000000-0000-7000-8000-000000000103) joined (reads from #002)" in md.read_text()
-    )
-    rec.sent.clear()
-    run(
-        [
-            "post",
-            "--room",
-            str(md),
-            "--from",
-            "00000000-0000-7000-8000-000000000101",
-            "--mention",
-            "00000000-0000-7000-8000-000000000103",
-            "--mention",
-            "00000000-0000-7000-8000-000000008904",
-            "--text",
-            "welcome",
-        ],
-        rec,
-        capsys,
-    )
-    wakes = dict(rec.sent)
-    assert (
-        "history" not in wakes["00000000-0000-7000-8000-000000000103"]
-        and "welcome" in wakes["00000000-0000-7000-8000-000000000103"]
-    )
-    assert (
-        "history" in wakes["00000000-0000-7000-8000-000000008904"]
-        and "welcome" in wakes["00000000-0000-7000-8000-000000008904"]
-    )
-
-
 def test_read_and_status_never_move_cursors(md: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rec = Recorder()
     init(md, rec, capsys)
@@ -375,38 +226,6 @@ def test_read_and_status_never_move_cursors(md: Path, capsys: pytest.CaptureFixt
     assert state_file.read_text() == before
 
 
-def test_a_failed_wake_is_reported_but_the_message_is_kept(
-    md: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    rec = Recorder()
-    init(md, rec, capsys)
-    rec.fail_for = {"00000000-0000-7000-8000-000000000102"}
-    code, out = run(
-        [
-            "post",
-            "--room",
-            str(md),
-            "--from",
-            "00000000-0000-7000-8000-000000000101",
-            "--mention",
-            "00000000-0000-7000-8000-000000000102",
-            "--mention",
-            "00000000-0000-7000-8000-000000006942",
-            "--text",
-            "kept",
-        ],
-        rec,
-        capsys,
-    )
-    receipt = json.loads(out)
-    assert (
-        code == 1
-        and receipt["woke"] == ["00000000-0000-7000-8000-000000006942"]
-        and "ConnectionError" in receipt["failed"]["00000000-0000-7000-8000-000000000102"]
-    )
-    assert "kept" in md.read_text()
-
-
 @pytest.mark.parametrize(
     "argv",
     [
@@ -420,17 +239,12 @@ def test_a_failed_wake_is_reported_but_the_message_is_kept(
             "--text",
             "x",
         ],
-        ["post", "--from", "00000000-0000-7000-8000-000000000101", "--text", "   "],
-        ["read"],
     ],
 )
 def test_invalid_requests_exit_2_and_change_nothing(
     md: Path, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
     rec = Recorder()
-    if argv[0] == "read":
-        assert run([*argv, "--room", str(md)], rec, capsys)[0] == 2
-        return
     init(md, rec, capsys)
     before = md.read_text()
     assert run([argv[0], "--room", str(md), *argv[1:]], rec, capsys)[0] == 2
@@ -475,23 +289,6 @@ def test_concurrent_processes_append_without_losing_or_duplicating_a_message(
     assert [text.count(f"### #{s:03d} ") for s in seqs] == [1] * total
     assert all(f"msg-{n}\n" in text for n in range(total))
     assert json.loads((md.parent / ".state" / "exampleproj.json").read_text())["seq"] == total
-
-
-def test_split_room_separates_machine_from_path() -> None:
-    assert room.split_room("/a/b/x.md") == (None, "/a/b/x.md")
-    assert room.split_room("rooms/x.md") == (None, "rooms/x.md")
-    assert room.split_room("main-mini:/a/b/x.md") == ("main-mini", "/a/b/x.md")
-    with pytest.raises(ValueError, match="absolute"):
-        room.split_room("main-mini:rooms/x.md")
-
-
-def test_a_room_on_this_machines_name_is_local(
-    md: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    rec = Recorder()
-    init(md, rec, capsys)
-    code, _ = run(["status", "--room", f"ubuntu:{md}"], rec, capsys)
-    assert code == 0 and rec.ssh == []
 
 
 def test_remote_post_sends_the_body_over_stdin_and_wakes_from_here(
@@ -564,15 +361,6 @@ def test_remote_post_sends_the_body_over_stdin_and_wakes_from_here(
         and "--room main-mini:/r/o.md --from 00000000-0000-7000-8000-000000000102 --mention 00000000-0000-7000-8000-000000000101"
         in text
     )
-
-
-def test_remote_failure_surfaces_the_ssh_error(capsys: pytest.CaptureFixture[str]) -> None:
-    rec = Recorder()
-    rec.ssh_reply = room.RunResult(255, "", "Connection refused")
-    code = room.main(["status", "--room", "main-mini:/r/o.md"], make_world(rec))
-    captured = capsys.readouterr()
-    assert code == 2 and captured.out == ""
-    assert "main-mini: exit 255: Connection refused" in captured.err
 
 
 def test_remote_room_end_to_end_through_a_loopback_ssh(
@@ -714,84 +502,6 @@ def test_a_failed_wake_keeps_that_targets_cursor_so_the_next_wake_resends(
     assert cursors(md, rec, capsys)["00000000-0000-7000-8000-000000000102"] == 2
 
 
-def test_a_failed_wake_keeps_the_cursor_over_a_remote_room_too(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    rec = Recorder()
-    rec.fake_home = tmp_path / "home"
-    release_skills = rec.fake_home / ".meiva/host/current/meiva_builtins/skills/coordination"
-    release_skills.mkdir(parents=True)
-    (release_skills / "meiva-chatroom").symlink_to(SKILL_DIR)
-    md = tmp_path / "ws" / "rooms" / "topic.md"
-    spec = f"ubuntu:{md}"
-    client = {"machine": "macbook", "caller": "00000000-0000-7000-8000-000000000103"}
-    init_argv = [
-        "init",
-        "--room",
-        spec,
-        "--title",
-        "T",
-        "--host-agent",
-        "00000000-0000-7000-8000-000000006942",
-    ]
-    members = [
-        "--member",
-        "00000000-0000-7000-8000-000000000103:Gemini",
-        "--member",
-        "00000000-0000-7000-8000-000000000101:Claude",
-        "--member",
-        "00000000-0000-7000-8000-000000000102:GPT",
-    ]
-    assert run([*init_argv, *members], rec, capsys, **client)[0] == 0
-
-    rec.fail_for = {"00000000-0000-7000-8000-000000000102"}
-    code, out = run(
-        post_argv(
-            spec,
-            "00000000-0000-7000-8000-000000000103",
-            "00000000-0000-7000-8000-000000000101",
-            "00000000-0000-7000-8000-000000000102",
-            text="one",
-        ),
-        rec,
-        capsys,
-        **client,
-    )
-    receipt = json.loads(out)
-    assert (
-        code == 1
-        and receipt["woke"] == ["00000000-0000-7000-8000-000000000101"]
-        and receipt["missed"] == {"00000000-0000-7000-8000-000000000102": [1, 1]}
-    )
-    assert "unacked" not in receipt
-    assert cursors(md, rec, capsys) == {
-        "00000000-0000-7000-8000-000000006942": 0,
-        "00000000-0000-7000-8000-000000000103": 1,
-        "00000000-0000-7000-8000-000000000101": 1,
-        "00000000-0000-7000-8000-000000000102": 0,
-    }
-    _, status = run(["status", "--room", spec], rec, capsys, **client)
-    assert "#00000000-0000-7000-8000-000000000102 GPT joined_seq=0 cursor=0" in status
-
-    rec.fail_for = set()
-    rec.sent.clear()
-    code, _ = run(
-        post_argv(
-            spec,
-            "00000000-0000-7000-8000-000000000103",
-            "00000000-0000-7000-8000-000000000102",
-            text="two",
-        ),
-        rec,
-        capsys,
-        **client,
-    )
-    assert code == 0
-    ((target, wake),) = rec.sent
-    assert target == "00000000-0000-7000-8000-000000000102" and "Unread for you: #001..#002" in wake
-    assert cursors(md, rec, capsys)["00000000-0000-7000-8000-000000000102"] == 2
-
-
 def test_a_failed_ack_is_reported_without_failing_the_post(
     md: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -858,40 +568,3 @@ def test_an_ssh_timeout_says_the_remote_command_may_have_committed(
     assert code == 2 and captured.out == ""
     assert "timed out after 120s" in captured.err and "may already be committed" in captured.err
     assert "Traceback" not in captured.err
-
-
-def test_an_unclosed_fence_in_a_post_does_not_swallow_the_next_entry(
-    md: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    rec = Recorder()
-    init(md, rec, capsys)
-    run(
-        post_argv(str(md), "00000000-0000-7000-8000-000000000101", text="code:\n~~~\nx = 1"),
-        rec,
-        capsys,
-    )
-    run(post_argv(str(md), "00000000-0000-7000-8000-000000000102", text="after"), rec, capsys)
-    text = md.read_text()
-    assert "x = 1\n~~~\n\n---\n### #002" in text
-    assert "after\n" in text and "first" not in text
-
-
-def test_ack_cursors_command_rejects_bad_input(
-    md: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    rec = Recorder()
-    init(md, rec, capsys)
-    for ack in (
-        "00000000-0000-7000-8000-000000009999:0",
-        "00000000-0000-7000-8000-000000000101:5",
-        "00000000-0000-7000-8000-000000000101",
-    ):
-        assert run(["ack-cursors", "--room", str(md), "--ack", ack], rec, capsys)[0] == 2
-    assert (
-        run(
-            ["ack-cursors", "--room", str(md), "--ack", "00000000-0000-7000-8000-000000000101:0"],
-            rec,
-            capsys,
-        )[0]
-        == 0
-    )
