@@ -641,6 +641,9 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
         record(transcript, {**tool_result, "step_index": 2})
         steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
         steps.append({"type": "CORTEX_STEP_TYPE_MCP_TOOL"})
+    elif command == "provider-error-after-background-reply":
+        background_notice(transcript)
+        record(transcript, {**planner_row("BACKGROUND DONE"), "step_index": 0})
     elif command != "provider-error-unrecorded":
         record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
     error = {
