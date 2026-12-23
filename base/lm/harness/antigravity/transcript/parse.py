@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -42,6 +43,13 @@ _PLANNER_NON_DONE_STATUSES = frozenset(
 )
 _INPUT_WIRE = "agy-input:"
 _MAX_STEP_CALL_CACHE = 1024
+# The CLI's own lines before a command's output: time stamps, a truncation notice, the exit code.
+# Anchored at the start so that the same words printed by a command are not read as the result.
+_EXIT_HEADER = re.compile(
+    r"\A(?:(?:Created|Completed) At:[^\n]*\n)*(?:[ \t]*\n)*"
+    r"(?:The tool's output was truncated[^\n]*\n\nHere is a preview[^\n]*\n(?:[ \t]*\n)?)?"
+    r"[ \t]*Command exited with code (-?\d+)"
+)
 
 
 def wire_id(key: str) -> str:
@@ -117,6 +125,19 @@ def _match_call(
     return state, state.calls[-1]
 
 
+def _generic_status(status: object, exit_code: object, text: str) -> ToolStatus:
+    """A command that exits nonzero still has a `DONE` row, so its exit code decides."""
+    if status in ("ERROR", "INVALID"):
+        return ToolStatus.ERROR
+    if status == "RUNNING":
+        return ToolStatus.BACKGROUND
+    if type(exit_code) is not int:
+        # Rows without the `exit_code` field say it only in the header above the output.
+        header = _EXIT_HEADER.match(text)
+        exit_code = 0 if header is None else int(header.group(1))
+    return ToolStatus.ERROR if exit_code else ToolStatus.OK
+
+
 def _parse_generic(
     state: ParseState,
     offset: int,
@@ -146,7 +167,7 @@ def _parse_generic(
             at=result_at,
             call_id=call.id,
             content=shown,
-            status=ToolStatus.ERROR if status in ("ERROR", "INVALID") else ToolStatus.OK,
+            status=_generic_status(status, row.get("exit_code"), text),
         ),
     )
 

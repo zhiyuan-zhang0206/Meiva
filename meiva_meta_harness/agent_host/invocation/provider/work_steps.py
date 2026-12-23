@@ -18,7 +18,7 @@ from base.lm.harness import (
     TurnStarted,
 )
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
-from base.lm.harness.session.transcript.entries import Order
+from base.lm.harness.session.transcript.entries import Order, ToolStatus
 from base.lm.harness.session.transcript.record_file import scrub
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
     ReplyPolicy,
@@ -235,6 +235,7 @@ class ProviderWorkSteps:
             DraftKind.TOOL_CALL_OUTPUT,
             key,
             f"Error\n{event.content}" if event.is_error else event.content,
+            tool_status=ToolStatus.ERROR if event.is_error else ToolStatus.OK,
             proven=output in self._proven,
         )
 
@@ -309,6 +310,7 @@ class ProviderWorkSteps:
         payload: str,
         *,
         tool: ToolUse | None = None,
+        tool_status: ToolStatus | None = None,
         pending: bool = False,
         proven: bool = False,
     ) -> None:
@@ -322,6 +324,7 @@ class ProviderWorkSteps:
             turn=None,
             tool_name=tool.name if tool else None,
             tool_input=tool.tool_input if tool else None,
+            tool_status=tool_status,
         )
         item = bounded_work_item(
             item_of(

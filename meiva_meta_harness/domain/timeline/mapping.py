@@ -188,7 +188,6 @@ def _provenance_meta_fields(
     session_id: str | None,
     provider_turn_id: str | None,
     tool_use_id: str | None,
-    tool_is_error: bool | None,
     reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
 ) -> dict[str, object]:
     effective_reply_mode = reply_mode if reply_mode is not None else item.reply_mode
@@ -197,7 +196,7 @@ def _provenance_meta_fields(
         ("browser_send_id", item.browser_send_id or None),
         ("tool_name", item.source if item.kind == "tool_call" and item.source else None),
         ("tool_use_id", tool_use_id or None),
-        ("tool_is_error", tool_is_error),
+        ("tool_is_error", item.tool_is_error),
         ("reply_mode", effective_reply_mode),
         ("non_human_wake", item.non_human_wake),
         ("explicit_visibility", item.explicit_visibility),
@@ -215,7 +214,6 @@ def _item_meta_from_timeline_item(
     session_id: str | None,
     provider_turn_id: str | None,
     tool_use_id: str | None = None,
-    tool_is_error: bool | None = None,
     reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
 ) -> TimelineItemMeta:
     fields = {
@@ -226,7 +224,6 @@ def _item_meta_from_timeline_item(
             session_id=session_id,
             provider_turn_id=provider_turn_id,
             tool_use_id=tool_use_id,
-            tool_is_error=tool_is_error,
             reply_mode=reply_mode,
         ),
     }
@@ -244,7 +241,6 @@ def timeline_item_write_from_item(
     session_id: str | None = None,
     provider_turn_id: str | None = None,
     tool_use_id: str | None = None,
-    tool_is_error: bool | None = None,
     body_state: TimelineBodyState = TimelineBodyState.AVAILABLE,
     reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
 ) -> TimelineItemWrite:
@@ -283,7 +279,6 @@ def timeline_item_write_from_item(
             session_id=session_id,
             provider_turn_id=provider_turn_id,
             tool_use_id=tool_use_id,
-            tool_is_error=tool_is_error,
             reply_mode=reply_mode,
         ),
     )

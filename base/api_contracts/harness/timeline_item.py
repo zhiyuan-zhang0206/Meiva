@@ -114,6 +114,10 @@ class TimelineItem(BaseModel):
     # SDK calls the block really executed (the runtime tally, read from its
     # exec_output ToolMessage's `sdk_calls`; None until that lands / other kinds).
     sdk_calls: list[SdkCall] | None = None
+    # Whether the call a `tool_call_output` answers failed: an error, a refusal or an
+    # interruption. None on other kinds, and while the outcome is unknown (still running,
+    # moved to the background, never run, or written by a source that did not record it).
+    tool_is_error: bool | None = Field(default=None, exclude_if=_omitted_when_none)
 
 
 class ResolvedTimelineBody(BodyIdentity):
