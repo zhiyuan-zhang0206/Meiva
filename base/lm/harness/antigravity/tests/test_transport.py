@@ -882,6 +882,20 @@ async def test_an_error_kept_out_of_the_transcript_fails_the_turn(
         await harness.stop()
 
 
+@pytest.mark.parametrize("command", ["background-error", "background-error-late-reply"])
+async def test_a_background_error_does_not_fail_an_answered_turn(
+    tmp_path: Path, command: str
+) -> None:
+    seed_replay_history(tmp_path)
+    harness = await start(tmp_path, resume="conv-acp")
+    try:
+        await harness.session.deliver([HarnessInput.of("first", command)])
+        ended = await harness.wait_for(lambda e: isinstance(e, TurnCompleted | TurnFaulted))
+        assert isinstance(ended, TurnCompleted) and ended.text == "OK"
+    finally:
+        await harness.stop()
+
+
 @pytest.mark.parametrize("extra_args", [(), ("--test-terminal-before-steer",)])
 async def test_an_error_releases_a_steer_that_the_transcript_does_not_hold(
     tmp_path: Path, extra_args: tuple[str, ...]

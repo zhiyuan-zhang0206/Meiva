@@ -45,6 +45,7 @@ from base.lm.harness.antigravity.tests.fake_wire import (
 def steps_after(request: object) -> bytes:
     if (body := Path("steps-body")).exists():
         return body.read_bytes()
+    Path("steps-read").touch()
     offset = request.get("stepOffset") if is_object_dict(request) else None
     file = Path("steps.json")
     steps: object = object_of(json.loads, file.read_text()) if file.exists() else list[object]()
@@ -662,9 +663,34 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
     result(request, usage=False)
 
 
+def background_error_after_reply(transcript: Path, request: int, command: str) -> None:
+    """An answered prompt, and a background run that fails right after it. The reply reaches the
+    transcript before the stop, or only once the steps were read."""
+    record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
+
+    def reply() -> None:
+        record(transcript, {**planner_row("OK"), "step_index": 1})
+        notice = f"[Message] timestamp={STAMP} sender={SID}/task-1 priority=0 content=done"
+        record(transcript, {"type": "SYSTEM_MESSAGE", "content": notice, "step_index": 2})
+
+    if command == "background-error-late-reply":
+        after_release(Path("steps-read"), reply)
+    else:
+        reply()
+    kinds = ("USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE")
+    steps: list[dict[str, object]] = [{"type": f"CORTEX_STEP_TYPE_{kind}"} for kind in kinds]
+    error = {"shortError": "EXHAUSTED (code 429): Quota reached."}
+    steps.append({"type": "CORTEX_STEP_TYPE_ERROR_MESSAGE", "errorMessage": {"error": error}})
+    _ = Path("steps.json").write_text(json.dumps(steps))
+    message("OK")
+    result(request)
+
+
 def regular_prompt(transcript: Path, request: int, command: str) -> None:
     if command.startswith("fresh-"):
         fresh_prompt(transcript, request, command)
+    elif command.startswith("background-error"):
+        background_error_after_reply(transcript, request, command)
     elif command.startswith("provider-error"):
         provider_error(transcript, request, command)
     elif command == "transcript-error":

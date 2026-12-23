@@ -35,10 +35,11 @@ quota, an unsupported region or an unknown model. On 1.6.3 the CLI then answers
 `end_turn`, streams the error as reply text, and writes no transcript row for it.
 Only the conversation's steps hold the error. So when the latest request returns
 `end_turn`, the adapter reads the steps after the last transcript row
-(`GetCascadeTrajectorySteps`), unless the transcript ends in the final reply to
-the latest input. If the last step is an error, the turn fails with the CLI's own
-`shortError`. An error step with a later step was retried and does not fail the
-turn. An input of the failed turn that the transcript does not hold is reported
+(`GetCascadeTrajectorySteps`), unless the transcript holds a final reply to the
+latest input. If the last of these steps is an error and none is a model reply,
+the turn fails with the CLI's own `shortError`. A model reply among them means
+that the CLI retried the error, or that the prompt was answered and a background
+run failed after it. An input of the failed turn that the transcript does not hold is reported
 lost after the fault, so the host offers it again. If the steps cannot be read,
 the stop is handled as a normal one.
 

@@ -391,13 +391,19 @@ class AgyTransport:
         return await read_trajectory(server, target_conversation, client=self._http_client())
 
     async def run_error(self, *, step_offset: int) -> str | None:
-        """Why the conversation's last run ended, when an error at or after `step_offset` ended it."""
+        """Why the run ended whose record stops before `step_offset`, when an error ended it.
+
+        A model reply among these steps means that the run went on after an error it retried, or
+        that it was answered and the error is a later background run's."""
         server, conversation = await self._rpc_target(None)
         steps = await read_trajectory_steps(
             server, conversation, step_offset=step_offset, client=self._http_client()
         )
-        # agy retries some errors in place and goes on, so an earlier error step does not end a run.
-        if not steps or steps[-1].kind != "CORTEX_STEP_TYPE_ERROR_MESSAGE":
+        if (
+            not steps
+            or steps[-1].kind != "CORTEX_STEP_TYPE_ERROR_MESSAGE"
+            or any(step.kind == "CORTEX_STEP_TYPE_PLANNER_RESPONSE" for step in steps)
+        ):
             return None
         return steps[-1].error or "Antigravity ended the turn with an error and gave no reason."
 
