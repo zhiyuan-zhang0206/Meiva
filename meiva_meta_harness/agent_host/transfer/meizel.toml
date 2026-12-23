@@ -1,0 +1,13 @@
+exports = ["manifest.py", "pack.py", "place.py", "receive.py", "snapshot.py", "staging.py", "tests"]
+
+[uses]
+"pack.py" = ["manifest.py", "tree.py"]
+"place.py" = ["manifest.py", "staging.py", "tree.py"]
+"receive.py" = ["manifest.py", "staging.py", "tree.py"]
+"snapshot.py" = ["tree.py"]
+"staging.py" = ["manifest.py", "tree.py"]
+"tests" = ["manifest.py", "pack.py", "place.py", "receive.py", "snapshot.py", "staging.py"]
+
+[purity]
+"__init__.py" = "strict"
+"manifest.py" = "strict"

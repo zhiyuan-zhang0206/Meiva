@@ -1,4 +1,4 @@
-exports = ["daemon", "history", "invocation", "lifecycle"]
+exports = ["daemon", "history", "invocation", "lifecycle", "transfer"]
 
 [purity]
 "__init__.py" = "strict"

@@ -1,0 +1,28 @@
+"""Copy a directory of Agent databases into one that can be packed."""
+
+import shutil
+import stat
+from pathlib import Path
+
+from base.db.sqlite.schema import copy_database
+
+from .tree import walk
+
+_DATABASE = ".db"
+_SIDE_FILES = (".db-wal", ".db-shm")
+
+
+def snapshot(source: Path, target: Path) -> None:
+    """Copy `source` to the new directory `target`: each SQLite database through its backup API,
+    which includes what is still in its WAL, and every other file as it is."""
+    for relative, path, found in walk(source):
+        copy = target / relative
+        if stat.S_ISDIR(found.st_mode):
+            copy.mkdir(mode=0o700)
+        elif path.name.endswith(_SIDE_FILES):
+            continue
+        elif path.name.endswith(_DATABASE) and stat.S_ISREG(found.st_mode):
+            copy_database(path, copy)
+            copy.chmod(stat.S_IMODE(found.st_mode))
+        else:
+            _ = shutil.copy2(path, copy, follow_symlinks=False)
