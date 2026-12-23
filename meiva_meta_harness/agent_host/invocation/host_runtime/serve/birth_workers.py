@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, MutableSet
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -41,7 +41,7 @@ class BirthWorkers:
     roster: dict[UUID, Harness]
     workers: dict[UUID, WorkerIdentity]
     workspaces: dict[UUID, Path]
-    bridge_agents: set[UUID]
+    bridge_agents: MutableSet[UUID]
     lanes: dict[UUID, asyncio.Task[None]] = field(default_factory=dict[UUID, asyncio.Task[None]])
 
     def start_active(self, client_run: frozenset[UUID]) -> None:

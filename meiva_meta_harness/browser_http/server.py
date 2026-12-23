@@ -26,7 +26,7 @@ from meiva_meta_harness.host.net.browser_origins import local_browser_origins
 
 from .app import CallHost, build_browser_fastapi_app, with_release_header
 from .file_media import AnswerCutShortError, OpenFileStream
-from .live_chat import OpenConversationStream
+from .live_chat import OpenConversationStream, OpenRosterStream
 
 _log = logging.getLogger(__name__)
 _SHUTDOWN_TIMEOUT_S = 5.0
@@ -242,6 +242,7 @@ def build_browser_listener_app(
     mcp_router: APIRouter,
     clock: Clock,
     open_conversation: OpenConversationStream | None = None,
+    open_roster: OpenRosterStream | None = None,
     open_file: OpenFileStream | None = None,
     move_command: ServedRoute | None = None,
     local_mcp_router: APIRouter | None = None,
@@ -268,6 +269,7 @@ def build_browser_listener_app(
         web_upstream_port=browser.web_upstream_port,
         updating=browser.updating,
         open_conversation=open_conversation,
+        open_roster=open_roster,
         open_file=open_file,
         move_command=move_command,
     )
@@ -282,6 +284,7 @@ async def maybe_start_browser_server(
     mcp_router: APIRouter,
     clock: Clock,
     open_conversation: OpenConversationStream | None = None,
+    open_roster: OpenRosterStream | None = None,
     open_file: OpenFileStream | None = None,
     move_command: ServedRoute | None = None,
     local_mcp_router: APIRouter | None = None,
@@ -295,6 +298,7 @@ async def maybe_start_browser_server(
         mcp_router=mcp_router,
         clock=clock,
         open_conversation=open_conversation,
+        open_roster=open_roster,
         open_file=open_file,
         move_command=move_command,
         local_mcp_router=local_mcp_router,

@@ -4,7 +4,6 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
-from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Literal, Protocol, Self
 from uuid import UUID
@@ -30,16 +29,17 @@ from base.api_contracts.conversation.live_chat import (
 from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    RosterCache,
     not_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     one_per_key,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import no_alias
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
+    AgentRecord,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     on_user_roster,
-    read_user_choice,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
     RosterFocus,
@@ -63,12 +63,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
-    AgentRoute,
     ClusterLiveness,
     ReadWorkerObservations,
     solve_agent,
     visible_roster,
 )
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
@@ -77,6 +77,7 @@ from meiva_meta_harness.domain.peer_contract.trust import (
     canonical_json,
 )
 from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
+from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 type LocalNotificationSnapshot = Callable[[], Awaitable[NotificationSnapshot]]
 
@@ -140,6 +141,17 @@ class ReadActivity(Protocol):
         include_schedules: bool,
         include_workers: bool = False,
     ) -> LiveUserAgent | None: ...
+
+
+class ReadActivities(Protocol):
+    async def __call__(
+        self,
+        agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        *,
+        include_schedules: bool,
+        include_workers: bool = False,
+    ) -> tuple[LiveUserAgent, ...]: ...
 
 
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -238,14 +250,13 @@ class HostLocalAPI:
     apply: ApplyUser
     local_agents: Callable[[], Sequence[UUID]]
     activity: ReadActivity
+    activities: ReadActivities
+    records: Callable[[Sequence[UUID]], Awaitable[Mapping[UUID, AgentRecord]]]
     local_children: ReadWorkerObservations
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     alias_for: Callable[[UUID], int | None] = no_alias
     agent_rows: ReadAgentRows | None = None
     local_notifications: LocalNotificationSnapshot | None = None
-    roster_choices: RosterCache[tuple[UUID, bool | None]] = field(
-        default_factory=RosterCache[tuple[UUID, bool | None]], init=False
-    )
 
     @property
     def node(self) -> str:
@@ -285,7 +296,7 @@ class HostLocalAPI:
         except ValueError:
             return _error_answer(400, "user live roster takes only a focus")
         try:
-            local = await self.local_roster(focus)
+            local = await self.local_roster(*(() if focus is None else (focus,)))
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return roster_unavailable()
         return roster_answer(focus, (local,), ())
@@ -387,22 +398,28 @@ class HostLocalAPI:
     # A roster answer grows with what it shows, not with the registry: it carries the birth
     # edges above the Agents it mentions, and every nesting (the user writes those one by one).
     # A chain that leaves this Host is finished by the reader, which asks `local_births`.
-    async def local_roster(self, focus: RosterFocus | None) -> LocalRosterSnapshot:
-        slots = asyncio.Semaphore(8)
+    async def local_roster(self, *focuses: RosterFocus) -> LocalRosterSnapshot:
+        """This Host's own rows; `focuses` are listed even if hidden."""
+        return (await self.read_roster(*focuses))[0]
 
-        async def row(route: AgentRoute) -> LiveUserAgent | None:
-            async with slots:
-                return await self.activity(
-                    route.agent,
-                    live_operations(),
-                    include_schedules=True,
-                    include_workers=True,
-                )
+    def read_node_schedules(self) -> str:
+        """The schedules that belong to the Host rather than to an Agent, as one value to compare."""
+        node = self.writes.node
+        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
+            return repr(read_schedules(conn))
 
+    async def read_roster(
+        self, *focuses: RosterFocus
+    ) -> tuple[LocalRosterSnapshot, Mapping[UUID, AgentRecord]]:
+        """`local_roster`, with what every local Agent's database said on the way."""
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
-            routes = await self._local_routes(focus)
-            results = await asyncio.gather(*(row(route) for route in routes))
-            agents = tuple(item for item in results if item is not None)
+            records = await self.records(self._agents_here())
+            agents = await self.activities(
+                self._listed_agents(records, focuses),
+                live_operations(),
+                include_schedules=True,
+                include_workers=True,
+            )
             birth, nested = await asyncio.to_thread(self._local_links)
             linked = effective_parents(birth, nested)
             tops = set(linked.values()) - linked.keys() - {a.agent for a in agents}
@@ -413,7 +430,7 @@ class HostLocalAPI:
             workers = await self.local_children(*roots) if roots else ()
             named = {*named_agents(agents, workers), *nested, *nested.values()}
             known = await asyncio.to_thread(self._births_above, named, birth)
-        return LocalRosterSnapshot(
+        snapshot = LocalRosterSnapshot(
             node=self.node,
             agents=agents,
             workers=workers,
@@ -421,6 +438,7 @@ class HostLocalAPI:
             nested=nested,
             parentless=tuple(sorted(child for child, parent in known.items() if parent is None)),
         )
+        return snapshot, records
 
     async def local_births(self, agents: Set[UUID]) -> dict[UUID, UUID | None]:
         """Who created `agents` and the Agents above them, as far as this Host knows."""
@@ -440,33 +458,20 @@ class HostLocalAPI:
     # meiva:note
     # The roster's own rows: every local Agent except hidden workers, which reach the roster as
     # their parent's worker observations instead. A host carries thousands of finished hidden
-    # workers; reading each one's activity row overran the roster deadline, so the local node
-    # reported itself incomplete in its own answer. The user's choice is therefore read in the
-    # cached roster pass. The user's focus is listed even if hidden.
-    async def _local_routes(self, focus: RosterFocus | None) -> list[AgentRoute]:
-        agents = self._agents_here()
-
-        def project(agent: UUID, conn: Connection, _state: object) -> tuple[UUID, bool | None]:
-            return agent, read_user_choice(conn)
-
-        choices = await asyncio.to_thread(
-            lambda: list(
-                self.writes.read_roster_snapshots(agents, project, cache=self.roster_choices)
-            )
-        )
-
+    # workers, so only the listed ones get a row. The user's focus is listed even if hidden.
+    def _listed_agents(
+        self, records: Mapping[UUID, AgentRecord], focuses: Sequence[RosterFocus]
+    ) -> tuple[UUID, ...]:
         def listed(agent: UUID, *, choice: bool | None) -> bool:
             identity = self.workers.get(agent)
             born = identity is None or identity.born_displayed
             if on_user_roster(born_displayed=born, choice=choice):
                 return True
-            return focus is not None and focus.matches(agent, self.alias_for(agent))
+            return any(focus.matches(agent, self.alias_for(agent)) for focus in focuses)
 
-        return [
-            AgentRoute(agent, self.node)
-            for agent, choice in choices
-            if listed(agent, choice=choice)
-        ]
+        return tuple(
+            agent for agent, record in records.items() if listed(agent, choice=record.choice)
+        )
 
 
 def _solve_nested(
@@ -520,13 +525,13 @@ def roster_focus(raw: bytes) -> RosterFocus | None:
             raise ValueError("user live roster takes only a focus")
 
 
-def roster_answer(
+def roster_rows(
     focus: RosterFocus | None,
     snapshots: tuple[LocalRosterSnapshot, ...],
-    unavailable_hosts: tuple[str, ...],
     births: Mapping[UUID, UUID | None] | None = None,
-) -> JSONAnswer:
-    """`births` adds what was asked for beyond the snapshots' own edges."""
+) -> list[dict[str, object]]:
+    """The visible list of what the Hosts said. `births` adds what was asked for beyond the
+    snapshots' own edges."""
     birth = {child: parent for child, parent in (births or {}).items() if parent is not None}
     nested: dict[UUID, UUID] = {}
     for snapshot in snapshots:
@@ -553,14 +558,22 @@ def roster_answer(
         or (shown := current.get(item.worker.agent)) is None
         or shown.node == snapshot.node
     )
-    agents = visible_roster(
+    return visible_roster(
         nest_rows(dict(sorted(current.items())), parents, nested),
         nest_observations(workers, parents, nested),
         focus=focus,
         parent_links=parents,
     )
+
+
+def roster_answer(
+    focus: RosterFocus | None,
+    snapshots: tuple[LocalRosterSnapshot, ...],
+    unavailable_hosts: tuple[str, ...],
+    births: Mapping[UUID, UUID | None] | None = None,
+) -> JSONAnswer:
     roster = AgentRosterPage[dict[str, object]](
-        agents=tuple(agents),
+        agents=tuple(roster_rows(focus, snapshots, births)),
         unavailable_hosts=unavailable_hosts,
     )
     return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
@@ -580,6 +593,8 @@ def build_local_api(
         apply,
         local_agents,
         activity.read,
+        activity.read_many,
+        activity.records_of,
         activity.children,
         workers=activity.workers,
         alias_for=activity.alias_for,

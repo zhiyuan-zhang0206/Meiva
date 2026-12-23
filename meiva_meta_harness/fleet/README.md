@@ -71,6 +71,28 @@ request may have taken effect). Nothing is retried or sent later.
 one of them, chosen by freshness and content so every Host picks the same, and
 log a warning.
 
+## The held Agent list
+
+`GET /api/chat/live/agents/stream` ([roster_stream](user/roster_stream.py)) is the
+Agent list as a stream that a page keeps open. Each Host owns its own part and is read from
+as such (`stream_owner`), but the reply stays open and says again what changed.
+
+- The first `roster` frame is the whole list (`reset`), later ones carry changed rows and
+  `removed` ones. `hosts` gives each Host's change count and release. For notifications and
+  schedules the stream only sends `changed`; the page reads them through their own routes.
+- The page's Host holds one stream to every other Host, however many pages are open, and
+  ends them a few seconds after the last page leaves. A peer passes on nobody else's part.
+- What a peer said lasts as long as its stream. A Host that does not answer leaves the
+  list, is named in `unavailable_hosts`, and is dialled again with a growing delay.
+- A Host reads nothing on a schedule. It reads again when one of its databases commits, when
+  an in-memory source of a row changes
+  ([roster_changes](../agent_host/invocation/roster_changes.py)), or when something shown
+  expires. A new in-memory source must report its writes there.
+- Opening a stream to a peer, or receiving one, is how two Hosts learn of each other again,
+  so both ends then retry what waits for a Host, such as an alias.
+- A browser allows six HTTP/1.1 connections to one origin. The list stream holds one of
+  them and an open conversation another, in each tab; a hidden page closes its streams.
+
 ## Delivery semantics
 
 **Effectively-once** means repeated delivery of the same operation and

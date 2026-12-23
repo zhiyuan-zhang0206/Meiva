@@ -16,6 +16,8 @@ type OpenConversationStream = Callable[
     [UUID | int, int | None], AbstractAsyncContextManager[AsyncIterator[bytes]]
 ]
 
+type OpenRosterStream = Callable[[str | None], AbstractAsyncContextManager[AsyncIterator[bytes]]]
+
 _HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 
 
@@ -43,7 +45,7 @@ def parse_after_rev(request: Request) -> int | None:
     return None if raw is None else _parse_cursor_int(raw)
 
 
-class _ConversationResponse(StreamingResponse):
+class _HeldResponse(StreamingResponse):
     def __init__(self, frames: AsyncGenerator[bytes], upstream: AsyncExitStack) -> None:
         super().__init__(frames, media_type="text/event-stream", headers=_HEADERS)
         self.upstream = upstream
@@ -76,7 +78,27 @@ async def stream_live_chat(
             upstream = await stack.enter_async_context(opener(agent, after_rev))
         except ConversationStreamUnavailableError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
-        return _ConversationResponse(
+        return _HeldResponse(
+            _frames(upstream, lambda: asyncio.to_thread(authorized, request), updating),
+            stack.pop_all(),
+        )
+
+
+async def stream_roster(
+    request: Request,
+    opener: OpenRosterStream | None,
+    focus: str | None,
+    authorized: Callable[[Request], bool],
+    updating: asyncio.Event,
+) -> StreamingResponse:
+    if updating.is_set() or opener is None:
+        raise HTTPException(503, "The Agent list stream is unavailable")
+    async with AsyncExitStack() as stack:
+        try:
+            upstream = await stack.enter_async_context(opener(focus))
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid Agent focus") from exc
+        return _HeldResponse(
             _frames(upstream, lambda: asyncio.to_thread(authorized, request), updating),
             stack.pop_all(),
         )

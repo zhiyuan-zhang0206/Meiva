@@ -230,6 +230,7 @@ skill-script-patterns = [
 # machinery. The exemption covers state only; a thread or task a facade starts is still reported.
 [ambient-state.sink-facades]
 "meiva_harness/agent/graph/node_log/_lifecycle.py" = "snapshot cursor and node-exit aggregate buffered for the log/event stream; written by node exits, read only by the flush that emits them"
+"base/db/sqlite/commit_signal.py" = "who hears database commits: written by the one module that opens SQLite for writing, so no write site can leave a change unheard"
 "base/log/process.py" = "the concrete loguru startup and sink facade: its idempotency guard is read only by process logging initialization"
 "base/telemetry/emitter.py" = "the per-process facts bound once at the boot seam (the clock metered usage is stamped with, the agent an exec child runs for) and the best-effort failure counters read only by their reporter"
 

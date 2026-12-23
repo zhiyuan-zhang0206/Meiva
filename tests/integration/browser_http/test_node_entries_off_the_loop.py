@@ -107,6 +107,7 @@ async def _walk_the_pages(walk: _Walk) -> None:
         entry.AGENT_FILES,
         entry.COMMANDS,
         entry.CHAT_LIVE_AGENTS,
+        entry.CHAT_LIVE_AGENTS_STREAM,
         entry.NOTIFICATIONS,
         entry.STATUS_LIVE,
         entry.STATUS_BALANCES,

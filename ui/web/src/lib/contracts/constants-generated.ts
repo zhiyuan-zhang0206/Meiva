@@ -85,6 +85,7 @@ export const AGENT_INBOX = "/api/agents/{agent}/inbox";
 export const AGENT_VIEW = "/api/agents/{agent}/view";
 export const COMMANDS = "/api/commands";
 export const CHAT_LIVE_AGENTS = "/api/chat/live/agents";
+export const CHAT_LIVE_AGENTS_STREAM = "/api/chat/live/agents/stream";
 export const NOTIFICATIONS = "/api/notifications";
 export const ATTENTION_FOCUS = "/api/attention/focus";
 export const STATUS_LIVE = "/api/status/live";

@@ -1,5 +1,6 @@
 """Which Agents this host has, as its registry records them."""
 
+import json
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -41,33 +42,31 @@ class Hosted:
 def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, Hosted]:
     """The listed Agents this host has; an Agent on no row here is absent."""
     found: dict[UUID, Hosted] = {}
-    for agent in agents:
-        row = object_of(
-            conn.execute(
-                "SELECT json_extract(entry_json, '$.activate'), runner, "
-                "json_extract(entry_json, '$.harness'), "
-                "json_extract(entry_json, '$.moving.target') FROM host_agent_registry "
-                "WHERE agent_uuid = ?",
-                (str(agent),),
-            ).fetchone
-        )
-        match row:
-            case None:
-                continue
+    wanted = {str(agent): agent for agent in agents}
+    rows: list[object] = conn.execute(
+        "SELECT agent_uuid, json_extract(entry_json, '$.activate'), runner, "
+        "json_extract(entry_json, '$.harness'), "
+        "json_extract(entry_json, '$.moving.target') FROM host_agent_registry "
+        "WHERE agent_uuid IN (SELECT value FROM json_each(?))",
+        (json.dumps(list(wanted)),),
+    ).fetchall()
+    for values in rows:
+        match values:
             case (
-                0 | 1,
+                str() as ident,
+                int() as activate,
                 str() as runner,
                 str() | None as harness,
                 str() | None as moving_to,
-            ):
-                found[agent] = Hosted(
-                    row == (1, runner, harness, moving_to),
+            ) if activate in (0, 1):
+                found[wanted[ident]] = Hosted(
+                    activate == 1,
                     Runner(runner),
                     ENTRY_HARNESS if harness is None else Harness(harness),
                     moving_to,
                 )
             case _:
-                raise ValueError(f"registry row of agent {agent} is malformed")
+                raise ValueError("host agent registry holds a malformed row")
     return found
 
 

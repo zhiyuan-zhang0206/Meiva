@@ -223,6 +223,8 @@ def _host(
         apply=_unused_apply,
         local_agents=lambda: live,
         activity=activity.read,
+        activities=activity.read_many,
+        records=activity.records_of,
         local_children=activity.children,
         workers=workers,
     )
@@ -235,7 +237,7 @@ def _host(
 
 
 async def _cluster_rows(*hosts: _Host) -> dict[str, _Row]:
-    snapshots = [await host.api.local_roster(None) for host in hosts]
+    snapshots = [await host.api.local_roster() for host in hosts]
     wired = tuple(LocalRosterSnapshot.model_validate_json(one.wire()) for one in snapshots)
     status, body, _ = roster_answer(None, wired, ())
     assert status == 200
@@ -319,7 +321,7 @@ async def test_a_chain_through_an_unlisted_agent_on_another_host_is_asked_for_wh
             assert status == 200
             return _parents(_ROSTER.validate_json(body)["agents"])
 
-        answer = await hosts["mini"].api.local_roster(None)
+        answer = await hosts["mini"].api.local_roster()
         assert [row.agent for row in answer.agents] == [root]
         assert not {finished, its_worker} & {*named_agents((), answer.workers), *answer.parents}
 

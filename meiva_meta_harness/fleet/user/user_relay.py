@@ -322,7 +322,7 @@ class UserRelay:
         deadline = asyncio.get_running_loop().time() + PULL_TIMEOUT_S
         try:
             local, remote = await asyncio.gather(
-                self.local.local_roster(focus),
+                self.local.local_roster(*(() if focus is None else (focus,))),
                 ask_all(
                     self.exchange,
                     self._remote_hosts(),
@@ -350,20 +350,20 @@ class UserRelay:
         self.answering.update(remote.replies)
         snapshots = (*remembered, *replies)
         try:
-            await self._complete_births(snapshots, remote.unavailable_hosts, deadline)
+            await self.complete_births(snapshots, remote.unavailable_hosts, deadline)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
         return roster_answer(focus, snapshots, remote.unavailable_hosts, self.births)
 
-    async def _complete_births(
+    async def complete_births(
         self,
         snapshots: tuple[LocalRosterSnapshot, ...],
         silent: tuple[str, ...],
         deadline: float,
-    ) -> None:
+    ) -> bool:
         """Ask for the birth edges above the listed Agents that no answer carried: a chain that
         leaves the Host that answered. Each round follows it one Host further, until `deadline`;
-        the roster is then drawn with what is known."""
+        the roster is then drawn with what is known. False when an edge is still unknown."""
         named: set[UUID] = set()
         for snapshot in snapshots:
             self.births.update(snapshot.parents)
@@ -377,7 +377,7 @@ class UserRelay:
             if not (missing := missing - self.births.keys()):
                 continue
             if (left := deadline - asyncio.get_running_loop().time()) <= 0:
-                return
+                return False
             request = PeerBirthsRequest(ingress=self._this_host, agents=tuple(sorted(missing)))
             remote = await ask_all(
                 self.exchange,
@@ -393,6 +393,7 @@ class UserRelay:
             # Every Host answered and none knows them: nothing is above, so ask no more.
             if not silent and not remote.unavailable_hosts:
                 self.births.update(dict.fromkeys(missing - self.births.keys()))
+        return not lineage(named, self.births) - self.births.keys()
 
     async def receive_births(self, raw: bytes) -> JSONAnswer:
         if len(raw) > MAX_USER_REQUEST:
@@ -534,7 +535,9 @@ class UserRelay:
         if request is None:
             return _peer_refused()
         try:
-            reply = (await self.local.local_roster(request.focus)).wire()
+            reply = (
+                await self.local.local_roster(*(() if request.focus is None else (request.focus,)))
+            ).wire()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
         return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()

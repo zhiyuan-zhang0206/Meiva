@@ -479,9 +479,13 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             self._opening.append(method, params)
             return
         now = self._clock.now().timestamp()
+        held = self._subagents.background(now)
         self._subagents = self._subagents.learned(
             method, params, session_id=self._session_id, now=now
         )
+        # A sub-agent's frame can change the list without being a notification of this session.
+        if self._subagents.background(now) != held:
+            self.on_change()
         message = inbound(method, params, session_id=self._session_id)
         if message is None:
             return
@@ -502,6 +506,9 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._early_notifications.append((message, params))
 
     def _dispatch_notification(self, message: Inbound, params: JsonObject) -> None:
+        # A text delta only adds text; everything else may change what the session holds.
+        if message.kind is not NotificationKind.TEXT_DELTA:
+            self.on_change()
         match message.kind:
             case NotificationKind.TEXT_DELTA:
                 self._on_text_delta(message, params)

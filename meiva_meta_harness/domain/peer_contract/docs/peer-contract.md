@@ -104,5 +104,11 @@ report unavailable peers in `unavailable_hosts` and include rows only from the
 current read. A Host serves its own directory, roster, status, balances,
 activity, notifications and schedules on the private listener.
 
+`user-peer-roster-stream` is the held form of the roster: the reply stays open and carries the
+serving Host's own part, whole first and then what changed, with a ping every 10 seconds. It
+ends when either side closes it, or when nothing has arrived for 25 seconds (a peer that sleeps
+closes nothing); the reader then drops what it had and dials again. See the
+[Fleet Host](../../../fleet/README.md#the-held-agent-list).
+
 See the [host registry](../../../agent_host/lifecycle/docs/host-registry.md)
 for the current host databases and fresh-node seeding.

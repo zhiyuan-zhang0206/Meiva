@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection, complete_statement
 
+from base.db.sqlite.commit_signal import committed
 from base.db.sqlite.write import (
     WriteConnectionRejectedError,
     required_pragmas,
@@ -282,6 +283,8 @@ def _write_transaction(
         _ = conn.execute("BEGIN IMMEDIATE")
         yield conn
         _ = conn.execute("COMMIT")
+        if conn.total_changes:
+            committed(database)
 
 
 @contextmanager
