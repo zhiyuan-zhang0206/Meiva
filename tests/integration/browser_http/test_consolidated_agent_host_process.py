@@ -1,5 +1,6 @@
 import asyncio
 import os
+import signal
 import stat
 from collections.abc import AsyncIterator, Callable
 from functools import partial
@@ -7,9 +8,16 @@ from pathlib import Path
 from typing import BinaryIO
 
 import httpx
+import psutil
+import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.deploy_tools.composition.tests.watched_host import watched_host
+from base.native_process.stop_timing import STOP_UNIT_GRACE_S
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import (
+    HARNESS_KILL_S,
+    HOST_EXIT_S,
+)
+from meiva_meta_harness.deploy_tools.composition.tests.watched_host import SLOW_OPENS, watched_host
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -17,10 +25,13 @@ from tests.integration.browser_http.node_fixture import (
     get_when,
     save_node_config,
     serve_fixture,
+    start_host,
+    user_key,
 )
 
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _BROWSER_ORIGIN = "http://127.0.0.1:3000"
+_AGENT_ROUTE = f"/api/agents/{AGENT}"
 
 
 def _configure_consolidated_host(home: Path, control_port: int, peer_port: int) -> Path:
@@ -155,3 +166,60 @@ async def test_single_process_agent_host_serves_browser_http_sse_and_persists_se
                 f"http://127.0.0.1:{browser_port}/api/chat/live/agents",
             )
             assert roster_after.status_code == 200
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+async def test_a_host_ends_before_launchd_would_kill_it(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], stuck: bool
+) -> None:
+    """It is told to stop during a turn. When `stuck`, a database open that does not return holds the
+    commit gate of the Host, so its lanes can neither end the turn nor their sessions."""
+    home = tmp_path.resolve()
+    port, browser_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, port)
+
+    async def start(env: dict[str, str], log: BinaryIO) -> asyncio.subprocess.Process:
+        return await start_host(home, config, env, log, browser_port=browser_port)
+
+    async with (
+        serve_fixture(home, "host.log", start) as host,
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{browser_port}",
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
+            trust_env=False,
+            timeout=30,
+        ) as client,
+    ):
+        _ = await get_when(
+            client, f"{_AGENT_ROUTE}/timeline", lambda reply: reply.status_code == 200
+        )
+        prompt = "fixture interruptible wait"
+        body = {"operation_key": user_key("wait"), "content": prompt}
+        sent = await client.post(f"{_AGENT_ROUTE}/inbox", json=body)
+        assert sent.is_success, sent.text
+        _ = await get_when(
+            client, f"{_AGENT_ROUTE}/timeline", lambda reply: '"run_status":"running"' in reply.text
+        )
+        [cli] = [
+            child
+            for child in psutil.Process(host.pid).children(recursive=True)
+            if "claude_fixture.py" in " ".join(child.cmdline())
+        ]
+        if stuck:
+            _ = (home / SLOW_OPENS).write_text("600", encoding="utf-8")
+        clock = asyncio.get_running_loop().time
+        began = clock()
+        host.send_signal(signal.SIGTERM)
+        async with asyncio.timeout(STOP_UNIT_GRACE_S):
+            while cli.is_running() and cli.status() != psutil.STATUS_ZOMBIE:
+                await asyncio.sleep(0.05)
+            killed = clock() - began
+            code = await host.wait()
+        took = clock() - began
+    log = (home / "logs" / "host.jsonl").read_text(encoding="utf-8")
+    assert ("The Host still had work" in log) is stuck
+    assert code == stuck
+    if stuck:
+        assert HARNESS_KILL_S <= killed < HOST_EXIT_S <= took
+    else:
+        assert took < HARNESS_KILL_S

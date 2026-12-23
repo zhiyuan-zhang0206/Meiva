@@ -10,8 +10,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, TimelineItemV4
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
@@ -45,7 +44,10 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from meiva_meta_harness.agent_host.invocation.provider.work_steps import (
+    ProviderWorkSteps,
+    appended_text,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
 )
@@ -54,26 +56,25 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     StopCause,
     TurnStop,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
+    MAX_STOP_NOTES_IN_A_ROW,
+)
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
-from .delivery_session import MAX_RETRY_S, AgentLane, Compact, LiveTurn, SessionClose, SessionDriver
+from .delivery_session import (
+    AgentLane,
+    Compact,
+    LiveTurn,
+    SessionClose,
+    SessionDriver,
+    SessionStop,
+)
+from .host_stop import HARNESS_KILL_S, run_until_stopped
 from .lane_records import LaneRecords
 
 _PAGE = 128
 _DEFAULT_POLICY = ResidentPolicy()
-
-
-def _appended_text(previous: TimelineItem | None, item: TimelineItem) -> str | None:
-    """The text `item` adds to a row that is still open, or None when the row must be saved."""
-    if (
-        previous is None
-        or not item.activity_pending
-        or not item.payload.startswith(previous.payload)
-        or item.model_copy(update={"payload": previous.payload}) != previous
-    ):
-        return None
-    return item.payload[len(previous.payload) :]
 
 
 class DeliveryService:
@@ -99,6 +100,7 @@ class DeliveryService:
         deploying: Callable[[], bool] | None = None,
         agent_lock: Callable[[UUID], asyncio.Lock] | None = None,
         policy: ResidentPolicy = _DEFAULT_POLICY,
+        kill_after_s: float = HARNESS_KILL_S,
     ) -> None:
         self._writes, self._clock, self._driver = writes, clock, driver
         self._records = LaneRecords(writes, clock.now)
@@ -111,7 +113,7 @@ class DeliveryService:
         self._admit, self._pending_restart = admit, pending_restart
         self._block_new_claims, self._on_turn_finished = block_new_claims, on_turn_finished
         self._agent_lock, self._policy = agent_lock, policy
-        self._deploying = deploying
+        self._deploying, self._kill_after_s = deploying, kill_after_s
         self._agents: dict[UUID, AgentLane] = {}
 
     @property
@@ -199,18 +201,10 @@ class DeliveryService:
             return
         state.cursor = new.cursor
         for fact in new.open:
-            self._stage(agent, state, fact)
-
-    def _stage(self, agent: UUID, state: AgentLane, fact: HostInboundFact) -> None:
-        inbox_id = fact.receipt.inbox_id
-        if fact.kind is InboxKind.HARNESS_HANDOFF:
-            handoff = (None, False) if self._active_handoff is None else self._active_handoff(agent)
-            if handoff[0] == inbox_id:
-                state.handoff, state.handoff_wake = fact, handoff[1]
-        elif fact.kind in DELIVERABLE_INBOX_KINDS:
-            state.pending[inbox_id] = fact
-            if fact.delivery is InboxDelivery.STEER:
-                state.flush = True
+            handoff = (None, False)
+            if fact.kind is InboxKind.HARNESS_HANDOFF and self._active_handoff is not None:
+                handoff = self._active_handoff(agent)
+            state.stage(fact, handoff)
 
     async def _batch(
         self, agent: UUID, state: AgentLane, facts: tuple[HostInboundFact, ...]
@@ -365,7 +359,7 @@ class DeliveryService:
         if self._publish_item is None:
             self.notify_timeline(agent)
             return
-        appended = _appended_text(previous, item)
+        appended = appended_text(previous, item)
         rev = active.stream_revs.get(item.item_id)
         if appended is not None and rev is not None:
             if self._publish_delta is not None:
@@ -527,9 +521,13 @@ class DeliveryService:
                 over = lost if terminal is None else lost | terminal.keys
                 uncertain = record.uncertain & state.members_of(over)
                 undecided = record.undecided & state.members_of(over)
-                if uncertain or undecided:
-                    await self._records.settle_uncertain(agent, uncertain, undecided=undecided)
                 state.undecided |= undecided
+                if state.stop is not None:
+                    # Settled with the stop, which tells the Agent of them.
+                    state.stop.uncertain |= uncertain
+                    state.stop.undecided |= undecided
+                elif uncertain or undecided:
+                    await self._records.settle_uncertain(agent, uncertain, undecided=undecided)
                 for key in over:
                     if key in lost or undecided & state.members_of((key,)):
                         state.release(key)
@@ -612,9 +610,12 @@ class DeliveryService:
     async def _interrupt(
         self, agent: UUID, state: AgentLane, session: HarnessSession, active: LiveTurn
     ) -> None:
+        seconds = self._policy.interrupt_seconds
+        if state.kill_at is not None:
+            seconds = min(seconds, state.kill_at - asyncio.get_running_loop().time())
         try:
             if state.active is active:
-                async with asyncio.timeout(self._policy.interrupt_seconds):
+                async with asyncio.timeout(seconds):
                     _ = await session.interrupt(turn_id=active.turn.turn_id)
                     _ = await active.finished.wait()
         except (TimeoutError, RuntimeError, OSError):
@@ -665,9 +666,6 @@ class DeliveryService:
             return ()
         return state.session.background_work().pending_at(self.now().timestamp()).items
 
-    def _stop(self, cause: StopCause) -> TurnStop:
-        return TurnStop(cause, self.now().astimezone(UTC).isoformat())
-
     async def _close(
         self,
         agent: UUID,
@@ -683,35 +681,59 @@ class DeliveryService:
                 return
             close = state.close
             if close is None:
-                close = state.close = SessionClose(reason, self._stop(cause), failed)
-            await self._mark_stopped(agent, state, close.stop)
-            if not close.recorded:
-                await self._end_session(agent, state, session, close)
-            await self._records.settle_stop(
-                agent,
-                close.stop,
-                uncertain=close.uncertain,
-                undecided=close.undecided,
-                lost=close.lost or (),
-            )
-            state.undecided |= close.undecided
-            close.lost = ()
-            await self._driver.record_unread(agent, session, close.unread)
-            state.session = state.reader = state.projection = None
-            state.pending.clear()
-            state.offered.clear()
-            state.terminals.clear()
-            state.lost.clear()
-            state.handoff, state.handoff_wake = None, False
-            state.opening = None
-            state.reread_inbox()
-            state.exited = state.tail_dirty = False
-            state.close = state.ending = None
+                close = state.close = SessionClose(reason, failed)
+            try:
+                await self._carry_out(agent, state, session, close, cause)
+            except Exception as error:
+                await self._count_failed_close(agent, state, close, error)
+                raise
+            state.session_closed()
             try:
                 await self._finished(agent, state)
                 await self.close_left_open(agent)
             finally:
                 state.wake.set()
+
+    async def _carry_out(
+        self,
+        agent: UUID,
+        state: AgentLane,
+        session: HarnessSession,
+        close: SessionClose,
+        cause: StopCause,
+    ) -> None:
+        """The steps of a close that can fail. Each is done once, however often this is called."""
+        ended = await self._mark_stopped(agent, state, cause)
+        if not close.recorded:
+            await self._end_session(agent, state, session, close)
+        await self._records.settle_stop(
+            agent,
+            ended.stop,
+            uncertain=close.uncertain | ended.uncertain,
+            undecided=close.undecided | ended.undecided,
+            held=ended.held,
+            lost=close.lost or (),
+        )
+        state.undecided |= close.undecided
+        # Told once, also when the next step fails.
+        close.lost, ended.held = (), frozenset()
+        await self._driver.record_unread(agent, session, close.unread)
+
+    async def _count_failed_close(
+        self, agent: UUID, state: AgentLane, close: SessionClose, error: Exception
+    ) -> None:
+        """Say once on the timeline that the session does not close. The lane goes on trying."""
+        close.failures += 1
+        if state.stop is None or close.told or close.failures <= MAX_STOP_NOTES_IN_A_ROW:
+            return
+        try:
+            await self._records.note_unfinished_close(agent, error, state.stop.stop.at)
+        except Exception:
+            # The next try that fails says it.
+            logger.opt(exception=True).warning("Could not report the open session of {}", agent)
+            return
+        close.told = True
+        self.notify_timeline(agent)
 
     async def _end_session(
         self, agent: UUID, state: AgentLane, session: HarnessSession, close: SessionClose
@@ -754,11 +776,13 @@ class DeliveryService:
         except Exception:
             logger.opt(exception=True).warning("Could not close the session of agent {}", agent)
 
-    async def _mark_stopped(self, agent: UUID, state: AgentLane, stop: TurnStop) -> None:
-        """The Host ends the turn in progress. The first turn and the first cause stand."""
+    async def _mark_stopped(self, agent: UUID, state: AgentLane, cause: StopCause) -> SessionStop:
+        """The Host ends what the session does. The first turn and the first cause stand."""
+        ended = state.begin_stop(TurnStop(cause, self.now().astimezone(UTC).isoformat()))
         if state.active is not None:
             state.ending = state.ending or state.active
-            await self._records.mark_stopped(agent, stop)
+            await self._records.mark_stopped(agent, ended.stop)
+        return ended
 
     async def _note_refusal(self, agent: UUID, error: Exception) -> None:
         await self._records.note_refusal(agent, error)
@@ -787,23 +811,15 @@ class DeliveryService:
             # Whoever closes the session wakes the lane at the end.
             return False
         if state.exited or state.close is not None:
-            await self._close(agent, state, reason="harness exited", failed=True)
+            async with state.uncut:
+                await self._close(agent, state, reason="harness exited", failed=True)
             return False
         if self._blocked():
             if state.session is not None and not state.busy:
-                await self.quiesce(agent)
+                async with state.uncut:
+                    await self.quiesce(agent)
             return False
         return True
-
-    def _can_compact(self, state: AgentLane) -> bool:
-        if not state.controls or state.active is not None:
-            return False
-        through = state.controls[0].through
-        return not any(
-            fact.receipt.inbox_id <= through
-            for batch in state.offered.values()
-            for fact in batch.members
-        )
 
     async def _retire_expired_session(self, agent: UUID, state: AgentLane) -> None:
         idle_for = self._clock.monotonic() - state.last_used
@@ -812,11 +828,13 @@ class DeliveryService:
             and idle_for >= self._policy.idle_ttl_seconds
             and not self.schedule_work(agent)
         ):
-            await self._close(agent, state, reason="idle session")
+            async with state.uncut:
+                await self._close(agent, state, reason="idle session")
 
-    async def _admitted(self, agent: UUID, state: AgentLane) -> bool:
-        if self._admit is not None and not await self._admit(agent):
-            return False
+    async def _admitted(self, agent: UUID, state: AgentLane, *, restart: bool) -> bool:
+        async with state.uncut if restart else nullcontext():
+            if self._admit is not None and not await self._admit(agent):
+                return False
         # Admission may switch the runtime and stage its handoff before the next offer.
         await self._drain(agent, state)
         return not (state.exited or state.close)
@@ -834,25 +852,21 @@ class DeliveryService:
         if not restart and not facts and not state.controls:
             await self._retire_expired_session(agent, state)
             return False
-        if not await self._admitted(agent, state):
+        if not await self._admitted(agent, state, restart=restart):
             return False
         facts = state.eligible()
         if facts and state.active is None and not state.held:
             await self._send(agent, state, facts)
-        elif not facts and self._can_compact(state):
+        elif not facts and state.can_compact:
             await self._compact(agent, state)
             return True
         return False
 
     async def _decide(self, agent: UUID, state: AgentLane) -> None:
-        """Read the record again for the inputs it could not decide about, once after each session
-        and before a newer input opens the next one. A session that is open writes to its record,
-        so the reading waits for its end. Whatever goes wrong delays only these inputs."""
-        if not state.undecided or state.session is not None:
+        """Read the record again for the inputs it could not decide about. Whatever goes wrong
+        delays only these inputs."""
+        if not state.begin_to_decide():
             return
-        if state.decided_in == state.epoch and not state.eligible():
-            return
-        state.decided_in = state.epoch
         try:
             record = await self._driver.decide(agent, frozenset(state.undecided))
         except Exception:
@@ -888,19 +902,35 @@ class DeliveryService:
         state = self._lane(agent)
         state.wake = wake
         wake.set()
+        live = self._live(agent, state)
+        await run_until_stopped(
+            agent, live, stop, self._kill_after_s, end=state.end_by, kill=self._kill
+        )
+
+    async def _live(self, agent: UUID, state: AgentLane) -> None:
+        """The lane until it is told to leave, and its end."""
         async with asyncio.TaskGroup() as tasks:
             state.tasks = tasks
+            work = tasks.create_task(self._run_lane(agent, state))
             try:
-                await self._run_lane(agent, state, stop)
+                _ = await state.leaving.wait()
             finally:
+                # The end of a lane does not wait for a harness that is slow to answer. An input cut
+                # off on its way is settled like any other that the session holds: by its record.
+                async with state.uncut:
+                    _ = work.cancel()
                 await self._stop_lane(agent, state)
                 state.tasks = None
 
+    async def _kill(self, agent: UUID) -> None:
+        try:
+            await self._driver.kill_harness(agent)
+        except Exception:
+            logger.opt(exception=True).warning("Could not kill the harness of agent {}", agent)
+
     def leave(self, agent: UUID) -> None:
         """End this Agent's lane as a Host stop would; its `run_inbox` then returns."""
-        state = self._lane(agent)
-        state.leaving = True
-        state.wake.set()
+        self._lane(agent).leaving.set()
 
     def forget(self, agent: UUID) -> bool:
         """Drop an ended lane; False if the session of its CLI could not be closed."""
@@ -908,46 +938,32 @@ class DeliveryService:
         return state is None or state.session is None
 
     def _recheck_after(self, agent: UUID, state: AgentLane) -> float | None:
-        """Seconds until the lane looks again although nothing woke it; None to only wait.
-
-        Everything that can change what a lane does wakes it, except time and what happens outside
-        this process: a refused start that would now work, a CLI the user signed in to."""
-        if state.busy:
-            state.retries = 0
-        if state.busy or state.close is not None or self._blocked():
-            return None
         restart = self._pending_restart is not None and self._pending_restart(agent)
-        if state.controls or restart or (state.eligible() and not state.held):
-            return state.next_retry()
-        state.retries = 0
-        if state.session is None:
-            return None
-        left = state.last_used + self._policy.idle_ttl_seconds - self._clock.monotonic()
-        # Background work of the session holds an idle session open past its time.
-        return left if left > 0 else MAX_RETRY_S
+        idle_until = state.last_used + self._policy.idle_ttl_seconds
+        return state.recheck_after(
+            blocked=self._blocked(), restart=restart, idle_left=idle_until - self._clock.monotonic()
+        )
 
-    async def _run_lane(self, agent: UUID, state: AgentLane, stop: asyncio.Event) -> None:
+    async def _run_lane(self, agent: UUID, state: AgentLane) -> None:
         wake = state.wake
         recheck: float | None = None
-        while not (stop.is_set() or state.leaving):
+        while True:
             with suppress(TimeoutError):
                 async with asyncio.timeout(recheck):
                     _ = await wake.wait()
             wake.clear()
-            if stop.is_set() or state.leaving:
-                break
             try:
                 while await self._advance_locked(agent, state):
-                    if stop.is_set() or state.leaving:
-                        break
+                    pass
                 recheck = self._recheck_after(agent, state)
             except Exception:
                 recheck = state.next_retry()
                 logger.opt(exception=True).warning("Harness command failed for agent {}", agent)
                 if state.session is not None and state.close is None:
-                    await self._close_or_leave(
-                        agent, state, reason="harness command failed", failed=True
-                    )
+                    async with state.uncut:
+                        await self._close_or_leave(
+                            agent, state, reason="harness command failed", failed=True
+                        )
 
     async def _stop_lane(self, agent: UUID, state: AgentLane) -> None:
         deploying = self._deploying is not None and self._deploying()
@@ -958,6 +974,7 @@ class DeliveryService:
         if state.session is not None:
             # The next Host settles this session as one whose Host was killed. Raising here would
             # cut off the other lanes, which are still closing theirs.
+            await self._kill(agent)
             for task in (state.reader, state.projection):
                 if task is not None:
                     _ = task.cancel()
@@ -965,14 +982,13 @@ class DeliveryService:
     async def _end_turn_first(self, agent: UUID, state: AgentLane, cause: StopCause) -> None:
         # Before the interrupt: the turn reports its end while the session still closes.
         try:
-            await self._mark_stopped(agent, state, self._stop(cause))
+            await self._mark_stopped(agent, state, cause)
         except Exception:
             logger.opt(exception=True).warning("Could not record a stop for agent {}", agent)
             return
         interrupt = state.interrupt
         if interrupt is not None and not interrupt.done():
-            with suppress(asyncio.CancelledError):
-                await interrupt
+            _ = await asyncio.wait({interrupt})
         elif state.session is not None and state.active is not None:
             session = state.session
             if session.harness != Harness.MEIVA.value:

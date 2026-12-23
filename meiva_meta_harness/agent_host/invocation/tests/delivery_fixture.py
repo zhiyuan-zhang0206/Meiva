@@ -267,6 +267,9 @@ class GapDriver:
         del agent, session, reason
         self._session.push_eof()
 
+    async def kill_harness(self, agent: UUID) -> None:
+        del agent
+
 
 class OrderDriver(GapDriver):
     async def project(

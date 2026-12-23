@@ -17,6 +17,7 @@ from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.protocol import HarnessSession
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
@@ -168,6 +169,7 @@ async def stop_during_a_turn(
     *,
     deploying: bool = False,
     before_stop: Callable[[DeliveryService], Awaitable[None]] | None = None,
+    policy: ResidentPolicy | None = None,
 ) -> None:
     turns = iter(range(1000))
     service = DeliveryService(
@@ -176,6 +178,7 @@ async def stop_during_a_turn(
         driver,
         mint_selection=lambda: f"selection-{next(turns)}",
         deploying=lambda: deploying,
+        policy=policy or ResidentPolicy(),
     )
     wake, stop = asyncio.Event(), asyncio.Event()
     worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))

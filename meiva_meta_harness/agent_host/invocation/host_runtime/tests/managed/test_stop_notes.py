@@ -10,6 +10,7 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.harness.arp.events import TurnFaulted, TurnOrigin, TurnStarted
 from base.clock.tests.fakes import system_clock
+from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import (
     LaneRecords,
@@ -243,7 +244,9 @@ async def test_the_inputs_of_a_stopped_turn_are_not_offered_again_without_a_reco
         else:
             await user_stops()
 
-    await stop_during_a_turn(writes, driver, before_stop=user_stops_soon)
+    # Unless it closes, the harness does not react to the user's stop.
+    policy = ResidentPolicy(interrupt_seconds=0.05)
+    await stop_during_a_turn(writes, driver, before_stop=user_stops_soon, policy=policy)
     await start_next_host(writes, tmp_path, "meiva", RecordScan())
     offered = await LaneRecords(writes, system_clock().now).new_inputs(AGENT, 0)
     assert stop_notes(writes) == [] and not_rerun(writes) == []
@@ -295,15 +298,16 @@ async def test_a_repeated_stop_gets_the_first_answer(tmp_path: Path, stop_first:
 async def test_a_late_stop_of_another_turn_leaves_this_one_alone(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path)
     records = LaneRecords(writes, system_clock().now)
+    earlier = submit_chat(writes, "earlier work")
     inbox_id = killed_during_a_turn(writes, "codex", stop=TurnStop(StopCause.DEPLOY, AT))
-    other = StoppedTurn("other", (inbox_id,), "other", closing=True)
+    other = StoppedTurn("other", (earlier,), "other", closing=True)
     assert not await records.cancel_turn(AGENT, other)
     request = inbound_request("Do something else", InboxDelivery.QUEUE)
     assert await records.accept_interrupt(request, lambda: other) == (None, None)
     row = open_turn(writes)
     assert row is not None and row.inbox_ids == (inbox_id,)
     offered = await records.new_inputs(AGENT, 0)
-    assert inbox_id in [fact.receipt.inbox_id for fact in offered.open]
+    assert {earlier, inbox_id} <= {fact.receipt.inbox_id for fact in offered.open}
 
 
 async def test_the_note_comes_first_in_one_batch_with_waiting_messages(tmp_path: Path) -> None:

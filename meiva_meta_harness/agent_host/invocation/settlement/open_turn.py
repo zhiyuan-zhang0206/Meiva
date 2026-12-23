@@ -6,11 +6,13 @@ closed turn to `host_projected_turns` removes the row. A row never says that an 
 running; that comes from the harness lane or the Bridge status.
 
 The managed lane also names the inputs the turn took. When the Host stops the turn, the row is
-marked with the cause and stays until `settle_stop` has told the Agent, in this Host or the next.
+marked with the cause and stays until `settle_stop` has told the Agent, in this Host or the next. It
+then also names the inputs of the turns that the harness starts before its session is closed.
 A row that a new Host finds without a mark belongs to a Host that ended without a clean stop.
 """
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from sqlite3 import Connection
@@ -101,12 +103,16 @@ def read_open_turn(conn: Connection) -> OpenTurn | None:
 def record_open_turn(conn: Connection, turn: OpenTurn) -> None:
     """Open `turn`, or widen the time span of the same turn that is already open.
 
-    Times are normalized UTC ISO-8601 strings, which order as text. A stopped turn keeps the row:
-    a turn the harness starts while the Host closes it does not take its place.
+    Times are normalized UTC ISO-8601 strings, which order as text. A stopped turn keeps the row.
+    The same stop cuts short a turn that the harness starts meanwhile, so the row takes its inputs.
     """
     if not conn.in_transaction:
         raise ValueError("An open turn requires the current transaction")
     current = read_open_turn(conn)
+    if current is not None and current.stop is not None:
+        inputs = sorted({*current.inbox_ids, *turn.inbox_ids})
+        _ = conn.execute("UPDATE host_open_turn SET inbox_ids = ?", (json.dumps(inputs),))
+        return
     started, active = turn.started_at, turn.active_at
     if current is not None and current.provider_turn_id == turn.provider_turn_id:
         started = min(filter(None, (current.started_at, started)), default=None)
@@ -120,7 +126,6 @@ def record_open_turn(conn: Connection, turn: OpenTurn) -> None:
             provider_turn_id = excluded.provider_turn_id,
             started_at = excluded.started_at, active_at = excluded.active_at,
             inbox_ids = excluded.inbox_ids
-        WHERE host_open_turn.stop_cause IS NULL
         """,
         (
             turn.harness,
@@ -141,15 +146,18 @@ def stop_open_turn(conn: Connection, stop: TurnStop) -> None:
     )
 
 
-def cancel_open_turn(conn: Connection, provider_turn_id: str) -> bool:
-    """The user stopped `provider_turn_id`, so its inputs are not resumed, also when the Host is
-    already ending the turn for its own cause. False when the turn has no row any more: it ended,
-    or the Agent has been told to resume it."""
-    cancelled = conn.execute(
-        "UPDATE host_open_turn SET inbox_ids = '[]' WHERE provider_turn_id = ?",
-        (provider_turn_id,),
-    )
-    return cancelled.rowcount > 0
+def cancel_open_turn(conn: Connection, provider_turn_id: str, inputs: Collection[int]) -> bool:
+    """The user stopped `provider_turn_id`, so its `inputs` are not resumed, also when the Host is
+    already ending the session for its own cause. False when no row names the turn or an input of it
+    any more: it ended, or the Agent has been told to resume it."""
+    turn = read_open_turn(conn)
+    if turn is None:
+        return False
+    if turn.provider_turn_id != provider_turn_id and not set(inputs) & set(turn.inbox_ids):
+        return False
+    left = [inbox_id for inbox_id in turn.inbox_ids if inbox_id not in inputs]
+    _ = conn.execute("UPDATE host_open_turn SET inbox_ids = ?", (json.dumps(left),))
+    return True
 
 
 def drop_stopped_turn(conn: Connection) -> None:

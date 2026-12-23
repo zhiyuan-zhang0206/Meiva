@@ -45,6 +45,18 @@ def work_chat_visibility(text: str) -> tuple[str, bool]:
     return resolve_agent_reply(text, non_human_wake=False, explicit_visibility=True)
 
 
+def appended_text(previous: TimelineItem | None, item: TimelineItem) -> str | None:
+    """The text `item` adds to a row that is still open, or None when the row must be saved."""
+    if (
+        previous is None
+        or not item.activity_pending
+        or not item.payload.startswith(previous.payload)
+        or item.model_copy(update={"payload": previous.payload}) != previous
+    ):
+        return None
+    return item.payload[len(previous.payload) :]
+
+
 @dataclass(slots=True)
 class ProviderWorkSteps:
     publish: Callable[[TimelineItem], Awaitable[None]]

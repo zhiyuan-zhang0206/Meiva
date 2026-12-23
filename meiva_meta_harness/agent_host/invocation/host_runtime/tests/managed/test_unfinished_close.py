@@ -15,6 +15,7 @@ from base.api_contracts.harness.arp.events import SessionClosed
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -23,6 +24,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_sessio
     Terminal,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn, read_open_turn
+from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
+    MAX_STOP_NOTES_IN_A_ROW,
+)
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
@@ -121,6 +125,21 @@ class _Lane:
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             return read_open_turn(conn)
 
+    def failures(self) -> list[str]:
+        """What the timeline says of a session that does not close."""
+        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            rows = conn.execute(
+                "SELECT payload FROM timeline_items WHERE item_id LIKE 'session-not-closed:%' "
+                "AND status = 'failed'"
+            ).fetchall()
+        return [str(payload) for (payload,) in rows]
+
+    async def try_to_close(self, session: _Session, times: int) -> None:
+        """Wake the lane, as a new message does, until it has tried so many times more."""
+        for tries in range(session.closes + 1, session.closes + times + 1):
+            self.service.wake_all()
+            await self.until(lambda tries=tries: session.closes >= tries)
+
     def notes(self) -> list[str]:
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             facts = read_inbound_facts(conn, AGENT, after_id=0, limit=64)
@@ -185,6 +204,42 @@ async def test_a_stop_that_cannot_close_the_session_leaves_the_host_running(
         first.close_error = None
         await lane.until(lambda: len(lane.driver.opened) == 2)
         assert lane.driver.offered[-1] == ("second",), "what the user stopped is not resumed"
+
+
+async def test_a_session_that_never_closes_is_reported_once(tmp_path: Path) -> None:
+    async with _running(tmp_path) as lane:
+        [first] = lane.driver.opened
+        first.close_error = HarnessStillRunningError((4242,))
+        first.stream.put_nowait(None)
+        await lane.until(lambda: first.closes == 1)
+        await lane.try_to_close(first, MAX_STOP_NOTES_IN_A_ROW - 1)
+        assert lane.failures() == []
+        await lane.try_to_close(first, 1)
+        await lane.until(lambda: lane.failures() != [])
+        [failure] = lane.failures()
+        assert "PID 4242" in failure and "keeps trying" in failure
+        first.close_error = OSError("another reason")
+        await lane.try_to_close(first, 3)
+        assert lane.failures() == [failure]
+        first.close_error = None
+        await lane.try_to_close(first, 1)
+        await lane.until(lambda: len(lane.driver.opened) == 2)
+        assert lane.failures() == [failure]
+
+
+async def test_a_report_that_the_database_refuses_is_written_later(tmp_path: Path) -> None:
+    async with _running(tmp_path) as lane:
+        [first] = lane.driver.opened
+        lane.refuse("INSERT ON timeline_items")
+        first.close_error = OSError("the harness did not end")
+        first.stream.put_nowait(None)
+        await lane.until(lambda: first.closes == 1)
+        await lane.try_to_close(first, MAX_STOP_NOTES_IN_A_ROW + 1)
+        assert lane.failures() == []
+        lane.allow()
+        await lane.try_to_close(first, 1)
+        await lane.until(lambda: lane.failures() != [])
+        first.close_error = None
 
 
 @pytest.mark.parametrize("step", [_MARK, _SETTLE])

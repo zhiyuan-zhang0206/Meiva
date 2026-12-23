@@ -10,6 +10,7 @@ from pathlib import Path
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.launchd import render_unit_plist
+from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
     ProcessSupervisor,
@@ -28,7 +29,7 @@ ROOT_UNIT_LIFECYCLE: Mapping[str, object] = {
     "KeepAlive": True,
     "RunAtLoad": True,
     "ThrottleInterval": 5,
-    "ExitTimeOut": 30,
+    "ExitTimeOut": int(STOP_UNIT_GRACE_S),
 }
 
 

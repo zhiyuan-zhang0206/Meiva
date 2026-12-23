@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import signal
 import subprocess
 import sys
+import traceback
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from threading import Event
 from uuid import UUID
 
+import psutil
 import pytest
 
 from base.api_contracts.agent_contract import Harness
@@ -23,6 +28,7 @@ from meiva_meta_harness.agent_host.invocation.external.host_harness import HostH
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import HARNESS_KILL_S
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
@@ -139,6 +145,91 @@ async def test_every_harness_stops_the_recorded_process_and_records_its_own(
             assert lane.recorded_pid() is None
         finally:
             old.kill()
+
+
+async def test_a_kill_needs_no_shared_thread_no_lock_and_no_consent(tmp_path: Path) -> None:
+    """The lanes that wait for their harness to end can hold every shared worker thread, and a
+    write that hangs holds the commit gate of the whole Host."""
+    lane, gone = _Lane(tmp_path.resolve(), Harness.CODEX), Event()
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(1))
+    stubborn = "trap '' TERM; echo ready; while :; do sleep 1; done"
+    # A fixed command.
+    with subprocess.Popen(["/bin/sh", "-c", stubborn], stdout=subprocess.PIPE) as old:  # noqa: S603
+        try:
+            assert old.stdout is not None and old.stdout.readline() == b"ready\n"
+            lane.driver.processes.install(AGENT, old.pid)
+            waiting = asyncio.ensure_future(asyncio.to_thread(gone.wait, 10))
+            with lane.writes.node.commit_gate:
+                async with asyncio.timeout(3):
+                    await lane.driver.kill_harness(AGENT)
+                assert old.poll() == -signal.SIGKILL
+            gone.set()
+            assert await waiting
+            assert lane.recorded_pid() == old.pid
+            lane.driver.processes.reap(AGENT)
+            assert lane.recorded_pid() is None
+        finally:
+            old.kill()
+
+
+async def test_a_process_can_be_killed_while_its_record_waits_for_the_database(
+    tmp_path: Path,
+) -> None:
+    lane = _Lane(tmp_path.resolve(), Harness.CODEX)
+    with subprocess.Popen(["/bin/sleep", "300"]) as started:
+        try:
+            with lane.writes.node.commit_gate:
+                installing = asyncio.create_task(
+                    asyncio.to_thread(lane.driver.processes.install, AGENT, started.pid)
+                )
+                async with asyncio.timeout(3):
+                    while started.poll() is None:
+                        await lane.driver.kill_harness(AGENT)
+                        await asyncio.sleep(0.01)
+                assert not installing.done() and started.poll() == -signal.SIGKILL
+            await installing
+        finally:
+            started.kill()
+
+
+def _some_thread_runs(function: str) -> bool:
+    return any(
+        function == call.name
+        for frame in sys._current_frames().values()
+        for call in traceback.extract_stack(frame)
+    )
+
+
+async def test_a_stop_ends_a_process_whose_session_waits_to_be_bound(tmp_path: Path) -> None:
+    """The start of a session is cut off, and ends its own process without the database."""
+    root = tmp_path.resolve()
+    lane, stop = _Lane(root, Harness.CLAUDE_CODE), asyncio.Event()
+    started, answer = root / "started", root / "answer"
+    _ = (root / "cli").write_text(
+        f"#!{sys.executable}\nimport os, signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"with open({str(started) + '.new'!r}, 'w') as out: out.write(str(os.getpid()))\n"
+        f"os.rename({str(started) + '.new'!r}, {str(started)!r})\n"
+        f"while not os.path.exists({str(answer)!r}): time.sleep(0.01)\n{_IDLE_CLI}",
+        encoding="utf-8",
+    )
+    _ = accept(lane.writes, "hello", InboxDelivery.QUEUE)
+    worker = asyncio.create_task(lane.delivery.run_inbox(AGENT, lane.wake, stop))
+    await wait_for(started.exists, "the CLI did not start")
+    cli = psutil.Process(int(started.read_text(encoding="utf-8")))
+    try:
+        with lane.writes.node.commit_gate:
+            answer.touch()
+            await wait_for(lambda: _some_thread_runs("_bind_session"), "it did not get that far")
+            assert cli.is_running()
+            stop.set()
+            _ = await asyncio.to_thread(cli.wait, HARNESS_KILL_S)
+        await asyncio.wait_for(worker, 10)
+        assert lane.recorded_pid() is None
+    finally:
+        with suppress(psutil.NoSuchProcess):
+            cli.kill()
 
 
 async def test_a_process_that_does_not_stop_keeps_the_session_closed_and_says_so(

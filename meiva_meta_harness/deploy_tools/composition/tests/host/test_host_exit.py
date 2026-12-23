@@ -5,7 +5,8 @@ A host failed (SQLite could not open files at launchd's
 reads still running in the default executor: up to CPython's 300-second join, then an
 unbounded interpreter join. Run as a script, this file is the child: it leaves through the
 production `run_to_exit_code` and `hard_exit` while a 600-second executor job runs, so the old
-shape fails the test by its deadline.
+shape fails the test by its deadline. With `stuck` it is a Host whose lane does not end when it is
+cancelled.
 """
 
 from __future__ import annotations
@@ -41,6 +42,21 @@ def test_a_failed_host_exits_without_waiting_for_executor_work() -> None:
     assert result.returncode == 1, result.stderr
     assert "Agent Host stopped: OperationalError: unable to open database file." in result.stderr
     assert "sqlite3.OperationalError: unable to open database file" in result.stderr
+
+
+def test_a_stopped_host_leaves_a_lane_that_does_not_end() -> None:
+    result = subprocess.run(  # noqa: S603 — this interpreter, this file as the child
+        [sys.executable, __file__, "stuck"],
+        cwd=_ROOT,
+        env=os.environ | {"PYTHONPATH": str(_ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=_EXIT_DEADLINE_S,
+        check=False,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "killed the harness" in result.stderr
+    assert "The Host still had work 1 s after it began to stop." in result.stderr
 
 
 # A Host that cannot start says why on stderr, in one line and without what it refused.
@@ -124,5 +140,42 @@ def _fail_beside_a_roster_read() -> None:
     hard_exit(code)
 
 
+def _leave_a_stuck_lane() -> None:
+    """The child: nothing ends this lane, not the kill of its harness and not a cancel."""
+    import asyncio
+    import logging
+    from contextlib import suppress
+    from functools import partial
+    from uuid import UUID
+
+    from base.host.exit_codes import hard_exit
+    from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import (
+        run_until_stopped,
+    )
+    from meiva_meta_harness.agent_host.lifecycle.fatal import report_fatal
+    from meiva_meta_harness.deploy_tools.composition.host_runtime import (
+        leave_in_time,
+        run_to_exit_code,
+    )
+
+    async def lane() -> None:
+        while True:
+            with suppress(asyncio.CancelledError):
+                await asyncio.sleep(_ROSTER_READ_S)
+
+    async def kill(_agent: UUID) -> None:
+        _ = sys.stderr.write("killed the harness\n")
+
+    async def serving() -> None:
+        stop = asyncio.Event()
+        stop.set()
+        async with asyncio.TaskGroup() as tasks:
+            _ = tasks.create_task(leave_in_time(stop, 1.0))
+            await run_until_stopped(UUID(int=1), lane(), stop, 0.2, end=lambda _at: None, kill=kill)
+
+    logging.basicConfig(level=logging.INFO)
+    hard_exit(run_to_exit_code(serving(), partial(report_fatal, log_file=None)))
+
+
 if __name__ == "__main__":
-    _fail_beside_a_roster_read()
+    _leave_a_stuck_lane() if sys.argv[1:] == ["stuck"] else _fail_beside_a_roster_read()

@@ -14,7 +14,8 @@ unknown loop failures still propagate. The default `None` consumes no replay.
 Ordinary cleanup exceptions retain their identities in the returned failure
 list; callers report them and choose their error exit code. No executor join or
 new cleanup deadline is introduced. A caller reaches `hard_exit` only after this
-drain returns and its other owned cleanup has completed.
+drain returns and its other owned cleanup has completed. The Agent Host alone also has a timer that
+reaches it 25 s after a stop began (`leave_in_time`).
 
 ## Documented components
 

@@ -134,6 +134,9 @@ class FixtureSessionDriver:
         del agent
         await session.close(reason=reason)
 
+    async def kill_harness(self, agent: UUID) -> None:
+        del agent
+
 
 class ScriptedSession:
     harness = "codex"
@@ -216,6 +219,9 @@ class ScriptedDriver:
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         await session.close(reason=reason)
+
+    async def kill_harness(self, agent: UUID) -> None:
+        del agent
 
     async def project(
         self,
