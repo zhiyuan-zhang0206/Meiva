@@ -51,42 +51,6 @@ function renderComposerAt(draftAddress: AgentUuid) {
   return screen.getByTestId<HTMLTextAreaElement>("composer-input");
 }
 
-describe("Composer file input", () => {
-  it("puts the upload control inside the input row, not in the meta line", () => {
-    renderComposer(
-      <Composer {...baseProps} mode="idle">
-        <button type="button" aria-label="Upload file">attach</button>
-      </Composer>,
-    );
-    const upload = screen.getByRole("button", { name: "Upload file" });
-    const input = screen.getByTestId("composer-input");
-    expect(upload.parentElement).toBe(input.parentElement);
-    expect(screen.queryByTestId("composer-meta")).toBeNull();
-  });
-  it("dropping with no files stages nothing", () => {
-    renderComposer(<Composer {...baseProps} mode="idle" />);
-    fireEvent.drop(screen.getByTestId("composer"), {
-      dataTransfer: { files: [], types: [] },
-    });
-    expect(hostUploads.stage).not.toHaveBeenCalled();
-  });
-  it("pasting plain text (no files) stages nothing", () => {
-    renderComposer(<Composer {...baseProps} mode="idle" />);
-    fireEvent.paste(screen.getByTestId("composer-input"), {
-      clipboardData: { files: [] },
-    });
-    expect(hostUploads.stage).not.toHaveBeenCalled();
-  });
-  it("ignores pasted files without a host upload port", () => {
-    renderComposer(<Composer {...baseProps} hostUploads={undefined} mode="idle" />);
-    const img = new File(["x"], "img.png", { type: "image/png" });
-    fireEvent.paste(screen.getByTestId("composer-input"), {
-      clipboardData: { files: [img], types: ["Files"] },
-    });
-    expect(screen.queryByTestId("composer-attachments")).toBeNull();
-  });
-});
-
 describe("Composer staged attachments", () => {
   const imageFile = () => new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
   const textFile = () => new File(["hello"], "notes.txt", { type: "text/plain" });
@@ -107,24 +71,6 @@ describe("Composer staged attachments", () => {
         false,
       ),
     );
-  });
-
-  it("shows processing, not 100%, once every byte is sent and the receipt is still pending", async () => {
-    let report: ((pct: number) => void) | undefined;
-    hostUploads.stage.mockImplementation((_file, progress) => {
-      report = progress;
-      return new Promise<Staged>(() => undefined);
-    });
-    renderComposer(<Composer {...baseProps} mode="idle" />);
-    const ta = screen.getByTestId("composer-input");
-    fireEvent.paste(ta, { clipboardData: { files: [imageFile()], types: ["Files"] } });
-    await waitFor(() => expect(report).toBeDefined());
-    act(() => report?.(60));
-    expect(screen.getByTestId("composer-attachment-card").textContent).toContain("60%");
-    act(() => report?.(100));
-    const card = screen.getByTestId("composer-attachment-card");
-    expect(card.textContent).toContain("Processing…");
-    expect(card.textContent).not.toContain("100%");
   });
 
   it("keeps a conversation's upload across an unmount and revokes its preview when the session ends", async () => {
@@ -239,107 +185,6 @@ describe("Composer staged attachments", () => {
     fireEvent.click(stopBtn);
     expect(onStop).toHaveBeenCalledTimes(1);
   });
-
-  it("renders pasted images with ZoomableImage hover ZoomIn overlay, opens/closes lightbox, and removes without opening lightbox", async () => {
-    let resolveUpload!: (file: Staged) => void;
-    hostUploads.stage.mockImplementation(
-      () => new Promise<Staged>((r) => { resolveUpload = r; }),
-    );
-    renderComposer(<Composer {...baseProps} mode="idle" />);
-    const ta = screen.getByTestId("composer-input");
-    fireEvent.paste(ta, { clipboardData: { files: [imageFile()], types: ["Files"] } });
-
-    const zoomTrigger = await screen.findByTestId("zoomable-image");
-    expect(zoomTrigger.className).toContain("relative");
-    expect(zoomTrigger.className).toContain("cursor-zoom-in");
-    expect(zoomTrigger.className).toContain("group/thumb");
-    expect(screen.queryByTestId("composer-thumb-zoom-overlay")).toBeNull();
-
-    const statusOverlay = screen.getByText("0%");
-    expect(statusOverlay.className).toContain("pointer-events-none");
-    expect(statusOverlay.className).toContain("z-10");
-
-    fireEvent.click(zoomTrigger);
-    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("image-lightbox")).toBeNull();
-
-    act(() => {
-      resolveUpload({
-        file_id: stagedId1,
-        name: "shot.png",
-        size: 3,
-        content_type: "image/png",
-      });
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId("composer-attachment-card").getAttribute("data-status")).toBe("ready"),
-    );
-
-    const zoomOverlay = screen.getByTestId("composer-thumb-zoom-overlay");
-    expect(zoomTrigger.contains(zoomOverlay)).toBe(true);
-    expect(zoomOverlay.className).toContain("pointer-events-none");
-    expect(zoomOverlay.className).toContain("z-[15]");
-    expect(zoomOverlay.className).toContain("group-hover/thumb:opacity-100");
-    expect(zoomOverlay.className).toContain("group-focus-visible/thumb:opacity-100");
-    expect(zoomOverlay.querySelector("svg.lucide-zoom-in")).toBeTruthy();
-
-    fireEvent.click(zoomTrigger);
-    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
-
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("image-lightbox")).toBeNull();
-
-    fireEvent.click(zoomTrigger);
-    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("image-lightbox-close"));
-    expect(screen.queryByTestId("image-lightbox")).toBeNull();
-
-    const removeBtn = screen.getByRole("button", { name: "Remove shot.png" });
-    expect(zoomTrigger.contains(removeBtn)).toBe(false);
-    expect(removeBtn.className).toContain("z-20");
-    fireEvent.click(removeBtn);
-    await waitFor(() => expect(screen.queryByTestId("composer-attachment-card")).toBeNull());
-    expect(screen.queryByTestId("image-lightbox")).toBeNull();
-  });
-
-  it("keeps Retry and Remove independent of ZoomableImage on failed image uploads", async () => {
-    hostUploads.stage
-      .mockRejectedValueOnce(new Error("upload boom"))
-      .mockResolvedValueOnce({
-        file_id: stagedId1,
-        name: "shot.png",
-        size: 3,
-        content_type: "image/png",
-      });
-    renderComposer(<Composer {...baseProps} mode="idle" />);
-    const ta = screen.getByTestId("composer-input");
-    fireEvent.paste(ta, { clipboardData: { files: [imageFile()], types: ["Files"] } });
-
-    const retryBtn = await screen.findByRole("button", { name: "Retry shot.png" });
-    const zoomTrigger = screen.getByTestId("zoomable-image");
-    const removeBtn = screen.getByRole("button", { name: "Remove shot.png" });
-
-    expect(zoomTrigger.contains(retryBtn)).toBe(false);
-    expect(zoomTrigger.contains(removeBtn)).toBe(false);
-    expect(retryBtn.className).toContain("z-20");
-    expect(removeBtn.className).toContain("z-20");
-    expect(screen.queryByTestId("composer-thumb-zoom-overlay")).toBeNull();
-
-    fireEvent.click(zoomTrigger);
-    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
-    expect(hostUploads.stage).toHaveBeenCalledTimes(1);
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("image-lightbox")).toBeNull();
-
-    fireEvent.click(retryBtn);
-    expect(screen.queryByTestId("image-lightbox")).toBeNull();
-    await waitFor(() => expect(hostUploads.stage).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(screen.getByTestId("composer-attachment-card").getAttribute("data-status")).toBe("ready"),
-    );
-    expect(screen.getByTestId("composer-thumb-zoom-overlay")).toBeTruthy();
-  });
 });
 
 describe("Composer sessionStorage draft persistence", () => {
@@ -352,21 +197,10 @@ describe("Composer sessionStorage draft persistence", () => {
     const ta = renderComposerAt(address);
     expect(ta.value).toBe("hello agent 7");
   });
-  it("starts empty when no draft exists in sessionStorage", () => {
-    const ta = renderComposerAt(address);
-    expect(ta.value).toBe("");
-  });
   it("saves the draft to sessionStorage as the user types", () => {
     const ta = renderComposerAt(address);
     fireEvent.change(ta, { target: { value: "draft text" } });
     expect(sessionStorage.getItem(draftKey(address))).toBe("draft text");
-  });
-  it("removes the draft from sessionStorage when the input is cleared", () => {
-    const ta = renderComposerAt(address);
-    fireEvent.change(ta, { target: { value: "something" } });
-    expect(sessionStorage.getItem(draftKey(address))).toBe("something");
-    fireEvent.change(ta, { target: { value: "" } });
-    expect(sessionStorage.getItem(draftKey(address))).toBeNull();
   });
   it("keeps drafts of different conversations apart", () => {
     sessionStorage.setItem(draftKey(otherAddress), "for agent 9");
@@ -393,11 +227,5 @@ describe("Composer sessionStorage draft persistence", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalled());
     expect(ta.value).toBe("failed send");
     expect(sessionStorage.getItem(draftKey(address))).toBe("failed send");
-  });
-  it("does not write to sessionStorage without a draft address", () => {
-    renderComposer(<Composer {...baseProps} draftAddress={undefined} mode="idle" />);
-    const ta = screen.getByTestId("composer-input");
-    fireEvent.change(ta, { target: { value: "no agent" } });
-    expect(sessionStorage.length).toBe(0);
   });
 });

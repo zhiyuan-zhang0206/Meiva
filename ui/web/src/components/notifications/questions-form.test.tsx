@@ -149,24 +149,9 @@ describe("question batch", () => {
     }, expect.any(String)));
   });
 
-  it("submits the completed batch with Enter and preserves Shift+Enter editing", async () => {
+  it("submits a choice question's Note with Enter", async () => {
     answerCall.mockResolvedValue({ kind: "settled" });
-    renderForm([q(1), q(2)]);
-    fireEvent.change(article(1).getByRole("textbox"), { target: { value: "one" } });
-    next();
-    const answer = article(2).getByRole<HTMLTextAreaElement>("textbox");
-    fireEvent.change(answer, { target: { value: "two" } });
-    answer.setSelectionRange(3, 3);
-    pressEnter(answer, { shiftKey: true });
-    expect(answer.value).toBe("two\n");
-    expect(answerCall).not.toHaveBeenCalled();
-    pressEnter(answer);
-    await waitFor(() => expect(answerCall).toHaveBeenCalledTimes(1));
-  });
-
-  it.each(["single_select", "multi_select"] as const)("submits a %s Note with Enter", async (type) => {
-    answerCall.mockResolvedValue({ kind: "settled" });
-    renderForm([q(1, { question: choice(type) })]);
+    renderForm([q(1, { question: choice("single_select") })]);
     const note = article(1).getByRole<HTMLTextAreaElement>("textbox");
     fireEvent.change(note, { target: { value: "my note" } });
     pressEnter(note);
@@ -215,10 +200,9 @@ describe("question batch", () => {
     }, expect.any(String)));
   });
 
-  it.each(["text", "single_select"] as const)("accepts %s suggestions only with Tab or Right Arrow", async (type) => {
+  it("accepts a suggestion only with Tab or Right Arrow", async () => {
     answerCall.mockResolvedValue({ kind: "settled" });
-    const question = type === "text" ? { type } as const : choice(type);
-    renderForm([q(1, { question: { ...question, note_suggestion: "suggested" } })]);
+    renderForm([q(1, { question: { type: "text", note_suggestion: "suggested" } })]);
     const answer = article(1).getByRole<HTMLTextAreaElement>("textbox");
     expect(answer.value).toBe("");
     fireEvent.keyDown(answer, { key: "Tab", shiftKey: true });

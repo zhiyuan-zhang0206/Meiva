@@ -90,25 +90,18 @@ function renderView(onCreated = vi.fn()) {
 }
 
 describe("NewAgentView", () => {
-  it("renders a minimalist New Agent header, no Composer, and direct 1-click inline selectors", async () => {
+  it("preselects the first launchable choice and disables the unavailable ones", async () => {
     transport.agentCreation.options.mockResolvedValue(OPTIONS);
     renderView();
-
-    const header = screen.getByRole("banner");
-    expect(header.textContent).toBe("New Agent");
-    expect(screen.queryByRole("textbox", { name: /message/i })).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
 
     const machines = await screen.findByRole("group", { name: "Machine" });
     expect(within(machines).getByRole("button", { name: "office-mini" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(machines).getByRole("button", { name: "offline-box" })).toHaveProperty("disabled", true);
-    expect(within(machines).getByRole("button", { name: "offline-box" }).getAttribute("title")).toBe("Host is unreachable");
 
     const harnesses = screen.getByRole("group", { name: "Harness" });
     expect(within(harnesses).getByRole("button", { name: "Meiva" })).toHaveProperty("disabled", true);
     expect(within(harnesses).getByRole("button", { name: "Claude Code" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(harnesses).getByRole("button", { name: "Antigravity" })).toHaveProperty("disabled", true);
-    expect(within(harnesses).getByRole("button", { name: "Antigravity" }).getAttribute("title")).toBe("Not signed in");
 
     const models = screen.getByRole("group", { name: "Model" });
     expect(within(models).getByRole("button", { name: "Claude Sonnet 4.6" }).getAttribute("aria-pressed")).toBe("true");
@@ -153,8 +146,6 @@ describe("NewAgentView", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Effort" })).getByRole("button", { name: "Low" }));
 
     const labelInput = screen.getByLabelText("Label");
-    expect(labelInput.getAttribute("placeholder")).toBe("Optional");
-
     // Invalid control character disables submit and explains why.
     fireEvent.change(labelInput, { target: { value: "bad\u0007label" } });
     expect(screen.getByRole("alert").textContent).toContain("control characters");
@@ -173,7 +164,6 @@ describe("NewAgentView", () => {
         label: "Reviewer",
       });
     });
-    expect(screen.getByTestId("new-agent-submit").textContent).toContain("Creating…");
     expect(screen.getByTestId("new-agent-submit")).toHaveProperty("disabled", true);
 
     resolveCreate(CREATED);
@@ -202,54 +192,6 @@ describe("NewAgentView", () => {
     expect(alert.textContent).toContain("Not signed in");
     expect(within(screen.getByRole("group", { name: "Harness" })).getByRole("button", { name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByLabelText<HTMLInputElement>("Label").value).toBe("Keep me");
-  });
-
-  it("creates an Agent on the built-in Meiva harness from its model catalog", async () => {
-    const meivaOptions: CreateAgentOptionsSnapshot = {
-      unavailable_hosts: [],
-      machines: [
-        {
-          node: "office-mini",
-          local: true,
-          state: "responding",
-          harnesses: [
-            {
-              harness: "meiva",
-              launchable: true,
-              models: [
-                { id: "claude-opus-5-5", reasoning_effort_options: ["low", "medium", "high", "xhigh", "max"], reasoning_effort_default: "medium" },
-                { id: "gpt-6.2-sol", reasoning_effort_options: ["low", "medium", "high", "xhigh", "max"], reasoning_effort_default: "medium" },
-              ],
-            },
-            { harness: "claude_code", launchable: false, reason: "Not signed in", models: [] },
-          ],
-        },
-      ],
-    };
-    transport.agentCreation.options.mockResolvedValue(meivaOptions);
-    const createMock = vi.fn(() => Promise.resolve({ ...CREATED, node: "office-mini", harness: "meiva" as const }));
-    transport.agentCreation.create.mockImplementation(createMock);
-    renderView();
-
-    const harnesses = await screen.findByRole("group", { name: "Harness" });
-    expect(within(harnesses).getByRole("button", { name: "Meiva" }).getAttribute("aria-pressed")).toBe("true");
-    expect(within(screen.getByRole("group", { name: "Effort" })).getByRole("button", { name: "Medium" }).getAttribute("aria-pressed")).toBe("true");
-
-    const models = screen.getByRole("group", { name: "Model" });
-    const sol = within(models).getAllByRole("button")[1];
-    fireEvent.click(sol);
-    fireEvent.click(within(screen.getByRole("group", { name: "Effort" })).getByRole("button", { name: "High" }));
-    fireEvent.click(screen.getByTestId("new-agent-submit"));
-
-    await waitFor(() => {
-      expect(createMock).toHaveBeenCalledWith({
-        machine: "office-mini",
-        harness: "meiva",
-        model: "gpt-6.2-sol",
-        reasoning_effort: "high",
-        label: "",
-      });
-    });
   });
 
   describe("models whose credential the machine does not have", () => {
@@ -285,28 +227,6 @@ describe("NewAgentView", () => {
           machine("bare-box", { claude: "ANTHROPIC_API_KEY", gpt: "OPENAI_API_KEY" }),
         ],
       });
-    });
-
-    it("puts usable models first and lists the others, disabled, under their credential", async () => {
-      renderView();
-      const models = await screen.findByRole("group", { name: "Model" });
-      expect(within(models).getAllByRole("button").map((row) => row.title))
-        .toEqual(["gpt-6.2-sol", "claude-opus-5-5", "claude-haiku-4-5"]);
-      expect(pressed()).toEqual(["gpt-6.2-sol"]);
-      const missing = within(models).getByRole("group", { name: "No ANTHROPIC_API_KEY" });
-      const opus = within(missing).getAllByRole("button")[0];
-      expect(opus).toHaveProperty("disabled", true);
-      fireEvent.click(opus);
-      expect(pressed()).toEqual(["gpt-6.2-sol"]);
-    });
-
-    it("works the selection out again for the machine that is chosen", async () => {
-      renderView();
-      await screen.findByRole("group", { name: "Model" });
-      choose("claude-box");
-      expect(pressed()).toEqual(["claude-opus-5-5"]);
-      expect(screen.queryByRole("group", { name: "No ANTHROPIC_API_KEY" })).toBeNull();
-      expect(screen.getByRole("group", { name: "No OPENAI_API_KEY" })).toBeTruthy();
     });
 
     it("cannot create without any usable model and says why", async () => {

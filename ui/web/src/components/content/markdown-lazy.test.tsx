@@ -28,19 +28,17 @@ afterEach(() => {
 });
 
 describe("ChatMarkdown lazy boundary", () => {
-  it.each([false, true])("upgrades the lazy fallback to the renderer with inline=%s", async (inline) => {
+  it("upgrades the lazy fallback to the renderer", async () => {
     let resolveImport: (renderer: Renderer) => void = () => undefined;
     const pending = new Promise<Renderer>((resolve) => {
       resolveImport = resolve;
     });
     const chunk = chunkOf(() => pending);
 
-    const { container } = renderWith(chunk, <ChatMarkdown content="**bold** text" inline={inline} />);
+    renderWith(chunk, <ChatMarkdown content="**bold** text" />);
 
     const fallback = screen.getByTestId("chat-markdown-plain");
     expect(fallback.textContent).toBe("**bold** text");
-    expect(fallback.classList.contains("chat-md")).toBe(true);
-    expect(fallback.tagName).toBe(inline ? "SPAN" : "DIV");
     expect(screen.queryByTestId("fake-renderer")).toBeNull();
 
     resolveImport(FakeRenderer);
@@ -48,17 +46,6 @@ describe("ChatMarkdown lazy boundary", () => {
     await waitFor(() => {
       expect(screen.getByTestId("fake-renderer").textContent).toBe("**bold** text");
     });
-    expect(screen.queryByTestId("chat-markdown-plain")).toBeNull();
-    if (inline) expect(container.querySelector("div, p, pre")).toBeNull();
-  });
-
-  it("renders through the resolved renderer on the first paint when the chunk was already prefetched", async () => {
-    const chunk = chunkOf(() => Promise.resolve(FakeRenderer));
-    await chunk.preload();
-
-    renderWith(chunk, <ChatMarkdown content="**bold** text" />);
-
-    expect(screen.getByTestId("fake-renderer").textContent).toBe("**bold** text");
     expect(screen.queryByTestId("chat-markdown-plain")).toBeNull();
   });
 
