@@ -232,6 +232,14 @@ def test_the_session_table_and_a_fixture_draw_never_share_a_number(
     assert len(set(session_ports.values())) == len(session_ports)
 
 
+def test_the_unused_port_fixtures_hand_out_leased_numbers(
+    unused_tcp_port: int, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    drawn = {unused_tcp_port, unused_tcp_port_factory(), unused_tcp_port_factory()}
+    assert len(drawn) == 3
+    assert drawn <= set(port_lease.leased_ports())
+
+
 # meiva:note
 # A registry that cannot be created or written stops the run: the message names the
 # directory and offers no way to turn the guarantee off.

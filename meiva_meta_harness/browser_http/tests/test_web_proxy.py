@@ -1,24 +1,21 @@
 import asyncio
-import socket
+import random
 from collections.abc import AsyncIterator
 from hashlib import sha256
 from pathlib import Path
-from typing import cast
 
 import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 
+from base.host.env.tests import port_lease
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig, build_browser_listener
 from meiva_meta_harness.browser_http.web_proxy import install_web_proxy, is_local_path
 
 
 def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port: int = cast("tuple[str, int]", sock.getsockname())[1]
-        return port
+    return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
 
 def _upstream() -> FastAPI:

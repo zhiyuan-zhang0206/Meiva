@@ -124,14 +124,20 @@ order changes a result; durable state written by one test affects another; a
 failure disappears when the test runs alone.
 
 **Evidence.** A test binding `10000 + agent_id` collides across workers, because IDs start
-at 1 in every worker database. Socket tests bind `port=0` and read back the assigned port;
+at 1 in every worker database. A Host in a test failed to start with `address already in use`:
+its port came from the ephemeral range, and another socket took it before the Host bound it.
+Socket tests bind `port=0` and read back the assigned port;
 timeout tests use a silent listener so another worker's stub cannot answer `/health`. An
 environment leak from `tests/e2e/` depends on it collecting before the home-isolation test,
 so their guard runs in one serial worker. A durable marker left by one test is the same kind
 of order dependency.
 
 **Correct form.** Bind `port=0`, retrieve the assigned port, and keep durable
-state per test. Do not rely on collection order. When an ordering is genuinely
+state per test. When the number must be known before the server binds it (two Hosts
+whose configurations name each other, a server that restarts on its port, a port
+where nothing may listen), take it from `unused_tcp_port`, `unused_tcp_port_factory`
+or `base.host.env.tests.port_lease`: they lease numbers outside the ephemeral range.
+Never bind `port=0`, close the socket and use the number later. Do not rely on collection order. When an ordering is genuinely
 load-bearing, create an explicit serial grouping and a guard test in a
 required CI job.
 

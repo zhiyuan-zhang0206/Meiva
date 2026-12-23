@@ -141,10 +141,6 @@ async def _assert_delete_and_unknown_scope(client: httpx.AsyncClient, route: str
     assert del_managed.status_code == 200, del_managed.text
 
 
-class _PortBindConflictError(RuntimeError):
-    pass
-
-
 async def _wait_processes_and_get(
     client: httpx.AsyncClient,
     path: str,
@@ -163,8 +159,6 @@ async def _wait_processes_and_get(
                         for path in (log_path, host_log)
                         if path.is_file()
                     )
-                    if "address already in use" in log_text.lower():
-                        raise _PortBindConflictError(log_text[-2000:])
                     raise RuntimeError(
                         f"fixture process exited ({proc.returncode}): {log_text[-2000:]}"
                     )
@@ -175,12 +169,12 @@ async def _wait_processes_and_get(
             await asyncio.sleep(0.05)
 
 
-async def _run_node_schedules_scenario(
-    run_dir: Path, unused_tcp_port_factory: Callable[[], int]
+async def test_node_schedules_api_aggregates_peers_disambiguates_ids_and_controls(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     now = datetime.now(UTC)
-    mini, air = run_dir / "mini", run_dir / "air"
-    mini.mkdir(parents=True)
+    mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
+    mini.mkdir()
     air.mkdir()
     mini_port, mini_peer, air_port, air_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
@@ -259,19 +253,6 @@ async def _run_node_schedules_scenario(
         assert degraded.status_code == 200
         degraded_payload = _PARAMETERS.validate_json(degraded.content)
         assert degraded_payload["unavailable_hosts"] == ["air"]
-
-
-async def test_node_schedules_api_aggregates_peers_disambiguates_ids_and_controls(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
-    root = tmp_path.resolve()
-    for attempt in range(3):
-        try:
-            await _run_node_schedules_scenario(root / f"attempt-{attempt}", unused_tcp_port_factory)
-            return
-        except _PortBindConflictError:
-            if attempt == 2:
-                raise
 
 
 _CRASH_JOB = """

@@ -10,6 +10,7 @@ No Chrome is started: the CDP dial and the process facts are stubbed.
 
 from __future__ import annotations
 
+import random
 import socket
 import threading
 from collections.abc import Generator
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import meiva_meta_harness.desktop.browser.probe as probe_mod
+from base.host.env.tests import port_lease
 
 _PROFILE = Path("/home/u/.meiva/chrome-profile")
 _OURS = ("chrome.exe", [f"--user-data-dir={_PROFILE}", "--no-first-run"])
@@ -69,9 +71,7 @@ def _serve_cdp_once(status: int, body: bytes) -> Generator[int]:
 
 
 def _closed_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
 
 def test_our_chrome_that_lost_the_bind_does_not_vouch() -> None:

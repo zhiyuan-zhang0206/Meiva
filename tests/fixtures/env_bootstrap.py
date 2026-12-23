@@ -252,6 +252,22 @@ def distinct_free_ports() -> Callable[[int], list[int]]:
 
 
 @pytest.fixture(scope="session")
+def unused_tcp_port_factory() -> Callable[[], int]:
+    """A leased port per call, in place of pytest-asyncio's fixture of this name.
+
+    That one takes a number from the kernel's ephemeral range and releases it, so any outgoing
+    connection can hold it before the server under test binds it.
+    """
+    return lambda: _reserve_distinct_ports(1)[0]
+
+
+@pytest.fixture
+def unused_tcp_port(unused_tcp_port_factory: Callable[[], int]) -> int:
+    """One leased port, in place of pytest-asyncio's fixture of this name."""
+    return unused_tcp_port_factory()
+
+
+@pytest.fixture(scope="session")
 def session_ports() -> dict[str, int]:
     """One kernel-assigned port per slot of the fixed table, for test homes.
 

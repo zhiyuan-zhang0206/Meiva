@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import socket
+import random
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -11,6 +11,7 @@ from uuid import UUID
 
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
+from base.host.env.tests import port_lease
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon, serve_with_upstream
@@ -151,9 +152,7 @@ async def test_agentless_legacy_connection_is_not_grouped() -> None:
 
 
 def _closed_local_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
 
 async def test_grouping_failure_leaves_the_page_created_and_selected_without_a_ttl_record(

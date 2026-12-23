@@ -56,11 +56,15 @@ pytest.register_assert_rewrite(
 from tests.fixtures.env_bootstrap import (  # noqa: E402 -- isolation first: no project import precedes it
     distinct_free_ports,
     session_ports,
+    unused_tcp_port,
+    unused_tcp_port_factory,
 )
 
 __all__ = [
     "distinct_free_ports",
     "session_ports",
+    "unused_tcp_port",
+    "unused_tcp_port_factory",
 ]
 
 pytest_plugins = [

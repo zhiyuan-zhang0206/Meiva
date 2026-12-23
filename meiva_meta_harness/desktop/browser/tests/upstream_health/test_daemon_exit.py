@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import shutil
-import socket
 import tempfile
 from pathlib import Path
 from typing import Any, cast
@@ -17,6 +17,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import REQUEST_TIMEOUT
 
 from base.clock.tests.fakes import system_clock
+from base.host.env.tests import port_lease
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.mcp_daemon import serve_with_upstream
 from meiva_meta_harness.desktop.browser.mcp_upstream import UpstreamCallTimeoutError
@@ -68,9 +69,7 @@ class StubSession:
 
 
 def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
 
 async def _serve(home: Path, session: StubSession, stop: asyncio.Event) -> None:
