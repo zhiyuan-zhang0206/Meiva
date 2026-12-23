@@ -37,7 +37,10 @@ automatic maintenance never downgrades a host:
      `~/.local/share/claude/versions/` plus any binary currently held open by a
      running process; if open-file inspection (`lsof`) is unavailable or fails,
      pruning is skipped rather than risking deleting an active binary.
-   - **Codex (`codex`):** runs native `codex update` when installed (falls back to
+   - **Codex (`codex`):** asks npm for the latest version first. When the installed one is current,
+     nothing runs and no file changes: `codex update` installs the npm package again even then, and
+     the new files would make the Host reopen every Codex session. Otherwise, and when npm gives no
+     answer, it runs native `codex update` (falls back to
      `npm install -g [--prefix ...] @openai/codex@latest` when absent), verifies
      `--version >= old_version`, and rolls back via symlink/same-directory backup
      or reinstalling the immediately preceding version if verification fails.

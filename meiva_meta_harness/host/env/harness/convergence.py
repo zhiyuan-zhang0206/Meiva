@@ -806,6 +806,29 @@ def _missing_prerequisite(
     return needed if shutil.which(needed, path=path_env) is None else None
 
 
+# meiva:note
+# npm writes every file of a global package again even when it installs the version that is already
+# there, and `codex update` runs such an install. The Host takes new files for an update and reopens
+# the sessions that run them, so a current package must not be installed again. Without an answer
+# from the registry the update runs as usual.
+# meiva:link base/lm/harness/docs/cli-convergence.md
+def _npm_package_is_current(
+    harness: HarnessSpec,
+    current_version: str,
+    exec_env: Mapping[str, str],
+    run_shell: ShellRunner,
+) -> bool:
+    if harness.installer.kind != "npm" or not current_version:
+        return False
+    answer = run_shell(
+        f"npm view {harness.installer.target} version",
+        timeout=60.0,
+        env=_native_update_env(exec_env, harness),
+    )
+    latest = parse_cli_version(answer.stdout) if answer.ok else ""
+    return bool(latest) and is_upgrade_or_equal(latest, current_version)
+
+
 def _dispatch_harness_update(
     *,
     harness: HarnessSpec,
@@ -822,6 +845,14 @@ def _dispatch_harness_update(
     source: UpdateSource,
     inspect_in_use: InUseInspector,
 ) -> HarnessUpdateOutcome:
+    if found is not None and _npm_package_is_current(harness, current_version, exec_env, run_shell):
+        return HarnessUpdateOutcome(
+            cli=harness.cli,
+            status="up_to_date",
+            previous_version=current_version,
+            installed_version=current_version,
+            binary_path=found,
+        )
     if found is not None and harness.installer.native_update_args:
         return _update_native_cli(
             harness=harness,
