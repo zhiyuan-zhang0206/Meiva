@@ -156,14 +156,14 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   // meiva:note
   // An open file follows its changes on its own (the path bar also offers manual Refresh): the
   // Agent's Host reports them on the conversation's stream. Media are not re-read. An SVG is text,
-  // so it is; after its image failed to load it waits for a Refresh as other media do. `isFetched`
-  // stays true while a failed read is tried again, so a missing file is watched without a break.
+  // so it is; after its image failed to load it waits for a Refresh as other media do.
   useWatchFile(
     user.scope,
-    query.isFetched && query.data?.binary !== true && mediaReason === null
+    query.data?.binary !== true && mediaReason === null
       ? { path: requestPath, source_item_id: sourceItemId, via }
       : undefined,
     queryKey,
+    query,
   );
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";

@@ -114,9 +114,7 @@ async def test_an_open_page_follows_questions_and_steps_and_catches_up_on_reconn
     def idle(_agent: UUID, _conn: Connection, _runner: Runner) -> RunStateFrame:
         return RunStateFrame(run_status="idle")
 
-    conversation = LocalConversation(
-        writes, streams, resolve, idle, LocalFileWatch(writes, {}).follow
-    )
+    conversation = LocalConversation(writes, streams, resolve, idle, LocalFileWatch({}).follow)
 
     async def ask(title: str) -> int:
         [question] = await agent_calls.ask_user(AGENT, parse_ask_items([{"title": title}]), title)

@@ -9,6 +9,7 @@ import { UnifiedComposerDock } from "@/components/conversation/dock/unified-comp
 import { TimelineView } from "@/components/timeline";
 import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types";
 import { useWatchFile } from "@/lib/context/watched-files";
+import { MAX_WATCHED_FILE_CHARS } from "@/lib/contracts/constants-generated";
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
@@ -266,7 +267,7 @@ describe("useLiveConversation v4 single-track flow", () => {
     let reads = 0;
     function ShownFile() {
       const file = useQuery({ queryKey: ["shown-file"], queryFn: () => Promise.resolve(++reads) });
-      useWatchFile(`${row.agent}:${row.node}`, file.isFetched ? { path: "report.md" } : undefined, ["shown-file"]);
+      useWatchFile(`${row.agent}:${row.node}`, { path: "report.md" }, ["shown-file"], file);
       return null;
     }
     renderWithBrowser(
@@ -285,6 +286,47 @@ describe("useLiveConversation v4 single-track flow", () => {
 
     act(() => watching()?.emit({ type: "file_changed", watch: 0 }));
     await waitFor(() => expect(reads).toBe(2));
+  });
+
+  it("opens the stream with only the files the Host accepts", async () => {
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
+    const streams: string[] = [];
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        return Promise.resolve(v4Page([], { head_seq: "0", head_rev: "0" }));
+      },
+      (url, signal) => {
+        streams.push(url);
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      },
+      noAgentList,
+    );
+    function ShownFile({ path, failure }: { path: string; failure?: ApiError }) {
+      const file = useQuery({
+        queryKey: [path],
+        queryFn: () => failure ? Promise.reject(failure) : Promise.resolve(path),
+        retry: false,
+      });
+      useWatchFile(`${row.agent}:${row.node}`, { path }, [path], file);
+      return null;
+    }
+    renderWithBrowser(
+      <PageProvider page={fakePagePort(new FakePage())}>
+        <WallClockProvider wallNow={() => 0}>
+          <QueryClientProvider client={new QueryClient()}>
+            <Harness client={client} />
+            <ShownFile path="refused" failure={new ApiError(400, "Invalid", { code: "file_invalid_request" })} />
+            <ShownFile path={"long".repeat(MAX_WATCHED_FILE_CHARS / 4)} />
+            <ShownFile path="missing.md" failure={new ApiError(404, "Not found", { code: "file_not_found" })} />
+          </QueryClientProvider>
+        </WallClockProvider>
+      </PageProvider>,
+    );
+    const watched = () => new URL(streams.at(-1) ?? "", "http://host").searchParams.getAll("watch");
+    await waitFor(() => expect(watched()).toEqual(['{"path":"missing.md"}']));
   });
 
   it("submits with hardcoded steer delivery and cancels active_turn_id", async () => {

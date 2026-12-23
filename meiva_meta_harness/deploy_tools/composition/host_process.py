@@ -743,7 +743,7 @@ async def _run_live_services(
             watch,
             local_routes.agent_by_alias,
             local_routes.read_run,
-            LocalFileWatch(writes, workers.workspaces, process.linked_files).follow,
+            LocalFileWatch(workers.workspaces, process.linked_files).follow,
         )
         conversation = _relay_conversation(op_relay, local_conversation)
         files = FileEndpoint(

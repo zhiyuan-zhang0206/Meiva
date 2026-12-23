@@ -84,7 +84,7 @@ class _Host:
             return AGENT
 
         self.conversation = LocalConversation(
-            writes, self.streams, resolve, routes.read_run, LocalFileWatch(writes, {}).follow
+            writes, self.streams, resolve, routes.read_run, LocalFileWatch({}).follow
         )
 
     @asynccontextmanager
@@ -219,7 +219,7 @@ async def test_a_page_hears_of_each_change_of_a_shown_file_until_its_stream_ends
     report = workspace / "report.md"
     _ = report.write_text("first")
     writes = delivery_writes(root, asyncio.Event())
-    watcher = LocalFileWatch(writes, {AGENT: workspace})
+    watcher = LocalFileWatch({AGENT: workspace})
     ended = asyncio.Event()
 
     async def follow(

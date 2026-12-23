@@ -195,11 +195,9 @@ class LocalFileStreams:
 
 @dataclass(frozen=True, slots=True)
 class LocalFileWatch:
-    """Hears changes of the files a page shows of an Agent this Host runs.
+    """Hears changes of the files a page shows of an Agent this Host runs. A failure only ends
+    those reports, with a warning: the files are still read on request."""
 
-    Raises `NotCurrentHostError` when the Agent has left this Host."""
-
-    writes: HostLocalWrites
     workspaces: Mapping[UUID, Path]
     policy: LinkedFilePolicy | None = None
 
@@ -210,16 +208,18 @@ class LocalFileWatch:
         changed: Callable[[int], None],
         stop: asyncio.Event,
     ) -> None:
-        paths = await asyncio.to_thread(self._paths, agent, targets)
-        await watch_files(paths, changed, stop)
+        try:
+            paths = await asyncio.to_thread(self._paths, agent, targets)
+            await watch_files(paths, changed, stop)
+        except Exception as error:
+            # Nobody awaits this before the page's stream closes, where it must not surface.
+            _log.warning("Cannot watch open files: %s: %s", type(error).__name__, error)
 
     def _paths(self, agent: UUID, targets: Sequence[WatchTarget]) -> list[Path | None]:
         """What reading each target would open; None for one that cannot be read."""
         workspace = self.workspaces.get(agent)
         if workspace is None:
             return []
-        with self.writes.local_turn_transaction(agent, write=False):
-            pass
         return [
             workspace_document_path(workspace, target.document, max_bytes=_DOCUMENT_BYTES)
             if isinstance(target, WatchedDocument)

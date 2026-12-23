@@ -80,8 +80,11 @@ The panel is a file viewer (decision record
 - **Auto-refresh.** The Agent's Host watches the file or to-user document on show and reports its
   changes on the conversation's stream
   ([data flow](../../frontend-data-flow/frontend-data-flow.md#selected-conversation-stream)); the
-  page then reads it again. Media are not watched. An SVG is, until its image fails to load; then
-  the reason stays on show until Refresh. Without a stream nothing updates; a new one reads again.
+  page then reads it again, never two reads of one file at once and at least a second apart.
+  Only a file whose read succeeded or said it is missing is named, within the Host's limits, since
+  the Host refuses the whole stream otherwise. Media are not watched. An SVG is, until its image
+  fails to load; then the reason stays on show until Refresh. Without a stream nothing updates; a
+  new one reads again.
 - **Split layout and resizable file tree.** The preview sits on the left and the workspace file tree
   on the right (with a `border-l` divider). `Files` with no file open shows the tree beside `Select a
   file to preview`. A file on show, and the document while maximized, have the full width: the tree

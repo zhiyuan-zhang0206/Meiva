@@ -2,7 +2,6 @@
 """The files a page has on show, and hearing that one of them changed."""
 
 import asyncio
-import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -19,8 +18,6 @@ MAX_WATCH_CHARS = 8192
 # Changes this close together are one.
 _DEBOUNCE_MS = 400
 _STEP_MS = 50
-
-_log = logging.getLogger(__name__)
 
 
 class WatchedDocument(BaseModel):
@@ -60,18 +57,14 @@ async def watch_files(
         step=_STEP_MS,
         stop_event=stop,
     )
-    try:
+    pending = asyncio.ensure_future(anext(batches, None))
+    # The watch stands once `awatch` first waits.
+    await asyncio.sleep(0)
+    for index in watched:
+        changed(index)
+    while (batch := await pending) is not None:
+        touched = {Path(path) for _, path in batch}
+        for index, path in watched.items():
+            if path in touched:
+                changed(index)
         pending = asyncio.ensure_future(anext(batches, None))
-        # The watch stands once `awatch` first waits.
-        await asyncio.sleep(0)
-        for index in watched:
-            changed(index)
-        while (batch := await pending) is not None:
-            touched = {Path(path) for _, path in batch}
-            for index, path in watched.items():
-                if path in touched:
-                    changed(index)
-            pending = asyncio.ensure_future(anext(batches, None))
-    except (OSError, RuntimeError) as error:
-        # The files are still read on request; only their updates stop.
-        _log.warning("Cannot watch open files: %s: %s", type(error).__name__, error)

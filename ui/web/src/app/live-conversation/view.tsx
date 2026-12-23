@@ -10,7 +10,7 @@ import { isHostQuote, type AgentUuid, type AnswerQuestions, type ChatQuote, type
 import { ApiError } from "@/lib/transport/api";
 import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { seedHostFile } from "@/lib/context/host-file-url";
-import { useWatchedFiles, type WatchedFile } from "@/lib/context/watched-files";
+import { spacedReads, useWatchedFiles } from "@/lib/context/watched-files";
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, AppliedAt } from "@/lib/transport/host/live";
@@ -144,9 +144,10 @@ export function useLiveConversation(
   }, [queryClient, scope, timelineKey]);
 
   const shownFiles = useWatchedFiles(row ? `${row.agent}:${row.node}` : undefined);
-  const readChangedFile = useCallback((file: WatchedFile) => {
-    void queryClient.invalidateQueries({ queryKey: file.queryKey, exact: true });
-  }, [queryClient]);
+  const readChangedFile = useMemo(
+    () => spacedReads((queryKey) => queryClient.invalidateQueries({ queryKey, exact: true })),
+    [queryClient],
+  );
 
   useLiveStream(
     cached && reachable ? row : undefined,

@@ -165,8 +165,9 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   }, [documentKey]);
   useWatchFile(
     userScope,
-    !effectiveInspecting && currentFile === undefined && !showFiles && docQuery.isFetched ? { document: kind } : undefined,
+    !effectiveInspecting && currentFile === undefined && !showFiles ? { document: kind } : undefined,
     [...liveWorkspaceQueryKey(conversation.agent, metadata.node), kind],
+    docQuery,
   );
   const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
   // Preserve browsing intent per agent scope so closing the last file tab opened from Files returns to Files.

@@ -34,8 +34,9 @@ public reply or a transient placement change) is retried on the next read instea
   the live roster, birth facts, labels, aliases and projection reader, and wires its
   `local_snapshot` callback into the host's `UserRelay`.
 - `GET /api/notifications` on the Browser HTTP listener returns that same JSON snapshot behind the
-  normal Browser HTTP session gate. The desktop bridge polls it with authenticated `fetch`
-  (`X-Meiva-Browser-Origin` and credentials); there is no server-side stream or poll loop.
+  normal Browser HTTP session gate. The native notification bridge reads it with authenticated
+  `fetch` (`X-Meiva-Browser-Origin` and credentials) when it starts and when the Agent list stream
+  says `changed: notifications`; there is no poll loop.
 - `POST /host-local/user-peer-notifications` on the private peer listener serves this host's
   local snapshot to another known cluster host. The wire shapes live in
   `fleet/user/user_wire.py`; `UserRelay.routes()` owns the route table, and

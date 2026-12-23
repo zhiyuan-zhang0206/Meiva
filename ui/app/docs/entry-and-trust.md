@@ -34,7 +34,7 @@ Cross-origin `fetch` still follows browser CORS rules. The
 desktop app relies on user-configured origins. Use HTTP on trusted private
 networks and HTTPS for public targets. Android checks that HTTP endpoints
 resolve only to loopback, link-local, private LAN, or `100.64.0.0/10` addresses.
-The notification bridge polls `/api/notifications` on the console page origin
+The notification bridge reads `/api/notifications` on the console page origin
 through the same-origin session gate.
 
 The onboarding page shows Connecting while the native settings command runs.
