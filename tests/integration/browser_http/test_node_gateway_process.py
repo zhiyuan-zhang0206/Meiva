@@ -27,7 +27,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.host.host_bootstrap import MEIVA_TOKEN_FILE_NAME
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -37,6 +36,7 @@ from tests.integration.browser_http.node_fixture import (
     serve_fixture,
     start_host,
     user_cli,
+    write_user_cli_home,
 )
 from tests.integration.browser_http.node_fixture import (
     user_key as _node_key,
@@ -120,15 +120,7 @@ async def test_node_user_keyspace_preserves_receipts(
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, host_port)
     host = partial(start_host, home, config, browser_port=gateway_port)
-    _ = (home / "user.json").write_text(
-        json.dumps(
-            {
-                "url": f"http://127.0.0.1:{gateway_port}",
-                "token_file": str(home / MEIVA_TOKEN_FILE_NAME),
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_user_cli_home(home, gateway_port)
     async with (
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -513,12 +505,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, host_port, numbered=True)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
-    user_file = home / "user.json"
-    user: dict[str, object] = {
-        "url": gateway_url,
-        "token_file": str(home / MEIVA_TOKEN_FILE_NAME),
-    }
-    _ = user_file.write_text(json.dumps(user), encoding="utf-8")
+    write_user_cli_home(home, gateway_port)
     code, out, error = await user_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: host is unreachable\n")
     host = partial(start_host, home, config, browser_port=gateway_port)

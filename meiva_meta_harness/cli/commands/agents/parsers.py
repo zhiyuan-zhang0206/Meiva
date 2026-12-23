@@ -2,9 +2,8 @@
 # `meiva agents` — reading and messaging agents through the Node gateway, and the local Agent
 # Host's runtime verbs.
 #
-# `ls`, `timeline`, `send`, `label`, `questions` and `answer` are clients of the Node gateway's /api/agents
-# surface: the connection comes from `--node-config`, `MEIVA_NODE_CLIENT_CONFIG` or a local Node
-# home's token (`node_connection`). `configure` talks to the local Agent Host
+# `ls`, `timeline`, `send`, `label`, `questions` and `answer` are clients of this machine's Node
+# gateway /api/agents surface, found from the local Node home's token (`node_connection`). `configure` talks to the local Agent Host
 # (`host_parsers`). Handlers lazy-import their implementation so parser building never loads
 # Settings (see ``meiva_meta_harness.cli.main`` module docstring).
 
@@ -44,8 +43,6 @@ def node_connection(
 ) -> tuple[list[str], LocalHostConnection | None] | None:
     if len(argv) < 2 or argv[0] not in {"agents", "schedules"}:
         return None
-    if argv[1].partition("=")[0] == "--node-config":
-        return argv, None
     if argv[0] == "agents" and argv[1] == "configure":
         from meiva_meta_harness.cli.commands.agents.node_client import runtime_arguments
 
@@ -54,13 +51,14 @@ def node_connection(
         return None
     from meiva_meta_harness.cli.commands.agents.node_client import discover_node_connection
 
-    return discover_node_connection(argv, env, user_home=user_home)
+    connection = discover_node_connection(env, user_home=user_home)
+    return None if connection is None else (argv, connection)
 
 
 # meiva:note
 # Bind the Node connection to a parsed Node command (`meiva agents` but its local-host verbs, and
 # `meiva schedules`). The Node gateway is the only server of these verbs, so a command with no
-# connection is a usage error that says how to name one.
+# connection is a usage error that says where the local host is looked for.
 def select_node_mode(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
@@ -72,14 +70,12 @@ def select_node_mode(
         return
     if command not in {"agents", "schedules"}:
         return
-    if raw(args, "node_config") is None and node_connection is None:
+    if node_connection is None:
         parser.error(
-            f"meiva {command} needs a host connection: pass --node-config, set "
-            "MEIVA_NODE_CLIENT_CONFIG, or set MEIVA_NODE_HOME to a host home with its "
-            "local token file"
+            f"meiva {command} needs this machine's host: set MEIVA_NODE_HOME to a host home "
+            "with its local token file"
         )
-    if node_connection is not None:
-        args.node_connection = node_connection
+    args.node_connection = node_connection
 
 
 # meiva:note
@@ -197,12 +193,6 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "configure",
         allow_abbrev=False,
     )
-    agents_p.add_argument(
-        "--node-config",
-        type=Path,
-        help="explicit host connection JSON",
-    )
-    agents_p.set_defaults(node_connection=None)
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
 
     _add_list_parser(agents_sub)

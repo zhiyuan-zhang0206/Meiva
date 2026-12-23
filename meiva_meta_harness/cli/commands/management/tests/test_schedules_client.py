@@ -39,17 +39,15 @@ def _run(argv: list[str], handler: _Handler) -> tuple[int, list[httpx.Request]]:
         seen.append(request)
         return handler(request)
 
-    def gateway(
-        node_config: Path | None, node_connection: LocalHostConnection | None
-    ) -> httpx.Client:
-        assert node_config == Path("connection.json")
-        assert node_connection is None
+    connection = LocalHostConnection(Path("meiva.token"), 8280)
+
+    def gateway(node_connection: LocalHostConnection) -> httpx.Client:
+        assert node_connection == connection
         return httpx.Client(base_url="http://node", transport=httpx.MockTransport(record))
 
     verb, *rest = argv
     args = argparse.Namespace(
-        node_config=Path("connection.json"),
-        node_connection=None,
+        node_connection=connection,
         schedules_cmd=verb,
         key=rest[0] if rest else None,
         limit=50,

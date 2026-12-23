@@ -1,5 +1,4 @@
 import asyncio
-import json
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta
 from functools import partial
@@ -17,7 +16,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 )
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.host.host_bootstrap import MEIVA_TOKEN_FILE_NAME
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -27,6 +25,7 @@ from tests.integration.browser_http.node_fixture import (
     start_host,
     user_cli,
     user_key,
+    write_user_cli_home,
 )
 from tests.integration.browser_http.node_user_fixture import configure_user_relay
 
@@ -303,8 +302,7 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_an_alias(
         numberless=_NUMBERLESS,
     )
     gateway = f"http://127.0.0.1:{gateway_port}"
-    user = {"url": gateway, "token_file": str(source / MEIVA_TOKEN_FILE_NAME)}
-    _ = (source / "user.json").write_text(json.dumps(user), encoding="utf-8")
+    write_user_cli_home(source, gateway_port)
     async with (
         httpx.AsyncClient(
             base_url=gateway, headers={"Authorization": f"Bearer {HOST_TOKEN}"}, trust_env=False

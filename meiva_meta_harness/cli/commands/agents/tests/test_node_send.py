@@ -13,17 +13,22 @@ from pydantic import TypeAdapter
 from meiva_meta_harness.cli.commands.agents.node_client import run_node_command
 from meiva_meta_harness.cli.commands.agents.node_questions import node_operation_key
 from meiva_meta_harness.cli.commands.agents.parsers import add_agents_parser, node_connection
+from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
 _OBJECT: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
 
 
-def _parse(argv: list[str]) -> argparse.Namespace:
+def _parse(argv: list[str], connection: LocalHostConnection) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     add_agents_parser(parser.add_subparsers(dest="cmd"))
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    args.node_connection = connection
+    return args
 
 
-def _serve(tmp_path: Path, received: list[object]) -> tuple[ThreadingHTTPServer, Thread, Path]:
+def _serve(
+    tmp_path: Path, received: list[object]
+) -> tuple[ThreadingHTTPServer, Thread, LocalHostConnection]:
     token_file = tmp_path / "meiva.token"
     _ = token_file.write_text("a" * 40)
     token_file.chmod(0o600)
@@ -47,30 +52,17 @@ def _serve(tmp_path: Path, received: list[object]) -> tuple[ThreadingHTTPServer,
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     runner = Thread(target=server.serve_forever)
     runner.start()
-    config = tmp_path / "connection.json"
-    _ = config.write_text(
-        json.dumps({"url": f"http://127.0.0.1:{server.server_port}", "token_file": str(token_file)})
-    )
-    return server, runner, config
+    return server, runner, LocalHostConnection(token_file, server.server_port)
 
 
 def test_agents_send_defaults_to_steer_and_queue_flag_requests_queue(tmp_path: Path) -> None:
     received: list[object] = []
-    server, runner, config = _serve(tmp_path, received)
+    server, runner, connection = _serve(tmp_path, received)
     try:
         for extra in ([], ["--queue"]):
             args = _parse(
-                [
-                    "agents",
-                    "--node-config",
-                    str(config),
-                    "send",
-                    "42",
-                    "hello",
-                    "--client-message-id",
-                    "op-1",
-                    *extra,
-                ]
+                ["agents", "send", "42", "hello", "--client-message-id", "op-1", *extra],
+                connection,
             )
             args.node_operation_id = None
             assert run_node_command(args) == 0
@@ -93,11 +85,11 @@ def test_a_send_that_does_not_finish_names_the_key_to_try_again(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     operation = UUID("00000000-0000-4000-8000-000000000001")
-    server, runner, config = _serve(tmp_path, [])
+    server, runner, connection = _serve(tmp_path, [])
     server.shutdown()
     runner.join(5)
     server.server_close()
-    args = _parse(["agents", "--node-config", str(config), "send", "42", "hello"])
+    args = _parse(["agents", "send", "42", "hello"], connection)
     args.node_operation_id = operation
     assert run_node_command(args) != 0
     assert f"--client-message-id {node_operation_key(operation)}\n" in capsys.readouterr().err
@@ -105,7 +97,7 @@ def test_a_send_that_does_not_finish_names_the_key_to_try_again(
 
 def test_host_discovery_uses_host_json_token_and_browser_port(tmp_path: Path) -> None:
     received: list[object] = []
-    server, runner, _config = _serve(tmp_path, received)
+    server, runner, _connection = _serve(tmp_path, received)
     host_home = tmp_path / "host"
     host_home.mkdir()
     token_file = host_home / "meiva.token"

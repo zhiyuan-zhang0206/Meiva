@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from uuid import UUID
 
 import pytest
 
@@ -12,31 +11,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args imp
 )
 from meiva_meta_harness.cli.parsers import node_connection, parse_args
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
-
-
-def test_explicit_connection_wins(tmp_path: Path) -> None:
-    argv = ["agents", "--node-config", "explicit.json", "ls"]
-    env = {"MEIVA_NODE_CLIENT_CONFIG": "other.json"}
-    assert node_connection(argv, env, user_home=tmp_path) == (argv, None)
-    assert parse_args(argv).node_config == Path("explicit.json")
-
-
-def test_environment_connection_is_used(tmp_path: Path) -> None:
-    argv = [
-        "agents",
-        "timeline",
-        "0190a000-0000-7000-8000-00000000f00d",
-        "--after",
-        "seq1:2",
-    ]
-    selected = node_connection(
-        argv, {"MEIVA_NODE_CLIENT_CONFIG": "~/connection.json"}, user_home=tmp_path
-    )
-    assert selected is not None
-    args = parse_args(selected[0], node_connection=selected[1])
-    assert args.node_config == tmp_path / "connection.json"
-    assert args.agent_id == UUID(argv[2])
-    assert args.after == "seq1:2"
 
 
 @pytest.mark.parametrize(
@@ -74,7 +48,7 @@ def test_no_node_token_is_a_usage_error_that_names_the_connection(
     assert node_connection(argv, env, user_home=tmp_path) is None
     with pytest.raises(SystemExit, match="2"):
         _ = parse_args(argv)
-    assert "--node-config" in capsys.readouterr().err
+    assert "MEIVA_NODE_HOME" in capsys.readouterr().err
 
 
 def _token(path: Path) -> Path:
@@ -143,17 +117,14 @@ def test_a_tilde_node_home_expands_against_the_given_user_home(tmp_path: Path) -
 @pytest.mark.parametrize("verb", ["get", "inbox", "restart", "transfer", "interrupt", "release"])
 def test_the_retired_gateway_verbs_no_longer_parse(verb: str) -> None:
     with pytest.raises(SystemExit, match="2"):
-        _ = parse_args(["agents", "--node-config", "explicit.json", verb, "2"])
+        _ = parse_args(["agents", verb, "2"])
 
 
-def test_env_does_not_intercept_the_local_host_verbs(tmp_path: Path) -> None:
+def test_local_host_verbs_take_no_node_connection(tmp_path: Path) -> None:
     argv = ["agents", "configure", "2", "--model", "m"]
-    connection = node_connection(
-        argv, {"MEIVA_NODE_CLIENT_CONFIG": "connection.json"}, user_home=tmp_path
-    )
+    connection = node_connection(argv, {}, user_home=tmp_path)
     assert connection is not None
     assert connection[1] is None
-    assert "--node-config" not in connection[0]
 
 
 @pytest.mark.parametrize("argv", [["ls"], ["get", "mac:machine::3"], ["runs", "mac:machine::3"]])
@@ -178,17 +149,18 @@ def test_schedules_without_a_node_connection_is_a_usage_error(
     assert node_connection(argv, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) is None
     with pytest.raises(SystemExit, match="2"):
         _ = parse_args(argv)
-    assert "meiva schedules needs a host connection" in capsys.readouterr().err
+    assert "meiva schedules needs this machine's host" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("verb", ["create", "update", "verify", "restart", "enable", "cancel"])
 def test_the_retired_schedule_verbs_no_longer_parse(verb: str) -> None:
     with pytest.raises(SystemExit, match="2"):
-        _ = parse_args(["schedules", "--node-config", "explicit.json", verb, "x"])
+        _ = parse_args(["schedules", verb, "x"])
 
 
 def test_agents_label_parses_an_empty_text_as_a_clear() -> None:
-    args = parse_args(["agents", "--node-config", "connection.json", "label", "9126", ""])
+    connection = LocalHostConnection(Path("meiva.token"), 8280)
+    args = parse_args(["agents", "label", "9126", ""], node_connection=connection)
     assert (args.agents_cmd, args.agent_id, args.text) == ("label", 9126, "")
 
 

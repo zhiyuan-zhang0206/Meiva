@@ -53,30 +53,23 @@
 
 ## Node user commands
 
-Set `--node-config` for a single invocation or `MEIVA_NODE_CLIENT_CONFIG` for
-your shell. Each connection file addresses one host endpoint. Any enrolled
-host serves every agent of the cluster: the host relays the call to the agent's
-current host, so the connection need not follow the agent.
+`meiva agents` and `meiva schedules` talk to this machine's host only; the host
+forwards a call for an agent or schedule of another host. The client discovers
+the local host from its home: `MEIVA_NODE_HOME` when set, else
+`<user_home>/.meiva/host` (`base.paths.host_home`); `MEIVA_HOME` is not read. It
+reads `<host_home>/meiva.token` (a regular file with mode `0600`) and derives the
+host API browser port from `host.json` (`deploy.browser_port`, default `8280`).
+With no `meiva.token` the command is a usage error that says how to name a home.
+A machine that runs no host cannot use these commands.
 
-```json
-{
-  "url": "http://127.0.0.1:8080",
-  "token_file": "/absolute/path/to/meiva.token"
-}
-```
-
-The client reads the Node bearer from the specified regular file with
-mode `0600`. Off-host endpoints require HTTPS with a certificate the client
-trusts. Every verb takes an agent by alias or UUID and sends it as typed; the
-host resolves an alias from its own alias table and answers `404` for one it does
-not hold. An Agent without an alias is addressed by UUID. Connection files
-carry only `url` and `token_file`; the former `aliases` map is gone and a file
-that still has it is refused.
+Every verb takes an agent by alias or UUID and sends it as typed; the host
+resolves an alias from its own alias table and answers `404` for one it does not
+hold. An Agent without an alias is addressed by UUID.
 
 ```bash
-meiva agents --node-config /absolute/path/to/connection.json ls
-meiva agents --node-config /absolute/path/to/connection.json timeline 42 --limit 32
-meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" --source user --client-message-id check-in-01
+meiva agents ls
+meiva agents timeline 42 --limit 32
+meiva agents send 42 "Check in" --source user --client-message-id check-in-01
 ```
 
 - `ls` lists active agents on this host and prints both identities where
@@ -92,13 +85,6 @@ meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" 
   Choose and keep a `--client-message-id` before sending. After an ambiguous
   result, repeat the same message and key; the JSON receipt reports the
   original inbox entry on replay.
-
-Without a connection file, these commands discover the local host from its
-home: `MEIVA_NODE_HOME` when set, else `<user_home>/.meiva/host`
-(`base.paths.host_home`); `MEIVA_HOME` is not read. The client always reads
-`<host_home>/meiva.token` and derives the host API browser port from
-`host.json` (`deploy.browser_port`, default `8280`). With no connection file
-and no `meiva.token` the command is a usage error that says how to name one.
 
 ## Local and package operations
 

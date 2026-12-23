@@ -47,7 +47,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.fleet.config import read_fleet_bootstrap
-from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.host.host_bootstrap import host_config_path, meiva_token_file
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
@@ -277,21 +277,37 @@ async def get_when(
             await asyncio.sleep(0.05)
 
 
+def write_user_cli_home(home: Path, gateway_port: int) -> None:
+    """Give `user_cli` a host home whose token and browser port reach the gateway."""
+    cli_home = home / "user-cli"
+    cli_home.mkdir(exist_ok=True)
+    token_file = meiva_token_file(cli_home)
+    _ = token_file.write_bytes(meiva_token_file(home).read_bytes())
+    token_file.chmod(0o600)
+    deploy = {
+        "python_bin": sys.executable,
+        "uv_bin": "/usr/local/bin/uv",
+        "host_label": "meiva.agent-host",
+        "browser_port": gateway_port,
+        "host": {"browser_session_db": str(cli_home / "sessions.sqlite3")},
+    }
+    _ = host_config_path(cli_home).write_text(json.dumps({"deploy": deploy}), encoding="utf-8")
+
+
 async def user_cli(home: Path, *args: str) -> tuple[int, str, str]:
-    """Run `meiva agents` against the gateway named in `home/user.json`."""
+    """Run `meiva agents` from the host home `write_user_cli_home` wrote."""
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
         "meiva_meta_harness.cli",
         "agents",
-        "--node-config",
-        str(home / "user.json"),
         *args,
         env={
             "HOME": str(home),
             "PATH": os.defpath,
             "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
             "MEIVA_HOME": str(home / "absent-legacy-home"),
+            "MEIVA_NODE_HOME": str(home / "user-cli"),
             "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
         },
         stdout=asyncio.subprocess.PIPE,
