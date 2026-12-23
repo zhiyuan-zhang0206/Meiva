@@ -27,6 +27,11 @@ serve: an agent call and an agent message answer HTTP 503 with the reason, and t
 user relay answers a wrapped 404 (`UserReply`), or a wrapped 503 for an agent it has
 and did not start. The caller does not retry.
 
+The user relay does not ask first when a peer's latest roster answer lists the
+agent: it sends the call there. A wrapped 404 marked `not_hosted` says that host did
+nothing, and only then does the relay ask who has the agent and send the call there.
+Any other answer, an unreachable host and a timeout end the call.
+
 ## Peer HTTP wires
 
 Every `/host-local` peer route takes its request and reply shapes

@@ -41,13 +41,20 @@ class PeerUserRequest(_Wire):
     values: dict[str, JsonValue]
 
 
+def _absent(value: object) -> bool:
+    return value is None
+
+
+def _unset(value: object) -> bool:
+    return value is False
+
+
 class UserReply(_Wire):
     status: ReplyStatus
     values: dict[str, JsonValue]
-
-
-def _absent(value: object) -> bool:
-    return value is None
+    # The Host does not have the Agent, so it did nothing: the one answer that lets the caller
+    # ask another Host.
+    not_hosted: bool = Field(default=False, exclude_if=_unset)
 
 
 class _PeerRosterRequest(_Wire):

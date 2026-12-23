@@ -10,9 +10,10 @@ from threading import Lock
 from uuid import UUID
 
 import httpx
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_chat import LiveUserAgent
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
@@ -22,7 +23,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     RecordedTurns,
     background,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
+    HostLocalAPI,
+    LocalRosterSnapshot,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
@@ -30,6 +34,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     HostDirectorySnapshot,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
+    live_operations,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
@@ -276,6 +283,7 @@ async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
             {
                 "status": 404,
                 "values": {"error": "agent is not hosted on this node"},
+                "not_hosted": True,
             },
         )
 
@@ -382,3 +390,78 @@ async def test_user_relay_forward_preserves_statuses_and_sends_once(
             1,
             1,
         )
+
+
+async def test_a_listed_agent_is_called_on_its_host_and_others_are_asked_only_after_it_refuses(
+    tmp_path: Path,
+) -> None:
+    writes = _node(tmp_path / "air", "air")
+    owner = "mini"
+    answer = UserReply(status=200, values={})
+    offline: set[str] = set()
+    asked: list[tuple[str, str]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        node, path = request.url.host, request.url.path
+        asked.append((node, path))
+        if node in offline:
+            raise httpx.ConnectError("peer offline", request=request)
+        owned = node == owner
+        if path == USER_ROSTER_PATH:
+            row = LiveUserAgent(
+                agent=_SPAWNED,
+                harness=Harness.CLAUDE_CODE,
+                node=node,
+                capabilities=live_operations(),
+                liveness="idle",
+            )
+            agents = (row,) if owned else ()
+            reply = LocalRosterSnapshot(node=node, agents=agents, parents={}, workers=())
+        elif path == USER_DIRECTORY_PATH:
+            found = RosterAgent(
+                agent=_SPAWNED,
+                node=node,
+                harness="claude_code",
+                display_to_user=True,
+                label=None,
+                alias=None,
+                last_active_at=None,
+            )
+            reply = HostDirectorySnapshot(node=node, agents=(found,) if owned else ())
+        elif owned:
+            reply = answer
+        else:
+            refusal: dict[str, JsonValue] = {"error": "agent is not hosted on this node"}
+            reply = UserReply(status=404, values=refusal, not_hosted=True)
+        return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
+        relay = _relay(writes, _routes(writes, {}), [], exchange, frozenset({"mini", "other"}))
+
+        async def send() -> tuple[int, list[str], int]:
+            """The status, the Hosts that got the call, and how many were asked for the Agent."""
+            asked.clear()
+            response = await relay.forward("steps", _SPAWNED, b"{}")
+            assert response is not None
+            calls = [node for node, path in asked if path == USER_PEER_PATH]
+            return response[0], calls, len(asked) - len(calls)
+
+        _ = await relay.live_roster(b"{}")
+        assert await send() == (200, ["mini"], 0)
+        # The owner's own 404 is an answer, not "not here": the call is never made twice.
+        answer = UserReply(status=404, values={"error": "agent is not hosted on this node"})
+        assert await send() == (404, ["mini"], 0)
+
+        answer, owner = UserReply(status=200, values={}), "other"
+        status, calls, lookups = await send()
+        assert (status, calls) == (200, ["mini", "other"]) and lookups
+
+        owner = "mini"
+        offline.add("mini")
+        assert await send() == (503, ["mini"], 0)
+        # A silent Host's rows stop saying where to send.
+        _ = await relay.live_roster(b"{}")
+        offline.clear()
+        status, calls, lookups = await send()
+        assert (status, calls) == (200, ["mini"]) and lookups
