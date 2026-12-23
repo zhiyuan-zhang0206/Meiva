@@ -12,14 +12,11 @@ contract needs, in the shape the classic screen-capture contract defined them:
   the lines that scrolled off it (pyte's history), tail-capped at the
   requested line count, mirroring ``capture-pane -p -S -<lines>``.
 
-Three jobs sit between the bytes and pyte:
+Two jobs sit between the bytes and pyte:
 
 - **incremental UTF-8 decoding** — the master delivers bytes; a multi-byte
   sequence split across two reads must not render as U+FFFD, so an
-  incremental decoder feeds pyte text while the raw bytes stay untouched;
-- **raw byte ring buffer** — the full transcript since spawn (capped), the
-  byte-exact record the screen model cannot reconstruct (escape sequences
-  consumed, overwritten cells); also the degraded-capture fallback;
+  incremental decoder feeds pyte text;
 - **thread safety** — the service's event loop feeds while its request
   threads resize / capture, so every access sits under one lock.
 
@@ -44,9 +41,6 @@ _ = (DEFAULT_COLS, DEFAULT_ROWS)  # re-exported names (existing importers)
 
 # Scrollback kept by the screen model, matching the classic default history-limit.
 _SCROLLBACK_LINES = 2000
-
-# Cap on the raw transcript ring buffer (bytes, not lines).
-_RAW_RING_BYTES = 512 * 1024
 
 
 def _history_line_text(line: dict[int, pyte.screens.Char]) -> str:
@@ -95,26 +89,20 @@ class PtyScreen:
         rows: int = DEFAULT_ROWS,
         *,
         scrollback: int = _SCROLLBACK_LINES,
-        raw_cap: int = _RAW_RING_BYTES,
     ) -> None:
         self._screen = pyte.HistoryScreen(cols, rows, history=scrollback)
         self._stream = pyte.Stream(self._screen)
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        self._raw = bytearray()
-        self._raw_cap = raw_cap
         self._lock = threading.Lock()
 
     # -- feeding ------------------------------------------------------------
     def feed(self, data: bytes) -> None:
         """Ingest raw bytes from the master fd (the service's event loop).
 
-        Keeps the raw ring buffer, incrementally decodes UTF-8 (a sequence
+        Incrementally decodes UTF-8 (a sequence
         split across reads survives), and feeds the decoded text to pyte.
         """
         with self._lock:
-            self._raw.extend(data)
-            if len(self._raw) > self._raw_cap:
-                del self._raw[: len(self._raw) - self._raw_cap]
             text = self._decoder.decode(data)
             if text:
                 self._stream.feed(text)
@@ -164,17 +152,3 @@ class PtyScreen:
         """
         with self._lock:
             return self._display()[self._screen.cursor.y].rstrip()
-
-    def raw_tail(self, lines: int = 200) -> str:
-        """Degraded capture from the raw byte ring buffer (no screen model).
-
-        The fallback when the pyte model is unavailable or suspect: the last
-        ``lines`` decoded line-ends of the raw transcript. Escape sequences
-        are NOT stripped and cursor movements are not applied — this is the
-        byte-faithful record, not a screen render; prefer ``render`` unless
-        the screen model is known bad.
-        """
-        with self._lock:
-            text = bytes(self._raw).decode("utf-8", errors="replace")
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-        return "\n".join(text.split("\n")[-lines:])

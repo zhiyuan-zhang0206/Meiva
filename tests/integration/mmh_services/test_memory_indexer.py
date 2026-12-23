@@ -335,12 +335,6 @@ class _RecordingBackend(MemorySearchBackend):
         del query_vector, k, chunks_per_path
         raise AssertionError("indexing must not search")
 
-    async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
-    ) -> list[ChunkHit]:
-        del query_vector, k, timeout, chunks_per_path
-        raise AssertionError("indexing must not search")
-
     def all_meta(self) -> dict[str, tuple[float, str, str]]:
         return {path: meta for (path, _, _), meta in self.rows.items()}
 

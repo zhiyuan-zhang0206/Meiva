@@ -4,7 +4,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from base.paths import logs_path, run_dir
+from base.paths import run_dir
 from meiva.support.sessions.protocol import SessionBackend
 from meiva.support.sessions.pty import client
 from meiva.support.sessions.pty.keys import keys_to_bytes
@@ -124,9 +124,6 @@ class PtySessionBackend(SessionBackend):
             info.name: info.started_at for info in client.list_sessions(socket_path=self._socket)
         }
         return {name: started.get(name) for name in names}
-
-    def session_log_path(self, name: str) -> Path | None:
-        return logs_path(self._home) / f"{name}.out.log"
 
 
 # meiva:link meiva/support/sessions/docs/session-backend.md

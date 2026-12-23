@@ -108,9 +108,6 @@ class FileSessionRegistry:
                 "kept per harness; old-layout records are converted by the one-time migration"
             )
 
-    def latest(self, agent_id: int) -> SessionRecord | None:
-        return max(self.records(agent_id), key=lambda record: record.updated_at, default=None)
-
     @staticmethod
     def _read(path: Path) -> SessionRecord | None:
         try:

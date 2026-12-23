@@ -358,10 +358,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     def dropped_deltas(self) -> int:
         return self._dropped_deltas
 
-    @property
-    def dropped_events(self) -> int:
-        return self._dropped_deltas
-
     async def events(self) -> AsyncGenerator[ArpEvent, None]:
         while True:
             event = await self._events.get()

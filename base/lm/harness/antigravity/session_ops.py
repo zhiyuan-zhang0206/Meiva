@@ -243,9 +243,6 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
         if isinstance(event, ToolUse | ToolResult):
             self._background.observe_tool(event, include_schedules=False)
 
-    def _track_schedule(self, event: ToolUse | ToolResult) -> None:
-        self._background.observe_tool(event)
-
 
 async def fetch_descendants(
     live_transport: Callable[[], AgyTransport | None],

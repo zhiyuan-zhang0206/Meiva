@@ -4,8 +4,7 @@
 `retry` / `aretry` executors: attempts, backoff, jitter, classification, the
 idempotency gate and Retry-After handling. `retry` / `aretry` execute a
 zero-argument callable without depending on its HTTP client. `http_classifier` is
-the common HTTP classification, and a call site composes local overrides through
-`with_(permanent=...)` / `with_(transient=...)` instead of re-implementing them.
+the common HTTP classification.
 `jittered` and `extract_retry_after` supply the shared wait calculations.
 
 The wait is a parameter, not a patched global: `retry(policy, *, sleep=...)` and

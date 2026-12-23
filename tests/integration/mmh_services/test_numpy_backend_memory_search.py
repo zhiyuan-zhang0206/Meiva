@@ -7,7 +7,6 @@ over a real socket — the same shape the indexer daemon and gateway dial.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -111,13 +110,11 @@ def test_readonly_upsert_many_connects_but_refuses_write(memory_search_uri: str)
         backend.close()
 
 
-def test_search_topk_async_matches_sync(backend: NumPyBackend) -> None:
+def test_search_topk_returns_kind_chunk_and_score(backend: NumPyBackend) -> None:
     ones = np.ones(_DIM, dtype=np.float32)
     backend.upsert("a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
     backend.upsert("b.md", 2.0, "hb", -ones, kind="body", chunk_idx=0)
     sync = backend.search_topk(ones, k=5)
-    async_result = asyncio.run(backend.search_topk_async(ones, 5, timeout=5.0))
-    assert async_result == sync
     assert [(hit.path, hit.kind, hit.chunk_idx) for hit in sync] == [
         ("a.md", "body", 0),
         ("b.md", "body", 0),
@@ -125,7 +122,7 @@ def test_search_topk_async_matches_sync(backend: NumPyBackend) -> None:
     assert sync[0].score == pytest.approx(1.0)
 
 
-def test_search_topk_chunks_per_path_roundtrips_sync_and_async(backend: NumPyBackend) -> None:
+def test_search_topk_chunks_per_path_roundtrips(backend: NumPyBackend) -> None:
     axis = np.eye(_DIM, dtype=np.float32)
     backend.upsert("multi.md", 1.0, "hm", axis[0], kind="body", chunk_idx=0)
     backend.upsert("multi.md", 1.0, "hm", axis[1], kind="body", chunk_idx=1)
@@ -133,10 +130,6 @@ def test_search_topk_chunks_per_path_roundtrips_sync_and_async(backend: NumPyBac
     query = 1.0 * axis[0] + 0.8 * axis[1] + 0.1 * axis[2]
     try:
         sync = backend.search_topk(query, k=10, chunks_per_path=2)
-        async_hits = asyncio.run(
-            backend.search_topk_async(query, 10, timeout=5.0, chunks_per_path=2)
-        )
-        assert async_hits == sync
         multi_hits = [(h.kind, h.chunk_idx) for h in sync if h.path == "multi.md"]
         assert multi_hits == [("body", 0), ("body", 1)]
     finally:
@@ -156,8 +149,8 @@ def test_each_backend_dials_the_uri_it_was_given(memory_search_uri: str, tmp_pat
             other.upsert("only-other.md", 1.0, "h", ones, kind="body", chunk_idx=0)
             assert "only-other.md" in other.all_meta()
             assert "only-other.md" not in shared.all_meta()
-            other_hits = asyncio.run(other.search_topk_async(ones, 5, timeout=5.0))
-            shared_hits = asyncio.run(shared.search_topk_async(ones, 5, timeout=5.0))
+            other_hits = other.search_topk(ones, k=5)
+            shared_hits = shared.search_topk(ones, k=5)
             assert [hit.path for hit in other_hits] == ["only-other.md"]
             assert "only-other.md" not in [hit.path for hit in shared_hits]
         finally:
@@ -224,9 +217,7 @@ def test_bearer_token_authenticates_all_requests_against_shared_server(tmp_path:
             authed.upsert("a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
             assert authed.all_meta() == {"a.md": (1.0, "ha", _FP)}
             sync_hits = authed.search_topk(ones, k=5)
-            async_hits = asyncio.run(authed.search_topk_async(ones, 5, timeout=5.0))
             assert [h.path for h in sync_hits] == ["a.md"]
-            assert async_hits == sync_hits
             authed.delete("a.md")
             assert authed.all_meta() == {}
         finally:

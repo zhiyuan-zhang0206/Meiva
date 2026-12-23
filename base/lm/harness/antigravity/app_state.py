@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
 
 from base.host.boundary.json_values import is_object_dict
 from base.native_process.background_work import BackgroundItem
@@ -36,32 +35,6 @@ class AgySubagentInfo:
     has_live_background: bool = False
     parent_id: str | None = None
     work: tuple[BackgroundItem, ...] = ()  # what this sub-agent itself started
-
-
-@dataclass(frozen=True, slots=True)
-class AgyConversationState:
-    session_id: str
-    running: bool
-    summary: str | None = None
-    step_count: int | None = None
-    subagents: tuple[AgySubagentInfo, ...] = ()
-
-
-class AgyConversationPort(Protocol):
-    def get_conversation(self, session_id: str) -> Awaitable[AgyConversationState]: ...
-
-    def list_subagents(self, session_id: str) -> Awaitable[tuple[AgySubagentInfo, ...]]: ...
-
-    def send_user_message(
-        self,
-        session_id: str,
-        text: str,
-        *,
-        client_message_id: str,
-        media: Sequence[AntigravityMedia] = (),
-    ) -> Awaitable[dict[str, object]]: ...
-
-    def interrupt_conversation(self, session_id: str) -> Awaitable[bool | None]: ...
 
 
 def non_empty_str(value: object) -> str | None:

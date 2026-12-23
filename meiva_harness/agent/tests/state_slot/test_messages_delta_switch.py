@@ -25,12 +25,12 @@ from langgraph.graph.message import add_messages
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping
 from base.tests.langgraph_views import AsyncGraph, NodeGraphBuilder
-from meiva_harness.agent.messages.guard import guarded_add_messages
 from meiva_harness.agent.state import (
     BaseAgentState,
     messages_annotation_key,
     resolve_reducer,
 )
+from meiva_harness.messages.guard import guarded_add_messages
 
 PLUGIN_SPELLING = Annotated[list[AnyMessage], add_messages]
 GUARDED_SPELLING = Annotated[list[AnyMessage], guarded_add_messages]

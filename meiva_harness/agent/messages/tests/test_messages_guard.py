@@ -8,7 +8,7 @@ from langchain_core.messages import (
 )
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from meiva_harness.agent.messages.guard import (
+from meiva_harness.messages.guard import (
     MessagesMutationError,
     guarded_add_messages,
     validate_messages_mutation,

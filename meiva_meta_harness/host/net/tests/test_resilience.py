@@ -250,18 +250,6 @@ class TestHttpClassifier:
         assert http_classifier(ValueError("bug")) is False
         assert http_classifier(KeyError("k")) is False
 
-    def test_with_permanent_override(self) -> None:
-        c = http_classifier.with_(permanent={429})
-        assert c(_http_error(429)) is False  # forced permanent
-        assert c(_http_error(500)) is True  # base semantics kept
-        assert c(_http_error(400)) is False
-
-    def test_with_transient_override(self) -> None:
-        c = http_classifier.with_(transient={404})
-        assert c(_http_error(404)) is True  # forced transient
-        assert c(_http_error(429)) is True  # base semantics kept
-        assert c(_http_error(400)) is False
-
 
 class TestJitter:
     def test_phase_mode_adds_deterministic_phase_only(self) -> None:

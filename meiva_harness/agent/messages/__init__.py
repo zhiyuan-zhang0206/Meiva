@@ -20,7 +20,7 @@ Serialization: LangGraph PostgresSaver msgpack goes through standard
 langchain message classes, automatically entering SAFE_MSGPACK_TYPES
 allowlist — does not trigger deserialize warning.
 
-`meiva_harness.agent.messages.guard` is the other half of the message vocabulary: how the
+`meiva_harness.messages.guard` is the other half of the message vocabulary: how the
 stored message list may change (the append-only invariant the `messages`
 channel reducers enforce). This door does not import it.
 """

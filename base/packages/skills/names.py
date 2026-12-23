@@ -105,8 +105,6 @@ class SkillIdentity:
     - `from_frontmatter(name)` — the `name:` declaration is the *display
       claim*: what the skill is CALLED. It must fold to the same key as the
       directory; `verify()` enforces that at the scanner / installer.
-    - `from_cli(name)` — an inbound CLI / API / config reference: folded onto
-      the real identity by key, never compared raw.
 
     Instances are immutable and cheap; equality and hashing are by key, so
     they work directly as dict keys / set members where the fold matters.
@@ -129,13 +127,6 @@ class SkillIdentity:
     def from_frontmatter(cls, name: str) -> SkillIdentity:
         """Identity from the SKILL.md frontmatter `name:` (the display
         declaration)."""
-        return cls(name)
-
-    @classmethod
-    def from_cli(cls, name: str) -> SkillIdentity:
-        """Identity from an inbound CLI / API / config reference — folded to
-        the comparison key, to be matched against registry rows / directories
-        through `key`, never compared raw."""
         return cls(name)
 
     def verify(self, other: SkillIdentity) -> None:

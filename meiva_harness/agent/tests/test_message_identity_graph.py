@@ -16,9 +16,9 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.tests.configuration import setting_bool
 from base.tests.langgraph_views import NodeGraphBuilder, update_messages
 from meiva_harness.agent.hooks import merge_result
-from meiva_harness.agent.messages.guard import guarded_add_messages, guarded_delta_reducer
 from meiva_harness.agent.state import BaseAgentState
 from meiva_harness.history.timeline import build_timeline_items
+from meiva_harness.messages.guard import guarded_add_messages, guarded_delta_reducer
 from meiva_harness.messages.identity import normalize_stored_message_ids
 
 _TIMELINE_INPUTS = TimestampPolicy.from_clock(

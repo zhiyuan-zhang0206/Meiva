@@ -1,5 +1,5 @@
 # meiva:note
-# What a session may be called and live for, how ids map onto backend names, and the environment a session starts with.
+# What a session may be called and live for, and the environment a session starts with.
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,7 +10,6 @@ from meiva.shell.session_env import SessionHost, session_environment
 from meiva.shell.session_plan import (
     MAX_SYSTEM_TTL_SECONDS,
     MAX_TTL_SECONDS,
-    match_session,
     validate_name,
     validate_ttl,
 )
@@ -44,17 +43,6 @@ def test_a_system_session_uses_the_absolute_72_hour_cap() -> None:
 def test_a_name_must_be_a_lowercase_slug() -> None:
     with pytest.raises(ValueError, match="lowercase slug"):
         validate_name("Dev Server")
-
-
-def test_resolve_does_not_conflate_id_prefixes() -> None:
-    names = [f"{PREFIX}12-watcher", f"{PREFIX}1"]
-    assert match_session(names, PREFIX, 1) == f"{PREFIX}1"
-    assert match_session(names, PREFIX, 12) == f"{PREFIX}12-watcher"
-
-
-def test_a_foreign_id_does_not_resolve() -> None:
-    with pytest.raises(ValueError, match="not this agent's"):
-        match_session([f"{PREFIX}1", "meiva-agent-8-shell-2"], PREFIX, 2)
 
 
 def _host() -> SessionHost:

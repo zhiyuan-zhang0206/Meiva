@@ -70,15 +70,6 @@ def test_agent_ids_that_share_a_prefix_do_not_share_records(tmp_path: Path) -> N
     assert registry.load(10, harness=HARNESS) is not None
 
 
-def test_latest_is_the_most_recently_updated_record(tmp_path: Path) -> None:
-    registry = FileSessionRegistry(tmp_path / "sessions")
-    registry.save(record(harness="codex", updated_at="2026-10-20T08:00:00+00:00"))
-    registry.save(record(harness="claude_code", updated_at="2026-10-21T08:00:00+00:00"))
-    latest = registry.latest(6201)
-    assert latest is not None and latest.harness == "claude_code"
-    assert registry.latest(1) is None
-
-
 def test_corrupt_record_is_refused(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
     path = registry.path(6201, HARNESS)

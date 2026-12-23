@@ -1,11 +1,10 @@
 # meiva:note
-# What a shell session may be called and live for, and how session ids map onto the names the backend lists, as functions of values. The SDK entries ask these what a name or a lifetime means.
+# What a shell session may be called and live for, as functions of values. The SDK entries ask these what a name or a lifetime means.
 # meiva:link meiva/shell/docs/shell.md
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
 
 # meiva:note
 # A session name is a lowercase slug starting with a letter: it rides inside the session identifier (after the numeric id), so the charset stays conservative and the leading letter keeps it visually distinct from the id it follows.
@@ -40,30 +39,3 @@ def validate_name(name: str | None) -> None:
             f"session name {name!r} invalid — use a lowercase slug like 'dev-server' "
             "([a-z][a-z0-9-]*)"
         )
-
-
-# meiva:note
-# The backend answers for every session it holds; this agent's are the ones under its shell prefix.
-def own_names(names: Sequence[str], shell_prefix: str) -> list[str]:
-    return [name for name in names if name.startswith(shell_prefix)]
-
-
-# meiva:note
-# The id is unique within the agent, so `…-shell-<id>` matches exactly one session whether or not it carries a `-<name>` suffix. Matching `<base>-` cannot conflate ids: `…-shell-12` does not start with `…-shell-1-`.
-def match_session(names: Sequence[str], shell_prefix: str, session_id: int) -> str:
-    base = f"{shell_prefix}{session_id}"
-    for name in own_names(names, shell_prefix):
-        if name == base or name.startswith(f"{base}-"):
-            return name
-    raise ValueError(f"session {session_id} is not this agent's (no match for {base!r})")
-
-
-# meiva:note
-# Each own session as `<id>` or `<id>-<name>` after the prefix: id to display name, None for an unnamed one.
-def session_table(names: Sequence[str], shell_prefix: str) -> dict[int, str | None]:
-    table: dict[int, str | None] = {}
-    for full in own_names(names, shell_prefix):
-        rest = full[len(shell_prefix) :]
-        session_id, _, name = rest.partition("-")
-        table[int(session_id)] = name or None
-    return table

@@ -1,15 +1,12 @@
 """NumPy memory search backend — HTTP client over the local memory_search service.
 
 The storage lives in the standalone `meiva_meta_harness/derived/memory_search/` process
-(loopback HTTP on 19531), so the indexer daemon (write path) and the
-gateway (read path) both talk to it over HTTP — one process owns the
-in-memory matrix + npz, no cross-process shared state.
+(loopback HTTP on 19531), so the indexer daemon talks to it over HTTP — one
+process owns the in-memory matrix + npz, no cross-process shared state.
 
 `connect()` opens the sync client the daemon's batched writes use and
 probes the service (a real GET /meta — the retry loop in
 `meiva_meta_harness.derived.memory_indexer.daemon` calls connect() until the service is up).
-The gateway's `search_topk_async` opens a per-call async client bounded by
-the caller's deadline.
 """
 
 from __future__ import annotations
@@ -210,21 +207,3 @@ class NumPyBackend:
         resp = self._require_client().post(f"{INDEX_API_PREFIX}/search", json=payload)
         resp.raise_for_status()
         return _hits_of(resp.content)
-
-    async def search_topk_async(
-        self, query_vector: np.ndarray, k: int, *, timeout: float, chunks_per_path: int = 1
-    ) -> list[ChunkHit]:
-        """Async twin of `search_topk` — a per-call async client bounded by
-        the caller's deadline, closed in `finally`."""
-        payload: dict[str, object] = {
-            "vector": query_vector.astype(np.float32).tolist(),
-            "k": k,
-        }
-        if chunks_per_path != 1:
-            payload["chunks_per_path"] = chunks_per_path
-        async with httpx.AsyncClient(
-            base_url=self._uri, timeout=timeout, headers=self._headers
-        ) as client:
-            resp = await client.post(f"{INDEX_API_PREFIX}/search", json=payload)
-            resp.raise_for_status()
-            return _hits_of(resp.content)

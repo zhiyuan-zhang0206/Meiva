@@ -82,9 +82,6 @@ class AntigravitySession:
     http: httpx.AsyncClient
     connect: Callable[[], Awaitable[AntigravityServer]]
     server: AntigravityServer | None = None
-    list_subagents: (
-        Callable[[AntigravityServer, str], Awaitable[tuple[AgySubagentInfo, ...]]] | None
-    ) = None
     app_data_dir: Path | None = None
     record_root: Path | None = None
     clock: Callable[[], float] | None = None
@@ -218,47 +215,35 @@ class AntigravitySession:
         self,
         server: AntigravityServer,
         summaries: Mapping[str, object],
-        *,
-        skip_rpc: bool,
     ) -> tuple[AgySubagentInfo, ...]:
-        if self.list_subagents is None:
-            (
-                extra_working,
-                extra_schedules,
-                extra_backgrounds,
-                work,
-            ) = await self._probe_descendant_signals(server, summaries)
-            try:
-                found = await asyncio.to_thread(
-                    extract_subagents_from_summaries,
-                    summaries,
-                    self.cascade,
-                    app_data_dir=self.app_data_dir,
-                    extra_working=extra_working,
-                    extra_schedules=extra_schedules,
-                    extra_backgrounds=extra_backgrounds,
-                )
-            except (OSError, ValueError) as error:
-                _log.debug("Antigravity subagent descriptor read failed (%s)", type(error).__name__)
-                found = extract_subagents_from_summaries(
-                    summaries,
-                    self.cascade,
-                    extra_working=extra_working,
-                    extra_schedules=extra_schedules,
-                    extra_backgrounds=extra_backgrounds,
-                )
-            return _active_tree(
-                tuple(replace(sub, work=work.get(sub.external_id, ())) for sub in found)
-            )
-        if skip_rpc:
-            return self.last_subagents
+        (
+            extra_working,
+            extra_schedules,
+            extra_backgrounds,
+            work,
+        ) = await self._probe_descendant_signals(server, summaries)
         try:
-            async with asyncio.timeout(_STATUS_TIMEOUT):
-                subagents = await self.list_subagents(server, self.cascade)
-        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
-            _log.debug("Antigravity subagent status unavailable (%s)", type(error).__name__)
-            return ()
-        return _active_tree(subagents)
+            found = await asyncio.to_thread(
+                extract_subagents_from_summaries,
+                summaries,
+                self.cascade,
+                app_data_dir=self.app_data_dir,
+                extra_working=extra_working,
+                extra_schedules=extra_schedules,
+                extra_backgrounds=extra_backgrounds,
+            )
+        except (OSError, ValueError) as error:
+            _log.debug("Antigravity subagent descriptor read failed (%s)", type(error).__name__)
+            found = extract_subagents_from_summaries(
+                summaries,
+                self.cascade,
+                extra_working=extra_working,
+                extra_schedules=extra_schedules,
+                extra_backgrounds=extra_backgrounds,
+            )
+        return _active_tree(
+            tuple(replace(sub, work=work.get(sub.external_id, ())) for sub in found)
+        )
 
     async def _try_read_tail_steps(
         self,
@@ -357,7 +342,7 @@ class AntigravitySession:
             ids, tail_steps = self._input_ids, steps[tail_start - offset :]
         self.last_planner_step_index = _max_started_planner_step(tail_steps, offset)
         parent_busy = main_running or any(live_step_status(step.status) for step in tail_steps)
-        active_subagents = await self._active_subagents(server, summaries, skip_rpc=parent_busy)
+        active_subagents = await self._active_subagents(server, summaries)
         self.last_subagents = active_subagents
         status: AttachedRunStatus = "running" if parent_busy else "idle"
         return status, ids

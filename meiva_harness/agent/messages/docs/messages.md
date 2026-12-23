@@ -13,7 +13,7 @@ Meiva-style message constructors — builds standard LangChain `HumanMessage` / 
 - **`NoteTag` enum** (canonical definition in `meiva_harness/messages/kwargs.py`, re-exported by `meiva_harness/agent/messages/__init__.py`): framework-injected system marker categories — `SDK_HINT`, `AGENT_REPLY`, `COMPACT_REMINDER`, `MEMORY`, `LIFECYCLE_TERMINATE`, `LIFECYCLE_RESTART`, etc.
 - **`COMPACT_SUMMARY_HEADER`**: the fixed line that opens the `<context-summary>` envelope prepended to message history each time it is replaced by a compaction summary, defined in this leaf module (instead of `meiva_harness/agent/graph/hooks/compact.py`) so that the Host can import it directly to classify summary messages without pulling in `meiva_harness.agent.graph`
 - **Serialization compatibility**: LangGraph saver msgpack serialization goes through standard LangChain message classes, automatically hitting the `SAFE_MSGPACK_TYPES` whitelist
-- **Append-only guard** (`meiva_harness/agent/messages/guard.py`): the stored message list may only be wiped (compaction, crash-repair rebuild), appended to, or have its last message modified. `guarded_add_messages` checks every merge and `guarded_delta_reducer` replays stored writes through it — the `messages` channel reducers on `BaseAgentState`, so every persisted mutation funnels through one choke point
+- **Append-only guard** (`meiva_harness/messages/guard.py`): the stored message list may only be wiped (compaction, crash-repair rebuild), appended to, or have its last message modified. `guarded_add_messages` checks every merge and `guarded_delta_reducer` replays stored writes through it — the `messages` channel reducers on `BaseAgentState`, so every persisted mutation funnels through one choke point
 
 ## Key Dependencies
 
@@ -25,7 +25,7 @@ Meiva-style message constructors — builds standard LangChain `HumanMessage` / 
 
 - `meiva_harness/messages/kwargs.py:MeivaMsgType` / `NoteTag` / `MeivaMessageKwargs` / `read_meiva_kwargs()` — canonical location of the type contract (`meiva_harness/agent/messages/__init__.py` re-exports `MeivaMsgType` / `NoteTag` / `read_meiva_kwargs`)
 - `meiva_harness/agent/messages/__init__.py` — various `<purpose>_message()` helper functions + `COMPACT_SUMMARY_HEADER`
-- `meiva_harness/agent/messages/guard.py:guarded_add_messages` / `guarded_delta_reducer` — the append-only reducers
+- `meiva_harness/messages/guard.py:guarded_add_messages` / `guarded_delta_reducer` — the append-only reducers
 
 ## Notes
 
