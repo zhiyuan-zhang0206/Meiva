@@ -596,6 +596,10 @@ async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(
         roster = "/api/agents"
         _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
         first = await _submit(web, "drain-active", "fixture interruptible wait")
+        timeline = f"{_AGENT_ROUTE}/timeline"
+        # The second input must arrive after the first turn has claimed the first one;
+        # sent earlier, both join one turn and the second never stays pending.
+        _ = await _wait_for_interruptible_turn(web, timeline, provider)
         pending = await web.post(
             f"{_AGENT_ROUTE}/inbox",
             json={
@@ -616,7 +620,7 @@ async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(
                 (row["inbox_id"], row["status"]) for row in users
             ] == [(first["inbox_id"], "completed"), (queued["inbox_id"], "pending")]
 
-        _ = await get_when(web, f"{_AGENT_ROUTE}/timeline", taken)
+        _ = await get_when(web, timeline, taken)
         host.terminate()
         await _until_browser_listener_stops(web, roster)
         assert await asyncio.wait_for(host.wait(), timeout=10) == 0
