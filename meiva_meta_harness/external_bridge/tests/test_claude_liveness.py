@@ -267,6 +267,18 @@ def test_the_turn_is_open_until_the_main_loop_stops(tmp_path: Path) -> None:
     assert after(_result(3, "slow"))
     assert not after(_end(4))
     assert not after(_row("queue-operation", 5, operation="enqueue", content=_notices("x")))
+    # A notice the CLI only writes down opens no turn, nor does the reminder written with it.
+    reminder = _row(
+        "user", 5, isMeta=True, message={"role": "user", "content": "<system-reminder>"}
+    )
+    written = _row(
+        "user",
+        5,
+        origin={"kind": "task-notification"},
+        queueTranscriptOnly=True,
+        message={"role": "user", "content": _notices("y")},
+    )
+    assert not after(reminder | {"uuid": "reminder"}, written | {"uuid": "written"})
     assert after(_row("user", 6, message={"role": "user", "content": "And this"}))
     interrupted = {"role": "user", "content": "[Request interrupted by user]"}
     assert not after(_row("user", 7, message=interrupted))
