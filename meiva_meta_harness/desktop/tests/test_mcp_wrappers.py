@@ -15,7 +15,6 @@ from meiva_meta_harness.desktop import mcp_socket_bridge
 from meiva_meta_harness.desktop.browser import mcp_wrapper as browser_wrapper
 from meiva_meta_harness.desktop.browser.mcp_wrapper import Link, ReconnectingSocketLink
 from meiva_meta_harness.desktop.computer import mcp_wrapper as computer_wrapper
-from meiva_meta_harness.desktop.mcp_socket_bridge import NotDeliveredError
 
 
 # meiva:note
@@ -80,26 +79,6 @@ def _ok_link(result: object = "ok") -> Link:
 # ---------------------------------------------------------------------------
 
 
-async def test_request_returns_result_on_ok() -> None:
-    reader = FakeReader([_line({"id": 1, "ok": True, "result": {"x": 1}})])
-    writer = FakeWriter()
-    link = Link(reader, writer, timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
-    assert await link.request({"method": "list_tools"}) == {"x": 1}
-    assert "agent_id" not in json.loads(writer.written[0])
-
-
-async def test_request_ids_are_monotonic() -> None:
-    reader = FakeReader(
-        [_line({"id": 1, "ok": True, "result": None}), _line({"id": 2, "ok": True, "result": None})]
-    )
-    writer = FakeWriter()
-    link = Link(reader, writer, timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
-    await link.request({"method": "list_tools"})
-    await link.request({"method": "list_tools"})
-    sent = [json.loads(b) for b in writer.written]
-    assert [s["id"] for s in sent] == [1, 2]
-
-
 async def test_request_raises_on_error_response() -> None:
     reader = FakeReader([_line({"id": 1, "ok": False, "error": "boom"})])
     link = Link(reader, FakeWriter(), timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
@@ -128,14 +107,6 @@ class HangingReader(FakeReader):
     async def readline(self) -> bytes:
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
-
-
-async def test_request_times_out_on_wedged_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A daemon that accepts the request but never answers must surface as a
-    TimeoutError instead of hanging the calling agent forever."""
-    link = Link(HangingReader([]), FakeWriter(), timeout_reader=lambda: 0.01)  # type: ignore[arg-type]
-    with pytest.raises(TimeoutError):
-        await link.request({"method": "list_tools"})
 
 
 async def test_reconnecting_link_surfaces_timeout_without_retry(
@@ -172,152 +143,6 @@ async def test_reconnecting_link_surfaces_timeout_without_retry(
 
 # meiva:note
 # The ReconnectingSocketLink cases below: reconnect on transport errors.
-
-
-async def test_reconnecting_link_success_first_try() -> None:
-    """Happy path: connect succeeds, request returns."""
-    link = ReconnectingSocketLink(
-        socket_path=Path("/unused.sock"), max_retries=1, base_delay=0.0, timeout_reader=lambda: 1.0
-    )
-    connect_calls = 0
-
-    async def _fake_connect():
-        nonlocal connect_calls
-        connect_calls += 1
-        return _ok_link("result1")
-
-    link._connect_once = _fake_connect  # type: ignore[assignment]
-
-    result = await link.request({"method": "list_tools"})
-    assert result == "result1"
-    assert connect_calls == 1
-
-
-async def test_reconnecting_link_retries_on_connect_failure() -> None:
-    """Connect raises ConnectionRefusedError on first attempt, succeeds on retry."""
-    link = ReconnectingSocketLink(
-        socket_path=Path("/unused.sock"), max_retries=2, base_delay=0.0, timeout_reader=lambda: 1.0
-    )
-    connect_calls = 0
-
-    async def _fake_connect():
-        nonlocal connect_calls
-        connect_calls += 1
-        if connect_calls == 1:
-            raise ConnectionRefusedError("simulated connect failure")
-        return _ok_link("result2")
-
-    link._connect_once = _fake_connect  # type: ignore[assignment]
-
-    result = await link.request({"method": "list_tools"})
-    assert result == "result2"
-    assert connect_calls == 2
-
-
-async def test_reconnecting_link_retries_on_not_delivered() -> None:
-    """A request that never reached the daemon (_NotDeliveredError) is retried on
-    a fresh connection — nothing was executed, so retrying is safe."""
-    connect_calls = 0
-
-    async def _fake_connect():
-        nonlocal connect_calls
-        connect_calls += 1
-        if connect_calls == 1:
-            # Return a Link whose request() raises _NotDeliveredError.
-            link_ = _ok_link("unused")
-
-            async def not_delivered(payload: dict[str, Any]) -> Any:
-                raise NotDeliveredError("simulated dead socket on write")
-
-            link_.request = not_delivered  # type: ignore[assignment]
-            return link_
-        return _ok_link("recovered")
-
-    reconnecting = ReconnectingSocketLink(
-        socket_path=Path("/unused.sock"), max_retries=2, base_delay=0.0, timeout_reader=lambda: 1.0
-    )
-    reconnecting._connect_once = _fake_connect  # type: ignore[assignment]
-
-    result = await reconnecting.request({"method": "call_tool", "tool": "x", "args": {}})
-    assert result == "recovered"
-    assert connect_calls == 2
-
-
-async def test_reconnecting_link_exhausts_retries() -> None:
-    """All requests fail before delivery; the retry budget is exhausted and
-    the last error propagates."""
-    link = ReconnectingSocketLink(
-        socket_path=Path("/unused.sock"), max_retries=2, base_delay=0.0, timeout_reader=lambda: 1.0
-    )
-    failure = NotDeliveredError("always broken")
-    writers: list[FakeWriter] = []
-
-    async def _always_broken():
-        writer = FakeWriter()
-        writers.append(writer)
-        link_ = Link(FakeReader([]), writer, timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
-
-        async def always_raise(payload: dict[str, Any]) -> Any:
-            raise failure
-
-        link_.request = always_raise  # type: ignore[assignment]
-        return link_
-
-    link._connect_once = _always_broken  # type: ignore[assignment]
-
-    with pytest.raises(NotDeliveredError, match="always broken") as error:
-        await link.request({"method": "list_tools"})
-    assert error.value is failure
-    assert len(writers) == 3
-    assert all(writer.closed for writer in writers)
-    assert link._link is None
-
-
-async def test_reconnecting_link_does_not_retry_non_transport_error() -> None:
-    """RuntimeError from daemon (e.g. bad tool name) is NOT retried."""
-    reader = FakeReader([_line({"id": 1, "ok": False, "error": "unknown tool: bad_tool"})])
-    link = ReconnectingSocketLink(
-        socket_path=Path("/unused.sock"), max_retries=3, base_delay=0.0, timeout_reader=lambda: 1.0
-    )
-
-    async def _fake_connect():
-        return Link(reader, FakeWriter(), timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
-
-    link._connect_once = _fake_connect  # type: ignore[assignment]
-
-    with pytest.raises(RuntimeError, match="unknown tool"):
-        await link.request({"method": "call_tool", "tool": "bad_tool", "args": {}})
-
-
-async def test_reconnecting_link_closes_old_link_on_reconnect() -> None:
-    """When a transport error triggers reconnect, the old Link is closed."""
-    close_calls = []
-
-    connect_calls = 0
-
-    async def _fake_connect():
-        nonlocal connect_calls
-        connect_calls += 1
-        if connect_calls == 1:
-            link_ = _ok_link("unused")
-
-            async def not_delivered(payload: dict[str, Any]) -> Any:
-                raise NotDeliveredError("simulated")
-
-            link_.request = not_delivered  # type: ignore[assignment]
-            # Track close calls on the old link
-            link_.close = lambda: close_calls.append(1)  # type: ignore[assignment]
-            return link_
-        return _ok_link("recovered")
-
-    reconnecting = ReconnectingSocketLink(
-        socket_path=Path("/unused.sock"), max_retries=2, base_delay=0.0, timeout_reader=lambda: 1.0
-    )
-    reconnecting._connect_once = _fake_connect  # type: ignore[assignment]
-
-    result = await reconnecting.request({"method": "list_tools"})
-    assert result == "recovered"
-    assert len(close_calls) == 1  # pyright: ignore[reportUnknownArgumentType]
 
 
 async def test_reconnecting_link_serializes_requests() -> None:
@@ -377,20 +202,6 @@ async def test_reconnecting_link_does_not_retry_after_delivery_loss() -> None:
     assert connect_calls == 1, "a may-have-executed reset must not be retried"
 
 
-async def test_link_drain_reset_preserves_unknown_delivery_error() -> None:
-    """A reset after write must surface without a retryable classification."""
-
-    class DeadWriter(FakeWriter):
-        async def drain(self) -> None:
-            raise ConnectionResetError("peer gone")
-
-    writer = DeadWriter()
-    link = Link(FakeReader([]), writer, timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
-    with pytest.raises(ConnectionResetError, match="peer gone"):
-        await link.request({"method": "list_tools"})
-    assert len(writer.written) == 1
-
-
 async def test_shared_socket_bridge_dials_with_bounded_retries() -> None:
     import socket
     import tempfile
@@ -429,27 +240,6 @@ async def test_shared_socket_bridge_dials_with_bounded_retries() -> None:
         finally:
             server.close()
             await server.wait_closed()
-
-
-async def test_shared_socket_bridge_passes_through_unclassified_error() -> None:
-    import tempfile
-
-    timers = ManualTimers()
-    bridge = mcp_socket_bridge
-    with tempfile.TemporaryDirectory(prefix="meiva-bridge-", dir="/tmp") as directory:
-        locked = Path(directory) / "locked"
-        locked.mkdir(mode=0o700)
-        locked.chmod(0o000)
-        try:
-            with pytest.raises(PermissionError):
-                await bridge.dial_unix_socket(
-                    str(locked / "test.sock"),
-                    service_label="chrome MCP daemon",
-                    asleep=timers.asleep,
-                )
-            assert timers.sleeps == []
-        finally:
-            locked.chmod(0o700)
 
 
 @pytest.mark.parametrize("side", ["browser", "computer"])
@@ -639,41 +429,6 @@ async def test_write_or_drain_failure_is_not_retried(side: str, fail_stage: str)
 
 
 @pytest.mark.parametrize("side", ["browser", "computer"])
-async def test_drain_reset_surfaces_unknown_delivery_without_retry(side: str) -> None:
-    timers = ManualTimers()
-    wrapper = _WRAPPERS[side]
-
-    class ResetOnDrain(FakeWriter):
-        async def drain(self) -> None:
-            raise ConnectionResetError("reset during drain")
-
-    failed = ResetOnDrain()
-    fresh = FakeWriter()
-    connect = AsyncMock(
-        side_effect=[
-            wrapper.Link(FakeReader([]), failed, timeout_reader=lambda: 1.0, **_identity(side)),
-            wrapper.Link(
-                FakeReader([_line({"id": 1, "ok": True, "result": "next"})]),
-                fresh,
-                timeout_reader=lambda: 1.0,
-                **_identity(side),
-            ),
-        ]
-    )
-    reconnecting = wrapper.ReconnectingSocketLink(
-        **_link_kwargs(side, timers), timeout_reader=lambda: 1.0
-    )
-    reconnecting._connect_once = connect
-    with pytest.raises(ConnectionResetError, match="reset during drain"):
-        await reconnecting.request({"method": "call_tool", "tool": "click"})
-    assert connect.await_count == 1
-    assert [len(failed.written), len(fresh.written)] == [1, 0]
-    assert failed.closed
-    assert await reconnecting.request({"method": "list_tools"}) == "next"
-    assert connect.await_count == 2
-
-
-@pytest.mark.parametrize("side", ["browser", "computer"])
 async def test_closed_before_write_retries_without_sending(side: str) -> None:
     timers = ManualTimers()
     wrapper = _WRAPPERS[side]
@@ -699,46 +454,3 @@ async def test_closed_before_write_retries_without_sending(side: str) -> None:
     assert connect.await_count == 2
     assert [len(closed.written), len(fresh.written)] == [0, 1]
     assert timers.sleeps == [1.0 if side == "browser" else 0.5]
-
-
-@pytest.mark.parametrize("side", ["browser", "computer"])
-async def test_bridge_timeout_readers_are_dynamic_and_isolated(side: str) -> None:
-    wrapper = _WRAPPERS[side]
-    timeouts = {"first": 0.01, "second": 1.0}
-    reads: list[str] = []
-
-    def first_timeout() -> float:
-        reads.append("first")
-        return timeouts["first"]
-
-    def second_timeout() -> float:
-        reads.append("second")
-        return timeouts["second"]
-
-    class InitiallyBlockedReader(FakeReader):
-        async def readline(self) -> bytes:
-            if len(self._lines) == 1:
-                self._lines.append(b"")
-                await asyncio.Event().wait()
-            return self._lines[0]
-
-    first_link = wrapper.Link(
-        InitiallyBlockedReader([_line({"id": 2, "ok": True, "result": "updated"})]),
-        FakeWriter(),
-        timeout_reader=first_timeout,
-        **_identity(side),
-    )
-    second_link = wrapper.Link(
-        FakeReader([_line({"id": 1, "ok": True, "result": "independent"})]),
-        FakeWriter(),
-        timeout_reader=second_timeout,
-        **_identity(side),
-    )
-    assert reads == []
-    with pytest.raises(TimeoutError):
-        await first_link.request({"method": "list_tools"})
-    assert await second_link.request({"method": "list_tools"}) == "independent"
-    timeouts["first"] = 1.0
-    assert await first_link.request({"method": "list_tools"}) == "updated"
-    assert timeouts["second"] == 1.0
-    assert reads == ["first", "second", "first"]

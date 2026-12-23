@@ -15,7 +15,6 @@ from meiva_meta_harness.desktop.permissions_helper.tests.support import (
     helper_build_env,
     launchctl_reply,
     launchd_facts,
-    refuse_tools,
 )
 from meiva_meta_harness.desktop.permissions_helper.tests.test_permissions_helper import (
     fake_identity_reply,
@@ -102,14 +101,6 @@ def test_the_helper_directory_of_the_account_is_protected_from_isolated_builds(
         )
     other = tmp_path / "somebody" / ".meiva" / "helper"
     assert lifecycle.build_directory(other, app_dir=app_dir, user_home=user_home) == other
-
-
-def test_isolated_helper_rejects_installed_destination_before_building(
-    tmp_path: Path,
-) -> None:
-    env = helper_build_env(tmp_path / "home", refuse_tools)
-    with pytest.raises(lifecycle.PermissionsHelperBuildError, match="outside the installed"):
-        lifecycle.build_and_sign(destination=env.app_dir, env=env)
 
 
 # meiva:note

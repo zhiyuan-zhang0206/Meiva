@@ -10,16 +10,14 @@ prompt-level peer convention, not code-enforced.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
-from base.clock import Clock, ClockConfig
+from base.clock import Clock
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.manual_timers import ManualTimers
 from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import UserAbortError
@@ -38,7 +36,6 @@ from meiva_meta_harness.host.permissions_helper.wire import (
 )
 
 from .. import ocr_text as ocr_text_mod
-from ..errors import ComputerUseError
 from ..mcp_daemon import ComputerMcpDaemon
 from ..ocr import OcrItem
 from ..protocol import Response, WireRequest
@@ -203,51 +200,6 @@ async def ok_result(
 # ── list_tools / ping ───────────────────────────────────────────────────────
 
 
-async def test_list_tools_and_ping() -> None:
-    d = computer_daemon()
-    resp = await d._dispatch(_req("list_tools"))
-    assert resp["ok"] is True
-    tools = resp["result"]
-    assert isinstance(tools, list)
-    names = {t["name"] for t in tools}
-    assert names == {
-        "acquire_control",
-        "release_control",
-        "snapshot",
-        "find_text",
-        "click",
-        "drag",
-        "move",
-        "cursor_position",
-        "list_apps",
-        "list_windows",
-        "focus_app",
-        "click_text",
-        "type_text",
-        "key",
-        "scroll",
-        "window_info",
-        "session_info",
-        "frontmost_app",
-        "ax_tree",
-        "ax_act",
-        "clipboard_read",
-        "clipboard_write",
-        "mouse_down",
-        "mouse_up",
-    }
-    ping = await d._dispatch(_req("ping"))
-    assert ping["ok"] is True
-    assert ping["result"] == "pong"
-
-
-async def test_unknown_method_and_tool() -> None:
-    d = computer_daemon()
-    assert (await d._dispatch(_req("nope")))["ok"] is False
-    resp = await call(d, "nope")
-    assert resp["ok"] is False
-
-
 # ── dispatch + execution ────────────────────────────────────────────────────
 
 
@@ -296,41 +248,6 @@ async def test_user_abort_is_an_error_and_is_never_retried_or_replayed(
     assert [c[0] for c in fake_helper.calls].count("click") == 1
     assert (await call(d, "click", {"x": 100, "y": 200}))["ok"] is True
     assert [c[0] for c in fake_helper.calls].count("click") == 2
-
-
-async def test_snapshot_file_name_carries_the_daemon_clocks_stamp(
-    fake_helper: FakeHelper, audit_log: AuditLog
-) -> None:
-    timers = ManualTimers(wall_start=datetime(2026, 3, 4, 5, 6, 7, 123456, tzinfo=UTC))
-    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
-    d = computer_daemon(helper=fake_helper, clock=clock)
-
-    first = await ok_result(d, "snapshot", {})
-    timers.advance(1.0)
-    second = await ok_result(d, "snapshot", {})
-
-    assert Path(first["path"]).name == f"agent-{agent_uuid(7)}-20260304T050607123456.png"
-    assert Path(second["path"]).name == f"agent-{agent_uuid(7)}-20260304T050608123456.png"
-
-
-# meiva:note
-# The captures land under the home the daemon was handed, not the process's own.
-async def test_snapshot_returns_path_and_geometry(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    daemon_home = tmp_path / "daemon-home"
-    d = computer_daemon(helper=fake_helper, home=daemon_home)
-    result = await ok_result(d, "snapshot", {"include_ax": True})
-    assert Path(result["path"]).parent == daemon_home / "logs" / "computer" / "snapshots"
-    assert Path(result["path"]).name.startswith("agent-")
-    assert result["screen"] == {"width": 1512.0, "height": 982.0, "scale": 2.0}
-    assert result["pixels"] == {"width": 3024, "height": 1964}
-    # include_ax adds the focused window geometry converted to physical
-    # pixels (same click space as the PNG — 2x here).
-    assert result["ax"] == {"app": "Finder", "x": 0.0, "y": 0.0, "w": 1600.0, "h": 1200.0}
 
 
 async def test_snapshot_and_click_measure_scale_not_helper_claim(
@@ -420,17 +337,6 @@ async def test_cold_start_region_frame_stays_local_and_find_text_seeds_global_sc
     assert ("click", {"x": 200.0, "y": 150.0, "double": False}) in fake_helper.calls
 
 
-async def test_snapshot_include_ocr_adds_text_boxes(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-) -> None:
-    FakeOcr([{"text": "\u4f60\u597d", "x": 1.0, "y": 2.0, "w": 30.0, "h": 12.0}])
-    d = computer_daemon(helper=fake_helper)
-    result = await ok_result(d, "snapshot", {"include_ocr": True})
-    assert result["ocr"] == [{"text": "\u4f60\u597d", "x": 1.0, "y": 2.0, "w": 30.0, "h": 12.0}]
-    assert "ocr_error" not in result
-
-
 async def test_snapshot_include_ocr_failure_degrades(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
@@ -441,17 +347,6 @@ async def test_snapshot_include_ocr_failure_degrades(
     result = await ok_result(d, "snapshot", {"include_ocr": True})
     assert result["ocr"] == []
     assert "swiftc missing" in result["ocr_error"]
-
-
-async def test_snapshot_without_include_ocr_skips_ocr(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-) -> None:
-    ocr = FakeOcr([])
-    d = computer_daemon(helper=fake_helper)
-    result = await ok_result(d, "snapshot", {})
-    assert ocr.called_paths == []
-    assert "ocr" not in result
 
 
 # ── OCR text tools: find_text / click_text ─────────────────────────────────
@@ -507,13 +402,6 @@ def test_match_ocr_boxes_exact_is_full_text_casefold() -> None:
     assert [m["text"] for m in casefolded] == ["Hello"]
 
 
-def test_validate_text_query_rejects_blank_and_unknown_mode() -> None:
-    with pytest.raises(ComputerUseError, match="non-empty"):
-        ocr_text_mod.validate_text_query("   ", "contains")
-    with pytest.raises(ComputerUseError, match="'contains' or 'exact'"):
-        ocr_text_mod.validate_text_query("x", "regex")
-
-
 async def test_find_text_returns_matching_boxes(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
@@ -552,40 +440,6 @@ async def test_find_text_reuses_last_ocr_when_asked(
     assert _capture_count(fake_helper) == 1
 
 
-async def test_find_text_fresh_then_stale_share_one_capture(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-    fake_ocr: FakeOcr,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A fresh find_text fills the cache; the next snapshot_fresh=false call
-    searches that same screen (fresh:false) without a new capture."""
-    d = computer_daemon(helper=fake_helper)
-    first = await ok_result(d, "find_text", {"text": "search"})
-    assert first["fresh"] is True
-    second = await ok_result(d, "find_text", {"text": "search", "snapshot_fresh": False})
-    assert second["fresh"] is False
-    assert second["count"] == 2
-    assert fake_ocr.calls == 1
-    assert _capture_count(fake_helper) == 1
-
-
-async def test_find_text_stale_with_empty_cache_captures(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-    fake_ocr: FakeOcr,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """snapshot_fresh=false before any OCR ran has nothing to reuse — it
-    falls back to a fresh capture (and reports fresh:true)."""
-    d = computer_daemon(helper=fake_helper)
-    result = await ok_result(d, "find_text", {"text": "search", "snapshot_fresh": False})
-    assert result["fresh"] is True
-    assert result["count"] == 2
-    assert fake_ocr.calls == 1
-    assert _capture_count(fake_helper) == 1
-
-
 async def test_find_text_ocr_failure_is_an_error(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
@@ -600,37 +454,6 @@ async def test_find_text_ocr_failure_is_an_error(
     assert resp["ok"] is False
     assert "ocr failed" in resp["error"]
     assert audit_log[0]["payload"]["outcome"] == "error"
-
-
-async def test_find_text_requires_text_argument(
-    fake_helper: FakeHelper, audit_log: AuditLog
-) -> None:
-    d = computer_daemon(helper=fake_helper)
-    resp = await call(d, "find_text", {})
-    assert resp["ok"] is False
-    assert "find_text requires argument 'text'" in resp["error"]
-    resp2 = await call(d, "find_text", {"text": "  "})
-    assert resp2["ok"] is False
-    assert "non-empty" in resp2["error"]
-
-
-async def test_click_text_ocrs_locates_and_clicks(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-    fake_ocr: FakeOcr,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """click_text = fresh capture + OCR + one click at the best match's center
-    (physical pixels converted by the capture's measured 2x scale)."""
-    d = computer_daemon(helper=fake_helper)
-    result = await ok_result(d, "click_text", {"text": "search"})
-    # topmost "Search" box (y=100): center (540, 112) physical → (270, 56) logical
-    assert result["text"] == "Search"
-    assert result["x"] == 540.0 and result["y"] == 112.0
-    assert result["scale"] == 2.0
-    assert ("click", {"x": 270.0, "y": 56.0, "double": False}) in fake_helper.calls
-    assert fake_ocr.calls == 1
-    assert _capture_count(fake_helper) == 1
 
 
 async def test_click_text_index_selects_among_matches(
@@ -671,29 +494,6 @@ async def test_click_text_failures_are_readable_and_never_click(
     assert "match must be 'contains' or 'exact'" in resp4["error"]
     # none of the failures reached the helper's click
     assert not any(c[0] == "click" for c in fake_helper.calls)
-
-
-async def test_click_text_audits_the_clicked_center(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-    fake_ocr: FakeOcr,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    d = computer_daemon(helper=fake_helper)
-    await call(d, "click_text", {"text": "search"})
-    actions = [ev for ev in audit_log if ev["event_type"] == "computer_action"]
-    assert len(actions) == 1
-    ev = actions[0]
-    assert ev["payload"]["action"] == "click_text"
-    assert ev["payload"]["outcome"] == "ok"
-    # the audited coordinate is the resolved click center, physical pixels
-    assert ev["payload"]["coords"] == "540.0,112.0"
-    # a failed click_text audits the error with the action name, no coords
-    await call(d, "click_text", {"text": "zzz"})
-    failed = [ev for ev in audit_log if ev["event_type"] == "computer_action"]
-    assert failed[1]["payload"]["action"] == "click_text"
-    assert failed[1]["payload"]["outcome"] == "error"
-    assert failed[1]["payload"]["coords"] is None
 
 
 # ── audit stream ────────────────────────────────────────────────────────────

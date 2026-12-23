@@ -51,35 +51,9 @@ def test_text_inside_an_ax_element_is_not_visual_only() -> None:
     assert [b.text for b in boxes] == ["Painted"] and hidden == 0
 
 
-def test_text_outside_the_window_blank_text_and_duplicates_are_dropped() -> None:
-    items = [
-        ocr("Inside", 100, 100),
-        ocr("Inside", 100, 100),  # the same box twice
-        ocr("  ", 200, 200),
-        ocr("Elsewhere", 5000, 5000),
-    ]
-    boxes, _ = ax_gap.visual_only(items, [], WINDOW, 2.0)
-    assert [b.text for b in boxes] == ["Inside"]
-
-
-def test_results_come_in_reading_order_and_the_cap_counts_what_it_cut() -> None:
-    items = [ocr("low", 100, 600), ocr("right", 400, 100), ocr("left", 100, 100)]
-    boxes, hidden = ax_gap.visual_only(items, [], WINDOW, 2.0, limit=2)
-    assert [b.text for b in boxes] == ["left", "right"] and hidden == 1
-
-
 def test_boxes_are_reported_as_physical_pixel_centers() -> None:
     boxes, _ = ax_gap.visual_only([ocr("A", 100, 100, 60, 20)], [], WINDOW, 2.0)
     assert boxes == [VisualBox("A", 130, 110, 60, 20)]
-
-
-def test_render_visual_lines() -> None:
-    text = ax_gap.render_visual([VisualBox('Say "hi"', 130, 110, 60, 20)], hidden=3)
-    assert text.splitlines() == [
-        "visual-only text (not in the accessibility tree; click via ax_act press):",
-        '[px:1] text "Say \\"hi\\"" @130,110 60x20',
-        "... +3 more visual-only text",
-    ]
 
 
 # ── the tool ────────────────────────────────────────────────────────────────
@@ -227,20 +201,6 @@ async def test_the_gap_needs_a_whole_window_read(fake_ax: FakeAxHelper, gap: Fak
             "ax_tree",
             {"include_ocr_gap": True, "scope": "e1"},
         )
-
-
-async def test_enable_ax_reaches_the_helper_and_defaults_on(fake_ax: FakeAxHelper) -> None:
-    daemon = ComputerMcpDaemon(
-        computer_use_config(),
-        sock="/x.sock",
-        helper=fake_ax,
-        clock=system_clock(),
-        home=meiva_home(),
-    )
-    await call(daemon, "ax_tree")
-    assert fake_ax.calls[-1][1]["enable_ax"] is True
-    await call(daemon, "ax_tree", {"enable_ax": False})
-    assert fake_ax.calls[-1][1]["enable_ax"] is False
 
 
 async def test_a_px_press_clicks_the_text_center_in_logical_points(

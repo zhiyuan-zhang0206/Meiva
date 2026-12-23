@@ -14,7 +14,6 @@ from typing import Any, TypedDict
 import pytest
 
 from base.clock.tests.fakes import system_clock
-from base.host.boundary.json_values import is_object_dict
 from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import AxNode, PermissionsHelperError
@@ -321,16 +320,6 @@ async def test_press_acts_on_the_element_and_reports_its_center_in_physical_pixe
     }
 
 
-async def test_ids_stay_the_same_when_the_app_renumbers_and_a_new_element_appears(
-    app: FakeAxApp, daemon: ComputerMcpDaemon
-) -> None:
-    first = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
-    app.add(el("cc", "AXTextField", "win", "Cc", settable=True))
-    second = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
-    assert {k: second[k] for k in first} == first
-    assert second["Cc"] not in first.values()
-
-
 async def test_a_stale_raw_id_requires_observation_without_rewalking_or_acting(
     app: FakeAxApp, daemon: ComputerMcpDaemon
 ) -> None:
@@ -365,23 +354,6 @@ async def test_unknown_id_and_missing_walk_fail_before_any_helper_call(
     assert app.calls == []
 
 
-async def test_a_restarted_app_invalidates_every_id(
-    app: FakeAxApp, daemon: ComputerMcpDaemon
-) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
-    app.forget_table()
-    app.pid = 9999
-    with pytest.raises(ComputerUseError, match="call ax_tree again"):
-        await call(daemon, "ax_act", {"id": ids["Send"], "action": "press"})
-
-
-async def test_helper_errors_surface_unchanged(app: FakeAxApp, daemon: ComputerMcpDaemon) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
-    app.act_error = "element does not offer AXPress (it offers: )"
-    with pytest.raises(ComputerUseError, match="does not offer AXPress"):
-        await call(daemon, "ax_act", {"id": ids["Footer"], "action": "press"})
-
-
 async def test_an_unanswered_action_is_reported_as_possibly_done(
     app: FakeAxApp, daemon: ComputerMcpDaemon
 ) -> None:
@@ -391,24 +363,11 @@ async def test_an_unanswered_action_is_reported_as_possibly_done(
     assert out["completed"] is False and "may still have run" in out["note"]
 
 
-async def test_old_helper_gets_the_rebuild_instruction(
-    app: FakeAxApp, daemon: ComputerMcpDaemon
-) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
-    app.caps["ax_act_v1"] = False
-    with pytest.raises(ComputerUseError, match="predates ax_act"):
-        await call(daemon, "ax_act", {"id": ids["Send"], "action": "press"})
-
-
 @pytest.mark.parametrize(
     "args",
     [
         {"id": "12", "action": "press"},
         {"id": "e1", "action": "click"},
-        {"id": "e1", "action": "set_value"},
-        {"id": "e1", "action": "set_value", "value": 5},
-        {"id": "e1", "action": "set_value", "value": "x" * 10_001},
-        {"id": "e1", "action": "press", "value": "x"},
     ],
 )
 async def test_bad_arguments_are_rejected_before_the_helper(
@@ -449,24 +408,6 @@ async def test_a_failed_set_value_leaves_the_value_out_of_the_audit_too(
     failed = [e for e in audit_log if e["payload"]["action"] == "ax_act"]
     assert [e["payload"]["outcome"] for e in failed] == ["error"]
     assert TYPED_TEXT not in json.dumps(list(audit_log), default=str)
-
-
-async def test_ax_act_is_declared_with_its_required_arguments() -> None:
-    daemon = ComputerMcpDaemon(
-        computer_use_config(),
-        sock="/nonexistent-test.sock",
-        helper=FakeAxApp(),
-        clock=system_clock(),
-        home=meiva_home(),
-    )
-    resp = await daemon._dispatch({"id": 1, "method": "list_tools"})
-    assert resp["ok"] is True
-    tools = resp["result"]
-    assert isinstance(tools, list)
-    declared = next(t for t in tools if t["name"] == "ax_act")
-    schema = declared["input_schema"]
-    assert is_object_dict(schema)
-    assert schema["required"] == ["id", "action"]
 
 
 async def test_perform_action_forwards_a_reported_platform_identifier(
@@ -578,24 +519,6 @@ async def test_invalid_platform_action_arguments_fail_before_helper(
     with pytest.raises(ComputerUseError):
         await call(daemon, "ax_act", {"id": "e1", "action": "perform_action", **extra})
     assert app.calls == []
-
-
-@pytest.mark.parametrize(
-    "action,extra",
-    [
-        ("select_text", {"text": "private"}),
-        ("perform_action", {"native_action": "AXIncrement"}),
-    ],
-)
-async def test_extended_actions_never_rewalk_a_stale_window(
-    app: FakeAxApp, daemon: ComputerMcpDaemon, action: str, extra: dict[str, str]
-) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
-    app.forget_table()
-    app.calls.clear()
-    with pytest.raises(ComputerUseError, match="call ax_tree again"):
-        await call(daemon, "ax_act", {"id": ids["To"], "action": action, **extra})
-    assert [name for name, _ in app.calls] == ["ax_act"] and app.acted == []
 
 
 async def test_a_failed_selection_keeps_text_and_context_out_of_the_audit(

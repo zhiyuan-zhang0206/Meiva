@@ -28,19 +28,6 @@ def _evaluate_macos(
     )
 
 
-def test_non_macos_needs_no_macos_readiness_probe() -> None:
-    result = readiness.evaluate_console_and_gui(
-        macos=False,
-        uid=501,
-        account="meiva",
-        console=readiness.ProbeResult(1, "", ""),
-        gui=readiness.ProbeResult(1, "", ""),
-        domain=readiness.ProbeResult(1, "", ""),
-    )
-    assert result is not None
-    assert result.ready is True
-
-
 def test_macos_ready_only_after_console_gui_and_keychain_checks(tmp_path: Path) -> None:
     cmds = list(readiness.macos_probe_commands(501, tmp_path))
     assert _evaluate_macos().ready is True

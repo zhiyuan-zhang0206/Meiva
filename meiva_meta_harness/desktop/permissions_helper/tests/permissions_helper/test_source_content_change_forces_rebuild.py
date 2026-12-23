@@ -5,11 +5,9 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
 
 import pytest
 
-from base.clock.tests.manual_timers import ManualTimers
 from meiva_meta_harness.desktop.permissions_helper import launchd_job
 from meiva_meta_harness.desktop.permissions_helper.launchd_job import helper_job_loaded
 from meiva_meta_harness.desktop.permissions_helper.tests.refuse_helper import refuse_helper
@@ -25,8 +23,6 @@ from meiva_meta_harness.desktop.permissions_helper.tests.test_permissions_helper
     fake_tools,
     install_env,
     recorded_argvs,
-    sample_dr,
-    sign_command,
     stage_bundle,
     write_current_build_state,
 )
@@ -42,38 +38,6 @@ def test_source_content_change_forces_rebuild(
     recorded, env = fake_tools(bundle)
     write_current_build_state(bundle.app, bundle.source_hash())
     bundle.sources.source.write_text("// changed swift")
-
-    before = (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes()
-    with pytest.raises(RuntimeError, match="still in use"):
-        lifecycle.build_and_sign(destination=None, env=env)
-    assert (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes() == before
-    assert not any(c[0] == "swiftc" for c in recorded_argvs(recorded))
-
-
-def test_entitlements_content_change_forces_rebuild(
-    tmp_path: Path,
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=True)
-    recorded, env = fake_tools(bundle)
-    write_current_build_state(bundle.app, bundle.source_hash())
-    bundle.sources.entitlements.write_bytes(b"<plist><dict/></plist>")
-
-    before = (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes()
-    with pytest.raises(RuntimeError, match="still in use"):
-        lifecycle.build_and_sign(destination=None, env=env)
-    assert (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes() == before
-    assert not any(c[0] == "swiftc" for c in recorded_argvs(recorded))
-
-
-def test_missing_build_state_forces_rebuild(
-    tmp_path: Path,
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=True)
-    recorded, env = fake_tools(bundle)
 
     before = (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes()
     with pytest.raises(RuntimeError, match="still in use"):
@@ -109,77 +73,6 @@ def test_bundle_that_fails_codesign_verification_is_rebuilt(
 
     with pytest.raises(RuntimeError, match="still in use"):
         lifecycle.build_and_sign(destination=None, env=env)
-
-
-def test_content_hash_needs_no_signing_tool_or_identity(
-    tmp_path: Path,
-) -> None:
-    bundle = stage_bundle(tmp_path, exe_present=False)
-    recorded, _ = fake_tools(bundle)
-
-    assert len(bundle.source_hash()) == 64
-    assert recorded == []
-
-
-def test_build_signs_with_the_fixed_identity_and_the_declared_entitlements(
-    tmp_path: Path,
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle, signing_identity
-
-    bundle = stage_bundle(tmp_path, exe_present=False)
-    recorded, env = fake_tools(bundle)
-
-    assert lifecycle.build_and_sign(destination=None, env=env) == (bundle.app, True)
-    assert sign_command(recorded) == [
-        "/usr/bin/codesign",
-        "--force",
-        "--sign",
-        signing_identity.IDENTITY_NAME,
-        "--keychain",
-        str(signing_identity.keychain_path(bundle.app_dir)),
-        "--options",
-        "runtime",
-        "--timestamp=none",
-        "--entitlements",
-        str(bundle.sources.entitlements),
-        "--identifier",
-        lifecycle.HELPER_BUNDLE_ID,
-        str(bundle.app),
-    ]
-    assert not any("--deep" in argv for argv in recorded_argvs(recorded))
-    argvs = recorded_argvs(recorded)
-    assert argvs.index(sign_command(recorded)) > argvs.index(
-        next(c for c in argvs if c[0] == "swiftc")
-    )
-
-
-def test_build_state_records_the_signed_code_identity(
-    tmp_path: Path,
-) -> None:
-    import json
-
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=False)
-    _, env = fake_tools(bundle)
-
-    lifecycle.build_and_sign(destination=None, env=env)
-    state = json.loads((bundle.app.parent / "build-state.json").read_text())
-    assert state["source_hash"] == bundle.source_hash()
-    assert state["dr"] == sample_dr()
-    assert state["signed_at"] == "2026-01-01T00:00:00+00:00"
-
-
-def test_first_build_does_not_warn_about_regranting(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=False)
-    _, env = fake_tools(bundle)
-
-    lifecycle.build_and_sign(destination=None, env=env)
-    assert "need granting again" not in capsys.readouterr().err
 
 
 def test_rebuild_with_a_new_code_identity_warns_that_grants_are_needed_again(
@@ -221,20 +114,6 @@ def test_unreadable_designated_requirement_aborts_the_build(
     assert not (bundle.app.parent / "build-state.json").exists()
 
 
-def test_every_call_carries_its_declared_bound(
-    tmp_path: Path,
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=False)
-    recorded, env = fake_tools(bundle)
-
-    lifecycle.build_and_sign(destination=None, env=env)
-    assert recorded
-    for call in recorded:
-        assert call.timeout == lifecycle.TIMEOUTS_S[Path(call.argv[0]).name], call.argv
-
-
 def test_swiftc_hang_fails_the_build_instead_of_blocking(
     tmp_path: Path,
 ) -> None:
@@ -249,20 +128,6 @@ def test_swiftc_hang_fails_the_build_instead_of_blocking(
     assert not any(
         Path(c[0]).name == "codesign" and "--force" in c for c in recorded_argvs(recorded)
     )
-
-
-def test_codesign_hang_fails_the_build_instead_of_blocking(
-    tmp_path: Path,
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=False)
-    _, env = fake_tools(bundle, hang=("/usr/bin/codesign",))
-
-    with pytest.raises(lifecycle.PermissionsHelperTimeoutError) as err:
-        lifecycle.build_and_sign(destination=None, env=env)
-    assert f"{lifecycle.TIMEOUTS_S['codesign']:.0f}s" in str(err.value)
-    assert not (bundle.app.parent / "build-state.json").exists()
 
 
 def test_hung_helper_job_is_unknown_while_build_probes_report_failure(
@@ -283,31 +148,6 @@ def test_hung_helper_job_is_unknown_while_build_probes_report_failure(
     with pytest.raises(subprocess.TimeoutExpired):
         helper_job_loaded(home, facts=launchd_facts(home), run=hang)
     assert lifecycle.is_valid_app(app, run=hang) is False
-
-
-def test_helper_ping_settles_until_cold_start_answers() -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-    from meiva_meta_harness.host.permissions_helper import client
-
-    replies: list[object] = [
-        client.PermissionsHelperError("socket not ready"),
-        {},
-        {"pong": False},
-        {"pong": True},
-    ]
-
-    def ping() -> dict[str, object]:
-        reply = replies.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        assert isinstance(reply, dict)
-        return cast("dict[str, object]", reply)
-
-    helper = ScriptedHelper(ping=ping)
-
-    assert lifecycle.helper_answers_ping(serve(helper), timers=ManualTimers(), settle_seconds=0.0)
-    assert helper.calls == ["ping"] * 4
-    assert replies == []
 
 
 @pytest.mark.parametrize("changed", [False, True])

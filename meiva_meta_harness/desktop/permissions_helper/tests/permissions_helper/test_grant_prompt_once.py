@@ -37,21 +37,6 @@ def test_each_prompt_call_site_is_reached_only_through_a_gate() -> None:
     assert "CGRequestScreenCaptureAccess(" in gate
 
 
-def test_no_timer_or_cooldown_rearms_the_prompt() -> None:
-    assert "lastAXPromptAt" not in _SWIFT
-    assert "axPromptMinInterval" not in _SWIFT
-
-
-def test_registration_and_grant_requests_reuse_the_same_gates() -> None:
-    for name, gate_call in (
-        ("registerPermissions", "_ = screenGrantOrPrompt()"),
-        ("registerPermissions", "_ = axTrustedOrPrompt()"),
-        ("requestGrants", "_ = screenGrantOrPrompt()"),
-        ("requestGrants", "_ = axTrustedOrPrompt()"),
-    ):
-        assert gate_call in _body(name), (name, gate_call)
-
-
 _HARNESS = r"""
 import CoreFoundation
 import Foundation

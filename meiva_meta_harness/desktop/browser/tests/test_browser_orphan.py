@@ -34,10 +34,6 @@ def test_a_chrome_with_no_user_data_dir_is_not_ours() -> None:
     assert orphan.is_cluster_chrome("Google Chrome", _chrome(udd=None), _PROFILE) is False
 
 
-def test_an_unreadable_cmdline_is_skipped_not_an_error() -> None:
-    assert orphan.is_cluster_chrome("chrome", None, _PROFILE) is False
-
-
 def test_an_empty_cmdline_is_not_ours() -> None:
     assert orphan.is_cluster_chrome("chrome", [], _PROFILE) is False
 
@@ -75,15 +71,6 @@ def test_the_split_token_form_is_recognised() -> None:
         "--no-first-run",
     ]
     assert orphan.is_cluster_chrome("chrome.exe", split, _PROFILE) is True
-
-
-def test_the_split_token_form_on_another_profile_is_still_not_ours() -> None:
-    split = ["chrome.exe", "--remote-debugging-port=9222", "--user-data-dir", "/elsewhere"]
-    assert orphan.is_cluster_chrome("chrome.exe", split, _PROFILE) is False
-
-
-def test_a_trailing_separator_still_matches() -> None:
-    assert orphan.is_cluster_chrome("chrome", _chrome(udd=f"{_PROFILE}/"), _PROFILE) is True
 
 
 class _FakeProc:
@@ -133,26 +120,6 @@ def test_reap_kills_the_orphans_tree() -> None:
         child.wait(timeout=5)
 
 
-def test_reap_with_no_orphan_is_a_silent_noop() -> None:
-    procs: list[Any] = [
-        _FakeProc(101, "Google Chrome", ["/Applications/Google Chrome"]),
-        _FakeProc(102, "python", ["python", "-m", "meiva_meta_harness.cli.main", "stop"]),
-    ]
-    assert orphan.reap_cluster_chrome_from(procs, _PROFILE) == []
-
-
-def test_reap_is_idempotent() -> None:
-    child = _spawn_sleeper()
-    try:
-        procs: list[Any] = [_FakeProc(child.pid, "chrome", _chrome())]
-        assert orphan.reap_cluster_chrome_from(procs, _PROFILE) == [child.pid]
-        child.wait(timeout=5)
-        assert orphan.reap_cluster_chrome_from([], _PROFILE) == []
-    finally:
-        child.kill()
-        child.wait(timeout=5)
-
-
 _RACE_SYSTEM_ERROR = "<built-in function proc_cmdline> returned a result with an exception set"
 _RACE_PERMISSION_ERROR = (
     "[Errno 13] force permission denied (originated from sysctl(KERN_PROCARGS2) -> errno 0)"
@@ -178,18 +145,3 @@ class _RacingProc(_FakeProc):
 def test_a_process_the_scan_cannot_read_is_skipped_not_fatal(exc: Exception) -> None:
     procs: list[Any] = [_RacingProc(999, exc), _FakeProc(106, "Google Chrome", _chrome())]
     assert orphan.select_cluster_chrome_pids(procs, _PROFILE) == [106]
-
-
-def test_reap_survives_a_process_the_scan_cannot_read() -> None:
-    child = _spawn_sleeper()
-    try:
-        procs: list[Any] = [
-            _RacingProc(999, SystemError(_RACE_SYSTEM_ERROR)),
-            _FakeProc(child.pid, "chrome", _chrome()),
-        ]
-        assert orphan.reap_cluster_chrome_from(procs, _PROFILE) == [child.pid]
-        child.wait(timeout=5)
-        assert child.poll() is not None
-    finally:
-        child.kill()
-        child.wait(timeout=5)

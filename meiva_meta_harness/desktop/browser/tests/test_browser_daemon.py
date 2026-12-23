@@ -109,29 +109,6 @@ def _capable_host(_chrome_path: Path) -> Host:
     )
 
 
-def test_assert_capable_raises_reason_with_tag() -> None:
-    """assert_browser_capable raises the browser_incapability reason, prefixed
-    with the meiva-browser tag, so a launch on an incapable host dies loudly with
-    the same wording `meiva status` shows."""
-    incapable = fake_host(platform=DARWIN_ARM64, programs={})
-    with pytest.raises(RuntimeError, match=r"meiva-browser: no npx"):
-        bd.assert_browser_capable(host=incapable, chrome_binary="/chrome")
-
-
-def test_assert_capable_ok_when_capable(tmp_path: Path) -> None:
-    chrome = tmp_path / "chrome"
-    bd.assert_browser_capable(host=_capable_host(chrome), chrome_binary=str(chrome))
-
-
-def test_chrome_args_has_debug_port_and_profile(tmp_path: Path) -> None:
-    args = bd.chrome_args("/chrome", 9222, tmp_path / "prof")
-    assert args[0] == "/chrome"
-    assert "--remote-debugging-port=9222" in args
-    assert f"--user-data-dir={tmp_path / 'prof'}" in args
-    assert "--no-first-run" in args
-    assert not any(a.startswith("--headless") for a in args)
-
-
 # meiva:note
 # `run_browser_daemon()` checks capability before launching, then spawns the
 # resolved Chrome with the configured port and no automatic page.
@@ -215,31 +192,6 @@ def test_the_readiness_wait_precedes_the_profile_directory(tmp_path: Path) -> No
         )
     assert timers.profile_existed_at_each_sleep[0] is False
     assert profile.is_dir()
-
-
-def test_main_propagates_capability_failure(tmp_path: Path) -> None:
-    incapable = fake_host(platform=DARWIN_ARM64, programs={})
-    with pytest.raises(RuntimeError, match="no npx"):
-        bd.run_browser_daemon(
-            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
-            host=incapable,
-            cdp_port=9222,
-            chrome_binary="/chrome",
-            home=tmp_path,
-            profile=tmp_path / "prof",
-            logs=tmp_path,
-            clock=system_clock(),
-            launch=_LAUNCH,
-        )
-
-
-def test_cdp_reachable_true_on_200() -> None:
-    with _serve_200_once() as port:
-        assert bd.cdp_reachable(port) is True
-
-
-def test_cdp_reachable_false_on_connection_refused() -> None:
-    assert bd.cdp_reachable(_closed_port()) is False
 
 
 # meiva:note

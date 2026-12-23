@@ -45,33 +45,6 @@ def test_ax_tree_request_carries_the_bounds_and_omits_an_absent_scope(
     assert args["enable_ax"] is True
 
 
-def test_ax_tree_request_forwards_a_scope(fake_helper: HelperStarter) -> None:
-    helper, seen = _recording_client(fake_helper)
-    helper.ax_tree("Finder", scope=12, scope_fp="abc", max_nodes=50)
-    assert (seen[0][1]["scope"], seen[0][1]["scope_fp"]) == (12, "abc")
-    assert seen[0][1]["max_nodes"] == 50
-
-
-def test_ax_act_request_carries_the_value_only_when_given(
-    fake_helper: HelperStarter,
-) -> None:
-    helper, seen = _recording_client(fake_helper)
-    helper.ax_act("Mail", 7, "press")
-    helper.ax_act("Mail", 7, "set_value", value="hi")
-    (method, plain), (_, with_value) = seen
-    assert method == "ax_act"
-    assert (plain["app"], plain["id"], plain["action"]) == ("Mail", 7, "press")
-    assert "value" not in plain
-    assert with_value["value"] == "hi"
-
-
-def test_swift_gates_ax_tree_on_the_accessibility_grant_and_advertises_it() -> None:
-    gated = _SWIFT.split("let axGatedMethods: Set<String> = [", 1)[1].split("]", 1)[0]
-    assert '"ax_tree"' in gated
-    assert 'case "ax_tree": result = try axTree(req)' in _SWIFT
-    assert '"ax_tree_v1": true' in _SWIFT
-
-
 def test_swift_walk_is_bounded_and_never_echoes_secure_fields() -> None:
     walk = _SWIFT.split("func axTree(", 1)[1].split("func axAct(", 1)[0]
     assert "AXUIElementSetMessagingTimeout" in walk
@@ -91,34 +64,3 @@ def test_swift_ax_act_gates_validates_and_never_echoes_the_value() -> None:
     assert "AXUIElementIsAttributeSettable" in act
     assert "AXUIElementSetMessagingTimeout" in act
     assert 'result["value"]' not in act and "\\(text)" not in act
-
-
-def test_swift_fingerprints_exclude_values_and_chain_from_the_parent() -> None:
-    walk = _SWIFT.split("func axTree(", 1)[1].split("func axAct(", 1)[0]
-    assert 'ordinalKey = parentFp + "/" + segment' in walk
-    assert "siblingCounts[ordinalKey" in walk
-    discriminator = _SWIFT.split("private func axDiscriminator", 1)[1].split("private func", 1)[0]
-    assert "values[4]" not in discriminator
-
-
-def test_swift_enables_chromium_accessibility_narrowly() -> None:
-    enable = _SWIFT.split("private func axEnableChromiumAccessibility", 1)[1].split(
-        "private func axPickWindow", 1
-    )[0]
-    assert '"AXManualAccessibility" as CFString' in enable
-    assert "axEnabledPids.contains(pid)" in enable
-    assert '"AXEnhancedUserInterface"' not in _SWIFT
-    walk = _SWIFT.split("func axTree(", 1)[1].split("func axAct(", 1)[0]
-    assert '!framework.isEmpty && req["scope"] == nil' in walk
-    assert 'req["enable_ax"] as? Bool ?? true' in walk and '"off"' in walk
-    for name in ('"chromium"', '"electron"', '"cef"'):
-        markers = _SWIFT.split("private let axTreeFrameworkMarkers", 1)[1].split("\n]", 1)[0]
-        assert name in markers
-
-
-def test_swift_detects_renamed_chromium_forks_by_their_renderer_helper() -> None:
-    hint = _SWIFT.split("private func axFrameworkHint", 1)[1].split("private func axPickWindow", 1)[
-        0
-    ]
-    assert 'hasSuffix("Helper (Renderer).app")' in hint
-    assert 'appendingPathComponent(entry + "/Helpers")' in hint

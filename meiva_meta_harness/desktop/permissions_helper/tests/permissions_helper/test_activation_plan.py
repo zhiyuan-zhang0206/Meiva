@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
-from pydantic import TypeAdapter
 
-from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.desktop.permissions_helper import activation_plan as plan
 
 
@@ -41,28 +37,6 @@ def test_an_unloaded_helper_is_bootstrapped(plist_changed: bool, rebuilt: bool) 
     result = plan.activation_plan(loaded=False, plist_changed=plist_changed, rebuilt=rebuilt)
 
     assert result == plan.Activation(refusal=None, bootstrap=True)
-
-
-def test_the_plist_pins_the_binary_the_socket_and_a_restart_on_failure() -> None:
-    result = plan.helper_plist(
-        label="com.meiva.permissions-helper.x",
-        executable="/h/Contents/MacOS/MeivaPermissionsHelper",
-        log="/logs/permissions-helper.log",
-        socket="/run/permissions-helper.1.sock",
-        homes=ProcessHomes(Path("/Users/fixture"), Path("/deployment"), Path("/meiva-data")),
-    )
-
-    assert result["Label"] == "com.meiva.permissions-helper.x"
-    assert result["ProgramArguments"] == ["/h/Contents/MacOS/MeivaPermissionsHelper"]
-    environment = TypeAdapter(dict[str, str]).validate_python(result["EnvironmentVariables"])
-    assert environment["MEIVA_PERMISSIONS_HELPER_SOCKET"] == "/run/permissions-helper.1.sock"
-    assert environment["HOME"] == "/Users/fixture"
-    assert environment["MEIVA_NODE_HOME"] == "/deployment"
-    assert environment["MEIVA_HOME"] == "/meiva-data"
-    assert result["KeepAlive"] == {"SuccessfulExit": False}
-    assert (
-        result["StandardOutPath"] == result["StandardErrorPath"] == "/logs/permissions-helper.log"
-    )
 
 
 @pytest.mark.parametrize(

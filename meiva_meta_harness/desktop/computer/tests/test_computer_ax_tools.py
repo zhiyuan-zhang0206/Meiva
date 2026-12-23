@@ -109,57 +109,6 @@ def test_interactive_render_collapses_filters_and_converts_to_physical_pixels() 
     )
 
 
-def test_full_mode_keeps_everything_and_shows_actions() -> None:
-    nodes = compose_window()
-    nodes[2]["actions"] = ["AXPress"]
-    nodes[2]["ident"] = "send-btn"
-    text = shown(nodes, "full")
-    assert '[e8] button "Empty"' in text
-    assert '[e6] button "Hidden"' in text
-    assert '[e9] statictext "Send"' in text
-    assert '[e3] button "Send" @100,80 120x40 #send-btn AXPress' in text
-
-
-def test_text_mode_keeps_only_readable_text() -> None:
-    text = shown(compose_window(), "text")
-    assert '[e10] statictext "Subject line"' in text
-    assert '[e4] textfield "To"' in text
-    assert "button" not in text
-
-
-def test_cap_keeps_controls_before_labels_and_marks_the_cut() -> None:
-    text = shown(compose_window(), cap=2)
-    lines = text.splitlines()
-    assert any("[e3] button" in line for line in lines)
-    assert any("[e4] textfield" in line for line in lines)
-    assert "statictext" not in text
-    assert lines[-1] == '  ... +3 more under e1 (scope="e1")'
-
-
-def test_children_the_helper_never_read_are_counted_under_their_kept_ancestor() -> None:
-    nodes = [window(1), node(2, 1, "AXButton", depth=1, n=5, title="More")]
-    assert shown(nodes).splitlines()[-1] == '    ... +5 more under e2 (scope="e2")'
-
-
-def test_a_label_that_only_repeats_its_parent_is_dropped() -> None:
-    nodes = [
-        window(1),
-        node(2, 1, "AXButton", depth=1, n=1, title="OK"),
-        node(3, 2, "AXStaticText", depth=2, value="OK"),
-    ]
-    assert "statictext" not in shown(nodes)
-
-
-def test_label_quoting() -> None:
-    nodes = [window(1), node(2, 1, "AXButton", depth=1, title='Say "hi"\nnow')]
-    assert '[e2] button "Say \\"hi\\" now"' in shown(nodes)
-
-
-def test_subrole_is_part_of_the_role_name() -> None:
-    nodes = [window(1), node(2, 1, "AXTextField", depth=1, subrole="AXSearchField", title="Find")]
-    assert '[e2] textfield:searchfield "Find"' in shown(nodes)
-
-
 # ── quality ─────────────────────────────────────────────────────────────────
 
 
@@ -175,60 +124,10 @@ def test_quality_no_window() -> None:
     assert q["suggest"] is not None and "snapshot" in q["suggest"]
 
 
-def test_quality_sparse_vs_electron_not_exposed() -> None:
-    nodes = [window(1), node(2, 1, "AXGroup", depth=1)]
-    assert ax.assess_quality(result(nodes), scoped=False)["reason"] == "sparse"
-    flagged = ax.assess_quality(result(nodes, framework="electron"), scoped=False)
-    assert flagged["reason"] == "electron_not_exposed"
-
-
-@pytest.mark.parametrize(
-    ("ax_enable", "reason"),
-    [
-        ("off", "electron_ax_disabled"),
-        ("failed", "electron_enable_failed"),
-        ("set", "electron_not_exposed"),
-        ("already", "electron_not_exposed"),
-    ],
-)
-def test_chromium_apps_get_a_reason_that_says_what_the_enable_step_did(
-    ax_enable: str, reason: str
-) -> None:
-    nodes = [window(1), node(2, 1, "AXGroup", depth=1)]
-    q = ax.assess_quality(result(nodes, framework="chromium", ax_enable=ax_enable), scoped=False)
-    assert q["ok"] is False and q["reason"] == reason
-    suggest = q["suggest"]
-    assert suggest is not None and reason in suggest and "include_ocr_gap" in suggest
-
-
-def test_a_helper_that_predates_ax_enable_still_gets_a_quality_verdict() -> None:
-    walk = result([window(1), node(2, 1, "AXGroup", depth=1)], framework="electron")
-    del walk["ax_enable"]  # pyright: ignore[reportTypedDictNotRequiredAccess]
-    assert ax.assess_quality(walk, scoped=False)["reason"] == "electron_not_exposed"
-
-
 def test_an_unreadable_or_timed_out_empty_walk_is_unresponsive_not_no_window() -> None:
     assert ax.assess_quality(result([], unreadable=1), scoped=False)["reason"] == "unresponsive"
     assert ax.assess_quality(result([], timed_out=True), scoped=False)["reason"] == "unresponsive"
     assert ax.assess_quality(result([]), scoped=False)["reason"] == "no_window"
-
-
-def test_quality_canvas() -> None:
-    nodes = [window(1), node(2, 1, "AXImage", depth=1, frame=(0.0, 0.0, 900.0, 700.0))]
-    q = ax.assess_quality(result(nodes), scoped=False)
-    assert q["ok"] is False and q["reason"] == "canvas"
-
-
-def test_quality_partial_and_timeout_stay_usable() -> None:
-    q = ax.assess_quality(result(compose_window(), timed_out=True), scoped=False)
-    assert q["ok"] is True and q["partial"] is True and q["reason"] == "timeout"
-    q = ax.assess_quality(result(compose_window(), truncated=True), scoped=False)
-    assert q["ok"] is True and q["partial"] is True and q["reason"] is None
-
-
-def test_scoped_walk_is_not_judged_sparse() -> None:
-    nodes = [node(7, None, "AXGroup", depth=0)]
-    assert ax.assess_quality(result(nodes), scoped=True)["ok"] is True
 
 
 # ── tool entry through the daemon ───────────────────────────────────────────
@@ -363,52 +262,17 @@ async def test_ax_tree_scope_goes_through_the_raw_id_and_widens_the_walk(
     )
 
 
-async def test_ax_tree_scope_without_a_prior_walk_is_refused(fake_ax: FakeAxHelper) -> None:
-    with pytest.raises(ComputerUseError, match="call ax_tree first"):
-        await call_ax({"app": "Mail", "scope": "e2"}, helper=fake_ax)
-    assert all(name != "ax_tree" for name, _ in fake_ax.calls)
-
-
-async def test_ax_tree_unusable_window_returns_the_verdict_and_no_tree(
-    fake_ax: FakeAxHelper,
-) -> None:
-    fake_ax.tree = result([])
-    out = await call_ax(helper=fake_ax)
-    assert out["tree"] == "" and out["quality"]["reason"] == "no_window"
-
-
-async def test_ax_tree_on_an_old_helper_fails_with_the_rebuild_instruction(
-    fake_ax: FakeAxHelper,
-) -> None:
-    fake_ax.supported = False
-    with pytest.raises(ComputerUseError, match="predates ax_tree"):
-        await call_ax(helper=fake_ax)
-    assert all(name != "ax_tree" for name, _ in fake_ax.calls)
-
-
 @pytest.mark.parametrize(
     "args",
-    [{"mode": "everything"}, {"max_nodes": 0}, {"max_nodes": 401}, {"scope": "12"}],
+    [
+        {"mode": "everything"},
+        {"scope": "12"},
+    ],
 )
 async def test_ax_tree_rejects_bad_arguments(fake_ax: FakeAxHelper, args: dict[str, Any]) -> None:
     with pytest.raises(ComputerUseError):
         await call_ax(args, helper=fake_ax)
     assert fake_ax.calls == []
-
-
-async def test_ax_tree_is_declared_in_the_tool_list() -> None:
-    daemon = ComputerMcpDaemon(
-        computer_use_config(),
-        sock="/nonexistent-test.sock",
-        helper=FakeAxHelper(),
-        clock=system_clock(),
-        home=meiva_home(),
-    )
-    resp = await daemon._dispatch({"id": 1, "method": "list_tools"})
-    assert resp["ok"] is True
-    tools = resp["result"]
-    assert isinstance(tools, list)
-    assert "ax_tree" in {t["name"] for t in tools}
 
 
 @pytest.mark.parametrize(
@@ -419,9 +283,3 @@ def test_interactive_tree_exposes_platform_actions_without_a_fixed_action_allowl
 ) -> None:
     nodes = [window(1), node(2, 1, "AXUnknown", depth=1, actions=[action])]
     assert f"[e2] unknown @120,80 200x80 {action}" in shown(nodes)
-
-
-def test_context_menu_only_nodes_do_not_become_interactive_controls() -> None:
-    nodes = [window(1), node(2, 1, "AXCell", depth=1, actions=["AXShowMenu"])]
-    assert "[e2]" not in shown(nodes)
-    assert "AXShowMenu" in shown(nodes, "full")

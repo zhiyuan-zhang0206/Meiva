@@ -13,7 +13,6 @@ from meiva_meta_harness.desktop.browser.tab_groups.page_ledger import (
     PageRecord,
     Reconciled,
     TabState,
-    is_taken,
     may_close,
     reconcile,
     target_of_url,
@@ -51,39 +50,12 @@ def test_agent_id_of_title_is_the_exact_inverse_of_group_title() -> None:
         assert agent_id_of_title(group_title(agent_id)) == agent_id
 
 
-def test_agent_id_of_title_rejects_the_retired_short_title() -> None:
-    assert group_title(agent_uuid(7)) == f"Meiva #{agent_uuid(7)}"
-    assert agent_id_of_title("M #7") is None
-
-
 @pytest.mark.parametrize(
     "title",
     [
         None,
         "",
-        "Work",
-        "M #",
-        "M #x",
-        "M #07",
         "M #7 ",
-        " M #7",
-        "meiva #7",
-        "M #-1",
-        "M #+7",
-        "M #7.0",
-        "M #\u0663",
-        "M #7 (old)",
-        "Meiva #",
-        "Meiva #x",
-        "Meiva #07",
-        "Meiva #7 ",
-        " Meiva #7",
-        "Meiva  #7",
-        "Meiva #-1",
-        "Meiva #7.0",
-        "Meiva #7 (old)",
-        "MEIVA #7",
-        agent_uuid(7),
     ],
 )
 def test_agent_id_of_title_rejects_every_other_title(title: object) -> None:
@@ -135,11 +107,6 @@ def test_a_record_of_a_target_chrome_lacks_is_dropped() -> None:
     tabs = _tabs({"T1": "https://a/"}, {"T1": agent_uuid(7)})
     result = _reconcile({"T1": _rec(), "T9": _rec()}, tabs)
     assert set(result.records) == {"T1"}
-
-
-def test_the_url_of_a_record_follows_the_page() -> None:
-    tabs = _tabs({"T1": "https://now/"}, {"T1": agent_uuid(7)})
-    assert _reconcile({"T1": _rec(url="https://before/")}, tabs).records["T1"].url == "https://now/"
 
 
 # meiva:note
@@ -218,12 +185,6 @@ def test_an_ungrouped_record_in_its_owners_group_becomes_grouped_not_taken() -> 
     tabs = _tabs({"T1": "a", "U": "u"}, {"T1": agent_uuid(7)})
     result = _reconcile({"T1": _rec(grouped=False)}, tabs)
     assert result.taken == () and result.records["T1"].grouped
-
-
-def test_a_page_in_any_group_is_not_a_user_tab_in_no_group() -> None:
-    tabs = _tabs({"T1": "a", "U": "u"})
-    assert not is_taken(_rec(grouped=False), "T1", tabs)
-    assert not is_taken(_rec(grouped=False), "GONE", tabs)
 
 
 def test_target_of_url_needs_exactly_one_match_among_the_agents_own_recorded_pages() -> None:

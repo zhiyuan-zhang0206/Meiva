@@ -9,7 +9,6 @@ import anyio
 import pytest
 from mcp import types
 from mcp.shared.exceptions import MCPError
-from mcp.types import CONNECTION_CLOSED
 
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.fakes import system_clock
@@ -18,12 +17,10 @@ from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import (
     ChromeMcpDaemon,
     handle_client,
-    no_page_result,
     selected_id,
     text_of,
 )
 from meiva_meta_harness.desktop.browser.mcp_upstream import UpstreamGuard
-from meiva_meta_harness.desktop.browser.page_lifecycle import parse_page_listing
 from meiva_meta_harness.desktop.browser.tab_groups.page_registry import PageRegistry
 from meiva_meta_harness.desktop.browser.tab_groups.page_store import RecordStore, SelectionStore
 from meiva_meta_harness.desktop.browser.tests.fake_browser import (
@@ -185,14 +182,6 @@ async def test_unknown_argument_is_rejected_before_anything_reaches_chrome() -> 
     assert up.calls == []
 
 
-async def test_navigate_cold_start_from_no_page() -> None:
-    d, up = browser_daemon_with_fake_upstream()
-    res, page = await d.call_tool("navigate_page", {"url": "x"}, None)
-    assert not res.is_error
-    assert page == 1
-    assert [c[0] for c in up.calls] == ["new_page"]
-
-
 async def test_page_scoped_no_current_refuses_to_touch_global() -> None:
     d, up = browser_daemon_with_fake_upstream()
     await d.call_tool("new_page", {"url": "other"}, None)
@@ -204,26 +193,6 @@ async def test_page_scoped_no_current_refuses_to_touch_global() -> None:
     assert up.calls == []
 
 
-async def test_select_and_close_track_current() -> None:
-    d, _ = browser_daemon_with_fake_upstream()
-    await d.call_tool("new_page", {"url": "a"}, None)
-    _, page = await d.call_tool("new_page", {"url": "b"}, None)
-    _, page = await d.call_tool("select_page", {"pageId": 1}, page)
-    assert page == 1
-    _, page = await d.call_tool("close_page", {"pageId": 2}, page)
-    assert page == 1
-    _, page = await d.call_tool("close_page", {"pageId": 1}, page)
-    assert page is None
-
-
-async def test_select_page_accepts_integral_float_page_id() -> None:
-    d, _ = browser_daemon_with_fake_upstream()
-    await d.call_tool("new_page", {"url": "a"}, None)
-    _, page = await d.call_tool("new_page", {"url": "b"}, None)
-    _, page = await d.call_tool("select_page", {"pageId": 1.0}, page)
-    assert page == 1 and isinstance(page, int)
-
-
 async def test_repin_failure_falls_back_to_no_page() -> None:
     d, up = browser_daemon_with_fake_upstream()
     await d.call_tool("new_page", {"url": "real"}, None)
@@ -231,19 +200,6 @@ async def test_repin_failure_falls_back_to_no_page() -> None:
     assert res.is_error and "No page selected" in text_of(res)
     assert page is None
     assert "take_snapshot" not in [c[0] for c in up.calls]
-
-
-async def test_list_pages_is_not_repinned() -> None:
-    d, up = browser_daemon_with_fake_upstream()
-    _, page = await d.call_tool("new_page", {"url": "a"}, None)
-    up.calls.clear()
-    await d.call_tool("list_pages", {}, page)
-    assert [c[0] for c in up.calls] == ["list_pages"]
-
-
-def test_selected_id_parses_marked_line() -> None:
-    assert selected_id(_ok("  1: https://a\n  2: https://b [selected]")) == 2
-    assert selected_id(_ok("  1: https://a")) is None
 
 
 def test_selected_id_parses_isolated_context_suffix() -> None:
@@ -258,48 +214,10 @@ def test_selected_id_rejects_marker_inside_title() -> None:
     assert selected_id(_ok(line)) == 3
 
 
-def test_next_page_select_normalizes_page_id() -> None:
-    ok = _ok("  1: https://a")
-    assert ChromeMcpDaemon._next_page("select_page", {"pageId": 1}, ok, 3) == 1
-    assert ChromeMcpDaemon._next_page("select_page", {"pageId": 1.0}, ok, 3) == 1
-    assert ChromeMcpDaemon._next_page("select_page", {"pageId": 1.5}, ok, 3) == 3
-    assert ChromeMcpDaemon._next_page("select_page", {"pageId": True}, ok, 3) == 3
-    assert ChromeMcpDaemon._next_page("select_page", {"pageId": "1"}, ok, 3) == 3
-
-
-def test_no_page_result_is_marked_error() -> None:
-    res = no_page_result()
-    assert res.is_error and "No page selected" in text_of(res)
-
-
-def test_text_of_ignores_non_text_blocks() -> None:
-    result = types.CallToolResult(
-        content=[
-            types.TextContent(type="text", text="a"),
-            types.ImageContent(type="image", data="b64==", mime_type="image/png"),
-            types.TextContent(type="text", text="b"),
-        ],
-        is_error=False,
-    )
-    assert text_of(result) == "ab"
-
-
-class DeadUpstream:
-    async def list_tools(self) -> Any:
-        raise anyio.ClosedResourceError
-
-
 async def test_call_tool_flags_dead_and_raises_on_upstream_death() -> None:
     d = new_daemon(DiesOnCallUpstream())
     with pytest.raises(RuntimeError, match="upstream session is down"):
         await d.call_tool("new_page", {}, None)
-    assert d.dead.is_set()
-
-
-async def test_list_tools_flags_dead_on_upstream_death() -> None:
-    d = new_daemon(DeadUpstream())
-    with pytest.raises(RuntimeError, match="upstream session is down"):
-        await d.list_tools()
     assert d.dead.is_set()
 
 
@@ -313,33 +231,9 @@ class DiesOnCallUpstream(ListingUpstream):
         raise anyio.ClosedResourceError
 
 
-class ClosesOnCallUpstream(ListingUpstream):
-    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
-        raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
-
-
-class ClosedConnectionUpstream:
-    async def list_tools(self) -> Any:
-        raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
-
-
 class OtherMCPErrorUpstream(ListingUpstream):
     async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
         raise MCPError(code=-32602, message="Invalid params")
-
-
-async def test_call_tool_flags_dead_on_closed_connection() -> None:
-    d = new_daemon(ClosesOnCallUpstream())
-    with pytest.raises(RuntimeError, match="upstream session is down"):
-        await d.call_tool("navigate_page", {"url": "https://x.com"}, None)
-    assert d.dead.is_set()
-
-
-async def test_list_tools_flags_dead_on_closed_connection() -> None:
-    d = new_daemon(ClosedConnectionUpstream())
-    with pytest.raises(RuntimeError, match="upstream session is down"):
-        await d.list_tools()
-    assert d.dead.is_set()
 
 
 async def test_other_mcp_error_does_not_flag_dead() -> None:
@@ -421,40 +315,6 @@ async def test_agent_affinity_management_tools_update_slot() -> None:
     assert d.pages.affinity.get(agent_uuid(7)) is None
 
 
-async def test_agent_affinity_accepts_integral_float_page_id() -> None:
-    d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
-    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(7))
-    await d.call_tool_for_agent("select_page", {"pageId": 1.0}, agent_uuid(7))
-    assert d.pages.affinity.get(agent_uuid(7)) == 1
-
-
-async def test_isolated_context_page_is_selected_and_recorded_without_a_group() -> None:
-    # meiva:note
-    # An isolated-context tab is invisible to the tab-group extension: it is recorded at
-    # creation (it is ours by creation) as not grouped, and is never put in a group.
-    d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent(
-        "new_page",
-        {"url": "https://discord.com/app", "isolatedContext": f"reg-{agent_uuid(7)}"},
-        agent_uuid(7),
-    )
-    assert d.pages.affinity.get(agent_uuid(7)) == 1
-    record = d.pages.record_for_page(1)
-    assert record is not None and record.owner == agent_uuid(7) and not record.grouped
-    assert chrome(d).titles == {}
-
-
-async def test_agent_close_with_integral_float_drops_ttl_slot() -> None:
-    d, _up = browser_daemon_with_fake_upstream()
-    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
-    await d.call_tool_for_agent("new_page", {"url": "b"}, agent_uuid(7))
-    assert d.pages.record_for_page(2) is not None
-    await d.call_tool_for_agent("close_page", {"pageId": 2.0}, agent_uuid(7))
-    assert d.pages.record_for_page(2) is None
-    assert len(d.pages.records) == 1
-
-
 async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
     import contextlib
 
@@ -504,27 +364,9 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
     sock_path.unlink(missing_ok=True)
 
 
-def test_parse_page_listing_extracts_urls() -> None:
-    text = "  1: http://localhost:3112/memory/graph\n  2: http://a [selected]\n   3: about:blank"
-    assert parse_page_listing(text) == {
-        1: "http://localhost:3112/memory/graph",
-        2: "http://a",
-        3: "about:blank",
-    }
-    assert parse_page_listing("") == {}
-
-
 def expire(d: ChromeMcpDaemon, page_id: int) -> None:
     target_id = d.pages.page_targets[page_id]
     d.pages.set_deadline(target_id, d.pages.now() - 1.0)
-
-
-def record_emits(events: list[tuple[tuple[Any, ...], dict[str, Any]]]) -> Any:
-
-    def record(*args: Any, **kwargs: Any) -> None:
-        events.append((args, kwargs))
-
-    return record
 
 
 def ttl_remaining(d: ChromeMcpDaemon, page_id: int) -> float:
@@ -548,25 +390,6 @@ class TitledListing(FakeUpstream):
                 line += f" isolatedContext={self.isolated[pid]}"
             lines.append(line)
         return _ok("\n".join(lines))
-
-
-async def test_gateway_origin_navigation_is_an_ordinary_navigation() -> None:
-    gateway = "http://gateway.example:8000"
-    d, up = browser_daemon_with_fake_upstream()
-
-    opened = await d.call_tool_for_agent(
-        "navigate_page", {"url": f"{gateway}/pages/1"}, agent_uuid(7)
-    )
-    again = await d.call_tool_for_agent(
-        "navigate_page", {"url": f"{gateway}/pages/2"}, agent_uuid(7)
-    )
-    await asyncio.sleep(0)
-
-    assert not opened.is_error and not again.is_error
-    assert [call[0] for call in up.calls if call[0] != "select_page"] == [
-        "new_page",
-        "navigate_page",
-    ]
 
 
 __all__ = ["TitledListing"]

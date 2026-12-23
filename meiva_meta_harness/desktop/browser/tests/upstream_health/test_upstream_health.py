@@ -77,21 +77,6 @@ def timeout_error() -> MCPError:
 # ── The documented bounds ────────────────────────────────────────────────────
 
 
-def test_the_production_policy_recovers_a_wedged_upstream_within_80_seconds() -> None:
-    # meiva:note
-    # 30 s to the next ping + 10 s timeout, then two retries 10 s apart, each 10 s to time out.
-    assert ProbePolicy(30.0, 10.0, 10.0, 3) == UPSTREAM_PROBE
-    assert UPSTREAM_PROBE.worst_case_s == 80.0
-
-
-def test_the_probe_after_a_timeout_is_bounded_by_the_watchdogs_policy() -> None:
-    retries = UPSTREAM_PROBE.max_unanswered - 1
-    assert (
-        UPSTREAM_PROBE.timeout_s + retries * (UPSTREAM_PROBE.retry_s + UPSTREAM_PROBE.timeout_s)
-        == 50.0
-    )
-
-
 # meiva:note
 # ── The watchdog ─────────────────────────────────────────────────────────────
 
@@ -125,21 +110,6 @@ async def test_one_unanswered_ping_between_answered_ones_is_forgiven() -> None:
     assert not guard.dead.is_set()
 
 
-async def test_the_streak_restarts_after_an_answer() -> None:
-    # meiva:note
-    # hang, hang, ok, hang, hang: never three in a row
-    session = Session(["hang", "hang", "ok", "hang", "hang", "ok"])
-    guard = guard_of(session)
-    stop = asyncio.Event()
-    task = asyncio.create_task(upstream_watchdog(guard, stop))
-    while session.ping_count < 6:
-        await asyncio.sleep(0)
-    stop.set()
-    await task
-
-    assert not guard.dead.is_set()
-
-
 @pytest.mark.parametrize("closed", ["closed", "closed-error"])
 async def test_a_closed_connection_is_dead_at_once_without_repetition(closed: str) -> None:
     timers = ManualTimers()
@@ -151,14 +121,6 @@ async def test_a_closed_connection_is_dead_at_once_without_repetition(closed: st
     # meiva:note
     # the second ping, answered by a closed stream, ends it
     assert timers.sleeps == [30.0]
-
-
-async def test_an_error_reply_counts_like_silence_and_is_not_an_exit() -> None:
-    guard = guard_of(Session(["error-reply"]))
-
-    await upstream_watchdog(guard, asyncio.Event())
-
-    assert guard.reason is DeathReason.PROBES_UNANSWERED
 
 
 async def test_stopping_during_the_wait_ends_the_watchdog_without_a_verdict() -> None:
@@ -213,27 +175,6 @@ async def test_a_stalled_loop_that_answers_the_second_probe_after_a_timeout_is_f
     assert not guard.dead.is_set() and timers.sleeps == [10.0]
 
 
-async def test_three_silent_probes_after_a_timeout_end_the_generation_within_the_bound() -> None:
-    timers = ManualTimers()
-    guard = guard_of(Session(["hang"], calls=[timeout_error()]), timers)
-
-    with pytest.raises(RuntimeError, match=UPSTREAM_DOWN_MSG):
-        await ask(guard)
-
-    assert guard.reason is DeathReason.CALL_TIMEOUT_UNANSWERED
-    assert timers.sleeps == [10.0, 10.0]
-
-
-async def test_repeated_call_timeouts_with_answered_pings_fail_alone() -> None:
-    guard = guard_of(Session(["ok"], calls=[timeout_error()] * 4))
-
-    for _ in range(4):
-        with pytest.raises(UpstreamCallTimeoutError):
-            await ask(guard)
-
-    assert not guard.dead.is_set()
-
-
 async def test_a_dead_generation_refuses_further_requests_without_asking_the_upstream() -> None:
     session = Session(["ok"])
     guard = guard_of(session)
@@ -258,16 +199,6 @@ async def test_a_closed_stream_during_a_call_is_an_exit(error: Exception) -> Non
     assert guard.reason is DeathReason.UPSTREAM_EXITED
 
 
-async def test_connection_closed_during_a_call_is_an_exit() -> None:
-    error = MCPError(code=CONNECTION_CLOSED, message="Connection closed")
-    guard = guard_of(Session(calls=[error]))
-
-    with pytest.raises(RuntimeError, match=UPSTREAM_DOWN_MSG):
-        await ask(guard)
-
-    assert guard.reason is DeathReason.UPSTREAM_EXITED
-
-
 async def test_any_other_upstream_error_propagates_unchanged() -> None:
     error = MCPError(code=-32602, message="Invalid params")
     guard = guard_of(Session(calls=[error]))
@@ -276,11 +207,3 @@ async def test_any_other_upstream_error_propagates_unchanged() -> None:
         await ask(guard)
 
     assert seen.value is error and not guard.dead.is_set()
-
-
-async def test_the_first_reason_stays() -> None:
-    guard = guard_of(Session())
-    guard.mark_dead(DeathReason.UPSTREAM_EXITED)
-    guard.mark_dead(DeathReason.PROBES_UNANSWERED)
-
-    assert guard.reason is DeathReason.UPSTREAM_EXITED

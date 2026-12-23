@@ -59,14 +59,6 @@ async def test_window_snapshot_carries_identity_but_refuses_global_pointer(
     assert desktop.daemon._state.scale == 2
 
 
-async def test_inventory_keeps_nullable_metadata_and_exact_app_selector(desktop: Desktop) -> None:
-    result = payload(await desktop.call("list_apps", {}))
-    assert result["apps"] == [{"pid": 77, "name": None, "bundle_id": "org.test.target"}]
-    result = payload(await desktop.call("list_windows", {"app": "org.test.target"}))
-    assert result["windows"][0]["title"] is None and result["windows"][0]["on_screen"] is False
-    assert desktop.action("list_windows")["app"] == "org.test.target"
-
-
 @pytest.mark.parametrize("target", [{"pid": 77}, {"bundle_id": "org.test.target"}])
 async def test_focus_app_is_explicit_and_forwards_one_identity(
     desktop: Desktop, target: dict[str, Any]

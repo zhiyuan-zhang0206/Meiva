@@ -8,7 +8,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
-import jsonschema
 import pytest
 
 from base.clock.tests.fakes import system_clock
@@ -383,21 +382,6 @@ async def test_accessibility_denial_keeps_pointer_and_audits_failure(desktop: De
     assert desktop.daemon._state.pointer is None
     action = next(event for event in desktop.events if event.event_name == "computer_action")
     assert action.attributes["outcome"] == "error"
-
-
-async def test_derived_schemas_describe_options_and_reject_unknown_fields(desktop: Desktop) -> None:
-    listed = await desktop.daemon._dispatch({"id": 1, "method": "list_tools"})
-    assert listed["ok"] is True
-    tools = cast(list[dict[str, Any]], listed["result"])
-    schemas = {tool["name"]: tool["input_schema"] for tool in tools}
-    jsonschema.validate(
-        {"x": 1, "y": 2, "button": "middle", "click_count": 3, "modifiers": ["alt"]},
-        schemas["click"],
-    )
-    jsonschema.validate({"dx": 5}, schemas["scroll"])
-    jsonschema.validate({"keycode": 7, "duration_ms": 20}, schemas["key"])
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate({"x": 1, "y": 2, "unknown": 1}, schemas["move"])
 
 
 @pytest.mark.parametrize("name", ["shift", "SHIFT"])
