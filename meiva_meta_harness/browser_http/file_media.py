@@ -1,6 +1,7 @@
 """Stream an Agent's file to the browser."""
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from uuid import UUID
@@ -12,18 +13,27 @@ from starlette.types import Receive, Scope, Send
 from meiva_meta_harness.domain.to_user.file_stream import FileStream
 from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery
 
+_log = logging.getLogger(__name__)
+
 type OpenFileStream = Callable[
     [UUID | int, FileMediaQuery], AbstractAsyncContextManager[FileStream]
 ]
 
 
+class AnswerCutShortError(Exception):
+    """A file's answer ends before its stated length: the file changed, or its Host went away.
+
+    Raising is how an ASGI app has its server close the connection. The browser then asks for the
+    rest."""
+
+
 async def _until_lost(stream: FileStream) -> AsyncGenerator[bytes]:
-    """A lost source ends the body short of its length; the browser then asks for the rest."""
     try:
         async for chunk in stream.chunks:
             yield chunk
-    except ConnectionError:
-        return
+    except ConnectionError as error:
+        _log.warning("A file's answer was cut short: %s", error)
+        raise AnswerCutShortError from error
 
 
 class _FileResponse(StreamingResponse):

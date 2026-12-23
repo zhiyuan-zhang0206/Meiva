@@ -25,7 +25,7 @@ from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalA
 from meiva_meta_harness.host.net.browser_origins import local_browser_origins
 
 from .app import CallHost, build_browser_fastapi_app, with_release_header
-from .file_media import OpenFileStream
+from .file_media import AnswerCutShortError, OpenFileStream
 from .live_chat import OpenConversationStream
 
 _log = logging.getLogger(__name__)
@@ -139,11 +139,17 @@ def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHo
     return call_host
 
 
+def _not_a_cut_answer(record: logging.LogRecord) -> bool:
+    """A filter for uvicorn's error log, where every exception of the app is a program error."""
+    return not (record.exc_info and isinstance(record.exc_info[1], AnswerCutShortError))
+
+
 class EmbeddedUvicornServer(uvicorn.Server):
     def install_signal_handlers(self) -> None:
         return
 
     async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+        logging.getLogger("uvicorn.error").addFilter(_not_a_cut_answer)
         # uvicorn logs why it cannot listen and then exits the process, past the Host's own cleanup.
         try:
             await super().serve(sockets)

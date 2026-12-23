@@ -77,8 +77,19 @@ interface WorkspaceFileViewProps {
 
 // meiva:note
 // An open file follows its changes on its own (the path bar also offers manual Refresh): the file
-// on show is read again on this interval while the page is visible, and media are not re-read.
+// on show is read again on this interval while the page is visible, and media are not re-read. An
+// SVG is text, so it is; after its image failed to load it waits for a Refresh as other media do.
 export const FILE_REFRESH_MS = 10_000;
+
+// meiva:note
+// A media element says only that it failed. Reading the file's details over the Chat API gets the
+// node's reason; when that works, the bytes themselves could not be loaded or played. The failure
+// belongs to one address and one read of the file: a later read tries the media again.
+interface MediaFailure {
+  url: string | undefined;
+  readAt: number;
+  reason: string;
+}
 
 // meiva:note
 // One file's reading area. The panel bar above owns the tabs and controls; the path bar its name.
@@ -89,12 +100,14 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const { sourceItemId, via } = target;
   const nestedVia = sourceItemId ? [...(via ?? []), requestPath] : undefined;
   const fileKey = ["workspace-file", user.scope, requestPath];
+  const [failure, setFailure] = useState<MediaFailure | null>(null);
   const query = useQuery({
     queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via],
     queryFn: ({ signal }) => user.workspace.content(requestPath, signal, sourceItemId, via),
     staleTime: FILE_REFRESH_MS,
     refetchOnWindowFocus: (query) => query.state.data?.binary !== true,
-    refetchInterval: (query) => (query.state.data?.binary === true ? false : FILE_REFRESH_MS),
+    refetchInterval: (query) =>
+      query.state.data?.binary === true || failure?.readAt === query.state.dataUpdatedAt ? false : FILE_REFRESH_MS,
     refetchOnMount: sourceItemId === undefined ? true : "always",
   });
   const { error, refetch } = query;
@@ -137,10 +150,14 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
     ? `${user.workspace.url(requestPath, sourceItemId, via)}&v=${encodeURIComponent(data.modified_at)}`
     : undefined;
   const player = useReleasedMedia(rawUrl);
-  const media = useMediaFailure(
-    `${rawUrl} ${query.dataUpdatedAt}`,
-    (signal) => user.workspace.content(requestPath, signal, sourceItemId, via),
-  );
+  const mediaReason = failure?.url === rawUrl && failure?.readAt === query.dataUpdatedAt ? failure.reason : null;
+  const reportMediaFailure = () => {
+    const report = (reason: string) => setFailure({ url: rawUrl, readAt: query.dataUpdatedAt, reason });
+    void user.workspace.content(requestPath, new AbortController().signal, sourceItemId, via).then(
+      () => report("This file could not be loaded or played."),
+      (error: unknown) => report(errText(error)),
+    );
+  };
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";
 
@@ -170,9 +187,9 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
               </button>
             </div>
           </div>
-        ) : !data ? null : media.reason !== null ? (
+        ) : !data ? null : mediaReason !== null ? (
           <div className="p-6 space-y-3 text-center">
-            <InlineError>{media.reason}</InlineError>
+            <InlineError>{mediaReason}</InlineError>
             <div>
               <button type="button" onClick={() => void refetch()} className="text-xs text-primary underline hover:opacity-80">
                 {"Refresh"}
@@ -192,7 +209,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
             <ZoomableImage
               src={rawUrl ?? ""}
               alt={data.name}
-              onError={media.report}
+              onError={reportMediaFailure}
               className="max-w-full max-h-[70vh] rounded border shadow-sm object-contain"
             />
           </div>
@@ -202,7 +219,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
               controls
               preload="metadata"
               ref={player}
-              onError={media.report}
+              onError={reportMediaFailure}
               data-testid="workspace-video-player"
               className="max-w-full max-h-[70vh] rounded border shadow-sm"
             >
@@ -211,7 +228,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
           </div>
         ) : isAudio ? (
           <div className={cn("items-center justify-center p-6", FLEX, FLEX_COL)}>
-            <audio ref={player} controls preload="metadata" onError={media.report} data-testid="workspace-audio-player" aria-label={"Audio"} className="w-full max-w-xl">
+            <audio ref={player} controls preload="metadata" onError={reportMediaFailure} data-testid="workspace-audio-player" aria-label={"Audio"} className="w-full max-w-xl">
               <track kind="captions" />
             </audio>
           </div>
@@ -293,20 +310,4 @@ function useReleasedMedia(url: string | undefined) {
     },
     [url],
   );
-}
-
-// meiva:note
-// A media element says only that it failed. Reading the file's details over the Chat API gets the
-// node's reason; when that works, the bytes themselves could not be loaded or played.
-function useMediaFailure(attempt: string, read: (signal: AbortSignal) => Promise<unknown>) {
-  const [failure, setFailure] = useState<{ attempt: string; reason: string } | null>(null);
-  return {
-    reason: failure?.attempt === attempt ? failure.reason : null,
-    report: () => {
-      void read(new AbortController().signal).then(
-        () => setFailure({ attempt, reason: "This file could not be loaded or played." }),
-        (error: unknown) => setFailure({ attempt, reason: errText(error) }),
-      );
-    },
-  };
 }
