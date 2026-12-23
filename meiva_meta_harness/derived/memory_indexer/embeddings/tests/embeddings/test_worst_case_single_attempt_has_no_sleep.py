@@ -94,15 +94,15 @@ def test_embed_slow_error_body_preserves_status(status: int) -> None:
 
 
 def test_sync_embed_slow_resolver_deadline() -> None:
+    release = threading.Event()
     finished = threading.Event()
     resolver_calls: list[str] = []
 
     def slow_resolve(host: str) -> None:
         resolver_calls.append(host)
-        try:
-            time.sleep(0.5)
-        finally:
-            finished.set()
+        # The test releases it once the call has returned; the limit only ends a call that waits for it.
+        _ = release.wait(timeout=10)
+        finished.set()
 
     class _SlowResolverTransport(httpx.AsyncBaseTransport):
         @override
@@ -111,21 +111,19 @@ def test_sync_embed_slow_resolver_deadline() -> None:
             return httpx.Response(200)
 
     with embedding_server(drip=False) as (endpoint, requests):
-        started = time.monotonic()
         try:
             with pytest.raises(EmbeddingAPIError, match="exceeded the deadline") as error:
                 build_provider(
                     endpoint=endpoint.replace("127.0.0.1", "resolver.test"),
-                    timeout_s=0.1,
+                    timeout_s=0.5,
                     transport=_SlowResolverTransport(),
                 ).embed_batch(["hello"])
-            elapsed = time.monotonic() - started
+            assert not finished.is_set()
             assert isinstance(error.value.__cause__, httpx.ReadTimeout)
             assert resolver_calls == ["resolver.test"]
             assert not requests
-            assert 0.1 <= elapsed < 0.3
-            assert not finished.is_set()
         finally:
+            release.set()
             assert finished.wait(timeout=2)
 
 

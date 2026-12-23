@@ -3,6 +3,7 @@ import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol, cast
 
 import pytest
@@ -180,8 +181,12 @@ meiva.ui.close_question(1)
 
 
 async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
-    work = tmp_path.resolve()
-    socket = work / "s"
+    # A Unix socket path is limited to about 100 bytes, so the listener lives under /tmp.
+    with TemporaryDirectory(prefix="meiva-codeact-", dir="/tmp") as directory:
+        await _codeact_round_trip(tmp_path.resolve(), Path(directory) / "s")
+
+
+async def _codeact_round_trip(work: Path, socket: Path) -> None:
     tools = HostToolLaunch(socket, Path(sys.executable), lambda _: nullcontext())
     replies: dict[str, dict[str, object]] = {
         "identity": {
