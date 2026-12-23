@@ -284,14 +284,24 @@ class PromptTurn:
         return None
 
     def unanswered_from(self, transcript: TranscriptSnapshot) -> int | None:
-        """The first step the transcript does not hold, unless it holds a final reply to the latest
-        input."""
-        rows = transcript.rows
-        for planner in planner_rows(rows[self.transcript_offset :], self.keys):
+        """The first step since the latest input that the transcript does not hold, unless it holds
+        a final reply to that input. A reply can reach the transcript after later steps."""
+        rows = transcript.rows[self.transcript_offset :]
+        for planner in planner_rows(rows, self.keys):
             if planner.input_key == self.keys[-1] and planner.notice is None and planner.terminal:
                 return None
-        step = rows[-1].get("step_index") if rows else None
-        return step + 1 if type(step) is int else 0
+        before = transcript.rows[: self.transcript_offset][-1:]
+        latest = [row for row in rows if row_input_key(row, self.keys) == self.keys[-1]][-1:]
+        last = (latest or before or [{}])[0].get("step_index")
+        held = {
+            row.get("step_index")
+            for row in rows
+            if row.get("type") != "PLANNER_RESPONSE" or row.get("status") == "DONE"
+        }
+        step = last + 1 if type(last) is int else 0
+        while step in held:
+            step += 1
+        return step
 
     def prompt_stop(self, request: int, response: dict[str, object]) -> tuple[str | None, object]:
         result = response.get("result")

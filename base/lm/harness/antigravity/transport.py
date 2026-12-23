@@ -391,7 +391,7 @@ class AgyTransport:
         return await read_trajectory(server, target_conversation, client=self._http_client())
 
     async def run_error(self, *, step_offset: int) -> str | None:
-        """Why the run ended whose record stops before `step_offset`, when an error ended it.
+        """Why a run ended whose transcript lacks the step at `step_offset`, when an error ended it.
 
         A model reply among these steps means that the run went on after an error it retried, or
         that it was answered and the error is a later background run's."""

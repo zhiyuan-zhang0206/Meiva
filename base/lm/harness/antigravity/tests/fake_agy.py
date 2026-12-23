@@ -631,10 +631,18 @@ def complete_steer(transcript: Path, request: int) -> None:
     after_release(Path(gate), lambda: finish(request, transcript))
 
 
+TASK_NOTICE = {
+    "type": "SYSTEM_MESSAGE",
+    "content": f"[Message] timestamp={STAMP} sender={SID}/task-1 priority=0 content=done",
+}
+
+
 def provider_error(transcript: Path, request: int, command: str) -> None:
     """A model call that failed for good, as agy 1.6.3 reports it: an error step that only its own
     interface shows, the error as reply text, and a normal stop."""
     steps: list[dict[str, object]] = [{"type": "CORTEX_STEP_TYPE_USER_INPUT"}]
+    if command != "provider-error-unrecorded":
+        record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
     if command == "provider-error-after-tool":
         call = {"name": "run_command", "args": {"CommandLine": "true"}}
         record(transcript, {**planner_row(None), "step_index": 1, "tool_calls": [call]})
@@ -643,10 +651,10 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
         steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
         steps.append({"type": "CORTEX_STEP_TYPE_MCP_TOOL"})
     elif command == "provider-error-after-background-reply":
-        background_notice(transcript)
-        record(transcript, {**planner_row("BACKGROUND DONE"), "step_index": 0})
-    elif command != "provider-error-unrecorded":
-        record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
+        record(transcript, {**TASK_NOTICE, "step_index": 1})
+        record(transcript, {**planner_row("BACKGROUND DONE"), "step_index": 2})
+        steps.append({"type": "CORTEX_STEP_TYPE_SYSTEM_MESSAGE"})
+        steps.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
     error = {
         "userErrorMessage": "Quota reached.",
         "shortError": "EXHAUSTED (code 429): Quota reached.",
@@ -665,18 +673,23 @@ def provider_error(transcript: Path, request: int, command: str) -> None:
 
 def background_error_after_reply(transcript: Path, request: int, command: str) -> None:
     """An answered prompt, and a background run that fails right after it. The reply reaches the
-    transcript before the stop, or only once the steps were read."""
+    transcript before the stop, or only once the steps were read; then the background run's notice
+    can stand before it."""
     record(transcript, {"type": "SYSTEM_MESSAGE", "content": "context", "step_index": 0})
 
-    def reply() -> None:
-        record(transcript, {**planner_row("OK"), "step_index": 1})
-        notice = f"[Message] timestamp={STAMP} sender={SID}/task-1 priority=0 content=done"
-        record(transcript, {"type": "SYSTEM_MESSAGE", "content": notice, "step_index": 2})
+    reply = {**planner_row("OK"), "step_index": 1}
+    rows = [reply, {**TASK_NOTICE, "step_index": 2}]
+    if command == "background-error-notice-first":
+        record(transcript, rows.pop())
 
-    if command == "background-error-late-reply":
-        after_release(Path("steps-read"), reply)
+    def write_rows() -> None:
+        for row in rows:
+            record(transcript, row)
+
+    if command == "background-error":
+        write_rows()
     else:
-        reply()
+        after_release(Path("steps-read"), write_rows)
     kinds = ("USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE")
     steps: list[dict[str, object]] = [{"type": f"CORTEX_STEP_TYPE_{kind}"} for kind in kinds]
     error = {"shortError": "EXHAUSTED (code 429): Quota reached."}
