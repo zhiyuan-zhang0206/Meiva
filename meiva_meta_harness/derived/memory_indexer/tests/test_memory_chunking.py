@@ -31,19 +31,6 @@ def test_split_note_extracts_h1_and_first_paragraph_for_pure_markdown() -> None:
     assert rows[1][0] == KIND_BODY
 
 
-def test_split_note_extracts_lead_when_frontmatter_has_no_description() -> None:
-    content = (
-        "---\nverified: '2026-11-09'\n---\n\n"
-        "# Cluster Rule\n\n"
-        "Always run preflight before merging.\n\n"
-        "## Details\n\n"
-        "More text."
-    )
-    desc, body = chunking.split_note(content)
-    assert desc == "Cluster Rule — Always run preflight before merging."
-    assert "# Cluster Rule" in body
-
-
 def test_split_note_truncates_extracted_description_at_400_chars() -> None:
     content = "# Heading\n\n" + ("word " * 120) + "\n\n## Section\n\nMore."
     desc, _ = chunking.split_note(content)

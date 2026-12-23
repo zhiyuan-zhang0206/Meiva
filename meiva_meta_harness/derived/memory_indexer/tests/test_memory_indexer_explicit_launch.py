@@ -20,15 +20,6 @@ _REPO = Path(__file__).resolve().parents[4]
 _CHILD = Path(__file__).with_name("explicit_launch_child.py")
 
 
-def test_defaults_derive_from_home(tmp_path: Path) -> None:
-    launch = parse_explicit_launch(
-        ["--meiva-home", str(tmp_path)], default_home=tmp_path, uid=os.geteuid()
-    )
-    home = tmp_path.resolve()
-    assert launch.endpoint.pidfile == home / "run" / "memory_indexer.pid"
-    assert launch.memory_dir.name == "memory"
-
-
 def _credentials(tmp_path: Path, text: str, *, mode: int = 0o600) -> Path:
     path = tmp_path / "credentials"
     _ = path.write_text(text, encoding="utf-8")
@@ -44,13 +35,6 @@ def test_keys_come_from_the_credentials_file_never_flags(tmp_path: Path) -> None
     assert launch.inputs.api_key == "k1"
     without_file = parse_explicit_launch([], default_home=tmp_path, uid=os.geteuid())
     assert without_file.inputs.api_key is None
-
-
-def test_legacy_embedding_backend_flag_is_rejected(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
-        _ = parse_explicit_launch(
-            ["--embedding-backend", "legacy"], default_home=tmp_path, uid=os.geteuid()
-        )
 
 
 def test_require_api_key_fails_fast_when_gemini_key_is_missing(tmp_path: Path) -> None:

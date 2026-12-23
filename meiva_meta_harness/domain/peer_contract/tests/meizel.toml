@@ -1,4 +1,1 @@
 exports = ["ids.py"]
-
-[uses]
-"test_peer_contract.py" = ["ids.py"]

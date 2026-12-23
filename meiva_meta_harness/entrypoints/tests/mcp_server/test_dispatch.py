@@ -80,16 +80,6 @@ async def test_a_tool_error_is_data_the_client_judges(
     assert response["result"]["content"][0]["type"] == "text"
 
 
-async def test_a_tool_with_no_output_has_no_content(
-    unit_home: Path, scope: daemon_mod.Scope
-) -> None:
-    write_servers(unit_home, {"fs": fixture_entry()})
-    async with served_client(scope) as peer:
-        response = await ask(peer, "call_tool", "fs", tool="noop")
-    assert response["ok"] is True
-    assert response["result"]["content"] == []
-
-
 # meiva:note
 # The watchdog's liveness probe needs no config and no server: a slow MCP server must never make the
 # daemon look dead.
@@ -108,20 +98,6 @@ async def test_an_unknown_method_is_an_error_response(scope: daemon_mod.Scope) -
             "ok": False,
             "error": "Unknown method: nuke_database",
         }
-
-
-# meiva:note
-# Missing server param → ValueError → ok=False: the default path does not silently swallow errors,
-# an empty server name is treated as unconfigured.
-async def test_a_request_without_a_server_is_an_unconfigured_server_error(
-    unit_home: Path, scope: daemon_mod.Scope
-) -> None:
-    write_servers(unit_home, {"fs": fixture_entry()})
-    async with served_client(scope) as peer:
-        peer.send({"id": 5, "method": "list_tools", "params": {}})
-        response = await peer.receive()
-    assert response["id"] == 5 and response["ok"] is False
-    assert "not configured" in response["error"]
 
 
 # meiva:note

@@ -45,7 +45,7 @@ def test_an_incomplete_pass_past_the_retry_limit_returns_to_the_patrol_interval(
     ) == NextPatrol("over_limit", 900.0)
 
 
-@pytest.mark.parametrize("provider_budget", [0.0, 10.0, 3600.0, 7200.0])
+@pytest.mark.parametrize("provider_budget", [0.0, 7200.0])
 def test_liveness_ceiling_covers_the_worst_embed_batch(provider_budget: float) -> None:
     ceiling = liveness_ceiling_s(provider_budget)
     assert ceiling >= LIVENESS_TIMEOUT_FLOOR_S

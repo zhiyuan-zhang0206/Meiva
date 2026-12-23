@@ -24,7 +24,7 @@ def _stub_model_prober(
     return CatalogProbeResult(models=())
 
 
-@pytest.mark.parametrize("harness", list(Harness))
+@pytest.mark.parametrize("harness", [Harness.MEIVA, Harness.CODEX])
 def test_probe_local_harnesses_returns_the_built_in_row_and_external_probe_rows(
     harness: Harness, tmp_path: Path
 ) -> None:

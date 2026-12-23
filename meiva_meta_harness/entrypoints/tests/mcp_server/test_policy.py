@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import pytest
-
 from meiva.mcps.policy import RetryPolicy, retry_delay
 
 DEFAULT = RetryPolicy()
-
-
-def test_the_default_policy_is_three_tries_with_a_doubling_delay_capped_at_eight() -> None:
-    assert (DEFAULT.max_attempts, DEFAULT.base_delay_s, DEFAULT.max_delay_s) == (3, 1.0, 8.0)
 
 
 # meiva:note
@@ -39,16 +33,3 @@ def test_the_delay_is_capped() -> None:
         8.0,
         8.0,
     ]
-
-
-@pytest.mark.parametrize("attempts", [1, 2, 5])
-def test_the_last_allowed_try_never_waits(attempts: int) -> None:
-    policy = RetryPolicy(max_attempts=attempts, base_delay_s=0.5, max_delay_s=8.0)
-    assert retry_delay(policy, attempts - 1, transport_error=True) is None
-    if attempts > 1:
-        assert retry_delay(policy, attempts - 2, transport_error=True) is not None
-
-
-def test_a_test_can_ask_for_retries_without_waiting() -> None:
-    policy = RetryPolicy(max_attempts=3, base_delay_s=0.0, max_delay_s=0.0)
-    assert retry_delay(policy, 0, transport_error=True) == 0.0

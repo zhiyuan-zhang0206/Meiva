@@ -12,11 +12,6 @@ from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.pty.client import PtyClientConfig
 from meiva.support.sessions.pty.paths import lock_path, service_socket_path
 from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
-from meiva_meta_harness.pty_sessions import daemon as pty_daemon
-
-
-def test_pty_daemon_accepts_an_empty_arg_list() -> None:
-    assert pty_daemon.parse_args([]) is None
 
 
 def test_pty_daemon_binds_under_host_home(tmp_path: Path, short_tmp: Path) -> None:

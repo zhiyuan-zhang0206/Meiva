@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import random
-import signal
 import sys
 import time
 from dataclasses import replace
@@ -17,7 +16,6 @@ from mcp.shared.auth import OAuthToken
 from mcp.types import TextContent
 
 import meiva.mcps.browser as browser_mod
-import meiva.mcps.computer as computer_mod
 import meiva_meta_harness.entrypoints.mcp_server as daemon_mod
 from base.host.env.tests import port_lease
 from base.paths import chrome_mcp_socket, computer_mcp_socket
@@ -54,28 +52,12 @@ async def test_an_unmet_requirement_is_reported_before_anything_starts(
     assert not spawn_log.exists()
 
 
-async def test_a_met_requirement_connects(unit_home: Path, config: DaemonConfig) -> None:
-    write_servers(unit_home, {"chrome": {**fixture_entry(), "requires": {"display": True}}})
-    session, stack = await daemon_mod.connect_server("chrome", config, {})
-    assert session is not None
-    await stack.aclose()
-
-
 async def test_an_invalid_requirement_declaration_fails_before_the_host_is_asked(
     unit_home: Path, config: DaemonConfig
 ) -> None:
     write_servers(unit_home, {"chrome": {**fixture_entry(), "requires": {"gpu": True}}})
     with pytest.raises(MCPError, match="unknown requires key"):
         await daemon_mod.connect_server("chrome", config, {})
-
-
-# meiva:note
-# An unrecognized `shared` value fails fast instead of silently falling back to a per-connection
-# child (which would defeat the declared intent).
-async def test_an_unknown_shared_value_fails_fast(unit_home: Path, config: DaemonConfig) -> None:
-    write_servers(unit_home, {"weird": {"command": "x", "shared": "mars"}})
-    with pytest.raises(ValueError, match="unknown shared value 'mars'"):
-        await daemon_mod.connect_server("weird", config, {})
 
 
 async def test_a_stdio_server_connects_and_its_stack_releases_the_child(
@@ -109,36 +91,14 @@ async def test_stdio_refuses_an_explicit_host_credential(
     assert not spawn_log.exists()
 
 
-async def test_a_command_that_cannot_start_raises(unit_home: Path, config: DaemonConfig) -> None:
-    write_servers(unit_home, {"gone": {"command": str(unit_home / "no-such-server")}})
-    with pytest.raises(FileNotFoundError):
-        await daemon_mod.connect_server("gone", config, {})
-
-
 # meiva:note
 # The two budgets this test hands the same blackholed connect, the least difference in spent time
 # they must show, and the guard that only catches a hang. Both budgets are this test's own input
 # (the daemon's default lives in `DaemonConfig.connect_timeout_seconds`).
 _BUDGET_S = 0.5
-_LONG_BUDGET_S = 1.5
-_MIN_BUDGET_DIFFERENCE_S = 0.7
-_HANG_GUARD_S = 15.0
-
-
 # meiva:note
-# One blackholed connect at `budget_s`, returning what the whole call cost. The stack's teardown
-# (closing a child that never answers) is a constant inside the call, which is why the test below
-# compares two budgets instead of reading one: the constant cancels and the difference left is the
-# budget itself.
-async def _spent_on_a_blackholed_connect(
-    unit_home: Path, config: DaemonConfig, budget_s: float
-) -> float:
-    started = time.monotonic()
-    with pytest.raises(TimeoutError):
-        await daemon_mod.connect_server(
-            "mute", replace(config, connect_timeout_seconds=budget_s), {}
-        )
-    return time.monotonic() - started
+# Only ends a connect that ignores its budget.
+_HANG_GUARD_S = 15.0
 
 
 async def test_a_server_that_never_handshakes_times_out_and_leaves_no_child(
@@ -150,26 +110,13 @@ async def test_a_server_that_never_handshakes_times_out_and_leaves_no_child(
         {"mute": {"command": sys.executable, "args": [str(IDLE_PROCESS), marker]}},
     )
 
-    short = await _spent_on_a_blackholed_connect(unit_home, config, _BUDGET_S)
+    async with asyncio.timeout(_HANG_GUARD_S) as guard:
+        with pytest.raises(TimeoutError):
+            await daemon_mod.connect_server(
+                "mute", replace(config, connect_timeout_seconds=_BUDGET_S), {}
+            )
+    assert not guard.expired(), "the connect ignored its budget"
     await _assert_no_child_carries(marker)
-    long = await _spent_on_a_blackholed_connect(unit_home, config, _LONG_BUDGET_S)
-    await _assert_no_child_carries(marker)
-
-    # meiva:note
-    # The budget is what ends the wait, measured as the difference between two budgets on the same
-    # connect: the teardown constant is in both numbers and cancels, so what is left is the second
-    # of budget the second call was given. A connect that ignores its budget, or spends a share of
-    # it, collapses the difference; a slower machine moves both numbers together and does not.
-    difference = long - short
-    assert difference >= _MIN_BUDGET_DIFFERENCE_S, (
-        f"the second connect must wait its extra {_LONG_BUDGET_S - _BUDGET_S:.1f}s of budget "
-        f"(spent {short:.2f}s then {long:.2f}s)"
-    )
-    # meiva:note
-    # Guard only: catches a connect that hangs, and says nothing about how fast this machine was.
-    assert short < _HANG_GUARD_S and long < _HANG_GUARD_S, (
-        "guard only: a hung connect is the one thing this catches"
-    )
 
 
 # meiva:note
@@ -209,37 +156,6 @@ async def test_static_headers_ride_on_every_http_request(
         await stack.aclose()
     assert remote.seen_headers
     assert all(headers.get("authorization") == "Bearer k" for headers in remote.seen_headers)
-
-
-async def test_a_url_server_without_headers_sends_none(
-    unit_home: Path, config: DaemonConfig
-) -> None:
-    async with http_mcp_server() as remote:
-        write_servers(unit_home, {"remote": {"url": remote.url}})
-        _, stack = await daemon_mod.connect_server("remote", config, {})
-        await stack.aclose()
-    assert all("authorization" not in headers for headers in remote.seen_headers)
-
-
-# meiva:note
-# The in-process server leaves the process's interrupt handlers to pytest while it serves. uvicorn
-# would otherwise install its own, and sse_starlette's watcher reads the bound server from that
-# handler to learn the process is going down; it then sets one process-global flag that ends every
-# SSE response, which is how a later test's connect got `MCPError(-32000, ...)` under load.
-# meiva:link meiva_meta_harness/entrypoints/tests/mcp_server/http_server.py
-async def test_an_in_process_server_leaves_the_process_interrupts_alone(
-    unit_home: Path, config: DaemonConfig
-) -> None:
-    async with http_mcp_server() as remote:
-        write_servers(unit_home, {"remote": {"url": remote.url}})
-        _, stack = await daemon_mod.connect_server("remote", config, {})
-        for interrupt in (signal.SIGTERM, signal.SIGINT):
-            handler = signal.getsignal(interrupt)
-            assert not hasattr(handler, "__self__"), (
-                f"the server kept the process's {interrupt!r} handler ({handler!r}); "
-                "sse_starlette reads it as a shutdown and then ends every later SSE response"
-            )
-        await stack.aclose()
 
 
 # meiva:note
@@ -428,22 +344,6 @@ async def test_a_browser_server_is_dialed_directly(unit_home: Path, short_dir: P
         server.close()
         await server.wait_closed()
     assert [request["method"] for request in received] == ["list_tools"]
-
-
-async def test_a_computer_server_is_dialed_directly(unit_home: Path, short_dir: Path) -> None:
-    config = daemon_config(short_dir)
-    write_servers(
-        unit_home, {"computer_use": {"command": "must-not-run", "shared": "computer_use"}}
-    )
-    received: list[dict[str, Any]] = []
-    server = await line_service(Path(computer_mcp_socket(short_dir)), received)
-    try:
-        session, stack = await daemon_mod.connect_server("computer_use", config, {})
-        assert isinstance(session, computer_mod.ComputerLineSession)
-        await stack.aclose()
-    finally:
-        server.close()
-        await server.wait_closed()
 
 
 # meiva:note

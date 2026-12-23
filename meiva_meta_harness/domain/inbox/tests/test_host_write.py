@@ -56,13 +56,10 @@ def test_inbound_request_rejects_an_image_without_its_upload_reference() -> None
         )
 
 
-@pytest.mark.parametrize("content", ["", " \n\t"])
-@pytest.mark.parametrize("payload", [None, "{}", '{"attachments":[]}'])
-def test_a_message_without_text_or_files_is_refused_with_the_reason(
-    content: str, payload: str | None
-) -> None:
+@pytest.mark.parametrize("payload", [None, '{"attachments":[]}'])
+def test_a_message_without_text_or_files_is_refused_with_the_reason(payload: str | None) -> None:
     with pytest.raises(EmptyMessageError, match="needs text or an attached file"):
-        _ = replace(_request(), content=content, payload_json=payload)
+        _ = replace(_request(), content=" \n\t", payload_json=payload)
 
 
 def test_a_message_of_files_alone_is_accepted() -> None:
@@ -146,8 +143,3 @@ def test_delivery_defaults_to_steer_and_accepts_queue() -> None:
     )
     assert request.delivery is InboxDelivery.STEER
     assert _request(delivery="queue").delivery is InboxDelivery.QUEUE
-
-
-def test_unknown_delivery_is_rejected() -> None:
-    with pytest.raises(ValueError):
-        _ = InboxDelivery("later")

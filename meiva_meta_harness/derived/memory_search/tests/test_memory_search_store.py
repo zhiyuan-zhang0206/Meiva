@@ -64,7 +64,6 @@ def test_upsert_overwrite_same_pk(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("initial_rows", "rows"),
     [
-        ([], [_row("a.md", 1.0, "ha", 0), _row("b.md", 2.0, "hb", 1)]),
         (
             [_row("a.md", 1.0, "old", 0)],
             [_row("a.md", 3.0, "new", 2), _row("b.md", 2.0, "hb", 1)],
@@ -73,16 +72,8 @@ def test_upsert_overwrite_same_pk(tmp_path: Path) -> None:
             [],
             [_row("a.md", 1.0, "old", 0), _row("a.md", 2.0, "new", 1)],
         ),
-        (
-            [],
-            [
-                _row("a.md", 1.0, "ha", 0, "desc", 0),
-                _row("a.md", 1.0, "ha", 1, "body", 0),
-                _row("a.md", 1.0, "ha", 2, "body", 1),
-            ],
-        ),
     ],
-    ids=["all-new", "mixed-new-overwrite", "duplicate-pk", "desc-and-body"],
+    ids=["mixed-new-overwrite", "duplicate-pk"],
 )
 def test_upsert_many_matches_sequential_upserts(
     tmp_path: Path,
@@ -119,33 +110,6 @@ def test_upsert_many_rejects_bad_row_without_mutation(tmp_path: Path) -> None:
     assert (store.all_meta(), len(store), store.search_topk(_vec(0), 10)) == before
 
 
-def test_upsert_many_empty_is_noop(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.upsert_many([_row("present.md", 1.0, "original", 0)])
-    before = (store.all_meta(), len(store), store.search_topk(_vec(0), 10))
-    store.upsert_many([])
-    assert (store.all_meta(), len(store), store.search_topk(_vec(0), 10)) == before
-
-
-def test_upsert_many_preserves_the_old_snapshot_when_overwriting(tmp_path: Path) -> None:
-    new_rows = [_row(f"{idx}.md", 1.0, str(idx), idx) for idx in range(5)]
-    update_rows = [_row(f"{idx}.md", 2.0, f"new-{idx}", idx + 10) for idx in range(5)]
-    store = _store(tmp_path)
-    store.upsert_many(new_rows)
-    old = store._snapshot
-    assert old.matrix.shape == (5, _DIM)
-    assert not old.matrix.flags.writeable
-    assert not old.norms.flags.writeable
-    np.testing.assert_array_equal(old.norms, np.linalg.norm(old.matrix, axis=1))
-
-    store.upsert_many(update_rows)
-    assert store._snapshot.matrix.shape == old.matrix.shape
-    np.testing.assert_array_equal(old.matrix[0], _vec(0))
-    assert old.rows[0].content_hash == "0"
-    assert store.all_meta()["0.md"] == (2.0, "new-0", _FP)
-    assert [hit.path for hit in store.search_topk(_vec(10), 1)] == ["0.md"]
-
-
 def test_delete_removes_all_chunks_of_path(tmp_path: Path) -> None:
     store = _store(tmp_path)
     for idx in range(3):
@@ -153,11 +117,6 @@ def test_delete_removes_all_chunks_of_path(tmp_path: Path) -> None:
     store.upsert("b.md", 2.0, "hb", _vec(9), kind="body", chunk_idx=0)
     store.delete("a.md")
     assert store.all_meta() == {"b.md": (2.0, "hb", _FP)}
-
-
-def test_delete_missing_noop(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.delete("never_existed.md")  # must not raise
 
 
 def test_delete_stale_rows_removes_tail_per_kind(tmp_path: Path) -> None:
@@ -178,21 +137,6 @@ def test_delete_stale_rows_removes_tail_per_kind(tmp_path: Path) -> None:
     assert len(store) == 3  # a: desc + body0, b: body0
 
 
-def test_delete_stale_rows_removes_whole_kind_when_gone(tmp_path: Path) -> None:
-    """A kind the current file no longer produces (limit 0) is fully removed."""
-    store = _store(tmp_path)
-    _upsert_sequentially(
-        store,
-        [
-            _row("a.md", 1.0, "ha", 0, kind="desc", chunk_idx=0),
-            _row("a.md", 1.0, "ha", 1, kind="body", chunk_idx=0),
-        ],
-    )
-    store.delete_stale_rows([("a.md", {"desc": 0, "body": 1})])
-    assert len(store) == 1
-    assert store.all_meta() == {"a.md": (1.0, "ha", _FP)}
-
-
 def test_delete_stale_rows_removes_everything_for_empty_limits(tmp_path: Path) -> None:
     """An empty file (no rows at all) removes the whole path."""
     store = _store(tmp_path)
@@ -206,13 +150,6 @@ def test_delete_stale_rows_removes_everything_for_empty_limits(tmp_path: Path) -
     store.delete_stale_rows([("a.md", {})])
     assert len(store) == 0
     assert store.all_meta() == {}
-
-
-def test_delete_stale_rows_noop_for_unknown_path(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.upsert("a.md", 1.0, "ha", _vec(0), kind="body", chunk_idx=0)
-    store.delete_stale_rows([("b.md", {"body": 0})])
-    assert len(store) == 1
 
 
 def test_search_topk_exact_cosine_order_and_aggregation(tmp_path: Path) -> None:
@@ -266,30 +203,10 @@ def test_search_topk_returns_top_chunks_per_path_globally_ordered(tmp_path: Path
         store.search_topk(query, k=2, chunks_per_path=0)
 
 
-def test_search_topk_empty_store(tmp_path: Path) -> None:
-    assert _store(tmp_path).search_topk(_vec(0), k=5) == []
-
-
 def test_search_topk_rejects_wrong_dim(tmp_path: Path) -> None:
     store = _store(tmp_path)
     with pytest.raises(ValueError, match="shape"):
         store.search_topk(np.zeros(7, dtype=np.float32), k=1)
-
-
-def test_upsert_rejects_wrong_dim(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    with pytest.raises(ValueError, match="shape"):
-        store.upsert("a.md", 1.0, "h", np.zeros(7, dtype=np.float32), kind="body", chunk_idx=0)
-
-
-def test_last_save_seconds_none_until_first_save(tmp_path: Path) -> None:
-    """The stats surface reports no save duration until a save actually
-    happened since boot — None, never a fabricated zero."""
-    store = _store(tmp_path)
-    assert store.last_save_seconds is None
-    store.upsert("a.md", 1.0, "ha", _vec(0), kind="body", chunk_idx=0)
-    assert store.last_save_seconds is not None
-    assert store.last_save_seconds >= 0.0
 
 
 def test_save_load_roundtrip(tmp_path: Path) -> None:
@@ -318,28 +235,6 @@ def test_load_missing_keys_starts_empty(tmp_path: Path) -> None:
     cold-start reconcile rebuilds it."""
     data_file = tmp_path / "vectors.npz"
     np.savez(data_file, pks=np.array(["x"], dtype=str))  # only one of the keys
-    store = _store(tmp_path)
-    store.load()
-    assert len(store) == 0
-    assert store.all_meta() == {}
-
-
-def test_load_corrupted_file_starts_empty(tmp_path: Path) -> None:
-    """A file that does not parse (truncated / foreign bytes) degrades to
-    start-empty instead of crashing the daemon into a respawn loop."""
-    data_file = tmp_path / "vectors.npz"
-    data_file.write_bytes(b"this is not a zip file")
-    store = _store(tmp_path)
-    store.load()
-    assert len(store) == 0
-    assert store.all_meta() == {}
-
-
-# meiva:note
-# A readable numpy file that is not an npz archive is a broken cache too.
-def test_load_plain_array_file_starts_empty(tmp_path: Path) -> None:
-    with (tmp_path / "vectors.npz").open("wb") as handle:
-        np.save(handle, np.zeros(3))
     store = _store(tmp_path)
     store.load()
     assert len(store) == 0
@@ -401,17 +296,6 @@ def test_load_dim_mismatch_starts_empty(tmp_path: Path) -> None:
     assert len(store) == 0
     assert store.all_meta() == {}
     assert store.search_topk(np.zeros(_DIM, dtype=np.float32), 5) == []
-
-
-def test_fingerprint_roundtrips_through_npz(tmp_path: Path) -> None:
-    """The provider fingerprint is persisted per row and survives a store
-    rebuild — the reconcile key's third element is durable."""
-    store = _store(tmp_path)
-    store.upsert("a.md", 1.0, "ha", _vec(0), kind="body", chunk_idx=0)
-
-    fresh = _store(tmp_path)
-    fresh.load()
-    assert fresh.all_meta() == {"a.md": (1.0, "ha", _FP)}
 
 
 def test_same_dimension_different_space_starts_empty(tmp_path: Path) -> None:

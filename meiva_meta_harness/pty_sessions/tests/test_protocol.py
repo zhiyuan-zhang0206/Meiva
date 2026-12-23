@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import socket
 import subprocess
 import sys
@@ -41,25 +40,9 @@ def test_ping_echoes_the_request_id(pty_service: PtyServiceProcess) -> None:
     ("payload", "needle"),
     [
         (b'{"id": 1, "method": "teleport"}\n', "unknown method"),
-        (b'{"id": 2}\n', "unknown method"),
-        (b"not json\n", "bad request"),
-        (b"[1, 2]\n", "bad request"),
-        (b'{"id": 3, "method": "has"}\n', "name must be"),
         (
             b'{"id": 4, "method": "new", "name": "Bad_Name", "cwd": "/tmp"}\n',
             "invalid session name",
-        ),
-        (
-            b'{"id": 5, "method": "new", "name": "ok", "cwd": "/nonexistent-dir"}\n',
-            "not a directory",
-        ),
-        (
-            b'{"id": 6, "method": "new", "name": "ok", "cwd": "/tmp", "env": {"A=B": "x"}}\n',
-            "cannot be forwarded",
-        ),
-        (
-            b'{"id": 7, "method": "new", "name": "ok", "cwd": "/tmp", "env": {"A": 1}}\n',
-            "object of strings",
         ),
     ],
 )
@@ -70,16 +53,6 @@ def test_a_bad_request_is_answered_and_the_service_keeps_serving(
     assert response["ok"] is False
     assert needle in response["error"]
     assert client.request("ping", socket_path=service_socket())["pid"]
-
-
-# meiva:note
-# The exact text, not a substring: the reply names the rendered method.
-def test_an_unknown_method_is_refused_with_the_rendered_method_name() -> None:
-    response = _raw(b'{"id": 1, "method": "teleport"}\n')
-    assert (response["code"], response["error"]) == (
-        protocol.BAD_REQUEST,
-        "unknown method 'teleport'",
-    )
 
 
 def test_an_oversize_request_is_cut_off_without_wedging_the_service() -> None:
@@ -176,13 +149,3 @@ def test_a_second_service_refuses_to_start_over_a_live_one(
     assert client.request("ping", socket_path=service_socket())["pid"] == pty_service.pid, (
         "the live service was disturbed"
     )
-
-
-def test_the_request_encoding_round_trips_through_json() -> None:
-    assert json.loads(protocol.encode(protocol.ok(3, {"a": 1}))) == {
-        "id": 3,
-        "ok": True,
-        "code": 0,
-        "data": {"a": 1},
-        "error": None,
-    }

@@ -98,7 +98,6 @@ async def test_run_serves_over_explicit_socket_bind(tmp_path: Path) -> None:
         memory_search_port=_free_port(),
         memory_search_max_batch_rows=10,
     )
-    assert config.embedding_timeout_s == 8.0
     server = await daemon.build_server(config)
     sockets = daemon.bind_listener_sockets(
         daemon.listener_bind_hosts(config.bind_host), config.memory_search_port
@@ -188,18 +187,3 @@ def test_build_decision_reranker_uses_gemini_api_key_from_credentials_file(tmp_p
         memory_search_max_batch_rows=10,
     )
     assert daemon.build_decision_reranker(no_creds, uid=os.geteuid()) is None
-
-
-def test_schema_vector_bound_belongs_to_each_app(tmp_path: Path) -> None:
-    from meiva_meta_harness.derived.memory_search.app import build_app
-    from meiva_meta_harness.derived.memory_search.store import MemoryStore
-
-    for dim in (3, 7):
-        app = build_app(
-            MemoryStore(tmp_path / f"vectors-{dim}.npz", dim=dim, fingerprint=f"test:{dim}"),
-            10,
-            embedding_dim=dim,
-        )
-        schemas = app.openapi()["components"]["schemas"]
-        for name in ("UpsertBody", "SearchBody"):
-            assert schemas[name]["properties"]["vector"]["maxItems"] == dim

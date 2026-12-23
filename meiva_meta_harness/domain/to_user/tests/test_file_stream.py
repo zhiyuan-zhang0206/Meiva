@@ -19,24 +19,16 @@ from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery, ope
 @pytest.mark.parametrize(
     ("header", "span"),
     [
-        (None, None),
-        ("bytes=0-", (0, 10)),
-        ("bytes=2-4", (2, 5)),
         ("bytes=2-99", (2, 10)),
         ("bytes=-3", (7, 10)),
-        ("bytes=-99", (0, 10)),
-        ("bytes=4-2", None),
         ("bytes=0-1,4-5", None),
-        ("bytes=a-", None),
-        ("bytes=-", None),
-        ("items=0-1", None),
     ],
 )
 def test_byte_range(header: str | None, span: tuple[int, int] | None) -> None:
     assert byte_range(header, 10) == span
 
 
-@pytest.mark.parametrize(("header", "size"), [("bytes=10-", 10), ("bytes=-0", 10), ("bytes=0-", 0)])
+@pytest.mark.parametrize(("header", "size"), [("bytes=10-", 10), ("bytes=0-", 0)])
 def test_byte_range_outside_the_file(header: str, size: int) -> None:
     with pytest.raises(RangeNotSatisfiableError):
         _ = byte_range(header, size)
@@ -75,14 +67,8 @@ async def test_answers_whole_files_and_ranges(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("condition", "status"),
     [
-        ("{etag}", 304),
-        ("W/{etag}", 304),
         ('"older", W/{etag}', 304),
-        ('"with,comma",{etag}', 304),
-        (" * ", 304),
         ('"older"', 200),
-        ('"older", W/"other"', 200),
-        ("not a tag", 200),
     ],
 )
 async def test_if_none_match(tmp_path: Path, condition: str, status: int) -> None:

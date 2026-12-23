@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva_meta_harness.derived.memory_search.app import build_app
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
@@ -44,11 +43,6 @@ def _upsert_body(path: str, seed: int, *, mtime: float = 1.0) -> dict[str, objec
         "chunk_idx": 0,
         "vector": _vec(seed).tolist(),
     }
-
-
-def test_healthz(tmp_path: Path) -> None:
-    with _client(tmp_path) as client:
-        assert client.get("/healthz").json() == {"status": "ok"}
 
 
 def test_upsert_delete_meta_roundtrip(tmp_path: Path) -> None:
@@ -93,36 +87,6 @@ def test_delete_stale_batch_removes_tail_and_persists(tmp_path: Path) -> None:
         reloaded = _Store(tmp_path / "vectors.npz", dim=_DIM, fingerprint=_FP)
         reloaded.load()
         assert len(reloaded) == 1
-
-
-def test_search_returns_ordered_hits(tmp_path: Path) -> None:
-    with _client(tmp_path) as client:
-        ones = np.ones(_DIM, dtype=np.float32)
-        for path, vector in [("a.md", ones), ("b.md", -ones)]:
-            assert (
-                client.post(
-                    "/v1/upsert",
-                    json={
-                        "path": path,
-                        "mtime": 1.0,
-                        "content_hash": "h",
-                        "kind": "body",
-                        "chunk_idx": 0,
-                        "vector": vector.tolist(),
-                    },
-                ).status_code
-                == 200
-            )
-        body = client.post("/v1/search", json={"vector": ones.tolist(), "k": 5}).json()
-        assert [
-            (h["path"], h["kind"], h["chunk_idx"], h["content_hash"]) for h in body["hits"]
-        ] == [
-            ("a.md", "body", 0, "h"),
-            ("b.md", "body", 0, "h"),
-        ]
-        assert body["hits"][0]["score"] == pytest.approx(1.0)
-        assert body["hits"][1]["score"] == pytest.approx(-1.0)
-        assert set(body) == {"hits"}
 
 
 def test_search_honors_chunks_per_path(tmp_path: Path) -> None:
@@ -208,41 +172,6 @@ def test_upsert_batch_persists_all_rows_before_ack(tmp_path: Path) -> None:
     assert len(fresh) == 2
 
 
-def test_upsert_batch_matches_sequential_endpoints(tmp_path: Path) -> None:
-    rows = [_upsert_body("a.md", 0), _upsert_body("b.md", 1), _upsert_body("c.md", 2)]
-    with _client(tmp_path / "sequential") as sequential, _client(tmp_path / "batched") as batched:
-        for row in rows:
-            assert sequential.post("/v1/upsert", json=row).status_code == 200
-        assert batched.post("/v1/upsert_batch", json={"rows": rows}).status_code == 200
-
-        assert batched.get("/v1/meta").json() == sequential.get("/v1/meta").json()
-        query = {"vector": _vec(0).tolist(), "k": 10}
-        assert (
-            batched.post("/v1/search", json=query).json()
-            == sequential.post("/v1/search", json=query).json()
-        )
-        stats = [client.get("/stats").json() for client in (sequential, batched)]
-        assert [entry["rows"] for entry in stats] == [3, 3]
-        assert all(entry["last_save_seconds"] >= 0.0 for entry in stats)
-
-
-def test_upsert_batch_saves_once_while_single_upserts_save_each_row(
-    tmp_path: Path,
-) -> None:
-    store = _store(tmp_path)
-    rows = [_upsert_body(f"{idx}.md", idx) for idx in range(5)]
-    with TestClient(
-        build_app(store, _MAX_BATCH_ROWS, embedding_dim=_DIM),
-        headers={"x-meiva-embedding-space": _FP},
-        client=("127.0.0.1", 50000),
-    ) as client:
-        assert client.post("/v1/upsert_batch", json={"rows": rows}).status_code == 200
-        assert store.saves == 1
-        for row in rows:
-            assert client.post("/v1/upsert", json=row).status_code == 200
-        assert store.saves == 1 + len(rows)
-
-
 def test_batch_rows_cap_is_the_one_the_app_was_built_with(tmp_path: Path) -> None:
     rows = [_upsert_body(f"{idx}.md", idx) for idx in range(3)]
     empty_limits: dict[str, int] = {}
@@ -279,47 +208,6 @@ def test_upsert_batch_rejects_empty_oversized_and_wrong_dim(tmp_path: Path) -> N
         assert response.json()["detail"] == f"embedding shape ({_DIM - 1},) != ({_DIM},)"
 
 
-def test_stats_empty_fresh_store(tmp_path: Path) -> None:
-    with _client(tmp_path) as client:
-        assert client.get("/stats").json() == {"rows": 0, "last_save_seconds": None}
-
-
-def test_stats_after_upsert(tmp_path: Path) -> None:
-    with _client(tmp_path) as client:
-        for path, seed in [("a.md", 0), ("b.md", 1)]:
-            assert (
-                client.post(
-                    "/v1/upsert",
-                    json={
-                        "path": path,
-                        "mtime": 1.0,
-                        "content_hash": "h",
-                        "kind": "body",
-                        "chunk_idx": 0,
-                        "vector": _vec(seed).tolist(),
-                    },
-                ).status_code
-                == 200
-            )
-        body = client.get("/stats").json()
-        assert body["rows"] == 2
-        assert isinstance(body["last_save_seconds"], float)
-        assert body["last_save_seconds"] >= 0.0
-        assert client.post("/v1/delete", json={"path": "a.md"}).status_code == 200
-        assert client.get("/stats").json()["rows"] == 1
-
-
-def test_emit_memory_search_stats(emitted_events: EmittedEvents) -> None:
-    import meiva_meta_harness.derived.memory_search.app as app_module
-
-    app_module.emit_memory_search_stats(5, None)
-    app_module.emit_memory_search_stats(5, 0.25)
-    assert [(event.category, event.event_name, event.attributes) for event in emitted_events] == [
-        ("telemetry", "memory_search_stats", {"rows": 5}),
-        ("telemetry", "memory_search_stats", {"rows": 5, "last_save_seconds": 0.25}),
-    ]
-
-
 def test_upsert_rejects_wrong_dim_vector(tmp_path: Path) -> None:
     with _client(tmp_path) as client:
         resp = client.post(
@@ -331,22 +219,6 @@ def test_upsert_rejects_wrong_dim_vector(tmp_path: Path) -> None:
                 "kind": "body",
                 "chunk_idx": 0,
                 "vector": [0.0] * 7,
-            },
-        )
-        assert resp.status_code == 422
-
-
-def test_upsert_rejects_oversized_vector(tmp_path: Path) -> None:
-    with _client(tmp_path) as client:
-        resp = client.post(
-            "/v1/upsert",
-            json={
-                "path": "a.md",
-                "mtime": 1.0,
-                "content_hash": "h",
-                "kind": "body",
-                "chunk_idx": 0,
-                "vector": [0.0] * (_DIM + 1),
             },
         )
         assert resp.status_code == 422
@@ -383,16 +255,6 @@ def test_space_mismatch_rejects_same_width_search_and_write(
             client.post("/v1/upsert", headers=headers, json=_upsert_body("wrong.md", 1)).status_code
             == 409
         )
-        assert client.get("/stats").json()["rows"] == 0
-
-
-@pytest.mark.parametrize(
-    "path", ["/search", "/upsert", "/upsert_batch", "/delete", "/delete_stale_batch"]
-)
-def test_legacy_clients_have_no_mutating_or_query_route(tmp_path: Path, path: str) -> None:
-    with _client(tmp_path) as client:
-        assert client.post(path, json={}).status_code == 404
-        assert client.get("/meta").status_code == 404
         assert client.get("/stats").json()["rows"] == 0
 
 

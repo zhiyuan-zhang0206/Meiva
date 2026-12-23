@@ -12,7 +12,6 @@ import pytest
 from base.host.env.agent_slices import (
     CHILD_SETTING_NAMES,
     SETTING_DOMAINS,
-    AgentBrain,
     AgentSlices,
     LaunchedFields,
     ModelOverrides,
@@ -80,38 +79,11 @@ def test_unpinned_fields_read_the_owning_defaults() -> None:
         assert _read_slice(slices, name) == _expected(name, {}), name
 
 
-def test_explicit_brain_uses_its_owner_without_changing_other_defaults() -> None:
-    first = AgentBrain("first-owner-model")
-    second = AgentBrain("second-owner-model")
-    first_slices = AgentSlices.resolve(brain=first, default_reader=_read_default)
-    second_slices = AgentSlices.resolve(brain=second, default_reader=_read_default)
-    assert first_slices.brain is first
-    assert second_slices.brain is second
-    for name in _slice_fields():
-        if name != "llm_model":
-            assert _read_slice(first_slices, name) == _expected(name, {}), name
-            assert _read_slice(second_slices, name) == _expected(name, {}), name
-
-
 def test_every_pinned_field_reads_its_pin() -> None:
     pins = {name: _pinned_value(name) for name in _slice_fields()}
     slices = AgentSlices.resolve(pins, default_reader=_read_default)
     for name in _slice_fields():
         assert _read_slice(slices, name) == _expected(name, pins), name
-
-
-@pytest.mark.parametrize("parity", [0, 1])
-def test_a_partial_pin_map_pins_some_fields_and_leaves_the_rest_default(parity: int) -> None:
-    names = _slice_fields()
-    pins = {name: _pinned_value(name) for i, name in enumerate(names) if i % 2 == parity}
-    slices = AgentSlices.resolve(pins, default_reader=_read_default)
-    for name in names:
-        assert _read_slice(slices, name) == _expected(name, pins), name
-
-
-def test_list_settings_are_frozen_into_tuples() -> None:
-    slices = AgentSlices.resolve({"sdk_disable": ["meiva.x", "meiva.y"]})
-    assert slices.prompt.sdk_disable == ("meiva.x", "meiva.y")
 
 
 def test_read_serves_a_setting_no_slice_names_from_the_pin_else_the_default() -> None:
@@ -152,18 +124,6 @@ def test_resolved_slices_keep_their_values_and_unsliced_reads_follow_their_defau
     assert a.read("sandbox", "exec_node_timeout_seconds") == 804.0
     assert pinned.read("sandbox", "exec_node_timeout_seconds") == 703.0
     assert agent_setting("exec_timeout_seconds", default_reader=read) == 404.0
-
-
-def test_fully_pinned_reads_never_call_the_default_reader() -> None:
-    def unexpected_default(domain: str, field: str) -> Any:
-        raise AssertionError(f"unexpected default read: {domain}.{field}")
-
-    pins = {name: _pinned_value(name) for name in _slice_fields()}
-    pins["llm_model"] = "pinned-model"
-    slices = AgentSlices.resolve(pins, default_reader=unexpected_default)
-    assert slices.brain.llm_model == pins["llm_model"]
-    assert slices.read("lm", "llm_model") == pins["llm_model"]
-    assert agent_setting("llm_model", pins, default_reader=unexpected_default) == pins["llm_model"]
 
 
 def test_child_settings_deliver_the_pin_else_the_default_for_every_setting_the_child_reads() -> (

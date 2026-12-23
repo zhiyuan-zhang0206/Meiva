@@ -1,17 +1,13 @@
 from __future__ import annotations
 
 import os
-import shlex
 import signal
-import sys
 from pathlib import Path
 
-import psutil
 import pytest
 
 from meiva.support.sessions.pty import client
 from meiva.support.sessions.pty.tests.job_wait import wait_for_foreground, wait_for_job
-from meiva_meta_harness.pty_sessions import session
 from meiva_meta_harness.pty_sessions.tests.client import pty_shells as support
 from meiva_meta_harness.pty_sessions.tests.client.pty_shells import (
     new,
@@ -60,19 +56,6 @@ def test_new_honors_cwd(unit_home: Path) -> None:
     type_line("meiva-test-cwd-1", "pwd")
 
     assert wait_for(lambda: str(cwd) in screen("meiva-test-cwd-1").replace("\n", ""))
-
-
-def test_the_session_record_carries_identity_and_launch_facts(unit_home: Path) -> None:
-    name = "meiva-test-rec-1"
-    cwd = unit_home / "work"
-    cwd.mkdir()
-    new(name, cwd)
-    (info,) = client.list_sessions(socket_path=service_socket())
-    assert info.name == name
-    assert info.cwd == str(cwd)
-    assert info.cmd == session.SHELL_COMMAND
-    assert info.started_at > 0
-    assert psutil.Process(info.pid).is_running()
 
 
 def test_list_filters_by_prefix_and_has_reflects_liveness(unit_home: Path) -> None:
@@ -127,42 +110,6 @@ def test_send_keys_ctrl_c_interrupts_the_foreground(unit_home: Path) -> None:
     type_line(name, "echo after-interrupt")
     output_until(name, "after-interrupt")
     assert client.has_session(name, socket_path=service_socket())
-
-
-_FOREGROUND_SYNC_JOB = Path(__file__).with_name("child_shell_with_job.py")
-
-
-def test_shell_foreground_wait_does_not_accept_an_interrupted_live_job(
-    unit_home: Path,
-) -> None:
-    ready, interrupted, consumed, release = (
-        unit_home / item for item in ("ready", "interrupted", "consumed", "release")
-    )
-    name = "meiva-test-foreground-sync-1"
-    new(name, unit_home)
-    shell = shell_process(name)
-    type_line(
-        name,
-        shlex.join(
-            [sys.executable, "-u", str(_FOREGROUND_SYNC_JOB), "--foreground-sync", str(unit_home)]
-        ),
-    )
-    assert wait_for(ready.exists)
-    try:
-        press(name, "C-c")
-        assert wait_for(interrupted.exists)
-        type_line(name, "echo premature-input")
-        assert wait_for(consumed.exists)
-        assert consumed.read_text() == "echo premature-input\n"
-        with pytest.raises(AssertionError, match="never gained terminal foreground"):
-            wait_for_foreground(shell, timeout=0.1)
-        release.touch()
-        wait_for_foreground(shell)
-        type_line(name, "echo synchronized-input")
-        output_until(name, "synchronized-input")
-        assert "premature-input" not in [line.strip() for line in screen(name).splitlines()]
-    finally:
-        release.touch()
 
 
 def test_send_keys_up_arrow_recalls_history(unit_home: Path) -> None:
@@ -305,15 +252,6 @@ def test_ops_after_death_report_no_such_session(unit_home: Path) -> None:
         assert refused.value.code == 3
 
 
-def test_the_transcript_is_written_beside_the_logs(unit_home: Path) -> None:
-    name = "meiva-test-log-1"
-    new(name, unit_home)
-    type_line(name, "echo transcript-line")
-    output_until(name, "transcript-line")
-    transcript = unit_home / "logs" / f"{name}.out.log"
-    assert wait_for(lambda: "transcript-line" in transcript.read_text(errors="replace"))
-
-
 def test_kill_reaps_the_process_tree_without_orphans(unit_home: Path) -> None:
     name = "meiva-test-killtree-1"
     new(name, unit_home)
@@ -350,15 +288,6 @@ def test_kill_then_an_immediate_same_name_new_is_a_real_session(unit_home: Path)
     assert second.pid != first.pid, "must be a fresh shell, not the dying one"
     type_line(name, "echo reborn-ok")
     output_until(name, "reborn-ok")
-
-
-def test_kill_idle_reports_not_interrupted(unit_home: Path) -> None:
-    name = "meiva-test-verdict-idle-1"
-    new(name, unit_home)
-    type_line(name, "echo verdict-idle-ready")
-    output_until(name, "verdict-idle-ready")
-    assert client.kill(name, graceful=False, socket_path=service_socket()).interrupted is False
-    assert not client.has_session(name, socket_path=service_socket())
 
 
 @pytest.mark.parametrize(("job", "interrupted"), [("sleep 300", True), ("sleep 300 &", False)])

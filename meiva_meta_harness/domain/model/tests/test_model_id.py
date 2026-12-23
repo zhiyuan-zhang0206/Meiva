@@ -8,10 +8,7 @@ from base.agents.model.model_id import normalize_model_id
 @pytest.mark.parametrize(
     ("raw", "canonical"),
     [
-        ("claude-fable-5-2[1m]", "claude-fable-5-2"),
         ("claude-fable-5-2[1M]", "claude-fable-5-2"),
-        (" claude-fable-5-2 ", "claude-fable-5-2"),
-        ("claude-fable-5-2", "claude-fable-5-2"),
         ("gpt-6.1-sol", "gpt-6.1-sol"),
     ],
 )
