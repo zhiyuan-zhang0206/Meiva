@@ -501,8 +501,10 @@ SET_STEPS = OperationBinding(
         "Replace (or clear with []) the calling agent's pinned user-facing steps checklist "
         "shown above the Meiva UI composer. Pass a concise goal sentence stating what the "
         "steps accomplish whenever steps is non-empty; clearing with [] takes no goal. Each "
-        "item has title and status ('pending', 'in_progress', 'done', 'skipped'). Describe "
-        "waits in the title. Update at stage transitions, replans, completion, or external waits."
+        "item has title and status ('pending', 'in_progress', 'paused', 'done', 'skipped'). "
+        "Mark a step 'paused', not 'in_progress', while it waits for a person or an external "
+        "result, and say what it waits for in the title. Update at stage transitions, replans, "
+        "completion, or waits."
     ),
     sdk=sdk_binding(
         SetSteps,

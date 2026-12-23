@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, CheckCircle2, CirclePause, MinusCircle } from "lucide-react";
+import { Bot, CheckCircle2, Circle, CirclePause, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { QuotePreview } from "../quote-preview";
@@ -40,6 +40,8 @@ function StepStatusIcon({ status }: { status: StepItem["status"] }) {
     case "skipped":
       return <MinusCircle aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
     case "pending":
+      return <Circle aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
+    case "paused":
       return <CirclePause aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
   }
 }
@@ -55,7 +57,8 @@ export function StepsDockPanel({
   const steps = snapshot.steps;
   const goal = snapshot.goal !== null && snapshot.goal.trim().length > 0 ? snapshot.goal : null;
   const maxVisible = snapshot.max_visible_items || DEFAULT_MAX_VISIBLE_ITEMS;
-  const activeIndex = steps.findIndex((step) => step.status === "in_progress");
+  const inProgressIndex = steps.findIndex((step) => step.status === "in_progress");
+  const activeIndex = inProgressIndex >= 0 ? inProgressIndex : steps.findIndex((step) => step.status === "paused");
 
   useEffect(() => {
     const row = activeRowRef.current;
@@ -89,6 +92,7 @@ export function StepsDockPanel({
               FLEX_1,
               MIN_W_0,
               step.status === "in_progress" && "font-medium text-foreground",
+              step.status === "paused" && "text-foreground",
               step.status === "done" && "text-muted-foreground",
               step.status === "pending" && "text-foreground/80",
               step.status === "skipped" && "text-muted-foreground/70 line-through",

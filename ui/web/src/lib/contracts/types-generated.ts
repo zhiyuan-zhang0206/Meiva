@@ -551,7 +551,7 @@ export interface components {
         StatsWindowHours: 0 | 1 | 6 | 24 | 72 | 168 | 720;
         StepItem: {
             title: string;
-            status: "pending" | "in_progress" | "done" | "skipped";
+            status: "pending" | "in_progress" | "paused" | "done" | "skipped";
             status_changed_at: string;
         };
         SubscriptionAccountID: string;

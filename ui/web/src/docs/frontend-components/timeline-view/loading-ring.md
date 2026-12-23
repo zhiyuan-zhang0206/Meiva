@@ -55,7 +55,8 @@ It applies uniformly across the Timeline, Sidebar, and Inspector.
 
 The composer dock's Steps list is the one other use, and there the ring shows a step's
 status, not that the agent is running. The icon follows `step.status` alone:
-`in_progress` always turns the ring and `pending` shows the pause icon, whatever the
+`in_progress` always turns the ring, `pending` (not started) shows an empty circle, and
+`paused` (started, waiting for a person or an external result) shows the pause icon, whatever the
 agent, its background shells, or its descendants are doing.
 
 - **`active && !working` does NOT spin `WorkingRing`** as an agent indicator. Held

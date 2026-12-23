@@ -189,7 +189,7 @@ Cloud clients have no local skill directory and rely on the MCP server
 |---|---|---|---|
 | Discovery & peer reads | `list_agents`, `get_status`, `get_last_message`, `list_machines`, `interrupt_agent` | none | Address peers by numeric alias or UUID; if an alias is ambiguous, the error lists candidate UUIDs |
 | Agent-to-agent orchestration | `send_message`, `spawn_agent` | required | `send_message` answers `delivered` (in the target's inbox, not necessarily read) or fails with the reason, and accepts `delivery="steer"` (default) or `"queue"`. `spawn_agent` requires `model` and `label`; runnable harnesses are `meiva`, `claude_code`, `codex`, `antigravity` |
-| Human-facing UI | `display_to_user`, `ask`, `close_question`, `list_open_questions`, `set_steps`, `set_label` | required | `set_steps` takes up to 30 items (`pending`, `in_progress`, `done`, `skipped`), requires `goal` when non-empty, and forbids `goal` when clearing with `steps=[]` |
+| Human-facing UI | `display_to_user`, `ask`, `close_question`, `list_open_questions`, `set_steps`, `set_label` | required | `set_steps` takes up to 30 items (`pending`, `in_progress`, `paused`, `done`, `skipped`), requires `goal` when non-empty, and forbids `goal` when clearing with `steps=[]` |
 | Schedules | `list_schedules`, `get_schedule`, `manage_schedule`, `create_schedule` | none (`create_schedule`: optional) | Trigger kinds: `at`, `cron`, `every`. Actions: `enable`, `disable`, `cancel`, `run_now` |
 | Shared memory (read-only) | `memory_search`, `memory_read` | none | Reads relative note paths inside the cluster Vault; symlink and traversal escapes are rejected |
 | Inbox | `get_inbox`, `ack_inbox` | required | Pull pending messages and acknowledge processed IDs |
@@ -204,8 +204,9 @@ Cloud clients have no local skill directory and rely on the MCP server
   `Reply from the human:`.
 - Use `send_message` strictly for agent-to-agent coordination. Never use it to
   reply to the human user.
-- Update `set_steps` at stage transitions, replans, completion, or external
-  waits (describe waits in the item `title`).
+- Update `set_steps` at stage transitions, replans, completion, or waits.
+  Mark a step `paused`, not `in_progress`, while it waits for a person or an
+  external result, and say what it waits for in the item `title`.
 
 ### Reading your messages
 

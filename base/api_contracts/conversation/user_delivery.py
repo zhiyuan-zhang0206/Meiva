@@ -49,7 +49,7 @@ class PublishMessage(BaseModel):
         return self
 
 
-StepStatus = Literal["pending", "in_progress", "done", "skipped"]
+StepStatus = Literal["pending", "in_progress", "paused", "done", "skipped"]
 
 MAX_AGENT_STEPS = 30
 MAX_STEP_TITLE_CHARS = 200

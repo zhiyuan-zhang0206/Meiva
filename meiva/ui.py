@@ -68,9 +68,10 @@ def set_steps(
     Pass the full ordered list of high-level steps (pass [] to clear) and a concise,
     non-empty goal sentence stating what the steps accomplish. The goal is required
     whenever the list is non-empty and omitted when clearing. Each item is a dict with
-    a concise title and a status of pending, in_progress, done, or skipped. Describe a
-    wait in the title, for example "Waiting for CI to finish". Update at stage
-    transitions, replans, completion, or cross-turn waits.
+    a concise title and a status of pending, in_progress, paused, done, or skipped.
+    Mark a step paused, not in_progress, while it waits for a person or an external
+    result, and say what it waits for in the title. Update at stage transitions,
+    replans, completion, or waits.
     Returns the updated checklist snapshot.
     """
     from base.api_contracts.conversation.user_delivery import parse_set_steps

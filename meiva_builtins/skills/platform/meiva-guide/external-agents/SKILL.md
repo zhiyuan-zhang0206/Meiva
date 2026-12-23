@@ -174,7 +174,8 @@ require your own UUID.
     30 items; a non-empty list requires a concise `goal` sentence stating what
     the steps accomplish, which the UI shows as the panel header; clearing takes
     no goal; each item has a `title` and a `status` of `pending`, `in_progress`,
-    `done`, or `skipped`). Describe waits in the title.
+    `paused`, `done`, or `skipped`). Mark a step `paused`, not `in_progress`, while
+    it waits for a person or an external result, and say what it waits for in the title.
   - `send_message`: agent-to-agent orchestration only (cluster or external
     peers). Never use `send_message` to reply to the human user.
 - **One event:** `inbox_message` is the only event a client can follow. It is
