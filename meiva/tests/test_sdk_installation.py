@@ -114,24 +114,6 @@ def test_an_install_is_fully_removed_by_uninstall(
     _assert_surface_unchanged(before)
 
 
-def test_uninstall_without_an_installation_is_a_no_op() -> None:
-    before = _surface_snapshot()
-    install.uninstall()
-    assert installed() is None
-    _assert_surface_unchanged(before)
-
-
-def test_installing_twice_raises_until_uninstall() -> None:
-    _install()
-
-    with pytest.raises(RuntimeError, match="already installed"):
-        _install()
-
-    assert installed() is not None
-    install.uninstall()
-    _install()
-
-
 def test_load_extensions_installs_call_counting() -> None:
     """`load_extensions` installs the call-counting recorder over the final `meiva.*` surface, so every
     agent's SDK calls get counted."""

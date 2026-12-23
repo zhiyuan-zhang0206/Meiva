@@ -1,5 +1,5 @@
 [uses]
-"tests" = ["__init__.py", "row_text.py"]
+"tests" = ["__init__.py"]
 
 [purity]
 "row_text.py" = "strict"

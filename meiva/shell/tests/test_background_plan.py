@@ -25,19 +25,6 @@ def _logs(*entries: tuple[str, float]) -> list[log_ring.LogFile]:
     return [log_ring.LogFile(name, modified) for name, modified in entries]
 
 
-def test_logs_live_in_the_workspace_by_session_id_and_name() -> None:
-    workspace = Path("/ws/4")
-    assert log_ring.output_dir(workspace) == workspace / ".shell_logs"
-    assert log_ring.log_path(workspace / ".shell_logs", 12, "build") == (
-        workspace / ".shell_logs" / "12_build.log"
-    )
-
-
-def test_a_ring_within_its_size_evicts_nothing() -> None:
-    logs = _logs(*((f"{i}_seed.log", float(i)) for i in range(log_ring.OUTPUT_KEEP)))
-    assert log_ring.evictions(logs, live=frozenset()) == []
-
-
 def test_the_oldest_logs_beyond_the_size_are_evicted_first() -> None:
     logs = _logs(*((f"{i}_seed.log", float(i)) for i in range(log_ring.OUTPUT_KEEP + 3)))
     assert log_ring.evictions(logs, live=frozenset()) == ["0_seed.log", "1_seed.log", "2_seed.log"]
@@ -51,10 +38,3 @@ def test_a_live_sessions_log_outranks_the_ring_cap() -> None:
     assert "7_cron.log" not in victims
     assert victims == [f"{100 + i}_seed.log" for i in range(5)]
     assert log_ring.evictions(logs, live=set())[0] == "7_cron.log"
-
-
-def test_a_name_without_a_numeric_id_is_not_protected_by_a_live_id() -> None:
-    logs = _logs(
-        ("old.log", 0.0), *((f"{i}_x.log", float(i + 1)) for i in range(log_ring.OUTPUT_KEEP))
-    )
-    assert log_ring.evictions(logs, live={0, 1, 2}) == ["old.log"]

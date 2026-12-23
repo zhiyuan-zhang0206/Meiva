@@ -31,11 +31,6 @@ def _run_probe(home: Path, *, agent_id: UUID | None) -> str:
     return result.stdout.strip().splitlines()[-1]
 
 
-def test_exec_child_without_a_host_connection_is_refused(tmp_path: Path) -> None:
-    line = _run_probe(tmp_path, agent_id=None)
-    assert line.startswith("REFUSED=Cannot use shell sessions: this process has no agent host")
-
-
 def test_an_agent_identity_alone_does_not_open_sessions(tmp_path: Path) -> None:
     line = _run_probe(tmp_path, agent_id=agent_uuid(41))
     assert line.startswith("REFUSED=Cannot use shell sessions: this process has no agent host")

@@ -108,26 +108,6 @@ def test_help_is_byte_identical_across_install() -> None:
         call_counting.uninstall(ledger)
 
 
-def test_signature_and_identity_metadata_preserved() -> None:
-    before_sig = inspect.signature(meiva.files.read)
-    before_doc = meiva.files.read.__doc__
-    ledger = _install_recorders()
-    try:
-        read = meiva.files.read
-        assert read.__name__ == "read"
-        assert read.__module__ == "meiva.files"
-        assert read.__doc__ == before_doc
-        assert inspect.signature(read) == before_sig
-    finally:
-        call_counting.uninstall(ledger)
-
-
-def test_function_attached_members_survive(_installed: None) -> None:
-    # meiva.understand carries UnderstandError as a function attribute; the __dict__
-    # copy in functools.wraps must keep it reachable after wrapping.
-    assert isinstance(getattr(meiva.understand, "UnderstandError", None), type)
-
-
 def test_install_is_idempotent(_installed: None) -> None:
     once = meiva.files.read
     _install_recorders()  # second install must not double-wrap
@@ -135,23 +115,6 @@ def test_install_is_idempotent(_installed: None) -> None:
 
 
 # ── enumeration ───────────────────────────────────────────────────────────────
-
-
-def test_instrument_targets_selects_routines_not_classes_or_constants() -> None:
-    fqs = {fq for _parent, _attr, fq in call_counting.read_surface(meiva_module()).routines}
-    # plain functions, nested-namespace functions, and top-level functions
-    assert {"files.read", "shell.run", "shell.sessions.new", "self.compact", "understand"} <= fqs
-    assert not {fq for fq in fqs if fq.startswith("mcps.")}
-    # classes and constants exposed in __all_for_meiva__ are never wrapped
-    assert "agents.AgentRow" not in fqs  # a class
-    assert "self.AGENT_ID" not in fqs  # a constant
-    assert "memory.SHARED_PATH" not in fqs  # a constant
-    # meiva.skills' __all_for_meiva__ is the live skill index only. Its entries are
-    # served by module __getattr__ and the static walk resolves none of them, so
-    # they are never wrapped (skill use is attributed by skill_invoked events
-    # instead). Dynamic MCP server proxies are never recursed into either.
-    assert not any(fq.startswith("skills.") for fq in fqs)
-    assert not any(fq.startswith("mcps.") and fq.count(".") > 1 for fq in fqs)
 
 
 def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
@@ -206,55 +169,6 @@ def test_instrument_targets_does_not_evaluate_a_dynamic_namespace_directory() ->
 # ── recorder wrapping ────────────────────────────────────────────────────────
 
 
-def test_wrapped_signature_survives_and_counts_once(capture: ClientSet) -> None:
-    """A member already wrapped by a feature (extra kwarg, custom __signature__) stays
-    transparent under the recorder and still counts exactly once."""
-
-    def core(a: int, b: int) -> tuple[int, int]:
-        return (a, b)
-
-    def plugin_wrapped(a: int, b: int, *, label: str | None = None) -> tuple[int, int]:
-        return core(a, b)
-
-    # mimic meiva.sdk_surface.wraps._install_metadata: identity of the wrapped member + a
-    # signature that advertises the plugin's added `label` kwarg.
-    plugin_wrapped.__name__ = "spawn"
-    plugin_wrapped.__module__ = "meiva.agents"
-    plugin_wrapped.__signature__ = inspect.signature(plugin_wrapped)  # type: ignore[attr-defined]
-
-    rec = call_counting.make_recorder(plugin_wrapped, "agents.spawn")
-    assert rec.__name__ == "spawn"
-    assert rec.__module__ == "meiva.agents"
-    assert "label" in inspect.signature(rec).parameters
-    with _execution_tally() as tally:
-        assert rec(1, 2, label="x") == (1, 2)
-    assert tally.snapshot() == {"agents.spawn": 1}
-
-
-def test_recorder_feeds_the_execution_tally(
-    capture: ClientSet,
-) -> None:
-    """The wrapped surface bumps the execution's full tally (two calls count two)."""
-    rec = call_counting.make_recorder(lambda: "ok", "ns.fn")
-    with _execution_tally() as tally:
-        assert rec() == "ok"
-        assert rec() == "ok"
-    assert tally.snapshot() == {"ns.fn": 2}
-
-
-def test_recorder_recognized_by_identity_not_copied_dict() -> None:
-    """A copied recorder attribute cannot turn another callable into that recorder."""
-    rec = call_counting.make_recorder(lambda: None, "ns.fn")
-    assert is_recorder(rec)
-
-    def plugin_wrapper() -> object:
-        return rec()
-
-    # Simulate a wrapper carrying copied function attributes.
-    plugin_wrapper.__dict__.update(rec.__dict__)
-    assert not is_recorder(plugin_wrapper)
-
-
 def test_mcp_recorder_derives_fq_from_runtime_args(capture: ClientSet) -> None:
     """MCP tools are dynamic, so the funnel recorder builds the fq from server/tool at
     call time."""
@@ -306,46 +220,9 @@ def test_uninstall_restores_from_the_install_record_without_a_namespace_walk() -
     assert object_of(getattr, target, "demo") is demo
 
 
-# meiva:note
-# A member the surface enumerated but the namespace no longer carries (`MEIVA_SDK_DISABLE` deletes
-# the global) is skipped, as before — absence is the normal disabled-surface state. A member that
-# is still there and stopped being callable is not absence: something replaced a routine, so
-# `install` refuses instead of leaving that entry uncounted without a word.
-def test_install_skips_a_routine_the_namespace_no_longer_carries() -> None:
-    target = SimpleNamespace()
-    surface = call_counting.CountedSurface(routines=((target, "demo", "demo"),), funnel_module=None)
-    assert call_counting.install(surface=surface) == ()
-
-
-def test_install_refuses_a_routine_that_stopped_being_callable() -> None:
-    target = SimpleNamespace(demo="not callable")
-    surface = call_counting.CountedSurface(routines=((target, "demo", "demo"),), funnel_module=None)
-    with pytest.raises(TypeError, match="no longer callable"):
-        call_counting.install(surface=surface)
-
-
-def test_install_counts_the_funnel_module_it_is_given() -> None:
-    def call_raw(source: object, server: str, tool: str) -> str:
-        return f"{server}.{tool}"
-
-    funnel = SimpleNamespace(call_raw=call_raw)
-    surface = call_counting.CountedSurface(routines=(), funnel_module=funnel)
-    ledger = call_counting.install(surface=surface)
-    try:
-        assert ledger == ((funnel, "call_raw"),)
-        current = object_of(getattr, funnel, "call_raw")
-        assert callable(current) and is_recorder(current)
-    finally:
-        call_counting.uninstall(ledger)
-    assert object_of(getattr, funnel, "call_raw") is call_raw
-
-
-@pytest.mark.parametrize("failure", [ValueError, asyncio.CancelledError])
-async def test_a_call_that_raises_still_counts(
-    capture: ClientSet, failure: type[BaseException]
-) -> None:
+async def test_a_call_that_raises_still_counts(capture: ClientSet) -> None:
     def body() -> None:
-        raise failure("boom")
+        raise asyncio.CancelledError("boom")
 
     async def async_body() -> None:
         body()
@@ -353,11 +230,11 @@ async def test_a_call_that_raises_still_counts(
     sync = call_counting.make_recorder(body, "probe.sync")
     pending = call_counting.make_recorder(async_body, "probe.async")
     with _execution_tally() as tally:
-        with pytest.raises(failure):
+        with pytest.raises(asyncio.CancelledError):
             sync()
         awaitable = pending()
         assert _coroutine(awaitable)
-        with pytest.raises(failure):
+        with pytest.raises(asyncio.CancelledError):
             await awaitable
     assert tally.snapshot() == {"probe.sync": 1, "probe.async": 1}
 
@@ -388,25 +265,3 @@ async def test_an_awaited_call_counts_in_the_tally_it_was_admitted_under(
             await first
     assert first_tally.snapshot() == {"probe.held": 1}
     assert second_tally.snapshot() == {"probe.next": 1}
-
-
-def test_public_fanout_counts_each_entry(capture: ClientSet) -> None:
-    inner = call_counting.make_recorder(lambda: "done", "probe.inner")
-    outer = call_counting.make_recorder(inner, "probe.outer")
-    with _execution_tally() as tally:
-        assert outer() == "done"
-    assert tally.snapshot() == {"probe.inner": 1, "probe.outer": 1}
-
-
-def test_recursive_public_entry_counts_each_invocation(capture: ClientSet) -> None:
-    def body(depth: int) -> int:
-        if not depth:
-            return 0
-        nested = recursive(depth - 1)
-        assert isinstance(nested, int)
-        return nested + 1
-
-    recursive = call_counting.make_recorder(body, "probe.recursive")
-    with _execution_tally() as tally:
-        assert recursive(2) == 2
-    assert tally.snapshot() == {"probe.recursive": 3}

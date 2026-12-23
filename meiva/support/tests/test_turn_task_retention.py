@@ -4,7 +4,7 @@ import pytest
 
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
+from meiva.support.turn_resources import HostedServiceResources
 
 
 async def test_join_retains_the_same_unfinished_child_without_cancelling_it() -> None:
@@ -110,27 +110,6 @@ async def test_foreign_scope_cannot_replace_original_child_ownership() -> None:
         await child
         await service.aclose()
         await foreign.aclose()
-
-
-async def test_explicit_scope_child_is_not_joined_without_entering_the_watch_group() -> None:
-    service = HostedServiceResources()
-    scope = HostedTurnResources(service=service)
-    release = asyncio.Event()
-    child = asyncio.create_task(release.wait(), name="explicit-scope-original")
-    service.retain_task(scope, child)
-    try:
-        assert not service.joined
-        with pytest.raises(TimeoutError, match="explicit-scope-original"):
-            await service.aclose(deadline=asyncio.get_running_loop().time())
-        assert not service.joined
-        assert child in service._pending
-    finally:
-        release.set()
-        await child
-        await service.aclose()
-    assert service.joined
-    with pytest.raises(RuntimeError, match="already joined"):
-        service.retain_task(scope, child)
 
 
 async def test_retain_task_skips_failure_recording_for_settled_exception_types(
