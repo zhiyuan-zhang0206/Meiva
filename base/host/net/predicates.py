@@ -9,28 +9,6 @@ from __future__ import annotations
 import ipaddress
 
 
-def is_unspecified_address(host: str) -> bool:
-    literal = host.strip().removeprefix("[").removesuffix("]")
-    try:
-        return ipaddress.ip_address(literal).is_unspecified
-    except ValueError:
-        return False
-
-
-def is_loopback_host(host: str) -> bool:
-    """True when `host` names a loopback address — `localhost`, the 127.0.0.0/8
-    block, `0.0.0.0`, or IPv6 `::1` (bracketed or bare).
-
-    A loopback address is only reachable from the same box, so a *remote* node
-    that advertises one is misconfigured: the dialer would hit itself instead of
-    the peer. `cli/start_intent.py` and the machine-registration path
-    (`base.api_contracts.machine_identitys.register_self`) use this to refuse a loopback reachable
-    address for a host the gateway must reach over the network.
-    """
-    h = host.strip().lower().removeprefix("[").removesuffix("]")
-    return h in ("localhost", "::1", "0.0.0.0") or h.startswith("127.")  # noqa: S104 — 0.0.0.0 classified as non-reachable, not a bind address
-
-
 def admits_plaintext_peer(
     address: ipaddress.IPv4Address | ipaddress.IPv6Address,
     protected_network: ipaddress.IPv4Network | ipaddress.IPv6Network | None,

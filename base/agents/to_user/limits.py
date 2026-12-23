@@ -8,19 +8,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
 
-from base.host.env.agent_slices import AgentSlices, setting_default
-
-
-# meiva:note
-# The five `settings.to_user` fields this value carries, named as the domain model states them.
-class ToUserLimitFields(Protocol):
-    max_document_bytes: int
-    max_references: int
-    max_chain_depth: int
-    max_resource_bytes: int
-    max_open_range_bytes: int
+from base.host.env.agent_slices import AgentSlices
 
 
 # meiva:note
@@ -33,34 +22,6 @@ class ToUserLimits:
     chain_depth: int
     resource_bytes: int
     open_range_bytes: int
-
-
-def _int_default(name: str) -> int:
-    value = setting_default(name)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise TypeError(f"agent setting {name!r} is not an integer")
-    return value
-
-
-DEFAULT_TO_USER_LIMITS = ToUserLimits(
-    document_bytes=_int_default("max_document_bytes"),
-    references=_int_default("max_references"),
-    chain_depth=_int_default("max_chain_depth"),
-    resource_bytes=_int_default("max_resource_bytes"),
-    open_range_bytes=_int_default("max_open_range_bytes"),
-)
-
-
-# meiva:note
-# Take the caps from a configuration read model's `to_user` domain.
-def to_user_limits(fields: ToUserLimitFields) -> ToUserLimits:
-    return ToUserLimits(
-        document_bytes=fields.max_document_bytes,
-        references=fields.max_references,
-        chain_depth=fields.max_chain_depth,
-        resource_bytes=fields.max_resource_bytes,
-        open_range_bytes=fields.max_open_range_bytes,
-    )
 
 
 # meiva:note

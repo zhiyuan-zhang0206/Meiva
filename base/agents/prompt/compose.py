@@ -1,4 +1,3 @@
-from collections.abc import Iterable
 from datetime import datetime
 
 from base.agents.messages.envelope import inbound_head, inbound_tail
@@ -67,10 +66,3 @@ def turn_guidance(*, now: datetime, inputs: TimestampPolicy) -> OpeningNote:
         created_at=now,
         inputs=inputs,
     )
-
-
-def text_input(notes: Iterable[OpeningNote], inbound: str) -> str:
-    items: list[str] = [message.text for message in notes]
-    if inbound:
-        items.append(inbound)
-    return "\n\n".join(items)

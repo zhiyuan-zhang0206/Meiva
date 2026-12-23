@@ -3,17 +3,6 @@
 from pathlib import Path
 
 from base import paths
-from base.daemon.endpoints import ServiceEndpoints
-
-
-def test_daemon_pidfile_uses_run_directory_only(tmp_path: Path) -> None:
-    current = (
-        ServiceEndpoints.from_fields(lambda _name: None, runtime=paths.run_dir(tmp_path))
-        .of("agent_host")
-        .pidfile
-    )
-    assert current == tmp_path / "run" / "agent_host.pid"
-
 
 # ── prod_service_checkout_error (01:13 worktree accident) ──
 

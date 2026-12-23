@@ -8,7 +8,7 @@ exports = ["antigravity", "base_session.py", "cancel.py", "claude", "codex", "de
 "codex" = ["base_session.py", "cancel.py", "delivery", "process.py", "registry.py", "session"]
 "faults.py" = ["engine.py"]
 "protocol.py" = ["cancel.py", "delivery", "session"]
-"session" = ["engine.py", "faults.py", "process.py"]
+"session" = ["process.py"]
 "tests" = ["__init__.py", "antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "engine.py", "faults.py", "process.py", "registry.py", "session"]
 "wiring.py" = ["antigravity", "base_session.py", "session"]
 

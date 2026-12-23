@@ -9,7 +9,7 @@ from pathlib import Path
 
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.agents.messages.inbound import InboundKind, payload_browser_send_id
-from base.agents.messages.inbound_images import inbound_image_dimensions, inbound_upload_files
+from base.agents.messages.inbound_images import inbound_upload_files
 from base.api_contracts.conversation.quote import payload_quote
 from base.api_contracts.harness.values import NoteTag, TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -112,9 +112,6 @@ def _block_has_image_url(block: object) -> bool:
 
 
 def _image_dimensions(row: SentRow, images: Sequence[str]) -> list[ImageDimensions | None] | None:
-    direct = inbound_image_dimensions(agent_uuid(row.agent_id), row.payload)
-    if direct is not None and len(direct) == len(images):
-        return direct
     payload = row.payload or {}
     uploads = payload.get("image_uploads")
     blocks = payload.get("content_blocks")

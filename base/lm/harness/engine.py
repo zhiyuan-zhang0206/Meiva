@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from base.api_contracts.harness.arp.events import TurnCompleted, Usage
+from base.api_contracts.harness.arp.events import Usage
 
 
 # meiva:note
@@ -35,24 +35,3 @@ class HarnessTurn:
     usage_uncertain: bool = False
     session_id: str | None = None
     generation: int = 0
-
-
-def completed_turn(event: TurnCompleted, streamed: str) -> HarnessTurn:
-    return HarnessTurn(
-        turn_id=event.turn_id,
-        text=event.text or streamed,
-        usage=event.usage,
-        cost_usd=event.cost_usd,
-        subtype=event.subtype,
-        is_error=event.is_error,
-        interrupted=event.interrupted,
-        stop_reason=event.stop_reason,
-        num_turns=max(event.num_turns, 1),
-        steps=event.steps,
-        api_error_status=event.api_error_status,
-        errors=event.errors,
-        error_code=event.error_code,
-        usage_uncertain=event.usage_uncertain,
-        session_id=event.session_id,
-        generation=event.generation,
-    )

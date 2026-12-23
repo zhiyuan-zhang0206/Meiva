@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.prompt.compose import inbox_text, text_input
+from base.agents.prompt.compose import inbox_text
 from base.agents.prompt.handoff import HandoffFacts, HumanExchange, handoff_notes
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentStep, AgentSteps
 from base.api_contracts.agent_contract import Harness
@@ -42,7 +42,6 @@ def test_inbox_consumer_parity(source: str) -> None:
         item.content, source, inputs=_INPUTS, created_at=_NOW, attachment=item.attachment_notice
     )
     assert meiva_harness.text == external
-    assert text_input((), external) == meiva_harness.text
 
 
 def test_new_meiva_harness_timeline_renders_the_inbox_body_without_its_timestamp() -> None:
@@ -76,7 +75,7 @@ def test_first_input_after_switch(successor: Harness, with_letter: bool) -> None
     assert len(notes) == (2 if with_letter else 1)
     if letter is not None:
         assert unwrap_system_note(notes[0].text).partition("\n\n")[2] == letter
-        assert letter in text_input(notes, "Continue")
+        assert letter in notes[0].text
     mechanical = notes[-1].text
     assert (
         f"Previous harness: {predecessor.value}. Current harness: {successor.value}." in mechanical

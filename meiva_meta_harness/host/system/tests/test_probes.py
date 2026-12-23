@@ -85,13 +85,12 @@ def test_display_linux_requires_env() -> None:
     assert pp.has_display_vars(system="darwin", display=None, wayland_display=None) is True
 
 
-# ─── browser_incapability / browser_capable ──────────────────────────────
+# ─── browser_incapability ──────────────────────────────
 
 
 def test_incapability_none_when_all_present() -> None:
     host = _desktop_linux()
     assert pp.browser_incapability(None, host=host, has_display=True) is None
-    assert pp.browser_capable(None, host=host, has_display=True) is True
 
 
 def test_incapability_accepts_a_configured_chrome_without_one_on_the_path() -> None:
@@ -105,7 +104,6 @@ def test_incapability_no_display() -> None:
         pp.browser_incapability(None, host=host, has_display=False)
         == "no display (headless server)"
     )
-    assert pp.browser_capable(None, host=host, has_display=False) is False
 
 
 def test_incapability_no_chrome() -> None:
@@ -114,7 +112,6 @@ def test_incapability_no_chrome() -> None:
         pp.browser_incapability(None, host=host, has_display=True)
         == "no Chrome (install it or set MEIVA_CHROME_BINARY)"
     )
-    assert pp.browser_capable(None, host=host, has_display=True) is False
 
 
 def test_incapability_no_npx() -> None:
@@ -123,7 +120,6 @@ def test_incapability_no_npx() -> None:
         pp.browser_incapability(None, host=host, has_display=True)
         == "no npx (install Node.js for chrome-devtools-mcp)"
     )
-    assert pp.browser_capable(None, host=host, has_display=True) is False
 
 
 def test_incapability_checks_display_first() -> None:

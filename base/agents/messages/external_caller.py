@@ -7,7 +7,6 @@ environment was inherited.
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Mapping
 
 from base.api_contracts.host.caller_identity import CallerIdentity
@@ -20,11 +19,3 @@ def external_caller(*, env: Mapping[str, str]) -> CallerIdentity | None:
     if raw is None:
         return None
     return CallerIdentity.model_validate_json(raw)
-
-
-def launch_caller_assignment(tool: str, instance: str | None) -> str:
-    """Optional shell-safe launch assignment; no opt-in means no activation."""
-    if instance is None:
-        return ""
-    caller = CallerIdentity(kind="external_agent", subject=tool, instance=instance)
-    return f"MEIVA_CALLER_IDENTITY={shlex.quote(caller.model_dump_json(exclude_none=True))} "

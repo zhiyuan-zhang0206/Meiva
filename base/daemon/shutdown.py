@@ -85,26 +85,6 @@ def install_graceful_shutdown(label: str) -> None:
     signal.signal(signal.SIGTERM, _handler)
 
 
-@contextlib.contextmanager
-def sigterm_requests_exit(label: str, request: Callable[[], None]) -> Generator[None]:
-    loop = asyncio.get_running_loop()
-    previous = signal.getsignal(signal.SIGTERM)
-    received = False
-
-    def _on_sigterm() -> None:
-        nonlocal received
-        received = True
-        logger.info("[{service}] received SIGTERM, exiting gracefully", service=label)
-        request()
-
-    loop.add_signal_handler(signal.SIGTERM, _on_sigterm)
-    try:
-        yield
-    finally:
-        loop.remove_signal_handler(signal.SIGTERM)
-        signal.signal(signal.SIGTERM, signal.SIG_IGN if received else previous)
-
-
 _SIDECAR_STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 

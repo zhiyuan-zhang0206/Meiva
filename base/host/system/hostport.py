@@ -22,7 +22,6 @@ from __future__ import annotations
 import os
 import pwd
 import shutil
-import socket
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -37,15 +36,8 @@ from base.native_process.os_platform import Platform
 
 __all__ = [
     "Host",
-    "local_hostname",
     "process_account",
 ]
-
-
-# meiva:note
-# The kernel hostname of this machine.
-def local_hostname() -> str:
-    return socket.gethostname()
 
 
 # meiva:note

@@ -24,15 +24,15 @@ KeyboardInterrupt cleanup. See [session backend](session-backend.md).
 
 ### Stops that do not go through a session
 
-Not every process Meiva stops is a named session. Those go through `base/host/proc.py`'s trio — `process_alive` (probe) / `request_stop` (ask) / `force_kill` (force). A pid this user may not signal is handled the same way on all three legs: alive, undeliverable, reported as a survivor — never an exception out of the middle of a stop. Same file: `kill_process_tree` (parent + descendants, enumerated before the kill) and `run_bounded` (a timeout that bounds the work, not just the wrapper).
+Not every process Meiva stops is a named session. Those go through `base/host/proc.py`'s pair — `process_alive` (probe) / `force_kill` (force). A pid this user may not signal is handled the same way on both legs: alive, undeliverable, reported as a survivor — never an exception out of the middle of a stop. Same file: `kill_process_tree` (parent + descendants, enumerated before the kill) and `run_bounded` (a timeout that bounds the work, not just the wrapper).
 
 ## Entry points
 
 - `meiva/support/sessions/protocol.py:SessionBackend.kill_session` — the session stop, per backend
-- `base/host/proc.py:process_alive` / `request_stop` / `force_kill` — the non-session trio
+- `base/host/proc.py:process_alive` / `force_kill` — the non-session pair
 - `base/host/proc.py:kill_process_tree` / `run_bounded` — tree teardown and a bounded run
 
 ## Notes
 
-- The trio keeps liveness, graceful delivery, and force-kill behavior consistent
+- The pair keeps liveness and force-kill behavior consistent
   across the stop paths that use them.

@@ -15,8 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TextIO
 
-from base.native_process.untyped import object_of
-
 
 @dataclass(frozen=True)
 class Platform:
@@ -92,44 +90,6 @@ def raise_fd_limit(desired: int) -> int:
         resource.setrlimit(resource.RLIMIT_NOFILE, (ceiling, hard))
         return ceiling
     return soft
-
-
-def pty_max(*, macos: bool | None = None) -> int | None:
-    """The system-wide pseudo-terminal ceiling, or None where it does not bind.
-
-    macOS caps the number of allocatable PTYs at `kern.tty.ptmx_max` (default
-    511, host-wide, NOT per-process). Every agent shell holds one PTY in its
-    session host, so this ceiling — not RAM or the fd limit — is the hard wall
-    on a dense single box: past it, session spawn fails with
-    "openpty: No such file or directory" / "fork failed: Device not
-    configured" and the agent never launches. Unlike the fd limit it cannot be
-    raised per-process (`sysctl -w kern.tty.ptmx_max=...`, root, host-wide).
-
-    Returns the sysctl value on macOS, or None on Linux (Linux's
-    `kernel.pty.max` defaults to 4096, comfortably above any single-box fleet, so
-    it is not a binding constraint here) and on any read failure — callers treat
-    None as "no known PTY ceiling to check against".
-    """
-    on_macos = is_macos() if macos is None else macos
-    if not on_macos:
-        return None
-    import ctypes
-
-    try:
-        libc = ctypes.CDLL("libc.dylib", use_errno=True)
-        value = ctypes.c_int(0)
-        size = ctypes.c_size_t(ctypes.sizeof(value))
-        rc = object_of(
-            libc.sysctlbyname,
-            b"kern.tty.ptmx_max",
-            ctypes.byref(value),
-            ctypes.byref(size),
-            None,
-            0,
-        )
-        return value.value if rc == 0 else None
-    except (OSError, AttributeError, ValueError):
-        return None
 
 
 class LockTimeoutError(RuntimeError):
@@ -243,15 +203,3 @@ def ensure_line_buffered_stdio(*, streams: Iterable[TextIO] | None = None) -> No
             # never let it take down the command.
             with contextlib.suppress(ValueError, OSError, TypeError):
                 reconfigure(line_buffering=True)
-
-
-def primary_disk_path(*, macos: bool | None = None) -> str:
-    """The most meaningful filesystem path for this host's disk-usage sampling.
-
-    macOS: the data volume (not the sealed system volume). Any other host: the
-    root filesystem.
-    """
-    on_macos = is_macos() if macos is None else macos
-    if on_macos:
-        return "/System/Volumes/Data"
-    return "/"

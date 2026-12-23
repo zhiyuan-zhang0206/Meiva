@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from base.api_contracts.harness.model.embedding_space import get_descriptor
+from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
 from base.host.env.tests import port_lease
 from meiva_meta_harness.derived.memory_search import daemon
 from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
@@ -25,7 +25,7 @@ def _free_port() -> int:
 
 
 async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_path: Path) -> None:
-    descriptor = get_descriptor("gemini")
+    descriptor = GEMINI_DESCRIPTOR
     config = MemorySearchConfig(
         home=tmp_path,
         memory_search_pidfile=tmp_path / "memory-search.pid",
@@ -142,7 +142,7 @@ def test_build_query_embedder_uses_gemini_api_key_from_credentials_file(tmp_path
 
     embedder = daemon.build_query_embedder(config, uid=os.geteuid())
     assert isinstance(embedder, GeminiQueryEmbedder)
-    assert embedder.fingerprint == get_descriptor("gemini").fingerprint
+    assert embedder.fingerprint == GEMINI_DESCRIPTOR.fingerprint
 
     empty_creds = tmp_path / "empty-credentials"
     _ = empty_creds.write_text("OPENAI_API_KEY=other\n", encoding="utf-8")

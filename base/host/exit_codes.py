@@ -24,35 +24,6 @@ IDLE_EXIT_CODE = (
 )
 SYSTEM_HALT_EXIT_CODE = 43  # `meiva.self.compact(summary)`: agent altered control flow
 
-# `meiva restart` refused BEFORE stopping anything: its
-# validate-before-kill preflight failed, so the host is untouched and still serving.
-# Read by the detached updater shell, which must recover a host that is DOWN
-# (`meiva start`) and must NOT `meiva start` over one that is deliberately still up.
-# Distinct from a generic failure (1) precisely because "may be down" is the safe
-# reading of any *other* non-zero code.
-RESTART_DECLINED_EXIT_CODE = 3
-
-# `meiva start` / `meiva restart` ran every step successfully and launched this host's
-# services, but at least one of them never passed its liveness probe within its
-# readiness bound. The status snapshot printed just before the exit names which
-# (`meiva_meta_harness.cli.commands.probe`).
-#
-# Its own code rather than 1, because the two ask a program to do different things.
-# 1 means a start STEP failed — converge, the data plane, migrations, the schema
-# assertion, machine registration — so the host may have no services at all and
-# nothing about it is trustworthy. This code means the sequence completed and the
-# host is up but incompletely: retrying `meiva start` is idempotent and reasonable.
-#
-# It must NOT be 3: `RESTART_DECLINED_EXIT_CODE` means "nothing was stopped, host
-# still serving -> do NOT start over it". A restart that stopped services and came
-# back with one not serving is the opposite of that, and routing it into the
-# decline branch would leave a half-down host untouched; the correct response to
-# this code is the idempotent `meiva start`.
-SERVICES_NOT_READY_EXIT_CODE = 4
-
-
-HELPER_CHAIN_BROKEN_EXIT_CODE = 70
-
 
 # ── Leaving the process ───────────────────────────────────────────────────────
 #

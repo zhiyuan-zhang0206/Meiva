@@ -18,7 +18,7 @@ its own default login and config home: its ambient-auth and config-dir variables
 with exactly that mapping. Probes use the `EXTERNAL_PROBE` recipe
 with the same OS keys, `HOME`, `PATH` and auth closure as the session.
 
-`base/host/env/harness_binaries.py::with_harness_path` rebuilds `PATH`: the host's own entries first,
+`base/host/env/harness_binaries.py::harness_child_path` rebuilds `PATH`: the host's own entries first,
 then the directories harness CLIs install into (`~/.local/bin`, `~/.npm-global/bin`,
 `~/.bun/bin`, `~/.claude/local`, `/usr/local/bin`, `/opt/homebrew/bin`), then the
 system dirs. `meiva_python_env` sets `MEIVA_PYTHON` to the absolute path

@@ -12,7 +12,7 @@ exports = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness
 "tests" = ["agent_env.py", "agent_slices.py", "health_ports.py", "port_table.py"]
 
 [roots]
-"lifecycle.py" = { kinds = ["clock", "environ", "home", "pid"], why = "local command boundaries snapshot the account environment and home for process recipes, stop real children using a monotonic deadline, and check whether the current process leads the group before the host-death watch signals it" }
+"lifecycle.py" = { kinds = ["clock", "environ", "home"], why = "local command boundaries snapshot the account environment and home for process recipes, stop real children using a monotonic deadline" }
 
 [purity]
 "agent_env.py" = "strict"

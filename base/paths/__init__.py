@@ -208,40 +208,6 @@ def agent_host_lock_path(home: Path) -> Path:
     return run_dir(home) / "agent_host.lock"
 
 
-def launch_failures_path(home: Path) -> Path:
-    """Path of the `<home>/last_launch_failures` file — the session names the
-    last `meiva start` on this host could not launch.
-
-    Exists because the rollout's local leg runs `meiva start` in a FRESH child
-    process (`update._boot_gateway_fresh`), and an exit code cannot carry names.
-    The parent orchestration needs the names to put them in the ROLLOUT
-    aftermath block, and it cannot compute them itself: its own interpreter is
-    the pre-pull one, so its service roster is the old tree's. The child has the
-    new tree's roster and writes what it actually failed to launch.
-
-    Written by every `meiva start` (an empty failure set unlinks it), so a read is
-    never stale; taken — read then unlinked — by whoever consumes it.
-
-    Returns the path only; ``base.deploy.lifecycle.launch_failures`` owns read/write.
-    """
-    return home / "last_launch_failures"
-
-
-def running_sha_path(home: Path) -> Path:
-    """Path of the `<home>/running_sha` file that records the commit the
-    gateway was last started on.
-
-    Written by `meiva start` (on every host, regardless of role) right before
-    launching services; read by the update change-detection path so a manual
-    `git pull` between start and update cannot hide code changes (the diff is
-    against the running commit, not the current HEAD). Absent file = first-ever
-    start or uninitialised; the reader falls back to HEAD.
-
-    Returns the path only; ``base.deploy.git.running_sha`` owns read/write.
-    """
-    return home / "running_sha"
-
-
 def computer_mcp_socket(home: Path) -> Path:
     """Unix socket of the per-machine shared computer MCP service
     (`<home>/run/computer-mcp.sock`, or `/tmp/meiva-mcp-<uid>/computer-<digest>.sock`

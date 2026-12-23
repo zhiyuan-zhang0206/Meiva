@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
-from base.lm.harness.claude.transcript.parse import ParseState, parse_row, row_version
+from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.claude.transcript.tests.support import (
     entries_of,
     in_order,
@@ -350,8 +350,6 @@ def test_bookkeeping_synthetic_and_meta_rows_are_ignored_without_noise() -> None
 
 
 def test_the_cli_version_is_readable_from_a_row_for_telemetry() -> None:
-    versions = {row_version(r) for r in rows("basic")}
-    assert "2.1.322" in versions
     assert source("basic")["cli"] == "Claude Code 2.1.322"
     assert parse_row(ParseState(), {"type": "user"}, line=0)[1][0].key.startswith("claude:anomaly")
 

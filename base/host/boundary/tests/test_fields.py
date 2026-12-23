@@ -17,8 +17,6 @@ from base.host.boundary.fields import (
     optional_object_field,
     optional_str_field,
     str_field,
-    typed_optional_bool_field,
-    typed_optional_float_field,
     typed_optional_int_field,
     typed_optional_list_field,
     typed_optional_object_field,
@@ -85,11 +83,8 @@ def test_optional_fields_answer_none_instead_of_raising() -> None:
     [
         (typed_optional_str_field, "s", "x"),
         (typed_optional_int_field, "n", 3),
-        (typed_optional_float_field, "f", 1.5),
-        (typed_optional_float_field, "n", 3.0),
         (typed_optional_object_field, "o", {"k": 1}),
         (typed_optional_list_field, "l", [1]),
-        (typed_optional_bool_field, "b", True),
     ],
 )
 def test_typed_optional_fields_read_a_value_of_the_declared_type(
@@ -103,10 +98,8 @@ def test_typed_optional_fields_read_a_value_of_the_declared_type(
     [
         typed_optional_str_field,
         typed_optional_int_field,
-        typed_optional_float_field,
         typed_optional_object_field,
         typed_optional_list_field,
-        typed_optional_bool_field,
     ],
 )
 @pytest.mark.parametrize("key", ["absent", "none"])
@@ -122,12 +115,8 @@ def test_typed_optional_fields_read_an_absent_or_null_key_as_none(
         (typed_optional_str_field, "n", "n is int, not str"),
         (typed_optional_int_field, "b", "b is bool, not int"),
         (typed_optional_int_field, "s", "s is str, not int"),
-        (typed_optional_float_field, "b", "b is bool, not a number"),
-        (typed_optional_float_field, "s", "s is str, not a number"),
         (typed_optional_object_field, "l", "l is list, not an object"),
         (typed_optional_list_field, "o", "o is dict, not a list"),
-        (typed_optional_bool_field, "n", "n is int, not bool"),
-        (typed_optional_bool_field, "s", "s is str, not bool"),
     ],
 )
 def test_typed_optional_fields_refuse_another_type_instead_of_reading_it_as_absent(

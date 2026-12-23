@@ -3,12 +3,8 @@
 `base/daemon/` owns shared daemon HTTP transport, health, shutdown contracts and schedule vocabulary.
 Its component nodes describe the current contracts and implementation.
 
-`ServiceEndpoints.from_fields(read_field, runtime=...)` constructs a daemon
-endpoint table from a required field reader and runtime directory. The reader
-is called while the table is built; an existing table retains its captured
-values. The registered health-port resolver owns default ports and unknown-name
-failures for this factory. The factory reads no configuration of its own and
-infers no home. Process roots own runtime directory creation at their existing pidfile/health resource decision.
+`ServiceEndpoint` carries one daemon's healthz port and pidfile, built by the composition root that
+launches the daemon.
 
 `cancel_and_drain(runner, interrupted_by=...)` cancels one snapshot of loop tasks
 and joins one retained gather. A caller may identify the exact `KeyboardInterrupt`
@@ -48,8 +44,3 @@ leave cleanup running. The handlers remain installed through the drain and
 hard exit. An interrupt that escapes loop-managed cleanup reports a failed
 shutdown. Callers keep their resource cleanup and exit-code policy. The
 runner stays open so a wedged executor cannot delay process exit.
-
-`sigterm_requests_exit` delivers the request on the loop. The request callback
-must be idempotent, since more signals can arrive during cleanup. The context
-restores the preceding handler on normal return and ignores later SIGTERM once
-it has received a stop signal.

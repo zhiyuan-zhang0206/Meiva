@@ -25,7 +25,6 @@ _REQUIRED_FIELDS = frozenset(
     }
 )
 _FIELDS = _REQUIRED_FIELDS | {"resumes"}
-_SINGLE_SLOT = re.compile(r"\d+\.json")
 _HARNESS_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 

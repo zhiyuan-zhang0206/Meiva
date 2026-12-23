@@ -34,10 +34,8 @@ from base.api_contracts.harness.arp.events import (
     is_droppable,
 )
 from base.lm.harness.delivery import HarnessInput, ImageBlock, InputBlock, TextBlock
-from base.lm.harness.engine import HarnessTurn, completed_turn
+from base.lm.harness.engine import HarnessTurn
 from base.lm.harness.faults import (
-    fault_is_request_blocked,
-    format_fatal_reason,
     sanitize_error_text,
 )
 from base.lm.harness.protocol import HarnessSession
@@ -45,12 +43,8 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord, Session
 from base.lm.harness.session import BackgroundItem, BackgroundKind, BackgroundWork
 from base.lm.harness.session.failure import (
     CompactWhileRunningError,
-    HarnessClosedError,
     HarnessCompactError,
     HarnessConfigurationError,
-    HarnessTurnFaultedError,
-    HarnessTurnStalledError,
-    fault_of_event,
 )
 
 __all__ = [
@@ -64,14 +58,11 @@ __all__ = [
     "ContextUsage",
     "FileSessionRegistry",
     "HarnessCause",
-    "HarnessClosedError",
     "HarnessCompactError",
     "HarnessConfigurationError",
     "HarnessInput",
     "HarnessSession",
     "HarnessTurn",
-    "HarnessTurnFaultedError",
-    "HarnessTurnStalledError",
     "ImageBlock",
     "InputBlock",
     "InputInContext",
@@ -102,10 +93,6 @@ __all__ = [
     "UnsolicitedOutput",
     "UnsolicitedSink",
     "Usage",
-    "completed_turn",
-    "fault_is_request_blocked",
-    "fault_of_event",
-    "format_fatal_reason",
     "is_droppable",
     "sanitize_error_text",
 ]

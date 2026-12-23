@@ -98,7 +98,7 @@ properties.
 ## CLI delivery and convergence
 
 `PATH` rebuilding
-(`with_harness_path`), `MEIVA_PYTHON` interpreter delivery, and per-adapter binary
+(`harness_child_path`), `MEIVA_PYTHON` interpreter delivery, and per-adapter binary
 resolution (`resolve_harness_binary`) are defined in
 [Harness CLI and environment delivery](cli-delivery.md).
 Path resolution, discovery, unpinned catalog specs, and upgrade-only update schedules are described in

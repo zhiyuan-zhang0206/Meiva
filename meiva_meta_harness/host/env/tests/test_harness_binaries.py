@@ -13,10 +13,8 @@ from base.host.env.harness_binaries import (
     harness_child_path,
     harness_unit_path,
     locate_harness_binary,
-    noninteractive_bash_path,
     require_harness_paths,
     resolve_harness_binary,
-    with_harness_path,
 )
 
 
@@ -119,18 +117,6 @@ def test_the_child_path_keeps_the_host_entries_first_and_drops_repeats(tmp_path:
     assert entries[-3:] == ["/bin", "/usr/sbin", "/sbin"]
 
 
-def test_with_harness_path_replaces_the_inherited_path_and_keeps_the_other_keys(
-    tmp_path: Path,
-) -> None:
-    environ = {"MEIVA_HOME": str(tmp_path / "home"), "HOME": str(tmp_path)}
-
-    session = with_harness_path(environ, home=tmp_path)
-
-    assert session["MEIVA_HOME"] == str(tmp_path / "home")
-    assert session["HOME"] == str(tmp_path)
-    assert str(tmp_path / ".local/bin") in session["PATH"].split(os.pathsep)
-
-
 # meiva:note
 # A unit that writes its own narrow PATH puts every service under it back on the OS
 # default, where `claude` and `agy` do not exist; the refusal names the unit and the
@@ -161,9 +147,3 @@ def test_harness_child_path_places_gnu_bin_dirs_before_homebrew_bin(tmp_path: Pa
     assert gnu_idx < homebrew_idx
     for gnu_dir in MACOS_GNU_BIN_DIRS:
         assert gnu_dir in entries
-
-
-def test_noninteractive_bash_path_resolves_to_executable_wrapper() -> None:
-    script_path = Path(noninteractive_bash_path())
-    assert script_path.is_file()
-    assert os.access(script_path, os.X_OK)

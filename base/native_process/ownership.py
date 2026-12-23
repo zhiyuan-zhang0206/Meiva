@@ -19,7 +19,7 @@ from typing import Protocol, TypeGuard
 import psutil
 
 from base.native_process import pidfd
-from base.native_process.kernel_identity import native_boot_id, pid_starttime_ticks
+from base.native_process.kernel_identity import pid_starttime_ticks
 from base.native_process.os_platform import is_macos
 from base.native_process.untyped import object_of
 
@@ -381,121 +381,6 @@ def retain_processes(
         if key not in keys:
             retained.add(identity)
             keys.add(key)
-
-
-def leader_owns_pids(leader: OwnedProcess, pids: set[int]) -> bool:
-    """Whether any pid in `pids` is `leader` or a birth-validated descendant.
-
-    False when the leader is gone: a descendant whose leader died carries no
-    proof of whose it is (the stop path converges such survivors through the
-    recorded process group, a stronger claim than this probe). The identity
-    question is the same whether the leader came from a session record or, on
-    a root-driven host, from a tree unit's row — only the source
-    of `leader` differs, never this rule.
-    """
-    if not leader.live():
-        return False
-    owned = {identity.pid for identity in capture_tree(leader)}
-    return bool(owned & pids)
-
-
-def format_process_node_facts(
-    *,
-    pid: int,
-    name: str,
-    executable: str,
-    created_at: float,
-    starttime: int | None,
-    boot_id: str | None,
-    parent_pid: int,
-    cmdline: Sequence[str] = (),
-) -> dict[str, object]:
-    facts: dict[str, object] = {
-        "pid": pid,
-        "name": name,
-        "executable": executable,
-        "created_at": created_at,
-        "starttime": starttime,
-        "boot_id": boot_id,
-        "parent_pid": parent_pid,
-    }
-    if name == "node" and len(cmdline) > 1:
-        # meiva:note
-        # A Node controller (DeepSeek Harness) is identified by its script, not its interpreter; only argv[1] is recorded.
-        facts["script"] = cmdline[1]
-    return facts
-
-
-def assemble_process_metadata(
-    *,
-    pid: int,
-    nodes: Sequence[dict[str, object]],
-    codex_home: str | None = None,
-    observation_error: str | None = None,
-) -> dict[str, object]:
-    result: dict[str, object] = {"pid": pid, "ancestors": []}
-    if codex_home:
-        result["codex_home"] = codex_home
-    ancestors: list[dict[str, object]] = []
-    for depth, facts in enumerate(nodes):
-        if depth == 0:
-            result.update(facts)
-        else:
-            ancestors.append(facts)
-    result["ancestors"] = ancestors
-    if observation_error is not None:
-        result["observation_error"] = observation_error
-    return result
-
-
-# meiva:note
-# Observed process facts for one caller, standardized for attestation.
-#
-# `pid` is the caller's own process id, read once where the command is composed
-# (`CommandRuntime.pid`) and handed in: the facts then name the process the caller meant, and a
-# test can record a tree rooted anywhere. `codex_home` is the `CODEX_HOME` the caller's invocation
-# saw (provider routing context the relay spec needs, never an executor identity assertion); the
-# caller's root reads it.
-#
-# Identity fields use the stable start time (`stable_create_time`) so a
-# later reader compares against the same value the kernel keeps. The parent
-# walk is bounded and records what it could observe instead of failing: a
-# permission gap on an ancestor path must not lose the facts below it.
-def process_metadata(*, pid: int, codex_home: str | None) -> dict[str, object]:
-    nodes: list[dict[str, object]] = []
-    observation_error: str | None = None
-    process = psutil.Process(pid)
-    caller_pid = pid
-    for _depth in range(8):
-        try:
-            identity = OwnedProcess.capture(process)
-            name = process.name()
-            cmdline = process_argv(process) if name == "node" else ()
-            nodes.append(
-                format_process_node_facts(
-                    pid=process.pid,
-                    name=name,
-                    executable=process.exe(),
-                    created_at=identity.birth,
-                    starttime=identity.starttime,
-                    boot_id=native_boot_id(),
-                    parent_pid=process.ppid(),
-                    cmdline=cmdline,
-                )
-            )
-            parent = process.parent()
-            if parent is None:
-                break
-            process = parent
-        except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
-            observation_error = type(exc).__name__
-            break
-    return assemble_process_metadata(
-        pid=caller_pid,
-        nodes=nodes,
-        codex_home=codex_home,
-        observation_error=observation_error,
-    )
 
 
 class _HasArgv(Protocol):

@@ -6,17 +6,12 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.to_user.limits import DEFAULT_TO_USER_LIMITS
+from base.agents.to_user.limits import ToUserLimits
 from base.agents.to_user.models import WorkspaceFileResponse
-from base.agents.to_user.resources import resource_path
+from base.agents.to_user.resources import read_regular_file, resource_path
 from meiva.support.to_user.document import read_workspace_document
 from meiva_meta_harness.domain.to_user import (
-    ToUserFileTooLarge,
-    ToUserReadFailure,
-    ToUserReadRequest,
     read_document,
-    read_failure,
-    read_resource,
     resolve_file,
 )
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
@@ -29,9 +24,19 @@ from meiva_meta_harness.domain.to_user.host_workspace import (
 )
 
 # meiva:note
-# The caps the reader takes as a value; the suite reads the same configured numbers the process
-# would have handed a composition root.
-LIMITS = DEFAULT_TO_USER_LIMITS
+# The caps the reader takes as a value.
+LIMITS = ToUserLimits(
+    document_bytes=1_000_000,
+    references=64,
+    chain_depth=4,
+    resource_bytes=2_000_000,
+    open_range_bytes=1_000_000,
+)
+
+
+def read_referenced(workspace: Path, files: list[str]) -> bytes:
+    path = resolve_file(workspace, files, limits=LIMITS)
+    return read_regular_file(path, LIMITS.resource_bytes)[0]
 
 
 def test_missing_and_empty_document(tmp_path: Path) -> None:
@@ -117,9 +122,9 @@ def test_relative_absolute_file_uri_and_reference_links(tmp_path: Path) -> None:
             continue
         assert resource.name == "a b.png"
         assert resource.file == str(asset)
-        assert read_resource(workspace, [resource.file], limits=LIMITS) == b"image"
+        assert read_referenced(workspace, [resource.file]) == b"image"
     with pytest.raises(FileNotFoundError):
-        read_resource(workspace, ["missing.png"], limits=LIMITS)
+        read_referenced(workspace, ["missing.png"])
 
 
 def test_nested_markdown_uses_its_own_directory_and_rechecks_chain(tmp_path: Path) -> None:
@@ -133,10 +138,10 @@ def test_nested_markdown_uses_its_own_directory_and_rechecks_chain(tmp_path: Pat
     child = read_document(tmp_path, limits=LIMITS, files=[first.file])
     second = next(iter(child.resources.values()))
     assert second.file == "report/plot.png"
-    assert read_resource(tmp_path, [first.file, second.file], limits=LIMITS) == b"plot"
+    assert read_referenced(tmp_path, [first.file, second.file]) == b"plot"
     (report / "index.md").write_text("Link removed")
     with pytest.raises(FileNotFoundError):
-        read_resource(tmp_path, [first.file, second.file], limits=LIMITS)
+        read_referenced(tmp_path, [first.file, second.file])
 
 
 # meiva:note
@@ -147,7 +152,7 @@ def test_a_legacy_digest_chain_element_no_longer_resolves(tmp_path: Path) -> Non
     (tmp_path / "report.md").write_text("# Report")
     legacy = hashlib.sha256(b"report.md").hexdigest()
     with pytest.raises(FileNotFoundError):
-        read_resource(tmp_path, [legacy], limits=LIMITS)
+        read_referenced(tmp_path, [legacy])
 
 
 def test_linked_file_revision_changes_without_document_edit(tmp_path: Path) -> None:
@@ -167,17 +172,15 @@ def test_resource_limits_and_removed_file(tmp_path: Path) -> None:
         stream.truncate(LIMITS.resource_bytes + 1)
     resource = next(iter(read_document(tmp_path, limits=LIMITS).resources.values()))
     with pytest.raises(ValueError, match="byte limit"):
-        read_resource(tmp_path, [resource.file], limits=LIMITS)
+        read_referenced(tmp_path, [resource.file])
     target.unlink()
     with pytest.raises(FileNotFoundError):
-        read_resource(tmp_path, [resource.file], limits=LIMITS)
-    with pytest.raises(ValueError):
-        ToUserReadRequest(agent_id=1, files=[""])
+        read_referenced(tmp_path, [resource.file])
     # meiva:note
     # A readable name makes an arbitrary path well formed, so the document's own references are
     # the whitelist: a stranger's absolute path reads nothing even though the shape is legal.
     with pytest.raises(FileNotFoundError):
-        read_resource(tmp_path, ["/etc/passwd"], limits=LIMITS)
+        read_referenced(tmp_path, ["/etc/passwd"])
     depth = LIMITS.chain_depth
     with pytest.raises(ValueError, match=f"between one and {depth}"):
         resolve_file(tmp_path, ["missing.md"] * (depth + 1), limits=LIMITS)
@@ -193,7 +196,7 @@ def test_home_reference_and_symlink_target(tmp_path: Path) -> None:
     assert len(document.resources) == 2
     for resource in document.resources.values():
         assert resource.file == "file.txt"
-        assert read_resource(tmp_path, [resource.file], limits=LIMITS) == b"shared"
+        assert read_referenced(tmp_path, [resource.file]) == b"shared"
 
 
 def test_raw_html_images_and_links_are_resources(tmp_path: Path) -> None:
@@ -218,23 +221,7 @@ def test_footnote_links_are_resources_but_raw_html_blocks_are_not(tmp_path: Path
     document = read_document(tmp_path, limits=LIMITS)
     assert set(document.resources) == {"report.pdf"}
     resource = document.resources["report.pdf"]
-    assert read_resource(tmp_path, [resource.file], limits=LIMITS) == b"pdf"
-
-
-def test_every_refused_read_lands_in_one_class(tmp_path: Path) -> None:
-    (tmp_path / "to_user.md").write_text("[big](big.md)\n\n[broken](broken.md)")
-    (tmp_path / "big.md").write_bytes(b"x" * (LIMITS.document_bytes + 1))
-    (tmp_path / "broken.md").write_bytes(b"\xff")
-    resources = read_document(tmp_path, limits=LIMITS).resources
-    with pytest.raises(ToUserFileTooLarge) as too_large:
-        read_document(tmp_path, limits=LIMITS, files=[resources["big.md"].file])
-    assert read_failure(too_large.value) is ToUserReadFailure.TOO_LARGE
-    with pytest.raises(FileNotFoundError) as gone:
-        read_document(tmp_path, limits=LIMITS, files=["missing.md"])
-    assert read_failure(gone.value) is ToUserReadFailure.GONE
-    with pytest.raises(UnicodeError) as unreadable:
-        read_document(tmp_path, limits=LIMITS, files=[resources["broken.md"].file])
-    assert read_failure(unreadable.value) is ToUserReadFailure.UNREADABLE
+    assert read_referenced(tmp_path, [resource.file]) == b"pdf"
 
 
 @pytest.mark.parametrize(

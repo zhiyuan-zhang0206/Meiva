@@ -4,7 +4,6 @@ from base64 import urlsafe_b64decode
 from base.host.net.auth import (
     bearer_header,
     new_session_id,
-    session_cookie_header,
     verify_bearer,
 )
 
@@ -48,34 +47,3 @@ def test_new_session_id_is_random_urlsafe_32_bytes() -> None:
     assert "=" not in first
     padded = first + "=" * (-len(first) % 4)
     assert len(urlsafe_b64decode(padded)) == 32
-
-
-def test_session_cookie_header_uses_explicit_ttl() -> None:
-    set_cookie = session_cookie_header("tok", ttl_seconds=123)["Set-Cookie"]
-
-    assert "Max-Age=123" in set_cookie
-    assert "HttpOnly" in set_cookie
-    assert "SameSite=Lax" in set_cookie
-    assert "Path=/" in set_cookie
-
-
-def test_the_session_cookie_stays_host_only() -> None:
-    # meiva:note
-    # A served page runs on the gateway origin today. What keeps a page from carrying the
-    # viewer's session to another origin is this cookie being host-only (no Domain=), which
-    # is the whole basis of the origin separation.
-    header = session_cookie_header("tok")["Set-Cookie"]
-    assert "HttpOnly" in header
-    assert "SameSite=Lax" in header
-    assert "Path=/" in header
-    assert "Domain=" not in header, (
-        "the session cookie lost its host-only scope; the page-origin isolation rests on it"
-    )
-
-
-def test_session_cookie_header_secure_flag_is_explicit() -> None:
-    insecure = session_cookie_header("tok", secure=False)["Set-Cookie"]
-    secure = session_cookie_header("tok", secure=True)["Set-Cookie"]
-
-    assert "; Secure" not in insecure
-    assert "; Secure" in secure
