@@ -34,7 +34,7 @@ from meiva_meta_harness.fleet.user.roster_stream import RosterStreams
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
-_HERE, _THERE = "mini", "air"
+_HERE, _THERE = "here", "there"
 _MINE = UUID("0190a000-0000-7000-8000-000000000001")
 _THEIRS = UUID("0190a000-0000-7000-8000-000000000002")
 _NEW = UUID("0190a000-0000-7000-8000-000000000003")
