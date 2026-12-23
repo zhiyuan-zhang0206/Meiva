@@ -54,6 +54,9 @@ type RemoteSnapshotReader = Callable[
 class _SnapshotCache:
     monotonic: Callable[[], float]
     ttl_s: float
+    # A value read before the last change is not served: a page asks because something changed.
+    changes: Callable[[], int]
+    seq: int = -1
     lock: Lock = field(default_factory=Lock)
     waiter: asyncio.Future[NotificationSnapshot] | None = None
     value: NotificationSnapshot | None = None
@@ -65,13 +68,16 @@ class _SnapshotCache:
         loop = asyncio.get_running_loop()
         leader = False
         with self.lock:
-            if self.value is not None and self.monotonic() < self.valid_until:
+            seq = self.changes()
+            if self.value is not None and self.monotonic() < self.valid_until and self.seq == seq:
                 return self.value
             waiter = self.waiter
-            if waiter is None or waiter.done() or waiter.get_loop() is not loop:
+            stale = self.seq != seq
+            if waiter is None or waiter.done() or waiter.get_loop() is not loop or stale:
                 waiter = loop.create_future()
                 self.waiter = waiter
                 leader = True
+                self.seq = seq
         if not leader:
             return await asyncio.shield(waiter)
         try:
@@ -135,7 +141,9 @@ class HostNotifications:
         if self.snapshot_ttl_s < 0:
             raise ValueError("Notification snapshot cache TTL must not be negative")
         object.__setattr__(
-            self, "_local_cache", _SnapshotCache(self.monotonic, self.snapshot_ttl_s)
+            self,
+            "_local_cache",
+            _SnapshotCache(self.monotonic, self.snapshot_ttl_s, lambda: self.writes.changes.seq),
         )
 
     async def snapshot(self) -> NotificationSnapshot:

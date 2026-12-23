@@ -224,7 +224,7 @@ def _host(
         local_agents=lambda: live,
         activity=activity.read,
         activities=activity.read_many,
-        choices=activity.choices,
+        records=activity.records_of,
         local_children=activity.children,
         workers=workers,
     )

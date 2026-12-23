@@ -1,0 +1,355 @@
+# meiva:link meiva_meta_harness/fleet/README.md
+"""The Agent list as a held stream: each Host says its own part, the page's Host merges them.
+
+One set of peer streams per Host, whatever the number of pages, and only while a page reads.
+What a peer said lives as long as its stream: a Host that stops answering leaves the list."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import Counter
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+
+from base.daemon.http_transport import IteratorBody, RouteAnswer
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
+    LocalRosterSnapshot,
+    roster_focus,
+    roster_rows,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import RosterFocus
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.roster_feed import (
+    RosterFeed,
+    RosterPart,
+)
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
+from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S
+from meiva_meta_harness.fleet.listener import StreamPeerRoute
+from meiva_meta_harness.fleet.user.user_relay import UserRelay
+
+_log = logging.getLogger(__name__)
+
+ROSTER_STREAM_PEER_PATH = "/host-local/user-peer-roster-stream"
+_CONTENT = "text/event-stream"
+# Without it a reader cannot tell a quiet Host from a dead connection.
+HEARTBEAT_S = 10.0
+# A page that reloads finds the peer streams still open.
+_LINGER_S = 3.0
+_RECONNECT_MAX_S = 30.0
+
+
+class _Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class PeerRosterRequest(_Wire):
+    ingress: str
+    focuses: tuple[RosterFocus, ...]
+
+
+class PeerRosterFrame(_Wire):
+    """A Host's part: all of it first, then what differs from what this stream already sent."""
+
+    seq: int
+    release: str | None
+    notifications: str
+    schedules: str
+    reset: bool
+    agents: tuple[dict[str, object], ...]
+    removed: tuple[str, ...]
+    rest: dict[str, object] | None
+    """The snapshot's `parents`, `nested`, `parentless` and `workers`; None while unchanged."""
+
+
+def _event(value: dict[str, object]) -> bytes:
+    return b"data: " + canonical_json(value) + b"\n\n"
+
+
+_PING = _event({"type": "ping"})
+_ROWS: TypeAdapter[list[dict[str, object]]] = TypeAdapter(list[dict[str, object]])
+
+
+@dataclass(slots=True)
+class _Sent:
+    """What one stream already carried."""
+
+    agents: dict[str, object]
+    rest: object = None
+    started: bool = False
+
+
+def _diff(sent: _Sent, rows: dict[str, object]) -> tuple[list[object], list[str]]:
+    changed = [row for agent, row in rows.items() if sent.agents.get(agent) != row]
+    removed = [agent for agent in sent.agents if agent not in rows]
+    sent.agents = rows
+    return changed, removed
+
+
+def _peer_frame(sent: _Sent, part: RosterPart) -> bytes:
+    value: dict[str, object] = part.snapshot.model_dump(mode="json")
+    rows: dict[str, object] = {
+        str(row["agent"]): row for row in _ROWS.validate_python(value.pop("agents"))
+    }
+    _ = value.pop("node")
+    agents, removed = _diff(sent, rows)
+    reset, sent.started = not sent.started, True
+    rest, sent.rest = (None if value == sent.rest else value), value
+    return _event(
+        {
+            "seq": part.seq,
+            "release": part.release,
+            "notifications": part.notifications,
+            "schedules": part.schedules,
+            "reset": reset,
+            "agents": agents,
+            "removed": removed,
+            "rest": rest,
+        }
+    )
+
+
+@dataclass(slots=True)
+class _Held:
+    """What one peer said on its open stream."""
+
+    agents: dict[str, object]
+    rest: dict[str, object]
+    part: RosterPart | None = None
+
+    def apply(self, node: str, frame: PeerRosterFrame) -> None:
+        if frame.reset:
+            self.agents, self.rest = {}, {}
+        for agent in frame.removed:
+            _ = self.agents.pop(agent, None)
+        self.agents |= {str(row["agent"]): row for row in frame.agents}
+        if frame.rest is not None:
+            self.rest = frame.rest
+        snapshot = LocalRosterSnapshot.model_validate_json(
+            canonical_json({"node": node, "agents": list(self.agents.values()), **self.rest})
+        )
+        self.part = RosterPart(
+            frame.seq, frame.release, snapshot, frame.notifications, frame.schedules
+        )
+
+
+class RosterStreams:
+    """One per Host, on its event loop. `relay` is None on a Host without peers."""
+
+    def __init__(
+        self,
+        feed: RosterFeed,
+        relay: UserRelay | None,
+        on_peer_connected: Callable[[], None],
+        *,
+        heartbeat_s: float = HEARTBEAT_S,
+        linger_s: float = _LINGER_S,
+    ) -> None:
+        self.feed, self.relay = feed, relay
+        self._on_peer_connected = on_peer_connected
+        self._heartbeat_s, self._linger_s = heartbeat_s, linger_s
+        self.peers: dict[str, _Held] = {}
+        self.silent: set[str] = set()
+        self._pages: set[asyncio.Event] = set()
+        self._focuses: Counter[RosterFocus] = Counter()
+        self._dialled: frozenset[RosterFocus] = frozenset()
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._closing: asyncio.TimerHandle | None = None
+
+    def _wake_pages(self) -> None:
+        for page in self._pages:
+            page.set()
+
+    def _dial(self) -> None:
+        """A task per peer, asking for the focuses the pages have now. A restart for a new focus
+        keeps what the peer said until its new first frame replaces it."""
+        wanted = frozenset(self._focuses)
+        restart = wanted != self._dialled
+        self._dialled = wanted
+        relay = self.relay
+        if relay is None or (exchange := relay.exchange) is None:
+            return
+        for node in relay.peer_nodes - {self.feed.api.node}:
+            if (task := self._tasks.get(node)) is not None:
+                if not restart:
+                    continue
+                _ = task.cancel()
+            self._tasks[node] = asyncio.get_running_loop().create_task(self._follow(node, exchange))
+
+    def close(self) -> None:
+        """End every peer stream and drop what the peers said."""
+        if self._closing is not None:
+            self._closing.cancel()
+        self._closing = None
+        for task in self._tasks.values():
+            _ = task.cancel()
+        self._tasks.clear()
+        self.peers.clear()
+        self.silent.clear()
+
+    async def _follow(self, node: str, exchange: AgentMessagePeerExchange) -> None:
+        delay = 1.0
+        while True:
+            try:
+                await self._read(node, exchange)
+            except (ConnectionError, OSError, ValueError) as error:
+                _log.debug("Agent list stream of %s ended: %s", node, type(error).__name__)
+            except Exception:
+                # A fault here must not leave the Host's last rows on the page for good.
+                _log.exception("Agent list stream of %s failed", node)
+            if node not in self.silent:
+                # A stream that answered starts its retries over.
+                delay = 1.0 if node in self.peers else delay
+                _ = self.peers.pop(node, None)
+                self.silent.add(node)
+                self._wake_pages()
+            await asyncio.sleep(delay)
+            delay = min(2 * delay, _RECONNECT_MAX_S)
+
+    async def _read(self, node: str, exchange: AgentMessagePeerExchange) -> None:
+        request = PeerRosterRequest(ingress=self.feed.api.node, focuses=tuple(self._dialled))
+        async with await exchange.stream_peer(
+            node, ROSTER_STREAM_PEER_PATH, request.model_dump_json().encode()
+        ) as response:
+            held = _Held({}, {})
+            async for line in response.aiter_lines():
+                if not line.startswith("data: ") or line == 'data: {"type":"ping"}':
+                    continue
+                frame = PeerRosterFrame.model_validate_json(line.removeprefix("data: "))
+                first = held.part is None
+                held.apply(node, frame)
+                self.peers[node] = held
+                self.silent.discard(node)
+                if first:
+                    self._on_peer_connected()
+                self._wake_pages()
+
+    @asynccontextmanager
+    async def open(self, address: str | None) -> AsyncGenerator[AsyncIterator[bytes]]:
+        """One page's stream. `address` names a hidden Agent the page has open; `ValueError` for
+        one that is no UUID or alias."""
+        focus = None if address is None else roster_focus(canonical_json({"focus": address}))
+        changed = asyncio.Event()
+        focuses = () if focus is None else (focus,)
+        self._pages.add(changed)
+        self._focuses.update(focuses)
+        if self._closing is not None:
+            self._closing.cancel()
+            self._closing = None
+        self._dial()
+        stop = self.feed.watch(focuses, changed)
+        frames = self._frames(focus, changed)
+        try:
+            yield frames
+        finally:
+            await frames.aclose()
+            stop()
+            self._pages.discard(changed)
+            self._focuses.subtract(focuses)
+            self._focuses = +self._focuses
+            if not self._pages:
+                self._closing = asyncio.get_running_loop().call_later(self._linger_s, self.close)
+
+    async def _frames(
+        self, focus: RosterFocus | None, changed: asyncio.Event
+    ) -> AsyncGenerator[bytes]:
+        sent = _Sent({})
+        unavailable: list[str] = []
+        hosts: dict[str, object] = {}
+        kinds: dict[str, object] = {}
+        while True:
+            try:
+                async with asyncio.timeout(self._heartbeat_s):
+                    _ = await changed.wait()
+            except TimeoutError:
+                yield _PING
+                continue
+            changed.clear()
+            local = self.feed.part
+            if local is None:
+                continue
+            parts = {self.feed.api.node: local} | {
+                node: held.part for node, held in self.peers.items() if held.part is not None
+            }
+            rows = await self._merge(focus, parts)
+            agents, removed = _diff(sent, rows)
+            now_unavailable = sorted(self.silent)
+            now_hosts: dict[str, object] = {
+                node: {"seq": part.seq, "release": part.release} for node, part in parts.items()
+            }
+            reset, sent.started = not sent.started, True
+            if reset or agents or removed or now_unavailable != unavailable or now_hosts != hosts:
+                unavailable, hosts = now_unavailable, now_hosts
+                yield _event(
+                    {
+                        "type": "roster",
+                        "reset": reset,
+                        "agents": agents,
+                        "removed": removed,
+                        "unavailable_hosts": unavailable,
+                        "hosts": hosts,
+                    }
+                )
+            for kind in ("notifications", "schedules"):
+                digests = {node: getattr(part, kind) for node, part in parts.items()}
+                if kinds.get(kind) != digests:
+                    kinds[kind] = digests
+                    yield _event({"type": "changed", "kind": kind})
+
+    async def _merge(
+        self, focus: RosterFocus | None, parts: dict[str, RosterPart]
+    ) -> dict[str, object]:
+        snapshots = tuple(part.snapshot for part in parts.values())
+        births: dict[UUID, UUID | None] = {}
+        if self.relay is not None:
+            deadline = asyncio.get_running_loop().time() + PULL_TIMEOUT_S
+            await self.relay.complete_births(snapshots, tuple(sorted(self.silent)), deadline)
+            births = self.relay.births
+        return {str(row["agent"]): row for row in roster_rows(focus, snapshots, births)}
+
+    async def receive(self, body: bytes) -> RouteAnswer:
+        try:
+            request = PeerRosterRequest.model_validate_json(body)
+        except ValidationError:
+            return 400, b'{"error":"invalid stream request"}', "application/json"
+        if request.ingress == self.feed.api.node or not self.feed.api.writes.is_known_host(
+            request.ingress
+        ):
+            return 403, b'{"error":"unknown stream ingress"}', "application/json"
+        # A Host that woke up asks nobody by itself until something on it needs to. Its asking
+        # here is how this one learns it is back.
+        self._on_peer_connected()
+        frames = self._own_frames(request.focuses)
+
+        async def close() -> None:
+            with suppress(RuntimeError):
+                await frames.aclose()
+
+        return 200, IteratorBody(frames, close), _CONTENT
+
+    async def _own_frames(self, focuses: tuple[RosterFocus, ...]) -> AsyncGenerator[bytes]:
+        """This Host's part for a peer. It passes on nobody else's."""
+        changed = asyncio.Event()
+        stop = self.feed.watch(focuses, changed)
+        sent = _Sent({})
+        try:
+            while True:
+                try:
+                    async with asyncio.timeout(self._heartbeat_s):
+                        _ = await changed.wait()
+                except TimeoutError:
+                    yield _PING
+                    continue
+                changed.clear()
+                if (part := self.feed.part) is not None:
+                    yield _peer_frame(sent, part)
+        finally:
+            stop()
+
+    def route(self) -> StreamPeerRoute:
+        return StreamPeerRoute(ROSTER_STREAM_PEER_PATH, self.receive, 4096)

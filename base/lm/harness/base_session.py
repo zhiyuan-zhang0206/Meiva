@@ -185,6 +185,9 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._ledger = DeliveryLedger()
         self._observed: set[str] = set()
         self._context_usage: ContextUsage | None = None
+        # Called when `background_work()` may answer differently: at every event, and at every
+        # provider message an adapter reads.
+        self.on_change: Callable[[], None] = lambda: None
 
     async def start(self, *, resume: str | None = None) -> None:
         raise NotImplementedError
@@ -495,6 +498,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             self._fail_turn(turn, exc)
 
     def _emit(self, event: ArpEvent) -> None:
+        self.on_change()
         if isinstance(event, ContextUsage):
             self._context_usage = event
         if is_droppable(event) and self._events.qsize() >= self.config.max_buffered_events:

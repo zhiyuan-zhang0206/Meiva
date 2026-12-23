@@ -64,6 +64,7 @@ class SessionEvents:
     ) -> None:
         self._clock, self._driver = clock, driver
         self._records = LaneRecords(writes, clock.now)
+        self._lane_changed = writes.changes.mark
         self._mint_selection = mint_selection
         self._publish_item, self._publish_delta = publish_item, publish_delta
         self._timeline_changed = timeline_changed
@@ -76,7 +77,7 @@ class SessionEvents:
     def _lane(self, agent: UUID) -> AgentLane:
         state = self._agents.get(agent)
         if state is None:
-            state = self._agents[agent] = AgentLane()
+            state = self._agents[agent] = AgentLane(changed=self._lane_changed)
         return state
 
     def _active(self, agent: UUID) -> LiveTurn | None:

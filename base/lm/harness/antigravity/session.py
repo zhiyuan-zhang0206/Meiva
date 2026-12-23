@@ -459,6 +459,7 @@ class AgySession(SessionOperations):
         self._fail_compact(f"agy ACP transport exited during compaction: {error or 'stream ended'}")
         self._transport = None
         self._transport_failed, self._recycle_when_idle = error is not None, False
+        self.on_change()
         self._background.retire()
         self._tools.clear()
         self._subagents.defer_replies(self._projection if error is None else None, self._session_id)
@@ -597,6 +598,7 @@ class AgySession(SessionOperations):
         )
         for event in (begun, text, completed):
             self._emit(event)
+        self.on_change()
         self._background.observe_notice(
             reply.notice.sender,
             reply.notice.prompt,
@@ -616,6 +618,7 @@ class AgySession(SessionOperations):
             if isinstance(event, ToolUse) and turn is not None:
                 self._flush_text(turn)
             self._emit(event)
+            self.on_change()
             self._background.observe_tool(event)
 
     def _flush_text(self, turn: PromptTurn) -> None:
@@ -691,6 +694,7 @@ class AgySession(SessionOperations):
         if self._ledger.phase(key) is InputPhase.IN_CONTEXT:
             return
         self._apply(self._ledger.in_context(key, turn.ticket.turn_id))
+        self.on_change()
         self._background.on_input(
             turn.ticket.turn_id,
             prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
@@ -711,10 +715,12 @@ class AgySession(SessionOperations):
         if turn.interrupted:
             for result in self._tools.cancel(ticket.turn_id):
                 self._emit(result)
+                self.on_change()
                 self._background.observe_tool(result)
         self._emit(completion)
         if turn.interrupted:
             self._emit(InterruptConfirmed(ticket.turn_id, self.generation))
+        self.on_change()
         self._background.finish_turn(ticket.turn_id, cancelled=turn.interrupted)
         self._prompt_turn = None
         self._idle_replies = IdleReplies(len(rows), self.config.max_buffered_events)

@@ -502,6 +502,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._early_notifications.append((message, params))
 
     def _dispatch_notification(self, message: Inbound, params: JsonObject) -> None:
+        self.on_change()
         match message.kind:
             case NotificationKind.TEXT_DELTA:
                 self._on_text_delta(message, params)

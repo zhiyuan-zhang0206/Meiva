@@ -1,0 +1,277 @@
+"""The held Agent list stream between two real Hosts."""
+
+import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from typing import override
+from uuid import UUID
+
+import httpx
+from pydantic import TypeAdapter
+
+from base.api_contracts.agent_contract import Harness
+from base.daemon.http_transport import IteratorBody
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    background,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    write_label,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.roster_feed import RosterFeed
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    UserActivity,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.user.roster_stream import RosterStreams
+from meiva_meta_harness.fleet.user.user_relay import UserRelay
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+
+_HERE, _THERE = "mini", "air"
+_MINE = UUID("0190a000-0000-7000-8000-000000000001")
+_THEIRS = UUID("0190a000-0000-7000-8000-000000000002")
+_NEW = UUID("0190a000-0000-7000-8000-000000000003")
+_FRAME: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
+
+
+class _NoWake:
+    def wake(self, agent: UUID) -> None:
+        raise AssertionError(f"the list must not wake {agent}")
+
+
+async def _unused(*_args: object) -> tuple[int, bytes, str]:
+    raise AssertionError("the list must not perform a user action")
+
+
+class _Host:
+    def __init__(self, home: Path, node: str, agent: UUID) -> None:
+        local = HostLocalNode(
+            home, home / "host.db", CLUSTER, frozenset({_HERE, _THERE}), node, False, 2, Lock()
+        )
+        self.writes = HostLocalWrites(local, lambda _principal, _agent: False, _NoWake())
+        self.roster: dict[UUID, Harness] = WatchedDict(self.writes.changes.mark)
+        self.activity = UserActivity(
+            self.writes,
+            self.roster,
+            lambda _agent: None,
+            background(),
+            {},
+            {},
+            running_turn_id=lambda _agent: None,
+        )
+        self.api = HostLocalAPI(
+            writes=self.writes,
+            apply=_unused,
+            local_agents=lambda: tuple(self.roster),
+            activity=self.activity.read,
+            activities=self.activity.read_many,
+            records=self.activity.records_of,
+            local_children=self.activity.children,
+        )
+        self.add(agent)
+        self.feed = RosterFeed(
+            self.api, self.writes.changes, lambda: datetime.now(UTC), None, coalesce_s=0.01
+        )
+
+    def add(self, agent: UUID) -> None:
+        home = self.writes.node.agent_state_dir
+        (home / str(agent)).mkdir()
+        self.writes.activate(agent)
+        record_hosted(self.writes.node.host_db, agent)
+        self.roster[agent] = Harness.MEIVA
+
+    def rename(self, agent: UUID, label: str) -> None:
+        database = self.writes.node.agent_state_dir / str(agent) / "agent.db"
+        with AGENT_DB.write(database, timeout_s=1, darwin=False) as conn:
+            _ = write_label(conn, label)
+
+    async def assert_current(self) -> None:
+        """What the feed holds is what a fresh read gives: no change went unheard."""
+        assert self.feed.part is not None
+        assert self.feed.part.snapshot == (await self.feed.compute()).snapshot
+
+
+class _Cuttable(httpx.AsyncByteStream):
+    def __init__(self, body: IteratorBody, cut: asyncio.Event) -> None:
+        self._body, self._cut = body, cut
+
+    @override
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        cut = asyncio.ensure_future(self._cut.wait())
+        try:
+            while True:
+                chunk = asyncio.ensure_future(anext(self._body.chunks))
+                _ = await asyncio.wait((chunk, cut), return_when=asyncio.FIRST_COMPLETED)
+                if cut.done():
+                    _ = chunk.cancel()
+                    _ = await asyncio.wait((chunk,))
+                    raise httpx.ReadError("the Host went away")
+                yield chunk.result()
+        finally:
+            _ = cut.cancel()
+
+    @override
+    async def aclose(self) -> None:
+        await self._body.close()
+
+
+class _Network:
+    """Carries the peer stream of one Host to the other, and can take that one off the network."""
+
+    def __init__(self) -> None:
+        self.offline = False
+        self.cut = asyncio.Event()
+        self.opened = 0
+        self.open = 0
+        self.far: RosterStreams | None = None
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        if self.offline:
+            raise httpx.ConnectError("no route", request=request)
+        assert self.far is not None
+        answer = await self.far.receive(request.content)
+        status, body = answer[0], answer[1]
+        assert status == 200 and isinstance(body, IteratorBody)
+        self.opened += 1
+        self.open += 1
+
+        async def close() -> None:
+            self.open -= 1
+            await body.close()
+
+        return httpx.Response(200, stream=_Cuttable(IteratorBody(body.chunks, close), self.cut))
+
+    def unplug(self) -> None:
+        self.offline = True
+        self.cut.set()
+
+    def plug_in(self) -> None:
+        self.offline = False
+        self.cut = asyncio.Event()
+
+
+class _Page:
+    """What a page makes of the frames it received."""
+
+    def __init__(self, frames: AsyncIterator[bytes]) -> None:
+        self.frames = frames
+        self.rows: dict[str, dict[str, object]] = {}
+        self.unavailable: object = []
+        self.resets: list[set[str]] = []
+
+    async def until(self, met: Callable[[], bool]) -> None:
+        async with asyncio.timeout(10):
+            while not met():
+                frame = _FRAME.validate_json((await anext(self.frames)).removeprefix(b"data: "))
+                if frame["type"] != "roster":
+                    continue
+                if frame["reset"]:
+                    self.rows = {}
+                for agent in TypeAdapter(list[str]).validate_python(frame["removed"]):
+                    del self.rows[agent]
+                for row in TypeAdapter(list[dict[str, object]]).validate_python(frame["agents"]):
+                    self.rows[str(row["agent"])] = row
+                if frame["reset"]:
+                    self.resets.append(set(self.rows))
+                self.unavailable = frame["unavailable_hosts"]
+
+    def has(self, *agents: UUID) -> bool:
+        return set(self.rows) == {str(agent) for agent in agents}
+
+    def label(self, agent: UUID) -> object:
+        return self.rows.get(str(agent), {}).get("label")
+
+
+@asynccontextmanager
+async def _fleet(tmp_path: Path) -> AsyncGenerator[tuple[_Host, _Host, RosterStreams, _Network]]:
+    network = _Network()
+    hosts: list[_Host] = []
+    async with AsyncExitStack() as stack:
+        for node, agent in ((_HERE, _MINE), (_THERE, _THEIRS)):
+            home = tmp_path.resolve() / node
+            home.mkdir()
+            host = _Host(home, node, agent)
+            _ = stack.enter_context(host.writes.changes.hear_commits(home))
+            hosts.append(host)
+        here, there = hosts
+        client = await stack.enter_async_context(
+            httpx.AsyncClient(transport=httpx.MockTransport(network), trust_env=False)
+        )
+        relay = UserRelay(
+            here.api,
+            exchange=AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}")),
+            peer_nodes=frozenset({_THERE}),
+        )
+        network.far = RosterStreams(there.feed, None, lambda: None, linger_s=0)
+        streams = RosterStreams(here.feed, relay, lambda: None, linger_s=0)
+        _ = stack.callback(streams.close)
+        yield here, there, streams, network
+
+
+async def test_changes_are_pushed_and_an_unreachable_host_leaves_until_it_returns(
+    tmp_path: Path,
+) -> None:
+    async with _fleet(tmp_path) as (here, there, streams, network):
+        async with streams.open(None) as frames:
+            page = _Page(frames)
+            await page.until(lambda: page.has(_MINE, _THEIRS))
+
+            # A commit on the other Host, and a change that lives in memory only.
+            there.rename(_THEIRS, "Renamed")
+            await page.until(lambda: page.label(_THEIRS) == "Renamed")
+            here.add(_NEW)
+            await page.until(lambda: page.has(_MINE, _THEIRS, _NEW))
+            await here.assert_current()
+            await there.assert_current()
+
+            network.unplug()
+            await page.until(lambda: page.has(_MINE, _NEW) and page.unavailable == [_THERE])
+            here.rename(_MINE, "Still live")
+            await page.until(lambda: page.label(_MINE) == "Still live")
+
+            there.rename(_THEIRS, "Changed while away")
+            network.plug_in()
+            await page.until(lambda: page.label(_THEIRS) == "Changed while away")
+            assert page.unavailable == []
+
+        # A new page gets everything again.
+        async with streams.open(None) as frames:
+            page = _Page(frames)
+            await page.until(lambda: page.has(_MINE, _THEIRS, _NEW))
+            assert page.resets
+
+
+async def test_pages_share_the_peer_streams_and_the_last_one_ends_them(tmp_path: Path) -> None:
+    async with _fleet(tmp_path) as (_here, _there, streams, network):
+        async with streams.open(None) as frames:
+            first = _Page(frames)
+            await first.until(lambda: first.has(_MINE, _THEIRS))
+            async with streams.open(None) as other:
+                second = _Page(other)
+                await second.until(lambda: second.has(_MINE, _THEIRS))
+            assert (network.opened, network.open) == (1, 1)
+        async with asyncio.timeout(10):
+            while network.open:
+                await asyncio.sleep(0.01)
+        assert streams.feed.part is None
+
+
+async def test_an_idle_stream_reads_nothing_again(tmp_path: Path) -> None:
+    async with (
+        _fleet(tmp_path) as (here, there, streams, _network),
+        streams.open(None) as frames,
+    ):
+        page = _Page(frames)
+        await page.until(lambda: page.has(_MINE, _THEIRS))
+        await asyncio.sleep(0.2)
+        seen = here.writes.changes.seq, there.writes.changes.seq
+        await asyncio.sleep(0.3)
+        # Reading the list commits nothing, or it would feed itself.
+        assert (here.writes.changes.seq, there.writes.changes.seq) == seen

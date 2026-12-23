@@ -53,11 +53,11 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
         match values:
             case (
                 str() as ident,
-                0 | 1 as activate,
+                int() as activate,
                 str() as runner,
                 str() | None as harness,
                 str() | None as moving_to,
-            ):
+            ) if activate in (0, 1):
                 found[wanted[ident]] = Hosted(
                     activate == 1,
                     Runner(runner),

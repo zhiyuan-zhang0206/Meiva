@@ -38,6 +38,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
     local_user_routes,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import fixed_now
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
+    AgentRecord,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     write_chat_view,
 )
@@ -123,7 +126,7 @@ async def _unused_activities(
     raise AssertionError("notification relay never reads live activity")
 
 
-async def _unused_choices(agents: Sequence[UUID]) -> dict[UUID, bool | None]:
+async def _unused_records(agents: Sequence[UUID]) -> dict[UUID, AgentRecord]:
     del agents
     raise AssertionError("notification relay never reads live activity")
 
@@ -237,7 +240,7 @@ class _Host:
                 local_agents=lambda: tuple(self.active),
                 activity=_unused_activity,
                 activities=_unused_activities,
-                choices=_unused_choices,
+                records=_unused_records,
                 local_children=_unused_children,
                 local_notifications=self._local_snapshot_for_peer,
             ),
@@ -472,7 +475,7 @@ def _bare_relay(
             local_agents=tuple,
             activity=_unused_activity,
             activities=_unused_activities,
-            choices=_unused_choices,
+            records=_unused_records,
             local_children=_unused_children,
             local_notifications=local_notifications,
         ),

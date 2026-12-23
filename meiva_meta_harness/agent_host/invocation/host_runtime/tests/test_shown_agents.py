@@ -73,7 +73,7 @@ class _Host:
             local_agents=lambda: agents,
             activity=activity.read,
             activities=activity.read_many,
-            choices=activity.choices,
+            records=activity.records_of,
             local_children=activity.children,
             workers=activity.workers,
         )

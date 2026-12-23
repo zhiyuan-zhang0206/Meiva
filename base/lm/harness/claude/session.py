@@ -394,6 +394,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         try:
             async for message in transport.messages():
                 await self._handle(message)
+                self.on_change()
         except asyncio.CancelledError:
             raise
         except Exception as exc:

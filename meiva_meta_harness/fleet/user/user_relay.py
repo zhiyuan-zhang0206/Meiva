@@ -350,12 +350,12 @@ class UserRelay:
         self.answering.update(remote.replies)
         snapshots = (*remembered, *replies)
         try:
-            await self._complete_births(snapshots, remote.unavailable_hosts, deadline)
+            await self.complete_births(snapshots, remote.unavailable_hosts, deadline)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
         return roster_answer(focus, snapshots, remote.unavailable_hosts, self.births)
 
-    async def _complete_births(
+    async def complete_births(
         self,
         snapshots: tuple[LocalRosterSnapshot, ...],
         silent: tuple[str, ...],

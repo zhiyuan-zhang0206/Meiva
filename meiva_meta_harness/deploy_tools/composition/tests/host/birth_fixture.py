@@ -457,7 +457,7 @@ async def _start_peer_node(
             local_agents=lambda: tuple(active),
             activity=activity.read,
             activities=activity.read_many,
-            choices=activity.choices,
+            records=activity.records_of,
             local_children=activity.children,
             workers=identities,
             agent_rows=routes.read_agent_rows,

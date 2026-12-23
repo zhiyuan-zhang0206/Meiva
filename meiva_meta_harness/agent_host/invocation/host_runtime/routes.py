@@ -60,6 +60,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     SeenTurnStarts,
     read_open_turn,
@@ -681,10 +682,13 @@ async def _no_runtime(_raw: bytes) -> JSONAnswer:
 
 
 def user_worker_identities(
-    config: HostConfig, roster: Mapping[UUID, Harness]
+    config: HostConfig, roster: Mapping[UUID, Harness], changed: Callable[[], None]
 ) -> dict[UUID, WorkerIdentity]:
-    return {
-        entry.agent: worker
-        for entry in config.agents
-        if entry.agent in roster and (worker := worker_identity(entry)) is not None
-    }
+    return WatchedDict(
+        changed,
+        (
+            (entry.agent, worker)
+            for entry in config.agents
+            if entry.agent in roster and (worker := worker_identity(entry)) is not None
+        ),
+    )

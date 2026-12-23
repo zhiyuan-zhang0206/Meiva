@@ -62,6 +62,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers i
     QueueWake,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedSet
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.agent_host.lifecycle.local_token import ensure_local_mcp_token
 from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
@@ -157,11 +158,9 @@ async def prepare_host(
         lambda _: {},
     )
 
-    signals = ClientInboxSignals(mcp_hub, loop)
-    writes = replace(
-        boot.open_writer(instance, local_node=config.node, darwin=process.darwin),
-        notify_delivery=signals.committed,
-    )
+    writer = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
+    signals = ClientInboxSignals(mcp_hub, loop, WatchedSet[UUID](writer.changes.mark))
+    writes = replace(writer, notify_delivery=signals.committed)
     await asyncio.to_thread(
         ensure_existing_agent_dbs, writes, tuple(entry.agent for entry in config.agents)
     )

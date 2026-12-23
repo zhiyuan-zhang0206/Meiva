@@ -37,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
     ConversationStreams,
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
+from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 
@@ -175,10 +176,13 @@ def host_delivery(
     harness.projection = replace(harness.projection, running_inputs=service.running_inputs)
     harness.store.running = service.busy
     harness.retire_session = service.quiesce
-    provider_roster = {
-        agent: harness.active_harness(agent) or entry.harness
-        for agent, entry in harness.settings.items()
-    }
+    provider_roster: WatchedDict[UUID, Harness] = WatchedDict(
+        writes.changes.mark,
+        {
+            agent: harness.active_harness(agent) or entry.harness
+            for agent, entry in harness.settings.items()
+        }.items(),
+    )
     for agent in active - provider_roster.keys():
         provider_roster[agent] = DEFAULT_HARNESS
     quiesce.wake_lanes = service.wake_all

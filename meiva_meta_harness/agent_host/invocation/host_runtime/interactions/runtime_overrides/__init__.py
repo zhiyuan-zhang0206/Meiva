@@ -36,6 +36,7 @@ from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextUsageStore
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
 )
@@ -115,7 +116,9 @@ class RuntimeStore:
         self.database = node.host_db.with_name("runtime-overrides.sqlite3")
         with node.commit_gate:
             RUNTIME_OVERRIDES_DB.ensure(self.database, darwin=node.darwin, timeout_s=node.timeout_s)
-        self.entries = {entry.agent: entry for entry in config.agents}
+        self.entries = WatchedDict(
+            writes.changes.mark, ((entry.agent, entry) for entry in config.agents)
+        )
         self.saved: dict[UUID, _Saved] = {}
         self.running: Callable[[UUID], bool] | None = None
 
@@ -297,11 +300,14 @@ class RuntimeHarnesses:
         self.locks: dict[UUID, asyncio.Lock] = {}
         # A queued restart and a switch each check the saved runtime, then replace it.
         self._saving = asyncio.Lock()
-        self.models = {
-            agent: model
-            for agent, profile in settings.items()
-            if (model := _model(profile)) is not None
-        }
+        self.models = WatchedDict(
+            store.writes.changes.mark,
+            {
+                agent: model
+                for agent, profile in settings.items()
+                if (model := _model(profile)) is not None
+            }.items(),
+        )
         for agent in settings:
             pin = self.store.pin(agent)
             if pin is not None and is_built_in(pin.harness) and pin.model is not None:
@@ -637,7 +643,8 @@ def open_runtime_harnesses(
     register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None,
     rng: random.Random,
 ) -> RuntimeHarnesses:
-    writes, meter = runtime.writes, ContextUsageStore()
+    writes = runtime.writes
+    meter = ContextUsageStore(writes.changes.mark)
     timestamps = TimestampSource(clock, timestamps_enabled=False)
     context = InputContext(writes, clock, InputRecall(writes, rng), timestamps=timestamps)
 

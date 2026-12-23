@@ -29,6 +29,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
     HostLocalAPI,
     LocalRosterSnapshot,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
+    AgentRecord,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
 )
@@ -193,7 +196,7 @@ async def test_live_roster_isolates_an_unavailable_host(
                 local_agents=lambda: fleet.mini,
                 activity=activity.read,
                 activities=activity.read_many,
-                choices=activity.choices,
+                records=activity.records_of,
                 local_children=children,
             ),
             exchange=exchange,
@@ -252,7 +255,7 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
             local_agents=lambda: (agent,),
             activity=activity.read,
             activities=activity.read_many,
-            choices=activity.choices,
+            records=activity.records_of,
             local_children=activity.children,
         ),
         exchange=None,
@@ -290,7 +293,7 @@ async def test_the_roster_keeps_an_agent_held_for_a_move(tmp_path: Path) -> None
         local_agents=lambda: (),
         activity=activity.read,
         activities=activity.read_many,
-        choices=activity.choices,
+        records=activity.records_of,
         local_children=activity.children,
     )
     writes.pause(agent)
@@ -383,8 +386,9 @@ def _hidden_worker_relay(
             ]
         )
 
-    async def choices(agents: Sequence[UUID]) -> dict[UUID, bool | None]:
-        return dict.fromkeys(agents)
+    async def records(agents: Sequence[UUID]) -> dict[UUID, AgentRecord]:
+        record = AgentRecord(None, 0, None, 0, (), None, None, "", None, None)
+        return dict.fromkeys(agents, record)
 
     async def children(*_roots: UUID, include_visible: bool = False) -> tuple[()]:
         del include_visible
@@ -397,7 +401,7 @@ def _hidden_worker_relay(
             local_agents=lambda: (parent, hidden),
             activity=activity,
             activities=activities,
-            choices=choices,
+            records=records,
             local_children=children,
             workers={hidden: WorkerIdentity(parent, "worker", False, None)},
             alias_for={hidden: 77}.get,

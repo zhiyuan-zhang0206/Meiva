@@ -54,6 +54,7 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     API,
     ATTENTION_FOCUS,
     CHAT_LIVE_AGENTS,
+    CHAT_LIVE_AGENTS_STREAM,
     COMMANDS,
     HEALTHZ,
 )
@@ -66,7 +67,12 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import Attachmen
 from .chat_view import node_chat_view_router
 from .file_media import OpenFileStream, stream_file
 from .host_move import stream_move
-from .live_chat import OpenConversationStream, stream_live_chat
+from .live_chat import (
+    OpenConversationStream,
+    OpenRosterStream,
+    stream_live_chat,
+    stream_roster,
+)
 from .notifications import node_notifications_router
 from .schedules import node_schedules_router
 from .session import LocalEntryOnly, NodeSessions
@@ -373,6 +379,7 @@ def build_browser_fastapi_app(
     web_upstream_port: int | None = None,
     updating: asyncio.Event | None = None,
     open_conversation: OpenConversationStream | None = None,
+    open_roster: OpenRosterStream | None = None,
     open_file: OpenFileStream | None = None,
     move_command: ServedRoute | None = None,
     local_entry: bool = False,
@@ -424,6 +431,10 @@ def build_browser_fastapi_app(
         reply = await call_host("user-live-agents", {} if focus is None else {"focus": focus})
         reply.headers["Cache-Control"] = "no-store"
         return reply
+
+    @app.get(CHAT_LIVE_AGENTS_STREAM, dependencies=[Depends(sessions.authenticate)])
+    async def live_agents_stream(request: Request, focus: LiveRosterFocus = None) -> Response:
+        return await stream_roster(request, open_roster, focus, sessions.authorized, updating)
 
     @app.post(ATTENTION_FOCUS, dependencies=[Depends(sessions.authenticate)])
     async def attention_focus(submission: AttentionFocusIn) -> Response:

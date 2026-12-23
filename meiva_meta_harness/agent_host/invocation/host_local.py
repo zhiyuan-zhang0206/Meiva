@@ -36,6 +36,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.rows import (
     read_links,
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
+from meiva_meta_harness.agent_host.invocation.roster_changes import Changes, WatchedSet
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -319,6 +320,11 @@ class HostLocalWrites:
     notify_delivery: Callable[[UUID, int], None] | None = None
     paused: set[UUID] = field(default_factory=set[UUID])
     """Agents being moved to another Host: they stay readable and take no writes."""
+    changes: Changes = field(default_factory=Changes)
+    """What the user's Agent list is built from changed; in memory, so everyone here has it."""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "paused", WatchedSet(self.changes.mark, self.paused))
 
     def pause(self, agent: UUID) -> None:
         # Under the commit gate, so no write is still going when this returns.

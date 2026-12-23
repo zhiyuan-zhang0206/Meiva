@@ -207,12 +207,11 @@ class UserActivity:
             }
         )
 
-    async def choices(self, agents: Sequence[UUID]) -> dict[UUID, bool | None]:
-        """Whether the user showed or hid each of `agents`; one without a database is absent."""
+    async def records_of(self, agents: Sequence[UUID]) -> dict[UUID, AgentRecord]:
+        """What each database says; an Agent this Host does not have, or without one, is absent."""
 
-        def read() -> dict[UUID, bool | None]:
-            hosted = self.writes.read_hosted(agents)
-            return {a: record.choice for a, record in self._records(agents, hosted).items()}
+        def read() -> dict[UUID, AgentRecord]:
+            return self._records(agents, self.writes.read_hosted(agents))
 
         return await asyncio.to_thread(read)
 
