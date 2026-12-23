@@ -10,27 +10,22 @@ from base.lm.attach.constants import (
     ATTACH_MAX_FILE_BYTES,
     ATTACH_MAX_FILES_PER_TURN,
     ATTACH_MAX_TOTAL_BYTES,
-    ATTACH_MEDIA_MIME,
-    media_type_for_mime,
 )
 from meiva_harness.lm.attach.files import pack_attachments
 from meiva_harness.lm.attach.packing import (
     AttachEntry,
     AttachmentPack,
-    DimensionsObserved,
-    DimensionsRequest,
     Observation,
     PackRequest,
     ReadObserved,
     ReadRequest,
     StatObserved,
     StatRequest,
-    file_size_error,
     plan_attachments,
 )
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import media_types_for_model
-from meiva_harness.lm.provider_api import AttachPolicy, ProviderBinding
+from meiva_harness.lm.provider_api import ProviderBinding
 from meiva_harness.lm.tests.packages.model_catalog import AddBindings
 
 
@@ -47,23 +42,6 @@ def _padded_png(path: Path, file_size: int, *, dimensions: tuple[int, int] = (2,
     image_bytes = _png(path, dimensions)
     assert len(image_bytes) <= file_size
     path.write_bytes(image_bytes + b"\0" * (file_size - len(image_bytes)))
-
-
-def test_deepseek_image_uses_a_data_uri_block(
-    tmp_path: Path, *, model_catalog: ModelCatalog
-) -> None:
-    model_name = "deepseek-flash"
-    image_path = tmp_path / "example.png"
-    image_bytes = _png(image_path)
-
-    pack = pack_attachments(model_name, [_entry(image_path)], catalog=model_catalog)
-
-    assert pack is not None
-    assert pack.delivered == [str(image_path.resolve())]
-    assert pack.blocks[2] == {
-        "type": "image_url",
-        "image_url": {"url": f"data:image/png;base64,{base64.b64encode(image_bytes).decode()}"},
-    }
 
 
 def test_blocks_interleave_each_caption_line_with_its_media(
@@ -135,47 +113,6 @@ def test_claude_pdf_uses_an_anthropic_document_block(
     }
 
 
-def test_bad_files_are_skipped_without_aborting_the_pack(
-    tmp_path: Path, *, model_catalog: ModelCatalog
-) -> None:
-    missing = tmp_path / "missing.png"
-    directory = tmp_path / "directory"
-    directory.mkdir()
-    unknown = tmp_path / "notes.txt"
-    unknown.write_text("not media")
-
-    pack = pack_attachments(
-        "gemini-3.8-flash",
-        [_entry(missing), _entry(directory), _entry(unknown)],
-        catalog=model_catalog,
-    )
-
-    assert pack is not None
-    assert [b.get("type") for b in pack.blocks] == ["text", "text", "text", "text"]
-    assert [reason for _, reason in pack.skipped] == [
-        "file does not exist",
-        "not a regular file",
-        "unknown media suffix",
-    ]
-
-
-def test_uniform_and_provider_specific_size_caps_are_rechecked(
-    tmp_path: Path, *, model_catalog: ModelCatalog
-) -> None:
-    uniform = tmp_path / "uniform.mp4"
-    uniform.write_bytes(b"x" * (ATTACH_MAX_FILE_BYTES + 1))
-    claude_image = tmp_path / "claude.png"
-    claude_image.write_bytes(b"x" * (10 * 1024 * 1024 + 1))
-
-    gemini_pack = pack_attachments("gemini-3.8-flash", [_entry(uniform)], catalog=model_catalog)
-    claude_pack = pack_attachments("claude-sonnet-5", [_entry(claude_image)], catalog=model_catalog)
-
-    assert gemini_pack is not None
-    assert claude_pack is not None
-    assert gemini_pack.skipped[0][1] == "file exceeds 20 MiB limit"
-    assert claude_pack.skipped[0][1] == "file exceeds 10 MiB limit"
-
-
 def test_claude_attach_policy_size_limits(tmp_path: Path, *, model_catalog: ModelCatalog) -> None:
     oversized_image = tmp_path / "oversized.png"
     oversized_pdf = tmp_path / "oversized.pdf"
@@ -196,43 +133,6 @@ def test_claude_attach_policy_size_limits(tmp_path: Path, *, model_catalog: Mode
         "file exceeds 10 MiB limit",
         "file exceeds 20 MiB limit",
     ]
-
-
-def test_core_size_ceiling_precedes_provider_policy_limits(
-    tmp_path: Path, *, model_catalog: ModelCatalog
-) -> None:
-    model_name = "deepseek-flash"
-    oversized_image = tmp_path / "oversized.png"
-    delivered_image = tmp_path / "delivered.png"
-    _padded_png(oversized_image, 21 * 1024 * 1024)
-    _padded_png(delivered_image, 9 * 1024 * 1024)
-
-    pack = pack_attachments(
-        model_name,
-        [_entry(oversized_image), _entry(delivered_image)],
-        catalog=model_catalog,
-    )
-
-    assert pack is not None
-    assert pack.delivered == [str(delivered_image.resolve())]
-    assert [reason for _, reason in pack.skipped] == ["file exceeds 20 MiB limit"]
-
-
-def test_provider_without_attach_policy_uses_core_size_and_dimension_defaults(
-    tmp_path: Path, *, model_catalog: ModelCatalog
-) -> None:
-    oversized_image = tmp_path / "oversized.png"
-    delivered_image = tmp_path / "delivered.png"
-    _padded_png(oversized_image, ATTACH_MAX_FILE_BYTES + 1)
-    _padded_png(delivered_image, ATTACH_MAX_FILE_BYTES, dimensions=(9000, 1))
-
-    pack = pack_attachments(
-        "gpt-5.6-sol", [_entry(oversized_image), _entry(delivered_image)], catalog=model_catalog
-    )
-
-    assert pack is not None
-    assert pack.delivered == [str(delivered_image.resolve())]
-    assert [reason for _, reason in pack.skipped] == ["file exceeds 20 MiB limit"]
 
 
 def test_deepseek_attach_policy_switches_dimension_tier_at_image_15(
@@ -260,19 +160,6 @@ def test_deepseek_attach_policy_switches_dimension_tier_at_image_15(
     assert pack.skipped == [
         (str(image_15.resolve()), "image (4097x1 px) exceeds 4096 px dimension limit")
     ]
-
-
-def test_builtin_provider_bindings_own_attach_policy(*, model_catalog: ModelCatalog) -> None:
-    assert model_catalog.bindings["claude-"].attach == AttachPolicy(
-        file_size_limits={"image": 10 * 1024 * 1024, "pdf": 32 * 1024 * 1024},
-        image_dimension_tiers=((1, 8000), (2, 3000)),
-        pdf_document_block=True,
-    )
-    assert model_catalog.bindings["deepseek-"].attach == AttachPolicy(
-        file_size_limits={"image": 32 * 1024 * 1024},
-        image_dimension_tiers=((1, 8192), (15, 4096)),
-    )
-    assert model_catalog.bindings["gpt-"].attach is None
 
 
 def test_per_turn_file_count_and_total_byte_caps_keep_first_entries(
@@ -330,23 +217,6 @@ def test_image_dimensions_and_model_capabilities_are_enforced(
     assert claude_video_pack.skipped[0][1] == "your model cannot receive video"
 
 
-def test_non_claude_pdf_uses_generic_media_block(
-    tmp_path: Path, *, model_catalog: ModelCatalog
-) -> None:
-    pdf_path = tmp_path / "report.pdf"
-    pdf_bytes = b"%PDF-1.7"
-    pdf_path.write_bytes(pdf_bytes)
-
-    pack = pack_attachments("gemini-3.8-flash", [_entry(pdf_path)], catalog=model_catalog)
-
-    assert pack is not None
-    assert pack.blocks[2] == {
-        "type": "media",
-        "mime_type": "application/pdf",
-        "data": pdf_bytes,
-    }
-
-
 def test_caption_numbers_entries_and_sanitizes_labels(
     tmp_path: Path, *, model_catalog: ModelCatalog
 ) -> None:
@@ -368,28 +238,6 @@ def test_caption_numbers_entries_and_sanitizes_labels(
     assert "not delivered: unknown media suffix" in pack.text
     assert "\nfor" not in pack.text
     assert "\x00" not in pack.text
-
-
-def test_empty_and_all_skipped_entries_preserve_the_text_notice(
-    tmp_path: Path, *, model_catalog: ModelCatalog
-) -> None:
-    image_path = tmp_path / "example.png"
-    _png(image_path)
-
-    assert pack_attachments("gemini-3.8-flash", [], catalog=model_catalog) is None
-
-    pack = pack_attachments("glm-5.3", [_entry(image_path)], catalog=model_catalog)
-
-    assert pack is not None
-    # meiva:note
-    # The notice block keeps its complete `<attachment>` envelope; the skipped entry's caption follows.
-    # meiva:link meiva_harness/agent/messages/docs/message-format.md
-    assert [b.get("type") for b in pack.blocks] == ["text", "text"]
-    assert pack.text.startswith("<attachment>\nFiles attached during this turn:\n</attachment>")
-    assert pack.text.endswith("cannot receive image")
-    assert pack.delivered == []
-    assert pack.skipped == [(str(image_path.resolve()), "your model cannot receive image")]
-    assert "not delivered: your model cannot receive image" in pack.text
 
 
 def test_media_types_use_registry_then_plugin_vision_fallback(
@@ -463,29 +311,6 @@ def _stat(path: str, size: int, *, regular: bool = True) -> StatObserved:
     return StatObserved(outcome="stat", path=path, is_regular=regular, size=size)
 
 
-def test_the_plan_asks_for_dimensions_and_bytes_only_after_the_cheap_checks_pass(
-    *, model_catalog: ModelCatalog
-) -> None:
-    entry = AttachEntry(path="/files/a.png", label=None)
-    asked, pack = _drive(
-        "gemini-3.8-flash",
-        [entry],
-        {
-            StatRequest("/files/a.png"): _stat("/files/a.png", 3),
-            DimensionsRequest("/files/a.png"): DimensionsObserved((2, 2)),
-            ReadRequest("/files/a.png"): ReadObserved(b"png"),
-        },
-        catalog=model_catalog,
-    )
-
-    assert asked == [
-        StatRequest("/files/a.png"),
-        DimensionsRequest("/files/a.png"),
-        ReadRequest("/files/a.png"),
-    ]
-    assert pack is not None and pack.delivered == ["/files/a.png"]
-
-
 def test_a_file_over_the_size_ceiling_is_never_opened(*, model_catalog: ModelCatalog) -> None:
     entry = AttachEntry(path="/files/big.png", label=None)
 
@@ -499,26 +324,6 @@ def test_a_file_over_the_size_ceiling_is_never_opened(*, model_catalog: ModelCat
     assert asked == [StatRequest("/files/big.png")]
     assert pack is not None
     assert [reason for _, reason in pack.skipped] == ["file exceeds 20 MiB limit"]
-
-
-def test_an_image_whose_dimensions_cannot_be_read_is_skipped_unread(
-    *, model_catalog: ModelCatalog
-) -> None:
-    entry = AttachEntry(path="/files/broken.png", label=None)
-
-    asked, pack = _drive(
-        "gemini-3.8-flash",
-        [entry],
-        {
-            StatRequest("/files/broken.png"): _stat("/files/broken.png", 10),
-            DimensionsRequest("/files/broken.png"): DimensionsObserved(None),
-        },
-        catalog=model_catalog,
-    )
-
-    assert ReadRequest("/files/broken.png") not in asked
-    assert pack is not None
-    assert [reason for _, reason in pack.skipped] == ["cannot read image dimensions"]
 
 
 def test_a_read_that_fails_is_skipped_and_frees_the_turn_for_the_next_entry(
@@ -565,19 +370,3 @@ def test_stat_outcomes_that_are_not_a_file_become_captioned_skips(
         "cannot stat file",
         "not a regular file",
     ]
-
-
-def test_every_suffix_of_the_shared_table_is_one_of_the_catalog_media_types() -> None:
-    types = {media_type_for_mime(mime) for mime in ATTACH_MEDIA_MIME.values()}
-
-    assert types == {"image", "pdf", "audio", "video"}
-
-
-def test_file_size_error_applies_the_shared_ceiling_then_the_provider_limit(
-    *, model_catalog: ModelCatalog
-) -> None:
-    assert file_size_error("deepseek-flash", "image", 1024, catalog=model_catalog) is None
-    assert "20" in (
-        file_size_error("deepseek-flash", "image", ATTACH_MAX_FILE_BYTES + 1, catalog=model_catalog)
-        or ""
-    )

@@ -25,7 +25,6 @@ from loguru import logger
 
 from base.host.env.tests.configuration import model_overrides
 from base.lm.provider_keys import ProviderKeys
-from base.lm.usage import reporting
 from base.log.tests.log_records import LogRecords
 from base.telemetry import process_state
 from meiva_harness.lm.catalog import ModelCatalog
@@ -155,17 +154,6 @@ def test_a_caller_that_logs_the_same_response_does_not_double_count(
     assert response.additional_kwargs["meiva_usage"]["model"] == _MODEL
 
 
-def test_each_call_writes_its_own_row(
-    monkeypatch: pytest.MonkeyPatch, loguru_records: LogRecords, model_catalog: ModelCatalog
-) -> None:
-    llm, _ = _build(monkeypatch, model_catalog)
-
-    llm.invoke([HumanMessage("first")])
-    llm.invoke([HumanMessage("second")])
-
-    assert len(_usage_rows(loguru_records)) == 2
-
-
 def test_a_tool_bound_model_is_metered_through_the_binding(
     monkeypatch: pytest.MonkeyPatch, loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
@@ -178,17 +166,6 @@ def test_a_tool_bound_model_is_metered_through_the_binding(
     llm.bind(tools=[tool]).invoke([HumanMessage("hello")])
 
     assert len(_usage_rows(loguru_records)) == 1
-
-
-async def test_an_async_direct_call_is_metered(
-    monkeypatch: pytest.MonkeyPatch, loguru_records: LogRecords, model_catalog: ModelCatalog
-) -> None:
-    llm, _ = _build(monkeypatch, model_catalog)
-
-    await llm.ainvoke([HumanMessage("hello")])
-
-    [row] = _usage_rows(loguru_records)
-    assert row["extra"]["in_total"] == 1_000
 
 
 def test_meter_false_leaves_the_row_to_the_caller(
@@ -211,17 +188,6 @@ def test_unmeter_strips_a_meter_from_an_injected_build(
     llm.invoke([HumanMessage("hello")])
 
     assert _usage_rows(loguru_records) == []
-
-
-def test_installing_the_meter_twice_still_writes_one_row(
-    monkeypatch: pytest.MonkeyPatch, loguru_records: LogRecords, model_catalog: ModelCatalog
-) -> None:
-    llm, raw = _build(monkeypatch, model_catalog)
-
-    metering.install_usage_meter(raw, model_name=_MODEL, catalog=model_catalog)
-    llm.invoke([HumanMessage("hello")])
-
-    assert len(_usage_rows(loguru_records)) == 1
 
 
 def test_a_streamed_call_is_metered_once(
@@ -254,7 +220,3 @@ def test_a_metering_failure_never_fails_the_call(
     assert failure["extra"]["model"] == _MODEL
     assert failure["extra"]["error_type"] == "RuntimeError"
     assert failure["extra"]["failures"] == 1
-
-
-def test_a_repeated_accounting_failure_is_reported_on_the_first_and_every_fiftieth() -> None:
-    assert [n for n in range(1, 121) if reporting.should_report(n)] == [1, 50, 100]

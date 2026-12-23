@@ -18,13 +18,6 @@ cluster sentinels, ports and machine identity) before any project import; no hom
 Catalog/authority subprocess tests receive explicit homes, roles and projections, including
 missing/invalid packets.
 
-Collection precedes session fixture setup. The provider roster matrix therefore
-reads its real catalog in one bounded child per collecting process with a bare
-scratch home and an explicit environment. Two test modules each take alternating
-entries from that roster so file-based scheduling can run them in parallel.
-Pytest expands and reports every model separately; collection neither installs
-parent-process policy nor reads global settings.
-
 
 ## Import isolation
 

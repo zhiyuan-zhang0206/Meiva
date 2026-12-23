@@ -21,19 +21,4 @@ def install_fake_module(monkeypatch: pytest.MonkeyPatch, name: str) -> types.Mod
     return mod
 
 
-class _SpyClient:
-    def __init__(self, *, async_close: bool = False) -> None:
-        self.closed = 0
-        self._async_close = async_close
-
-    def close(self) -> object:
-        if self._async_close:
-            return self._aclose()
-        self.closed += 1
-        return None
-
-    async def _aclose(self) -> None:
-        self.closed += 1
-
-
-__all__ = ["FakeLLM", "_SpyClient"]
+__all__ = ["FakeLLM", "install_fake_module"]

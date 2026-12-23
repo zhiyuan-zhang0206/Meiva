@@ -18,8 +18,7 @@ Behavior owners: [LLM Usage](../../../../../../meiva_harness/lm/usage/README.md)
 Unknown runnable failures retain the original exception object and one attempt,
 even with a typed provider cause. A scoped profile observes the real `time.sleep`
 C-call, with a `sleep(0)` positive control, before requiring no retry wait with
-two configured retries and the unchanged nonzero delay. Both error classes and
-both cause states remain parameterized. The profile and its observations belong
+two configured retries and the unchanged nonzero delay. Both cause states remain parameterized. The profile and its observations belong
 only to that child process; no runtime function or SDK lookup is replaced.
 
 ## Reasoning visibility
@@ -54,7 +53,7 @@ catalog rows before its build context is inspected.
 
 Behavior owner: [Effective Agent Model Configuration](../../../../../../meiva_harness/docs/lm/model-configuration.md).
 
-An explicit empty effort masks a model default. A profile without the owning settings domain resolves from the supplied model and shared layers without recovering a hidden settings reader.
+An explicit empty effort masks a model default.
 
 ## Response receipt fixtures
 

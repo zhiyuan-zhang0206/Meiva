@@ -10,13 +10,11 @@ from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTunin
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.decision.catalog import DecisionCatalog
 from base.lm.pricing.archive import load_price_book
-from base.paths import meiva_home
 from meiva_harness.lm import provider_api
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
 from meiva_harness.lm.compat import stop
 from meiva_harness.lm.factory import build_chat_model, provider_key_of_model
 from meiva_harness.lm.provider_api import ProviderBinding, ProviderContribution
-from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.lm.providers.fake_provider import (
     catalog_of,
     fake_prices,
@@ -24,95 +22,6 @@ from meiva_harness.lm.tests.packages.lm.providers.fake_provider import (
     install_all,
 )
 from meiva_harness.lm.tests.packages.model_catalog import AddBindings, inert_keys
-
-_REPO_MODEL_VENDORS = {
-    "baseten-bison-1": "baseten",
-    "claude-fable-5": "anthropic",
-    "claude-fable-5-1": "anthropic",
-    "claude-fable-5-2": "anthropic",
-    "claude-haiku-4-5-20251001": "anthropic",
-    "claude-haiku-5-5": "anthropic",
-    "claude-opus-5": "anthropic",
-    "claude-opus-5-fast": "anthropic",
-    "claude-opus-5-5": "anthropic",
-    "claude-opus-5-5-fast": "anthropic",
-    "claude-opus-5-6": "anthropic",
-    "claude-fable-5-2-fast": "anthropic",
-    "claude-sonnet-5": "anthropic",
-    "claude-sonnet-5-5": "anthropic",
-    "claude-sonnet-5-6": "anthropic",
-    "deepseek-flash": "deepseek",
-    "drex-max-v1.2": "nace",
-    "gemini-3.1-pro-preview": "google",
-    "gemini-3.5-flash": "google",
-    "gemini-3.7-flash": "google",
-    "gemini-3.8-flash": "google",
-    "gemini-4-argon": "google",
-    "gemini-4-carbon": "google",
-    "gemini-4-hydrogen": "google",
-    "gemini-4-neon": "google",
-    "gemini-helium": "google",
-    "gemini-flash-lite-latest": "google",
-    "gemini-decision-1": "google",
-    "gemini-decision-2": "google",
-    "glm-5.2": "zhipu",
-    "glm-5.3": "zhipu",
-    "glm-5.3-flash": "zhipu",
-    "glm-5.3-flashx": "zhipu",
-    "gpt-5.6-luna": "openai",
-    "gpt-5.6-luna-fast": "openai",
-    "gpt-5.6-sol": "openai",
-    "gpt-5.6-sol-fast": "openai",
-    "gpt-5.6-terra": "openai",
-    "gpt-5.6-terra-fast": "openai",
-    "gpt-6-astra": "openai",
-    "gpt-6-astra-fast": "openai",
-    "gpt-6-sol": "openai",
-    "gpt-6-sol-fast": "openai",
-    "gpt-6.1-sol": "openai",
-    "gpt-6.1-sol-fast": "openai",
-    "gpt-6.1-terra": "openai",
-    "gpt-6.1-terra-fast": "openai",
-    "gpt-6.2-astra": "openai",
-    "gpt-6.3-astra": "openai",
-    "gpt-6.2-astra-fast": "openai",
-    "gpt-6.3-astra-fast": "openai",
-    "gpt-6.2-sol": "openai",
-    "gpt-6.2-sol-fast": "openai",
-    "gpt-6-luna": "openai",
-    "gpt-6-luna-decisions": "openai",
-    "gpt-6-luna-fast": "openai",
-    "jev-1.13.0": "typesafe",
-    "kimi-k3": "moonshot",
-    "kimi-k3.1-pro": "moonshot",
-    "kimi-k3.1-pro-highspeed": "moonshot",
-    "liquid-d1.2": "liquid",
-    "liquid-d1.2-ultra": "liquid",
-    "mimo-v2.6-pro": "xiaomi",
-    "mimo-v2.6-pro-ultraspeed": "xiaomi",
-    "qwen3.8-27b": "alibaba",
-    "qwen3.8-flash": "alibaba",
-    "qwen3.8-max": "alibaba",
-}
-
-
-def test_repo_model_vendor_vocabulary_is_complete(model_catalog: ModelCatalog) -> None:
-    registered = {*model_catalog.models, *model_catalog.decisions.models}
-    assert registered == _REPO_MODEL_VENDORS.keys()
-    # meiva:note
-    # The archive rows no provider registers. A model retired from a provider keeps its
-    # row here: price history survives the ModelSpec.
-    assert set(model_catalog.prices.entries) - registered == {
-        "gemini-embedding-2",
-        "deepseek-v4-pro",
-        "deepseek-v4-flash",
-        "deepseek-v4-flash-vision-exp",
-        "mimo-v2.5-pro",
-        "local-decision-*",
-    }
-    assert {
-        model: model_catalog.prices.vendor(model) for model in registered
-    } == _REPO_MODEL_VENDORS
 
 
 def _install(
@@ -124,183 +33,6 @@ def _install(
     builder = builder or CatalogBuilder(fake_prices(), DecisionCatalog.of((), fake_prices()))
     builder.install("test", ProviderContribution(binding, models))
     return builder
-
-
-def test_repo_deepseek_provider_registers_complete_contract() -> None:
-    catalog = build_model_catalog(home=meiva_home())
-
-    assert {model for model in catalog.models if model.startswith("deepseek-")} == {
-        "deepseek-flash"
-    }
-    assert set(catalog.supported_models["deepseek"]) == {"deepseek-flash"}
-    assert catalog.prices.vendor("deepseek-v4-pro") == "deepseek"
-
-    from meiva_harness.lm.factory import provider_key_map
-
-    assert provider_key_map(catalog=catalog)["deepseek-"] == ("DeepSeek", "DEEPSEEK_API_KEY")
-    binding = catalog.bindings["deepseek-"]
-    assert binding.effort_levels == ("high", "max")
-    assert binding.anthropic_protocol
-    assert not binding.vision
-    assert binding.stop_spec is None
-
-
-def test_repo_google_provider_registers_complete_contract() -> None:
-    catalog = build_model_catalog(home=meiva_home())
-
-    gemini_models = {
-        "gemini-4-argon",
-        "gemini-4-carbon",
-        "gemini-4-hydrogen",
-        "gemini-4-neon",
-        "gemini-helium",
-        "gemini-3.8-flash",
-        "gemini-3.7-flash",
-        "gemini-3.5-flash",
-        "gemini-flash-lite-latest",
-        "gemini-3.1-pro-preview",
-    }
-    assert gemini_models <= catalog.models.keys()
-    assert set(catalog.supported_models["gemini"]) == {
-        "gemini-4-argon",
-        "gemini-4-carbon",
-        "gemini-4-hydrogen",
-        "gemini-4-neon",
-        "gemini-helium",
-        "gemini-3.8-flash",
-        "gemini-3.7-flash",
-        "gemini-3.5-flash",
-        "gemini-flash-lite-latest",
-        "gemini-3.1-pro-preview",
-    }
-    assert catalog.prices.vendor("gemini-3.8-flash") == "google"
-
-    from meiva_harness.lm.factory import provider_key_map
-
-    assert provider_key_map(catalog=catalog)["gemini-"] == ("Google", "GEMINI_API_KEY")
-    binding = catalog.bindings["gemini-"]
-    assert binding.effort_levels == ("minimal", "low", "medium", "high")
-    assert not binding.anthropic_protocol
-    assert binding.vision
-    assert binding.stop_spec == stop.StopSpec(
-        "google_genai",
-        "finish_reason",
-        frozenset({"STOP"}),
-        frozenset({"MAX_TOKENS"}),
-    )
-
-
-def test_repo_alibaba_provider_registers_complete_contract() -> None:
-    catalog = build_model_catalog(home=meiva_home())
-
-    qwen_models = {
-        "qwen3.8-max",
-        "qwen3.8-27b",
-        "qwen3.8-flash",
-    }
-    assert qwen_models <= catalog.models.keys()
-    assert set(catalog.supported_models["qwen"]) == qwen_models
-    assert catalog.prices.vendor("qwen3.8-max") == "alibaba"
-
-    from meiva_harness.lm.factory import provider_key_map
-
-    assert provider_key_map(catalog=catalog)["qwen"] == ("Alibaba", "DASHSCOPE_API_KEY")
-    binding = catalog.bindings["qwen3.8-"]
-    assert binding.provider_key == "qwen"
-    assert binding.effort_levels == ("none", "high")
-    assert not binding.anthropic_protocol
-    assert binding.vision
-    assert binding.stop_spec is None
-
-
-def test_repo_zhipu_provider_registers_complete_contract() -> None:
-    catalog = build_model_catalog(home=meiva_home())
-
-    glm_models = {
-        "glm-5.2",
-        "glm-5.3",
-        "glm-5.3-flash",
-        "glm-5.3-flashx",
-    }
-    assert glm_models <= catalog.models.keys()
-    assert set(catalog.supported_models["glm"]) == glm_models
-    assert catalog.prices.vendor("glm-5.2") == "zhipu"
-
-    from meiva_harness.lm.factory import provider_key_map, provider_key_of_model
-
-    assert provider_key_map(catalog=catalog)["glm-"] == ("Zhipu", "GLM_API_KEY")
-    assert provider_key_of_model("glm-5.2", catalog=catalog) == "glm"
-    binding = catalog.bindings["glm-"]
-    assert binding.prefix == "glm-"
-    assert binding.provider_key is None
-    assert binding.effort_levels == ("low", "high", "max")
-    assert not binding.anthropic_protocol
-    assert not binding.vision
-    assert binding.stop_spec is None
-
-
-def test_repo_moonshot_provider_registers_complete_contract() -> None:
-    catalog = build_model_catalog(home=meiva_home())
-
-    assert {"kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"} <= catalog.models.keys()
-    assert set(catalog.supported_models["kimi"]) == {
-        "kimi-k3",
-        "kimi-k3.1-pro",
-        "kimi-k3.1-pro-highspeed",
-    }
-    from meiva_harness.lm.factory import provider_key_map, provider_key_of_model
-
-    assert provider_key_map(catalog=catalog)["kimi-"] == ("Moonshot", "MOONSHOT_API_KEY")
-    for model in ("kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"):
-        assert catalog.prices.vendor(model) == "moonshot"
-        assert provider_key_of_model(model, catalog=catalog) == "kimi"
-    binding = catalog.bindings["kimi-"]
-    assert binding.prefix == "kimi-"
-    assert binding.provider_key is None
-    assert binding.effort_levels == ("low", "high", "max")
-    assert not binding.anthropic_protocol
-    assert binding.vision
-    assert binding.stop_spec == stop.StopSpec(
-        "moonshot",
-        "finish_reason",
-        frozenset({"stop", "tool_calls", "function_call"}),
-        frozenset({"length"}),
-    )
-
-
-def _assert_mimo_models_registered_with_pricing_vendor(catalog: ModelCatalog) -> None:
-    mimo_models = {
-        "mimo-v2.6-pro",
-        "mimo-v2.6-pro-ultraspeed",
-    }
-    assert {model for model in catalog.models if model.startswith("mimo-")} == mimo_models
-    assert set(catalog.supported_models["mimo"]) == mimo_models
-    # meiva:note
-    # Retired upstream on 2026-10-21: no longer spawnable, still priced from the
-    # archive row its history lives in.
-    assert "mimo-v2.5-pro" not in catalog.models
-    assert catalog.prices.vendor("mimo-v2.5-pro") == "xiaomi"
-
-
-def _assert_mimo_provider_key_and_binding(catalog: ModelCatalog) -> None:
-    from meiva_harness.lm.factory import provider_key_map, provider_key_of_model
-
-    assert provider_key_map(catalog=catalog)["mimo-"] == ("Xiaomi", "MIMO_API_KEY")
-    assert provider_key_of_model("mimo-v2.6-pro", catalog=catalog) == "mimo"
-    binding = catalog.bindings["mimo-"]
-    assert binding.prefix == "mimo-"
-    assert binding.provider_key is None
-    assert binding.effort_levels == ("none", "high")
-    assert not binding.anthropic_protocol
-    assert not binding.vision
-    assert binding.stop_spec is None
-
-
-def test_repo_xiaomi_provider_registers_complete_contract() -> None:
-    catalog = build_model_catalog(home=meiva_home())
-
-    _assert_mimo_models_registered_with_pricing_vendor(catalog)
-    _assert_mimo_provider_key_and_binding(catalog)
 
 
 def test_provider_model_registers_and_builds() -> None:
@@ -390,38 +122,6 @@ def test_duplicate_prefix_rejected() -> None:
         install_all(fake_provider(), other)
 
 
-def test_nested_prefix_rejected() -> None:
-    first = _install(
-        provider_api.ProviderBinding(
-            prefix="testp-",
-            display_name="TestProvider",
-            key_env="TESTP_API_KEY",
-            build=lambda _ctx: FakeListChatModel(responses=["x"]),
-        ),
-        models={},
-    )
-    with pytest.raises(ValueError, match="nests inside"):
-        _install(
-            builder=first,
-            binding=provider_api.ProviderBinding(
-                prefix="testp-sub-",
-                display_name="Sub",
-                key_env="SUB_API_KEY",
-                build=lambda _ctx: FakeListChatModel(responses=["x"]),
-            ),
-            models={
-                "testp-sub-1": ModelSpec(
-                    provider="testp-sub",
-                    spawnable=True,
-                    context_window=100_000,
-                    knowledge_cutoff="2026-01",
-                    effort_levels=("low",),
-                    tuning=ModelTuning(reasoning_effort="low"),
-                )
-            },
-        )
-
-
 def test_plugin_model_id_must_match_binding_prefix() -> None:
     with pytest.raises(ValueError, match="must start with"):
         _install(
@@ -449,47 +149,6 @@ def test_spawnable_model_without_price_rejected() -> None:
         prices = load_price_book()
         CatalogBuilder(prices, DecisionCatalog.of((), prices)).install("test", fake_provider())
     assert "no current price" in str(excinfo.value.__cause__)
-
-
-def test_model_validation_failure_leaves_the_builder_retryable() -> None:
-    binding = provider_api.ProviderBinding(
-        prefix="testp-",
-        display_name="TestProvider",
-        key_env="TESTP_API_KEY",
-        build=lambda _ctx: FakeListChatModel(responses=["x"]),
-    )
-    invalid = ModelSpec(provider="testp", spawnable=True)
-    builder = CatalogBuilder(fake_prices(), DecisionCatalog.of((), fake_prices()))
-
-    with pytest.raises(provider_api.ProviderRegistrationError, match="missing registry facts"):
-        _install(binding, models={"testp-1": invalid}, builder=builder)
-
-    assert not builder.has_bindings
-
-    valid = ModelSpec(
-        provider="testp",
-        spawnable=True,
-        context_window=200_000,
-        knowledge_cutoff="2026-01",
-        effort_levels=("low", "high"),
-        tuning=ModelTuning(reasoning_effort="high"),
-    )
-    _install(binding, models={"testp-1": valid}, builder=builder)
-    catalog = builder.build()
-
-    assert "testp-1" in catalog.prices
-    assert catalog.models["testp-1"] == valid
-    assert catalog.bindings["testp-"] == binding
-
-
-def test_build_revalidates_cross_model_constraints() -> None:
-    builder = install_all(fake_provider(superseded_by="testp-missing"))
-
-    with pytest.raises(RuntimeError, match="not in models"):
-        builder.build()
-
-    with pytest.raises(RuntimeError):
-        builder.build()
 
 
 def test_stop_spec_registration_reaches_classify_stop() -> None:

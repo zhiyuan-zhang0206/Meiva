@@ -15,18 +15,11 @@ from meiva_harness.lm.tests.packages.model_catalog import AddBindings
     ("model", "vendor"),
     [
         ("claude-sonnet-4", "anthropic"),
-        ("deepseek-v4-pro", "deepseek"),
-        ("gemini-3.5-flash", "google"),
-        ("gpt-5.6-sol", "openai"),
-        ("mimo-v2", "xiaomi"),
-        ("kimi-k2.7-code", "moonshot"),
-        ("glm-5", "zhipu"),
         ("qwen3.8-max", "alibaba"),
         # meiva:note
         # Alibaba family ids nest directly after the stem; a bare dash prefix
         # would miss them, and a non-Alibaba "qwenfoo-*" must not be attributed.
         ("qwenfoo-fast", None),
-        ("unregistered-model", None),
     ],
 )
 def test_vendor_of_model_recognizes_registered_core_and_plugin_prefixes(

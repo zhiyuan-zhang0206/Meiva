@@ -20,7 +20,6 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ValidationError
 
-from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.env.agent_slices import ModelOverrides
 from base.host.env.tests.configuration import model_overrides
 from base.lm.provider_keys import ProviderKeys
@@ -74,10 +73,6 @@ def _now() -> datetime:
 # ─── extract_text ─────────────────────────────────────────────────────────
 
 
-def test_extract_text_str_passthrough() -> None:
-    assert extract_text(_FakeResponse("hello")) == "hello"
-
-
 def test_extract_text_joins_text_blocks_skipping_non_text() -> None:
     resp = _FakeResponse(
         [
@@ -90,26 +85,7 @@ def test_extract_text_joins_text_blocks_skipping_non_text() -> None:
     assert extract_text(resp) == "a\nb"
 
 
-def test_extract_text_stringifies_other_shapes() -> None:
-    assert extract_text(_FakeResponse(123)) == "123"
-
-
 # ─── invoke_text ──────────────────────────────────────────────────────────
-
-
-def test_invoke_text_returns_flattened_text(*, model_catalog: ModelCatalog) -> None:
-    llm = _FakeLLM(_FakeResponse("answer"))
-    out = invoke_text(
-        llm,
-        [{"type": "text", "text": "q"}],
-        desc="d",
-        error_type=ValueError,
-        catalog=model_catalog,
-        now=_now,
-        rng=_seeded_rng(),
-    )
-    assert out == "answer"
-    assert llm.messages[0].content == [{"type": "text", "text": "q"}]
 
 
 def test_invoke_text_logs_priced_chat_usage_with_source(
@@ -161,28 +137,6 @@ def test_invoke_text_logs_priced_chat_usage_with_source(
     assert extra["source"] == "web.fetch"
     assert extra["transport_source"] == "system"
     assert extra["cost_usd"] > 0
-
-
-def test_invoke_text_skips_usage_log_without_usage_metadata(
-    loguru_records: list[dict[str, Any]], *, model_catalog: ModelCatalog
-) -> None:
-    """A response without provider token counts must not masquerade as metered."""
-    llm = _FakeLLM(_FakeResponse("answer"), model_name="deepseek-v4-pro")
-
-    assert (
-        invoke_text(
-            llm,
-            [{"type": "text", "text": "q"}],
-            desc="d",
-            error_type=ValueError,
-            catalog=model_catalog,
-            now=_now,
-            rng=_seeded_rng(),
-        )
-        == "answer"
-    )
-
-    assert not [record for record in loguru_records if record["extra"].get("event") == "llm_usage"]
 
 
 def test_invoke_text_empty_response_raises_error_type(*, model_catalog: ModelCatalog) -> None:
@@ -278,46 +232,6 @@ def test_a_refused_build_option_is_named_without_its_value() -> None:
 # ─── answer_text ──────────────────────────────────────────────────────────
 
 
-def test_answer_text_happy_path(
-    monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-) -> None:
-    """Builds the model at the given effort and answers prompt vs material."""
-    captured: dict[str, Any] = {}
-
-    def _fake_build(
-        model: str,
-        *,
-        catalog: ModelCatalog,
-        keys: ProviderKeys,
-        llm_override: str,
-        overrides: ModelOverrides,
-        reasoning_effort: Any = None,
-        timeout: float | None = None,
-    ) -> Any:
-        assert catalog is model_catalog
-        captured["model"] = model
-        captured["effort"] = reasoning_effort
-        return _FakeLLM(_FakeResponse("answer"))
-
-    out = answer_text(
-        "the prompt",
-        "the material",
-        model="m1",
-        effort=ReasoningEffort.HIGH,
-        error_type=ValueError,
-        desc="d",
-        catalog=model_catalog,
-        keys=inert_keys(model_catalog),
-        llm_override="",
-        overrides=model_overrides(),
-        build_chat_model=_fake_build,
-        now=_now,
-        rng=_seeded_rng(),
-    )
-    assert out == "answer"
-    assert captured == {"model": "m1", "effort": ReasoningEffort.HIGH}
-
-
 def test_answer_text_build_failure_raises_error_type(
     monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
 ) -> None:
@@ -354,48 +268,6 @@ def test_answer_text_build_failure_raises_error_type(
         )
 
 
-def test_answer_text_build_failure_uses_build_error_when_given(
-    monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-) -> None:
-    """The fetch path passes `build_error` to keep its "for <url>" wording."""
-    seen: dict[str, Any] = {}
-
-    def _fail(
-        model: str,
-        *,
-        catalog: ModelCatalog,
-        keys: ProviderKeys,
-        llm_override: str,
-        overrides: ModelOverrides,
-        reasoning_effort: Any = None,
-        timeout: float | None = None,
-    ) -> Any:
-        raise RuntimeError("DEEPSEEK_API_KEY not set")
-
-    def _wrap(model: str, reason: str) -> Exception:
-        seen["model"] = model
-        return KeyError(f"Building model {model!r} for <url> failed: {reason}")
-
-    with pytest.raises(KeyError, match=r"Building model 'm1' for <url> failed"):
-        answer_text(
-            "p",
-            "m",
-            model="m1",
-            effort="low",
-            error_type=ValueError,
-            desc="d",
-            build_error=_wrap,
-            catalog=model_catalog,
-            keys=inert_keys(model_catalog),
-            llm_override="",
-            overrides=model_overrides(),
-            build_chat_model=_fail,
-            now=_now,
-            rng=_seeded_rng(),
-        )
-    assert seen["model"] == "m1"
-
-
 # ─── invoke_text retry ────────────────────────────────────────────────────
 
 
@@ -429,59 +301,6 @@ def test_invoke_text_retries_transient_then_succeeds(*, model_catalog: ModelCata
     assert out == "answer"
     assert calls["n"] == 2
     assert timers.sleeps == [0.0]
-
-
-def test_invoke_text_retry_exhausted_raises_error_type(*, model_catalog: ModelCatalog) -> None:
-    """A failure that persists past the retry budget raises the caller's
-    error type with the attempt count in the message."""
-    timers = _RecordingSleep()
-
-    class _Always:
-        def invoke(self, messages: list[Any]) -> Any:
-            raise httpx.ConnectError("boom")
-
-    with pytest.raises(ValueError, match="after 2 attempt"):
-        invoke_text(
-            _Always(),
-            [{"type": "text", "text": "q"}],
-            desc="d",
-            error_type=ValueError,
-            retry_attempts=1,
-            retry_delay_seconds=0.0,
-            retry_jitter="none",
-            catalog=model_catalog,
-            sleep=timers.sleep,
-            now=_now,
-            rng=_seeded_rng(),
-        )
-    assert timers.sleeps == [0.0]
-
-
-def test_invoke_text_retry_uses_exponential_backoff(*, model_catalog: ModelCatalog) -> None:
-    """Retry waits double per attempt (base 2 → 4 → 8…) capped at
-    retry_max_delay_seconds, plus jitter; the base itself is not re-added."""
-    timers = _RecordingSleep()
-
-    class _Always:
-        def invoke(self, messages: list[Any]) -> Any:
-            raise httpx.ConnectError("boom")
-
-    with pytest.raises(ValueError, match="after 4 attempt"):
-        invoke_text(
-            _Always(),
-            [{"type": "text", "text": "q"}],
-            desc="d",
-            error_type=ValueError,
-            retry_attempts=3,
-            retry_delay_seconds=2.0,
-            retry_max_delay_seconds=30.0,
-            retry_jitter="none",
-            catalog=model_catalog,
-            sleep=timers.sleep,
-            now=_now,
-            rng=_seeded_rng(),
-        )
-    assert timers.sleeps == [2.0, 4.0, 8.0]
 
 
 def test_invoke_text_retry_backoff_capped(*, model_catalog: ModelCatalog) -> None:

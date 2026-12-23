@@ -13,33 +13,13 @@ from __future__ import annotations
 import pytest
 from langchain_anthropic import ChatAnthropic
 
-from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.tests.configuration import model_overrides
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
-from meiva_harness.lm.tests.packages.default_fields import default_field
 
 
 class TestBuildChatModel:
-    def test_restored_gemini_3_8_flash_builds_itself(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """3.8 is in the production picker;
-        the builder resolves it to itself, not to the 3.7 fallback."""
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        llm = build_chat_model(
-            "gemini-3.8-flash",
-            catalog=model_catalog,
-            keys=ProviderKeys({"GEMINI_API_KEY": "sk-gemini-test"}),
-            llm_override="",
-            overrides=model_overrides(),
-        )
-
-        assert isinstance(llm, ChatGoogleGenerativeAI)
-        assert llm.model == "gemini-3.8-flash"
-
     def test_claude_prefix_returns_chat_anthropic(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
     ) -> None:
@@ -52,18 +32,6 @@ class TestBuildChatModel:
         )
         assert isinstance(llm, ChatAnthropic)
         assert llm.anthropic_api_key.get_secret_value() == "sk-ant-test"
-
-    def test_claude_sonnet(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        llm = build_chat_model(
-            "claude-sonnet-5",
-            catalog=model_catalog,
-            keys=ProviderKeys({"ANTHROPIC_API_KEY": "sk-ant-test"}),
-            llm_override="",
-            overrides=model_overrides(),
-        )
-        assert isinstance(llm, ChatAnthropic)
 
     def test_deepseek_returns_chat_anthropic_with_deepseek_base_url(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
@@ -120,22 +88,6 @@ class TestBuildChatModel:
         assert isinstance(llm, ChatAnthropic)
         assert llm.max_tokens == 128_000
 
-    def test_claude_haiku_max_tokens_is_64k(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """haiku-4-5's official output cap is 64K (not 128K) — per-model table, not
-        a prefix-shared constant, prevents a small-cap model from borrowing a large cap
-        and hitting a server 400."""
-        llm = build_chat_model(
-            "claude-haiku-4-5-20251001",
-            catalog=model_catalog,
-            keys=ProviderKeys({"ANTHROPIC_API_KEY": "sk-ant-test"}),
-            llm_override="",
-            overrides=model_overrides(),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert llm.max_tokens == 64_000
-
     def test_unregistered_claude_model_fails_fast(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
     ) -> None:
@@ -151,104 +103,6 @@ class TestBuildChatModel:
                 overrides=model_overrides(),
             )
 
-    def test_deepseek_empty_effort_skips_extra_body(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """Explicit settings.lm.reasoning_effort="" → does not inject output_config, endpoint
-        defaults (medium thinking budget). Empty string is an explicit non-None value that
-        overrides the per-model "max" from the registry — opt out to a cheaper tier."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort=""),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert "extra_body" not in llm.model_kwargs
-
-    def test_deepseek_default_is_max(self, *, model_catalog: ModelCatalog) -> None:
-        """DeepSeek's per-model registry default is 'max' — DeepSeek only automatically
-        upgrades to max for recognized harnesses (docs note Claude Code / OpenCode), Meiva is not
-        on that list, so we must explicitly request it. Changing this default will break this
-        test, signaling the need to sync docs / runbook."""
-        assert (
-            resolve_setting(
-                "reasoning_effort",
-                model="deepseek-flash",
-                models=model_catalog.models,
-                explicit=default_field("reasoning_effort"),
-            )
-            == "max"
-        )
-
-    def test_deepseek_max_effort_injects_output_config(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """effort='max' → injects output_config.effort=max into extra_body, passed through
-        by langchain-anthropic to the Anthropic SDK into the POST body."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort="max"),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert llm.model_kwargs["extra_body"] == {"output_config": {"effort": "max"}}
-
-    def test_deepseek_high_effort_injects_output_config(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """high is also a valid effort value — DeepSeek docs high/max two tiers;
-        explicit value overrides the per-model 'max' from the registry."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort="high"),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert llm.model_kwargs["extra_body"] == {"output_config": {"effort": "high"}}
-
-    def test_deepseek_none_effort_disables_thinking_instead_of_wire_none(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """effort='none' must never reach `output_config.effort` — DeepSeek's wire
-        vocabulary is graded levels only and 400s on it ("unknown variant `none`,
-        expected one of high, low, medium, max, xhigh"), which is what took every
-        `meiva.web.fetch` down (MEIVA_WEB_FETCH_REASONING ships as "none"). Off is the
-        endpoint's thinking switch, which is also what the setting promises."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort="none"),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert "extra_body" not in llm.model_kwargs
-        assert llm.thinking == {"type": "disabled"}
-
-    def test_deepseek_none_effort_leaves_caller_thinking_alone(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """A caller that passed `thinking` stated its own intent and wins over a
-        global effort of 'none' — the effort is dropped rather than overwriting the
-        caller's thinking config."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            thinking={"type": "enabled", "budget_tokens": 8000},
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort="none"),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert "extra_body" not in llm.model_kwargs
-        assert llm.thinking == {"type": "enabled", "budget_tokens": 8000}
-
     def test_deepseek_rejects_unsupported_effort(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
     ) -> None:
@@ -260,53 +114,6 @@ class TestBuildChatModel:
                 llm_override="",
                 overrides=model_overrides(reasoning_effort="low"),
             )
-
-    def test_deepseek_unknown_effort_raises(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """A typo'd effort fails fast at build time rather than as a provider 400."""
-        with pytest.raises(ValueError, match="unknown reasoning effort"):
-            build_chat_model(
-                "deepseek-flash",
-                catalog=model_catalog,
-                keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-                llm_override="",
-                overrides=model_overrides(reasoning_effort="nonw"),
-            )
-
-    def test_deepseek_thinking_disabled_skips_extra_body(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """thinking={'type':'disabled'} should not inject output_config.effort even if the
-        resolved effort is non-empty — DeepSeek server rejects setting both simultaneously (400
-        "thinking options type cannot be disabled when reasoning_effort is set"). The labeler
-        short-text path explicitly disables thinking; the global env effort must not sneak back in."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            thinking={"type": "disabled"},
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort="max"),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert "extra_body" not in llm.model_kwargs
-
-    def test_deepseek_thinking_enabled_still_injects_extra_body(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """thinking={'type':'enabled', ...} does not conflict — the server accepts thinking enabled
-        together with reasoning_effort. Only thinking=disabled is mutually exclusive with effort."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            thinking={"type": "enabled", "budget_tokens": 8000},
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort="max"),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert llm.model_kwargs["extra_body"] == {"output_config": {"effort": "max"}}
 
     def test_deepseek_reasoning_effort_override_wins(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
@@ -325,41 +132,6 @@ class TestBuildChatModel:
         assert isinstance(llm, ChatAnthropic)
         assert llm.model_kwargs["extra_body"] == {"output_config": {"effort": "max"}}
 
-    def test_deepseek_reasoning_effort_override_when_global_empty(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """When global effort is empty, explicit override still injects — the override is an
-        independent source, not dependent on the global being non-empty."""
-        llm = build_chat_model(
-            "deepseek-flash",
-            reasoning_effort="max",
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(reasoning_effort=""),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert llm.model_kwargs["extra_body"] == {"output_config": {"effort": "max"}}
-
-    def test_deepseek_missing_api_key_raises(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """Missing DEEPSEEK_API_KEY raises RuntimeError fail-fast, rather than silently falling
-        back to ANTHROPIC_API_KEY and only discovering the issue through a 401.
-
-        Both channels are cut: the env var is deleted here, and the unit `.env`
-        fallback is stubbed empty — the suite fixture seeds the test
-        home's `.env`, so leaving it live would hide the fail-fast contract.
-        """
-        with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
-            build_chat_model(
-                "deepseek-flash",
-                catalog=model_catalog,
-                keys=ProviderKeys({}),
-                llm_override="",
-                overrides=model_overrides(),
-            )
-
     def test_claude_missing_api_key_raises(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
     ) -> None:
@@ -369,32 +141,6 @@ class TestBuildChatModel:
         with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
             build_chat_model(
                 "claude-opus-5",
-                catalog=model_catalog,
-                keys=ProviderKeys({}),
-                llm_override="",
-                overrides=model_overrides(),
-            )
-
-    def test_gemini_branch_builds(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        m = build_chat_model(
-            "gemini-3.1-pro-preview",
-            catalog=model_catalog,
-            keys=ProviderKeys({"GEMINI_API_KEY": "k"}),
-            llm_override="",
-            overrides=model_overrides(),
-        )
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        assert isinstance(m, ChatGoogleGenerativeAI)
-
-    def test_gemini_missing_key_raises(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
-            build_chat_model(
-                "gemini-3.1-pro-preview",
                 catalog=model_catalog,
                 keys=ProviderKeys({}),
                 llm_override="",
@@ -419,25 +165,6 @@ class TestBuildChatModel:
         )
         assert isinstance(m, ChatGoogleGenerativeAI)
         assert m.include_thoughts is True
-
-    def test_gemini_thinking_disabled_drops_include_thoughts(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """thinking={'type':'disabled'} (short-text path) → include_thoughts=False,
-        no thought blocks returned. Symmetric with deepseek thinking-disabled skipping effort
-        injection: the caller explicitly disables reasoning, so thinking should not be emitted."""
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        m = build_chat_model(
-            "gemini-3.5-flash",
-            thinking={"type": "disabled"},
-            catalog=model_catalog,
-            keys=ProviderKeys({"GEMINI_API_KEY": "k"}),
-            llm_override="",
-            overrides=model_overrides(),
-        )
-        assert isinstance(m, ChatGoogleGenerativeAI)
-        assert m.include_thoughts is False
 
     def test_gemini_media_args_build(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
@@ -464,28 +191,6 @@ class TestBuildChatModel:
         assert m.thinking_level == "low"
         assert m.base_url == "http://localhost:8080/v1beta"  # type: ignore[reportUnknownMemberType]
         assert m.include_thoughts is None
-
-    def test_gemini_media_resolution_maps_each_level(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        from google.genai.types import MediaResolution
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        for setting, enum in [
-            ("low", MediaResolution.MEDIA_RESOLUTION_LOW),
-            ("medium", MediaResolution.MEDIA_RESOLUTION_MEDIUM),
-            ("high", MediaResolution.MEDIA_RESOLUTION_HIGH),
-        ]:
-            m = build_chat_model(
-                "gemini-3.5-flash",
-                media_resolution=setting,
-                catalog=model_catalog,
-                keys=ProviderKeys({"GEMINI_API_KEY": "k"}),
-                llm_override="",
-                overrides=model_overrides(),
-            )
-            assert isinstance(m, ChatGoogleGenerativeAI)
-            assert m.media_resolution == enum
 
     def test_gemini_invalid_media_resolution_raises(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog

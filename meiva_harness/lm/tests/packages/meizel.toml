@@ -4,5 +4,5 @@ exports = ["builtin_skills.py", "default_fields.py", "lm", "model_catalog.py", "
 "conftest.py" = ["model_catalog.py"]
 "lm" = ["default_fields.py", "model_catalog.py"]
 "model_owner.py" = ["model_catalog.py"]
-"providers" = ["default_fields.py", "lm", "model_catalog.py"]
+"providers" = ["lm", "model_catalog.py"]
 "test_composer_commands.py" = ["composer_inputs.py"]

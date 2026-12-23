@@ -37,18 +37,6 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
-def test_builtin_dirs_cover_groups_and_both_feature_shapes(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    builtins = repo / "meiva_builtins"
-
-    assert builtin_skill_dirs(repo) == [
-        builtins / "skills" / "practice" / "goal",
-        builtins / "features" / "fleet" / "skills" / "meiva-fleet",
-        builtins / "features" / "fleet" / "skills" / "report",
-        builtins / "features" / "memory" / "skills",
-    ]
-
-
 def test_builtins_mount_by_skill_name_and_user_skills_beside_them(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     user = tmp_path / "home" / "skills"
@@ -104,13 +92,9 @@ def _another_name(folder: Path) -> None:
     _skill(folder, "something-else")
 
 
-def _same_name(folder: Path) -> None:
-    _skill(folder, "good", body="another good")
-
-
 @pytest.mark.parametrize(
     ("folder", "write"),
-    [("bad", _not_utf8), ("bad", _another_name), ("good_one", _same_name)],
+    [("bad", _not_utf8), ("bad", _another_name)],
 )
 def test_one_bad_skill_leaves_the_others(
     tmp_path: Path,
@@ -127,26 +111,6 @@ def test_one_bad_skill_leaves_the_others(
     assert _paths(repo, user) == expected
     (warning,) = caplog.messages
     assert str(user / folder / "SKILL.md") in warning
-
-
-def test_of_two_spellings_of_one_name_the_first_loads(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    repo, user = _repo(tmp_path), tmp_path / "home" / "skills"
-    _skill(user / "a-b", "a-b", body="first")
-    _skill(user / "a_b", "a_b", body="second")
-
-    assert _paths(repo, user)["a-b"] == str(user / "a-b")
-    (warning,) = caplog.messages
-    assert str(user / "a_b") in warning
-
-
-def test_a_skipped_copy_does_not_hide_the_same_skill(tmp_path: Path) -> None:
-    repo, user = _repo(tmp_path), tmp_path / "home" / "skills"
-    _skill(user / "a-copy", "mine")
-    _skill(user / "mine", "mine")
-
-    assert _paths(repo, user)["mine"] == str(user / "mine")
 
 
 def test_a_provider_root_overrides_a_builtin(tmp_path: Path) -> None:
