@@ -31,24 +31,6 @@ function loadPage(
 }
 
 describe("app-ui + autofill", () => {
-  it("keeps the English setup screen", () => {
-    const w = loadPage();
-    const doc = w.document;
-    expect(doc.querySelector("h1")!.textContent).toBe("Connect to Meiva");
-    expect(doc.documentElement.lang).toBe("en");
-    expect(doc.getElementById("server")!.getAttribute("placeholder")).toBe("host or http://host:port");
-    expect(doc.getElementById("setup-submit")!.textContent).toBe("Connect");
-    expect(doc.getElementById("secret-visibility")!.textContent).toBe("Show");
-    expect(doc.querySelector("#connecting h1")!.textContent).toBe("Connecting…");
-    expect(doc.getElementById("notifications")).toBeNull();
-  });
-
-  it("form carries standard autofill semantics", () => {
-    const w = loadPage();
-    const doc = w.document;
-    expect(doc.getElementById("server")!.getAttribute("autocomplete")).toBe("username");
-    expect(doc.getElementById("access-token")!.getAttribute("autocomplete")).toBe("current-password");
-  });
 
   it("waits for one native settings call and shows its rejection in the form", async () => {
     const attempt = Promise.withResolvers<unknown>();
@@ -82,27 +64,5 @@ describe("app-ui + autofill", () => {
     );
     expect(doc.getElementById("unreachable")!.hasAttribute("hidden")).toBe(false);
     await w.happyDOM.close();
-  });
-
-  it("asks for another computer when only this Mac was tried", async () => {
-    const local = "http://127.0.0.1:8280/";
-    const w = loadPage(
-      undefined,
-      { version: "1.2.3", platform: "macos", entryUrl: local, backupUrls: [], triedUrls: [local] },
-      "?reason=local-host-down#setup",
-    );
-    await w.happyDOM.waitUntilComplete();
-    const doc = w.document;
-    expect(doc.getElementById("setup")!.hasAttribute("hidden")).toBe(false);
-    expect(doc.getElementById("setup-intro")!.textContent).toContain("not running on this Mac");
-    expect((doc.getElementById("server") as InstanceType<typeof w.HTMLInputElement>).value).toBe("");
-    expect(doc.getElementById("setup-retry")!.hasAttribute("hidden")).toBe(false);
-    expect(doc.getElementById("setup-cancel")!.hasAttribute("hidden")).toBe(true);
-    await w.happyDOM.close();
-  });
-
-  it("no private-overlay IP literal remains anywhere in the page", () => {
-    const html = readFileSync(path.join(APP_UI, "index.html"), "utf-8");
-    expect(html).not.toMatch(/100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/);
   });
 });

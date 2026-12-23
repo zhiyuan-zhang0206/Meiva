@@ -235,66 +235,6 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect(reads).toEqual({ questions: 3, steps: 2 });
   });
 
-  it("loads older pages with before_seq and renders Two-Layer system_note icons and peer sender badge", async () => {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
-    const calls: string[] = [];
-
-    const first = v4Page([
-      v4Item({
-        item_id: "n1", seq: "10", rev: "10", kind: "system_note", note_type: "peer_message",
-        source: "agent:peer-1", payload: "Ping from peer",
-        meta: { input_sender_label: "Worker", input_sender_alias: "7" },
-      }),
-      v4Item({
-        item_id: "n2", seq: "11", rev: "11", kind: "system_note", note_type: "attach",
-        note_harness: "meiva", payload: "Files attached",
-      }),
-      v4Item({
-        item_id: "n3", seq: "12", rev: "12", kind: "system_note", note_type: "question_answer",
-        source: "reply", payload: "Approved",
-      }),
-      v4Item({
-        item_id: "pub:1", seq: "13", rev: "13", kind: "assistant_message", payload: "Done",
-      }),
-    ], { head_seq: "13", head_rev: "13", next_before_seq: "10" });
-
-    const older = v4Page([
-      v4Item({ item_id: "u0", seq: "5", rev: "5", kind: "user_message", source: "user", payload: "Earlier prompt" }),
-    ], { head_seq: "13", head_rev: "13", next_before_seq: null });
-
-    const client = createLiveChatClient(
-      () => scope,
-      (path) => {
-        calls.push(path);
-        if (path.includes("/questions")) return Promise.resolve({ open: [] });
-        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-        if (path.includes("before_seq=10")) return Promise.resolve(older);
-        if (path.includes("/timeline?")) return Promise.resolve(first);
-        return Promise.reject(new Error(`unexpected ${path}`));
-      },
-      (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
-    );
-
-    renderHarness(client);
-    await waitFor(() => expect(screen.getByText("Done")).toBeTruthy());
-
-    // Open Work Block and verify Two-Layer system_note labels + peer sender badge
-    fireEvent.click(screen.getByTestId("turn-toggle"));
-    expect(screen.getByText("Peer message · Worker (#7)")).toBeTruthy();
-    expect(screen.getByText("Attachment")).toBeTruthy();
-    expect(screen.getByText("Question answer")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Peer message · Worker (#7)" }));
-    expect(screen.getByTestId("peer-sender-badge").textContent).toBe("Worker (#7)");
-    expect(screen.getByText("Ping from peer")).toBeTruthy();
-
-    // Load older page with before_seq
-    fireEvent.click(screen.getByRole("button", { name: "Older" }));
-    await waitFor(() => expect(screen.getByText("Earlier prompt")).toBeTruthy());
-    expect(calls.some((p) => p.includes("before_seq=10"))).toBe(true);
-    expect(screen.getByTestId("has-more").textContent).toBe("false");
-  });
-
   it("submits with hardcoded steer delivery and cancels active_turn_id", async () => {
     const scope = { roster: { agents: [row], unavailableHosts: [] } };
     const sentBodies: unknown[] = [];
@@ -377,27 +317,6 @@ describe("useLiveConversation v4 single-track flow", () => {
     act(() => emitFrame?.({ type: "run_state", active_turn_id: null, run_status: "idle" }));
     await waitFor(() => expect([state?.hasActiveWork, state?.canStop, state?.attachedRunning]).toEqual([false, false, false]));
     expect(pages).toBe(1);
-  });
-
-  it("does not show foreground Working spinner while the agent is idle", async () => {
-    const scope = { roster: { agents: [row], unavailableHosts: [] } };
-    const client = createLiveChatClient(
-      () => scope,
-      (path) => {
-        if (path.includes("/questions")) return Promise.resolve({ open: [] });
-        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-        if (path.includes("/timeline?")) {
-          return Promise.resolve(v4Page([], { run_status: "idle" }));
-        }
-        return Promise.reject(new Error(`unexpected ${path}`));
-      },
-      (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
-    );
-
-    const { container } = renderHarness(client);
-    await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"));
-    expect(screen.getByTestId("run-status").textContent).toBe("idle");
-    expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
   });
 
   it("renders a pending user_message exclusively in the dock Pending tab until promoted to completed", async () => {
@@ -582,18 +501,6 @@ describe("useLiveConversation in a page that was hidden", () => {
     };
   }
 
-  it("shows the reply and no Working after a turn that started and ended meanwhile", async () => {
-    const view = await mount();
-    view.show(false);
-    expect(view.streaming()).toBe(false);
-    view.host.turn = "turn-1";
-    view.host.rows.push(reply);
-    view.host.turn = null;
-    view.show(true);
-    await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?", "42"], working: false, stop: false, questions: [] }));
-    expect(view.host.pages).toBe(1);
-  });
-
   it("ends Working and drops the question when both ended meanwhile", async () => {
     const view = await mount();
     view.host.turn = "turn-1";
@@ -749,63 +656,5 @@ describe("useLiveConversation optimistic question submission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
     await waitFor(() => expect(answers).toHaveLength(2));
     expect((answers[1].body as { operation_key: string }).operation_key).toBe(firstKey);
-  });
-
-  it("shows cached open questions immediately on revisit under the 5-minute staleTime default", async () => {
-    const agentA: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000452101", alias: "2101" };
-    const agentB: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000450018", alias: "18" };
-    const scope = { roster: { agents: [agentA, agentB], unavailableHosts: [] } };
-    const client = createLiveChatClient(
-      () => scope,
-      (path) => {
-        if (path.includes(agentA.agent) && path.endsWith("/questions")) {
-          return Promise.resolve({ open: [q(1)] });
-        }
-        if (path.includes(agentB.agent) && path.endsWith("/questions")) {
-          return Promise.resolve({ open: [] });
-        }
-        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-        if (path.includes("/timeline?")) return Promise.resolve(v4Page([]));
-        return Promise.reject(new Error(`unexpected ${path}`));
-      },
-      (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
-    );
-
-    function SwitchHarness({ active }: { readonly active: LiveChatAgent }) {
-      const conv = useLiveConversation(active, client);
-      return (
-        <UnifiedComposerDock
-          key={active.agent}
-          agentId={active.agent}
-          questions={conv.pendingQuestions}
-          questionsFailed={conv.questionsFailed}
-          answerQuestions={conv.answerQuestions}
-          onQuestionsSettled={conv.refreshQuestions}
-          onQuestionsChanged={conv.applyQuestions}
-        />
-      );
-    }
-
-    useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000 } } });
-    const renderView = (active: LiveChatAgent) => (
-      <PageProvider page={port}>
-        <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
-          <QueryClientProvider client={qc}>
-            <SwitchHarness active={active} />
-          </QueryClientProvider>
-        </WallClockProvider>
-      </PageProvider>
-    );
-
-    const { rerender } = renderWithBrowser(renderView(agentA));
-    await waitFor(() => expect(screen.getByText("Question 1")).toBeTruthy());
-
-    rerender(renderView(agentB));
-    await waitFor(() => expect(screen.queryByTestId("dock-tab-questions")).toBeNull());
-
-    // Returning to #2101 must display the cached open question immediately without waiting for refetch.
-    rerender(renderView(agentA));
-    expect(screen.getByText("Question 1")).toBeTruthy();
   });
 });

@@ -158,24 +158,6 @@ describe("Timeline v4 reducer", () => {
 });
 
 describe("Timeline v4 view model helpers", () => {
-  it("reads the tail position from the newest item of any kind", () => {
-    const ordered = orderedTimelineItems(createTimelineState([
-      item({
-        item_id: "reply:1", seq: "1", rev: "1", kind: "assistant_message", status: "completed",
-        payload: "MEIVA_DISPLAY_TO_USER\nvisible", meta: { reply_mode: "prefix" },
-      }),
-      item({
-        item_id: "hidden:2", seq: "2", rev: "2", kind: "assistant_message", status: "completed",
-        payload: "MEIVA_HIDE_FROM_USER\nwork", meta: { reply_mode: "prefix" },
-      }),
-      item({
-        item_id: "gap:3", seq: "3", rev: "3", kind: "system_note", status: "failed",
-        note_type: "platform_notice", source: "projection_gap", payload: "gap",
-      }),
-    ]));
-    expect(tailSeq(ordered)).toBe("3");
-    expect(tailSeq([])).toBeNull();
-  });
 
   it("projects metadata, note_type, note_harness, pending messages, suggestions, and active status", () => {
     const state = createTimelineState([

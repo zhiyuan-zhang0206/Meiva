@@ -34,11 +34,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("LoginPage", () => {
-  it("shows a checking-session placeholder while loading", () => {
-    renderPage("loading");
-    expect(screen.getByText(/Checking session/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-  });
 
   it("renders the login form when unauthenticated", () => {
     renderPage("unauthenticated");

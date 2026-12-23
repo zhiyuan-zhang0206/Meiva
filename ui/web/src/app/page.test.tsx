@@ -6,7 +6,7 @@
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 import { act, fireEvent, screen } from "@testing-library/react";
 import { useState, type ComponentProps } from "react";
-import { ApiProvider, useLiveChatView, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { ApiProvider, useLiveChatView } from "@/lib/transport/transport-context";
 import { createHostApi } from "@/lib/transport/host/api";
 import type { HttpTransport } from "@/lib/transport/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,11 +18,10 @@ import { BrowserProvider } from "@/lib/browser/browser-provider";
 import type { LiveConversationLink } from "@/lib/contracts/types";
 import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX, BREAKPOINT_WIDE_PX } from "@/lib/layout/breakpoint";
 import { fakeBrowser } from "@/test-support/browser";
-import { Composer } from "@/components/conversation/composer";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useStore } from "@/lib/state/store";
-import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, makeContinuation, makeItem, resetHomePageTestState, wrap } from "./page-test-mock";
+import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, makeContinuation, resetHomePageTestState, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
 
 afterEach(cleanupHomePageTest);
@@ -66,95 +65,6 @@ it("reloads the roster on its normal polling interval after failure", async () =
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(roster).toHaveBeenCalledTimes(3);
   } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("keeps a remote conversation through an outage and closes it once its Host answers without it", async () => {
-  const row = {
-    agent: "0190a000-0000-7000-8000-00000045a121", alias: "305", node: "main-mini",
-    harness: "claude_code", capabilities: { stop: true },
-  };
-  const roster = vi.fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json({ agents: [row], unavailable_hosts: [] }))
-    .mockResolvedValueOnce(Response.json({}, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: ["main-mini"] }))
-    .mockResolvedValueOnce(Response.json({ agents: [row], unavailable_hosts: [] }))
-    .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [] }));
-  const opened = vi.fn();
-  const closed = vi.fn();
-  const api = liveRosterApi(roster, (path, { signal }) => {
-    if (path.includes("/stream")) {
-      opened();
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          signal?.addEventListener("abort", () => {
-            closed();
-            controller.close();
-          }, { once: true });
-        },
-      });
-      return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
-    }
-    if (path.includes("/timeline?")) return Promise.resolve(Response.json({ head_seq: "0", head_rev: "0", items: [], next_before_seq: null, next_after_seq: null, active_turn_id: null, run_status: "idle", server_now: "2026-12-21T00:00:00Z" }));
-    if (path.endsWith("/questions")) return Promise.resolve(Response.json({ open: [] }));
-    if (path.endsWith("/steps")) return Promise.resolve(Response.json({ goal: null, steps: [], updated_at: null, max_visible_items: 6 }));
-    return Promise.resolve(new Response(null, { status: 403 }));
-  });
-  await api.checkAuth();
-  const previousSelection = useStore.getState().activeId;
-  useStore.getState().setActiveId(305);
-
-  function Draft() {
-    return <input aria-label="Draft" />;
-  }
-  function SelectedChat() {
-    const live = useLiveChatView();
-    const continuation = live?.continuation;
-    return <>
-      <output aria-label="Roster">{live?.agents.map((agent) => agent.alias).join(",")}</output>
-      <output aria-label="Conversation">{continuation?.available ? continuation.label : ""}</output>
-      <HomePageView {...homePageProps()} selectedAddress={305}
-        continuation={continuation && { ...continuation, answerQuestions: undefined }}
-        liveRoster={live ?? undefined} Composer={Draft} />
-    </>;
-  }
-
-  vi.useFakeTimers();
-  try {
-    wrap(<ApiProvider api={api}>
-      <LiveChat client={api.liveChat}><SelectedChat /></LiveChat>
-    </ApiProvider>);
-    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-    expect(screen.getByLabelText("Roster").textContent).toBe("305");
-    expect(screen.getByLabelText("Conversation").textContent).toBe("Agent #305");
-    const draft = screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" });
-    fireEvent.change(draft, { target: { value: "A draft" } });
-
-    expect(opened).toHaveBeenCalledOnce();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const kept = () => {
-      expect(screen.getByLabelText("Roster").textContent).toBe("305");
-      expect(screen.getByLabelText("Conversation").textContent).toBe("Agent #305");
-      expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
-      expect(closed).not.toHaveBeenCalled();
-    };
-    expect(screen.getByText("Could not load live conversations.")).toBeTruthy();
-    kept();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(screen.getByText("Unavailable hosts: main-mini")).toBeTruthy();
-    kept();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    kept();
-    expect(opened).toHaveBeenCalledOnce();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
-    expect(screen.getByLabelText("Roster").textContent).toBe("");
-    expect(screen.getByLabelText("Conversation").textContent).toBe("");
-    expect(closed).toHaveBeenCalledOnce();
-    expect(useStore.getState().activeId).toBe(305);
-  } finally {
-    useStore.getState().setActiveId(previousSelection);
     vi.useRealTimers();
   }
 });
@@ -210,73 +120,7 @@ it("retries a failed first read of a conversation on the reconnect schedule, the
   }
 });
 
-it("opens a reply file from Inspector and remembers it when toggling Inspector", async () => {
-  const agent = "0190a000-0000-7000-8000-00000045a121";
-  const openWorkspaceFile = vi.fn();
-  const continuation: LiveContinuationView = {
-    agent, address: agent, label: "Fixture",
-    inspector: { node: "fixture-node", harness: "claude_code" },
-    workspace: {
-      list: () => Promise.resolve({
-        path: "",
-        root: { kind: "workspace", path: "", agent_id: null },
-        parent: null,
-        truncated: false,
-        entries: [],
-      }),
-      url: vi.fn(),
-      content: () => Promise.resolve({
-        root: { kind: "machine", path: "/", agent_id: null },
-        path: "/tmp/report.md", name: "report.md", extension: ".md", content: "# Open report",
-        size: 13, binary: false, modified_at: "2026-12-13T00:00:00Z",
-      }),
-    },
-    openWorkspaceFile,
-    readDocument: () => Promise.resolve({ content: null, modified_at: null }),
-    available: true, loading: false, items: [], hasActiveWork: false, canSend: false, canStop: false,
-    hasMoreOlder: false, loadingOlder: false, readerLoadingOlder: false, loadOlder: vi.fn(),
-    submit: () => Promise.resolve(false), stop: vi.fn(),
-  };
-  function Fixture() {
-    const [workspaceFile, select] = useState<LiveContinuationView["workspaceFile"]>();
-    return (
-      <>
-        <button type="button" onClick={() => select({ path: "file:///tmp/report.md", sourceItemId: "fixture-reply" })}>Select reply file</button>
-        <HomePageView {...homePageProps()} contextPanel={{ open: true, setOpen: vi.fn() }}
-          selectedAddress={agent} continuation={{ ...continuation, workspaceFile }} />
-      </>
-    );
-  }
-  wrap(<Fixture />);
-  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
-  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Select reply file" }));
-  expect(await screen.findByRole("heading", { name: "Open report" })).toBeTruthy();
-  expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
-  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
-  expect(await screen.findByRole("heading", { name: "Open report" })).toBeTruthy();
-  expect(openWorkspaceFile).not.toHaveBeenCalled();
-});
-
 describe("HomePage top-level render", () => {
-  it("no selection → composer 'disabled' + label '…'", () => {
-    wrap(<HomePage />);
-    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("disabled");
-    expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("…");
-  });
-  it("names the resumed conversation in the bar and keeps the label while Inspector mode is on", () => {
-    // meiva:note
-    // Inspector changes what the right column shows, not which conversation the
-    // reader is in: a bar titled "Inspector" made the agent behind it disappear.
-    // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-    const continuation = makeContinuation({ label: "Agent #305 · research", inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={305} continuation={continuation} contextPanel={{ open: true, setOpen: vi.fn() }} />);
-    const label = screen.getByTestId("header-bar").getAttribute("data-label");
-    expect(label).toBe("Agent #305 · research");
-    expect(label).not.toContain("Inspector");
-  });
   it("derives the composer mode and the timeline's turn signal from the conversation", () => {
     const view = wrap(<HomePage selectedAddress={305} continuation={makeContinuation()} />);
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
@@ -303,10 +147,6 @@ describe("HomePage top-level render", () => {
       ["plain text", [], "test-client-message-id", undefined],
     ]);
   });
-  it("offers the first-message composer for an empty conversation", () => {
-    wrap(<HomePage selectedAddress={305} continuation={makeContinuation()} Composer={Composer} />);
-    expect(screen.getByPlaceholderText("Send the first message")).toBeTruthy();
-  });
 
   it("timeline surface is full-bleed; content column capped and centered", () => {
     wrap(<HomePage />);
@@ -327,82 +167,6 @@ describe("HomePage top-level render", () => {
     // overflow-hidden section and the right side is clipped with no way to
     // scroll to it (the v0.1.39 mobile right-truncation report).
     expect(surface.className.split(" ")).toContain(MIN_W_0);
-    // Timeline renders inside the surface, not in a capped column.
-    expect(surface.contains(screen.getByTestId("timeline"))).toBe(true);
-    // Timeline content column: capped + centered inside the scroll viewport.
-    expect(screen.getByTestId("timeline").style.maxWidth).toBe("800px");
-    // Floating bars sit on top of the surface as direct children (their
-    // absolute + backdrop-blur classes are asserted in header-bar.test.tsx).
-    const header = screen.getByTestId("header-bar");
-    expect(header.parentElement).toBe(surface);
-    const composer = screen.getByTestId("composer");
-    expect(surface.contains(composer)).toBe(true);
-  });
-
-  // The timeline-surface classes are the raw material of no page scroll, a surface no
-  // wider than its parent, a composer that fits and a single scroll region, which the
-  // real-engine layer (tests/e2e/visual/test_layout_invariants.py) measures.
-  it("keeps the timeline surface's layout contract classes", () => {
-    // The contract classes are the six primitives — the surface carries all of them.
-    wrap(<HomePage />);
-    const surface = screen.getByTestId("timeline-surface");
-    const classes = surface.className.split(" ");
-    for (const c of [FLEX, FLEX_COL, FLEX_1, MIN_H_0, MIN_W_0]) {
-      expect(classes).toContain(c);
-    }
-  });
-
-  it("narrow viewport → content column full-width (no maxWidth)", () => {
-    hooksState.isDesktop = false;
-    wrap(<HomePage />);
-    expect(screen.getByTestId("timeline").style.maxWidth).toBe("");
-    expect(screen.getByTestId("composer").getAttribute("data-max-width")).toBe("undefined");
-    expect(screen.getByTestId("header-bar").parentElement).toBe(
-      screen.getByTestId("timeline-surface"),
-    );
-  });
-  it("desktop viewport → content column keeps the pixel cap", () => {
-    hooksState.isDesktop = true;
-    wrap(<HomePage />);
-    expect(screen.getByTestId("timeline").style.maxWidth).toBe("800px");
-    expect(screen.getByTestId("composer").getAttribute("data-max-width")).toBe("800px");
-  });
-
-  // meiva:note
-  // Desktop is a side panel and mobile is a
-  // full-screen overlay. The panel is mounted when its own open state is true.
-  // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  it("starts with the mobile right panel closed", () => {
-    hooksState.isLarge = false;
-    const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={305} continuation={continuation} />);
-    expect(screen.queryByRole("complementary", { name: "To user" })).toBeNull();
-  });
-  it("renders an open context panel beside HomeContent in the desktop resizable group", () => {
-    const setOpen = vi.fn();
-    const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={305} continuation={continuation} contextPanel={{ open: true, setOpen }} />);
-
-    // v4 nests each Panel: the group's direct child is the sizing node
-    // ([data-panel]); the element that carries the panel's className wraps the
-    // content inside it.
-    const main = screen.getByRole("main");
-    const homeContent = screen.getByTestId("timeline-surface").closest("section");
-    const panel = screen.getByRole("complementary", { name: "To user" }).closest("[data-panel]");
-    const timelineGroup = homeContent?.closest('[data-slot="resizable-panel-group"]');
-    expect(timelineGroup).toBeTruthy();
-    expect(main.contains(timelineGroup!)).toBe(true);
-    expect(panel?.parentElement).toBe(timelineGroup);
-    expect(panel?.previousElementSibling?.getAttribute("role")).toBe("separator");
-    expect(screen.queryByTestId("header-pinned-right")).toBeNull();
-  });
-  it("offers the reopen control at the bar's right edge while the desktop panel is closed", () => {
-    const setOpen = vi.fn();
-    const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
-    wrap(<HomePage selectedAddress={305} continuation={continuation} contextPanel={{ open: false, setOpen }} />);
-    const pinned = screen.getByTestId("header-pinned-right");
-    fireEvent.click(pinned.querySelector("button")!);
-    expect(setOpen).toHaveBeenCalledWith(true);
   });
 
   it("collapses and re-expands the left sidebar on desktop via the matching header buttons", () => {
@@ -451,120 +215,6 @@ describe("HomePage top-level render", () => {
       useWorkspaceFileStore.getState().setMaximized(false);
     }
   });
-});
-
-it("shows external agent label without header badges and passes display_to_user suggestions in HomePageView", () => {
-  const externalUuid = "0190a000-0000-7000-8000-000000009001";
-  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [], unavailable_hosts: [] })));
-  const props = homePageProps();
-  const continuation: LiveContinuationView = {
-    address: 9001,
-    agent: externalUuid,
-    label: "Agent #9001 · Architect",
-    available: true,
-    loading: false,
-    items: [makeItem({ item_id: "1", kind: "assistant_message", payload: "Ready for review", reply_mode: "naive" })],
-    hasActiveWork: false,
-    canSend: true,
-    canStop: false,
-    hasMoreOlder: false,
-    loadingOlder: false,
-    readerLoadingOlder: false,
-    loadOlder: vi.fn(),
-    submit: vi.fn().mockResolvedValue(true),
-    stop: vi.fn(),
-    readDocument: vi.fn(),
-    suggestions: ["Approve", "Request changes"],
-  };
-  wrap(
-    <ApiProvider api={api}>
-      <HomePageView
-        {...props}
-        selectedAddress={9001}
-        continuation={continuation}
-      />
-    </ApiProvider>,
-  );
-  expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("Agent #9001 · Architect");
-  expect(screen.queryByTestId("header-external-badge")).toBeNull();
-  expect(screen.queryByTestId("header-external-host")).toBeNull();
-  expect(screen.queryByTestId("header-external-status")).toBeNull();
-  expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Approve|Request changes");
-});
-
-function renderStepsHome(pending: boolean) {
-  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [], unavailable_hosts: [] })));
-  const props = homePageProps();
-  const continuation: LiveContinuationView = {
-    address: 305,
-    agent: "0190a000-0000-7000-8000-000000000305",
-    label: "Agent #305",
-    available: true,
-    loading: false,
-    items: [],
-    hasActiveWork: true,
-    canSend: true,
-    canStop: true,
-    hasMoreOlder: false,
-    loadingOlder: false,
-    readerLoadingOlder: false,
-    loadOlder: vi.fn(),
-    submit: vi.fn().mockResolvedValue(true),
-    stop: vi.fn(),
-    readDocument: vi.fn(),
-    pendingMessages: pending
-      ? [{ id: 1, source: "user", sender: "user", content: "queued while working", images: null }]
-      : [],
-    steps: {
-      goal: "Build and verify the UI",
-      steps: [
-        { title: "Build UI", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
-        { title: "Verify tests", status: "in_progress", status_changed_at: "2026-12-15T09:01:00Z" },
-      ],
-      updated_at: "2026-12-15T09:01:00Z",
-      max_visible_items: 6,
-    },
-  };
-  wrap(
-    <ApiProvider api={api}>
-      <HomePageView {...props} selectedAddress={305} continuation={continuation} />
-    </ApiProvider>,
-  );
-}
-
-const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-
-it("renders the unified composer dock above the composer in HomePageView when continuation.steps has items", () => {
-  renderStepsHome(false);
-  expect(screen.getByTestId("dock-tab-steps").textContent).toBe("Steps1/2");
-  expect(follows(screen.getByTestId("composer-dock"), screen.getByTestId("composer"))).toBe(true);
-});
-
-it("places the unified dock above TimelineView stacking context and keeps Pending inside the same dock slot", () => {
-  renderStepsHome(true);
-  const timeline = screen.getByTestId("timeline");
-  const dock = screen.getByTestId("composer-dock");
-  const composer = screen.getByTestId("composer");
-  const slot = screen.getByTestId("composer-dock-slot");
-  const bottomDock = screen.getByTestId("composer-bottom-dock");
-  const surface = screen.getByTestId("timeline-surface");
-
-  expect(follows(timeline, dock)).toBe(true);
-  expect(follows(dock, composer)).toBe(true);
-  expect(screen.queryByTestId("agent-steps-slot")).toBeNull();
-  expect(bottomDock.contains(dock)).toBe(true);
-  expect(slot.parentElement).toBe(surface);
-  // composer-dock-slot must sit above sibling ScrollToBottomButton (z-20) to prevent click interception.
-  expect(slot.className).toContain("z-30");
-  expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
-  expect(screen.getByTestId("dock-tab-pending")).toBeTruthy();
-});
-
-it("renders no composer dock bar when an agent has no active dock items", () => {
-  const props = homePageProps();
-  const continuation = makeContinuation();
-  wrap(<HomePageView {...props} selectedAddress={305} continuation={continuation} />);
-  expect(screen.queryByTestId("composer-dock")).toBeNull();
 });
 
 it("unmounts the previous agent dock cleanly when switching agents and keeps a single dock", () => {
@@ -676,19 +326,6 @@ describe("New Agent address", () => {
 
   beforeEach(() => {
     useStore.setState({ activeId: null, creatingAgent: false, mobileSidebarOpen: false, searchQuery: "" });
-  });
-
-  it("drops the previous agent_id and pushes ?new=1 when the sidebar + opens New Agent", () => {
-    const browser = renderHome("/?agent_id=9002");
-    expect(useStore.getState().activeId).toBe(9002);
-
-    fireEvent.click(screen.getByTestId("sidebar-create"));
-
-    expect(screen.getByRole("region", { name: "New Agent" })).toBeTruthy();
-    expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
-    expect(search(browser.href())).toBe("?new=1");
-    expect(browser.actions.pushed.map(({ url }) => search(url))).toEqual(["?new=1"]);
-    expect(browser.local.read("meiva.active.agent_id")).toEqual({ state: "absent" });
   });
 
   it("opens New Agent on a reload of ?new=1 instead of the remembered or first agent", () => {

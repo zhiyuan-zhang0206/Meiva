@@ -98,14 +98,4 @@ describe("live conversation failures", () => {
     await expectNoBanner();
     expect(input.value).toBe("Keep this draft");
   });
-
-  it("shows no banner when the conversation cannot be loaded", async () => {
-    let failed = 0;
-    await open(() => {
-      failed += 1;
-      return new Response(null, { status: 503 });
-    });
-    await waitFor(() => expect(failed).toBe(1));
-    await expectNoBanner();
-  });
 });

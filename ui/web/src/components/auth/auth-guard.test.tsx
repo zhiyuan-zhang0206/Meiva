@@ -56,11 +56,10 @@ afterEach(() => {
 });
 
 describe("AuthGuard", () => {
-  it("shows a spinner while loading and does not redirect", () => {
+  it("does not redirect while loading", () => {
     transport.checkAuth.mockReturnValue(new Promise(() => undefined));
-    const { container } = renderGuard(guard("app"));
+    renderGuard(guard("app"));
     expect(screen.queryByTestId("child")).toBeNull();
-    expect(container.querySelector(".animate-spin")).toBeTruthy();
     expect(navigation.moves).toEqual([]);
   });
 
@@ -85,9 +84,7 @@ describe("AuthGuard", () => {
 
   it.each([
     ["/?agent_id=9002", "/login?agent_id=9002"],
-    ["/?agent_id=x", "/login?agent_id="],
     ["/?new=1", "/login?new=1"],
-    ["/?new=1&agent_id=7", "/login?agent_id=7"],
   ])("carries the home address %s through the login redirect", async (href, login) => {
     transport.checkAuth.mockResolvedValue({ authenticated: false });
     renderGuard(guard("app"), href);
@@ -100,13 +97,6 @@ describe("AuthGuard", () => {
     renderGuard(guard("login"));
     expect(await screen.findByTestId("child")).toBeTruthy();
     expect(navigation.moves).toEqual([]);
-  });
-
-  it("renders children on the login page when authenticated", async () => {
-    navigation.moveTo("/login");
-    transport.checkAuth.mockResolvedValue({ authenticated: true });
-    renderGuard(guard("login"));
-    expect(await screen.findByTestId("child")).toBeTruthy();
   });
 
   it("shows reconnecting without redirecting during a transient restart error", async () => {

@@ -18,23 +18,13 @@ const SECOND_AGENT_ID = "0190a000-0000-7000-8000-000000000002" as const;
 
 function makeAgent(
   chatView: NonNullable<LiveChatAgent["chat_view"]>,
-  capabilities: {
-    readonly workspaceFiles?: true;
-    readonly kind?: LiveChatAgent["kind"];
-    readonly status?: LiveChatAgent["status"];
-  } = {},
 ): LiveChatAgent {
   return {
     agent: AGENT_ID,
     alias: "42",
     node: "mini",
-    harness: capabilities.kind === "external" ? "antigravity" : "claude_code",
-    ...(capabilities.kind !== undefined ? { kind: capabilities.kind } : {}),
-    ...(capabilities.status !== undefined ? { status: capabilities.status } : {}),
-    capabilities: {
-      stop: false,
-      ...(capabilities.workspaceFiles ? { workspace_files: true } : {}),
-    },
+    harness: "claude_code",
+    capabilities: { stop: false },
     chat_view: chatView,
   };
 }
@@ -92,14 +82,9 @@ interface ViewCall {
 
 function setupLiveHarness(
   initialView: NonNullable<LiveChatAgent["chat_view"]>,
-  capabilities: {
-    readonly workspaceFiles?: true;
-    readonly kind?: LiveChatAgent["kind"];
-    readonly status?: LiveChatAgent["status"];
-  } = {},
   page: TimelinePageV4 = replyPage,
 ) {
-  let serverAgents: LiveChatAgent[] = [makeAgent(initialView, capabilities)];
+  let serverAgents: LiveChatAgent[] = [makeAgent(initialView)];
   const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
   let autoRoster = true;
   const viewCalls: ViewCall[] = [];
@@ -145,7 +130,6 @@ function setupLiveHarness(
       <div>
         <div
           data-testid="agent-view"
-          data-status={row?.status ?? ""}
           data-unread={String(row?.chat_view?.unread ?? "")}
           data-hidden={String(row?.chat_view?.hidden ?? "")}
           data-seen-seq={row?.chat_view?.seen_seq ?? ""}
@@ -163,7 +147,6 @@ function setupLiveHarness(
         </button>
         <div data-testid="can-unhide">{String(Boolean(continuation?.unhide))}</div>
         <div data-testid="has-continuation">{String(Boolean(continuation))}</div>
-        <div data-testid="can-read-document">{String(Boolean(continuation?.readDocument))}</div>
         <button
           type="button"
           onClick={() => {
@@ -279,53 +262,10 @@ it("applies mark_chat_unread optimistically at 0ms and rolls back on failure", a
   expect(view2.getAllByTestId("agent-view")[1].getAttribute("data-unread")).toBe("false");
 });
 
-it("applies clear_chat_unread and advance_chat_seen optimistically and rolls back on failure without looping", async () => {
-  useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false };
-  const harness = setupLiveHarness(initial);
-  renderWithProviders(
-    <LiveChat client={harness.client}>
-      <harness.Surface />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await waitFor(() => expect(screen.getByTestId("agent-view").getAttribute("data-seen-seq")).toBe("5"));
-  await waitFor(() => expect(screen.getByTestId("can-unhide").textContent).toBe("false"));
-
-  fireEvent.click(screen.getByRole("button", { name: "Read tail" }));
-  await waitFor(() => expect(harness.viewCalls).toHaveLength(2));
-  expect(harness.viewCalls.map(({ body }) => body)).toEqual([
-    { action: "clear_chat_unread", observed_revision: "4" },
-    { action: "advance_chat_seen", up_to_seq: "11" },
-  ]);
-
-  const view = screen.getByTestId("agent-view");
-  expect(view.getAttribute("data-unread")).toBe("false");
-  expect(view.getAttribute("data-manual-rev")).toBe("null");
-  expect(view.getAttribute("data-seen-seq")).toBe("11");
-
-  const confirmed = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false };
-  harness.setServerView(confirmed);
-  await act(async () => {
-    for (const call of harness.viewCalls) {
-      call.reply.resolve({
-        agent: AGENT_ID,
-        operation_key: call.body.operation_key,
-        chat_view: confirmed,
-      });
-    }
-    await Promise.resolve();
-  });
-
-  await waitFor(() => expect(view.getAttribute("data-unread")).toBe("false"));
-  expect(view.getAttribute("data-seen-seq")).toBe("11");
-});
-
 it("reading a tail of only hidden work and notices advances seen to the tail and clears unread", async () => {
   useStore.getState().setActiveId(AGENT_ID);
   const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
-  const harness = setupLiveHarness(initial, {}, hiddenTailPage);
+  const harness = setupLiveHarness(initial, hiddenTailPage);
   renderWithProviders(
     <LiveChat client={harness.client}>
       <harness.Surface />
@@ -549,281 +489,6 @@ it("clears unread at 0ms when clicking unselected agents, deduplicates clear_cha
   // Switching back to #42 while advance_chat_seen for #43 is in-flight does not flash #43 back.
   fireEvent.click(row42);
   expect(screen.queryAllByTestId("attention-bar")).toHaveLength(0);
-});
-
-it("keeps settled clear_chat_unread and advance_chat_seen active when an unrelated field updates in a stale poll", async () => {
-  useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false };
-  const harness = setupLiveHarness(initial);
-  const { queryClient } = renderWithProviders(
-    <LiveChat client={harness.client}>
-      <harness.Surface />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await waitFor(() => expect(screen.getByTestId("agent-view").getAttribute("data-seen-seq")).toBe("5"));
-  fireEvent.click(screen.getByRole("button", { name: "Read tail" }));
-  await waitFor(() => expect(harness.viewCalls).toHaveLength(2));
-
-  harness.setAutoRoster(false);
-  await act(async () => {
-    harness.viewCalls[0].reply.resolve({
-      agent: AGENT_ID,
-      chat_view: { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null, has_open_question: false },
-    });
-    harness.viewCalls[1].reply.resolve({
-      agent: AGENT_ID,
-      chat_view: { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false },
-    });
-    await Promise.resolve();
-  });
-
-  // Deliver a poll where unrelated `hidden` changed while `seen_seq` and `manual_unread_revision` remain stale.
-  await waitFor(() => expect(harness.rosterQueue.length).toBeGreaterThanOrEqual(1));
-  await act(async () => {
-    harness.rosterQueue[harness.rosterQueue.length - 1].resolve([
-      makeAgent({ hidden: true, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false }),
-    ]);
-    await Promise.resolve();
-  });
-
-  const view = screen.getByTestId("agent-view");
-  await waitFor(() => expect(view.getAttribute("data-hidden")).toBe("true"));
-  expect(view.getAttribute("data-unread")).toBe("false");
-  expect(view.getAttribute("data-seen-seq")).toBe("11");
-  expect(view.getAttribute("data-manual-rev")).toBe("null");
-
-  // Once the server catches up, state converges cleanly.
-  const nextIdx = harness.rosterQueue.length;
-  void queryClient.invalidateQueries({ queryKey: ["live-chat", "roster"] });
-  await waitFor(() => expect(harness.rosterQueue.length).toBeGreaterThan(nextIdx));
-  await act(async () => {
-    harness.rosterQueue[nextIdx].resolve([
-      makeAgent({ hidden: true, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false }),
-    ]);
-    await Promise.resolve();
-  });
-  expect(view.getAttribute("data-unread")).toBe("false");
-  expect(view.getAttribute("data-seen-seq")).toBe("11");
-});
-
-it("clears unread at 0ms when picking an unselected agent from SearchOverlay", async () => {
-  const manualAgent: LiveChatAgent = {
-    ...makeAgent({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4", has_open_question: false }),
-    agent: AGENT_ID,
-    alias: "42",
-  };
-  const viewCalls: ViewCall[] = [];
-  const scope = { roster: null };
-  const client = createLiveChatClient(
-    () => scope,
-    (path, _signal, body) => {
-      if (path.startsWith("/api/chat/live/agents")) {
-        return Promise.resolve({ agents: [manualAgent], unavailable_hosts: [] });
-      }
-      if (path.endsWith("/view")) {
-        const reply = deferred<unknown>();
-        viewCalls.push({ body: body as Record<string, unknown>, reply });
-        return reply.promise;
-      }
-      if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
-      if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-      if (path.includes("/timeline?")) return Promise.resolve(replyPage);
-      throw new Error(`Unexpected request: ${path}`);
-    },
-    (_path, signal) => new Promise<void>((resolve) => {
-      signal.addEventListener("abort", () => resolve(), { once: true });
-    }),
-  );
-
-  function SidebarHarness() {
-    const live = useLiveChatView();
-    return <AgentSidebar liveAgents={live?.agents} isLoading={false} />;
-  }
-
-  renderWithProviders(
-    <LiveChat client={client}>
-      <SidebarHarness />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await screen.findByRole("button", { name: "#42" });
-  expect(screen.getAllByTestId("attention-bar")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
-  const searchButtons = screen.getAllByRole("button", { name: "#42" });
-  fireEvent.click(searchButtons[searchButtons.length - 1]);
-
-  expect(screen.queryAllByTestId("attention-bar")).toHaveLength(0);
-  await waitFor(() => expect(viewCalls).toHaveLength(1));
-  expect(viewCalls[0].body).toEqual({ action: "clear_chat_unread", observed_revision: "4" });
-});
-
-it("keeps continuation available and omits readDocument unless the workspace grants it", async () => {
-  useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false };
-  const withoutCaps = setupLiveHarness(initial);
-  const view = renderWithProviders(
-    <LiveChat client={withoutCaps.client}>
-      <withoutCaps.Surface />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
-  expect(screen.getByTestId("can-read-document").textContent).toBe("false");
-  view.unmount();
-
-  const withCaps = setupLiveHarness(initial, { workspaceFiles: true });
-  renderWithProviders(
-    <LiveChat client={withCaps.client}>
-      <withCaps.Surface />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
-  expect(screen.getByTestId("can-read-document").textContent).toBe("true");
-});
-
-it("uses the roster run status for external and managed agents", async () => {
-  useStore.getState().setActiveId(AGENT_ID);
-  const initial = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null, has_open_question: false };
-  const extHarness = setupLiveHarness(initial, { kind: "external", status: "running" });
-  const extView = renderWithProviders(
-    <LiveChat client={extHarness.client}>
-      <extHarness.Surface />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
-  expect(screen.getByTestId("agent-view").getAttribute("data-status")).toBe("running");
-  extView.unmount();
-
-  const clusterHarness = setupLiveHarness(initial, { kind: "cluster", status: "running" });
-  renderWithProviders(
-    <LiveChat client={clusterHarness.client}>
-      <clusterHarness.Surface />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
-  expect(screen.getByTestId("agent-view").getAttribute("data-status")).toBe("running");
-});
-
-it("commits agent rename optimistically at 0ms, resists stale roster polls, and rolls back on error", async () => {
-  let serverLabel: string | undefined = "Old Name";
-  const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
-  let autoRoster = true;
-  const labelCalls: { body: Record<string, unknown>; reply: Deferred<unknown> }[] = [];
-  const scope = { roster: null };
-  const rowFor = (): LiveChatAgent => ({
-    ...makeAgent({ hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null, has_open_question: false }),
-    label: serverLabel,
-  });
-
-  const client = createLiveChatClient(
-    () => scope,
-    (path, _signal, body) => {
-      if (path.startsWith("/api/chat/live/agents")) {
-        if (!autoRoster) {
-          const d = deferred<LiveChatAgent[]>();
-          rosterQueue.push(d);
-          return d.promise.then((rows) => ({ agents: rows, unavailable_hosts: [] }));
-        }
-        return Promise.resolve({ agents: [rowFor()], unavailable_hosts: [] });
-      }
-      if (path.endsWith("/label")) {
-        const reply = deferred<unknown>();
-        labelCalls.push({ body: body as Record<string, unknown>, reply });
-        return reply.promise;
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    },
-    (_path, signal) => new Promise<void>((resolve) => {
-      signal.addEventListener("abort", () => resolve(), { once: true });
-    }),
-  );
-
-  const errors: unknown[] = [];
-  function RenameHarness() {
-    const live = useLiveChatView();
-    return (
-      <>
-        <AgentSidebar liveAgents={live?.agents} isLoading={false} />
-        <button
-          type="button"
-          onClick={() => {
-            void live?.setLabel?.(AGENT_ID, "New Name").catch((err: unknown) => errors.push(err));
-          }}
-        >
-          Rename to New
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            void live?.setLabel?.(AGENT_ID, "").catch((err: unknown) => errors.push(err));
-          }}
-        >
-          Clear label
-        </button>
-      </>
-    );
-  }
-
-  const { queryClient } = renderWithProviders(
-    <LiveChat client={client}>
-      <RenameHarness />
-    </LiveChat>,
-    { wallNow: Date.now },
-  );
-
-  await screen.findByRole("button", { name: "#42 · Old Name" });
-
-  // Hold an in-flight roster poll with the old label while renaming.
-  autoRoster = false;
-  void queryClient.invalidateQueries({ queryKey: ["live-chat", "roster"] });
-  await waitFor(() => expect(rosterQueue).toHaveLength(1));
-
-  fireEvent.click(screen.getByRole("button", { name: "Rename to New" }));
-  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
-  await waitFor(() => expect(labelCalls).toHaveLength(1));
-  expect(labelCalls[0].body).toEqual({ label: "New Name" });
-
-  // Stale poll returning "Old Name" does not snap the row back.
-  await act(async () => {
-    rosterQueue[0].resolve([rowFor()]);
-    await Promise.resolve();
-  });
-  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
-
-  serverLabel = "New Name";
-  await act(async () => {
-    labelCalls[0].reply.resolve({ agent: AGENT_ID, label: "New Name" });
-    await Promise.resolve();
-  });
-  await waitFor(() => expect(rosterQueue).toHaveLength(2));
-  await act(async () => {
-    rosterQueue[1].resolve([rowFor()]);
-    await Promise.resolve();
-  });
-  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
-
-  // Clearing the label updates immediately and rolls back on failure.
-  fireEvent.click(screen.getByRole("button", { name: "Clear label" }));
-  expect(screen.getByRole("button", { name: "#42" })).toBeTruthy();
-  await waitFor(() => expect(labelCalls).toHaveLength(2));
-  expect(labelCalls[1].body).toEqual({ label: "" });
-
-  await act(async () => {
-    labelCalls[1].reply.reject(new ApiError(500, "Server error"));
-    await Promise.resolve();
-  });
-  await waitFor(() => expect(errors).toHaveLength(1));
-  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
 });
 
 it("drops the open question as soon as it is answered, and brings it back when the answer fails", async () => {

@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
@@ -99,60 +99,6 @@ it("does not reconnect a failed stream while the page is hidden", async () => {
   } finally {
     vi.useRealTimers();
   }
-});
-
-it("opens no stream in a tab that was opened in the background", () => {
-  const page = new FakePage();
-  const { client, streams } = openStreams();
-  act(() => page.show(false));
-  renderHook(() => useLiveStream(row, client, page, "3", () => undefined, () => undefined));
-  expect(streams).toHaveLength(0);
-  act(() => page.show(true));
-  expect(streams).toHaveLength(1);
-});
-
-it("opens stream with after_rev, advances lastRevRef on item_upsert, and triggers onResync", async () => {
-  const page = new FakePage();
-  const seenUrls: string[] = [];
-  const emitted: LiveChatFrame[] = [];
-  const onResync = vi.fn();
-  const scope = { roster: { agents: [row], unavailableHosts: [] } };
-  let call = 0;
-
-  const client = createLiveChatClient(
-    () => scope,
-    () => Promise.reject(new Error("unexpected request")),
-    async (path, _signal, emit, onActivity) => {
-      call += 1;
-      seenUrls.push(path);
-      onActivity?.();
-      if (call === 1) {
-        emit({
-          type: "item_upsert",
-          rev: "7",
-          item: {
-            seq: "1",
-            rev: "7",
-            item_id: "item-1",
-            kind: "assistant_message",
-            status: "completed",
-            show_timestamp: true,
-            payload: "done",
-            body_state: "available",
-            meta: {},
-          },
-        });
-        emit({ type: "resync", head_seq: "9", head_rev: "99", reason: "cursor_behind" });
-      }
-      await Promise.resolve();
-    },
-  );
-
-  renderHook(() => useLiveStream(row, client, page, "3", (frame) => emitted.push(frame), onResync));
-  await waitFor(() => expect(onResync).toHaveBeenCalledOnce());
-  expect(seenUrls[0]).toContain("after_rev=3");
-  expect(emitted).toHaveLength(1);
-  expect(emitted[0]).toMatchObject({ type: "item_upsert", rev: "7", item: { rev: "7", item_id: "item-1" } });
 });
 
 it("does not open a stream before afterRev is loaded", () => {

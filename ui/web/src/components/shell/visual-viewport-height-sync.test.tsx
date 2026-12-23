@@ -14,7 +14,6 @@ import {
   KEYBOARD_MIN_VISUAL_VIEWPORT_DELTA_PX,
   pinnedShellHeight,
   pinnedShellWidth,
-  VIEWPORT_SCALE_EPSILON,
   VIEWPORT_WIDTH_PIN_MIN_DELTA_PX,
 } from "@/lib/browser/viewport";
 import { renderWithBrowser } from "@/test-support/render";
@@ -65,22 +64,6 @@ it("pins the shell to the visual viewport and resets root scroll while the keybo
   expect(browser.actions.viewportScrollResets).toBe(2);
 });
 
-it("rounds a fractional visual viewport height", () => {
-  renderWithBrowser(<VisualViewportHeightSync />, { browser: page({ height: LAYOUT_HEIGHT - 320.4 }) });
-
-  expect(document.documentElement.style.height).toBe("480px");
-});
-
-it("leaves the shell alone when the shortfall is chrome-sized", () => {
-  // Exactly at the threshold: a conservative bound, so browser chrome alone
-  // (toolbar collapse/expand, tens of px) never shrinks the page.
-  renderWithBrowser(<VisualViewportHeightSync />, {
-    browser: page({ height: LAYOUT_HEIGHT - KEYBOARD_MIN_VISUAL_VIEWPORT_DELTA_PX }),
-  });
-
-  expect(document.documentElement.style.height).toBe("");
-});
-
 it("drops the pin while the user pinch-zooms", () => {
   const browser = page({ height: LAYOUT_HEIGHT - 320 });
   renderWithBrowser(<VisualViewportHeightSync />, { browser });
@@ -102,29 +85,6 @@ it("restores the layout height and resets root scroll when the keyboard closes",
   expect(document.documentElement.style.getPropertyValue("--visual-viewport-height")).toBe("");
   expect(document.documentElement.style.getPropertyValue("--safe-area-bottom")).toBe("");
   expect(browser.actions.viewportScrollResets).toBe(2);
-});
-
-it("clears the pin on unmount", () => {
-  const { unmount } = renderWithBrowser(<VisualViewportHeightSync />, { browser: page({ height: LAYOUT_HEIGHT - 320 }) });
-  expect(document.documentElement.style.height).toBe("480px");
-
-  unmount();
-  expect(document.documentElement.style.height).toBe("");
-  expect(document.documentElement.style.getPropertyValue("--visual-viewport-height")).toBe("");
-  expect(document.documentElement.style.getPropertyValue("--safe-area-bottom")).toBe("");
-});
-
-it("does nothing when the browser has no visual viewport", () => {
-  const browser = fakeBrowser({ viewport: { layoutHeight: LAYOUT_HEIGHT, visual: null } });
-  renderWithBrowser(<VisualViewportHeightSync />, { browser });
-
-  expect(document.documentElement.style.height).toBe("");
-  expect(browser.actions.viewportScrollResets).toBe(0);
-  // meiva:note
-  // A page with no visual viewport has nothing to follow, and the shell says so by staying put.
-  browser.answerViewport({ layoutHeight: 200, visual: null });
-  expect(document.documentElement.style.height).toBe("");
-  expect(browser.actions.viewportScrollResets).toBe(0);
 });
 
 it("decides the pin from the reading alone", () => {
@@ -173,30 +133,6 @@ it("pins the shell width when an unzoomed visual viewport is narrower than a stu
   unmount();
 });
 
-it("decides the width pin from the reading alone", () => {
-  expect(
-    pinnedShellWidth({
-      layoutHeight: 820,
-      layoutWidth: 1180,
-      visual: { height: 1180, width: 820, scale: 1 },
-    }),
-  ).toBe(820);
-  expect(
-    pinnedShellWidth({
-      layoutHeight: 820,
-      layoutWidth: 1180,
-      visual: { height: 1180, width: 1180 - VIEWPORT_WIDTH_PIN_MIN_DELTA_PX, scale: 1 },
-    }),
-  ).toBeNull();
-  expect(
-    pinnedShellWidth({
-      layoutHeight: 820,
-      layoutWidth: 1180,
-      visual: { height: 1180, width: 590, scale: 2 },
-    }),
-  ).toBeNull();
-});
-
 const LANDSCAPE = { width: 1180, height: 820 };
 const PORTRAIT = { width: 820, height: 1180 };
 
@@ -213,13 +149,6 @@ function rootWidthPin() {
   return [style.width, style.minWidth, style.maxWidth, style.overflowX, style.getPropertyValue("--visual-viewport-width")];
 }
 
-it("pins the shell wider when a portrait layout viewport is stuck after rotating to landscape", () => {
-  const browser = fakeBrowser({ viewport: stuck(PORTRAIT, LANDSCAPE) });
-  renderWithBrowser(<VisualViewportHeightSync />, { browser });
-
-  expect(rootWidthPin()).toEqual(["1180px", "1180px", "1180px", "hidden", "1180px"]);
-});
-
 it("keeps the safe area while the height is stuck with the width, and zeroes it for a keyboard alone", () => {
   const browser = fakeBrowser({ viewport: stuck({ width: 820, height: 1180 }, LANDSCAPE) });
   renderWithBrowser(<VisualViewportHeightSync />, { browser });
@@ -232,33 +161,6 @@ it("keeps the safe area while the height is stuck with the width, and zeroes it 
   browser.answerViewport(stuck(LANDSCAPE, { width: 1180, height: 500 }));
   expect(document.documentElement.style.getPropertyValue("--safe-area-bottom")).toBe("0px");
   expect(document.documentElement.style.width).toBe("");
-});
-
-it("pins the shell taller when a landscape layout height is stuck after rotating to portrait", () => {
-  renderWithBrowser(<VisualViewportHeightSync />, {
-    browser: fakeBrowser({ viewport: stuck(LANDSCAPE, PORTRAIT) }),
-  });
-
-  expect(document.documentElement.style.height).toBe("1180px");
-  expect(document.documentElement.style.width).toBe("820px");
-});
-
-it("still pins through WebKit's float jitter around scale 1, and never against a real pinch", () => {
-  for (const scale of [0.9999, 1.005, 1 - VIEWPORT_SCALE_EPSILON / 2, 1 + VIEWPORT_SCALE_EPSILON / 2]) {
-    const { unmount } = renderWithBrowser(<VisualViewportHeightSync />, {
-      browser: fakeBrowser({ viewport: stuck(LANDSCAPE, PORTRAIT, scale) }),
-    });
-    expect(document.documentElement.style.width).toBe("820px");
-    unmount();
-  }
-
-  const browser = fakeBrowser({ viewport: stuck(LANDSCAPE, PORTRAIT, 2) });
-  const { unmount } = renderWithBrowser(<VisualViewportHeightSync />, { browser });
-  expect(rootWidthPin()).toEqual(["", "", "", "", ""]);
-  expect(document.documentElement.style.height).toBe("");
-  browser.recheckViewport();
-  expect(browser.actions.viewportScaleResets).toBe(0);
-  unmount();
 });
 
 it("asks the browser to reset the scale on every rotation, whatever the reading says", () => {

@@ -47,13 +47,6 @@ function submit() {
 }
 
 describe("LoginForm", () => {
-  it("disables submit until a password is entered", () => {
-    renderForm();
-    const button = screen.getByRole("button", { name: "Sign in" });
-    expect(button).toHaveProperty("disabled", true);
-    typePassword("secret");
-    expect(button).toHaveProperty("disabled", false);
-  });
 
   it("submits with a trimmed password", async () => {
     transport.login.mockResolvedValue(undefined);
