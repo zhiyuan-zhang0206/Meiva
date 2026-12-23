@@ -169,7 +169,7 @@ def test_every_reason_a_schedule_does_not_fire_is_visible(
         _row(enabled=enabled, last_error="old"),
         host="mini",
         scope_agent=None,
-        alias=None,
+        scope_alias=None,
         creator_alias=None,
         running=running,
         paused=paused,

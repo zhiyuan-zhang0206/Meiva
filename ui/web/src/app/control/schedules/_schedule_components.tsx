@@ -33,8 +33,8 @@ function schedulePresentation(schedule: ScheduleSummary) {
 }
 
 function scheduleScopeLabel(schedule: ScheduleSummary): string {
-  if (schedule.agent_id != null) {
-    return `Agent #${schedule.agent_id}`;
+  if (schedule.scope_alias != null) {
+    return `Agent #${schedule.scope_alias}`;
   }
   return "Cluster";
 }

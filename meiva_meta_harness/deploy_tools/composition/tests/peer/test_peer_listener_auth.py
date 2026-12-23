@@ -393,7 +393,7 @@ async def test_status_routes_and_user_wire_serve_host_local_only(tmp_path: Path)
     assert (await route_map["POST", "/host-local/usage"](b'{"hours":24}'))[0] == 200
     assert (
         await route_map["POST", "/host-local/attention-focus"](
-            b'{"client_id":"tab-a","agent_id":null}'
+            b'{"client_id":"tab-a","agent_uuid":null}'
         )
     )[0] == 202
 
@@ -409,7 +409,7 @@ async def test_status_routes_refuse_malformed_bodies(tmp_path: Path) -> None:
         ("/status", b'{"x":1}'),
         ("/balances", b"{"),
         ("/usage", b'{"hours":2}'),
-        ("/attention-focus", b'{"client_id":"","agent_id":0}'),
+        ("/attention-focus", b'{"client_id":"","agent_uuid":null}'),
     ):
         status, raw, _ = await route_map["POST", f"/host-local{path}"](body)
         assert status == 400, path

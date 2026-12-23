@@ -291,7 +291,10 @@ async def test_attention_focus_is_pulled_into_peer_live_usage(tmp_path: Path) ->
         )
         assert unauth.status_code == 401
         assert (
-            await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 10})
+            await client.post(
+                mini_focus,
+                json={"client_id": "tab-1", "agent_uuid": "0190a000-0000-7000-8000-000000000010"},
+            )
         ).status_code == 401
 
         client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
@@ -305,9 +308,15 @@ async def test_attention_focus_is_pulled_into_peer_live_usage(tmp_path: Path) ->
             f"http://127.0.0.1:{air_gateway}/api/status/usage?hours=1",
             lambda r: r.status_code == 200,
         )
-        first = await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 10})
+        first = await client.post(
+            mini_focus,
+            json={"client_id": "tab-1", "agent_uuid": "0190a000-0000-7000-8000-000000000010"},
+        )
         assert first.status_code == 202
-        second = await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 20})
+        second = await client.post(
+            mini_focus,
+            json={"client_id": "tab-1", "agent_uuid": "0190a000-0000-7000-8000-000000000020"},
+        )
         assert second.status_code == 202
 
         def _has_synced_attention(response: httpx.Response) -> bool:

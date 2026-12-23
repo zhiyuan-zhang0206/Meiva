@@ -57,6 +57,23 @@ CREATE TABLE fleet_aliases (
     CHECK ((claim IS NULL) = (claimed_at IS NULL))
 ) STRICT, WITHOUT ROWID
 """
+# One span of what the console showed the user; a null Agent says the user looked at none.
+_ATTENTION_DDL: Final[tuple[str, ...]] = (
+    """
+CREATE TABLE user_attention_spans (
+    span_id TEXT PRIMARY KEY,
+    source_host TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    agent_uuid TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+) STRICT
+""",
+    """
+CREATE INDEX idx_user_attention_window ON user_attention_spans(source_host, ended_at)
+""",
+)
 _REGISTRY_INDEX: Final[str] = (
     "CREATE INDEX idx_host_agent_registry_kind ON host_agent_registry(kind, position)"
 )
@@ -237,16 +254,7 @@ CREATE TABLE subscription_balances (
     PRIMARY KEY (provider, account)
 ) STRICT;
 
-CREATE TABLE user_attention_spans (
-    span_id TEXT PRIMARY KEY,
-    source_host TEXT NOT NULL,
-    client_id TEXT NOT NULL,
-    agent_id INTEGER,
-    started_at TEXT NOT NULL,
-    ended_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-) STRICT;
-CREATE INDEX idx_user_attention_started ON user_attention_spans(started_at);
+{";".join(_ATTENTION_DDL)};
 
 CREATE TABLE mcp_oauth_clients (
     client_id TEXT PRIMARY KEY,
@@ -377,8 +385,24 @@ def _hosted_agents_only(conn: Connection) -> None:
     _ = conn.execute("DROP TABLE host_agent_registry_10")
 
 
+def _attention_by_uuid(conn: Connection) -> None:
+    """Name the Agent of an attention span by UUID. Spans that named a number are dropped: what
+    a number means changed over time and a row does not say which meaning wrote it, so nothing in
+    this database can name the Agent."""
+    _ = conn.execute("ALTER TABLE user_attention_spans RENAME TO user_attention_spans_11")
+    for statement in _ATTENTION_DDL:
+        _ = conn.execute(statement)
+    _ = conn.execute(
+        "INSERT INTO user_attention_spans (span_id, source_host, client_id, started_at, "
+        "ended_at, updated_at) SELECT span_id, source_host, client_id, started_at, ended_at, "
+        "updated_at FROM user_attention_spans_11 WHERE agent_id IS NULL"
+    )
+    _ = conn.execute("DROP TABLE user_attention_spans_11")
+
+
 _FLEET_ALIASES_VERSION: Final = 10
-HOST_DB_VERSION: Final = 11
+_HOSTED_AGENTS_VERSION: Final = 11
+HOST_DB_VERSION: Final = 12
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
     version=HOST_DB_VERSION,
@@ -390,6 +414,7 @@ HOST_DB: Final[SqliteSchema] = SqliteSchema(
         (7, 8, _drop_registry_projections),
         (8, 9, _one_binding_scope),
         (_FLEET_ALIASES_VERSION - 1, _FLEET_ALIASES_VERSION, _fleet_aliases),
-        (_FLEET_ALIASES_VERSION, HOST_DB_VERSION, _hosted_agents_only),
+        (_FLEET_ALIASES_VERSION, _HOSTED_AGENTS_VERSION, _hosted_agents_only),
+        (_HOSTED_AGENTS_VERSION, HOST_DB_VERSION, _attention_by_uuid),
     ),
 )

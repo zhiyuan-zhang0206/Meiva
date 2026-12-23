@@ -628,23 +628,23 @@
             "title": "Client Id",
             "type": "string"
           },
-          "agent_id": {
+          "agent_uuid": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0,
-                "type": "integer"
+                "format": "uuid7",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "description": "The agent in view, or null when the user looks at no agent.",
-            "title": "Agent Id"
+            "title": "Agent Uuid"
           }
         },
         "required": [
           "client_id",
-          "agent_id"
+          "agent_uuid"
         ],
         "title": "AttentionFocusIn",
         "type": "object"
@@ -1539,7 +1539,7 @@
             ],
             "title": "Updated At"
           },
-          "agent_id": {
+          "scope_alias": {
             "anyOf": [
               {
                 "type": "integer"
@@ -1548,7 +1548,7 @@
                 "type": "null"
               }
             ],
-            "title": "Agent Id"
+            "title": "Scope Alias"
           },
           "created_by_agent_uuid": {
             "anyOf": [
@@ -3690,17 +3690,6 @@
             ],
             "title": "Ok"
           },
-          "agent_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent Id"
-          },
           "note": {
             "anyOf": [
               {
@@ -3729,7 +3718,6 @@
           "id",
           "ran_at",
           "ok",
-          "agent_id",
           "note"
         ],
         "title": "ScheduleRunView",

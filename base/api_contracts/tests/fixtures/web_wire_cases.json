@@ -232,7 +232,6 @@
       "schedules": [
         {
           "action": "script",
-          "agent_id": null,
           "created_at": null,
           "created_by_agent_uuid": null,
           "created_by_alias": null,
@@ -249,6 +248,7 @@
           "schedule_key": "node-a:machine::1",
           "scope": "machine",
           "scope_agent": null,
+          "scope_alias": null,
           "status": "scheduled",
           "timeout_seconds": 30,
           "timezone": "UTC",

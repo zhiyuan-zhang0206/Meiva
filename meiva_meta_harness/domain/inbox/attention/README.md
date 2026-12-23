@@ -11,7 +11,7 @@ blocked.
 
 The web console's home page mounts `FocusReporter`
 (`ui/web/src/lib/focus/focus-reporter.tsx`). It posts
-`POST /api/attention/focus` with a per-tab `client_id` and the agent in view, or
+`POST /api/attention/focus` with a per-tab `client_id` and the UUID of the agent in view, or
 null when the user is not looking at one. The user counts as looking while the
 page is visible and was touched within 5 minutes (pointer, key, wheel or touch)
 with no window blur since (`ui/web/src/lib/focus/focus-plan.ts`). The reporter:
@@ -31,7 +31,9 @@ asks the page whether it has focus.
 
 Focus posts land as spans in `user_attention_spans` in the accepting Host's
 `state/host.db` and the user's chat sends as rows of `user_sends` in
-`turn-activity.sqlite3`. The accepting host records each new inbox acceptance once.
+`turn-activity.sqlite3`. Both name the Agent by UUID; an alias is only its display
+number. The accepting host records each new inbox acceptance once. Both records
+are kept; a status read selects its window through an index.
 `host_store.py` reads both sources for the host's status summary.
 
 ## How rows become numbers

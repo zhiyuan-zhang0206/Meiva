@@ -3,6 +3,7 @@
 import sqlite3
 from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -16,27 +17,27 @@ class FocusSpan(BaseModel):
 
     span_id: Annotated[str, Field(min_length=1)]
     client_id: Annotated[str, Field(min_length=1)]
-    agent_id: int | None
+    agent_uuid: UUID | None
     started_at: AwareDatetime
     ended_at: AwareDatetime
 
     def events(self) -> tuple[FocusEvent, ...]:
-        first = FocusEvent(at=self.started_at, client_id=self.client_id, agent_id=self.agent_id)
-        if self.agent_id is None or self.ended_at <= self.started_at:
+        first = FocusEvent(at=self.started_at, client_id=self.client_id, agent_uuid=self.agent_uuid)
+        if self.agent_uuid is None or self.ended_at <= self.started_at:
             return (first,)
-        return first, FocusEvent(at=self.ended_at, client_id=self.client_id, agent_id=None)
+        return first, FocusEvent(at=self.ended_at, client_id=self.client_id, agent_uuid=None)
 
 
 class UserSendRow(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
 
     id: Annotated[int, Field(gt=0)]
-    agent_id: Annotated[int, Field(gt=0)]
+    agent_uuid: UUID
     at: AwareDatetime
 
 
-_FOCUS_ROWS = TypeAdapter(tuple[str, str, int | None, str, str])
-_SEND_ROWS = TypeAdapter(tuple[int, int, str])
+_FOCUS_ROWS = TypeAdapter(tuple[str, str, str | None, str, str])
+_SEND_ROWS = TypeAdapter(tuple[int, str, str])
 
 
 def _utc_text(at: datetime) -> str:
@@ -53,7 +54,7 @@ def read_host_focus_spans(
     rows = object_sequence(
         conn.execute(
             """
-        SELECT span_id, client_id, agent_id, started_at, ended_at
+        SELECT span_id, client_id, agent_uuid, started_at, ended_at
         FROM user_attention_spans
         WHERE source_host = ? AND ended_at >= ? AND started_at < ?
         ORDER BY started_at, span_id
@@ -63,12 +64,12 @@ def read_host_focus_spans(
     )
     result: list[FocusSpan] = []
     for raw in rows:
-        span_id, client_id, agent_id, started, ended = _FOCUS_ROWS.validate_python(raw, strict=True)
+        span_id, client_id, agent, started, ended = _FOCUS_ROWS.validate_python(raw, strict=True)
         result.append(
             FocusSpan(
                 span_id=span_id,
                 client_id=client_id,
-                agent_id=agent_id,
+                agent_uuid=None if agent is None else UUID(agent),
                 started_at=datetime.fromisoformat(started),
                 ended_at=datetime.fromisoformat(ended),
             )
@@ -84,13 +85,13 @@ def read_host_user_sends(
 ) -> tuple[UserSendRow, ...]:
     rows = object_sequence(
         conn.execute(
-            "SELECT id, agent_id, sent_at FROM user_sends "
+            "SELECT id, agent_uuid, sent_at FROM user_sends "
             "WHERE sent_at >= ? AND sent_at < ? ORDER BY sent_at, id",
             (_utc_text(since - LOOKBACK), _utc_text(until)),
         ).fetchall()
     )
     result: list[UserSendRow] = []
     for raw in rows:
-        row_id, agent_id, at = _SEND_ROWS.validate_python(raw, strict=True)
-        result.append(UserSendRow(id=row_id, agent_id=agent_id, at=datetime.fromisoformat(at)))
+        row_id, agent, at = _SEND_ROWS.validate_python(raw, strict=True)
+        result.append(UserSendRow(id=row_id, agent_uuid=UUID(agent), at=datetime.fromisoformat(at)))
     return tuple(result)

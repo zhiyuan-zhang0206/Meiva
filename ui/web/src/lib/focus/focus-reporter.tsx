@@ -4,39 +4,40 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
+import type { AgentUuid } from "../contracts/types";
 import { newOperationKey } from "../transport/operation-key";
 import { useApi, usePage, useWallNow } from "../transport/transport-context";
 import type { PageHandle } from "../transport/transport";
 import { usePageVisible } from "../transport/page-visible";
 import { attendedAgent, IDLE_CHECK_MS, INPUT_EVENTS, isIdle } from "./focus-plan";
 
-export function FocusReporter({ presentedAgentId }: { presentedAgentId: number | null }) {
+export function FocusReporter({ presentedAgentUuid }: { presentedAgentUuid: AgentUuid | null }) {
   const api = useApi();
   const { page } = usePage();
   const [clientId] = useState(() => newOperationKey());
   const visible = usePageVisible(page);
   const idle = useIdle(page);
-  const agentId = attendedAgent({ agentOnPage: presentedAgentId, visible, idle });
-  const open = useRef<number | null>(null);
+  const agentUuid = attendedAgent({ agentOnPage: presentedAgentUuid, visible, idle });
+  const open = useRef<AgentUuid | null>(null);
 
   useEffect(() => {
-    if (agentId === null && open.current === null) return;
-    open.current = agentId;
+    if (agentUuid === null && open.current === null) return;
+    open.current = agentUuid;
     const post = () => {
-      api.recordAttentionFocus({ client_id: clientId, agent_id: agentId }).catch(() => undefined);
+      api.recordAttentionFocus({ client_id: clientId, agent_uuid: agentUuid }).catch(() => undefined);
     };
     post();
-    if (agentId === null) return;
+    if (agentUuid === null) return;
     const heartbeat = setInterval(post, ATTENTION_HEARTBEAT_MS);
     return () => clearInterval(heartbeat);
-  }, [api, clientId, agentId]);
+  }, [api, clientId, agentUuid]);
 
   useEffect(() => {
     const look = open;
     return () => {
       if (look.current === null) return;
       look.current = null;
-      api.recordAttentionFocus({ client_id: clientId, agent_id: null }).catch(() => undefined);
+      api.recordAttentionFocus({ client_id: clientId, agent_uuid: null }).catch(() => undefined);
     };
   }, [api, clientId]);
 
@@ -44,7 +45,7 @@ export function FocusReporter({ presentedAgentId }: { presentedAgentId: number |
     const endByBeacon = () => {
       if (open.current === null) return;
       open.current = null;
-      api.recordAttentionFocus({ client_id: clientId, agent_id: null }, { keepalive: true }).catch(() => undefined);
+      api.recordAttentionFocus({ client_id: clientId, agent_uuid: null }, { keepalive: true }).catch(() => undefined);
     };
     const onVisibility = () => {
       if (page.visibilityState !== "visible") endByBeacon();

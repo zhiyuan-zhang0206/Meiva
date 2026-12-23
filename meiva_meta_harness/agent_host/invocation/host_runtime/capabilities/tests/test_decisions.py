@@ -94,7 +94,7 @@ def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
     )
     assert made.created_by_agent_uuid == str(_B)
     listed = entry_of(
-        external, host="mini", scope_agent=None, alias=None, creator_alias=None, running=False
+        external, host="mini", scope_agent=None, scope_alias=None, creator_alias=None, running=False
     )
     assert listed.created_by_agent_uuid == str(_B)
     assert schedule.name == "nightly" and schedule.message == "Check CI."

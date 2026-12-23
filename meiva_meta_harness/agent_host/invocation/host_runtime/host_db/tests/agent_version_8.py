@@ -120,10 +120,32 @@ DROP TABLE fleet_aliases;
 """
 
 
+# The attention spans as versions 4 to 11 kept them: the Agent by alias.
+_V11_ATTENTION = """
+DROP TABLE user_attention_spans;
+CREATE TABLE user_attention_spans (
+    span_id TEXT PRIMARY KEY,
+    source_host TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    agent_id INTEGER,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX idx_user_attention_started ON user_attention_spans(started_at);
+"""
+
+
+def downgrade_attention_to_version_11(database: Path) -> None:
+    """Give a current host.db the attention table of version 11, without its rows."""
+    with closing(sqlite3.connect(database)) as conn:
+        _ = conn.executescript(_V11_ATTENTION)
+
+
 def downgrade_host_to_version_10(database: Path) -> None:
     """Turn a current host.db back into a version 10 one, whose registry had no `runner`."""
     with closing(sqlite3.connect(database)) as conn:
-        _ = conn.executescript(_V8_REGISTRY + "PRAGMA user_version = 10;")
+        _ = conn.executescript(_V8_REGISTRY + _V11_ATTENTION + "PRAGMA user_version = 10;")
 
 
 def downgrade_to_version_8(database: Path) -> None:
@@ -150,4 +172,4 @@ def _is_uuid(name: str) -> bool:
 def downgrade_host_to_version_8(database: Path) -> None:
     """Turn a current host.db, with its bindings, back into a version 8 one."""
     with closing(sqlite3.connect(database)) as conn:
-        _ = conn.executescript(_V8_REGISTRY + _V8_NUMBERS + _HOST_DOWNGRADE)
+        _ = conn.executescript(_V8_REGISTRY + _V8_NUMBERS + _V11_ATTENTION + _HOST_DOWNGRADE)

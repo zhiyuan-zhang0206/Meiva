@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 __all__ = [
@@ -46,19 +48,19 @@ LOOKBACK = SWITCH_GAP + STALE_AFTER
 class FocusEvent:
     at: datetime
     client_id: str
-    agent_id: int | None
+    agent_uuid: UUID | None
 
 
 @dataclass(frozen=True, slots=True)
 class UserSend:
     at: datetime
-    agent_id: int
+    agent_uuid: UUID
 
 
 @dataclass(frozen=True, slots=True)
 class Segment:
     client_id: str
-    agent_id: int
+    agent_uuid: UUID
     start: datetime
     end: datetime
 
@@ -115,34 +117,34 @@ def segments(events: Iterable[FocusEvent], *, until: datetime) -> list[Segment]:
         streams.setdefault(event.client_id, []).append(event)
     out: list[Segment] = []
     for client_id, stream in streams.items():
-        open_span: tuple[int, datetime, datetime] | None = None
+        open_span: tuple[UUID, datetime, datetime] | None = None
         for event in stream:
             if open_span is not None:
-                agent_id, start, last_seen = open_span
+                agent_uuid, start, last_seen = open_span
                 stale_end = last_seen + STALE_AFTER
                 if event.at > stale_end:
-                    _append(out, client_id, agent_id, start, stale_end)
+                    _append(out, client_id, agent_uuid, start, stale_end)
                     open_span = None
-                elif event.agent_id == agent_id:
-                    open_span = (agent_id, start, event.at)
+                elif event.agent_uuid == agent_uuid:
+                    open_span = (agent_uuid, start, event.at)
                     continue
                 else:
-                    _append(out, client_id, agent_id, start, event.at)
+                    _append(out, client_id, agent_uuid, start, event.at)
                     open_span = None
-            if event.agent_id is not None:
-                open_span = (event.agent_id, event.at, event.at)
+            if event.agent_uuid is not None:
+                open_span = (event.agent_uuid, event.at, event.at)
         if open_span is not None:
-            agent_id, start, last_seen = open_span
-            _append(out, client_id, agent_id, start, min(until, last_seen + STALE_AFTER))
+            agent_uuid, start, last_seen = open_span
+            _append(out, client_id, agent_uuid, start, min(until, last_seen + STALE_AFTER))
     out.sort(key=lambda s: (s.start, s.client_id))
     return out
 
 
 def _append(
-    out: list[Segment], client_id: str, agent_id: int, start: datetime, end: datetime
+    out: list[Segment], client_id: str, agent_uuid: UUID, start: datetime, end: datetime
 ) -> None:
     if end > start:
-        out.append(Segment(client_id, agent_id, start, end))
+        out.append(Segment(client_id, agent_uuid, start, end))
 
 
 def count_switches(spans: Sequence[Segment], *, since: datetime, until: datetime) -> int:
@@ -152,7 +154,7 @@ def count_switches(spans: Sequence[Segment], *, since: datetime, until: datetime
         if (
             before is not None
             and since <= span.start < until
-            and span.agent_id != before.agent_id
+            and span.agent_uuid != before.agent_uuid
             and span.start - before.end <= SWITCH_GAP
         ):
             switches += 1
@@ -192,15 +194,18 @@ def summarize(
     quiet_time = timedelta()
     glances = 0
     view_only = 0
+    sent: dict[UUID, list[datetime]] = {}
+    for send in sorted(sends, key=lambda s: s.at):
+        sent.setdefault(send.agent_uuid, []).append(send.at)
     for span in inside:
         start, end = max(span.start, since), min(span.end, until)
         focused += end - start
         quiet_time += quiet.overlap(start, end)
         if span.duration < GLANCE:
             glances += 1
-        if not any(
-            send.agent_id == span.agent_id and span.start <= send.at <= span.end for send in sends
-        ):
+        times = sent.get(span.agent_uuid, [])
+        first = bisect_left(times, span.start)
+        if first == len(times) or times[first] > span.end:
             view_only += 1
     window_sends = [s for s in sends if since <= s.at < until]
     return AttentionSummary(

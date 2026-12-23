@@ -207,7 +207,7 @@ class HostSchedulesService:
                 row,
                 host=self.node,
                 scope_agent=scope_agent,
-                alias=alias,
+                scope_alias=alias,
                 creator_alias=self._creator_alias(row),
                 running=row.id in running,
                 paused=paused,
@@ -335,9 +335,7 @@ class HostSchedulesService:
         _ = self.engine.read(scope, schedule_id)
         if scope is not None:
             return ()
-        return tuple(
-            run_view_of(run, alias=None) for run in self.engine.runs(schedule_id, limit=limit)
-        )
+        return tuple(run_view_of(run) for run in self.engine.runs(schedule_id, limit=limit))
 
     def _logs(self, scope: ScheduleScope, schedule_id: int, lines: int) -> ScheduleLogsView:
         _ = self.engine.read(scope, schedule_id)
