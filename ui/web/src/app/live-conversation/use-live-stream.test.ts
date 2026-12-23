@@ -101,6 +101,24 @@ it("does not reconnect a failed stream while the page is hidden", async () => {
   }
 });
 
+it("reconnects from the last received revision after the Host closes the stream", async () => {
+  vi.useFakeTimers();
+  try {
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const connect = vi.fn((url: string, _signal: AbortSignal, emit: (frame: LiveChatFrame) => void) => {
+      if (url.includes("after_rev=3")) emit(upsert("7"));
+      return Promise.resolve();
+    });
+    const client = createLiveChatClient(() => scope, () => Promise.reject(new Error("unexpected request")), connect);
+    renderHook(() => useLiveStream(row, client, new FakePage(), "3", () => undefined, () => undefined));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(connect.mock.calls[1][0]).toContain("after_rev=7");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("does not open a stream before afterRev is loaded", () => {
   const page = new FakePage();
   const streamSpy = vi.fn();

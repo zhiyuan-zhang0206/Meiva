@@ -41,6 +41,14 @@ export function useLiveStream(
     let abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
 
+    // A stream that ends without an error ends here too: a Host that stops closes it normally.
+    const reconnect = () => {
+      if (!active) return;
+      const delay = reconnectDelay(attempt);
+      attempt += 1;
+      timer = setTimeout(connect, delay);
+    };
+
     const connect = () => {
       if (!active) return;
       abort = new AbortController();
@@ -66,12 +74,7 @@ export function useLiveStream(
           attempt = 0;
         },
         lastRevRef.current ?? afterRev,
-      ).catch(() => {
-        if (!active) return;
-        const delay = reconnectDelay(attempt);
-        attempt += 1;
-        timer = setTimeout(connect, delay);
-      });
+      ).then(reconnect, reconnect);
     };
 
     connect();
