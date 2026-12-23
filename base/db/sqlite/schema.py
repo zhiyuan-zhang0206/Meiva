@@ -248,6 +248,18 @@ def _repair_private_mode(database: Path) -> None:
             Path(f"{database}{suffix}").chmod(0o600)
 
 
+def copy_database(source: Path, target: Path, *, timeout_s: float = 5.0) -> None:
+    """Copy a database into the new file `target` through SQLite's backup API, which includes
+    what is still in its WAL. The source's schema and version are copied as they are."""
+    verify_sqlite_version(sqlite3.sqlite_version_info)
+    origin = f"{source.absolute().as_uri()}?mode=rw"
+    with (
+        closing(sqlite3.connect(origin, uri=True, timeout=timeout_s, autocommit=True)) as read,
+        closing(sqlite3.connect(target, timeout=timeout_s, autocommit=True)) as write,
+    ):
+        read.backup(write)
+
+
 @contextmanager
 def _write_connection(
     database: Path, *, darwin: bool, timeout_s: float
