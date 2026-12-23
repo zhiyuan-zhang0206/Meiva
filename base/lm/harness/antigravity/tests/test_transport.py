@@ -858,6 +858,36 @@ async def test_provider_transcript_error_is_reported_as_a_turn_fault(tmp_path: P
         await harness.stop()
 
 
+@pytest.mark.parametrize("attributed", [False, True])
+@pytest.mark.parametrize("command", ["provider-error", "provider-error-after-tool"])
+async def test_an_error_kept_out_of_the_transcript_fails_the_turn(
+    tmp_path: Path, command: str, attributed: bool
+) -> None:
+    if attributed:
+        seed_replay_history(tmp_path)
+    harness = await start(tmp_path, resume="conv-acp" if attributed else None)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", command)])
+        fault = await harness.wait_for_type(TurnFaulted)
+        assert fault.error == "turn failed: EXHAUSTED (code 429): Quota reached."
+        await harness.session.deliver([HarnessInput.of("second", "next")])
+        assert (await harness.wait_for_type(TurnCompleted)).text == "OK"
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize("command", ["provider-error-retried", "provider-error-unreadable"])
+async def test_a_stop_without_a_known_error_does_not_fail_the_turn(
+    tmp_path: Path, command: str
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", command)])
+        assert not (await harness.wait_for_type(TurnCompleted)).is_error
+    finally:
+        await harness.stop()
+
+
 @pytest.mark.parametrize("order", ["native-first", "foreground-first"])
 async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order: str) -> None:
     seed_replay_history(tmp_path)

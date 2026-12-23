@@ -4,7 +4,9 @@ import json
 import os
 import sys
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import cast
 
 from base.lm.harness.antigravity import antigravity_usage_command
@@ -254,6 +256,42 @@ def _prompt(record: Path, req: int, text: str, home: Path, images: int) -> None:
     )
 
 
+class _StepsRPC(BaseHTTPRequestHandler):
+    """agy's own interface, the only place that holds the error a run ended with."""
+
+    def do_POST(self) -> None:
+        error = Path(os.environ["HOME"]) / "provider-error"
+        steps: list[object] = []
+        if self.path.endswith("/GetCascadeTrajectorySteps") and error.exists():
+            detail = {"shortError": error.read_text(encoding="utf-8")}
+            steps = [{"type": "CORTEX_STEP_TYPE_ERROR_MESSAGE", "errorMessage": {"error": detail}}]
+        payload = json.dumps({"steps": steps}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        _ = self.wfile.write(payload)
+
+    def log_message(self, format: str, *args: object) -> None:
+        del format, args
+
+
+def _provider_error(record: Path, req: int, text: str, error: str) -> None:
+    step = len(record.read_text(encoding="utf-8").splitlines()) if record.exists() else 0
+    _append_rows(
+        record,
+        {
+            "step_index": step,
+            "type": "USER_INPUT",
+            "source": "USER_EXPLICIT",
+            "status": "DONE",
+            "created_at": STAMP,
+            "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>",
+        },
+    )
+    _updated("agent_message_chunk", content={"type": "text", "text": f"\n\u26a0 {error}\n"})
+    _frame({"id": req, "result": {"stopReason": "end_turn"}})
+
+
 def _expect_permission_denial() -> None:
     _frame(
         {
@@ -301,6 +339,10 @@ def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path
             _ = log.write("prompt\n")
         message = refusal.read_text(encoding="utf-8")
         _frame({"id": req, "error": {"code": -32603, "message": message}})
+        return True
+    provider_error = home / "provider-error"
+    if provider_error.exists():
+        _provider_error(record, req, text, provider_error.read_text(encoding="utf-8"))
         return True
     images = [item for item in prompt if item.get("type") == "image"]
     _check_images(images, home)
@@ -382,6 +424,8 @@ def main() -> None:
     record.parent.mkdir(parents=True, exist_ok=True)
     with (home / "launches").open("a", encoding="utf-8") as log:
         _ = log.write(f"{os.getpid()}\n")
+    rpc = ThreadingHTTPServer(("127.0.0.1", 0), _StepsRPC)
+    Thread(target=rpc.serve_forever, daemon=True).start()
     for line in sys.stdin:
         frame = cast(dict[str, object], json.loads(line))
         method, req = frame["method"], frame.get("id")

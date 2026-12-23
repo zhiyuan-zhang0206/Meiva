@@ -283,6 +283,19 @@ class PromptTurn:
                 break
         return None
 
+    def unanswered_from(self, transcript: TranscriptSnapshot) -> int | None:
+        """The first step the transcript does not hold, when its last row is not a final reply."""
+        rows = transcript.rows
+        last = rows[-1] if len(rows) > self.transcript_offset else {}
+        if (
+            last.get("type") == "PLANNER_RESPONSE"
+            and last.get("status") == "DONE"
+            and not last.get("tool_calls")
+        ):
+            return None
+        step = rows[-1].get("step_index") if rows else None
+        return step + 1 if type(step) is int else 0
+
     def prompt_stop(self, request: int, response: dict[str, object]) -> tuple[str | None, object]:
         result = response.get("result")
         if not is_object_dict(result):

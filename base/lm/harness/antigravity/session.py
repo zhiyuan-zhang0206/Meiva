@@ -72,6 +72,7 @@ from base.lm.harness.session import (
 )
 from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.transcript.record_file import RecordPrefix
+from base.log import logger
 
 TRANSCRIPT_POLL_SECONDS = 0.5
 
@@ -642,12 +643,44 @@ class AgySession(SessionOperations):
             self._apply(self._ledger.lost(key))
             return
         if latest:
-            projection = self._projection
-            if projection is None or not turn.needs_output_proof(projection, reason):
-                self._finish_turn(turn, reason, transcript)
-                return
-            turn.record_stop(reason)
-            self._replay(turn, projection, transcript)
+            self._stop_prompt(turn, request, reason, transcript)
+
+    def _stop_prompt(
+        self, turn: PromptTurn, request: int, reason: str, transcript: TranscriptSnapshot
+    ) -> None:
+        offset = turn.unanswered_from(transcript) if reason == "end_turn" else None
+        if offset is not None and self._transport is not None:
+            _ = self._spawn(self._check_stop(self._transport, turn, request, offset))
+        else:
+            self._settle_stop(turn, reason, transcript)
+
+    # meiva:note
+    # agy answers a prompt whose model call failed for good (quota, region, unknown model) with
+    # `end_turn`, and leaves the error out of the transcript. Only its own steps tell this from a
+    # reply that the transcript does not hold yet.
+    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
+    async def _check_stop(
+        self, transport: AgyTransport, turn: PromptTurn, request: int, step_offset: int
+    ) -> None:
+        error = None
+        try:
+            error = await transport.run_error(step_offset=step_offset)
+        except (RuntimeError, OSError, TimeoutError) as exc:
+            logger.warning("Could not read why an agy prompt ended: {}", exc)
+        if self._prompt_turn is not turn or turn.latest != request:
+            return
+        if error is not None:
+            self._fail_prompt_turn(RuntimeError(error))
+        else:
+            self._settle_stop(turn, "end_turn", self.transcript())
+
+    def _settle_stop(self, turn: PromptTurn, reason: str, transcript: TranscriptSnapshot) -> None:
+        projection = self._projection
+        if projection is None or not turn.needs_output_proof(projection, reason):
+            self._finish_turn(turn, reason, transcript)
+            return
+        turn.record_stop(reason)
+        self._replay(turn, projection, transcript)
 
     def _ack_input(self, turn: PromptTurn, key: str) -> None:
         if self._ledger.phase(key) is InputPhase.IN_CONTEXT:
@@ -692,6 +725,9 @@ class AgySession(SessionOperations):
         turn, self._prompt_turn = self._prompt_turn, None
         if turn is not None:
             turn.finished.set()
+            if self._projection is not None:
+                # agy also streams an error as reply text; the next turn must not take it.
+                turn.close_projection(self._projection, self.transcript().rows)
         self._fail_active(exc)
         self._recycle_idle_peer()
 

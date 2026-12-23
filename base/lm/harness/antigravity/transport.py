@@ -28,6 +28,7 @@ from base.lm.harness.antigravity.rpc import (
     find_process_rpc_server,
     read_descendant_snapshot,
     read_trajectory,
+    read_trajectory_steps,
 )
 from base.lm.harness.antigravity.trajectory import DescendantSnapshot, Trajectory
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
@@ -388,6 +389,17 @@ class AgyTransport:
     async def trajectory(self, *, conversation_id: str | None = None) -> Trajectory:
         server, target_conversation = await self._rpc_target(conversation_id)
         return await read_trajectory(server, target_conversation, client=self._http_client())
+
+    async def run_error(self, *, step_offset: int) -> str | None:
+        """Why the conversation's last run ended, when an error at or after `step_offset` ended it."""
+        server, conversation = await self._rpc_target(None)
+        steps = await read_trajectory_steps(
+            server, conversation, step_offset=step_offset, client=self._http_client()
+        )
+        # agy retries some errors in place and goes on, so an earlier error step does not end a run.
+        if not steps or steps[-1].kind != "CORTEX_STEP_TYPE_ERROR_MESSAGE":
+            return None
+        return steps[-1].error or "Antigravity ended the turn with an error and gave no reason."
 
     def _cached_descendant(self, target: str, max_age: float) -> DescendantSnapshot | None:
         if max_age <= 0.0 or self._descendant_cache is None:
