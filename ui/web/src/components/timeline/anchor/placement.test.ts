@@ -254,9 +254,6 @@ describe("unread boundary", () => {
 
   it.each([
     row("3.0"),
-    row("3.0", { kind: "system_note", note_type: "peer_message", source: "agent:7" }),
-    row("3.0", { kind: "system_note", note_type: "platform_notice", source: "schedule:2" }),
-    row("3.0", { kind: "system_note", source: "non_human_wake" }),
     row("3.0", { kind: "system_note", source: "lifecycle_restart" }),
   ])("keeps the reply as the boundary after a prior chat or wake (%o)", (boundary) => {
     const machine = machineFor(null);

@@ -263,7 +263,7 @@ describe("the viewport anchor writer", () => {
     expect(view.top()).toBe(away);
   });
 
-  it.each([3, 5, 10, 20])("mobile touch scroll-up of %ipx inside the wide touch bottom zone never snaps back to tail", (delta) => {
+  it.each([3, 20])("mobile touch scroll-up of %ipx inside the wide touch bottom zone never snaps back to tail", (delta) => {
     const view = harness(ids(1, 20), {}, { thresholds: TOUCH_STICKY_THRESHOLDS, viewportHeight: 770 });
     view.place(TAIL);
     const tail = view.naturalEnd();

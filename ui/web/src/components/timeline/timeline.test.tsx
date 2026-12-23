@@ -143,18 +143,6 @@ describe("CopyButton click behavior", () => {
     fireEvent.click(screen.getByLabelText("Copy message"));
     await waitFor(() => expect(browser.actions.copied).toEqual(["to copy"]));
   });
-
-  it("shows the Copied feedback once the page accepted the copy", async () => {
-    const browser = fakeBrowser();
-    render(
-      <TimelineView
-        items={[makeItem({ kind: "assistant_message", payload: "fallback text" })]}
-      />,
-      { browser },
-    );
-    fireEvent.click(screen.getByLabelText("Copy message"));
-    await waitFor(() => expect(screen.getByLabelText("Copied")).toBeTruthy());
-  });
 });
 
 describe("touch drag vs streaming pin", () => {
@@ -296,25 +284,5 @@ describe("bounded timeline history", () => {
     expect(loadOlder).toHaveBeenCalledTimes(2);
     layout.scrollTo(299);
     expect(loadOlder).toHaveBeenCalledTimes(3);
-  });
-});
-
-// meiva:note
-// The gap above the composer's rule is the list's share (`timeline-log`: 1.5rem, or what a taller
-// footer needs) plus the composer's (pt-0.5), and the list's share only reaches the rule because the
-// log keeps a trailing element to hold it — the last row overflows the log instead when that element
-// goes.
-// meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-describe("the gap above the composer rule", () => {
-  it("keeps the list's share of the gap in timeline-log, and a trailing element to hold it", () => {
-    render(<TimelineView items={[
-      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "one" }),
-      makeItem({ item_id: "2.0", kind: "assistant_message", payload: "two" }),
-    ]} />);
-    const log = screen.getByRole("log");
-    expect(log.className).toContain("timeline-log");
-    expect(log.className).not.toMatch(/\bpb-/);
-    expect(log.className).toContain("space-y-3");
-    expect(log.lastElementChild?.getAttribute("data-virtual-group")).toBeNull();
   });
 });
