@@ -9,12 +9,12 @@ import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
-import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 import { STATUS_WORKING, harnessSessionScope } from "@/lib/shared-copy";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
 import { AgentHoverContent, AgentHoverGroup, AgentModelDetails, LIVE_LIVENESS_LABELS, useAgentRowHover } from "./agent-hover-card";
-import { AgentRowPill, AgentRowWorkingSlot } from "./agent-row";
+import { AgentRow, AgentRowName } from "./agent-row";
 import { AGENT_ACTIVITIES, RowActivity } from "./row-activity";
 
 interface RowHandlers {
@@ -31,10 +31,10 @@ export function DescendantTree({ nodes, total, ...handlers }: RowHandlers & {
   const unlisted = total - flattenDescendants(nodes).length;
   return (
     <AgentHoverGroup>
-      <ul data-testid="descendant-tree">
+      <ul data-testid="descendant-tree" className="[--agent-row-surface:var(--background)]">
         {nodes.map((node) => <DescendantRow key={node.key} node={node} depth={0} {...handlers} />)}
         {unlisted > 0 && (
-          <li className="px-1.5 py-1 text-xs text-muted-foreground">{`${unlisted} more`}</li>
+          <li className="px-2.5 py-1 text-xs text-muted-foreground">{`${unlisted} more`}</li>
         )}
       </ul>
     </AgentHoverGroup>
@@ -47,41 +47,14 @@ function DescendantRow({ node, depth, onSelect, onInspect }: RowHandlers & {
 }) {
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, false);
   const { agent } = node;
-  const name = (
-    <>
-      {descendantName(node)}
-      {node.working && <span className="sr-only">{` ${STATUS_WORKING}`}</span>}
-    </>
-  );
-  const nameClass = cn(MIN_W_0, FLEX_1, "truncate py-1 text-left");
   return (
-    <li className="agent-row-item">
+    <li>
       <Popover.Root open={hoverOpen}>
         <Popover.Anchor asChild>
-          <div className="relative">
-            <AgentRowPill depth={depth} active={false}>
-              {agent && onSelect ? (
-                <button
-                  type="button"
-                  className={cn(nameClass, "cursor-pointer rounded-sm hover:bg-accent/60")}
-                  onMouseEnter={onMouseEnter}
-                  onMouseLeave={onMouseLeave}
-                  onClick={() => {
-                    dismissHover();
-                    onSelect(agent);
-                  }}
-                >
-                  {name}
-                </button>
-              ) : (
-                <span
-                  className={cn(nameClass, "cursor-default")}
-                  onMouseEnter={onMouseEnter}
-                  onMouseLeave={onMouseLeave}
-                >
-                  {name}
-                </span>
-              )}
+          <AgentRow
+            depth={depth}
+            working={node.working}
+            activity={
               <RowActivity
                 agent={{
                   active_shells_count: node.shellsCount,
@@ -92,9 +65,21 @@ function DescendantRow({ node, depth, onSelect, onInspect }: RowHandlers & {
                 schedules={node.schedules}
                 onInspect={agent && onInspect ? (section) => onInspect(agent, section) : undefined}
               />
-              <AgentRowWorkingSlot working={node.working} />
-            </AgentRowPill>
-          </div>
+            }
+          >
+            <AgentRowName
+              className={agent && onSelect ? "cursor-pointer" : undefined}
+              state={node.working ? STATUS_WORKING : null}
+              onMouseEnter={onMouseEnter}
+              onMouseLeave={onMouseLeave}
+              onClick={agent && onSelect ? () => {
+                dismissHover();
+                onSelect(agent);
+              } : undefined}
+            >
+              {descendantName(node)}
+            </AgentRowName>
+          </AgentRow>
         </Popover.Anchor>
         {hoverOpen && <DescendantHoverCard node={node} />}
       </Popover.Root>

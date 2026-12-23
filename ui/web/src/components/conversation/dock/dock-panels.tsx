@@ -154,7 +154,7 @@ export function RunningDockPanel({
   if (shellCount === 0 && descendantCount === 0) return null;
 
   const shellList = (owned: readonly LiveShell[]) => (
-    <ul className="divide-y divide-border/40 px-3 py-1.5">
+    <ul className="px-3">
       {owned.map((task) => {
         const command = task.label ?? "(unnamed)";
         const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
@@ -185,7 +185,7 @@ export function RunningDockPanel({
     <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
       <div data-testid="dock-panel-running" className="divide-y divide-border/40">
         {shellCount > 0 && (
-          <section aria-label="Background shells">
+          <section aria-label="Background shells" className="pb-1">
             <DockSectionHeader title="Background shells" count={shellCount} />
             {shells.length > 0 && shellList(shells)}
             {below.map(({ owner, items }) => (
@@ -197,9 +197,10 @@ export function RunningDockPanel({
           </section>
         )}
         {descendantCount > 0 && (
-          <section aria-label="Descendants">
+          <section aria-label="Descendants" className="pb-1">
             <DockSectionHeader title="Descendants" count={descendantCount} />
-            <div className="px-2 py-1.5">
+            {/* The tree's names and right column line up with the headers above. */}
+            <div className="px-0.5">
               <DescendantTree nodes={descendants} total={descendantCount} onSelect={onSelectAgent} />
             </div>
           </section>

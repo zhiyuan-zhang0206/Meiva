@@ -8,8 +8,9 @@ node ([Activity section](activity.md)).
 
 **Section order.** Shells, Descendants, Schedules, Configuration, Context and
 Activity. Descendants is a tree of rows
-(`components/agents/descendant-tree.tsx`), indented like the
-[sidebar](../agent-sidebar.md) and shared with the composer dock.
+(`components/agents/descendant-tree.tsx`), shared with the composer dock. Its row
+is the [sidebar](../agent-sidebar.md)'s (`AgentRow`); a harness's own sub-agent has
+no conversation to open, so its row shows no hand cursor.
 
 The Context section renders the selected Agent's latest `context_usage` from
 the shared roster snapshot — used tokens and the model window — for all four

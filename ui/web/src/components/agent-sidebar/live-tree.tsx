@@ -7,7 +7,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { ArrowRightLeft, CornerDownRight, CornerLeftUp, Eye, EyeOff, Mail, Pencil } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRow, AgentRowName, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { RowActivity } from "@/components/agents/row-activity";
 import { MoveDialog } from "@/components/agent-sidebar/move-dialog";
 import { NestDialog } from "@/components/agent-sidebar/nest-dialog";
@@ -224,90 +224,90 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
         <ContextMenu>
           <Popover.Anchor asChild>
             <ContextMenuTrigger asChild disabled={!hasMenu || editing}>
-              <div className="agent-row-item group relative">
-                <AgentRowPill depth={depth} active={selected} editing={editing}>
-                  {editing ? (
-                    <div
+              <AgentRow
+                depth={depth}
+                active={selected}
+                editing={editing}
+                working={working}
+                unanswered={unanswered}
+                attentionBar={attention !== null ? (
+                  <span
+                    role="img"
+                    aria-label={attention}
+                    title={attention}
+                    data-testid="attention-bar"
+                    className={cn(ATTENTION_BAR_CLASS, "bg-meiva-sunset-orange")}
+                  />
+                ) : null}
+                activity={onInspectActivity && (
+                  <RowActivity
+                    agent={{
+                      active_shells_count: link.active_shells_count ?? link.shells?.length,
+                      active_schedules_count: link.active_schedules_count ?? link.active_schedules?.length,
+                      active_descendants_count: link.active_hidden_descendants_count,
+                    }}
+                    schedules={link.active_schedules}
+                    onInspect={(section) => {
+                      dismissHover();
+                      onInspectActivity(address, link.agent, section);
+                    }}
+                  />
+                )}
+              >
+                {editing ? (
+                  <div
+                    className={cn(
+                      AGENT_ROW_SELECTION_CLASS,
+                      "gap-0 relative",
+                      view?.hidden && "opacity-60",
+                    )}
+                  >
+                    {link.alias != null && (
+                      <span className="shrink-0 whitespace-pre">{`#${link.alias} · `}</span>
+                    )}
+                    <input
+                      ref={renameInputRef}
+                      type="text"
+                      aria-label="Rename agent"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      enterKeyHint="done"
+                      data-form-type="other"
+                      data-1p-ignore=""
+                      data-lpignore="true"
+                      maxLength={MAX_LABEL_LENGTH}
+                      value={draft}
+                      placeholder={link.alias != null ? "Label" : link.agent}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={onRenameKeyDown}
+                      onBlur={() => finishRename("blur")}
                       className={cn(
-                        AGENT_ROW_SELECTION_CLASS,
-                        "gap-0 relative",
-                        view?.hidden && "opacity-60",
+                        "w-full h-4 appearance-none bg-transparent border-0 p-0 m-0 outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none [font:inherit] [line-height:inherit] [color:inherit] placeholder:text-muted-foreground/50 selection:bg-primary/20",
+                        MIN_W_0,
+                        FLEX_1,
                       )}
-                    >
-                      {link.alias != null && (
-                        <span className="shrink-0 whitespace-pre">{`#${link.alias} · `}</span>
-                      )}
-                      <input
-                        ref={renameInputRef}
-                        type="text"
-                        aria-label="Rename agent"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        enterKeyHint="done"
-                        data-form-type="other"
-                        data-1p-ignore=""
-                        data-lpignore="true"
-                        maxLength={MAX_LABEL_LENGTH}
-                        value={draft}
-                        placeholder={link.alias != null ? "Label" : link.agent}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={onRenameKeyDown}
-                        onBlur={() => finishRename("blur")}
-                        className={cn(
-                          "w-full h-4 appearance-none bg-transparent border-0 p-0 m-0 outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none [font:inherit] [line-height:inherit] [color:inherit] placeholder:text-muted-foreground/50 selection:bg-primary/20",
-                          MIN_W_0,
-                          FLEX_1,
-                        )}
-                      />
-                      {rowState ? <span className="sr-only">{rowState}</span> : null}
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      aria-current={selected ? "true" : undefined}
-                      onClick={() => {
-                        dismissHover();
-                        selectLiveRow(link, onSelect);
-                      }}
-                      onDoubleClick={mayRename ? () => startRename(false) : undefined}
-                      onMouseEnter={onMouseEnter}
-                      onMouseLeave={onMouseLeave}
-                      className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
-                    >
-                      <span className={cn("truncate", MIN_W_0, (unanswered || view?.hidden) && "opacity-60")}>
-                        {label}
-                      </span>
-                      {rowState ? <span className="sr-only">{rowState}</span> : null}
-                    </button>
-                  )}
-                  {onInspectActivity && (
-                    <RowActivity
-                      agent={{
-                        active_shells_count: link.active_shells_count ?? link.shells?.length,
-                        active_schedules_count: link.active_schedules_count ?? link.active_schedules?.length,
-                        active_descendants_count: link.active_hidden_descendants_count,
-                      }}
-                      schedules={link.active_schedules}
-                      onInspect={(section) => {
-                        dismissHover();
-                        onInspectActivity(address, link.agent, section);
-                      }}
                     />
-                  )}
-                  <AgentRowWorkingSlot working={working} unanswered={unanswered} />
-                  {attention !== null && (
-                    <span
-                      role="img"
-                      aria-label={attention}
-                      title={attention}
-                      data-testid="attention-bar"
-                      className={cn(ATTENTION_BAR_CLASS, "bg-meiva-sunset-orange")}
-                    />
-                  )}
-                </AgentRowPill>
-              </div>
+                    {rowState ? <span className="sr-only">{rowState}</span> : null}
+                  </div>
+                ) : (
+                  <AgentRowName
+                    aria-current={selected ? "true" : undefined}
+                    onClick={() => {
+                      dismissHover();
+                      selectLiveRow(link, onSelect);
+                    }}
+                    onDoubleClick={mayRename ? () => startRename(false) : undefined}
+                    onMouseEnter={onMouseEnter}
+                    onMouseLeave={onMouseLeave}
+                    dimmed={unanswered || view?.hidden}
+                    state={rowState}
+                  >
+                    {label}
+                  </AgentRowName>
+                )}
+              </AgentRow>
             </ContextMenuTrigger>
           </Popover.Anchor>
           <ContextMenuContent

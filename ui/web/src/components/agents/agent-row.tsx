@@ -8,6 +8,7 @@
 // already distinctive enough).
 
 import { CloudOff } from "lucide-react";
+import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
@@ -60,17 +61,37 @@ export const AGENT_ROW_SELECTION_CLASS = cn(
   "cursor-default select-none items-center gap-2 text-left min-h-5 pointer-coarse:min-h-6 [-webkit-touch-callout:none]",
 );
 
+/** The name of an `AgentRow`: a button when it opens something, plain text otherwise, and the
+ *  same to look at either way. `state` is read out after the name. */
+export function AgentRowName({ dimmed = false, state, className, children, onClick, ...props }: HTMLAttributes<HTMLElement> & {
+  dimmed?: boolean;
+  state?: string | null;
+}) {
+  const shared = {
+    ...props,
+    // The hit area reaches the pill's edges, above and below the text.
+    className: cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1", className),
+    children: (
+      <>
+        <span className={cn("truncate", MIN_W_0, dimmed && "opacity-60")}>{children}</span>
+        {state ? <span className="sr-only">{state}</span> : null}
+      </>
+    ),
+  };
+  return onClick ? <button type="button" onClick={onClick} {...shared} /> : <span {...shared} />;
+}
+
 // meiva:note
-// Every sidebar row ends in a reserved 12px slot whether or not the agent is working, and the
-// working ring lights inside it. The attention bar (`ATTENTION_BAR_CLASS`) sits right of the
-// slot, so the row's right edge reads: activity icons, ring, attention bar.
+// Every row ends in a reserved 12px slot whether or not the agent is working, and the working
+// ring lights inside it. A list that marks attention keeps room right of the slot for the bar
+// (`ATTENTION_BAR_CLASS`), so the row's right edge reads: activity icons, ring, attention bar.
 // Starting or stopping work moves nothing: titles, activity icons and the bar keep their place,
 // and the rings of all working rows share one column. A row whose Host does not answer shows that
 // in the same slot instead: whether its Agent works is not known.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-export function AgentRowWorkingSlot({ working, unanswered = false }: { working: boolean; unanswered?: boolean }) {
+function AgentRowWorkingSlot({ working, unanswered, barRoom }: { working: boolean; unanswered: boolean; barRoom: boolean }) {
   return (
-    <span aria-hidden data-testid="working-slot" className="ml-1 mr-2 grid size-3 shrink-0 place-items-center text-muted-foreground">
+    <span aria-hidden data-testid="working-slot" className={cn("ml-1 grid size-3 shrink-0 place-items-center text-muted-foreground", barRoom && "mr-2")}>
       {unanswered ? <CloudOff data-testid="unanswered-mark" className="size-3" /> : working ? <WorkingRing className="size-3" /> : null}
     </span>
   );
@@ -81,10 +102,33 @@ export function AgentRowWorkingSlot({ working, unanswered = false }: { working: 
 export const ATTENTION_BAR_CLASS =
   "pointer-events-none absolute right-[8px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
 
-export function AgentRowPill({ depth, active, editing = false, children }: { depth: number; active: boolean; editing?: boolean; children: React.ReactNode }) {
+/** One row of an Agent list, drawn alike by the sidebar and the Descendants tree: indent guides,
+ *  the name (`children`), activity icons and the working slot. Other props go to the row item, so
+ *  a popover or context menu can anchor to it. A list that marks attention passes `attentionBar`
+ *  as a node or `null`; one that never does omits it and keeps no room for the bar. */
+export function AgentRow({
+  depth,
+  active = false,
+  editing = false,
+  activity,
+  working,
+  unanswered = false,
+  attentionBar,
+  className,
+  children,
+  ...item
+}: ComponentProps<"div"> & {
+  depth: number;
+  active?: boolean;
+  editing?: boolean;
+  activity?: ReactNode;
+  working: boolean;
+  unanswered?: boolean;
+  attentionBar?: ReactNode;
+}) {
   const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
   return (
-    <>
+    <div {...item} className={cn("agent-row-item relative", className)}>
       <TreeGuides depth={visibleDepth} />
       <div
         className={cn(
@@ -95,7 +139,10 @@ export function AgentRowPill({ depth, active, editing = false, children }: { dep
         style={{ paddingLeft: `min(${6 + visibleDepth * INDENT}px, 30%)` }}
       >
         {children}
+        {activity}
+        <AgentRowWorkingSlot working={working} unanswered={unanswered} barRoom={attentionBar !== undefined} />
+        {attentionBar}
       </div>
-    </>
+    </div>
   );
 }
