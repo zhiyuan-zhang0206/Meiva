@@ -3,7 +3,9 @@
 The desktop rail and mobile drawer share one agent tree built from the host's
 live roster (`live-tree.tsx`). The host follows recorded UUID links across
 agents absent from the roster and returns the closest ancestor with a roster
-row. The tree follows those links past any hidden conversation, so its children
+row. Which Agent is above which is the
+[effective parent](../../../../../docs/conventions/architecture/vocabulary.md#parent-birth-record-and-the-users-nesting):
+the birth record unless the user nested the Agent elsewhere. The tree follows those links past any hidden conversation, so its children
 stay under the nearest visible ancestor. An agent whose chain reaches no visible
 row appears at the root. Every rendered row opens its conversation. The header holds search, the
 icon-only new-agent trigger (`+`, `aria-label="New agent"`, using the same
@@ -131,6 +133,12 @@ another Host…**: a dialog that picks an online Host and a reason, shows the
 [move](../../../../../meiva_meta_harness/agent_host/moving/docs/moving.md)'s
 progress, and offers **Finish the move** or **Keep it here** for one that is
 committed and not finished.
+
+A row on a Host also has **Nest under…**: a searchable list of the visible Agents,
+except itself and those below it, and picking one nests it at once
+(`POST /api/agents/{agent}/nest`, written by the Agent's own Host; an offline Host
+fails the request). A nested row also has **Unnest**, which returns it to where it
+was born. It stays offered while the nesting is ignored for closing a cycle.
 
 ## Inline rename
 

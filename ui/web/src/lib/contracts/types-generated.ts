@@ -359,6 +359,7 @@ export interface components {
             reasoning_effort?: components["schemas"]["_DisplayText"] | null;
             spawned_at?: string | null;
             moving_to?: components["schemas"]["LiveNodeID"] | null;
+            nested_under?: string | null;
         };
         LiveShell: {
             task_id: string;

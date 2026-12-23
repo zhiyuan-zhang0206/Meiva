@@ -155,6 +155,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
+    worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
@@ -426,6 +427,27 @@ def _bind_external_services(
     harness.standing_context = standing_context(bridge, shared_memory)
 
 
+def agent_nester(
+    registry: HostRegistry, writes: HostLocalWrites, workers: dict[UUID, WorkerIdentity]
+) -> Callable[[UUID, UUID | None], None]:
+    """The user's write of where one of this Host's Agents is nested."""
+
+    def nest(agent: UUID, nested_under: UUID | None) -> None:
+        # Under the commit gate, so a move that pauses the Agent sees the write or refuses it.
+        with writes.node.commit_gate:
+            writes.require_not_moving(agent)
+            entry = registry.set_nested_under(agent, nested_under)
+            identity = worker_identity(entry)
+            if identity is None:
+                _ = workers.pop(agent, None)
+            elif (current := workers.get(agent)) is None:
+                workers[agent] = identity
+            else:  # the running model may differ from the recorded one
+                workers[agent] = replace(current, nested_under=nested_under)
+
+    return nest
+
+
 def _bridge_model_persister(
     registry: HostRegistry,
     models: dict[UUID, LiveHostModel],
@@ -672,6 +694,11 @@ async def _run_live_services(
             on_user_send=usage.activity.attention.record_user_send,
             commands=HostCommands(home=process.homes.meiva_home, environ=process.environ),
             labels=UserLabels(mcp_bridge.labels.birth),
+            nest=agent_nester(
+                HostRegistry(home, darwin=process.darwin, now=process.clock.now),
+                writes,
+                worker_identities,
+            ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
             read_attached_in_conn=clients.status.read_in_conn,
@@ -681,7 +708,6 @@ async def _run_live_services(
             alias_wanted=alias_sync.wake,
         )
         local_api = build_local_api(
-            config,
             writes,
             lambda: tuple(active),
             local_routes.apply_user,

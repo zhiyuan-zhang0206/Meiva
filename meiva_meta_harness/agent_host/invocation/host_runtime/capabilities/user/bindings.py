@@ -34,6 +34,7 @@ from .contracts import (
     UserEmpty,
     UserLabel,
     UserLiveRosterQuery,
+    UserNest,
     UserSubmit,
     UserTimelinePage,
     UserWorkspaceDocument,
@@ -182,6 +183,18 @@ USER_LABEL = OperationBinding(
         placement="routed",
         action="label",
         local_path="/label",
+    ),
+)
+USER_NEST = OperationBinding(
+    key="user_nest",
+    family="user",
+    description="Nest one Agent under another, or put it back where it was born.",
+    user=user_binding(
+        UserNest,
+        call=UserOperations.user_nest,
+        placement="routed",
+        action="nest",
+        local_path="/nest",
     ),
 )
 USER_WORKSPACE_DOCUMENT = OperationBinding(
@@ -459,6 +472,7 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_ANSWER_QUESTIONS,
     USER_STEPS,
     USER_LABEL,
+    USER_NEST,
     USER_WORKSPACE_DOCUMENT,
     USER_WORKSPACE_FILES,
     USER_ATTACHMENT,

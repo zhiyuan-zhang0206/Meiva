@@ -4,6 +4,7 @@ import {
   validateWorkspaceDocumentResponse, validateAttachmentInfo, type Validator,
 } from "./wire-validators-generated.cjs";
 
+import { isAgentUuid } from "@/lib/contracts/types";
 import type {
   AgentUuid, LiveConversationLink, LiveRosterAgentWire, LiveWorkspaceDocument,
   TimelineItemV4Wire, TimelinePageV4Wire,
@@ -71,6 +72,7 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
     active: row.active ?? undefined,
     liveness: row.liveness ?? undefined,
     parent: row.parent ?? undefined,
+    nested_under: isAgentUuid(row.nested_under) ? row.nested_under : undefined,
     spawned_at: row.spawned_at ?? undefined,
     context_usage: row.context_usage ?? undefined,
     llm_model: row.host_model?.model ?? row.llm_model ?? undefined,

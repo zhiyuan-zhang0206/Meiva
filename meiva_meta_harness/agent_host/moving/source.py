@@ -345,8 +345,13 @@ class SourceHost:
         self, entry: AgentConfig, move: Move, target: Target, report: Callable[[str], None]
     ) -> None:
         agent = entry.agent
+        # Read again: the user may have nested it after the move read it and before the pause
+        # that has refused every write since.
+        latest = await asyncio.to_thread(self.registry.entry, agent)
+        if latest is None:
+            raise _unfinished(move, "the Agent's registry row is gone")
         try:
-            data = entry.model_dump(exclude_unset=True, exclude={"moving"})
+            data = latest.model_dump(exclude_unset=True, exclude={"moving"})
             data["workspace"] = move.workspace
             reply = await target.activate(
                 ActivateRequest(

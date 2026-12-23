@@ -69,3 +69,23 @@ def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, 
             case _:
                 raise ValueError(f"registry row of agent {agent} is malformed")
     return found
+
+
+def read_links(conn: sqlite3.Connection) -> tuple[dict[UUID, UUID], dict[UUID, UUID]]:
+    """Every registered Agent's birth parent, and the one the user put it under."""
+    birth: dict[UUID, UUID] = {}
+    nested: dict[UUID, UUID] = {}
+    rows: list[object] = conn.execute(
+        "SELECT agent_uuid, json_extract(entry_json, '$.parent'), "
+        "json_extract(entry_json, '$.nested_under') FROM host_agent_registry"
+    ).fetchall()
+    for row in rows:
+        match row:
+            case (str() as agent, str() | None as parent, str() | None as nested_under):
+                if parent is not None:
+                    birth[UUID(agent)] = UUID(parent)
+                if nested_under is not None:
+                    nested[UUID(agent)] = UUID(nested_under)
+            case _:
+                raise ValueError("host agent registry holds a malformed row")
+    return birth, nested

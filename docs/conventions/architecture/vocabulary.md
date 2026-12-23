@@ -180,6 +180,21 @@ The platform/domain relationship is **`ancestor` ↔ `descendant`** (never singl
 | Active descendants of `a` hidden from the sidebar (`display_to_user=False` Meiva workers and harness-internal descendants), stopping at visible child boundaries | **`active_hidden_descendants`** | UI visibility projection only; see below. |
 | An external provider's raw tool/event | provider-qualified **`subagent`** | Use `subagent` **only** when naming an external provider's raw tool or event (for example, Antigravity `invoke_subagent`, Claude Code `Agent` tool, Codex `spawnAgent`), which maps into Meiva's `descendant` concept at the harness boundary. |
 
+### Parent: birth record and the user's nesting
+
+An Agent's **parent** is who is above it now. It comes from two records: the Agent
+that created it (`parent` in its registry row, fixed at birth) and the Agent the
+user **nested** it under (`nested_under`, in the same row on the Agent's own Host,
+set and taken off from the sidebar). The effective parent is derived only by
+`effective_parents` (`host_runtime/user_views/lineage.py`): the nesting if there is
+one, else the birth record. A Host checks only that an Agent is not nested under
+itself, so writes on two Hosts can close a cycle; every nesting on a cycle is
+ignored until one of them is taken off.
+
+A nesting changes where the Agent is in the tree, whose busy state and counts it
+is part of, and `ancestor` / `descendant` in that sense. It does not change memory
+inheritance (the birth chain), who the Agent sends messages to or who it reports to.
+
 ### Domain truth vs. UI visibility projection
 
 Keep domain truth and UI visibility projection strictly separate:

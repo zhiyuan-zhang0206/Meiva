@@ -28,7 +28,12 @@ from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
 from base.log import logger
 from base.packages.skills.names import match_key
-from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, Runner, read_hosted
+from meiva_meta_harness.agent_host.invocation.hosted.rows import (
+    Hosted,
+    Runner,
+    read_hosted,
+    read_links,
+)
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox import sqlite_store
@@ -330,6 +335,10 @@ class HostLocalWrites:
     def read_hosted(self, agents: Sequence[UUID]) -> dict[UUID, Hosted]:
         with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return read_hosted(conn, agents)
+
+    def read_links(self) -> tuple[dict[UUID, UUID], dict[UUID, UUID]]:
+        with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
+            return read_links(conn)
 
     def hosts(self, agent: UUID) -> bool:
         """Whether this host has `agent`."""

@@ -303,6 +303,32 @@ export function LiveChat({ children, client, attachmentDigest }: {
       throw error;
     }
   }, [client, queryClient, rosterPrefixKey]);
+  // Nestings sent and not yet in the roster. Only the new place is known here: where an Agent
+  // returns to when the nesting is taken off is for the Hosts to say.
+  const [pendingNests, setPendingNests] = useState<ReadonlyMap<AgentUuid, AgentUuid | null>>(() => new Map());
+  const nest = useCallback(async (target: AgentUuid, nestedUnder: AgentUuid | null) => {
+    const row = latestAgentsRef.current.find((candidate) => candidate.agent === target);
+    if (!row) throw new Error("The agent is unavailable.");
+    setPendingNests((prev) => new Map(prev).set(target, nestedUnder));
+    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
+    try {
+      await client.nest(row, nestedUnder);
+      await queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
+    } finally {
+      setPendingNests((prev) => {
+        const next = new Map(prev);
+        next.delete(target);
+        return next;
+      });
+    }
+  }, [client, queryClient, rosterPrefixKey]);
+  const nestedAgents = useMemo(() => (pendingNests.size === 0 ? shownAgents : shownAgents.map((row) => {
+    const under = pendingNests.get(row.agent);
+    if (under === undefined) return row;
+    return under === null
+      ? { ...row, nested_under: undefined }
+      : { ...row, nested_under: under, parent: { agent: under } };
+  })), [pendingNests, shownAgents]);
   const onReadingTail = useLiveReadState(
     continuing,
     continuation.observedTailSeq,
@@ -311,12 +337,12 @@ export function LiveChat({ children, client, attachmentDigest }: {
     isManualClearAttempted,
   );
   const value = useMemo(() => ({
-    agents: shownAgents, updateView, setLabel, beginReading, refreshRoster, loading, unavailableHosts,
+    agents: nestedAgents, updateView, setLabel, nest, beginReading, refreshRoster, loading, unavailableHosts,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent,
       label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
-      inspector: shownAgents.find((row) => row.agent === continuing.agent),
+      inspector: nestedAgents.find((row) => row.agent === continuing.agent),
       onReadingTail,
       unhide: continuing.chat_view?.hidden
         ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
@@ -332,7 +358,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
       readActivity,
     },
   }), [
-    attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, shownAgents, continuing, onReadingTail,
+    attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, nest, nestedAgents, continuing, onReadingTail,
     openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, refreshRoster, selected, setLabel, unavailableHosts, updateView, workspace,
   ]);
   return (

@@ -12,7 +12,7 @@ from operator import not_
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import Field, RootModel, model_validator
+from pydantic import UUID7, Field, RootModel, model_validator
 
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
@@ -58,6 +58,15 @@ class UserSubmit(StrictJSON):
 
 class UserAgentTarget(StrictJSON):
     agent: UUID
+
+
+class UserNest(UserAgentTarget):
+    nested_under: UUID7 | None
+    """The Agent to put it under, on any host; None puts it back where it was born."""
+
+
+class NestResult(UserAgentTarget):
+    nested_under: UUID7 | None
 
 
 class UserLabel(UserAgentTarget):

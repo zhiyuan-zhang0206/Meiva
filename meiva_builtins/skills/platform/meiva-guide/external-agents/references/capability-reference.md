@@ -59,6 +59,7 @@ the calling session's Agent and binds it to that session.
 | `user_live_roster` | user | user | user HTTP `POST /host-local/user-live-agents` | local | user HTTP: `UserLiveRosterQuery` -> `JSONAnswer` | List the live user Chat roster with optional focus on one Agent. |
 | `user_local_send` | user | user | user HTTP `POST /host-local/send` | local | user HTTP: `AgentSend` -> `JSONAnswer` | Enqueue a local agent-to-agent chat message from one Agent to another. |
 | `user_mark_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `mark_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Mark one Agent's Chat as manually unread. |
+| `user_nest` | user | user | user HTTP `POST /host-local/nest` | routed | user HTTP: `UserNest` -> `JSONAnswer` | Nest one Agent under another, or put it back where it was born. |
 | `user_questions` | user | user | user HTTP `POST /host-local/questions` | routed | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read an Agent's open user questions at its current placement. |
 | `user_roster` | user | user | user HTTP `POST /host-local/roster` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List the cluster's user roster rows, including archived and incomplete nodes. |
 | `user_schedule_delete` | user | user | user HTTP `POST /host-local/host-schedules/delete` | local | user HTTP: `HostScheduleTarget` -> `JSONAnswer` | Delete one schedule at its host. |

@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
+from uuid import UUID
 
 import psutil
 import pytest
@@ -15,6 +16,9 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -23,6 +27,8 @@ from meiva_meta_harness.agent_host.moving.contracts import (
     ActivateReply,
     ActivateRequest,
     Activation,
+    CheckReply,
+    CheckRequest,
     Holders,
 )
 from meiva_meta_harness.agent_host.moving.source import (
@@ -100,6 +106,27 @@ async def test_the_agent_leaves_one_host_and_resumes_its_session_on_the_other(
         assert binding["cwd"] == str(new.workspace)
         await _answered(beta, "after the move")
         assert "after the move" in beta.records(new.workspace)
+
+
+class _NestedWhileAsked(Direct):
+    """The user nests the Agent after the move has read it and before the pause."""
+
+    def __init__(self, target: TargetHost, registry: HostRegistry, under: UUID) -> None:
+        super().__init__(target)
+        self.registry, self.under = registry, under
+
+    async def check(self, request: CheckRequest) -> CheckReply:
+        _ = self.registry.set_nested_under(request.agent, self.under)
+        return await super().check(request)
+
+
+async def test_a_nesting_goes_with_the_agent(tmp_path: Path) -> None:
+    above = UUID("0190d000-0000-7000-8000-0000000000aa")
+    async with two_hosts(tmp_path) as (alpha, beta):
+        target = _NestedWhileAsked(beta.target, alpha.registry, above)
+        await alpha.source.move(AGENT, "beta", "why", target, lambda _: None)
+        moved = beta.registry.entry(AGENT)
+        assert moved is not None and moved.nested_under == above
 
 
 async def test_an_agent_can_move_back(tmp_path: Path) -> None:

@@ -107,6 +107,8 @@ class AgentConfig(StrictJSON):
     )
     runner: Runner = Runner.HOST
     parent: UUID7 | None = None
+    nested_under: UUID7 | None = None
+    """The Agent the user put this one under, on any host; `parent` stays the birth record."""
     label: str | None = None
     display_to_user: bool = True
     meiva_harness: MeivaHarnessProfile | None = None

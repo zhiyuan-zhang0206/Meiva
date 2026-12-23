@@ -1,6 +1,9 @@
 """A listed Agent nests under its nearest listed ancestor across Agents missing from the roster."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Lock
 from typing import NotRequired, TypedDict
 from uuid import UUID
 
@@ -12,14 +15,39 @@ from base.api_contracts.conversation.live_chat import (
     LiveOperations,
     LiveUserAgent,
 )
+from base.clock.tests.fakes import system_clock
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import UserCaller
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    background,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.capability import (
+    UserAccess,
+    UserCapability,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    UserNest,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
+    HostLocalAPI,
     LocalRosterSnapshot,
     roster_answer,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    UserActivity,
+    WorkerIdentity,
+    worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     roster_parent_links,
     visible_roster,
 )
+from meiva_meta_harness.deploy_tools.composition.host_process import agent_nester
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 
 
 class _Parent(TypedDict):
@@ -29,6 +57,7 @@ class _Parent(TypedDict):
 class _Row(TypedDict):
     agent: str
     parent: NotRequired[_Parent]
+    nested_under: NotRequired[str]
     active: NotRequired[bool]
     active_descendants_count: NotRequired[int]
 
@@ -107,3 +136,139 @@ def test_a_cycle_among_absent_agents_leaves_the_listed_child_at_the_top_level() 
     entries = {_CEO: _row(_CEO), leaf: _row(leaf, first)}
     links = {first: second, second: first, leaf: first}
     assert _visible_parents(entries, links) == {str(_CEO): None, str(leaf): None}
+
+
+_A = UUID("0190d000-0000-7000-8000-000000000001")
+_B = UUID("0190d000-0000-7000-8000-000000000002")
+_C = UUID("0190d000-0000-7000-8000-000000000003")
+
+
+class _NoWake:
+    def wake(self, agent: UUID) -> None:
+        del agent
+
+
+async def _unused_apply(*_args: object) -> tuple[int, bytes, str]:
+    raise AssertionError("roster reads must stay read-only")
+
+
+@dataclass(frozen=True)
+class _Host:
+    api: HostLocalAPI
+    registry: HostRegistry
+    user: UserCapability
+
+    async def nest(self, agent: UUID, under: UUID | None) -> None:
+        status, _, _ = await self.user.nest(
+            UserCaller("mini"), UserNest(agent=agent, nested_under=under)
+        )
+        assert status == 200
+
+
+def _host(
+    home: Path, node: str, born: Mapping[UUID, UUID | None], running: frozenset[UUID]
+) -> _Host:
+    """A Host on real databases, having the Agents of `born`, each with its birth parent."""
+    database = home / "state" / "host.db"
+    writes = HostLocalWrites(
+        HostLocalNode(
+            home / "state" / "agents",
+            database,
+            CLUSTER,
+            frozenset({"mini", "air"}),
+            node,
+            False,
+            2,
+            Lock(),
+        ),
+        lambda _principal, _agent: True,
+        _NoWake(),
+    )
+    (home / "state" / "agents").mkdir(parents=True)
+    registry = HostRegistry(home, darwin=False, now=system_clock().now)
+    registry.seed(source_sha256="fixture")
+    workers: dict[UUID, WorkerIdentity] = {}
+    for agent, parent in born.items():
+        entry = AgentConfig(agent=agent, workspace=home, activate=True, parent=parent)
+        registry.register(entry)
+        (home / "state" / "agents" / str(agent)).mkdir()
+        writes.activate(agent)
+        if (identity := worker_identity(entry)) is not None:
+            workers[agent] = identity
+    activity = UserActivity(
+        writes,
+        dict.fromkeys(born, Harness.CLAUDE_CODE),
+        lambda _agent: None,
+        background(),
+        {},
+        workers,
+        lambda _agents: {},
+        running_turn_id=lambda agent: "turn" if agent in running else None,
+    )
+    api = HostLocalAPI(
+        writes=writes,
+        apply=_unused_apply,
+        local_agents=lambda: tuple(born),
+        activity=activity.read,
+        local_children=activity.children,
+        workers=workers,
+    )
+    access = UserAccess(
+        writes=writes,
+        require_agent=lambda agent: agent,
+        nest=agent_nester(registry, writes, workers),
+    )
+    return _Host(api, registry, UserCapability(access))
+
+
+async def _cluster_rows(*hosts: _Host) -> dict[str, _Row]:
+    snapshots = [await host.api.local_roster(None) for host in hosts]
+    wired = tuple(LocalRosterSnapshot.model_validate_json(one.wire()) for one in snapshots)
+    status, body, _ = roster_answer(None, wired, ())
+    assert status == 200
+    return {row["agent"]: row for row in _ROSTER.validate_json(body)["agents"]}
+
+
+async def test_a_nesting_on_the_childs_host_counts_under_a_parent_on_another_host(
+    tmp_path: Path,
+) -> None:
+    mini = _host(tmp_path / "mini", "mini", {_A: None}, frozenset())
+    air = _host(tmp_path / "air", "air", {_B: None}, frozenset({_B}))
+
+    await air.nest(_B, _A)
+
+    rows = await _cluster_rows(mini, air)
+    assert _parents(list(rows.values())) == {str(_A): None, str(_B): str(_A)}
+    assert rows[str(_A)].get("active_descendants_count") == 1
+
+    async def subtrees(
+        roots: tuple[UUID, ...], _skip: frozenset[str], _seconds: float
+    ) -> tuple[tuple[LocalRosterSnapshot, ...], tuple[str, ...]]:
+        return (await air.api.local_subtree(roots),), ()
+
+    assert (await mini.api.agent_liveness(_A, subtrees)).derived.active
+
+
+async def test_nestings_that_close_a_cycle_leave_the_birth_record(tmp_path: Path) -> None:
+    mini = _host(tmp_path / "mini", "mini", {_A: None, _C: None}, frozenset())
+    air = _host(tmp_path / "air", "air", {_B: _A}, frozenset())
+
+    # Each Host accepts its own write: A under its own child closes a cycle.
+    await mini.nest(_A, _B)
+
+    rows = await _cluster_rows(mini, air)
+    assert _parents(list(rows.values())) == {str(_A): None, str(_B): str(_A), str(_C): None}
+    # The user still sees the link that does not count, to take it off.
+    assert rows[str(_A)].get("nested_under") == str(_B)
+
+
+async def test_taking_a_nesting_off_returns_the_agent_to_where_it_was_born(tmp_path: Path) -> None:
+    mini = _host(tmp_path / "mini", "mini", {_A: None, _B: None, _C: _A}, frozenset())
+
+    await mini.nest(_C, _B)
+    assert _parents(list((await _cluster_rows(mini)).values()))[str(_C)] == str(_B)
+
+    await mini.nest(_C, None)
+    assert _parents(list((await _cluster_rows(mini)).values()))[str(_C)] == str(_A)
+    entry = mini.registry.entry(_C)
+    assert entry is not None and (entry.parent, entry.nested_under) == (_A, None)

@@ -121,6 +121,7 @@ async def _walk_the_pages(walk: _Walk) -> None:
     _ = await walk("GET", entry.AUTH_CHECK, headers=page)
     _ = await walk("POST", entry.AUTH_LOGOUT, headers=page)
     _ = await walk("POST", entry.AGENT_LABEL, json={"label": "New name"})
+    _ = await walk("POST", entry.AGENT_NEST, json={"nested_under": None})
     _ = await walk("POST", entry.AGENT_VIEW, json={"action": "mark_chat_unread"})
     _ = await walk(
         "POST",
@@ -297,6 +298,7 @@ async def _walk_the_control_socket(walk: _Walk) -> None:
     _ = await ask("/inbox", {**message, "operation_key": user_key("control")})
     _ = await ask("/send", {**message, "operation_key": user_key("send"), "source": agent})
     _ = await ask("/label", {"agent": agent, "label": "Another name"})
+    _ = await ask("/nest", {"agent": agent, "nested_under": None})
     answers: JsonValue = {"agent": agent, "operation_key": "answer", "answers": _ANSWERS}
     _ = await ask("/answer_questions", answers, 409)
     _ = await ask("/attention-focus", _FOCUS, 202)

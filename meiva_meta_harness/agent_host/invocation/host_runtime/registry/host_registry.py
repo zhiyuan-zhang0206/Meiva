@@ -103,6 +103,21 @@ class HostRegistry:
                 data["moving"] = move
             _ = upsert_rows(conn, (agent_row(AgentConfig.model_validate(data)),))
 
+    def set_nested_under(self, agent: UUID, nested_under: UUID | None) -> AgentConfig:
+        """Put `agent` under another Agent, or with None back where it was born."""
+        with self.write() as conn:
+            body = stored_entry(conn, str(agent))
+            if body is None:
+                raise RegistryConflictError(f"agent {agent} is not on this host")
+            data = AgentConfig.model_validate_json(body).model_dump(
+                exclude_unset=True, exclude={"nested_under"}
+            )
+            if nested_under is not None:
+                data["nested_under"] = nested_under
+            entry = AgentConfig.model_validate(data)
+            _ = upsert_rows(conn, (agent_row(entry),))
+        return entry
+
     def remove(self, agent: UUID) -> None:
         """Forget an Agent that now lives on another Host."""
         with self.write() as conn:

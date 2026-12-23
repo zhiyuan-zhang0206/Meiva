@@ -29,6 +29,8 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly chat_view?: LiveChatViewState | null;
   /** The Host of a move that is committed and not finished. */
   readonly moving_to?: string | null;
+  /** The Agent the user nested this one under; `parent` says where it is shown. */
+  readonly nested_under?: AgentUuid;
 }
 
 export function isExternalAgent(agent: Pick<LiveConversationLink, "kind" | "harness">): boolean {

@@ -9,6 +9,7 @@ import {
   AGENT_FILES,
   AGENT_INBOX,
   AGENT_LABEL,
+  AGENT_NEST,
   AGENT_QUESTION_ANSWERS,
   AGENT_QUESTIONS,
   AGENT_STEPS,
@@ -20,7 +21,7 @@ import {
   COMMANDS,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
-import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
@@ -294,6 +295,16 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw new ApiError(502, "Invalid agent label receipt.");
       }
       return reply.label;
+    },
+    /** Nest an Agent under another, or with null put it back where it was born. */
+    async nest(row: LiveChatAgent, nestedUnder: AgentUuid | null): Promise<void> {
+      const session = authorize();
+      requireScope(session, row);
+      const reply = await request(resource(row, AGENT_NEST), undefined, { nested_under: nestedUnder });
+      requireScope(session, row);
+      if (!record(reply) || !("agent" in reply) || reply.agent !== row.agent) {
+        throw new ApiError(502, "Invalid agent nesting receipt.");
+      }
     },
     async stop(row: LiveChatAgent, turnId: string) {
       const current = requireGrant(row, "stop");
