@@ -170,6 +170,16 @@ class TestAretry:
         )
         assert f.calls == 3
 
+    async def test_aretry_permanent_not_retried(self, timers: _RecordingTimers) -> None:
+        f = _Flaky(ValueError("bug"), 100)
+
+        async def _call() -> object:
+            return f()
+
+        with pytest.raises(ValueError):
+            await aretry(Policy(jitter="none", max_attempts=3), asleep=timers.asleep)(_call)
+        assert f.calls == 1
+
     async def test_aretry_idempotent_false_single_attempt(self, timers: _RecordingTimers) -> None:
         f = _Flaky(_http_error(503), 100)
 
