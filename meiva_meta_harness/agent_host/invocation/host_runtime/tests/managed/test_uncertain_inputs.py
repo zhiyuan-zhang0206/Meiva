@@ -2,7 +2,7 @@
 timeline names each of them."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import override
 from uuid import UUID
@@ -124,22 +124,45 @@ async def test_the_timeline_names_the_inputs_that_an_unreadable_record_leaves_op
     assert (item.status is TimelineItemStatus.COMPLETED) is not whole
 
 
-async def test_an_unreadable_record_still_tells_the_agent_what_a_crash_interrupted(
-    tmp_path: Path,
+@pytest.mark.parametrize("found", ["absent", "unfinished", "closed"])
+async def test_an_open_turn_does_not_prove_that_its_input_was_read(
+    tmp_path: Path, found: str
 ) -> None:
-    """The harness reported that its turn had read the first input; of the second nothing is known."""
+    """A harness reports the start of a turn before it reads the input, and the Host dies between."""
     writes = fixture_host(tmp_path)
-    read = killed_during_a_turn(writes, "codex")
-    unknown = submit_chat(writes, "steered")
-    _ = offer_input(writes, unknown)
-    scan = RecordScan(gaps=(_gap("codex:record", None),))
-    await start_next_host(writes, tmp_path, "codex", scan)
+    taken = killed_during_a_turn(writes, "meiva")
+    steered = submit_chat(writes, "steered")
+    _ = offer_input(writes, steered)
+    unreadable = RecordScan(gaps=(_gap("records", None),))
+    await start_next_host(writes, tmp_path, "meiva", unreadable)
     [note] = stop_notes(writes)
-    assert f"inbox #{read}." in note and not_rerun(writes) == []
+    assert f"for inbox #{taken}." in note and "will not be replayed" not in note
     [row] = undecided(writes)
-    assert f"#{unknown}" in row and f"#{read}:" not in row
-    waiting = await waiting_inputs(writes)
-    assert unknown in waiting and read not in waiting
+    assert f"#{taken}:" in row and f"#{steered}:" in row and not_rerun(writes) == []
+    assert {taken, steered} <= {*await waiting_inputs(writes)}
+
+    if found == "closed":
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            close_turn(conn, "meiva", (taken,), completed=True)
+    record = killed_record("meiva", taken) if found == "unfinished" else RecordScan()
+    await start_next_host(writes, tmp_path, "meiva", record)
+    assert (taken in await waiting_inputs(writes)) is (found == "absent")
+    assert len(not_rerun(writes)) == (found == "unfinished") and stop_notes(writes) == [note]
+
+
+async def test_an_input_that_waited_can_be_interrupted_again(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    taken = killed_during_a_turn(writes, "meiva")
+    await start_next_host(writes, tmp_path, "meiva", RecordScan(gaps=(_gap("records", None),)))
+    await start_next_host(writes, tmp_path, "meiva", RecordScan())
+    # It was not read, so the next session got it, and that Host is killed too.
+    again = (datetime.fromisoformat(AT) + timedelta(minutes=5)).isoformat()
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_open_turn(conn, OpenTurn("meiva", None, "again", again, again, (taken,)))
+    await start_next_host(writes, tmp_path, "meiva", killed_record("meiva", taken))
+    first, second = stop_notes(writes)
+    assert "cannot be read now" in first and f"working on inbox #{taken}." in second
+    assert taken not in await waiting_inputs(writes)
 
 
 @pytest.mark.parametrize("rest", ["open", "stopped", "in the noted turn"])

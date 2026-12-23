@@ -27,8 +27,9 @@ Agent. The user saw a message that never got an answer.
    offered inputs that are not settled wait, and one timeline item names them. The Host reads the
    record again when it starts, after each session of the Agent, and before a newer input opens a
    session. Then they are settled or offered. The newer input does not wait for the older ones.
-   - The inputs of the turn that was open are the exception: the harness itself reported that it had
-     read them. The stop note names them, and they are not offered again.
+   - This includes the inputs of the turn that was open. A harness reports the start of a turn before
+     it reads the input, so an open turn does not prove that it was read. The stop note names such an
+     input and says that it may still come.
    - At startup this counts only for the session the previous Host had bound. A session is bound
      before its first input, so without a binding no unreadable record holds anything.
 
@@ -49,3 +50,7 @@ Agent. The user saw a message that never got an answer.
   they wait for its end, because the Host does not read a record as final that is still written.
 - The Host reads the record of the harness the Agent has now. A message that waits across a harness
   switch is therefore offered to the new harness, as a new Host did before.
+- A waiting input is not stored with its session. A new session of the same harness would release it
+  while the older record is still unreadable. The Host resumes the bound session as long as its record
+  exists, readable or not, and starts a new one only when the record is gone, which is no gap. So this
+  needs a second fault: the record cannot be read, and then disappears for the Host but not for good.

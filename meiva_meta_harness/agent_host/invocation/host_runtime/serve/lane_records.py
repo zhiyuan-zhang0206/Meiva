@@ -224,7 +224,9 @@ class LaneRecords:
         at = self.now()
 
         def settle(conn: Connection) -> None:
-            told = settle_stop(conn, agent, stop, uncertain=uncertain, lost=lost)
+            told = settle_stop(
+                conn, agent, stop, uncertain=uncertain, undecided=undecided, lost=lost
+            )
             settle_uncertain_inputs(conn, agent, uncertain, at, told=told)
             note_undecided_inputs(conn, agent, undecided, at)
 

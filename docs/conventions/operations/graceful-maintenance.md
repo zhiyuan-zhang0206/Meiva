@@ -88,6 +88,6 @@ turn that is still recorded as in progress, marks it as ended without a clean st
 harness's record, and leaves the same note under the same rules. An input the harness never read is
 offered again instead. An input whose outcome the record does not tell is not: the note names it when
 it belongs to the interrupted turn, and a failed timeline item names it otherwise. When the record
-cannot be read at all, the inputs wait until it can. While the host runs, that is bounded too: after four
-sessions in a row that failed before they read an input, the input becomes a failed turn with the
-reason on the timeline.
+cannot be read at all, the inputs wait until it can, and the note says so. While the host runs, that
+is bounded too: after four sessions in a row that failed before they read an input, the input becomes
+a failed turn with the reason on the timeline.

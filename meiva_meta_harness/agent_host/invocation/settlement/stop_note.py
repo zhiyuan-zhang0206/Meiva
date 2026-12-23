@@ -1,7 +1,8 @@
 """The one System Note of a stop: what it interrupted and which background work it ended.
 
 Every stop follows one rule, whatever the harness and however the Host ended: a turn that a stop
-cut short after it had read its input gets one note, and that input is never replayed.
+cut short after it had read its input gets one note, and that input is never replayed. When the
+record cannot be read, the note says that the input may still come.
 """
 
 from __future__ import annotations
@@ -125,22 +126,29 @@ def _note_text(
     stop: TurnStop,
     *,
     interrupted: tuple[int, ...],
+    undecided: Collection[int],
     earlier: int,
     tool_call: str | None,
     lost: tuple[str, ...],
 ) -> str:
     parts = [_CAUSES[stop.cause].format(at=_shown_time(stop.at))]
-    if interrupted:
-        inputs = "input" if len(interrupted) == 1 else "inputs"
+    if read := tuple(item for item in interrupted if item not in undecided):
+        inputs = "input" if len(read) == 1 else "inputs"
         parts.append(
-            f"You were working on {named_inputs(interrupted)}. That turn was interrupted and its "
+            f"You were working on {named_inputs(read)}. That turn was interrupted and its "
             f"{inputs} will not be replayed."
         )
-        if earlier:
-            parts.append(
-                f"This is note {earlier + 1} of at most {MAX_STOP_NOTES_IN_A_ROW} in a row; no "
-                "turn has completed since the first."
-            )
+    if unclear := tuple(item for item in interrupted if item in undecided):
+        parts.append(
+            f"A turn was starting or running for {named_inputs(unclear)}. The harness record cannot "
+            "be read now, so the host cannot tell whether you got that. What you did not get will "
+            "be delivered once the record can be read."
+        )
+    if interrupted and earlier:
+        parts.append(
+            f"This is note {earlier + 1} of at most {MAX_STOP_NOTES_IN_A_ROW} in a row; no turn has "
+            "completed since the first."
+        )
     if tool_call is not None:
         parts.append(tool_call)
     if lost:
@@ -162,14 +170,15 @@ def _note_text(
 
 
 def _interrupted_inputs(
-    conn: Connection, turn: OpenTurn, uncertain: Collection[int]
+    conn: Connection, turn: OpenTurn, open_ones: Collection[int]
 ) -> tuple[int, ...]:
-    """The inputs of `turn` that were read, are not answered, and will not be offered again."""
+    """The inputs of `turn` that are not answered: a closed turn says so, or they are among the
+    `open_ones`, of which the record does not tell."""
 
     def interrupted(inbox_id: int) -> bool:
         closed = read_projected_turn_for_inbox(conn, inbox_id)
         if closed is None:
-            return inbox_id in uncertain
+            return inbox_id in open_ones
         return closed.status is ProjectedTurnStatus.INTERRUPTED
 
     return tuple(inbox_id for inbox_id in sorted(turn.inbox_ids) if interrupted(inbox_id))
@@ -222,17 +231,20 @@ def settle_stop(
     stop: TurnStop,
     *,
     uncertain: Collection[int],
+    undecided: Collection[int] = (),
     lost: tuple[str, ...] = (),
 ) -> tuple[int, ...]:
     """Queue the note a stop owes the Agent, and drop the stopped turn it was owed for.
 
-    `uncertain` are the inputs whose outcome the record does not tell. `lost` is the background work
-    the stop ended. Returns the inputs that the note, or the end of the notes, names.
+    `uncertain` are the inputs whose outcome the record does not tell, and `undecided` those that
+    wait for a readable record. `lost` is the background work the stop ended. Returns the inputs that
+    the note, or the end of the notes, names.
     """
     turn = read_open_turn(conn)
     stopped = turn if turn is not None and turn.stop is not None else None
     stop = stop if stopped is None or stopped.stop is None else stopped.stop
-    interrupted = () if stopped is None else _interrupted_inputs(conn, stopped, uncertain)
+    open_ones = {*uncertain, *undecided}
+    interrupted = () if stopped is None else _interrupted_inputs(conn, stopped, open_ones)
     drop_stopped_turn(conn)
     if not interrupted and not lost:
         return ()
@@ -240,7 +252,8 @@ def settle_stop(
     if interrupted and earlier >= MAX_STOP_NOTES_IN_A_ROW:
         _say_the_agent_stays_idle(conn, interrupted, stop.at)
         return interrupted
-    operation = f"{_TURN_KEY}{interrupted[0]}" if interrupted else f"{_WORK_KEY}{stop.at}"
+    # An input that was undecided can be delivered and stopped again, and then gets another note.
+    operation = f"{_TURN_KEY}{interrupted[0]}:{stop.at}" if interrupted else f"{_WORK_KEY}{stop.at}"
     request = InboundRequest(
         agent=agent,
         principal=_PRINCIPAL,
@@ -249,6 +262,7 @@ def settle_stop(
         content=_note_text(
             stop,
             interrupted=interrupted,
+            undecided=undecided,
             earlier=earlier,
             tool_call=None if stopped is None else _last_tool_call(conn, stopped),
             lost=lost,

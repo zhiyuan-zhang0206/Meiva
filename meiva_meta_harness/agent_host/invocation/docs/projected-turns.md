@@ -19,7 +19,8 @@ note of its turn, or in one item that lists such inputs. It is not offered again
 continue: those that the record does not hold are offered to the next session.
 
 A record that cannot be read at all is no evidence about any input. The offered inputs that are not
-settled then wait, one timeline item names them, and newer inputs are delivered. The Host decides
+settled then wait, also those of the open turn, one timeline item names them, and newer inputs are
+delivered. The Host decides
 about them when it can read the record: at its next start, after each session, and before a newer
 input opens one. At startup, an unreadable record counts only for the session that the previous Host
 had bound, because it handed its last inputs to no other.

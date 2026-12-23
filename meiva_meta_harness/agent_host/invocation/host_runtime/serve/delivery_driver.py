@@ -585,7 +585,11 @@ class HostDrivers:
         uncertain, undecided = self._left_open(agent, unread, offered)
         now = self.harness.clock.now()
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
-            told = () if stop is None else settle_stop(conn, agent, stop, uncertain=uncertain)
+            told = (
+                ()
+                if stop is None
+                else settle_stop(conn, agent, stop, uncertain=uncertain, undecided=undecided)
+            )
             settle_uncertain_inputs(conn, agent, uncertain, now, told=told)
             note_undecided_inputs(conn, agent, undecided - noted, now)
         return undecided
@@ -596,17 +600,15 @@ class HostDrivers:
         """The `offered` inputs that a turn took without a known outcome, and those that nothing
         can be said of yet, from `unread`, the part of a record that tells no outcome.
 
-        A record that cannot be read at all is no evidence about any input. Then only the open
-        turn tells which inputs the harness reported as read."""
+        A record that cannot be read at all is no evidence about any input, and an open turn is
+        none that it was read: a harness reports the start of a turn before it reads the input."""
         keys = {*unread.unfinished, *(key for gap in unread.gaps for key in gap.input_keys or ())}
         whole = any(gap.input_keys is None for gap in unread.gaps)
         if not offered or not (keys or whole):
             return frozenset(), frozenset()
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             batches = read_delivery_batches(conn)
-            turn = read_open_turn(conn) if whole else None
-        taken = {item for key in keys for item in batches.get(key, ())}
-        uncertain = offered.intersection(taken if turn is None else taken.union(turn.inbox_ids))
+        uncertain = offered.intersection(item for key in keys for item in batches.get(key, ()))
         return uncertain, offered - uncertain if whole else frozenset()
 
     def _unsettled_batches(self, agent: UUID) -> tuple[int, ...]:
