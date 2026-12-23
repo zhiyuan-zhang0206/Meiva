@@ -101,7 +101,7 @@ meiva agents send 42 "Check in" --source user --client-message-id check-in-01
   installed.
 - `meiva start [--hosts ...|--all] [--timeout-s FLOAT] [--skip-bridges] [--json]`,
   `meiva stop [--hosts ...|--all] [--timeout-s FLOAT] [--force] [--skip-bridges] [--json]`, and
-  `meiva update [--hosts ...|--all] [--repo PATH] [--ref REF] [--stage-only] [--force] [--skip-bridges] [--timeout-s FLOAT] [--json]`:
+  `meiva update [--hosts ...|--all] --repo PATH --ref REF [--stage-only] [--force] [--skip-bridges] [--timeout-s FLOAT] [--json]`:
   lifecycle and release commands talking strictly to `meiva-root` over HTTP with
   `Authorization: Bearer <meiva.token>`. They act on this host, or on the hosts `host.json`
   names in `peer.endpoints` (port replaced by `deploy.root_port`, default `18283`).

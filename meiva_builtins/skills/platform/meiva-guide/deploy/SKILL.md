@@ -57,7 +57,7 @@ commit. Each Host needs its resident `meiva-root` (`meiva root install`, run onc
 logged-in Terminal):
 
 ```bash
-meiva update --all --ref <sha>
+meiva update --all --repo <checkout> --ref <sha>
 ```
 
 It reads the Host addresses from this Host's `host.json` `peer.endpoints`, builds one

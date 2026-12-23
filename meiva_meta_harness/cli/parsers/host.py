@@ -76,15 +76,15 @@ def _h_update(args: argparse.Namespace) -> int:
     from meiva_meta_harness.cli.commands.host_lifecycle import cmd_host_update
     from meiva_meta_harness.cli.database.runtime import runtime_of
 
-    repo: Path | None = getattr(args, "repo", None)
     timeout_s: float | None = getattr(args, "timeout_s", None)
     hosts, all_hosts = _targets(args)
+    required: dict[str, object] = vars(args)
     return cmd_host_update(
         runtime_of(args),
         hosts=hosts,
         all_hosts=all_hosts,
-        repo=repo,
-        ref=str(getattr(args, "ref", "HEAD")),
+        repo=Path(str(required["repo"])),
+        ref=str(required["ref"]),
         stage_only=bool(getattr(args, "stage_only", False)),
         force=bool(getattr(args, "force", False)),
         skip_bridges=bool(getattr(args, "skip_bridges", False)),
@@ -147,13 +147,13 @@ def add_host_lifecycle_parsers(sub: argparse._SubParsersAction[argparse.Argument
     _ = update.add_argument(
         "--repo",
         type=Path,
-        default=None,
-        help="git repository path to archive (defaults to the running checkout)",
+        required=True,
+        help="git repository path to archive",
     )
     _ = update.add_argument(
         "--ref",
-        default="HEAD",
-        help="git ref or commit to deploy (default: HEAD)",
+        required=True,
+        help="git ref or commit to deploy",
     )
     _ = update.add_argument(
         "--stage-only",

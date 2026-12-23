@@ -267,7 +267,7 @@ talk strictly over HTTP with zero SSH:
 # Addresses come from host.json peer.endpoints with deploy.root_port.
 meiva stop [--hosts node1,node2 | --all] [--force] [--timeout-s 120] [--skip-bridges] [--json]
 meiva start [--hosts node1,node2 | --all] [--timeout-s 180] [--skip-bridges] [--json]
-meiva update [--hosts node1,node2 | --all] [--repo PATH] [--ref HEAD] [--stage-only] [--force] [--skip-bridges] [--timeout-s 180] [--json]
+meiva update [--hosts node1,node2 | --all] --repo PATH --ref REF [--stage-only] [--force] [--skip-bridges] [--timeout-s 180] [--json]
 meiva fleet status [--hosts node1,node2] [--json]
 ```
 

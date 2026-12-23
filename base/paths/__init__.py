@@ -17,7 +17,7 @@ import os
 from contextlib import suppress
 from pathlib import Path
 
-from base.paths.home import home_checkout_error, resolve_meiva_home
+from base.paths.home import resolve_meiva_home
 from base.paths.private_dir import ensure_private_dir
 
 MCP_SUN_PATH_MAX = 100
@@ -92,20 +92,6 @@ def run_dir(home: Path) -> Path:
 def repo_root() -> Path:
     """Repository root, derived from this module's location (`base/paths/__init__.py`)."""
     return Path(__file__).resolve().parents[2]
-
-
-# meiva:note
-# Why `repo` must not launch services for `home`, or None when it may.
-#
-# The 01:13 worktree accident: `repo_root()` is "whoever imported
-# base/paths/__init__.py", and a prod daemon bound to a dev clone's or worktree's
-# code loses its floor when that checkout is deleted — routine worktree
-# cleanup. A home that carries its own `<home>/source` checkout (the prod home
-# `~/.meiva`) may only launch services from that checkout; a home with none (a
-# test home) accepts any. The rule is `base.paths.home.home_checkout_error`, shared
-# with the CLI's pre-Settings gate.
-def prod_service_checkout_error(repo: Path, *, home: Path) -> str | None:
-    return home_checkout_error(repo, home=home)
 
 
 # meiva:note
