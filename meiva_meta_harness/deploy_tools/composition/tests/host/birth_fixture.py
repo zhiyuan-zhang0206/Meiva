@@ -14,7 +14,6 @@ import httpx
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.agent_roster import RosterAgent
 from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
@@ -23,6 +22,7 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection_reads imp
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
+    admit_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -65,6 +65,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
     agent_row,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
+from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     FixtureSession,
@@ -83,7 +84,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 from meiva_meta_harness.fleet.agents.agent_message_http import (
@@ -268,7 +269,8 @@ def birth_writer(request: BirthRequest, config: HostConfig) -> HostLocalWrites:
         2,
         Lock(),
     )
-    record_hosted(node.host_db, *(entry.agent for entry in config.agents))
+    with fixture_registry(request.home).write() as conn:
+        _ = upsert_rows(conn, [agent_row(entry) for entry in config.agents])
     return HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
 
 
@@ -373,7 +375,7 @@ async def _start_peer_node(
             2,
             Lock(),
         ),
-        lambda principal, agent: agent in active and host_admits(principal, user=user),
+        admit_started(active, name, user),
         _NoWake(),
     )
     record_hosted(writes.node.host_db, *(entry.agent for entry in state.config.agents))
@@ -445,21 +447,9 @@ async def _start_peer_node(
     async def no_user(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("the birth fixture serves no user calls")
 
-    async def agent_rows() -> tuple[RosterAgent, ...]:
-        return tuple(
-            RosterAgent(
-                agent=agent,
-                alias=fleet.alias(agent),
-                harness=roster[agent].value,
-                node=name,
-                label=None,
-                display_to_user=True,
-                last_active_at=None,
-            )
-            for agent in sorted(active)
-            if agent in roster
-        )
-
+    routes = LocalRoutes(
+        writes, turns, roster, user, alias_for=fleet.alias, numbered_agent=fleet.agent
+    )
     relay = UserRelay(
         HostLocalAPI(
             writes=writes,
@@ -468,7 +458,7 @@ async def _start_peer_node(
             activity=activity.read,
             local_children=activity.children,
             workers=identities,
-            agent_rows=agent_rows,
+            agent_rows=routes.read_agent_rows,
         ),
         exchange=None,
         peer_nodes=frozenset({peer_name}),

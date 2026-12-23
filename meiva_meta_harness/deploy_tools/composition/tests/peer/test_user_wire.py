@@ -483,7 +483,7 @@ async def test_a_peer_that_cannot_list_its_agents_returns_unavailable(
 ) -> None:
     _, relay_b = _build_remote_host_relay(tmp_path)
 
-    async def bad_roster() -> tuple[RosterAgent, ...]:
+    async def bad_roster(_target: UUID | int | None) -> tuple[RosterAgent, ...]:
         raise ValueError("roster snapshot failed")
 
     broken = replace(relay_b, local=replace(relay_b.local, agent_rows=bad_roster))

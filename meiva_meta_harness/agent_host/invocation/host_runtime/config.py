@@ -29,7 +29,7 @@ from base.api_contracts.host.status import (
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
-from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.hosted.rows import ENTRY_HARNESS, Runner
 from meiva_meta_harness.host_deploy import LocalDeployConfig
 
 from .host_json import host_json_document
@@ -103,7 +103,7 @@ class AgentConfig(StrictJSON):
     workspace: Path
     activate: bool
     harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = (
-        Harness.CLAUDE_CODE
+        ENTRY_HARNESS
     )
     runner: Runner = Runner.HOST
     parent: UUID7 | None = None

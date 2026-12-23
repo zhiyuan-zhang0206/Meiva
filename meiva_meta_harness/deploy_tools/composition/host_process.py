@@ -659,6 +659,7 @@ async def _run_live_services(
             inactive_agents=frozenset(entry.agent for entry in config.agents if not entry.activate),
             alias_for=fleet.alias,
             projection=harness.projection,
+            numbered_agent=fleet.agent,
             lookup_alias=mcp_bridge.resolve_alias,
             sender_lookup=sender_lookup,
             watch=watch,

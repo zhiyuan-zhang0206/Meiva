@@ -261,7 +261,6 @@ class ManagedBirthService:
         self._state, self._writes, self._now = state, writes, now
         self._allocate, self._register, self._stopping = allocate, register, stopping
         self._serial = asyncio.Lock()
-        self._entries = {entry.agent: entry for entry in state.config.agents}
         self._active = active
         self._peer_nodes = peer_nodes
         self._fleet, self._alias_at_birth = fleet, alias_at_birth
@@ -272,10 +271,10 @@ class ManagedBirthService:
         )
 
     def _is_authorized_parent(self, parent: UUID) -> bool:
-        entry = self._entries.get(parent)
+        hosted = self._writes.read_hosted((parent,)).get(parent)
         return (
-            entry is not None
-            and entry.activate
+            hosted is not None
+            and hosted.active
             and (self._active is None or parent in self._active)
         )
 
@@ -313,8 +312,8 @@ class ManagedBirthService:
             return request
         harness = None if self._current_harness is None else self._current_harness(parent)
         if harness is None:
-            entry = self._entries.get(parent)
-            harness = DEFAULT_HARNESS if entry is None else entry.harness
+            hosted = self._writes.read_hosted((parent,)).get(parent)
+            harness = DEFAULT_HARNESS if hosted is None else hosted.harness
         return request.model_copy(update={"harness": harness})
 
     def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> SpawnAgent:
@@ -469,9 +468,7 @@ class ManagedBirthService:
     ) -> tuple[AgentConfig, int | None]:
         """Register the new Agent and name it when this host can; a birth never waits."""
         entry = await asyncio.to_thread(self._prepare_and_commit, prepare, bind)
-        if entry.agent not in self._entries:
-            await self._register(entry)
-            self._entries[entry.agent] = entry
+        await self._register(entry)
         if not entry.display_to_user:
             return entry, self._fleet.alias(entry.agent)
         return entry, await self._alias_at_birth(entry.agent)
@@ -483,7 +480,7 @@ class ManagedBirthService:
         *,
         remote: bool,
     ) -> tuple[AgentConfig, int | None]:
-        profile = self._select_profile(parent, request, remote=remote)
+        profile = await asyncio.to_thread(self._select_profile, parent, request, remote=remote)
         model, effort = await self._checked_model(
             profile.harness, request.model, request.reasoning_effort
         )

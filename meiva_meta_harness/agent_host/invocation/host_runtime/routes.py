@@ -43,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     RosterFacts,
     birth_displays,
+    no_agent,
     no_alias,
     roster_facts,
 )
@@ -192,6 +193,8 @@ class LocalRoutes(UserRouteActions):
     local_principal: OriginPrincipal
     inactive_agents: frozenset[UUID] = frozenset()
     alias_for: Callable[[UUID], int | None] = no_alias
+    # The Agent this Host knows a number to name; it asks no other Host, as `lookup_alias` does.
+    numbered_agent: Callable[[int], UUID | None] = no_agent
     lookup_alias: Callable[[int], Awaitable[UUID | None]] | None = None
     # An Agent the user shows may need an alias.
     alias_wanted: Callable[[], None] | None = None
@@ -537,34 +540,48 @@ class LocalRoutes(UserRouteActions):
         )
 
     async def read_roster(self) -> LocalRoster:
-        def snapshot() -> LocalRoster:
-            agents: list[dict[str, object]] = []
-            for agent, facts in self.writes.read_roster_snapshots(
-                sorted(self.agents),
-                roster_facts(self.labels.birth, self.birth_displays),
-                cache=self._roster,
-            ):
-                model = self.models.get(agent)
-                agents.append(
-                    {
-                        "agent": agent,
-                        "harness": self.agents[agent].value,
-                        "node": self.writes.node.local_node,
-                        "display_to_user": facts.shown,
-                        "alias": self.alias_for(agent),
-                        "label": facts.label,
-                        "last_active_at": None
-                        if facts.last_active_at is None
-                        else facts.last_active_at.isoformat(),
-                        **({"host_model": model.model_dump()} if model else {}),
-                    }
-                )
-            return [(row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)]
+        return await asyncio.to_thread(self._roster_of, self.agents)
 
-        return await asyncio.to_thread(snapshot)
+    def _roster_of(self, harnesses: Mapping[UUID, Harness]) -> LocalRoster:
+        agents: list[dict[str, object]] = []
+        for agent, facts in self.writes.read_roster_snapshots(
+            sorted(harnesses),
+            roster_facts(self.labels.birth, self.birth_displays),
+            cache=self._roster,
+        ):
+            model = self.models.get(agent)
+            agents.append(
+                {
+                    "agent": agent,
+                    "harness": harnesses[agent].value,
+                    "node": self.writes.node.local_node,
+                    "display_to_user": facts.shown,
+                    "alias": self.alias_for(agent),
+                    "label": facts.label,
+                    "last_active_at": None
+                    if facts.last_active_at is None
+                    else facts.last_active_at.isoformat(),
+                    **({"host_model": model.model_dump()} if model else {}),
+                }
+            )
+        return [(row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)]
 
-    async def read_agent_rows(self) -> tuple[RosterAgent, ...]:
-        return tuple(row for row, _ in await self.read_roster())
+    async def read_agent_rows(self, target: UUID | int | None = None) -> tuple[RosterAgent, ...]:
+        """The Agents this Host started; for a `target`, that Agent when the registry has it as
+        active, started or not, so that a caller finds the Host that can say why it is not."""
+        if target is None:
+            return tuple(row for row, _ in await self.read_roster())
+        agent = self.numbered_agent(target) if isinstance(target, int) else target
+        if agent is None:
+            return ()
+
+        def named() -> LocalRoster:
+            hosted = self.writes.read_hosted((agent,)).get(agent)
+            if hosted is None or not hosted.active:
+                return []
+            return self._roster_of({agent: self.agents.get(agent, hosted.harness)})
+
+        return tuple(row for row, _ in await asyncio.to_thread(named))
 
     async def read_notifications(self, body: bytes) -> JSONAnswer:
         _ = UserEmpty.model_validate_json(body)

@@ -315,7 +315,9 @@ async def spawn_external_agent(
     raw = dict(params)
     if isinstance(raw.get("harness"), str):
         raw["harness"] = Harness(str(raw["harness"]))
-    request = births.with_harness(spawner_uuid, SpawnAgent.model_validate(raw))
+    request = await asyncio.to_thread(
+        births.with_harness, spawner_uuid, SpawnAgent.model_validate(raw)
+    )
     target_host = births.resolve_host(request.machine)
     if target_host == local_node:
         agent_uuid, alias = await births.create_external_child(request, spawner=spawner_uuid)

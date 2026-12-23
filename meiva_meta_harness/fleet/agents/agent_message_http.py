@@ -150,7 +150,9 @@ def agent_message_peer_route(
             return _error(422, str(exc))
         except ValueError:
             return _error(422, "agent message peer request refused")
-        except (NotCurrentHostError, ConnectionError):
+        except NotCurrentHostError as exc:
+            return _error(503, str(exc))
+        except ConnectionError:
             return _error(503, "agent message host unavailable")
 
     return handler
