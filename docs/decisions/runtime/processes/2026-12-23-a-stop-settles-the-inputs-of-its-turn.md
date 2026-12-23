@@ -26,11 +26,17 @@ and the Agent was told to resume it.
 
 ## Rejected
 
-- **Write an interrupted projected turn at the stop.** Its key has to be the one the record will get,
-  and only Codex names it on its event stream. The key of a Meiva Harness turn contains a checkpoint
-  that does not exist yet; Claude Code and Antigravity turns are named from their records. Under any
-  other key the inputs already belong to a turn, so the real one is refused and the timeline gets an
-  error in its place.
+- **Write an interrupted projected turn at the stop.** The record replaces such a turn cleanly only
+  under the same key, and only Codex names that key on its event stream. The key of a Meiva Harness
+  turn contains a checkpoint that does not exist yet; Claude Code and Antigravity turns are named from
+  their records. Under any other key the inputs already belong to a turn, so the real one is refused:
+  its status and steps are lost, and the timeline gets an error in their place. Four special cases
+  would be needed:
+  - a placeholder key, and a rule that the record's turn takes over from it;
+  - a handover input by input, because a record that names fewer inputs than the placeholder is refused;
+  - an exception to the rule that an interrupted Meiva Harness turn has a checkpoint;
+  - the session's identity at the moment of the stop. The placeholder also counts as the Agent's latest
+    turn, which the next session resumes from.
 - **Mark the message on the timeline as interrupted.** A message that the harness has read is already
   completed, and a completed item never changes its status.
 
