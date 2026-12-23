@@ -26,6 +26,7 @@ type UserAction = (
         "activity",
         "commands",
         "label",
+        "nest",
     ]
     | ChatViewAction
 )

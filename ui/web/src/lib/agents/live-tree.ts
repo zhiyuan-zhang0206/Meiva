@@ -37,18 +37,53 @@ export function visibleAgentTree(agents: readonly LiveConversationLink[]) {
     }
   }
 
-  const roots: LiveNode[] = [];
-  for (const node of nodes.values()) {
-    let parent = node.link.parent?.agent;
-    const seen = new Set([node.link.agent]);
+  const above = new Map<AgentUuid, AgentUuid>();
+  for (const { link } of nodes.values()) {
+    let parent = link.parent?.agent;
+    const seen = new Set([link.agent]);
     while (parent && !nodes.has(parent) && !seen.has(parent)) {
       seen.add(parent);
       parent = byAgent.get(parent)?.parent?.agent;
     }
-    const parentNode = parent && !seen.has(parent) ? nodes.get(parent) : undefined;
+    if (parent && !seen.has(parent)) above.set(link.agent, parent);
+  }
+
+  const roots: LiveNode[] = [];
+  for (const node of nodes.values()) {
+    const parent = above.get(node.link.agent);
+    const parentNode = parent && !leadsBack(node.link.agent, above) ? nodes.get(parent) : undefined;
     (parentNode?.children ?? roots).push(node);
   }
   return { nodes, roots };
+}
+
+/** Whether the Agents above `agent` come round to it. The Hosts answer without cycles; rows kept
+ *  from a silent Host or a nesting not yet answered could still close one, and its members
+ *  would then hang under each other and be drawn nowhere. */
+function leadsBack(agent: AgentUuid, above: ReadonlyMap<AgentUuid, AgentUuid>): boolean {
+  const seen = new Set<AgentUuid>();
+  let current = above.get(agent);
+  while (current && !seen.has(current)) {
+    if (current === agent) return true;
+    seen.add(current);
+    current = above.get(current);
+  }
+  return false;
+}
+
+/** The visible Agents `agent` may be nested under: all but itself and those below it. */
+export function nestTargets(
+  agent: AgentUuid,
+  agents: readonly LiveConversationLink[],
+): LiveConversationLink[] {
+  const { nodes } = visibleAgentTree(agents);
+  const below = new Set<AgentUuid>([agent]);
+  const pending = [...(nodes.get(agent)?.children ?? [])];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    below.add(node.link.agent);
+    pending.push(...node.children);
+  }
+  return [...nodes.values()].map((node) => node.link).filter((link) => !below.has(link.agent));
 }
 
 export function isSubagentActive(worker: LiveSubagent): boolean {

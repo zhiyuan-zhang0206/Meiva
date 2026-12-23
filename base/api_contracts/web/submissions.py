@@ -4,6 +4,7 @@ from typing import Annotated, Final
 from uuid import UUID
 
 from pydantic import (
+    UUID7,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -69,6 +70,15 @@ class MoveSubmission(BaseModel):
     message: Annotated[str, Field(min_length=1, max_length=4000)] | None = None
     """Why it moves; omitted to finish a committed move with the one it was committed with."""
     cancel: bool = False
+
+
+class NestSubmission(BaseModel):
+    """Nest an Agent under another; null puts it back where it was born."""
+
+    # FastAPI passes decoded JSON, so the UUID arrives as a string.
+    model_config = ConfigDict(extra="forbid")
+
+    nested_under: UUID7 | None
 
 
 class LabelSubmission(BaseModel):

@@ -40,6 +40,7 @@ AGENT_ATTACHMENT = f"{AGENTS}/{{agent}}/attachments/{{attachment}}"
 AGENT_ATTACHMENT_DISCARD = f"{AGENTS}/{{agent}}/attachments/{{attachment}}/discard"
 AGENT_CANCEL = f"{AGENTS}/{{agent}}/turns/{{turn_id}}/cancel"
 AGENT_LABEL = f"{AGENTS}/{{agent}}/label"
+AGENT_NEST = f"{AGENTS}/{{agent}}/nest"
 AGENT_MOVE = f"{AGENTS}/{{agent}}/move"
 AGENT_INBOX = f"{AGENTS}/{{agent}}/inbox"
 AGENT_VIEW = f"{AGENTS}/{{agent}}/view"
@@ -99,6 +100,7 @@ BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", AGENT_ATTACHMENT_DISCARD),
     ("POST", AGENT_CANCEL),
     ("POST", AGENT_LABEL),
+    ("POST", AGENT_NEST),
     ("POST", AGENT_MOVE),
     ("POST", AGENT_INBOX),
     ("POST", AGENT_VIEW),

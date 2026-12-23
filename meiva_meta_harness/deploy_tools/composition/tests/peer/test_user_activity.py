@@ -153,6 +153,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
             local_agents=lambda: (parent.agent,),
             activity=activity.read,
             local_children=activity.children,
+            workers=identities,
         ),
         exchange=None,
     )

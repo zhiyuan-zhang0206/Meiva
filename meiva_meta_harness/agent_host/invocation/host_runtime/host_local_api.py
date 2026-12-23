@@ -8,8 +8,17 @@ from sqlite3 import Error as SQLiteError
 from typing import Protocol, Self
 from uuid import UUID
 
-from pydantic import UUID7, BaseModel, ConfigDict, JsonValue, TypeAdapter, model_validator
+from pydantic import (
+    UUID7,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    model_validator,
+)
 
+from base.api_contracts.agent_liveness import DerivedLiveness
 from base.api_contracts.conversation.live_chat import (
     AgentRosterPage,
     LiveNodeID,
@@ -23,7 +32,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     RosterCache,
     not_started,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     one_per_key,
 )
@@ -36,6 +44,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts 
     RosterFocus,
     ScopedUserCall,
     live_operations,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.lineage import (
+    effective_parents,
+    nest_observations,
+    nest_rows,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import (
     ApplyUser,
@@ -50,7 +63,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     AgentRoute,
     ClusterLiveness,
     ReadWorkerObservations,
-    roster_parent_links,
     solve_agent,
     visible_roster,
 )
@@ -88,12 +100,21 @@ def roster_unavailable() -> JSONAnswer:
     return _error_answer(503, "user peer unavailable; operation outcome may be unconfirmed")
 
 
+def _nothing_nested(nested: dict[UUID, UUID]) -> bool:
+    return not nested
+
+
 class LocalRosterSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
 
     node: LiveNodeID
     agents: tuple[LiveUserAgent, ...]
     parents: dict[UUID7, UUID7]
+    """Birth parents."""
+    nested: dict[UUID7, UUID7] = Field(
+        default_factory=dict[UUID7, UUID7], exclude_if=_nothing_nested
+    )
+    """The parents the user set; absent from the wire while there are none."""
     workers: tuple[WorkerObservation, ...]
 
     @model_validator(mode="after")
@@ -121,6 +142,7 @@ class LocalRosterSnapshot(BaseModel):
                 label=row.label,
                 chat_view=row.chat_view,
                 parent=row.parent,
+                nested_under=row.nested_under,
                 kind=row.kind,
                 llm_model=row.llm_model,
                 reasoning_effort=row.reasoning_effort,
@@ -135,7 +157,9 @@ class LocalRosterSnapshot(BaseModel):
 
     def without(self, agents: Set[UUID]) -> Self:
         kept = tuple(row for row in self.agents if row.agent not in agents)
-        return self.model_copy(update={"agents": kept})
+        # Whoever answers for them now also says whether they are still nested.
+        nested = {agent: above for agent, above in self.nested.items() if agent not in agents}
+        return self.model_copy(update={"agents": kept, "nested": nested})
 
 
 # A peer on the private network answers within 100 ms; a sleeping one never does. One round
@@ -162,7 +186,6 @@ class HostLocalAPI:
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     alias_for: Callable[[UUID], int | None] = no_alias
     agent_rows: ReadAgentRows | None = None
-    registry_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     local_notifications: LocalNotificationSnapshot | None = None
     roster_choices: RosterCache[tuple[UUID, bool | None]] = field(
         default_factory=RosterCache[tuple[UUID, bool | None]], init=False
@@ -227,8 +250,9 @@ class HostLocalAPI:
         row = await self.activity(
             agent, live_operations(), include_schedules=True, include_workers=True
         )
-        parents: dict[UUID, UUID] = {}
-        descendants: list[WorkerObservation] = []
+        birth: dict[UUID, UUID] = {}
+        nested: dict[UUID, UUID] = {}
+        observed: list[WorkerObservation] = []
         unavailable: set[str] = set()
         seen = frontier = {agent}
         deadline: float | None = None
@@ -237,9 +261,10 @@ class HostLocalAPI:
         while True:
             roots = tuple(sorted(frontier))
             snapshots = [await self.local_subtree(roots)]
-            parents.update(snapshots[0].parents)
-            descendants.extend(snapshots[0].workers)
-            derived = solve_agent(agent, row, descendants, parents)
+            birth.update(snapshots[0].parents)
+            nested.update(snapshots[0].nested)
+            observed.extend(snapshots[0].workers)
+            derived = _solve_nested(agent, row, observed, birth, nested)
             if derived.active or remote is None:
                 break
             now = asyncio.get_running_loop().time()
@@ -249,36 +274,54 @@ class HostLocalAPI:
             )
             unavailable.update(lost)
             for snapshot in replies:
-                parents.update(snapshot.parents)
-                descendants.extend(snapshot.workers)
+                birth.update(snapshot.parents)
+                nested.update(snapshot.nested)
+                observed.extend(snapshot.workers)
             snapshots.extend(replies)
-            frontier = {child for snapshot in snapshots for child in snapshot.parents} - seen
+            children = {child for one in snapshots for child in (*one.parents, *one.nested)}
+            frontier = children - seen
             if not frontier:
-                derived = solve_agent(agent, row, descendants, parents)
+                derived = _solve_nested(agent, row, observed, birth, nested)
                 break
             seen = seen | frontier
         return ClusterLiveness(derived, tuple(sorted(unavailable)))
 
     async def local_subtree(self, roots: tuple[UUID, ...]) -> LocalRosterSnapshot:
-        """The descendants of `roots` hosted here: their parent edges and activity."""
-        children: defaultdict[UUID, list[UUID]] = defaultdict(list)
-        for child, parent in self._local_parent_links().items():
-            children[parent].append(child)
-        parents: dict[UUID, UUID] = {}
+        """The descendants of `roots` hosted here: their parent edges and activity.
+
+        Both kinds of edge are followed; who takes the result decides which of them count.
+        """
+        birth, nested = await asyncio.to_thread(self._local_links)
+        children: defaultdict[UUID, set[UUID]] = defaultdict(set)
+        for child, parent in (*birth.items(), *nested.items()):
+            children[parent].add(child)
+        found: set[UUID] = set()
         pending = list(roots)
         while pending:
-            parent = pending.pop()
-            for child in children.pop(parent, []):
-                parents[child] = parent
+            for child in children.pop(pending.pop(), set[UUID]()):
+                found.add(child)
                 pending.append(child)
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
-            workers = await self.local_children(*roots, include_visible=True) if parents else ()
-        return LocalRosterSnapshot(node=self.node, agents=(), workers=workers, parents=parents)
+            workers = await self.local_children(*roots, include_visible=True) if found else ()
+        return LocalRosterSnapshot(
+            node=self.node,
+            agents=(),
+            workers=workers,
+            parents={child: birth[child] for child in found if child in birth},
+            nested={child: nested[child] for child in found if child in nested},
+        )
 
-    def _local_parent_links(self) -> dict[UUID, UUID]:
-        return dict(self.registry_parents) | {
-            agent: identity.parent for agent, identity in tuple(self.workers.items())
-        }
+    def _local_links(self) -> tuple[dict[UUID, UUID], dict[UUID, UUID]]:
+        """This Host's birth and user-set edges.
+
+        The registry, not just the running Agents: one that is deactivated or failed to start
+        leaves the roster, yet its children still reach their nearest listed ancestor through it.
+        """
+        birth, nested = self.writes.read_links()
+        for agent, identity in tuple(self.workers.items()):
+            if identity.parent is not None:
+                birth[agent] = identity.parent
+        return birth, nested
 
     async def local_roster(self, focus: RosterFocus | None) -> LocalRosterSnapshot:
         slots = asyncio.Semaphore(8)
@@ -296,16 +339,12 @@ class HostLocalAPI:
             routes = await self._local_routes(focus)
             results = await asyncio.gather(*(row(route) for route in routes))
             agents = tuple(item for item in results if item is not None)
-            parents = self._local_parent_links()
-            roots = tuple(
-                sorted(set(parents.values()) - parents.keys() - {a.agent for a in agents})
-            )
+            birth, nested = await asyncio.to_thread(self._local_links)
+            linked = effective_parents(birth, nested)
+            roots = tuple(sorted(set(linked.values()) - linked.keys() - {a.agent for a in agents}))
             workers = await self.local_children(*roots) if roots else ()
         return LocalRosterSnapshot(
-            node=self.node,
-            agents=agents,
-            workers=workers,
-            parents=parents | roster_parent_links({a.agent: a for a in agents}, workers),
+            node=self.node, agents=agents, workers=workers, parents=birth, nested=nested
         )
 
     # meiva:note
@@ -338,6 +377,17 @@ class HostLocalAPI:
             for agent, choice in choices
             if listed(agent, choice=choice)
         ]
+
+
+def _solve_nested(
+    agent: UUID,
+    row: LiveUserAgent | None,
+    observed: Sequence[WorkerObservation],
+    birth: Mapping[UUID, UUID],
+    nested: Mapping[UUID, UUID],
+) -> DerivedLiveness:
+    parents = effective_parents(birth, nested)
+    return solve_agent(agent, row, nest_observations(tuple(observed), parents, nested), parents)
 
 
 @dataclass(slots=True)
@@ -385,9 +435,12 @@ def roster_answer(
     snapshots: tuple[LocalRosterSnapshot, ...],
     unavailable_hosts: tuple[str, ...],
 ) -> JSONAnswer:
-    parents: dict[UUID, UUID] = {}
+    birth: dict[UUID, UUID] = {}
+    nested: dict[UUID, UUID] = {}
     for snapshot in snapshots:
-        parents.update(snapshot.parents)
+        birth.update(snapshot.parents)
+        nested.update(snapshot.nested)
+    parents = effective_parents(birth, nested)
     current: dict[UUID, LiveUserAgent] = {
         row.agent: row
         for row in one_per_key(
@@ -409,7 +462,10 @@ def roster_answer(
         or shown.node == snapshot.node
     )
     agents = visible_roster(
-        dict(sorted(current.items())), workers, focus=focus, parent_links=parents
+        nest_rows(dict(sorted(current.items())), parents, nested),
+        nest_observations(workers, parents, nested),
+        focus=focus,
+        parent_links=parents,
     )
     roster = AgentRosterPage[dict[str, object]](
         agents=tuple(agents),
@@ -419,7 +475,6 @@ def roster_answer(
 
 
 def build_local_api(
-    config: HostConfig,
     writes: HostLocalWrites,
     local_agents: Callable[[], Sequence[UUID]],
     apply: ApplyUser,
@@ -428,9 +483,6 @@ def build_local_api(
     agent_rows: ReadAgentRows,
     local_notifications: LocalNotificationSnapshot,
 ) -> HostLocalAPI:
-    # An Agent that is deactivated or failed to start leaves the roster, yet its children still
-    # reach their nearest listed ancestor through its edge.
-    parents = {entry.agent: entry.parent for entry in config.agents if entry.parent is not None}
     return HostLocalAPI(
         writes,
         apply,
@@ -440,6 +492,5 @@ def build_local_api(
         workers=activity.workers,
         alias_for=activity.alias_for,
         agent_rows=agent_rows,
-        registry_parents=parents,
         local_notifications=local_notifications,
     )

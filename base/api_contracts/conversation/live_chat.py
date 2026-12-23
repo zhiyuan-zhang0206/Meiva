@@ -291,6 +291,8 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     ) = Field(default=None, exclude_if=_unset)
     # The Host of a move that is committed and not finished: finish it or cancel it.
     moving_to: LiveNodeID | None = Field(default=None, exclude_if=_unset)
+    # The Agent the user nested this one under, also while that link is on a cycle and ignored.
+    nested_under: UUID7 | None = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
     def validate_parent(self) -> Self:

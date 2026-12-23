@@ -1,4 +1,4 @@
-exports = ["agent_call_contracts.py", "agent_calls.py", "agent_directory.py", "agent_label.py", "chat_view.py", "contracts.py", "conversation.py", "host_status.py", "live_chat.py", "scope.py", "status_contracts.py", "turn_calls.py", "user_activity.py", "user_attachments.py", "user_roster.py"]
+exports = ["agent_call_contracts.py", "agent_calls.py", "agent_directory.py", "agent_label.py", "chat_view.py", "contracts.py", "conversation.py", "host_status.py", "lineage.py", "live_chat.py", "scope.py", "status_contracts.py", "turn_calls.py", "user_activity.py", "user_attachments.py", "user_roster.py"]
 
 [uses]
 "agent_calls.py" = ["agent_call_contracts.py", "turn_calls.py", "user_roster.py"]

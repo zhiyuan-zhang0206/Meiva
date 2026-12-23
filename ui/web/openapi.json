@@ -2551,6 +2551,18 @@
                 "type": "null"
               }
             ]
+          },
+          "nested_under": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nested Under"
           }
         },
         "required": [

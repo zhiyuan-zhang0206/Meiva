@@ -211,6 +211,7 @@ class LocalRoutes(UserRouteActions):
     on_user_send: Callable[[UUID], None] | None = None
     commands: HostCommands | None = None
     labels: UserLabels = field(default_factory=UserLabels)
+    nest: Callable[[UUID, UUID | None], None] | None = None
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays({}))
     runtime: RouteHandler | None = None
     read_attached_in_conn: Callable[[UUID, Connection, Runner], AttachedRunStatus | None] | None = (
@@ -227,6 +228,7 @@ class LocalRoutes(UserRouteActions):
         access.writes = self.writes
         access.require_agent = self.require_agent
         access.labels = self.labels
+        access.nest = self.nest
         access.roster = self.read_roster
         access.timeline = self._user_timeline
         access.send_message = self._user_send_message

@@ -76,18 +76,28 @@ def _worker_db_stamp(agent_state_dir: Path, agent: UUID) -> _WorkerStamp | None:
 
 @dataclass(frozen=True, slots=True)
 class WorkerIdentity:
-    """A local Agent another Agent created; its alias comes from `UserActivity.alias_for`."""
+    """A local Agent below another: born there or nested there by the user. Its alias comes
+    from `UserActivity.alias_for`."""
 
-    parent: UUID
+    parent: UUID | None
+    """Who created it."""
     label: str | None
     born_displayed: bool
     model: str | None
+    nested_under: UUID | None = None
+
+    @property
+    def above(self) -> tuple[UUID, ...]:
+        """Every Agent this one is linked under, whether or not the link takes effect."""
+        return tuple(one for one in (self.parent, self.nested_under) if one is not None)
 
 
 def worker_identity(entry: AgentConfig) -> WorkerIdentity | None:
-    if entry.parent is None:
+    if entry.parent is None and entry.nested_under is None:
         return None
-    return WorkerIdentity(entry.parent, entry.label, entry.display_to_user, entry.model)
+    return WorkerIdentity(
+        entry.parent, entry.label, entry.display_to_user, entry.model, entry.nested_under
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,7 +197,8 @@ class UserActivity:
         children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
         for agent, identity in tuple(self.workers.items()):
             if include_visible or not identity.born_displayed:
-                children[identity.parent][agent] = identity
+                for above in identity.above:
+                    children[above][agent] = identity
 
         found: dict[UUID, WorkerIdentity] = {}
         visited = set(roots)
@@ -435,10 +446,14 @@ class UserActivity:
 
     def _parent(self, agent: UUID) -> LiveAgentParent | None:
         identity = self.workers.get(agent)
-        if identity is None:
+        if identity is None or identity.parent is None:
             return None
         alias = self.alias_for(identity.parent)
         return LiveAgentParent(agent=identity.parent, alias=None if alias is None else str(alias))
+
+    def _nested_under(self, agent: UUID) -> UUID | None:
+        identity = self.workers.get(agent)
+        return None if identity is None else identity.nested_under
 
     def _chat_view_for(self, agent: UUID, conn: Connection) -> ChatViewState:
         born_displayed = self.birth_displays is None or self.birth_displays(agent)
@@ -491,6 +506,7 @@ class UserActivity:
             active_shells_count=shell_count,
             has_live_background=shell_count > 0 if include_shells else None,
             moving_to=hosted.moving_to,
+            nested_under=self._nested_under(agent),
         )
 
     def _effective_capabilities(
@@ -526,8 +542,10 @@ class UserActivity:
 def _observations(
     workers: Mapping[UUID, LiveSubagent], identities: Mapping[UUID, WorkerIdentity]
 ) -> tuple[WorkerObservation, ...]:
+    # The birth parent; a nesting replaces it where the Hosts' answers are merged. A root that
+    # was nested has only the other link to name here.
     return tuple(
-        WorkerObservation(parent=identities[agent].parent, worker=worker)
+        WorkerObservation(parent=identities[agent].above[0], worker=worker)
         for agent, worker in workers.items()
     )
 

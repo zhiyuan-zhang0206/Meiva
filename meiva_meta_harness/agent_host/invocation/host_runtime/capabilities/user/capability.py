@@ -52,6 +52,7 @@ from .contracts import (
     AgentSend,
     JSONAnswer,
     LabelResult,
+    NestResult,
     UserActivityQuery,
     UserAgentTarget,
     UserAnswerQuestions,
@@ -60,6 +61,7 @@ from .contracts import (
     UserEmpty,
     UserLabel,
     UserLiveRosterQuery,
+    UserNest,
     UserSubmit,
     UserTimelinePage,
     user_json,
@@ -104,6 +106,7 @@ class UserAccess:
     writes: HostLocalWrites | None = None
     require_agent: Callable[[UUID], UUID] | None = None
     labels: UserLabels | None = None
+    nest: Callable[[UUID, UUID | None], None] | None = None
     roster: UserRosterSource | None = None
     peer_roster: (
         Callable[
@@ -268,6 +271,28 @@ class UserCapability:
             source="user",
         )
         return user_json(200, LabelResult(agent=agent, label=label).model_dump(mode="json"))
+
+    async def nest(self, caller: UserCaller, request: UserNest) -> JSONAnswer:
+        del caller
+        nest = self._access.nest
+        if nest is None:
+            raise _missing("nest")
+        agent = self._require_agent(request.agent)
+        # Only this: a cycle through other Agents can also form by two writes on two Hosts, so
+        # reading the links is what has to deal with one.
+        if request.nested_under == agent:
+            raise ValueError("an Agent cannot be nested under itself")
+        await asyncio.to_thread(nest, agent, request.nested_under)
+        logger.info(
+            "[{label}] {body}",
+            label="user",
+            event="nest_change",
+            body=f"Agent {agent} nesting set by the user",
+            agent_id=str(agent),
+            source="user",
+        )
+        result = NestResult(agent=agent, nested_under=request.nested_under)
+        return user_json(200, result.model_dump(mode="json"))
 
     async def commands(self, caller: UserCaller, request: UserCommandsQuery) -> JSONAnswer:
         del caller
@@ -438,6 +463,9 @@ class UserOperations:
 
     async def user_label(self, caller: UserCaller, request: UserLabel) -> JSONAnswer:
         return await self._user.label(caller, request)
+
+    async def user_nest(self, caller: UserCaller, request: UserNest) -> JSONAnswer:
+        return await self._user.nest(caller, request)
 
     async def user_slash_commands(
         self,

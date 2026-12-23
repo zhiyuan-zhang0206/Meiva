@@ -24,6 +24,7 @@ from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import (
     LabelSubmission,
     MoveSubmission,
+    NestSubmission,
     QuestionSubmission,
 )
 from base.daemon.http_transport import ServedRoute
@@ -41,6 +42,7 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     AGENT_INBOX,
     AGENT_LABEL,
     AGENT_MOVE,
+    AGENT_NEST,
     AGENT_QUESTION_ANSWERS,
     AGENT_QUESTIONS,
     AGENT_STEPS,
@@ -273,6 +275,10 @@ def _agent_routes(
     @router.post(AGENT_LABEL)
     async def label(agent: AgentRef, submission: LabelSubmission) -> Response:
         return await invoke("label", agent, submission.model_dump(mode="json"))
+
+    @router.post(AGENT_NEST)
+    async def nest(agent: AgentRef, submission: NestSubmission) -> Response:
+        return await invoke("nest", agent, submission.model_dump(mode="json"))
 
     @router.post(AGENT_MOVE)
     async def move(agent: AgentRef, submission: MoveSubmission) -> Response:
