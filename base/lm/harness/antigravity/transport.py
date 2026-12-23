@@ -47,6 +47,7 @@ from base.lm.harness.session.acp.transport import (
 )
 from base.lm.harness.session.failure import HarnessConfigurationError
 from base.log import logger
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 
 CANCEL_POLL_SECONDS = 0.02
 # JSON-RPC 2.0 "Invalid params": the CLI's answer when `session/set_model` names a model ID
@@ -97,6 +98,7 @@ class AgyTransport:
         clock: WaitClock,
         max_frame_bytes: int = MAX_FRAME_BYTES,
         mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
+        process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
     ) -> None:
         if not generation_id:
             raise ValueError("an ACP transport requires a process generation ID")
@@ -130,6 +132,7 @@ class AgyTransport:
             executable_label="agy",
             max_frame_bytes=max_frame_bytes,
             oom_score_adj=config.oom_score_adj,
+            process_control=process_control,
         )
         self._close_lock = asyncio.Lock()
         self._closing = False

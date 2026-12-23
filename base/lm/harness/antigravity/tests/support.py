@@ -31,6 +31,7 @@ from base.lm.harness.base_session import ActiveTurn, SessionAuthority, SessionBi
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session import SessionClock
 from base.lm.harness.session.transcript.record_file import RecordFile
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 
 FAKE_CLI = Path(__file__).with_name("fake_agy.py")
 
@@ -174,6 +175,7 @@ def make_session(
     authority: SessionAuthority | None = None,
     count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
     rpc_address: str | None = None,
+    process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
 ) -> AgySession:
     env = {"HOME": str(tmp_path / "home")}
     clock = clock if clock is not None else system_clock()
@@ -190,7 +192,12 @@ def make_session(
 
     def transport_factory() -> AgyTransport:
         transport = AgyTransport(
-            config, environ=env, owner_uid=os.getuid(), generation_id=uuid4().hex, clock=clock
+            config,
+            environ=env,
+            owner_uid=os.getuid(),
+            generation_id=uuid4().hex,
+            clock=clock,
+            process_control=process_control,
         )
         if rpc_address is not None:
             transport._rpc_server = AntigravityServer(rpc_address, "test-token")

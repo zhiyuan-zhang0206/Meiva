@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from base.clock.tests.fakes import system_clock
-from base.lm.harness.process import PsutilChildProbe, terminate
+from base.lm.harness.process import ProcessFamily, PsutilChildProbe, terminate
 
 SLEEPER = Path(__file__).with_name("sleeper.py")
 SLEEP = [sys.executable, str(SLEEPER), "sleep"]
@@ -110,3 +110,49 @@ def test_a_process_keeps_its_start_time_until_it_is_gone() -> None:
         process.kill()
         _ = process.wait()
         assert probe.started_at(process.pid) is None
+
+
+class _WithoutChildren:
+    """Only the session ID shows what belongs to a process."""
+
+    def __init__(self) -> None:
+        self._system = PsutilChildProbe()
+
+    def descendants(self, pid: int) -> dict[int, str]:
+        return {}
+
+    def tool_processes(self, pid: int) -> dict[int, str]:
+        return {}
+
+    def is_alive(self, pid: int) -> bool:
+        return self._system.is_alive(pid)
+
+    def started_at(self, pid: int) -> float | None:
+        return self._system.started_at(pid)
+
+    def kill(self, pid: int, sig: int) -> None:
+        self._system.kill(pid, sig)
+
+
+def test_a_retry_believes_the_session_id_only_while_a_known_member_has_it() -> None:
+    def family() -> ProcessFamily:
+        return ProcessFamily(
+            root.pid, _WithoutChildren(), uid=os.getuid(), marker=("MEIVA_TEST", "none")
+        )
+
+    def members(family: ProcessFamily, *, retry: bool) -> set[int]:
+        family.observe_session(include_marked=False, retry=retry)
+        family.close()
+        return {member.pid for member in family.owned()}
+
+    with started(SESSION_LEADER, new_session=True) as [root]:
+        [child] = wait_for_child(PsutilChildProbe(), root.pid)
+        try:
+            assert members(family(), retry=True) == {root.pid, child}
+            first, later = family(), family()
+            root.kill()
+            _ = root.wait()
+            assert members(first, retry=False) == {child}
+            assert members(later, retry=True) == set()
+        finally:
+            os.kill(child, signal.SIGKILL)

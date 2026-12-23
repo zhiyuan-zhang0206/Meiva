@@ -7,11 +7,14 @@ import sys
 from pathlib import Path
 
 import psutil
+import pytest
 
 from base.api_contracts.harness.arp.events import StreamEndReason
 from base.lm.harness.process import READ_CHUNK_BYTES
 from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.acp.transport import AcpTransport, close_after_exit
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
+from base.native_process.tests.fake_process_control import FakeProcessControl
 
 
 async def test_load_response_separates_history_and_live_in_the_same_read(tmp_path: Path) -> None:
@@ -67,3 +70,50 @@ async def test_closing_keeps_the_exit_code_when_the_loop_has_not_seen_the_exit(
             pass
     await close_after_exit(process, io, timeout_s=5)
     assert await process.wait() == 3
+
+
+async def _with_a_child(
+    tmp_path: Path, control: ProcessControl
+) -> tuple[AcpTransport, psutil.Process, list[psutil.Process]]:
+    marker = ("ACP_TEST_GENERATION", str(tmp_path))
+    transport = AcpTransport(
+        cwd=tmp_path,
+        environ={**os.environ, marker[0]: marker[1]},
+        owner_uid=os.getuid(),
+        process_marker=marker,
+        settle_seconds=0.1,
+        request_seconds=5,
+        executable_label="fixture",
+        process_control=control,
+    )
+    await transport.start(
+        ("/bin/sh", "-c", "sleep 60 & wait"), secrets=(), on_stderr=lambda _line: None
+    )
+    assert transport.pid is not None
+    root = psutil.Process(transport.pid)
+    async with asyncio.timeout(5):
+        while not (children := root.children()):
+            await asyncio.sleep(0.01)
+    return transport, root, children
+
+
+async def test_the_first_close_stops_what_a_crashed_process_left(tmp_path: Path) -> None:
+    transport, root, children = await _with_a_child(tmp_path, SYSTEM_PROCESS_CONTROL)
+    root.kill()
+    _ = await asyncio.to_thread(psutil.wait_procs, [root], timeout=5)
+    assert all(child.is_running() for child in children)
+    await transport.close()
+    assert not any(child.is_running() for child in children)
+
+
+async def test_the_next_close_stops_the_processes_that_the_last_one_left(tmp_path: Path) -> None:
+    control = FakeProcessControl(forward_to=SYSTEM_PROCESS_CONTROL)
+    transport, _, children = await _with_a_child(tmp_path, control)
+    control.session_error = RuntimeError("the process table could not be read")
+    with pytest.raises(RuntimeError, match="could not be read"):
+        await transport.close(broken=True)
+    assert all(child.is_running() for child in children)
+    control.session_error = None
+    await transport.close(broken=True)
+    assert not any(child.is_running() for child in children)
+    assert transport.close_isolated

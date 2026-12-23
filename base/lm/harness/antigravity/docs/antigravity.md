@@ -358,7 +358,8 @@ complete, valid rows from the open transcript in chunks. The idle replay fence u
 count when its snapshot matches the digest of the counted bytes. Appends remain visible after
 the fence, including when the CLI moves the same prefix into `transcript_full.jsonl`.
 Concurrent session closes join the same cleanup, which waits for the startup read and
-transport retirement. This local read is outside ACP startup timing.
+transport retirement. A cleanup that fails, for example because a process survived, is not
+kept: the next close, or the next open after a failed retirement, stops what is left. This local read is outside ACP startup timing.
 
 ## Bounds
 

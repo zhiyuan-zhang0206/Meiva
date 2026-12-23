@@ -104,8 +104,10 @@ class AgySession(SessionOperations):
         self._closing = SessionCleanup()
         self._transport: AgyTransport | None = None
         self._transport_failed = self._recycle_when_idle = self._resume_projection = False
+        self._ended = False
         self._retirement: asyncio.Task[None] | None = None
-        self._retirement_error: Exception | None = None
+        # The transport whose processes may still run, until a close of it succeeds.
+        self._unclosed: AgyTransport | None = None
         self._prompt_turn: PromptTurn | None = None
         self._projection: OutputProjection | None = None
         self._tools = ToolUpdates()
@@ -215,16 +217,20 @@ class AgySession(SessionOperations):
         self._active = self._prompt_turn = self._transport = None
         try:
             await self._opening.close()
-            await self._await_retirement()
-            if transport is not None and self._retirement is None:
+            if transport is not None:
                 await self._close_transport(transport)
+            await self._await_retirement()
         finally:
             await self._close_tasks()
-            self._finish_close(reason)
+            if not self._ended:
+                self._ended = True
+                self._finish_close(reason)
 
     async def _close_transport(self, transport: AgyTransport, *, broken: bool = False) -> None:
+        self._unclosed = transport
         try:
             await transport.close(broken=broken)
+            self._unclosed = None
         finally:
             self._exit_code, self._close_isolated = transport.returncode, transport.close_isolated
 
@@ -468,15 +474,15 @@ class AgySession(SessionOperations):
         try:
             await self._close_transport(transport, broken=broken)
         except (RuntimeError, OSError, TimeoutError) as exc:
-            self._retirement_error = exc
             if broken:
                 self._emit(SessionFailed(error=str(exc)))
 
     async def _await_retirement(self) -> None:
+        """Return once no process of an earlier transport is left; close it again if that failed."""
         if self._retirement is not None:
-            await asyncio.shield(self._retirement)
-        if self._retirement_error is not None:
-            raise self._retirement_error
+            _ = await asyncio.wait((self._retirement,))
+        if self._unclosed is not None:
+            await self._close_transport(self._unclosed, broken=True)
 
     def _handle(self, transport: AgyTransport, payload: dict[str, object]) -> None:
         method = payload.get("method")

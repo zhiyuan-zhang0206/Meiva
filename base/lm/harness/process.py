@@ -320,26 +320,38 @@ class ProcessFamily:
         self._uid = uid
         self._pipe_peers = MacOSPipePeers(pipe_readers)
 
+    @property
+    def root_pid(self) -> int:
+        return self._root
+
     def observe(self) -> None:
         if self._same_root():
             self._capture(self._probe.descendants(self._root))
 
-    def observe_session(self, *, include_marked: bool) -> None:
+    def observe_session(self, *, include_marked: bool, retry: bool) -> None:
+        """Look for members by the ID of the root's session, as `OwnedTreeStop` does: a retry of a
+        close believes the ID only while a known member is still in the session."""
         self.observe()
         current = self._probe.started_at(self._root)
         original_session = self._started is not None and (
             current is None or current == self._started
         )
+        session: dict[int, float] = {}
         for process in psutil.process_iter():
             try:
                 if process.uids().real != self._uid:
                     continue
                 started = process.create_time()
-                same_session = original_session and _session_id(process.pid) == self._root
-                if same_session or (include_marked and self._owns_residue(process, started)):
+                if include_marked and self._owns_residue(process, started):
                     self._known[process.pid] = started
+                elif original_session and _session_id(process.pid) == self._root:
+                    session[process.pid] = started
             except (psutil.Error, OSError, NotImplementedError):
                 continue
+        if not retry or any(
+            _session_id(member.pid) == self._root and member.live() for member in self.owned()
+        ):
+            self._known.update(session)
 
     def _owns_residue(self, process: psutil.Process, started: float) -> bool:
         return (
