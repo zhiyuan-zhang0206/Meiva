@@ -367,6 +367,10 @@ function HomeContent({
     <InlineError onRetry={liveRoster.failure.retry} retryDisabled={liveRoster.failure.retrying} retryLabel={RETRY}>
       {"Could not load live conversations."}
     </InlineError>
+  ) : resumed?.loadFailure ? (
+    <InlineError onRetry={resumed.loadFailure.retry} retryLabel={RETRY}>
+      {"Could not load this conversation."}
+    </InlineError>
   ) : unavailableHosts.length > 0 ? (
     <p role="status" className="text-sm text-muted-foreground">{`Unavailable hosts: ${unavailableHosts.join(", ")}`}</p>
   ) : selectedAddress !== null && !liveRoster?.loading && !resumed ? (

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { errMsg } from "@/lib/contracts/errors";
 import { isHostQuote, type AgentUuid, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
+import { ApiError } from "@/lib/transport/api";
 import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
@@ -29,9 +30,11 @@ import {
   tailSeq,
   toBackendTimelineItem,
 } from "./timeline/timeline-view-model";
-import { useLiveStream } from "./use-live-stream";
+import { reconnectDelay, useLiveStream } from "./use-live-stream";
 
 const PAGE_LIMIT = 128;
+// Few, so that a conversation that cannot be read says so within seconds.
+const FIRST_READ_RETRIES = 3;
 
 export function useLiveConversation(
   row: LiveChatAgent | undefined,
@@ -55,7 +58,12 @@ export function useLiveConversation(
     enabled: row !== undefined,
     staleTime: 0,
     gcTime: CONVERSATION_RETENTION_MS,
-    retry: false,
+    // Only the first read is retried: until it succeeds the page has nothing to show and no stream
+    // to reconnect.
+    retry: (failures, error) => failures < FIRST_READ_RETRIES &&
+      !(error instanceof ApiError && !error.retryable) &&
+      queryClient.getQueryData(timelineKey) === undefined,
+    retryDelay: reconnectDelay,
     // The reducers already keep unchanged rows, and the row Map, by reference.
     structuralSharing: false,
     queryFn: async ({ signal }) => {
@@ -74,6 +82,11 @@ export function useLiveConversation(
   });
   const cached = row ? timeline.data : undefined;
   const loadFailed = row !== undefined && timeline.isError;
+  const { refetch: refetchTimeline } = timeline;
+  const loadFailure = useMemo(
+    () => (loadFailed && cached === undefined ? { retry: () => { void refetchTimeline(); } } : undefined),
+    [cached, loadFailed, refetchTimeline],
+  );
   const nextBeforeSeq = cached?.nextBeforeSeq ?? null;
   const activeTurnId = cached?.run.activeTurnId ?? null;
   const working = cached?.run.status === "running";
@@ -310,6 +323,7 @@ export function useLiveConversation(
     available,
     observedTailSeq,
     loading: row !== undefined && cached === undefined && !loadFailed,
+    loadFailure,
     // Retained rows are on screen while the tail is read again.
     revalidating: cached !== undefined && timeline.isFetching,
     hasMoreOlder: nextBeforeSeq !== null,

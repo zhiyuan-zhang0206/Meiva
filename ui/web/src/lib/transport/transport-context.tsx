@@ -90,6 +90,8 @@ export interface LiveContinuationView {
   readonly readActivity?: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
   readonly available: boolean;
   readonly loading: boolean;
+  // Set when the conversation could not be read at all, after the automatic retries.
+  readonly loadFailure?: { readonly retry: () => void };
   readonly revalidating?: boolean;
   readonly items: readonly BackendTimelineItem[];
   readonly hasActiveWork: boolean;

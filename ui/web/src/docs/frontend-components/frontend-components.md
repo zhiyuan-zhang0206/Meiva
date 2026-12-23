@@ -4,7 +4,7 @@
 
 The route (`app/page.tsx`) is the composition root: `HomePageRoot` reports the presented agent to `FocusReporter`, and `HomePageWiring` reads the live chat view (`useLiveChatView`), the conversation selection (`useConversationSelection`), the breakpoint and the context panel state once, then hands them as values to `HomePageView` (`app/home-view.tsx`), which renders from its props alone. `HomeLayout` mounts after breakpoint settlement, adds draggable Agent Tree/Context splits with isolated desktop/compact autosave keys, and keeps phone overlays.
 
-A failed live roster read shows an inline error with Retry; a selected address with no live conversation reports that the conversation is unavailable. A failed send, Stop, steps read or timeline read shows no banner above the Composer.
+A failed live roster read shows an inline error with Retry; a selected address with no live conversation reports that the conversation is unavailable. The first read of a conversation is retried three times, at the live stream's reconnect delays, while the failure is retryable; once that read has failed for good, an inline error with Retry says so. A failed send, Stop, steps read or later timeline read shows no banner above the Composer.
 
 Node Chat keeps inbox turn outcomes in its runtime data. The conversation shows
 accepted messages and replies with delivery, reading, or Stop feedback when it
