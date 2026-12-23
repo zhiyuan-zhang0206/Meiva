@@ -1,13 +1,18 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-support/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { Composer } from "./composer";
-import type { AgentUuid, ChatQuote, HostQuote } from "@/lib/contracts/types";
+import { useLocalSends } from "@/lib/state/local-sends";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
+import type { HostAttachmentUpload } from "@/lib/transport/host/live";
+import type { AgentUuid, ChatQuote, HostQuote, SentFile } from "@/lib/contracts/types";
 
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  useLocalSends.getState().clear();
+  useStagedUploads.getState().clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -41,87 +46,81 @@ describe("Composer input lifecycle", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(ta.value).toBe(""));
   });
-  it("send fails (returns false) → input preserved, no lost user text (H2 fix)", async () => {
-    const onSend = vi.fn<(content: string) => Promise<boolean>>(() => Promise.resolve(false));
-    renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);
-    const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
-    fireEvent.change(ta, { target: { value: "important draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalled());
-    expect(ta.value).toBe("important draft");
-  });
-  it("during sending the button is disabled, repeated clicks fire onSend only once (issue 6 dedup guard)", async () => {
-    const deferred: { resolve: (v: boolean) => void } = {
-      resolve: () => undefined,
-    };
-    const onSend = vi.fn<(content: string) => Promise<boolean>>(
-      () => new Promise<boolean>((resolve) => { deferred.resolve = resolve; }),
+  it("a failed send returns the text and its files ahead of what was typed since", async () => {
+    let resolveSend: (value: boolean) => void = () => undefined;
+    const onSend = vi.fn<(content: string, files: readonly SentFile[]) => Promise<boolean>>(
+      () => new Promise<boolean>((resolve) => { resolveSend = resolve; }),
     );
-    renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);
+    const uploads: HostAttachmentUpload = {
+      stage: (file) => Promise.resolve({ file_id: "file-1", name: file.name, size: file.size, content_type: file.type }),
+      discard: vi.fn(() => Promise.resolve()),
+    };
+    const address: AgentUuid = "00000000-0000-7000-8000-000000000044";
+    renderComposerTree(
+      <Composer {...baseProps} mode="idle" draftAddress={address} hostUploads={uploads} onSend={onSend} />,
+    );
     const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    fireEvent.drop(screen.getByTestId("composer"), {
+      dataTransfer: { files: [new File(["a"], "a.txt", { type: "text/plain" })], types: ["Files"] },
+    });
+    await waitFor(() => expect(screen.getByTestId("composer-attachment-card").dataset.status).toBe("ready"));
     fireEvent.change(ta, { target: { value: "first" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => {
-      const btn = screen.getByRole<HTMLButtonElement>("button", { name: "Sending" });
-      expect(btn.disabled).toBe(true);
-    });
-    const sendingBtn = screen.getByRole("button", { name: "Sending" });
-    fireEvent.click(sendingBtn);
-    fireEvent.click(sendingBtn);
-    expect(onSend).toHaveBeenCalledTimes(1);
-    deferred.resolve(true);
-    await waitFor(() => expect(ta.value).toBe(""));
+    expect(ta.value).toBe("");
+    expect(screen.queryByTestId("composer-attachment-card")).toBeNull();
+    expect(onSend.mock.calls[0][1].map((file) => file.id)).toEqual(["file-1"]);
+
+    fireEvent.change(ta, { target: { value: "typed later" } });
+    await act(async () => { resolveSend(false); await Promise.resolve(); });
+    await waitFor(() => expect(ta.value).toBe("first\ntyped later"));
+    expect(screen.getByTestId("composer-attachment-card").dataset.status).toBe("ready");
+    expect(screen.getByRole("alert")).toBeTruthy();
   });
-  it("each click sends with a fresh client message id", async () => {
+  it("takes a returned message out again when the host turns out to hold it, unless it was edited", async () => {
+    const agent: AgentUuid = "00000000-0000-7000-8000-000000000044";
+    const onSend = vi.fn<(content: string, files: readonly SentFile[], id: string) => Promise<boolean>>().mockResolvedValue(false);
+    renderComposerTree(<Composer {...baseProps} mode="idle" draftAddress={agent} onSend={onSend} />);
+    const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    const failToSend = async (text: string) => {
+      fireEvent.change(ta, { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+      return onSend.mock.calls.at(-1)?.[2] ?? "";
+    };
+    const arrive = (id: string) => act(() => useLocalSends.getState().arrived(agent, new Set([id])));
+
+    arrive(await failToSend("taken after all"));
+    expect(ta.value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    const edited = await failToSend("then changed");
+    fireEvent.change(ta, { target: { value: "then changed, with more" } });
+    arrive(edited);
+    expect(ta.value).toBe("then changed, with more");
+    expect(screen.queryByRole("alert")).toBeNull();
+    useLocalSends.getState().clear();
+  });
+
+  it("sends a returned message again under its own id until it is changed", async () => {
     const onSend = vi
-      .fn<(content: string, fileIds: string[], clientMessageId: string) => Promise<boolean>>()
-      .mockResolvedValueOnce(false)
-      .mockResolvedValueOnce(true);
+      .fn<(content: string, files: readonly SentFile[], clientMessageId: string) => Promise<boolean>>()
+      .mockResolvedValue(false);
     renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);
     const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
     fireEvent.change(ta, { target: { value: "uncertain delivery" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy());
+    await waitFor(() => expect(ta.value).toBe("uncertain delivery"));
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    const firstId = onSend.mock.calls[0][2];
-    const retryId = onSend.mock.calls[1][2];
-    expect(firstId).toEqual(expect.any(String));
-    expect(firstId.length).toBeGreaterThan(0);
-    expect(retryId).not.toBe(firstId);
-  });
-  it("keeps edits typed while a send is in flight and still refuses attachments", async () => {
-    let resolveSend: (value: boolean) => void = () => undefined;
-    const onSend = vi.fn(
-      () => new Promise<boolean>((resolve) => { resolveSend = resolve; }),
-    );
-    renderComposerTree(
-      <Composer
-        {...baseProps}
-        mode="idle"
-        onSend={onSend}
-      />,
-    );
-    const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
-    fireEvent.change(ta, { target: { value: "original snapshot" } });
+    await waitFor(() => expect(ta.value).toBe("uncertain delivery"));
+    fireEvent.change(ta, { target: { value: "uncertain delivery, reworded" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await screen.findByRole("button", { name: "Sending" });
-
-    // meiva:note
-    // The textarea stays editable mid-flight: `readOnly` here would tear down an
-    // Android IME connection and silently drop the next voice-input commit.
-    // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-    fireEvent.change(ta, { target: { value: "later edit" } });
-    expect(ta.value).toBe("later edit");
-    const image = new File(["png"], "later.png", { type: "image/png" });
-    fireEvent.drop(screen.getByTestId("composer"), {
-      dataTransfer: { files: [image], types: ["Files"] },
-    });
-    expect(hostUploads.stage).not.toHaveBeenCalled();
-    resolveSend(true);
-    await waitFor(() => expect(ta.value).toBe("later edit"));
-    expect(screen.queryByRole("button", { name: "Sending" })).toBeNull();
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
+    const [first, again, reworded] = onSend.mock.calls.map((call) => call[2]);
+    expect(first).not.toBe("");
+    expect(again).toBe(first);
+    expect(reworded).not.toBe(first);
   });
   it("whitespace-only input → does not trigger onSend (button also disabled)", async () => {
     const onSend = vi.fn(() => Promise.resolve(true));
@@ -142,7 +141,7 @@ describe("selected quote draft", () => {
   const at = { draftAddress: address, quoteAddress: address };
   it("keeps the quote and draft through reload and sends the current quote on each click", async () => {
     const browser = fakeBrowser();
-    const onSend = vi.fn<(content: string, files: string[], id: string, quote?: ChatQuote) => Promise<boolean>>().mockResolvedValue(false);
+    const onSend = vi.fn<(content: string, files: readonly SentFile[], id: string, quote?: ChatQuote) => Promise<boolean>>().mockResolvedValue(false);
     const view = renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} quoteSelection={{quote, revision: 1}} />, { browser });
     const input = screen.getByTestId("composer-input");
     fireEvent.change(input, { target: { value: "explain" } });
@@ -150,13 +149,13 @@ describe("selected quote draft", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     const firstId = onSend.mock.calls[0][2];
     expect(onSend.mock.calls[0][3]).toEqual(quote);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Sending" })).toBeNull());
+    await waitFor(() => expect(screen.getByTestId<HTMLTextAreaElement>("composer-input").value).toBe("explain"));
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    expect(onSend.mock.calls[1][2]).not.toBe(firstId);
+    expect(onSend.mock.calls[1][2]).toBe(firstId);
     expect(onSend.mock.calls[1][3]).toEqual(quote);
     view.rerender(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} quoteSelection={{quote: {...quote,text:"different"}, revision: 2}} />);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Sending" })).toBeNull());
+    await waitFor(() => expect(screen.getByTestId<HTMLTextAreaElement>("composer-input").value).toBe("explain"));
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
     expect(onSend.mock.calls[2][3]).toEqual({ ...quote, text: "different" });

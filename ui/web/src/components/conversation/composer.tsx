@@ -1,10 +1,10 @@
 "use client";
 
-import type { AgentUuid, ChatQuote, CommandItem } from "@/lib/contracts/types";
+import type { AgentUuid, ChatQuote, CommandItem, SentFile } from "@/lib/contracts/types";
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   ComposerAttachmentStrip,
@@ -34,6 +34,8 @@ import type { HostCommandCatalog } from "@/lib/transport/transport-context";
 import type { Diagnostics } from "@/lib/transport/transport";
 import { errMsg } from "@/lib/contracts/errors";
 import { useBrowser } from "@/lib/browser/browser-provider";
+import { useLocalSends, type ReturnedSend } from "@/lib/state/local-sends";
+import { restoredDraft, retractedDraft, returnedId } from "./returned-draft";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { cn } from "@/lib/format/utils";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
@@ -71,7 +73,8 @@ interface Props {
   hostCommands?: HostCommandCatalog;
   emptyConversation?: boolean;
   children?: React.ReactNode;
-  onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
+  /** Resolves false when the host did not take the message; the composer then takes it back. */
+  onSend: (content: string, files: readonly SentFile[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
   quoteSelection?: { quote: ChatQuote; revision: number } | null;
   quoteAddress?: AgentUuid;
   onStop: () => void;
@@ -80,6 +83,9 @@ interface Props {
   maxWidthCss?: string;
   suggestions?: readonly string[] | null;
 }
+
+const stagedKeys = (agent: AgentUuid | undefined): string[] =>
+  agent === undefined ? [] : (useStagedUploads.getState().byAgent[agent] ?? []).map((entry) => entry.key);
 
 export function Composer({
   diagnostics,
@@ -122,30 +128,23 @@ export function Composer({
   const replyIndex = currentReplySelection?.index ?? 0;
   const [caret, setCaret] = useState(() => value.length);
   const [dragOver, setDragOver] = useState(false);
-  const [sendingHere, setSendingHere] = useState(false);
-  // A send outlives the composer that started it, so its conversation stays locked in the store.
-  const sendingElsewhere = useStagedUploads((s) => draftId !== undefined && s.sending[draftId] === true);
-  const sending = sendingHere || sendingElsewhere;
-  const sendingRef = useRef(false);
-  // meiva:note
-  // The in-flight lock gates submission and attachments — never the textarea's
-  // readOnly/disabled state: on Android that tears down the IME connection and
-  // the next voice/paste commit is lost silently.
-  // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-  const composerLocked = sending;
+  const recordKey = draftId ?? "";
+  // The latest failed send still in the draft, whose reason the alert gives.
+  const failed = useLocalSends((s) => s.restored[recordKey]?.entries.at(-1));
+  const valueRef = useRef(value);
+  useLayoutEffect(() => { valueRef.current = value; }, [value]);
 
   const {
     attachments,
-    readyFileIds,
+    readyFiles,
     hasPendingStage,
     stageFiles,
     removeAttachment,
     retryAttachment,
-    clearSubmittedAttachments,
+    takeSubmittedAttachments,
   } = useComposerUploads({
     agent: draftId,
     objectUrls,
-    composerLocked,
     hostUploads,
   });
 
@@ -222,42 +221,116 @@ export function Composer({
     deploy?.setDraft(!hasText ? "empty" : saved ? "saved" : "unsaved");
   }, [deploy, value, draftId, session]);
 
-  const send = async (content: string, fileIds: string[]) => {
-    if (sendingRef.current) return;
-    sendingRef.current = true;
-    setSendingHere(true);
-    if (draftId !== undefined) useStagedUploads.getState().setSending(draftId, true);
-    const sendingQuote = quote;
-    try {
-      const ok = await onSend(content, fileIds, newOperationKey(), sendingQuote ?? undefined);
-      if (!ok) return;
-      if (suggestions) {
-        setReplySelection({ options: suggestions, index: replyIndex, consumed: true });
+  // A failed send comes back ahead of whatever has been written since, so neither is lost.
+  const restore = useCallback((returned: readonly ReturnedSend[]) => {
+    const added = returned.map((entry) => {
+      let text = entry.content;
+      let setsQuote = false;
+      if (entry.quote) {
+        if (quoteRef.current === null) {
+          setsQuote = true;
+          quoteRef.current = entry.quote;
+          setQuote(entry.quote);
+          if (quoteId !== undefined) writeSession(session, quoteKey(quoteId), JSON.stringify(entry.quote));
+        } else {
+          text = `${entry.quote.text.replace(/^/gm, "> ")}\n\n${text}`;
+        }
       }
-      setValue((current) => (current === value ? "" : current));
-      if (quoteRef.current === sendingQuote) setQuote(null);
-      setCaret(0);
-      clearSubmittedAttachments();
-      if (quoteId !== undefined && sendingQuote && JSON.stringify(readQuote(session, quoteId)) === JSON.stringify(sendingQuote)) {
-        removeSession(session, quoteKey(quoteId));
-      }
-    } finally {
-      sendingRef.current = false;
-      setSendingHere(false);
-      if (draftId !== undefined) useStagedUploads.getState().setSending(draftId, false);
+      if (draftId !== undefined) useStagedUploads.getState().putBack(draftId, entry.attachments);
+      return {
+        id: entry.id, text, setQuote: setsQuote, attachmentKeys: entry.attachments.map((att) => att.key),
+        reason: useLocalSends.getState().reasons[entry.id] ?? null,
+        asSent: text === entry.content && (entry.quote ? setsQuote : quoteRef.current === null),
+      };
+    });
+    const store = useLocalSends.getState();
+    const next = restoredDraft(store.restored[recordKey], valueRef.current, added);
+    valueRef.current = next.draft;
+    setValue(next.draft);
+    store.keepRestored(recordKey, {
+      ...next, quoteText: quoteRef.current?.text ?? null, attachmentKeys: stagedKeys(draftId),
+    });
+  }, [draftId, recordKey, quoteId, session]);
+
+  // The host turned out to hold a returned message: take it out again, unless it was edited.
+  const retract = useCallback((ids: readonly string[]) => {
+    const store = useLocalSends.getState();
+    const record = store.restored[recordKey];
+    if (record === undefined) return;
+    const next = retractedDraft(record, {
+      text: valueRef.current, quoteText: quoteRef.current?.text ?? null, attachmentKeys: stagedKeys(draftId),
+    }, new Set(ids));
+    store.keepRestored(recordKey, next.record);
+    if (next.removed.length === 0) return;
+    valueRef.current = next.record.draft;
+    setValue(next.record.draft);
+    if (next.removed.some((entry) => entry.setQuote)) {
+      quoteRef.current = null;
+      setQuote(null);
+      if (quoteId !== undefined) removeSession(session, quoteKey(quoteId));
     }
+    if (draftId !== undefined) {
+      const keys = next.removed.flatMap((entry) => entry.attachmentKeys);
+      for (const attachment of useStagedUploads.getState().take(draftId, keys)) attachment.revokePreview();
+    }
+  }, [draftId, recordKey, quoteId, session]);
+
+  useEffect(() => {
+    if (draftId === undefined) return;
+    const takeBack = () => {
+      const returned = useLocalSends.getState().takeReturned(draftId);
+      if (returned.length > 0) restore(returned);
+      const arrived = useLocalSends.getState().takeArrivals(draftId);
+      if (arrived.length > 0) retract(arrived);
+    };
+    takeBack();
+    return useLocalSends.subscribe(takeBack);
+  }, [draftId, restore, retract]);
+
+  // The draft, its quote and its files leave the composer at once; the send goes on without it,
+  // also after the reader moves to another conversation.
+  const send = (content: string, files: readonly SentFile[]) => {
+    const sendingQuote = quote;
+    // Before the attachments leave the composer, which is part of what must be unchanged.
+    const id = returnedId(useLocalSends.getState().restored[recordKey], {
+      text: content, quoteText: sendingQuote?.text ?? null, attachmentKeys: stagedKeys(draftId),
+    }) ?? newOperationKey();
+    const submitted = takeSubmittedAttachments();
+    if (suggestions) {
+      setReplySelection({ options: suggestions, index: replyIndex, consumed: true });
+    }
+    useLocalSends.getState().keepRestored(recordKey, undefined);
+    setValue("");
+    setCaret(0);
+    quoteRef.current = null;
+    if (sendingQuote) clearQuote();
+    const finish = draftId === undefined ? undefined : useLocalSends.getState().begin(draftId);
+    void onSend(content, files, id, sendingQuote ?? undefined)
+      .catch((error: unknown) => {
+        diagnostics.warn(`[composer] send failed: ${errMsg(error)}`);
+        return false;
+      })
+      .then((ok) => {
+        if (ok) {
+          for (const attachment of submitted) attachment.revokePreview();
+          return;
+        }
+        const returned = { id, content, quote: sendingQuote, attachments: submitted };
+        if (draftId === undefined) restore([returned]);
+        else useLocalSends.getState().giveBack(draftId, returned);
+      })
+      .finally(finish);
   };
 
   const submit = () => {
-    if (!canSend || composerLocked || hasPendingStage) return;
+    if (!canSend || hasPendingStage) return;
     const content = value.trim();
     if (quote && !content) return;
-    if (!content && readyFileIds.length === 0) return;
-    void send(content, readyFileIds);
+    if (!content && readyFiles.length === 0) return;
+    send(content, readyFiles);
   };
 
   const runCommand = (cmd: CommandItem) => {
-    if (composerLocked) return;
     const token = parseSlash(value, caret);
     if (!token) return;
     const head = `${value.slice(0, token.start)}/${cmd.name}`;
@@ -283,7 +356,7 @@ export function Composer({
   };
 
   const canReceiveFiles = draftId !== undefined && hostUploads !== undefined && canSend &&
-    !composerLocked && mode !== "disabled";
+    mode !== "disabled";
   const handleDrop = (e: React.DragEvent) => {
     if (!canReceiveFiles) return;
     e.preventDefault();
@@ -306,11 +379,10 @@ export function Composer({
   };
 
   const trimmed = value.trim();
-  const hasContent = !!trimmed || (!quote && readyFileIds.length > 0);
+  const hasContent = !!trimmed || (!quote && readyFiles.length > 0);
   const coarsePointer = useCoarsePointer();
-  const showStop = mode === "busy" && (!canSend || !hasContent) && !composerLocked;
+  const showStop = mode === "busy" && (!canSend || !hasContent);
   const buttonDisabled =
-    composerLocked ||
     mode === "disabled" ||
     (!showStop && (!canSend || hasPendingStage || !hasContent));
 
@@ -349,15 +421,19 @@ export function Composer({
           <div data-quote-exclude className="rounded border border-border bg-muted/40 px-3 py-2 text-sm" data-testid="composer-quote">
             <div className={cn(FLEX, "items-center justify-between gap-2 text-xs text-muted-foreground")}>
               <span>Quote · {quote.author}</span>
-              <button type="button" aria-label="Remove quote" disabled={composerLocked} onClick={clearQuote}>×</button>
+              <button type="button" aria-label="Remove quote" onClick={clearQuote}>×</button>
             </div>
             <QuotePreview text={quote.text} />
           </div>
         )}
+        {failed && (
+          <p role="alert" className="px-0.5 text-xs text-destructive">
+            {failed.reason ?? "Not sent."} The message is back in the box.
+          </p>
+        )}
         <ComposerMetaRow commandHint={commandHint} />
         <ComposerAttachmentStrip
           attachments={attachments}
-          composerLocked={composerLocked}
           onRemove={removeAttachment}
           onRetry={retryAttachment}
         />
@@ -403,7 +479,6 @@ export function Composer({
                 handleComposerKeyDown(e, {
                   ac: acRef.current,
                   offeredSuggestion,
-                  composerLocked,
                   suggestions,
                   replyIndex,
                   mode,
@@ -423,8 +498,8 @@ export function Composer({
             />
             <SendButton
               data-testid="composer-send"
-              state={sending ? "sending" : showStop ? "stop" : "send"}
-              aria-label={sending ? "Sending" : showStop ? "Stop current turn" : "Send message"}
+              state={showStop ? "stop" : "send"}
+              aria-label={showStop ? "Stop current turn" : "Send message"}
               disabled={buttonDisabled}
               onClick={() => {
                 if (showStop) {

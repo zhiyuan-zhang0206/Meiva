@@ -60,6 +60,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    SeenTurnStarts,
+    read_open_turn,
+)
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.receipts import (
     CancelTurnReceipt,
@@ -222,6 +226,7 @@ class LocalRoutes(UserRouteActions):
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     notifications: HostNotifications | None = None
     _roster: RosterCache[tuple[UUID, RosterFacts]] = field(default_factory=RosterCache, init=False)
+    _turn_starts: SeenTurnStarts = field(default_factory=SeenTurnStarts, init=False)
 
     def __post_init__(self) -> None:
         access = self.user_access
@@ -521,14 +526,23 @@ class LocalRoutes(UserRouteActions):
     def read_run(self, agent: UUID, conn: Connection, runner: Runner) -> RunStateFrame:
         """Whether the Agent runs: the one answer the timeline page and its stream both give."""
         turn_id = self.delivery.running_turn_id(agent)
-        if turn_id is not None:
-            return RunStateFrame(active_turn_id=turn_id, run_status="running")
         attached = (
             None
-            if self.read_attached_in_conn is None
+            if turn_id is not None or self.read_attached_in_conn is None
             else self.read_attached_in_conn(agent, conn, runner)
         )
-        return RunStateFrame(run_status=attached or "idle")
+        status = "running" if turn_id is not None else attached or "idle"
+        # Both the managed lane and a Bridge replay record the turn in progress and its start.
+        turn = read_open_turn(conn) if status == "running" else None
+        started = None if turn is None else turn.started_at
+        if turn_id is None:
+            started = self._turn_starts.start(
+                agent, running=status == "running", recorded=started, now=self._now_iso
+            )
+        return RunStateFrame(active_turn_id=turn_id, run_status=status, turn_started_at=started)
+
+    def _now_iso(self) -> str:
+        return self.projection_reader.now().astimezone(UTC).isoformat()
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
         return await self._commit_cancel(UserCancelTurn.model_validate_json(body))

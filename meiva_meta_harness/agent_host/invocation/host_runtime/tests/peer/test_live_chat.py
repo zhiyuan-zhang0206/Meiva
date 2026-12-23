@@ -18,6 +18,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
     ConversationReplay,
     ConversationStreams,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import SeenTurnStarts
 from meiva_meta_harness.domain.timeline.v4_store import TimelineChangesResult
 
 _AGENT = UUID("0190a000-0000-7000-8000-00000000f006")
@@ -250,3 +251,17 @@ async def test_a_stream_without_a_cursor_gets_the_run_state_and_no_earlier_rows(
         _ = database.write("later")
         streams.changed(_AGENT)
         assert await _next(frames) == ("row", "later")
+
+
+def test_an_attached_turn_has_a_start_before_its_bridge_records_one() -> None:
+    starts = SeenTurnStarts()
+    clock = iter(("00:01", "00:09"))
+
+    def start(*, running: bool, recorded: str | None = None) -> str | None:
+        return starts.start(_AGENT, running=running, recorded=recorded, now=lambda: next(clock))
+
+    assert start(running=True) == "00:01"
+    assert start(running=True) == "00:01"
+    assert start(running=True, recorded="00:00") == "00:00"
+    assert start(running=False) is None
+    assert start(running=True) == "00:09"

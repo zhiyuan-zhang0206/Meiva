@@ -13,7 +13,6 @@ import {
 import {
   hasWaitingInput,
   latestSuggestions,
-  pendingUserMessages,
   tailSeq,
   toBackendTimelineItem,
 } from "./timeline-view-model";
@@ -159,7 +158,7 @@ describe("Timeline v4 reducer", () => {
 
 describe("Timeline v4 view model helpers", () => {
 
-  it("projects metadata, note_type, note_harness, pending messages, suggestions, and active status", () => {
+  it("projects metadata, note_type, note_harness, suggestions, and active status", () => {
     const state = createTimelineState([
       item({
         item_id: "inbox:1", seq: "1", rev: "1", kind: "user_message", status: "pending",
@@ -177,7 +176,6 @@ describe("Timeline v4 view model helpers", () => {
       }),
     ]);
     const ordered = orderedTimelineItems(state);
-    expect(pendingUserMessages(ordered, AGENT)).toMatchObject([{ id: 1, content: "hello", browser_send_id: "b-1" }]);
     expect(latestSuggestions(ordered)).toEqual(["Ship it"]);
     expect(tailSeq(ordered)).toBe("3");
     expect(hasWaitingInput(ordered)).toBe(true);

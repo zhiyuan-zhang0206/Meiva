@@ -134,7 +134,13 @@ async def _until(frames: AsyncIterator[bytes], *runs: RunStateFrame) -> int:
             if isinstance(frame, ItemUpsertFrame):
                 rev = max(rev, int(frame.rev))
             if isinstance(frame, RunStateFrame):
-                assert frame in runs
+                run = frame.model_copy(update={"turn_started_at": None})
+                # A turn's start follows once its record is written.
+                if run.run_status == "running" and (
+                    frame.turn_started_at is None or run not in runs
+                ):
+                    continue
+                assert run in runs
                 return rev
     raise AssertionError("The stream closed before the run state changed")
 

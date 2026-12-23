@@ -95,7 +95,7 @@ describe("Composer staged attachments", () => {
     expect(screen.queryByTestId("composer-attachment-card")).toBeNull();
   });
 
-  it("locks a conversation's attachments while its send outlives the composer that started it", async () => {
+  it("hands a failed send's files to the next composer when its own has gone", async () => {
     hostUploads.stage.mockResolvedValue({ file_id: stagedId1, name: "notes.txt", size: 5, content_type: "text/plain" });
     let finish: ((ok: boolean) => void) | undefined;
     const onSend = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
@@ -105,16 +105,11 @@ describe("Composer staged attachments", () => {
       expect(screen.getByTestId("composer-attachment-card").getAttribute("data-status")).toBe("ready"));
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     first.unmount();
+    await act(async () => { finish?.(false); await Promise.resolve(); });
 
     renderComposer(<Composer {...baseProps} mode="idle" onSend={onSend} />);
-    fireEvent.click(screen.getByRole("button", { name: "Sending" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(hostUploads.discard).not.toHaveBeenCalled();
-    expect(screen.getByTestId("composer-attachment-card")).toBeTruthy();
-
-    await act(async () => { finish?.(true); await Promise.resolve(); });
-    await waitFor(() => expect(screen.queryByTestId("composer-attachment-card")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId("composer-attachment-card").getAttribute("data-status")).toBe("ready"));
     expect(hostUploads.discard).not.toHaveBeenCalled();
   });
 
@@ -176,7 +171,9 @@ describe("Composer staged attachments", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith("review notes", [stagedId1], expect.any(String), undefined),
+      expect(onSend).toHaveBeenCalledWith(
+        "review notes", [expect.objectContaining({ id: stagedId1 })], expect.any(String), undefined,
+      ),
     );
     await waitFor(() => expect(ta.value).toBe(""));
     expect(screen.queryByTestId("composer-attachment-card")).toBeNull();

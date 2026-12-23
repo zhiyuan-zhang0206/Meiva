@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
+import { hasUnsettledSends, useLocalSends } from "@/lib/state/local-sends";
 import { hasStagedUploads, useStagedUploads } from "@/lib/state/staged-uploads";
 import { deployReloadKey, type DeployState } from "@/lib/transport/deploy-state";
 
@@ -45,7 +46,8 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
   const snapshot = useSyncExternalStore(state.subscribe, state.getSnapshot, state.getSnapshot);
   const { refreshAvailable, draft } = snapshot;
   const staged = useStagedUploads(hasStagedUploads);
-  const blocked = staged || draft === "unsaved";
+  const sending = useLocalSends(hasUnsettledSends);
+  const blocked = staged || sending || draft === "unsaved";
   const reloadKey = refreshAvailable ? deployReloadKey(snapshot) : null;
 
   useEffect(() => {
@@ -66,7 +68,7 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
       if (attempted) return true;
       const current = state.getSnapshot();
       if (!current.refreshAvailable || current.draft === "unsaved" ||
-          hasStagedUploads(useStagedUploads.getState())) {
+          hasStagedUploads(useStagedUploads.getState()) || hasUnsettledSends(useLocalSends.getState())) {
         return false;
       }
       if (composing || isEditableElement(document.activeElement)) return false;
@@ -134,7 +136,7 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
       <span role="status">
         A new version is available. Refresh to load it.
         {blocked && (
-          <span className="block">{staged ? "Send or remove the unsent attachments before refreshing." : "Could not save your text draft. Copy or send it before refreshing."}</span>
+          <span className="block">{staged ? "Send or remove the unsent attachments before refreshing." : sending ? "A message is still being sent." : "Could not save your text draft. Copy or send it before refreshing."}</span>
         )}
       </span>
       <Button size="sm" variant="secondary" disabled={blocked} onClick={reload}>

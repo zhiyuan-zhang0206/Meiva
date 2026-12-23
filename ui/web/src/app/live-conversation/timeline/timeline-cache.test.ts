@@ -90,9 +90,9 @@ describe("the run state", () => {
 
   it("follows the frames in both directions, and no row changes it", () => {
     const started = applyLiveFrame(cached([item(1)]), running);
-    expect(started.run).toEqual({ activeTurnId: "turn-1", status: "running" });
+    expect(started.run).toEqual({ activeTurnId: "turn-1", status: "running", turnStartedAt: null });
     const ended = applyLiveFrame(started, idle);
-    expect(ended.run).toEqual({ activeTurnId: null, status: "idle" });
+    expect(ended.run).toEqual({ activeTurnId: null, status: "idle", turnStartedAt: null });
     const late = item(2, { status: "streaming" });
     expect(applyLiveFrame(ended, { type: "item_upsert", rev: "2", delta_seq: 0, item: late }).run).toBe(ended.run);
   });

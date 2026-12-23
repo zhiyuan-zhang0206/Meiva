@@ -14,7 +14,6 @@ function opts(overrides: Partial<Options> = {}): Options {
   return {
     ac: null,
     offeredSuggestion: null,
-    composerLocked: false,
     suggestions: null,
     replyIndex: 0,
     mode: "idle",

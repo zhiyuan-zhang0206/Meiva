@@ -20,7 +20,6 @@ import type { ReloadRestoreConfig, TimelineView as TimelineViewComponent } from 
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { descendantTree } from "@/lib/agents/descendants";
-import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { isAgentUuid, type AgentUuid, type ConversationAddress, type LiveConversationLink, type QuestionDisplay } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
@@ -315,10 +314,6 @@ function HomeContent({
 
   const items = resumed?.items ?? NO_ITEMS;
   const pendingMessages = resumed?.pendingMessages ?? NO_PENDING;
-  const visiblePendingMessages = useMemo(
-    () => withoutTimelineDuplicates(pendingMessages, items),
-    [pendingMessages, items],
-  );
 
   // meiva:note
   // The bar names the agent in every mode, Inspector included: the mode changes what the
@@ -456,7 +451,7 @@ function HomeContent({
                   shells={resumed.inspector?.shells}
                   descendants={activeDescendants}
                   descendantCount={resumed.inspector?.active_descendants_count ?? 0}
-                  pendingMessages={visiblePendingMessages}
+                  pendingMessages={pendingMessages}
                   pendingReady={resumed.available}
                   host={resumed}
                   onSelectAgent={store.selectAgent}
@@ -475,7 +470,7 @@ function HomeContent({
                 mode={composerMode}
                 emptyConversation={resumed?.available === true &&
                   !timelineWorking && !resumed.hasMoreOlder && items.length === 0 &&
-                  visiblePendingMessages.length === 0 && !resumed.pendingQuestions?.length}
+                  pendingMessages.length === 0 && !resumed.pendingQuestions?.length}
                 onSend={(content, files, key, quote) => {
                   if (!resumed) return Promise.resolve(false);
                   setSendScrollSignal((count) => count + 1);

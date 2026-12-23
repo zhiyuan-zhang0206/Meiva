@@ -1,6 +1,7 @@
-exports = ["timeline-cache.ts", "timeline-view-model.ts", "timeline.ts"]
+exports = ["message-placement.ts", "timeline-cache.ts", "timeline-view-model.ts", "timeline.ts"]
 
 [uses]
+"message-placement.test.ts" = ["message-placement.ts"]
 "timeline.test.ts" = ["timeline.ts", "timeline-view-model.ts"]
 "timeline.ts" = []
 "timeline-cache.test.ts" = ["timeline.ts", "timeline-cache.ts"]

@@ -188,50 +188,6 @@ it.each([
   expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
 });
 
-it("excludes pending user_message items from TimelineView until promoted to completed", () => {
-  const user1 = makeItem({ item_id: "inbox:1", kind: "user_message", source: "user", payload: "User 1", status: "completed", inbound_id: 1 });
-  const pending2 = makeItem({ item_id: "inbox:2", kind: "user_message", source: "user", payload: "User 2", status: "pending", inbound_id: 2 });
-  const work1 = makeItem({ item_id: "w1", kind: "reasoning", payload: "step 1", status: "streaming", started_at: "2026-12-21T08:00:00Z" });
-  const work1b = makeItem({ item_id: "w2", kind: "reasoning", payload: "step 2", status: "completed", started_at: "2026-12-21T08:00:01Z", ended_at: "2026-12-21T08:00:02Z" });
-  const reply1 = makeItem({ item_id: "a1", kind: "assistant_message", payload: "Assistant 1", reply_mode: "naive", status: "completed" });
-
-  // While Turn 1 is streaming, pending User 2 lives exclusively in the dock Pending tab and is absent from TimelineView.
-  const streamingItems = [user1, pending2, work1];
-  const streamingGroups = groupTimelineSegments(streamingItems);
-  expect(streamingGroups.map((g) => g.kind === "turn" ? "turn" : g.member.item.item_id)).toEqual([
-    "inbox:1",
-    "turn",
-  ]);
-  const { container, rerender } = render(<TimelineView items={streamingItems} turnActive attachedRunning />);
-  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
-  expect(screen.getByTestId("turn-toggle").textContent).toContain("Working");
-  expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
-  expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
-    "inbox:1",
-    "w1",
-  ]);
-
-  // Once Turn 1 finishes, pending User 2 is still excluded from TimelineView until promoted.
-  rerender(<TimelineView items={[user1, pending2, { ...work1, status: "completed" }, work1b, reply1]} turnActive attachedRunning={false} />);
-  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
-  expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked");
-  expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
-    "inbox:1",
-    "w1",
-    "a1",
-  ]);
-
-  // After promotion to authoritative seq after Assistant 1, User 2 enters the Message List once.
-  const completed2 = { ...pending2, status: "completed" as const };
-  rerender(<TimelineView items={[user1, { ...work1, status: "completed" }, work1b, reply1, completed2]} turnActive={false} attachedRunning={false} />);
-  expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
-    "inbox:1",
-    "w1",
-    "a1",
-    "inbox:2",
-  ]);
-});
-
 it("renders live Working for Xs and settled Worked for Xs for Bridge items with authoritative timing", () => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T18:00:16Z"));
   const prompt = makeItem({

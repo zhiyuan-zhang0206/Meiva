@@ -178,3 +178,12 @@ export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, type Q
 export { MAX_LABEL_LENGTH, validateLabelDraft } from "./label";
 export { agentLivenessState, isAgentActive, isAgentWorking, withRunState, type AgentLivenessState, type AgentRunState } from "./liveness";
 export { isAgentUuid, isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatViewChange, type LiveChatViewState, type LiveContextUsage, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveDescendant, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";
+
+/** An uploaded file a message names, with the bytes the page still holds. */
+export interface SentFile {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly contentType: string;
+  readonly blob: Blob;
+}

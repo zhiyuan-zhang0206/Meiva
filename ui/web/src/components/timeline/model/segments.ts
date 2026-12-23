@@ -32,8 +32,9 @@ export type RankedTimelineGroup =
       readonly prompt: RankedTimelineItem | null;
     };
 
-export function isPendingUserMessage(item: BackendTimelineItem): boolean {
-  return item.kind === "user_message" && item.status === "pending";
+/** The React identity of a row: a sent message keeps it from the click through every stage. */
+export function renderKeyOf(item: BackendTimelineItem): string {
+  return item.kind === "user_message" && item.browser_send_id ? item.browser_send_id : item.item_id;
 }
 
 export function isHumanMessageGroup(
@@ -124,9 +125,6 @@ export function groupTimelineSegments(
   for (const member of ranked) {
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
-    // Pending inbox user messages have not yet entered the LLM context window; they live
-    // exclusively in the composer dock Pending tab and never render inside the message list.
-    if (isPendingUserMessage(item)) continue;
     const activeHostInput = item.kind === "user_message" && inboundKind(item.source) === "human" &&
       item.hostWorkTurn?.active === true;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {

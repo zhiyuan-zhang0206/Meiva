@@ -3636,7 +3636,7 @@
       },
       "RunStateFrame": {
         "additionalProperties": false,
-        "description": "Whether the Agent runs, and in which turn. Sent first on every stream, then on each change.\n\nAn attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`.",
+        "description": "Whether the Agent runs, in which turn, and since when. Sent first on every stream, then on\neach change.\n\nAn attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`.\n`turn_started_at` tells a reader whether a queued message was sent before or after the turn\nin progress began; it is absent while the start is not known.",
         "properties": {
           "type": {
             "const": "run_state",
@@ -3665,6 +3665,18 @@
             ],
             "title": "Run Status",
             "type": "string"
+          },
+          "turn_started_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Started At"
           }
         },
         "required": [
@@ -4709,6 +4721,18 @@
             ],
             "title": "Run Status",
             "type": "string"
+          },
+          "turn_started_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Started At"
           },
           "server_now": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",

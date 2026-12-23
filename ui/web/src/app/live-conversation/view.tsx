@@ -1,6 +1,7 @@
 "use client";
 
-import { USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated";
+import type { SentFile } from "@/lib/contracts/types";
+import { BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -8,11 +9,15 @@ import { errMsg } from "@/lib/contracts/errors";
 import { isHostQuote, type AgentUuid, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
 import { ApiError } from "@/lib/transport/api";
 import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
+import { seedHostFile } from "@/lib/context/host-file-url";
+import { useLocalSends } from "@/lib/state/local-sends";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { questionBatchIntent, usePage, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
+import { parseServerTimestampMs } from "@/components/timeline/model/reasoning-clock";
+import { placeMessages } from "./timeline/message-placement";
 import { questionsQueryKey, refreshStaleQuestionsSteps, stepsQueryKey } from "./questions-steps";
 import { orderedTimelineItems } from "./timeline/timeline";
 import {
@@ -26,7 +31,6 @@ import {
 import {
   hasWaitingInput,
   latestSuggestions,
-  pendingUserMessages,
   tailSeq,
   toBackendTimelineItem,
 } from "./timeline/timeline-view-model";
@@ -35,6 +39,21 @@ import { reconnectDelay, useLiveStream } from "./use-live-stream";
 const PAGE_LIMIT = 128;
 // Few, so that a conversation that cannot be read says so within seconds.
 const FIRST_READ_RETRIES = 3;
+
+/** Why a send failed, in words that tell the cases apart. */
+export function sendFailureReason(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Your sign-in expired.";
+    if (error.status < 500) return `Rejected: ${(error.detail ?? error.message).replace(/\.?$/, ".")}`;
+    // A 503 names a lost answer as unconfirmed; without that, nothing was passed on.
+    const maybeSent = error.status !== 503 || (error.detail?.includes("unconfirmed") ?? false);
+    return maybeSent
+      ? "No answer from the agent's machine. It may have been sent."
+      : "The agent's machine can't be reached.";
+  }
+  if (error instanceof DOMException && error.name === "TimeoutError") return "No answer in time. It may have been sent.";
+  return "Couldn't connect.";
+}
 
 export function useLiveConversation(
   row: LiveChatAgent | undefined,
@@ -69,15 +88,20 @@ export function useLiveConversation(
     queryFn: async ({ signal }) => {
       if (!row) throw new Error("Missing agent.");
       const atRequest = queryClient.getQueryData<CachedTimeline>(timelineKey);
+      const settledSends = new Set((useLocalSends.getState().byAgent[row.agent] ?? [])
+        .filter((sent) => sent.accepted).map((sent) => sent.id));
       const page = await client.timeline(row, { limit: PAGE_LIMIT }, signal);
       const serverMs = Date.parse(page.server_now);
       // Read the cache again: stream frames may have landed while the page was in flight.
-      return reconcileTail(
-        queryClient.getQueryData<CachedTimeline>(timelineKey),
-        atRequest,
-        page,
-        Number.isFinite(serverMs) ? serverMs - wallNow() : undefined,
-      );
+      return {
+        ...reconcileTail(
+          queryClient.getQueryData<CachedTimeline>(timelineKey),
+          atRequest,
+          page,
+          Number.isFinite(serverMs) ? serverMs - wallNow() : undefined,
+        ),
+        settledSends,
+      };
     },
   });
   const cached = row ? timeline.data : undefined;
@@ -252,35 +276,95 @@ export function useLiveConversation(
 
   const itemsById = cached?.itemsById;
   const ordered = useMemo(() => (itemsById ? orderedTimelineItems(itemsById) : []), [itemsById]);
-  const items = useMemo(
+  const rows = useMemo(
     () => (row ? ordered.map((local) => toBackendTimelineItem(local, row.agent)) : []),
     [ordered, row],
   );
-  const pendingMessages = useMemo(
-    () => (row ? pendingUserMessages(ordered, row.agent) : []),
-    [ordered, row],
+  const sends = useLocalSends((s) => row ? s.byAgent[row.agent] : undefined);
+  const settledSends = cached?.settledSends;
+  const turnStartedAt = working ? parseServerTimestampMs(cached.run.turnStartedAt) : null;
+  const { items, waiting: pendingMessages, unread } = useMemo(
+    () => placeMessages(rows, (sends ?? []).filter((sent) => !settledSends?.has(sent.id)), turnStartedAt),
+    [rows, sends, settledSends, turnStartedAt],
   );
+  // The page's copy of a message is done once its row is here.
+  const agent = row?.agent;
+  useEffect(() => {
+    if (agent === undefined || !sends?.length) return;
+    const done = new Set(settledSends);
+    for (const item of rows) if (item.browser_send_id) done.add(item.browser_send_id);
+    useLocalSends.getState().remove(agent, done);
+  }, [agent, rows, sends, settledSends]);
+  const doubtful = useLocalSends((s) => row ? s.doubtful[row.agent] : undefined);
+  useEffect(() => {
+    if (agent === undefined || !doubtful?.length) return;
+    const seen = new Set(rows.map((item) => item.browser_send_id));
+    const arrived = doubtful.filter((id) => seen.has(BROWSER_SEND_PREFIX + id));
+    if (arrived.length > 0) useLocalSends.getState().arrived(agent, new Set(arrived));
+  }, [agent, rows, doubtful]);
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
   const observedTailSeq = useMemo(() => tailSeq(ordered), [ordered]);
   const available = cached !== undefined && !loadFailed;
-  const hasActive = available && (working || hasWaitingInput(ordered));
+  const hasActive = available && (working || hasWaitingInput(ordered) || unread);
   const canStop = available && row?.capabilities.stop === true && activeTurnId !== null;
 
-  async function submit(content: string, files: string[], clientMessageId: string, quote?: ChatQuote) {
+  const serverClockOffsetMs = cached?.serverClockOffsetMs;
+
+  /** Draws the message, then posts it; false when the host did not take it. */
+  async function submit(content: string, files: readonly SentFile[], clientMessageId: string, quote?: ChatQuote) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isHostQuote(quote) || quote.source_agent_id !== row.agent))) return false;
-    const reference = quote && isHostQuote(quote) ? {
-      source_item_id: quote.source_item_id, text: quote.text, role: quote.source_role,
-    } : undefined;
+    const hostQuote = quote && isHostQuote(quote) ? quote : undefined;
+    const reference = hostQuote && {
+      source_item_id: hostQuote.source_item_id, text: hostQuote.text, role: hostQuote.source_role,
+    };
+    const target = row.agent;
+    const id = BROWSER_SEND_PREFIX + clientMessageId;
+    let post: ReturnType<LiveChatClient["prepareSubmit"]>;
     try {
-      const send = client.prepareSubmit(row);
-      await send(USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, files, "steer");
+      post = client.prepareSubmit(row);
     } catch (error: unknown) {
-      // No banner: the Composer keeps the draft when this returns false.
       console.warn("[live-chat] send failed", error);
+      useLocalSends.getState().explain(clientMessageId, sendFailureReason(error));
       return false;
     }
-    reloadSnapshot();
+    const sent = useLocalSends.getState();
+    for (const file of files) seedHostFile(queryClient, target, file.id, file.blob);
+    sent.add(target, {
+      id,
+      content,
+      quote: hostQuote ?? null,
+      files: files.map((file) => ({
+        name: file.name, size: file.size, content_type: file.contentType,
+        url: `host-attachment:${target}:${file.id}`,
+      })),
+      sentAt: wallNow() + (serverClockOffsetMs ?? 0),
+      accepted: false,
+    });
+    try {
+      const receipt = await sent.inOrder(target, () => post(
+        USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, files.map((file) => file.id), "steer",
+      ));
+      // A compaction command is queued as work, so no timeline row will ever replace it.
+      if (receipt.kind === "compact_queued") sent.remove(target, new Set([id]));
+      else {
+        sent.accept(target, id);
+        // A repeat of a message the host already holds publishes no row, so read it.
+        if (!receipt.inserted) reloadSnapshot();
+      }
+    } catch (error: unknown) {
+      console.warn("[live-chat] send failed", error);
+      // The answer can be lost after the host took the message; its row then settles it.
+      const delivered = Array.from(queryClient.getQueryData<CachedTimeline>(timelineKey)?.itemsById.values() ?? [])
+        .some(({ item }) => item.meta?.browser_send_id === id);
+      sent.remove(target, new Set([id]));
+      if (!delivered) {
+        // Its row may still come; the composer then takes the returned message out again.
+        sent.doubt(target, clientMessageId);
+        sent.explain(clientMessageId, sendFailureReason(error));
+        return false;
+      }
+    }
     refreshRoster();
     return true;
   }
@@ -316,7 +400,7 @@ export function useLiveConversation(
     hasActiveWork: hasActive,
     attachedRunning: available && working,
     activeTurnStartedAt: activeStartedAt,
-    serverClockOffsetMs: cached?.serverClockOffsetMs,
+    serverClockOffsetMs,
     pendingMessages,
     canSend,
     canStop,

@@ -8,6 +8,8 @@ export interface AgentRunState {
   // An attached agent's turn belongs to its own client, so it runs without one.
   readonly activeTurnId: string | null;
   readonly status: components["schemas"]["RunStateFrame"]["run_status"];
+  /** When the turn in progress began, on the host's clock; absent while that is not known. */
+  readonly turnStartedAt?: string | null;
 }
 
 export function isAgentWorking(

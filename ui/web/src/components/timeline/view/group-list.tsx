@@ -7,7 +7,7 @@ import { useLiveChatView } from "@/lib/transport/transport-context";
 import { messageCardConfig } from "../card";
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
 import { classifyItem, type MarkdownMetadataClassifier } from "../model/runs";
-import { groupTimelineSegments, isHumanMessageGroup, type RankedTimelineGroup } from "../model/segments";
+import { groupTimelineSegments, isHumanMessageGroup, renderKeyOf, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
 import { TimelineRow, cardConfigFor } from "../row";
 import { PendingLiveActivityWindow, TurnBlock } from "../run-block";
@@ -31,7 +31,7 @@ interface TurnKeySnapshot {
 }
 
 function memberTurnIdentity(member: { rank: number; item: BackendTimelineItem }): string {
-  return `${member.rank}:${member.item.item_id}`;
+  return `${member.rank}:${renderKeyOf(member.item)}`;
 }
 
 // meiva:note
@@ -277,7 +277,7 @@ export function TimelineGroupList({
   const roster = useLiveChatView()?.agents;
   const senderRoster = useMemo(() => roster && new Map(roster.map((agent) => [agent.agent, agent])), [roster]);
   const renderRow = (item: BackendTimelineItem, rank: number) => {
-    const renderKey = item.item_id;
+    const renderKey = renderKeyOf(item);
     const config = senderRoster && item.kind === "system_note" && item.note_type === "peer_message"
       ? messageCardConfig(item, senderRoster)
       : cardConfigFor(item);

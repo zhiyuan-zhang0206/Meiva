@@ -86,6 +86,8 @@ export function readLiveCommands(payload: unknown): CommandItem[] {
 
 type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) => Promise<void>;
 
+const SEND_TIMEOUT_MS = 30_000;
+
 export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
   function requireRow(row: LiveChatAgent) {
     const current = authorize().roster?.agents.find(({ agent }) => agent === row.agent);
@@ -271,7 +273,8 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
           operation_key: operationKey, content, delivery, quote,
           ...(attachments.length > 0 ? { attachment_ids: [...attachments] } : {}),
         };
-        const receipt = await request(resource(current, AGENT_INBOX), undefined, body);
+        // Sends go out one after another, so one that never answers would hold up all later ones.
+        const receipt = await request(resource(current, AGENT_INBOX), AbortSignal.timeout(SEND_TIMEOUT_MS), body);
         return checkLiveSubmission(receipt, current, operationKey);
       };
     },
