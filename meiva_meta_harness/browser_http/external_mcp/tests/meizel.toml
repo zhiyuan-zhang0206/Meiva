@@ -5,3 +5,4 @@
 "test_mcp_events_protocol.py" = ["_fakes.py"]
 "test_peer_tool_schemas.py" = ["_fakes.py"]
 "test_set_steps.py" = ["_fakes.py"]
+"test_webhook_target.py" = ["_fakes.py"]

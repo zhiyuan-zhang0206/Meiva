@@ -53,7 +53,9 @@ class OAuthClientInfo:
 class OAuthStoreProtocol(Protocol):
     def register_client(
         self, client_id: str, client_name: str, redirect_uris: tuple[str, ...], now: str
-    ) -> OAuthClientInfo: ...
+    ) -> OAuthClientInfo | None:
+        """None when too many clients already wait for their first approval."""
+        ...
 
     def get_client(self, client_id: str) -> OAuthClientInfo | None: ...
 
@@ -206,7 +208,7 @@ def _consent_headers(redirect_uri: str) -> dict[str, str]:
     form_action = f"'self' {target}" if target else "'self'"
     return {
         "Cache-Control": "no-store",
-        "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}",
+        "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}; frame-ancestors 'none'",
     }
 
 
@@ -497,6 +499,9 @@ class McpAuthService:
             client = self.store.register_client(
                 client_id, body.client_name.strip(), validated_uris, self._now_iso()
             )
+            if client is None:
+                _log.warning("External MCP OAuth register refused: too many unapproved clients")
+                raise HTTPException(503, "Too many OAuth clients are waiting for approval")
             _log.warning(
                 "External MCP OAuth register: client_id=%s client_name=%s redirect_uris=%s",
                 client.client_id,

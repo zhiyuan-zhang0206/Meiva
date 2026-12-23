@@ -88,7 +88,7 @@ Remote clients such as Claude Duet authenticate with standard OAuth 2.0 + PKCE (
 
 1. Point the remote MCP connector at `https://<host-address>/mcp`.
 2. The client discovers `/.well-known/oauth-protected-resource` (or `/.well-known/oauth-protected-resource/mcp`) and `/.well-known/oauth-authorization-server`.
-3. The client registers via `POST /oauth/register` (for example with `redirect_uris: ["https://claude.ai/api/mcp/auth_callback"]`).
+3. The client registers via `POST /oauth/register` (for example with `redirect_uris: ["https://claude.ai/api/mcp/auth_callback"]`). A client that nobody approves can be removed after a day, and has to register again then. While 100 clients wait for approval, registration answers 503.
 4. In the browser consent screen (`GET /oauth/authorize`), the user enters the Meiva token to approve `mcp:cluster` access. (No Agent UUID is requested in the consent form; API callers may still pass an explicit `agent_uuid` on `POST /oauth/authorize` to bind the client to a provisioned Agent.)
 5. The client exchanges the authorization code and PKCE `code_verifier` at `POST /oauth/token` for an `access_token` (1h TTL) and `refresh_token` (30d TTL, rotated on use).
 

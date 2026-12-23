@@ -15,7 +15,7 @@ class HostOAuthMixin:
 
     def register_client(
         self, client_id: str, client_name: str, redirect_uris: tuple[str, ...], now: str
-    ) -> OAuthClientInfo:
+    ) -> OAuthClientInfo | None:
         with self.open_db() as conn:
             rec = oauth_store.register_oauth_client(
                 conn,
@@ -24,6 +24,8 @@ class HostOAuthMixin:
                 redirect_uris=redirect_uris,
                 now=now,
             )
+            if rec is None:
+                return None
             return OAuthClientInfo(rec.client_id, rec.client_name, rec.redirect_uris)
 
     def get_client(self, client_id: str) -> OAuthClientInfo | None:

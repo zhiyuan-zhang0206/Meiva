@@ -1,14 +1,14 @@
 exports = ["__init__.py", "auth.py", "protocol.py", "router.py", "webhooks.py"]
 
 [uses]
-"__init__.py" = ["auth.py", "local_router.py", "principals.py", "protocol.py", "router.py", "webhooks.py"]
+"__init__.py" = ["auth.py", "local_router.py", "principals.py", "protocol.py", "router.py", "webhook_target.py", "webhooks.py"]
 "auth.py" = ["principals.py"]
 "local_router.py" = ["principals.py", "protocol.py", "streamable.py"]
-"protocol.py" = ["_tool_schemas.py", "_validation.py", "principals.py", "webhooks.py"]
+"protocol.py" = ["_tool_schemas.py", "_validation.py", "principals.py", "webhook_target.py", "webhooks.py"]
 "router.py" = ["auth.py", "principals.py", "protocol.py", "streamable.py", "webhooks.py"]
 "streamable.py" = ["principals.py", "protocol.py"]
 "tests" = ["__init__.py", "_validation.py", "protocol.py"]
-"webhooks.py" = ["_validation.py"]
+"webhooks.py" = ["_validation.py", "webhook_target.py"]
 
 [purity]
 "_validation.py" = "strict"

@@ -7,6 +7,22 @@ from dataclasses import dataclass
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 
+# Anyone who reaches the public entry can register a client, so the ones nobody approved yet are
+# bounded. A person connects a few clients, and a failed attempt leaves one more behind; a hundred
+# is far above that and still a small table.
+MAX_UNAPPROVED_CLIENTS = 100
+# A client asks for approval right after it registers. A day leaves room to finish later, and a
+# client that is gone by then has to register again.
+UNAPPROVED_CLIENT_HOURS = 24
+
+# Approval issues a code, and a code or token row is never deleted, so a client with neither was
+# never approved. One bound to an Agent was set up by the operator.
+_UNAPPROVED = """
+    agent_uuid IS NULL
+    AND client_id NOT IN (SELECT client_id FROM mcp_oauth_codes)
+    AND client_id NOT IN (SELECT client_id FROM mcp_oauth_tokens)
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class OAuthClientRecord:
@@ -37,7 +53,21 @@ def register_oauth_client(
     client_name: str,
     redirect_uris: tuple[str, ...],
     now: str,
-) -> OAuthClientRecord:
+) -> OAuthClientRecord | None:
+    """None when `MAX_UNAPPROVED_CLIENTS` already wait. Approved clients are never counted."""
+    _ = conn.execute(
+        f"""
+        DELETE FROM mcp_oauth_clients
+        WHERE julianday(created_at) <= julianday(?, ?) AND {_UNAPPROVED}
+        """,  # noqa: S608 - a constant condition
+        (now, f"-{UNAPPROVED_CLIENT_HOURS} hours"),
+    )
+    waiting = conn.execute(
+        f"SELECT 1 FROM mcp_oauth_clients WHERE {_UNAPPROVED} LIMIT ?",  # noqa: S608
+        (MAX_UNAPPROVED_CLIENTS,),
+    ).fetchall()
+    if len(waiting) >= MAX_UNAPPROVED_CLIENTS:
+        return None
     uris_json = json.dumps(list(redirect_uris), separators=(",", ":"))
     _ = conn.execute(
         """
