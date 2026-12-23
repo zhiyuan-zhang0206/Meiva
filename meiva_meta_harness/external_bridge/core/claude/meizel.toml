@@ -1,5 +1,6 @@
 exports = ["input_hold.py", "liveness.py", "processes.py", "record.py", "runner.py", "sender.py", "session_socket.py", "sessions.py"]
 
 [uses]
-"record.py" = ["input_hold.py", "liveness.py", "runner.py"]
+"record.py" = ["input_hold.py", "liveness.py", "runner.py", "subagents.py", "tail.py"]
+"subagents.py" = ["liveness.py", "tail.py"]
 "sender.py" = ["processes.py", "record.py", "runner.py", "session_socket.py", "sessions.py"]

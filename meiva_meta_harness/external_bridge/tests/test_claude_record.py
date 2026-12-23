@@ -33,6 +33,7 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
 def _background(
     reader: ClaudeRecord, *, session_active: bool = True, running: frozenset[str] | None = None
 ) -> tuple[BridgeBackgroundItem, ...]:
+    reader.subagents.refresh()
     return reader.background_items(
         session_active=session_active,
         running_commands=frozenset({"bg-1"}) if running is None else running,

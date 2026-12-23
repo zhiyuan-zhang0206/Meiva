@@ -95,11 +95,11 @@ def _bridge_item(item: BackgroundItem, *, started_at: float | None = None) -> Br
 
 def _subagent_label(sub: AgySubagentInfo, transcript_state: BackgroundState) -> str:
     if sub.label:
-        return describe(f"{sub.label} ({sub.external_id})", limit=_BACKGROUND_LABEL_LIMIT)
+        return describe(sub.label, limit=_BACKGROUND_LABEL_LIMIT)
     for entry in transcript_state.subagents.entries:
         if entry.conversation_id == sub.external_id:
             return describe(entry.label, limit=_BACKGROUND_LABEL_LIMIT)
-    return describe(f"sub-agent ({sub.external_id})", limit=_BACKGROUND_LABEL_LIMIT)
+    return "sub-agent"
 
 
 def _anchor(path: Path, offset: int) -> str:

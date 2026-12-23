@@ -72,6 +72,18 @@ def _launched(*agents: str) -> list[dict[str, object]]:
     return rows
 
 
+def _subagent(
+    record: Path, agent: str, rows: list[dict[str, object]] | None = None, **meta: object
+) -> None:
+    """Write what Claude Code keeps for one sub-agent: its meta file and its own record."""
+    directory = record.parent / _SESSION_ID / "subagents"
+    directory.mkdir(parents=True, exist_ok=True)
+    _ = (directory / f"agent-{agent}.meta.json").write_text(
+        json.dumps({"description": agent, "toolUseId": f"call-{agent}"} | meta)
+    )
+    _append(directory / f"agent-{agent}.jsonl", rows or [])
+
+
 def _append(path: Path, rows: list[dict[str, object]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as stream:
@@ -82,6 +94,7 @@ def _read(reader: ClaudeRecord) -> None:
     while True:
         _ = reader.read()
         if reader.at_end:
+            reader.subagents.refresh()
             return
 
 
@@ -128,6 +141,8 @@ def test_every_form_of_completion_notice_ends_each_sub_agent_it_names(
 ) -> None:
     path = tmp_path / "record.jsonl"
     _append(path, _launched("one", "two", "three"))
+    for agent in ("one", "two", "three"):
+        _subagent(path, agent)
     reader = ClaudeRecord(path, session_id=_SESSION_ID)
     _read(reader)
     assert _agents(reader) == {"one", "two", "three"}
@@ -144,16 +159,96 @@ def test_a_message_restarts_a_finished_sub_agent_and_an_old_process_takes_its_ow
     path = tmp_path / "record.jsonl"
     finished = _row("queue-operation", 10, operation="enqueue", content=_notices("one"))
     _append(path, [*_launched("one"), finished])
+    _subagent(path, "one", [_call(5, "work", "Bash")])
     reader = ClaudeRecord(path, session_id=_SESSION_ID)
     _read(reader)
     assert _agents(reader) == set()
 
-    _append(path, [_call(20, "send", "SendMessage"), _result(21, "send", resumedAgentId="one")])
+    # A message sent to it starts another run, which its own record shows.
+    _subagent(path, "one", [_row("user", 21, message={"role": "user", "content": "Go on"})])
     _read(reader)
 
     assert _agents(reader) == {"one"}
     # A process that started after the sub-agent cannot be the one that holds it.
     assert _agents(reader, agents_since=4_000_000_000.0) == set()
+
+
+def test_a_sub_agent_ends_by_its_parents_notice_or_by_its_own_final_answer(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(path, _launched("outer"))
+    working = [_call(5, "work", "Bash")]
+    _subagent(path, "outer", working)
+    # Neither inner one has a `finished` meta.
+    _subagent(path, "told", working, parentAgentId="outer")
+    _subagent(path, "answered", working, parentAgentId="outer")
+    reader = ClaudeRecord(path, session_id=_SESSION_ID)
+    _read(reader)
+    assert _agents(reader) == {"outer", "told", "answered"}
+
+    # The end of a nested sub-agent is written in its parent's record.
+    notice = _row("queue-operation", 30, operation="enqueue", content=_notices("told"))
+    _subagent(path, "outer", [notice])
+    _subagent(path, "answered", [_end(31)], parentAgentId="outer")
+    _read(reader)
+
+    assert _agents(reader) == {"outer"}
+
+
+def test_no_sub_agent_is_listed_until_every_record_was_read_once(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(path, _launched("outer"))
+    _subagent(path, "outer", [_call(5, "work", "Bash")])
+    _subagent(path, "told", [_call(5, "work", "Bash")], parentAgentId="outer")
+    # The end of `outer` stands in a record that is read after its own.
+    notice = _row("queue-operation", 30, operation="enqueue", content=_notices("outer", "told"))
+    _subagent(path, "z-last", [notice, _end(31)])
+    reader = ClaudeRecord(path, session_id=_SESSION_ID)
+    while not reader.read() and not reader.at_end:
+        pass
+    reader.subagents.step_bytes = 1
+
+    reader.subagents.refresh()
+    assert not reader.subagents.caught_up
+    assert _agents(reader) == set()
+
+    while not reader.subagents.caught_up:
+        reader.subagents.refresh()
+    assert _agents(reader) == set()
+
+
+def test_work_a_sub_agent_started_is_listed_under_it(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(path, _launched("outer"))
+    # A sub-agent's record says what a call started in the result's text only.
+    block: dict[str, object] = {
+        "type": "tool_result",
+        "tool_use_id": "shell",
+        "content": "Command running in background with ID: bg-inner. Output is being written.",
+    }
+    _subagent(
+        path,
+        "outer",
+        [
+            _call(5, "shell", "Bash"),
+            _row("user", 6, message={"role": "user", "content": [block]}),
+            _call(7, "call-inner", "Agent"),
+        ],
+    )
+    _subagent(path, "inner", parentAgentId="outer", requestShape="foreground")
+    reader = ClaudeRecord(path, session_id=_SESSION_ID)
+    _read(reader)
+
+    items = reader.background_items(
+        session_active=True, running_commands=frozenset({"bg-inner"}), agents_since=None
+    )
+
+    assert {(item.item_id, item.parent_id, item.working) for item in items} == {
+        ("outer", None, True),
+        ("inner", "outer", True),
+        ("bg-inner", "outer", False),
+    }
 
 
 def test_the_turn_is_open_until_the_main_loop_stops(tmp_path: Path) -> None:
@@ -400,6 +495,7 @@ async def test_a_busy_session_with_a_stopped_main_loop_reports_its_live_backgrou
 ) -> None:
     claude_home = tmp_path / ".claude"
     transcript = claude_home / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
+    _subagent(transcript, "one")
     _append(
         transcript,
         [
@@ -457,6 +553,8 @@ async def test_a_busy_session_with_a_stopped_main_loop_reports_its_live_backgrou
             return last.status, last.working, {item.item_id for item in items}
 
         with _background_command(tmp_path / "tasks" / "bg-live.output") as command:
+            # The sub-agent records are read after the first report, which lists none of them.
+            assert await cycle() == ("idle", False, {"bg-live"})
             assert await cycle() == ("idle", False, {"bg-live", "one"})
             command.kill()
             _ = command.wait()
@@ -464,6 +562,9 @@ async def test_a_busy_session_with_a_stopped_main_loop_reports_its_live_backgrou
         finished = _row("queue-operation", 20, operation="enqueue", content=_notices("one"))
         _append(transcript, [finished])
         assert await cycle() == ("idle", False, set())
+        _subagent(transcript, "fg", toolUseId="fg", requestShape="foreground")
         _append(transcript, [_call(30, "fg", "Agent")])
-        # A foreground sub-agent call is a foreground tool call.
+        # A foreground sub-agent call is a foreground tool call, and the sub-agent runs.
+        assert await cycle() == ("running", True, {"fg"})
+        _append(transcript, [_result(31, "fg", status="completed")])
         assert await cycle() == ("running", True, set())

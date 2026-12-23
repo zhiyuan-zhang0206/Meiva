@@ -145,9 +145,7 @@ class ClaudeSender:
         started = [owner.started_at_ms for owner in owners if owner.started_at_ms is not None]
         return record.background_items(
             session_active=bool(owners) or turn_running,
-            running_commands=held_task_outputs(pids)
-            if record.liveness.has_commands()
-            else frozenset(),
+            running_commands=held_task_outputs(pids) if record.has_commands() else frozenset(),
             agents_since=min(started) / 1000 if started else None,
         )
 
@@ -357,6 +355,17 @@ class ClaudeSender:
             if page.next_cursor != cursor:
                 raise ValueError("Bridge inbox cursor does not identify the last item")
 
+    async def _follow_subagents(
+        self, record: ClaudeRecord | None, *, wake: asyncio.Event, behind: bool
+    ) -> None:
+        """Read the sub-agent records of a held session. What they have appended is read before
+        the status; records still behind are read after the inbox, one bounded step per cycle."""
+        if record is None or record.subagents.caught_up == behind:
+            return
+        await asyncio.to_thread(record.subagents.refresh)
+        if behind:
+            wake.set()
+
     async def cycle(self, wake: asyncio.Event, *, tasks: asyncio.TaskGroup) -> None:
         if self._active_turn is not None and self._active_turn.done():
             _ = self._active_turn.exception() if not self._active_turn.cancelled() else None
@@ -371,6 +380,8 @@ class ClaudeSender:
         await self.bridge.deliver(self._unsent)
         if record is not None:
             await self._project_record(record)
+        held = record if owners or self._turn_running() else None
+        await self._follow_subagents(held, wake=wake, behind=False)
         status = extract_session_status(
             owners,
             has_transcript=has_transcript,
@@ -381,6 +392,7 @@ class ClaudeSender:
         if status != "unavailable":
             cwd = self._resolve_cwd(owners, transcript if has_transcript else None)
             await self.sweep(owners=owners, cwd=cwd, record=record, wake=wake, tasks=tasks)
+        await self._follow_subagents(held, wake=wake, behind=True)
 
     async def _watch(self, wake: asyncio.Event) -> None:
         reconnecting = False

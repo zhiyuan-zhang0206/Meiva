@@ -7,13 +7,12 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
-from hashlib import sha256
-from os import stat_result
 from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import (
+    MAX_BRIDGE_BACKGROUND_ITEMS,
     BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
@@ -40,45 +39,20 @@ from base.lm.harness.session.transcript.entries import (
     TurnEnd,
 )
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER, Projector
-from base.lm.harness.session.transcript.record_file import (
-    BLOCK_BYTES,
-    MAX_BLOCK_BYTES,
-    Block,
-    FileRow,
-    RecordFile,
-    RecordReadBudgetError,
-)
+from base.lm.harness.session.transcript.record_file import Block, FileRow
 
 from ..inline_media import ALLOWED_IMAGE_MIMES, pack_inline_refs
 from .input_hold import ClaudeInputHoldBuffer, ClaudeReadyDraft, row_wire_id
 from .liveness import ClaudeLivenessTracker
 from .runner import validate_claude_effort
+from .subagents import SubagentRecords
+from .tail import RecordTail
 
 _log = logging.getLogger(__name__)
 BRIDGE_SENDER = "Meiva"
-_ANCHOR_BYTES = 4096
 _MAX_PAYLOAD_BYTES = 128 * 1024
 _MAX_CALL_TIMESTAMPS = 4096
 _SYNTHETIC_MODEL = "<synthetic>"
-
-
-def _file_id(stat: stat_result) -> str:
-    return f"{stat.st_dev}:{stat.st_ino}"
-
-
-def _changed(before: stat_result, after: stat_result) -> bool:
-    return (_file_id(before), before.st_size, before.st_mtime_ns) != (
-        _file_id(after),
-        after.st_size,
-        after.st_mtime_ns,
-    )
-
-
-def _anchor(path: Path, offset: int) -> str:
-    with path.open("rb") as stream:
-        size = min(offset, _ANCHOR_BYTES)
-        _ = stream.seek(offset - size)
-        return sha256(stream.read(size)).hexdigest()
 
 
 def _nonempty_str(value: object) -> str | None:
@@ -206,17 +180,6 @@ def _reasoning_timing(draft: TimelineDraft) -> tuple[str | None, str | None]:
     return _iso_utc(start), _iso_utc(draft_stamp)
 
 
-def _read_block_at(path: Path, offset: int, bound: int) -> Block:
-    record = RecordFile(path)
-    width = min(BLOCK_BYTES, bound - offset)
-    block = record.rows_forward(offset, width)
-    if block.end == offset and bound > offset + width:
-        block = record.rows_forward(offset, min(MAX_BLOCK_BYTES, bound - offset))
-    if block.end == offset and bound - offset >= MAX_BLOCK_BYTES:
-        raise RecordReadBudgetError("A Claude transcript row exceeds the read limit")
-    return block
-
-
 @dataclass(slots=True)
 class ClaudeRecord:
     """Incrementally project a Claude Code JSONL transcript into Bridge payloads."""
@@ -225,11 +188,10 @@ class ClaudeRecord:
     session_id: str
     clock: Callable[[], float] | None = None
     cron_zone: tzinfo | None = None
-    offset: int = field(default=0, init=False)
     # The last read reached the end of the complete rows that the file then held.
     at_end: bool = field(default=False, init=False)
-    _file_id: str = field(default="", init=False)
-    _anchor: str = field(default="", init=False)
+    _tail: RecordTail = field(init=False)
+    subagents: SubagentRecords = field(init=False)
     parse_state: ParseState = field(default_factory=ParseState, init=False)
     projector: Projector = field(default_factory=Projector, init=False)
     liveness: ClaudeLivenessTracker = field(init=False)
@@ -247,14 +209,24 @@ class ClaudeRecord:
         if not self.session_id.strip():
             raise ValueError("ClaudeRecord requires a non-empty session_id")
         self.liveness = ClaudeLivenessTracker(cron_zone=self.cron_zone)
+        self._tail = RecordTail(self.path)
+        self.subagents = self._subagent_records()
 
-    def subagents_dir(self) -> Path:
-        return self.path.parent / self.session_id / "subagents"
+    def _subagent_records(self) -> SubagentRecords:
+        directory = self.path.parent / self.session_id / "subagents"
+        return SubagentRecords(directory, cron_zone=self.cron_zone)
+
+    @property
+    def offset(self) -> int:
+        return self._tail.offset
+
+    def has_commands(self) -> bool:
+        """Whether the session or a sub-agent of it started a background command."""
+        return self.liveness.has_commands() or self.subagents.has_commands()
 
     def reset(self) -> None:
-        self.offset = 0
-        self._file_id = ""
-        self._anchor = ""
+        self._tail.reset()
+        self.subagents = self._subagent_records()
         self.parse_state = ParseState()
         self.projector = Projector()
         self.liveness.clear()
@@ -278,20 +250,28 @@ class ClaudeRecord:
         running_commands: frozenset[str],
         agents_since: float | None,
     ) -> tuple[BridgeBackgroundItem, ...]:
-        return self.liveness.background_items(
-            subagents_dir=self.subagents_dir(),
-            session_active=session_active,
-            running_commands=running_commands,
-            agents_since=agents_since,
-            now=self.clock() if self.clock is not None else self._last_row_ts,
-        )
+        """The background work of the session and, at every depth, of its sub-agents.
 
-    def _replaced(self, stat: stat_result) -> bool:
-        if not self._file_id or self.offset == 0:
-            return False
-        if self._file_id != _file_id(stat) or stat.st_size < self.offset:
-            return True
-        return _anchor(self.path, self.offset) != self._anchor
+        Nothing runs or fires without the session process, so an unowned session on disk
+        reports no items. A command runs while `running_commands` holds its id. Sub-agents,
+        monitors and wakeups live inside the session process, so the records decide, and one
+        silent since before `agents_since`, when the oldest owning process began, ended with an
+        earlier process. A resume restores session crons, so only their own end removes them.
+        """
+        if not session_active:
+            return ()
+        now = self.clock() if self.clock is not None else self._last_row_ts
+        items = [
+            *self.liveness.command_items(running_commands, parent_id=None),
+            *self.subagents.items(
+                self.liveness, running_commands=running_commands, since=agents_since, now=now
+            ),
+            *self.liveness.monitor_items(
+                now, agents_since, self.subagents.endings(self.liveness), parent_id=None
+            ),
+            *self.liveness.schedule_items(now, agents_since, parent_id=None),
+        ]
+        return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
 
     def _observe_cwd_and_wire(self, raw: Mapping[str, object], row: FileRow) -> None:
         if raw.get("type") == "relocated":
@@ -403,14 +383,11 @@ class ClaudeRecord:
         """The next block of complete rows. A replaced transcript is read again from the start."""
         self.at_end = False
         before = self.path.stat()
-        if self._replaced(before):
+        if self._tail.replaced(before):
             self.reset()
-        bound = before.st_size
-        block = _read_block_at(self.path, self.offset, bound)
-        anchor = _anchor(self.path, block.end)
-        if _changed(before, self.path.stat()):
+        start = self.offset
+        block = self._tail.next_block(before)
+        if block is None:
             return []
-        self.at_end = block.end in (self.offset, bound)
-        payloads = self._process_block(block, release_held=block.end == bound)
-        self.offset, self._file_id, self._anchor = block.end, _file_id(before), anchor
-        return payloads
+        self.at_end = block.end in (start, before.st_size)
+        return self._process_block(block, release_held=block.end == before.st_size)

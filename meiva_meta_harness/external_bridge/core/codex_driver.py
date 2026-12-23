@@ -27,7 +27,6 @@ from .codex_rollout_settings import CodexRolloutSettings
 
 _COUNTED_COMMAND_SOURCES = frozenset({"agent", "unifiedExecStartup"})
 _COMMAND_LABEL_LIMIT = 100
-_FINISHED_SUBAGENT_ACTIVITY = frozenset({"completed", "interrupted"})
 
 
 @dataclass(slots=True)
@@ -81,19 +80,27 @@ class CodexDriver:
     def _background_items(self) -> tuple[BridgeBackgroundItem, ...]:
         if self.status == "unavailable":
             return ()
-        items: list[BridgeBackgroundItem] = [
-            entry[1] for entry in self._open_commands.values() if entry[2]
-        ]
-        for child in self._subagents.background(self._now()):
+        commands = [entry[1] for entry in self._open_commands.values() if entry[2]]
+        holding = frozenset(item.parent_id for item in commands if item.parent_id is not None)
+        children = self._subagents.background(self._now(), holding=holding)
+        listed = {child.item_id for child in children}
+        items: list[BridgeBackgroundItem] = []
+        for child in children:
             items.append(
                 BridgeBackgroundItem(
                     kind=child.kind.value,
                     description=describe(child.description, limit=_COMMAND_LABEL_LIMIT),
                     item_id=child.item_id,
                     started_at=child.started_at,
-                    working=True,
+                    working=child.working,
+                    parent_id=child.parent_id,
                 )
             )
+        # A command of a thread that never was listed hangs at the session.
+        items += [
+            item if item.parent_id in listed else item.model_copy(update={"parent_id": None})
+            for item in commands
+        ]
         return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
 
     def _command_started_at(
@@ -107,7 +114,13 @@ class CodexDriver:
         return self._now() if self.clock is not None else None
 
     def _observe_command_item(
-        self, method: str, turn_id: str, item: dict[str, object], params: dict[str, object]
+        self,
+        method: str,
+        turn_id: str,
+        item: dict[str, object],
+        params: dict[str, object],
+        *,
+        parent_id: str | None = None,
     ) -> None:
         if item.get("type") != "commandExecution":
             return
@@ -135,23 +148,10 @@ class CodexDriver:
                 kind="command",
                 description=label or "command",
                 item_id=item_id,
+                parent_id=parent_id,
                 started_at=self._command_started_at(item, params),
             ),
             False,
-        )
-
-    def _observe_subagent_activity(self, item: dict[str, object]) -> None:
-        if item.get("type") != "subAgentActivity":
-            return
-        agent_thread = as_text(item.get("agentThreadId"))
-        kind = as_text(item.get("kind"))
-        if not agent_thread or kind not in _FINISHED_SUBAGENT_ACTIVITY:
-            return
-        self._subagents = self._subagents.learned(
-            "thread/status/changed",
-            {"threadId": agent_thread, "status": {"type": "idle"}},
-            session_id=self.session.thread_id,
-            now=self._now(),
         )
 
     def _observe_settings(self, method: str, params: dict[str, object]) -> None:
@@ -278,6 +278,16 @@ class CodexDriver:
             self._subagents = self._subagents.learned(
                 method, params, session_id=self.session.thread_id, now=now
             )
+            self._observe_child_work(method, params)
+
+    def _observe_child_work(self, method: str, params: dict[str, object]) -> None:
+        """A child thread's own commands, which outlive its turn as the session's do."""
+        turn_id, thread = params.get("turnId"), as_text(params.get("threadId"))
+        if method == "turn/completed":
+            self._on_turn_ended(DesktopTurn.model_validate(as_object(params.get("turn"))))
+        elif method in {"item/started", "item/completed"} and isinstance(turn_id, str):
+            item = as_object(params.get("item"))
+            self._observe_command_item(method, turn_id, item, params, parent_id=thread)
 
     def _apply_parent_frame(self, method: str, params: dict[str, object]) -> None:
         if method == "turn/started":
@@ -295,11 +305,9 @@ class CodexDriver:
             turn_id = params.get("turnId")
             if isinstance(turn_id, str) and turn_id:
                 self._observe_command_item(method, turn_id, item, params)
-            if method == "item/completed":
-                self._subagents = self._subagents.learned(
-                    method, params, session_id=self.session.thread_id, now=self._now()
-                )
-                self._observe_subagent_activity(item)
+            self._subagents = self._subagents.learned(
+                method, params, session_id=self.session.thread_id, now=self._now()
+            )
         if method in {"turn/started", "turn/completed"}:
             turn = DesktopTurn.model_validate(as_object(params.get("turn")))
             was_active = self.active_turn == turn.id
@@ -315,8 +323,15 @@ class CodexDriver:
 
     def drain(self) -> None:
         self._sync_session_metadata()
+        frames = self.session.drain()
+        # A child is adopted from the item that names it before its own frames are read.
+        for method, params in frames:
+            if method == "item/started":
+                self._subagents = self._subagents.learned(
+                    method, params, session_id=self.session.thread_id, now=self._now()
+                )
         self._drain_children()
-        for method, params in self.session.drain():
+        for method, params in frames:
             self._apply_parent_frame(method, params)
 
     def set_status(self, *, busy: bool) -> None:
