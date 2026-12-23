@@ -94,15 +94,15 @@ class Loopback:
         self._thread.start()
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
 
+    def refused_url(self) -> str:
+        port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
+        return f"http://127.0.0.1:{port}"
+
     def answer(self, body: bytes, status: int = 200) -> None:
         self._handler = lambda _request: Reply(body, status)
 
     def respond(self, handler: Handler) -> None:
         self._handler = handler
-
-    def refused_url(self) -> str:
-        port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
-        return f"http://127.0.0.1:{port}"
 
     def close(self) -> None:
         self._server.shutdown()

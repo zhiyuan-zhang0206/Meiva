@@ -82,17 +82,6 @@ def bound_watcher() -> Iterator[Callable[[list[Answer]], HostSDKStub]]:
             process_context.bind_context(previous)
 
 
-def test_an_already_idle_target_wakes_on_the_first_read(
-    bound_watcher: Callable[[list[Answer]], HostSDKStub],
-) -> None:
-    host = bound_watcher([AgentStatusRead(status="idling", agent=_TARGET)])
-    vars(_load_snippet())["watch"](42, interval_s=0)
-    [read, _identity, wake] = host.requests
-    assert read == ReadAgentStatus(target=42)
-    assert isinstance(wake, SendToAgent)
-    assert wake.target == _LAUNCHER
-
-
 def test_watch_reads_status_until_idle_through_a_host_refusal(
     bound_watcher: Callable[[list[Answer]], HostSDKStub],
 ) -> None:

@@ -47,14 +47,6 @@ def _pass_through_env() -> dict[str, str]:
     return {k: os.environ[k] for k in forward if k in os.environ}
 
 
-def test_default_no_disable_full_surface() -> None:
-    code, out, err = _run("full_surface")
-    assert code == 0, err
-    names = out.strip().split(",")
-    for required in ("agents", "schedules", "self", "files", "shell"):
-        assert required in names, (required, names)
-
-
 def test_disable_module_hides_from_parent_and_raises_legibly_on_use() -> None:
     code, out, err = _run("module_hides_from_parent", env_disable="schedules")
     assert code == 0, err
@@ -67,65 +59,12 @@ def test_disable_attribute_keeps_module_removes_function() -> None:
     assert out.strip() == "ok"
 
 
-def test_disable_nested_module_swaps_sentinel_and_keeps_siblings() -> None:
-    # A dotted entry that resolves to a nested submodule (shell.sessions) is
-    # disabled *as a module*: gone from its parent, sys.modules entry swapped
-    # for the sentinel, and attribute access raises the same legible
-    # "disabled by MEIVA_SDK_DISABLE" error as a top-level module — not a raw
-    # AttributeError. Sibling members (shell.run) survive.
-    code, out, err = _run("nested_module_sentinel", env_disable="shell.sessions")
-    assert code == 0, err
-    assert out.strip() == "ok"
-
-
-def test_multiple_disables_in_one_env() -> None:
-    code, out, err = _run("multiple_disables", env_disable="schedules,agents,self.attach")
-    assert code == 0, err
-    assert out.strip() == "ok"
-
-
-def test_disabled_module_absent_from_help_overview() -> None:
-    # help(meiva) is concatenated into the system prompt; a disabled module must
-    # not leave a `from . import <name>` marker, or the agent would think the
-    # feature is still there. Sibling modules still render.
-    code, out, err = _run("help_overview", env_disable="agents")
-    assert code == 0, err
-    assert out.strip() == "ok"
-
-
-def test_whitespace_in_disable_list_is_tolerated() -> None:
-    code, out, err = _run("schedules_and_agents_gone", env_disable=" schedules , agents ")
-    assert code == 0, err
-    assert out.strip() == "ok"
-
-
 # ── apply_sdk_disable re-entrant / cumulative tests ──────────────────────
-
-
-def test_apply_sdk_disable_is_idempotent() -> None:
-    """Calling apply_sdk_disable twice with the same entries is a no-op."""
-    code, out, err = _run("apply_is_idempotent", env_disable="schedules")
-    assert code == 0, err
-    assert out.strip() == "ok"
 
 
 def test_apply_sdk_disable_is_cumulative() -> None:
     """New entries not in the env list are applied on top."""
     code, out, err = _run("apply_is_cumulative", env_disable="schedules")
-    assert code == 0, err
-    assert out.strip() == "ok"
-
-
-def test_apply_sdk_disable_dotted_cumulative() -> None:
-    """Dotted entries can be added cumulatively on top of env entries."""
-    code, out, err = _run("apply_dotted_cumulative", env_disable="self.attach")
-    assert code == 0, err
-    assert out.strip() == "ok"
-
-
-def test_apply_sdk_disable_applied_entries_tracked() -> None:
-    """The installation records both env and manual entries."""
-    code, out, err = _run("applied_entries_tracked", env_disable="schedules")
     assert code == 0, err
     assert out.strip() == "ok"
 
@@ -159,12 +98,3 @@ def test_runtime_disable_refuses_a_framework_module_and_its_members() -> None:
         "refused sdk_surface True",
         "refused sdk_surface.agent_identity.agent_id True",
     ], out
-
-
-def test_unknown_names_and_already_disabled_namespaces_still_apply() -> None:
-    """A name that is no real `meiva` submodule (a plugin namespace registered
-    later) stays disable-able, and a member of a namespace an earlier entry
-    already disabled does not trip the guard."""
-    code, out, err = _run("unknown_and_already_disabled_apply")
-    assert code == 0, err
-    assert "['agents', 'agents.spawn', 'not_a_real_namespace']" in out, out

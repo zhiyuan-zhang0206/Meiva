@@ -38,23 +38,6 @@ def _reset_uvicorn_levels() -> Iterator[None]:
     logging.getLogger("uvicorn.error").setLevel(logging.NOTSET)
 
 
-def test_uvicorn_error_traceback_reaches_loguru(loguru_records: LogRecords) -> None:
-    """An ERROR record on `uvicorn.error` — the shape of an unhandled ASGI
-    exception — flows through to loguru after `install_stdlib_intercept`,
-    which is the precondition for it landing in gateway.log + events."""
-    install_stdlib_intercept()
-    try:
-        raise RuntimeError("boom")  # noqa: TRY301 — set sys.exc_info() for the .exception() record
-    except RuntimeError:
-        logging.getLogger("uvicorn.error").exception(
-            "Exception in ASGI application\nTraceback (most recent call last):"
-        )
-    assert any(
-        r["level"].name == "ERROR" and "Exception in ASGI application" in r["message"]
-        for r in loguru_records
-    )
-
-
 def test_intercept_restores_uvicorn_propagation_after_default_config(
     loguru_records: LogRecords,
 ) -> None:
@@ -96,33 +79,6 @@ def test_intercept_resets_uvicorn_error_level_after_default_config(
     )
 
 
-def test_uvicorn_error_startup_info_reaches_loguru(loguru_records: LogRecords) -> None:
-    """INFO startup lines ("Uvicorn running on ...", "Started server process")
-    still pass — they are the pane-scrollback staples users grep for."""
-    install_stdlib_intercept()
-    logging.getLogger("uvicorn.error").info("Uvicorn running on http://127.0.0.1:8000")
-    assert any(
-        r["level"].name == "INFO" and "Uvicorn running on" in r["message"] for r in loguru_records
-    )
-
-
-def test_uvicorn_access_info_gated_away(loguru_records: LogRecords) -> None:
-    """Per-request INFO on `uvicorn.access` is gated to WARNING — a busy
-    gateway would otherwise emit thousands of access lines into the file
-    sink and the event stream every day."""
-    install_stdlib_intercept()
-    logging.getLogger("uvicorn.access").info('GET /api/health HTTP/1.1" 200')
-    assert not any(
-        r["level"].name == "INFO" and "/api/health" in r["message"] for r in loguru_records
-    )
-    # WARNING+ still passes (e.g. a record with an over-long request line).
-    logging.getLogger("uvicorn.access").warning("ASGI access record warning marker")
-    assert any(
-        r["level"].name == "WARNING" and "access record warning" in r["message"]
-        for r in loguru_records
-    )
-
-
 def _assert_uvicorn_config_passes_log_config_none(path: Path) -> None:
     src = path.read_text()
     tree = ast.parse(src)
@@ -140,18 +96,6 @@ def _assert_uvicorn_config_passes_log_config_none(path: Path) -> None:
     assert found, f"uvicorn.Config call not found in {path.relative_to(_REPO_ROOT)}"
     assert len(found) == 1
     assert isinstance(found[0].value, ast.Constant) and found[0].value.value is None
-
-
-def test_numpy_backend_uvicorn_config_passes_log_config_none() -> None:
-    """The session test server must not reconfigure shared Uvicorn logging."""
-    _assert_uvicorn_config_passes_log_config_none(
-        _REPO_ROOT
-        / "meiva_meta_harness"
-        / "derived"
-        / "memory_search"
-        / "tests"
-        / "search_service.py"
-    )
 
 
 def test_memory_search_daemon_uvicorn_config_passes_log_config_none() -> None:

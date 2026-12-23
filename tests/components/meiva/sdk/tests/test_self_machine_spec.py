@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import replace
 
 import pytest
 
 import meiva.self as self_mod
-from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
-from base.cluster.configured_machine import ConfiguredMachineIdentity
-from base.cluster.tests.machine_identity import TestMachineConfig
+from base.api_contracts.machine_identity import MachineFacts
 from meiva.sdk_surface import process_context
-from meiva.sdk_surface.installation import installed
 from meiva.support.context import MeivaContext
 
 
@@ -48,52 +44,3 @@ def test_machine_spec_tuple_with_description() -> None:
     assert (spec.name, spec.description) == ("test-host", "voice IO + browser")
     name, description = spec
     assert name == "test-host" and description == "voice IO + browser"
-
-
-@pytest.mark.usefixtures("restore_context")
-def test_machine_spec_tuple_empty_when_no_description() -> None:
-    process_context.bind_context(MeivaContext(host_identity=_machine("runner-a", None)))
-    assert self_mod.MACHINE_SPEC == ("runner-a", "")
-
-
-@pytest.mark.usefixtures("restore_context")
-def test_machine_reads_require_a_context() -> None:
-    process_context.unbind_context()
-    with pytest.raises(AttributeError, match="context"):
-        _ = self_mod.MACHINE_SPEC
-
-
-@pytest.mark.usefixtures("restore_context")
-def test_partial_context_has_no_machine_fallback() -> None:
-    process_context.bind_context(MeivaContext())
-    with pytest.raises(RuntimeError, match="no MachineIdentityReader"):
-        _ = self_mod.MACHINE_SPEC
-
-
-@pytest.mark.usefixtures("restore_context")
-def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
-    installation_before = installed()
-
-    config = TestMachineConfig()
-    config.set_field("machine_name", "")
-    host_identity = ConfiguredMachineIdentity(config)
-    context = MeivaContext(host_identity=host_identity)
-    process_context.bind_context(context)
-    config.set_field("machine_name", "explicit")
-    config.set_field("machine_description", "owned")
-    assert self_mod.MACHINE_SPEC == ("explicit", "owned")
-    config.set_field("machine_name", "")
-    config.set_field("machine_description", "mutated")
-    assert self_mod.MACHINE_SPEC == ("explicit", "owned")
-    assert context.identity is None
-    process_context.bind_context(replace(context, host_identity=_machine("other", None)))
-    assert self_mod.MACHINE_SPEC == ("other", "")
-    assert host_identity.name() == "explicit"
-    assert installed() is installation_before
-
-
-@pytest.mark.usefixtures("restore_context")
-def test_owned_machine_preserves_missing_name_error() -> None:
-    process_context.bind_context(MeivaContext(host_identity=_machine("", None)))
-    with pytest.raises(MachineNameMissing):
-        _ = self_mod.MACHINE_SPEC

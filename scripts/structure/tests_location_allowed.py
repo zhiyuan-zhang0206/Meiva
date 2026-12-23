@@ -83,10 +83,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "compares the SDK session header with the MMH persistent PTY log writer",
     ),
-    "tests/components/meiva/sdk/support/sessions/tests/test_poll_until.py": (
-        "contract",
-        "proves the shared polling helper under the repository test tree",
-    ),
     "tests/components/meiva/sdk/support/sessions/tests/test_pty_backend.py": (
         "integration",
         "exercises the SDK session backend against the MMH PTY service",
@@ -107,21 +103,9 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "starts fresh interpreter processes to check the installed SDK namespace against launch settings",
     ),
-    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_profile.py": (
-        "integration",
-        "checks SDK help against the MH model catalog and external harness context",
-    ),
     "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_renderer.py": (
         "integration",
         "renders the SDK surface with the MH model owner and real reloadable source files",
-    ),
-    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_namespace_surface_pin.py": (
-        "integration",
-        "checks the public SDK after the MH and built-in surfaces are installed",
-    ),
-    "tests/components/meiva/sdk/tests/namespaces/self/test_machine_spec_fresh_process.py": (
-        "contract",
-        "inspects a clean interpreter for forbidden model, plugin and database imports during SDK bootstrap",
     ),
     "tests/components/meiva/sdk/tests/namespaces/self/test_self_lifecycle_plans.py": (
         "integration",
@@ -147,9 +131,9 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "proves SDK autosave over answers from the MH model adapter",
     ),
-    "tests/components/meiva/sdk/tests/test_generate_sdk_changelog.py": (
-        "contract",
-        "exercises the SDK surface changelog script on temporary Git history",
+    "tests/components/meiva/sdk/tests/namespaces/web/test_web_deepseek.py": (
+        "integration",
+        "drives meiva.web through a harness that wires the meiva_harness.sdk.web fetch side",
     ),
     "tests/integration/browser_http/test_node_user_schedules_process.py": (
         "integration",
@@ -186,14 +170,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/integration/test_secondary_schemas.py": (
         "contract",
         "checks the SQLite file owners of both applications against the shared schema policy",
-    ),
-    "tests/components/agent/test_compact_contract.py": (
-        "contract",
-        "the compaction triggers point at the meiva.self.compact contract in meiva_builtins/commands/compact.md",
-    ),
-    "tests/components/base/test_crash_row_writers.py": (
-        "contract",
-        "scans every production module for writers of the crash-row predicate fields",
     ),
     "tests/components/base/test_scan_contract.py": (
         "contract",
@@ -274,10 +250,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/ci/test_workflow_paths.py": (
         "contract",
         "scans every .github/workflows file for unfiltered pull_request/push triggers",
-    ),
-    "tests/components/cli/test_main_dispatch_contract.py": (
-        "contract",
-        "scans the repository root for entry points that declare the database gate exemption",
     ),
     "tests/integration/browser_http/test_consolidated_agent_host_process.py": (
         "integration",

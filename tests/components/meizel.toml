@@ -1,1 +1,1 @@
-exports = ["agent", "base", "cli", "services"]
+exports = ["agent", "base", "services"]

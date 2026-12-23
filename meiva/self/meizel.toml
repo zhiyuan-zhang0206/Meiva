@@ -1,4 +1,3 @@
-exports = ["lifecycle_plans.py"]
 
 [uses]
 "__init__.py" = ["lifecycle_plans.py"]

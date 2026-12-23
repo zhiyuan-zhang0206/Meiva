@@ -34,8 +34,6 @@ from meiva_harness.sdk.understand.answer import OutputSite, UnderstandDeps
 __all__ = [
     "UnderstandHarness",
     "fake_image",
-    "fake_pdf",
-    "fake_video",
     "image_block",
     "run_understand",
     "understand_harness",
@@ -141,20 +139,6 @@ class UnderstandHarness:
 def fake_image(tmp_path: Path) -> Path:
     path = tmp_path / "img.png"
     Image.new("RGB", (2, 2), "white").save(path)
-    return path
-
-
-@pytest.fixture
-def fake_video(tmp_path: Path) -> Path:
-    path = tmp_path / "clip.mp4"
-    path.write_bytes(b"\x00" * 32)
-    return path
-
-
-@pytest.fixture
-def fake_pdf(tmp_path: Path) -> Path:
-    path = tmp_path / "doc.pdf"
-    path.write_bytes(b"%PDF-1.7\n" + b"\x00" * 32)
     return path
 
 

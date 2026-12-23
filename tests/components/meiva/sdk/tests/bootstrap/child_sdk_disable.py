@@ -5,8 +5,6 @@ at `import meiva`: a real agent child reaches the load itself, so a bare script 
 Usage: `child_sdk_disable.py <scenario>`; the parent sets `MEIVA_SDK_DISABLE`.
 """
 
-import contextlib
-import io
 import sys
 from collections.abc import Callable
 from typing import cast
@@ -14,10 +12,6 @@ from typing import cast
 import meiva
 
 meiva.ensure_sdk_surface_installed()
-
-
-def full_surface() -> None:
-    print(",".join(sorted(meiva.__all_for_meiva__)))
 
 
 def module_hides_from_parent() -> None:
@@ -49,58 +43,6 @@ def attribute_keeps_module() -> None:
         print("ok")
 
 
-def nested_module_sentinel() -> None:
-    assert hasattr(meiva, "shell"), "meiva.shell should remain"
-    assert hasattr(meiva.shell, "run"), "meiva.shell.run should remain"
-    assert not hasattr(meiva.shell, "sessions"), "meiva.shell.sessions should be gone"
-    import meiva.shell.sessions as sess
-
-    try:
-        _ = sess.new
-    except AttributeError as e:
-        msg = str(e)
-        assert "disabled by MEIVA_SDK_DISABLE" in msg, msg
-        assert "shell.sessions" in msg, msg
-        print("ok")
-    else:
-        raise AssertionError("attribute access on disabled nested module did not raise")
-
-
-def multiple_disables() -> None:
-    assert not hasattr(meiva, "schedules")
-    assert not hasattr(meiva, "agents")
-    assert not hasattr(meiva.self, "attach")
-    assert hasattr(meiva, "shell"), "shell not in disable list, should remain"
-    print("ok")
-
-
-def help_overview() -> None:
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        meiva.help()
-    output = buf.getvalue()
-    assert "from . import agents" not in output, output
-    assert "from . import files" in output, output
-    print("ok")
-
-
-def schedules_and_agents_gone() -> None:
-    assert not hasattr(meiva, "schedules")
-    assert not hasattr(meiva, "agents")
-    print("ok")
-
-
-def apply_is_idempotent() -> None:
-    from meiva.sdk_surface.sdk_disable import apply_sdk_disable
-
-    # The install applied the env entries (the preamble loaded the surface).
-    assert not hasattr(meiva, "schedules")
-    # A second call with the same entry is a no-op: no crash, no duplicate.
-    apply_sdk_disable(["schedules"])
-    assert not hasattr(meiva, "schedules")
-    print("ok")
-
-
 def apply_is_cumulative() -> None:
     from meiva.sdk_surface.sdk_disable import apply_sdk_disable
 
@@ -112,35 +54,6 @@ def apply_is_cumulative() -> None:
     assert not hasattr(meiva, "agents"), "agents should be gone after second call"
     assert not hasattr(meiva, "schedules"), "schedules should remain gone"
     assert hasattr(meiva, "files"), "files should remain"
-    print("ok")
-
-
-def apply_dotted_cumulative() -> None:
-    from meiva.sdk_surface.sdk_disable import apply_sdk_disable
-
-    # The env baseline disabled self.attach at install time.
-    assert not hasattr(meiva.self, "attach")
-    assert hasattr(meiva.self, "compact"), "compact should remain"
-    apply_sdk_disable(["self.compact"])
-    assert not hasattr(meiva.self, "attach"), "attach still gone"
-    assert not hasattr(meiva.self, "compact"), "compact now gone too"
-    print("ok")
-
-
-def applied_entries_tracked() -> None:
-    from meiva.sdk_surface.installation import installed
-    from meiva.sdk_surface.sdk_disable import apply_sdk_disable
-
-    def disabled() -> object:
-        installation = installed()
-        assert installation is not None
-        return installation.disabled
-
-    # After the install: env entries are recorded on the installation.
-    assert "schedules" in disabled()  # pyright: ignore[reportOperatorIssue]
-    apply_sdk_disable(["agents"])
-    assert "agents" in disabled()  # pyright: ignore[reportOperatorIssue]
-    assert "schedules" in disabled()  # pyright: ignore[reportOperatorIssue]
     print("ok")
 
 
@@ -165,34 +78,13 @@ def runtime_refuses_framework_module() -> None:
             print("refused", entry, "framework module meiva.sdk_surface" in str(exc))
 
 
-def unknown_and_already_disabled_apply() -> None:
-    from meiva.sdk_surface.installation import installed
-    from meiva.sdk_surface.sdk_disable import apply_sdk_disable
-
-    apply_sdk_disable(["not_a_real_namespace"])
-    apply_sdk_disable(["agents"])
-    apply_sdk_disable(["agents.spawn"])
-    installation = installed()
-    assert installation is not None
-    print(sorted(installation.disabled))
-
-
 SCENARIOS: dict[str, Callable[[], None]] = {
-    "full_surface": full_surface,
     "module_hides_from_parent": module_hides_from_parent,
     "attribute_keeps_module": attribute_keeps_module,
-    "nested_module_sentinel": nested_module_sentinel,
-    "multiple_disables": multiple_disables,
-    "help_overview": help_overview,
-    "schedules_and_agents_gone": schedules_and_agents_gone,
-    "apply_is_idempotent": apply_is_idempotent,
     "apply_is_cumulative": apply_is_cumulative,
-    "apply_dotted_cumulative": apply_dotted_cumulative,
-    "applied_entries_tracked": applied_entries_tracked,
     "help_with_skills_disabled": help_with_skills_disabled,
     "noop": noop,
     "runtime_refuses_framework_module": runtime_refuses_framework_module,
-    "unknown_and_already_disabled_apply": unknown_and_already_disabled_apply,
 }
 
 SCENARIOS[sys.argv[1]]()

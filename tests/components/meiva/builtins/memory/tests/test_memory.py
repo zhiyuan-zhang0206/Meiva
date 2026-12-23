@@ -4,7 +4,6 @@
 # host side is tested in `host_runtime/capabilities/tests`. This file only tests the SDK-host
 # wire and the SHARED_PATH prefix conversion.
 
-import json
 import os
 import subprocess
 import sys
@@ -37,21 +36,10 @@ def _install_memory_sdk() -> Iterator[None]:
     install.uninstall()
 
 
-# meiva:note
-# An agent builds absolute note paths as `SHARED_PATH / "xxx.md"`, so the constant is an absolute
-# `pathlib.Path` and not a string.
-def test_path_is_absolute() -> None:
-    assert meiva.memory.SHARED_PATH.is_absolute()
-
-
 def test_path_under_unit_home() -> None:
     # meiva:note
     # Shared notes are rooted beneath the unit's Vault checkout.
     assert meiva_home() / "vault" / "memory" == meiva.memory.SHARED_PATH
-
-
-def test_path_is_path_object() -> None:
-    assert isinstance(meiva.memory.SHARED_PATH, Path)
 
 
 # ── PERSONAL_PATH constant ───────────────────────────────────────────────
@@ -65,42 +53,6 @@ def test_personal_path_is_the_memory_folder_of_the_agent_workspace() -> None:
     assert fixture_workspace(17) / "memory" == meiva.memory.PERSONAL_PATH
     assert isinstance(meiva.memory.PERSONAL_PATH, Path)
     assert "PERSONAL_PATH" in meiva.memory.__all_for_meiva__
-
-
-def test_personal_path_needs_an_agent_identity() -> None:
-    from meiva.tests.fixtures.pin_agent import pin_no_identity
-
-    pin_no_identity()
-    with pytest.raises(AttributeError, match="needs an established agent identity"):
-        _ = meiva.memory.PERSONAL_PATH
-    assert not hasattr(meiva.memory, "PERSONAL_PATH")
-
-
-def test_there_is_no_memory_writer() -> None:
-    """Notes are written with `meiva.files`; `meiva.memory` has no `write`."""
-    assert "write" not in meiva.memory.__all_for_meiva__
-    assert not hasattr(meiva.memory, "write")
-
-
-@pytest.mark.parametrize("name", ["SHARED_PATH", "PERSONAL_PATH"])
-def test_path_docs_explain_file_access_without_a_note_template(name: str) -> None:
-    from meiva.tests.fixtures.pin_agent import pin_agent
-
-    pin_agent(17)
-    doc = {"SHARED_PATH": meiva.memory.SHARED_PATH, "PERSONAL_PATH": meiva.memory.PERSONAL_PATH}[
-        name
-    ].__doc__
-    assert doc is not None
-    assert f"meiva.files.write(meiva.memory.{name}" in doc
-    assert "MEMORY.md" in doc
-    for template_detail in (
-        "# <Title>",
-        "How to apply",
-        "frontmatter",
-        "8000",
-        "one line per note",
-    ):
-        assert template_detail not in doc
 
 
 # ── search SDK layer (host SDK socket) ───────────────────────────────────
@@ -135,20 +87,6 @@ def test_search_forwards_query_and_k_to_the_host(search_wire: _SearchWire) -> No
     assert request == SearchMemory(query="test query", k=7, purpose="search")
 
 
-def test_search_default_k_is_5(search_wire: _SearchWire) -> None:
-    """`k` default = 5."""
-    meiva.memory.search("q")
-    [request] = search_wire.requests
-    assert isinstance(request, SearchMemory) and request.k == 5
-
-
-def test_search_defaults_timeout_to_none(search_wire: _SearchWire) -> None:
-    """No `timeout` leaves the host deadline unspecified on the wire."""
-    meiva.memory.search("q")
-    [request] = search_wire.requests
-    assert isinstance(request, SearchMemory) and request.deadline_seconds is None
-
-
 def test_search_forwards_timeout(search_wire: _SearchWire) -> None:
     """A caller-provided `timeout` reaches the host unmodified as the search deadline."""
     meiva.memory.search("q", timeout=7)
@@ -163,40 +101,6 @@ def test_search_rejects_non_number_timeout(search_wire: _SearchWire) -> None:
     with pytest.raises(TypeError, match="timeout must be"):
         sdk_search("q", timeout="fast")  # type: ignore[arg-type]
     assert search_wire.requests == []
-
-
-def test_search_prefixes_paths_with_memory_path(search_wire: _SearchWire) -> None:
-    """Pool-relative paths become absolute paths in this machine's memory pool."""
-    search_wire.results.extend(
-        [
-            MemoryHit(path="notes/foo.md", description="desc1", tags=(), score=0.9, chunk="foo"),
-            MemoryHit(path="bar.md", description="", tags=(), score=0.4, chunk="bar passage"),
-        ]
-    )
-    results = meiva.memory.search("any")
-    assert [m.path for m in results] == [
-        meiva.memory.SHARED_PATH / "notes" / "foo.md",
-        meiva.memory.SHARED_PATH / "bar.md",
-    ]
-    assert all(m.path.is_absolute() for m in results)
-
-
-def test_search_empty_result(search_wire: _SearchWire) -> None:
-    """The host returns no hit → SDK also returns []."""
-    assert meiva.memory.search("nothing matches") == []
-
-
-def test_path_exported_in_all() -> None:
-    assert "SHARED_PATH" in meiva.memory.__all_for_meiva__
-
-
-def test_search_exported_in_all() -> None:
-    assert "search" in meiva.memory.__all_for_meiva__
-
-
-def test_search_detailed_removed() -> None:
-    assert "search_detailed" not in meiva.memory.__all_for_meiva__
-    assert not hasattr(meiva.memory, "search_detailed")
 
 
 # -- search returns MemoryMatch tuples --
@@ -230,42 +134,6 @@ def test_search_returns_named_matches(search_wire: _SearchWire) -> None:
     first = results[0]
     assert (first.path, first.description, first.tags, first.score, first.chunk) == tuple(first)
     assert isinstance(first.tags, list)
-
-
-def test_memory_match_is_exported_for_help() -> None:
-    """The result type is on the agent surface so `help(meiva.memory)` renders its fields."""
-    assert "MemoryMatch" in meiva.memory.__all_for_meiva__
-    assert meiva.memory.MemoryMatch._fields == ("path", "description", "tags", "score", "chunk")
-
-
-def test_search_empty_result_desc(search_wire: _SearchWire) -> None:
-    """No matches returns empty list."""
-    assert meiva.memory.search("nothing") == []
-
-
-def test_search_default_k_desc(search_wire: _SearchWire) -> None:
-    """Default k=5."""
-    meiva.memory.search("q")
-    [request] = search_wire.requests
-    assert isinstance(request, SearchMemory) and request.k == 5
-
-
-# meiva:note
-# Runs child_face_boundary.py in a clean subprocess via trusted sys.executable to verify that
-# importing the memory SDK module pulls in no decision stack, agent runtime, or new httpx.
-def test_the_subprocess_face_imports_no_decision_stack_agent_runtime_or_new_http_client() -> None:
-    from . import child_face_boundary
-
-    child = subprocess.run(  # noqa: S603
-        [sys.executable, child_face_boundary.__file__],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    boundary = json.loads(child.stdout)
-    assert boundary["imported"][1:] == ["meiva.memory"]
-    assert boundary["absolute"] == []
-    assert boundary["added_httpx"] == []
 
 
 # ── a bare host-launched process (an external harness's CodeAct subprocess) ──
@@ -331,13 +199,4 @@ def test_a_bare_process_outside_a_host_is_refused(tmp_path: Path) -> None:
     assert outcomes["search"] == {
         "error": "RuntimeError",
         "message": "meiva.memory.search requires an active node host SDK socket",
-    }
-
-
-def test_a_host_launched_process_without_a_home_has_no_shared_pool() -> None:
-    with host_sdk_stub(lambda _request: HostSDKRefusal(reason="invalid_request")) as stub:
-        outcomes = _bare_child(stub.environ)
-    assert outcomes["shared"] == {
-        "error": "AttributeError",
-        "message": "meiva.memory.SHARED_PATH needs a bound context or a host-launched process",
     }

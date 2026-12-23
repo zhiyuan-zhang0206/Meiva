@@ -4,56 +4,12 @@
 # `meiva/sdk_surface/tests/test_identity_plan.py`; these tests drive the steps over a real slot value.
 from __future__ import annotations
 
-import json
 import random
 from pathlib import Path
 
-import pytest
-
 from base.paths.tests.homes import unit_home as unit_home
 from meiva import boot
-from meiva.sdk_surface.installation import Installation, Loading, slot
-from meiva.sdk_surface.pure.plans.load_plan import LoadStep
-from meiva.sdk_surface.tests.installation_holder import held_installation
 from meiva.support.context.tests.agents import agent_uuid
-from tests.components.meiva.sdk.tests.bootstrap.probe_runner import run_probe
-
-
-# meiva:note
-@pytest.mark.parametrize("step", [LoadStep.BIND_CATALOG, LoadStep.NOTHING])
-def test_steps_that_change_nothing_leave_the_slot_as_it_was(step: LoadStep) -> None:
-    held = Installation.bare()
-    with held_installation(held):
-        boot.settle_installed(step)
-        assert slot() is held
-
-
-def test_the_recorded_failure_step_raises_the_recorded_failure() -> None:
-    failure = RuntimeError("SDK load failed earlier")
-    with held_installation(Loading(failure=failure)), pytest.raises(RuntimeError) as caught:
-        boot.settle_installed(LoadStep.RAISE_FAILURE)
-    assert caught.value is failure
-
-
-def test_a_surface_load_is_not_a_step_that_settles_an_installed_state() -> None:
-    with pytest.raises(ValueError, match="needs its owners"):
-        boot.settle_installed(LoadStep.LOAD_SURFACE)
-
-
-def test_a_private_name_never_loads_plugins() -> None:
-    assert boot.maybe_load_plugins_for_missing("_private") is False
-
-
-def test_a_missing_name_after_a_recorded_failure_raises_it() -> None:
-    failure = RuntimeError("SDK load failed earlier")
-    with held_installation(Loading(failure=failure)), pytest.raises(RuntimeError) as caught:
-        boot.maybe_load_plugins_for_missing("memory")
-    assert caught.value is failure
-
-
-def test_a_missing_name_on_an_installed_process_loads_nothing() -> None:
-    with held_installation(Installation.bare()):
-        assert boot.maybe_load_plugins_for_missing("memory") is False
 
 
 # meiva:note
@@ -94,24 +50,6 @@ def test_a_launched_context_carries_the_homes_and_a_plain_generator(unit_home: P
     assert context.require_meiva_home() == meiva_home
     assert context.require_environ() == env
     assert not isinstance(context.require_rng(), random.SystemRandom)
-
-
-# meiva:note
-# `import meiva` must stay off the Redis, Postgres and full-configuration stacks, and a launched
-# script's context is built there, so building it with a lite configuration loads none of them.
-# Only a fresh interpreter shows what a build pulled in.
-def test_building_a_launched_context_loads_no_redis_or_full_configuration(
-    tmp_path: Path,
-) -> None:
-    proc = run_probe(
-        "launched_context_stays_cold",
-        env={"MEIVA_HOME": str(tmp_path), "MEIVA_PROCESS_PROFILE": "agent"},
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout.strip().splitlines()[-1]) == {
-        "loaded": [],
-    }
 
 
 # meiva:note

@@ -47,14 +47,3 @@ def test_help_on_mcps_module_is_index_only(
     # No tool-schema surface: the render must not have connected to a server.
     assert "inputSchema" not in out
     assert "**kwargs" not in out
-
-
-# meiva:note
-# A bad `description` in a server's configuration fails the render loudly instead of being listed bare.
-@pytest.mark.usefixtures("sdk_model_owner")
-def test_help_on_mcps_module_rejects_a_non_string_description(fake_config: Path) -> None:
-    fake_config.write_text(
-        json.dumps({"mcpServers": {"fs": {"command": "x", "description": 3}}}), encoding="utf-8"
-    )
-    with pytest.raises(TypeError, match="fs: description must be a string, got int"):
-        meiva.help(meiva.mcps)

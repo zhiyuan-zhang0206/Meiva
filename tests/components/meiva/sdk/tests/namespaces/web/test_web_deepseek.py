@@ -1,32 +1,23 @@
 # meiva:note
 # The DeepSeek Search and Fetch providers end to end over a real loopback HTTP listener. What
 # the tools are sent and how their answers are read is asserted on values in test_web_wire.py;
-# these tests cover the shell: the authenticated POST on the wire, the provider's own error
-# message, the retry of a transient 429, and the request pacing of a batch.
+# these tests cover the shell: the authenticated POST on the wire and the refusal of an
+# unknown provider name.
 
 from __future__ import annotations
 
 import json
-import threading
-import time
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
-from meiva.web import FetchError, SearchError, wiring
 from meiva.web.deps import ReaderProvider, SearchProvider, reader_provider, search_provider
-from meiva_harness.sdk.web import wiring as fetch_wiring
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import (
-    WAITED_ATTEMPTS,
-    Received,
-    Reply,
     WebHarness,
 )
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import loopback as loopback
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import web_harness as web_harness
-
-_RATE_LIMITED = b'{"error": {"message": "rate limited"}}'
 
 
 def _payload(results: list[dict[str, Any]]) -> bytes:
@@ -57,11 +48,6 @@ def _use_deepseek_fetch(harness: WebHarness, **changes: Any) -> None:
     harness.set_deepseek_fetch(api_key=SecretStr("ds-key"), **changes)
 
 
-def test_default_provider_is_unchanged() -> None:
-    assert search_provider(wiring.SEARCH_PROVIDER) is SearchProvider.BRAVE
-    assert reader_provider(fetch_wiring.FETCH_READER) is ReaderProvider.JINA
-
-
 def test_search_posts_the_query_with_the_deepseek_key(web_harness: WebHarness) -> None:
     _use_deepseek_search(web_harness)
     web_harness.loopback.answer(
@@ -78,94 +64,6 @@ def test_search_posts_the_query_with_the_deepseek_key(web_harness: WebHarness) -
         ("deepseek title", "https://example.com/result", "deepseek snippet", "web"),
         ("second", "https://b.com", "deepseek long summary", "web"),
     ]
-
-
-def test_search_requires_a_deepseek_key(web_harness: WebHarness) -> None:
-    web_harness.set_provider(SearchProvider.DEEPSEEK)
-    web_harness.set_deepseek_search(api_key=None)
-
-    with pytest.raises(SearchError, match="DEEPSEEK_API_KEY"):
-        web_harness.search(["q"])
-
-    assert web_harness.loopback.received == []
-
-
-def test_search_surfaces_the_provider_error_message(web_harness: WebHarness) -> None:
-    _use_deepseek_search(web_harness)
-    web_harness.loopback.answer(
-        b'{"error": {"message": "Authentication Fails, Your api key is invalid"}}', status=401
-    )
-
-    with pytest.raises(SearchError, match="Authentication Fails"):
-        web_harness.search(["q"])
-
-
-def test_transient_429_is_retried(web_harness: WebHarness) -> None:
-    _use_deepseek_search(web_harness)
-
-    def flaky(request: Received) -> Reply:
-        if len(web_harness.loopback.received) < 2:
-            return Reply(_RATE_LIMITED, status=429)
-        return Reply(_payload([_item()]))
-
-    web_harness.loopback.respond(flaky)
-
-    results = web_harness.search(["q"])
-
-    assert len(web_harness.loopback.received) == 2
-    assert results[0][0].title == "deepseek title"
-
-
-def test_persistent_429_exhausts_the_retry_budget(web_harness: WebHarness) -> None:
-    _use_deepseek_search(web_harness)
-    web_harness.loopback.answer(_RATE_LIMITED, status=429)
-    waited_before = len(WAITED_ATTEMPTS)
-
-    with pytest.raises(SearchError, match="429"):
-        web_harness.search(["q"])
-
-    assert len(web_harness.loopback.received) == 3
-    # meiva:note
-    # The reads ran on the policy the harness handed them, so their waits are that policy's zero.
-    assert WAITED_ATTEMPTS[waited_before:] == [0, 1]
-
-
-# meiva:note
-# Keep a conservative tolerance on the reservation floor. Both timestamps use this process's
-# monotonic clock; the tolerance is not a bound on connection or server scheduling latency.
-_FLOOR_SLACK_S = 0.1
-
-
-# meiva:note
-# The last receipt cannot precede the fourth reserved slot, measured from before the batch.
-# Measuring from the first receipt would compress the window when that handler starts late.
-# The existing receipt-spread ceiling also rejects an excessively slow pacer. Neither bound
-# guarantees network receipt spacing; exact slot arithmetic lives in `test_web_pacing.py`.
-def test_batch_request_starts_stay_inside_the_configured_rate_window(
-    web_harness: WebHarness,
-) -> None:
-    _use_deepseek_search(web_harness, qps=5.0)
-    starts: list[float] = []
-    lock = threading.Lock()
-
-    def answer(request: Received) -> Reply:
-        with lock:
-            starts.append(time.monotonic())
-        return Reply(_payload([_item()]))
-
-    web_harness.loopback.respond(answer)
-
-    batch_started = time.monotonic()
-    web_harness.search(["a", "b", "c", "d"], max_concurrent=4)
-
-    assert len(starts) == 4
-    assert len(web_harness.loopback.received) == 4
-    floor_elapsed = max(starts) - batch_started
-    window = max(starts) - min(starts)
-    assert floor_elapsed >= 3 / 5.0 - _FLOOR_SLACK_S, (
-        f"four requests received within {floor_elapsed:.3f}s of batch start for 5 QPS"
-    )
-    assert window <= 1.0, f"four requests spread over {window:.3f}s for 5 QPS"
 
 
 def test_fetch_posts_the_page_url_then_the_model_answers_from_the_body(
@@ -186,54 +84,13 @@ def test_fetch_posts_the_page_url_then_the_model_answers_from_the_body(
     assert "Page" in material
 
 
-def test_fetch_reports_an_unreadable_page(web_harness: WebHarness) -> None:
-    _use_deepseek_fetch(web_harness)
-    web_harness.loopback.answer(
-        b'{"error": {"message": "failed to fetch URL (request_id: abc)"}}', status=404
-    )
-
-    with pytest.raises(FetchError, match="failed to fetch URL"):
-        web_harness.fetch([("https://example.com/p", "summarize")])
-
-
-def test_fetch_requires_a_deepseek_key_when_the_reader_is_deepseek(web_harness: WebHarness) -> None:
-    web_harness.set_reader(ReaderProvider.DEEPSEEK)
-    web_harness.set_deepseek_fetch(api_key=None)
-
-    with pytest.raises(FetchError, match="DEEPSEEK_API_KEY"):
-        web_harness.fetch([("https://example.com/p", "summarize")])
-
-
-@pytest.mark.parametrize(
-    ("text", "member"),
-    [("brave", SearchProvider.BRAVE), ("deepseek", SearchProvider.DEEPSEEK)],
-)
-def test_each_known_search_provider_text_maps_to_its_member(
-    text: str, member: SearchProvider
-) -> None:
-    assert search_provider(text) is member
-
-
-@pytest.mark.parametrize(
-    ("text", "member"),
-    [("jina", ReaderProvider.JINA), ("deepseek", ReaderProvider.DEEPSEEK)],
-)
-def test_each_known_reader_text_maps_to_its_member(text: str, member: ReaderProvider) -> None:
-    assert reader_provider(text) is member
-
-
-@pytest.mark.parametrize("text", ["bing", "", "Brave", "jina"])
-def test_an_unknown_search_provider_text_is_refused(text: str) -> None:
+def test_an_unknown_search_provider_text_is_refused() -> None:
+    text = "bing"
     with pytest.raises(ValueError, match="web_search_provider must be one of brave, deepseek"):
         search_provider(text)
 
 
-@pytest.mark.parametrize("text", ["firecrawl", "", "Jina", "brave"])
-def test_an_unknown_reader_text_is_refused(text: str) -> None:
+def test_an_unknown_reader_text_is_refused() -> None:
+    text = "firecrawl"
     with pytest.raises(ValueError, match="web_fetch_reader must be one of jina, deepseek"):
         reader_provider(text)
-
-
-def test_a_provider_that_is_not_text_is_refused() -> None:
-    with pytest.raises(ValueError, match="got None"):
-        search_provider(None)

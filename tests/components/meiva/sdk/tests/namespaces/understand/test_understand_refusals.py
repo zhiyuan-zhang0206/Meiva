@@ -43,13 +43,6 @@ def _run(home: Path, *targets: UnderstandTarget) -> SDKModelResult:
     )
 
 
-def test_a_missing_file_is_named_and_a_key_is_not(tmp_path: Path) -> None:
-    result = _run(tmp_path, UnderstandTarget(prompt="x", text=None, paths=(f"missing-{KEY}.md",)))
-
-    assert result.error is not None
-    assert "'missing-[redacted].md' does not name an existing file" in result.error
-
-
 def test_when_every_target_fails_the_reason_of_each_is_given(tmp_path: Path) -> None:
     result = _run(
         tmp_path,

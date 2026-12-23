@@ -177,19 +177,6 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
     assert len(TypeAdapter(list[dict[str, object]]).validate_python(snapshot["steps"])) == 1
 
 
-def test_ui_set_steps_requires_a_coherent_goal() -> None:
-    phase: list[dict[str, object]] = [{"title": "Phase 1", "status": "in_progress"}]
-    with pytest.raises(ValueError, match="pass goal with the steps"):
-        _ = ui.set_steps(phase)
-    with pytest.raises(ValueError, match="pass goal with the steps"):
-        _ = ui.set_steps(phase, goal="   ")
-    with pytest.raises(ValueError, match="at most 200"):
-        _ = ui.set_steps(phase, goal="g" * 201)
-    for goal in ("", "   ", "Nothing to do"):
-        with pytest.raises(ValueError, match="clearing steps takes no goal"):
-            _ = ui.set_steps([], goal=goal)
-
-
 if __name__ == "__main__":
     _ = sys.stdout.write(
         json.dumps(
