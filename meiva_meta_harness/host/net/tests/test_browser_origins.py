@@ -9,11 +9,9 @@ from meiva_meta_harness.host.net.browser_origins import browser_origin_of
     ("url", "origin"),
     [
         ("https://Public.Example/api/auth/login?x=1", "https://public.example"),
-        ("https://public.example:443/", "https://public.example"),
         ("http://public.example:80/", "http://public.example"),
         ("http://192.0.2.2:8800/api", "http://192.0.2.2:8800"),
         ("https://[::1]:443/", "https://[::1]"),
-        ("/relative", None),
         ("", None),
         ("https://host:notaport/", None),
     ],

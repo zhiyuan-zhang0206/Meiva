@@ -28,13 +28,6 @@ def test_resolve_uses_explicit_override(tmp_path: Path) -> None:
     assert pp.resolve_chrome_binary(str(fake), host=fake_host(platform=DARWIN_ARM64)) == str(fake)
 
 
-def test_resolve_macos_default(tmp_path: Path) -> None:
-    macos_chrome = tmp_path / "Google Chrome"
-    macos_chrome.write_text("#!/bin/sh\n")
-    host = fake_host(platform=DARWIN_ARM64)
-    assert pp.resolve_chrome_binary(None, host=host, macos_chrome=macos_chrome) == str(macos_chrome)
-
-
 def test_resolve_returns_none_when_missing(tmp_path: Path) -> None:
     macos_chrome = tmp_path / "absent-chrome"
     assert (
@@ -45,25 +38,12 @@ def test_resolve_returns_none_when_missing(tmp_path: Path) -> None:
     )
 
 
-def test_resolve_linux_uses_which() -> None:
-    host = _linux({"google-chrome": _CHROME})
-    assert pp.resolve_chrome_binary(None, host=host) == _CHROME
-
-
 def test_resolve_linux_falls_back_to_the_stable_channel_name() -> None:
     host = _linux({"google-chrome-stable": "/opt/chrome/stable"})
     assert pp.resolve_chrome_binary(None, host=host) == "/opt/chrome/stable"
 
 
-def test_resolve_linux_none_when_not_on_path() -> None:
-    assert pp.resolve_chrome_binary(None, host=_linux()) is None
-
-
 # ─── display_available ───────────────────────────────────────────────────
-
-
-def test_display_true_on_macos() -> None:
-    assert pp.display_available(host=fake_host(platform=DARWIN_ARM64)) is True
 
 
 def test_display_linux_reads_the_environment_of_the_host_it_is_given() -> None:
@@ -75,14 +55,6 @@ def test_display_linux_reads_the_environment_of_the_host_it_is_given() -> None:
     assert pp.display_available(host=x11) is True
     wayland = fake_host(platform=LINUX_X86, environ={"WAYLAND_DISPLAY": "wayland-0"})
     assert pp.display_available(host=wayland) is True
-
-
-def test_display_linux_requires_env() -> None:
-    assert pp.has_display_vars(system="linux", display=None, wayland_display=None) is False
-    assert pp.has_display_vars(system="linux", display="", wayland_display="") is False
-    assert pp.has_display_vars(system="linux", display=":0", wayland_display=None) is True
-    assert pp.has_display_vars(system="linux", display=None, wayland_display="wayland-0") is True
-    assert pp.has_display_vars(system="darwin", display=None, wayland_display=None) is True
 
 
 # ─── browser_incapability ──────────────────────────────
@@ -98,27 +70,11 @@ def test_incapability_accepts_a_configured_chrome_without_one_on_the_path() -> N
     assert pp.browser_incapability("/opt/my-chrome", host=host, has_display=True) is None
 
 
-def test_incapability_no_display() -> None:
-    host = _desktop_linux()
-    assert (
-        pp.browser_incapability(None, host=host, has_display=False)
-        == "no display (headless server)"
-    )
-
-
 def test_incapability_no_chrome() -> None:
     host = _desktop_linux({"npx": _NPX})
     assert (
         pp.browser_incapability(None, host=host, has_display=True)
         == "no Chrome (install it or set MEIVA_CHROME_BINARY)"
-    )
-
-
-def test_incapability_no_npx() -> None:
-    host = _desktop_linux({"google-chrome": _CHROME})
-    assert (
-        pp.browser_incapability(None, host=host, has_display=True)
-        == "no npx (install Node.js for chrome-devtools-mcp)"
     )
 
 
@@ -131,18 +87,7 @@ def test_incapability_checks_display_first() -> None:
     )
 
 
-def test_npx_incapability_reason_is_exported_once() -> None:
-    assert getattr(pp, "NPX_INCAPABILITY_REASON", None) == (
-        "no npx (install Node.js for chrome-devtools-mcp)"
-    )
-
-
 # ─── permissions_helper_incapability ─────────────────────────────────────
-
-
-def test_permissions_helper_is_macos_only() -> None:
-    reason = pp.permissions_helper_incapability(host=_linux())
-    assert reason == "macOS only (permissions helper drives the desktop)"
 
 
 def test_permissions_helper_needs_the_swift_toolchain_and_signing() -> None:

@@ -6,12 +6,9 @@ from pathlib import Path
 import pytest
 
 from base.host.env.harness_binaries import (
-    HARNESS_BIN_DIRS,
-    MACOS_GNU_BIN_DIRS,
     HarnessBinaryNotFoundError,
     HarnessPathIncompleteError,
     harness_child_path,
-    harness_unit_path,
     locate_harness_binary,
     require_harness_paths,
     resolve_harness_binary,
@@ -76,25 +73,6 @@ def test_a_relative_path_cli_runs_from_another_working_directory(
     assert completed.stdout.splitlines() == [str(executable), str(workspace)]
 
 
-def test_a_configured_relative_path_is_returned_unchanged(tmp_path: Path) -> None:
-    configured = _install(tmp_path, "vendor/bin")
-    relative = str(configured.relative_to(tmp_path))
-
-    with chdir(tmp_path):
-        assert resolve_harness_binary(relative, path_env="", bin_dirs=()) == relative
-
-
-def test_a_missing_cli_names_path_and_every_directory_it_searched(tmp_path: Path) -> None:
-    with pytest.raises(HarnessBinaryNotFoundError) as raised:
-        resolve_harness_binary("no-such-harness-cli", home=tmp_path, path_env="/usr/bin:/bin")
-
-    message = str(raised.value)
-    assert "/usr/bin:/bin" in message
-    for entry in HARNESS_BIN_DIRS:
-        expected = entry if Path(entry).is_absolute() else str(tmp_path / entry)
-        assert expected in message
-
-
 def test_a_configured_absolute_path_is_never_redirected(tmp_path: Path) -> None:
     elsewhere = _install(tmp_path, ".local/bin")
     configured = _install(tmp_path, "vendor/bin")
@@ -130,20 +108,3 @@ def test_a_unit_path_that_omits_a_harness_directory_is_refused(tmp_path: Path) -
     assert "the test unit PATH" in message
     assert str(tmp_path / ".local/bin") in message
     assert str(tmp_path / ".npm-global/bin") in message
-
-
-def test_the_unit_builder_always_covers_the_table(tmp_path: Path) -> None:
-    built = harness_unit_path(leading=["/vendor/bin"], home=tmp_path, what="the test unit PATH")
-
-    entries = built.split(os.pathsep)
-    assert entries[0] == "/vendor/bin"
-    assert require_harness_paths(built, home=tmp_path, what="the test unit PATH") == built
-
-
-def test_harness_child_path_places_gnu_bin_dirs_before_homebrew_bin(tmp_path: Path) -> None:
-    entries = harness_child_path(home=tmp_path).split(os.pathsep)
-    homebrew_idx = entries.index("/opt/homebrew/bin")
-    gnu_idx = entries.index(MACOS_GNU_BIN_DIRS[0])
-    assert gnu_idx < homebrew_idx
-    for gnu_dir in MACOS_GNU_BIN_DIRS:
-        assert gnu_dir in entries

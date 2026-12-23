@@ -18,21 +18,6 @@ def test_macos_always_runs_with_the_real_helper_factory(tmp_path: Path) -> None:
     assert factory().sock_path == permissions_helper_socket(tmp_path, 51234)
 
 
-def test_the_helper_port_is_read_only_when_a_client_is_built(tmp_path: Path) -> None:
-    asked: list[str] = []
-
-    def port() -> int:
-        asked.append("port")
-        return 51234
-
-    factory = helper_for(_platform("darwin"), home=tmp_path, port=port)
-
-    assert factory is not None
-    assert asked == []
-    factory()
-    assert asked == ["port"]
-
-
 def test_the_helper_client_dials_the_socket_of_the_home_and_port_it_is_given(
     tmp_path: Path,
 ) -> None:

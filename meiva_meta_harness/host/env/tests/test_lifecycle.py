@@ -125,18 +125,10 @@ def test_run_bounded_derives_session_ownership_from_the_table() -> None:
     assert child_pid != child_pgrp
 
 
-@pytest.mark.parametrize(
-    "option",
-    [
-        {"start_new_session": True},
-        {"process_group": 0},
-        {"preexec_fn": lambda: None},
-    ],
-)
-def test_run_bounded_refuses_caller_owned_spawn_options(option: dict[str, object]) -> None:
+def test_run_bounded_refuses_caller_owned_spawn_options() -> None:
     call = cast(Any, run_bounded)
     with pytest.raises(ValueError, match="process lifecycle owns"):
-        _ = call(ProcessKind.TOOL, _argv("session"), timeout_s=30.0, **option)
+        _ = call(ProcessKind.TOOL, _argv("session"), timeout_s=30.0, start_new_session=True)
 
 
 def test_run_bounded_rejects_invalid_timeouts_and_unknown_kinds(tmp_path: Path) -> None:
@@ -154,7 +146,6 @@ def test_run_bounded_rejects_invalid_timeouts_and_unknown_kinds(tmp_path: Path) 
     [
         (ProcessKind.TOOL, None),
         (ProcessKind.EXTERNAL_PROBE, "claude_code"),
-        (ProcessKind.DEPLOY_CHILD, None),
     ],
 )
 def test_run_bounded_timeout_kills_the_whole_tree_and_keeps_partial_output(

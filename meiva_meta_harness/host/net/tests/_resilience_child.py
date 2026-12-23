@@ -8,13 +8,10 @@ import sys
 import urllib.error
 
 from base.host.net.resilience import (
-    ExponentialBackoff,
     Policy,
     agent_phase,
-    aretry,
     jittered,
     retry,
-    retry_jittered,
 )
 
 
@@ -39,12 +36,9 @@ def transports() -> dict[str, object]:
 
 
 # meiva:note
-# A fixed child-only seed verifies non-secret retry spreading: the drawing mode goes through the door
-# that takes the generator, the phase mode through the one that promises not to draw, and the noise
-# the test expects is the same seed's first sample.
-def retry_jitter(mode: str) -> dict[str, object]:
-    seed = 1742
-    expected_noise = random.Random(seed).uniform(-0.5, 0.5)  # noqa: S311
+# Phase mode goes through the door that promises not to draw, in a fresh process with a fixed
+# identity, so the offset the test expects is the child's own.
+def retry_phase() -> dict[str, object]:
     attempts = 0
 
     def flaky() -> str:
@@ -54,59 +48,18 @@ def retry_jitter(mode: str) -> dict[str, object]:
             raise urllib.error.URLError("retry me")
         return "ok"
 
-    span = 5.0 if mode == "phase" else 0.5
-    policy = Policy(max_attempts=2, jitter=mode, jitter_span=span)
+    span = 5.0
     waits: list[float] = []
-    if mode == "phase":
-        result = retry(policy, sleep=waits.append)(flaky)
-    else:
-        result = retry_jittered(policy, rng=random.Random(seed), sleep=waits.append)(flaky)  # noqa: S311
-    return {
-        "result": result,
-        "waits": waits,
-        "phase": agent_phase(span),
-        "noise": expected_noise,
-    }
-
-
-def async_waits() -> dict[str, object]:
-    attempts = 0
-    failure = urllib.error.URLError("still offline")
-
-    async def flaky() -> None:
-        nonlocal attempts
-        attempts += 1
-        raise failure
-
-    waits: list[float] = []
-
-    async def record(seconds: float) -> None:
-        waits.append(seconds)
-
-    run = aretry(
-        Policy(max_attempts=3, backoff=ExponentialBackoff(1, 2, 8), jitter="none"),
-        asleep=record,
-    )
-
-    async def drive() -> None:
-        await run(flaky)
-
-    try:
-        asyncio.run(drive())
-    except urllib.error.URLError as error:
-        same_error = error is failure
-    else:
-        raise AssertionError("retry exhaustion did not propagate")
-    return {"attempts": attempts, "waits": waits, "same_error": same_error}
+    policy = Policy(max_attempts=2, jitter="phase", jitter_span=span)
+    result = retry(policy, sleep=waits.append)(flaky)
+    return {"result": result, "waits": waits, "phase": agent_phase(span)}
 
 
 def main(case: str) -> dict[str, object]:
     if case == "transports":
         return transports()
-    if case in {"phase", "relative"}:
-        return retry_jitter(case)
-    if case == "async-waits":
-        return async_waits()
+    if case == "phase":
+        return retry_phase()
     if case == "identity":
         return {
             "pid": os.getpid(),

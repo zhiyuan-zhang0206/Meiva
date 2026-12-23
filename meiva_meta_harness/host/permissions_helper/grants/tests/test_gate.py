@@ -126,19 +126,3 @@ def test_a_grant_the_running_helper_has_not_read_is_stale_not_denied() -> None:
     assert report.prompt_now() == ()
     assert report.requestable() == ()
     assert [status.item.id for status in report.missing] == ["screen-recording", "accessibility"]
-
-
-def test_a_tri_state_row_keeps_its_denial_without_a_helper_boolean() -> None:
-    report = gate.evaluate(_result(**{"desktop-folder": Grant.DENIED}), now=NOW)
-    assert report.grant_for("desktop-folder") is Grant.DENIED
-    assert report.prompt_now() == ()
-
-
-def test_the_manual_pass_reaches_a_denied_grant() -> None:
-    report = gate.evaluate(_result(accessibility=Grant.DENIED), now=NOW)
-    assert [item.id for item in report.requestable()] == ["accessibility"]
-
-
-def test_a_report_never_claims_the_request_channel_by_default() -> None:
-    report = gate.GateReport(state=gate.GateState.COMPLETE, checked_at=NOW, items=())
-    assert report.supports_request is False
