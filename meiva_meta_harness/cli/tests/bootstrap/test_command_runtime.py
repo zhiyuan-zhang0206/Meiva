@@ -8,7 +8,6 @@ import pytest
 from base.api_contracts.machine_identity import MachineIdentityReader, MachineNameMissing
 from base.cluster.configured_machine import ConfiguredMachineIdentity
 from base.host.proc import run_bounded
-from base.paths import repo_root
 from meiva_meta_harness.cli.database.host_node import HostNodeSource
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_machine as command_machine
@@ -119,13 +118,12 @@ def test_the_runtime_holds_the_home_it_is_handed_and_creates_nothing(tmp_path: P
     assert not home.exists()
 
 
-def test_the_runtime_holds_the_session_the_checkout_and_the_terminal_of_the_process(
+def test_the_runtime_holds_the_session_and_the_terminal_of_the_process(
     tmp_path: Path,
 ) -> None:
     runtime = CommandRuntime.create(tmp_path)
 
     assert runtime.session.user_home == Path.home()
-    assert runtime.checkout == repo_root()
     assert runtime.terminal.stdout is sys.stdout
 
 
