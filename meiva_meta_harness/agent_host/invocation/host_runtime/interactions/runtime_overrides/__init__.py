@@ -52,7 +52,7 @@ from ...capabilities.user.contracts import (
     UserConfigure,
 )
 from ...capabilities.user.contracts import user_json as json_response
-from ...config import AgentConfig, HostConfig, StrictJSON
+from ...config import AgentConfig, NodeConfig, StrictJSON
 from ...provider_settings import CheckModel
 from .handoff import compose_handoff as compose_handoff
 from .handoff import prepare_handoff as prepare_handoff
@@ -86,7 +86,7 @@ def _decode(pin: str | None, *, switched: bool) -> _Saved:
     return _Saved(stored, switched)
 
 
-def _entry(config: HostConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
+def _entry(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
     if harness is base.harness:
         return base
     if config.executable_for(harness) is None:
@@ -105,7 +105,7 @@ class RuntimeStore:
     def __init__(
         self,
         writes: HostLocalWrites,
-        config: HostConfig,
+        config: NodeConfig,
         entries: Mapping[UUID, AgentConfig],
     ) -> None:
         """`entries` are the registry's, as they are at each reading."""
@@ -119,7 +119,7 @@ class RuntimeStore:
         self.saved: dict[UUID, _Saved] = {}
         self.running: Callable[[UUID], bool] | None = None
 
-    def load(self) -> HostConfig:
+    def load(self) -> None:
         node = self.writes.node
         with (
             node.commit_gate,
@@ -131,11 +131,6 @@ class RuntimeStore:
             )
         for agent, pin, switched in rows:
             self.saved[UUID(agent)] = _decode(pin, switched=bool(switched))
-        return self.config.model_copy(
-            update={
-                "agents": [self.resume_entry(entry) for entry in self.config.agents],
-            }
-        )
 
     def row(self, agent: UUID) -> tuple[str | None, bool] | None:
         """This Agent's saved runtime as stored, for the Host it moves to."""
@@ -333,9 +328,14 @@ class RuntimeHarnesses:
                 model=pin.model, reasoning_effort=pin.reasoning_effort
             )
 
+    def live_model(self, entry: AgentConfig) -> LiveHostModel | None:
+        """The model and effort the Agent runs on. The client that runs a Bridge Agent says them,
+        and the registry records that; for any other they are what this Host set."""
+        return _model(entry) if entry.runner is Runner.BRIDGE else self.models.get(entry.agent)
+
     def running_model(self, entry: AgentConfig) -> str | None:
         """The model the Agent runs on. Where the Host sets none itself, the one last recorded."""
-        live = self.models.get(entry.agent)
+        live = self.live_model(entry)
         if live is not None:
             return live.model
         return None if entry.agent in self.settings else entry.model

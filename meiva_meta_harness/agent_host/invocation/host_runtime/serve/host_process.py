@@ -15,7 +15,7 @@ from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 
 from ...external.meiva_harness_config import MeivaHarnessConfig
 from ..capabilities.schedule_engine import ScheduleLaunch
-from ..config import AgentConfig, HostConfig
+from ..config import AgentConfig, NodeConfig
 
 
 @dataclass(slots=True)
@@ -36,7 +36,7 @@ class MeivaHarnessConfigs:
 
 @dataclass(frozen=True, slots=True)
 class HostProcess:
-    config: HostConfig
+    config: NodeConfig
     image: LoadedCommit
     local_token_digest: str
     environ: Mapping[str, str] = field(repr=False)

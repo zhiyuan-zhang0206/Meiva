@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Generator, ItemsView, Iterator, Mapping, Sequence, ValuesView
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import Connection
-from threading import Lock
+from sqlite3 import Connection, OperationalError
+from threading import Lock, Thread
 from typing import override
 from uuid import UUID
 
@@ -34,6 +35,12 @@ from ..registry_store import (
 )
 
 _log = logging.getLogger(__name__)
+
+_SETTLE_AGAIN_S = 1.0
+
+
+class RegistryUnsettledError(OperationalError):
+    """A write failed in a way that leaves open what the registry has, and it cannot be read."""
 
 
 def agent_row(entry: AgentConfig) -> RegistryRow:
@@ -89,10 +96,11 @@ class RegistryView[V](Mapping[UUID, V]):
 
 # meiva:note
 # The running Host has one HostRegistry, and that one holds the entries in memory. What is held only
-# ever comes from the database, in one place: `write` reads it again after each transaction. So no
-# write method and no caller has to remember to keep a copy in step, and no reader waits for SQLite:
-# beside a thread that parses a long record, one row took 0.4 s to read. No other process writes the
-# registry of a running Host.
+# ever comes from the database, in one place: `write` reads all rows back in each transaction that
+# changed something, and holds them once it is committed. So no write method and no caller has to
+# remember to keep a copy in step. No reader opens the database or takes a lock, because many read on
+# the event loop: beside a thread that parses a long record, one row took 0.4 s to read. No other
+# process writes the registry of a running Host.
 class HostRegistry:
     """One home's host.db Agent registry; every write is one transaction."""
 
@@ -114,8 +122,11 @@ class HostRegistry:
         # Never changed in place: a reader keeps the state it took.
         self._held: dict[UUID, AgentConfig] | None = None
         self._bodies: dict[str, str] = {}
-        # A write may have changed rows that are not read again yet.
-        self._behind = False
+        # A COMMIT raised and the rows were not read since: they may differ from what is held.
+        self._unsettled = False
+        # A thread runs `_keep_settling`. It may outlive the state it was started for, when a write
+        # settles that first. Changed only with `_writing`.
+        self._retrying = False
         self.agents: Mapping[UUID, AgentConfig] = self.view(lambda entry: entry)
         self.workspaces: Mapping[UUID, Path] = self.view(
             # A cloud client works in no directory of this machine.
@@ -129,27 +140,24 @@ class HostRegistry:
     def _entries_held(self) -> Mapping[UUID, AgentConfig]:
         if self._held is None:
             raise RuntimeError("the Agent registry is not loaded")
+        if self._unsettled:
+            raise RegistryUnsettledError(
+                "whether the last write reached the Agent registry is not known yet"
+            )
         return self._held
 
     def load(self) -> None:
         """Hold every entry in memory from now on."""
         with self._writing:
             self._install()
-            self._read()
-
-    def _read(self) -> None:
-        with HOST_DB.read(self.database, timeout_s=self.timeout_s) as conn:
-            bodies = stored_entries(conn)
-        before = self._held
-        self._held = {
-            (agent := UUID(key)): before[agent]
-            if before is not None and self._bodies.get(key) == body
-            else AgentConfig.model_validate_json(body)
-            for key, body in bodies.items()
-        }
-        self._bodies, self._behind = bodies, False
-        if before is not None and self._held != before:
-            self._changed()
+            with HOST_DB.read(self.database, timeout_s=self.timeout_s) as conn:
+                seeded = import_marker(conn) is not None
+            if not seeded:
+                raise ValueError(
+                    "host.db has no Agent registry; seed the node's registry before starting "
+                    "the host"
+                )
+            self._settle()
 
     def _install(self) -> None:
         if not self._ready:
@@ -165,29 +173,78 @@ class HostRegistry:
 
     @contextmanager
     def write(self) -> Generator[Connection]:
-        """One transaction. If it wrote anything, what is held is read again from the database after
-        it and before the next one begins, also when it failed: a COMMIT that raises may have
-        reached the file."""
+        """One transaction. What it leaves is read and parsed before its COMMIT, so once that is done
+        nothing can keep it from being held. A COMMIT that raises may have reached the file; then
+        the rows say which. So does the next write, which reads them all."""
         with self._writing:
             self._install()
+            after: dict[str, str] | None = None
+            entries: dict[UUID, AgentConfig] = {}
             try:
                 with HOST_DB.write(
                     self.database, darwin=self.darwin, timeout_s=self.timeout_s
                 ) as conn:
-                    try:
-                        yield conn
-                    finally:
-                        self._behind |= self._held is not None and conn.total_changes > 0
-            finally:
-                if self._behind:
-                    self._catch_up()
+                    yield conn
+                    if self._held is not None and conn.total_changes > 0:
+                        bodies = stored_entries(conn)
+                        entries = self._parsed(bodies)
+                        after = bodies
+            except BaseException:
+                if after is not None:
+                    self._settle_or_retry()
+                raise
+            if after is not None:
+                self._hold(after, entries)
 
-    def _catch_up(self) -> None:
+    def _parsed(self, bodies: Mapping[str, str]) -> dict[UUID, AgentConfig]:
+        before = self._held
+        return {
+            (agent := UUID(key)): before[agent]
+            if before is not None and self._bodies.get(key) == body
+            else AgentConfig.model_validate_json(body)
+            for key, body in bodies.items()
+        }
+
+    def _hold(self, bodies: dict[str, str], entries: dict[UUID, AgentConfig]) -> None:
+        before, self._held = self._held, entries
+        self._bodies, self._unsettled = bodies, False
+        if before is not None and entries != before:
+            self._changed()
+
+    def _settle(self) -> None:
+        with HOST_DB.read(self.database, timeout_s=self.timeout_s) as conn:
+            bodies = stored_entries(conn)
+        self._hold(bodies, self._parsed(bodies))
+
+    def _settle_or_retry(self) -> None:
+        # First of all, so that nobody reads what may be old while the rows are read.
+        self._unsettled = True
         try:
-            self._read()
+            self._settle()
         except Exception:
-            # The write itself has its own outcome, which its caller has to learn.
-            _log.exception("the Agent registry could not be read again; the next use of it retries")
+            # The caller learns the error of its own write.
+            _log.exception("It is not known whether a write reached the Agent registry")
+            if not self._retrying:
+                Thread(target=self._keep_settling, name="agent-registry", daemon=True).start()
+                self._retrying = True
+
+    def _keep_settling(self) -> None:
+        while True:
+            time.sleep(_SETTLE_AGAIN_S)
+            with self._writing:
+                again = False
+                try:
+                    if self._unsettled:
+                        self._settle()
+                        _log.info("The Agent registry is read again")
+                except Exception as error:
+                    _log.warning("The Agent registry still cannot be read: %s", error)
+                    again = True
+                finally:
+                    # However this thread ends, the next failure can start another.
+                    self._retrying = again
+                if not again:
+                    return
 
     def seed(self, *, source_sha256: str, agents: Sequence[AgentConfig] = ()) -> None:
         """Create this home's Agent registry once, for a fresh node.
@@ -217,28 +274,26 @@ class HostRegistry:
 
     def set_moving(self, agent: UUID, move: Move | None) -> None:
         """Record, or take back, that `agent` is committed to move to another Host."""
-        with self.write() as conn:
-            body = stored_entry(conn, str(agent))
-            if body is None:
-                raise RegistryConflictError(f"agent {agent} is not on this host")
-            data = AgentConfig.model_validate_json(body).model_dump(
-                exclude_unset=True, exclude={"moving"}
-            )
-            if move is not None:
-                data["moving"] = move
-            _ = upsert_rows(conn, (agent_row(AgentConfig.model_validate(data)),))
+        self._set(agent, "moving", move)
 
     def set_nested_under(self, agent: UUID, nested_under: UUID | None) -> None:
         """Put `agent` under another Agent, or with None back where it was born."""
+        self._set(agent, "nested_under", nested_under)
+
+    def set_workspace(self, agent: UUID, workspace: Path) -> None:
+        """Record the directory `agent` works in, once it is verified."""
+        self._set(agent, "workspace", workspace)
+
+    def _set(self, agent: UUID, field: str, value: object) -> None:
         with self.write() as conn:
             body = stored_entry(conn, str(agent))
             if body is None:
                 raise RegistryConflictError(f"agent {agent} is not on this host")
             data = AgentConfig.model_validate_json(body).model_dump(
-                exclude_unset=True, exclude={"nested_under"}
+                exclude_unset=True, exclude={field}
             )
-            if nested_under is not None:
-                data["nested_under"] = nested_under
+            if value is not None:
+                data[field] = value
             _ = upsert_rows(conn, (agent_row(AgentConfig.model_validate(data)),))
 
     def remove(self, agent: UUID) -> None:
@@ -283,31 +338,22 @@ class HostRegistry:
             raise RegistryConflictError("birth identity is already configured differently")
         _ = upsert_rows(conn, (agent_row(entry),))
 
-    def update_model(
-        self,
-        agent: UUID,
-        *,
-        model: str | None,
-        reasoning_effort: str | None,
-    ) -> tuple[bool, str | None, str | None] | None:
-        """Persist observed model and effort onto a local Agent registry row.
-
-        Returns `(persisted, effective_model, effective_effort)`, or `None` when `agent`
-        is not on this host.
-        """
+    def update_model(self, agent: UUID, model: str | None, reasoning_effort: str | None) -> bool:
+        """Record the model and effort a client says it runs `agent` on. False when that is not
+        new, or the Agent is not on this host."""
         if model is None and reasoning_effort is None:
-            return None
+            return False
         if not self.database.is_file():
-            return None
+            return False
         with self.write() as conn:
             body = stored_entry(conn, str(agent))
             if body is None:
-                return None
+                return False
             entry = AgentConfig.model_validate_json(body)
             target_model = model if model is not None else entry.model
             target_effort = reasoning_effort
             if (entry.model, entry.reasoning_effort) == (target_model, target_effort):
-                return False, entry.model, entry.reasoning_effort
+                return False
             updated = AgentConfig.model_validate(
                 {
                     **entry.model_dump(exclude_unset=True),
@@ -316,4 +362,4 @@ class HostRegistry:
                 }
             )
             _ = upsert_rows(conn, (agent_row(updated),))
-            return True, updated.model, updated.reasoning_effort
+            return True

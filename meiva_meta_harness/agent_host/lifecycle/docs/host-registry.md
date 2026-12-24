@@ -31,20 +31,24 @@ rows and seeding), and [`seed.py`](../../invocation/host_runtime/registry/seed.p
 ## Reading and writing
 
 `read_config(host.json, home=...)` reads the strict, closed `host.json` node bootstrap through
-`NodeConfig` and composes it with the seeded registry rows into `HostConfig`. A home whose
-`host.db` has no seeded registry fails the load; there is no fallback to a full `host.json`.
+`NodeConfig` and composes it with the seeded registry rows into `HostConfig`, for tools that work on
+a stopped home. A home whose `host.db` has no seeded registry fails the load, and does not start;
+there is no fallback to a full `host.json`.
 `read_bootstrap_config(host.json, home=...)` reads only the node bootstrap, as deployment
 tooling does.
 
-The running host has one `HostRegistry`, which holds the entries in memory. Every transaction goes
-through its `write()`, which reads the entries again when the transaction ends; its views `agents`
-and `workspaces` are read-only and live. Read an entry there, and keep no copy of it
+The running host keeps the bootstrap as its configuration and has one `HostRegistry`, which holds the
+entries in memory. Every transaction goes through its `write()`, which reads the entries back before the
+COMMIT and holds them after it; its views `agents` and `workspaces` are read-only and live, and never
+wait. While it is unknown whether a COMMIT that raised reached the file, they raise
+`RegistryUnsettledError`. Read an entry there, and keep no copy of it
 ([why](../../../../docs/decisions/runtime/hosts/2026-12-24-the-registry-holds-its-own-entries.md)).
 
 An SDK spawn and the offline `host_runtime.birth` command allocate the Agent UUID and workspace
 in memory, create the empty workspace, and write one registry row in host.db. Neither rewrites
-`host.json`. A failure before commit removes the workspace best effort; birth keeps no
-reservation table, operation key or receipt. A birth never waits for an alias: see below.
+`host.json`. A failure before commit removes the workspace best effort; when the commit itself
+raises, the Agent may exist, and its workspace stays. Birth keeps no reservation table, operation
+key or receipt. A birth never waits for an alias: see below.
 
 ## Fleet aliases
 

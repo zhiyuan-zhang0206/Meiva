@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Self
 from uuid import UUID
 
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import NodeConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
@@ -87,7 +87,7 @@ class TargetHost:
     shells: HostShells
     roots: Roots
     commit: str | None
-    config: HostConfig
+    config: NodeConfig
     aliases: FleetAliasStore
     _activating: dict[UUID, asyncio.Lock] = field(default_factory=dict[UUID, asyncio.Lock])
 
