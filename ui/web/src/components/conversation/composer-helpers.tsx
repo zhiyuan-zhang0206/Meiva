@@ -37,7 +37,7 @@ export function ComposerAttachmentStrip({
 }) {
   if (attachments.length === 0) return null;
   return (
-    <div className={cn("flex-wrap gap-2 px-0.5 pb-1", FLEX)} data-testid="composer-attachments">
+    <div className={cn("flex-wrap gap-2 px-2.5 pt-2.5 pb-1", FLEX)} data-testid="composer-attachments">
       {attachments.map((att) => (
         <div
           key={att.key}

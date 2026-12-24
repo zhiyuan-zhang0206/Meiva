@@ -1,9 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ChatMarkdown } from "@/components/content/markdown";
-import { OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { cn } from "@/lib/format/utils";
+import { QuoteBlock } from "@/components/content/quote-block";
 import { quoteExcluded, selectionMarkdown } from "./selection-markdown";
 import { inboundChatAuthor, messageCardConfig } from "../../card";
 import { useSenderRoster } from "../../sender-roster";
@@ -19,40 +17,9 @@ export const QUOTE_POPOVER_ESTIMATED_HEIGHT = 40;
 
 export function QuoteCard({ quote }: { quote: ChatQuote }) {
   const navigate = useContext(QuoteNavigation);
-  const browser = useBrowser();
-  const viewport = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [overflow, setOverflow] = useState(false);
-  useLayoutEffect(() => {
-    const box = viewport.current;
-    const content = box?.firstElementChild;
-    if (!box || !content || expanded) return;
-    const measure = () => setOverflow(box.scrollHeight > box.clientHeight + 1);
-    measure();
-    const stopBox = browser.size.observe(box, measure);
-    const stopContent = browser.size.observe(content, measure);
-    return () => {
-      stopBox();
-      stopContent();
-    };
-  }, [browser, expanded, quote.text]);
   return (
-    <div data-quote-exclude data-testid="quote-card" className="mb-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-      <button type="button" className="text-left text-xs underline-offset-2 hover:underline" onClick={() => navigate?.(quote)}>{`Quoted · ${quote.author}`}</button>
-      <div
-        ref={viewport}
-        data-testid="quote-card-content"
-        className={cn("quote-markdown mt-1", !expanded && ["max-h-32", OVERFLOW_HIDDEN],
-          !expanded && overflow && "mask-[linear-gradient(black_75%,transparent)]")}
-      >
-        <ChatMarkdown content={quote.text} />
-      </div>
-      {(overflow || expanded) && (
-        <button type="button" aria-expanded={expanded} className="mt-1 text-xs underline-offset-2 hover:underline"
-          onClick={() => setExpanded((value) => !value)}>
-          {expanded ? "Collapse quote" : "Show full quote"}
-        </button>
-      )}
+    <div className="mb-2">
+      <QuoteBlock quote={quote} testId="quote-card" expandable onOpenSource={() => navigate?.(quote)} />
     </div>
   );
 }

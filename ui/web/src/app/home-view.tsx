@@ -9,7 +9,7 @@ import { flushSync } from "react-dom";
 import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-sidebar";
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
-import type { Composer as ComposerComponent } from "@/components/conversation/composer";
+import type { Composer as ComposerComponent, ComposerHandle } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import { CurrentSharedContextPanel } from "@/components/context/shared-context-panel";
@@ -302,9 +302,9 @@ function HomeContent({
     () => ({ state: "enabled", session: browser.session, now: wallNow }),
     [browser.session, wallNow],
   );
-  const [quoteSelection, setQuoteSelection] = useState<{ quote: ChatQuote; revision: number } | null>(null);
+  const composerRef = useRef<ComposerHandle>(null);
   const [sendScrollSignal, setSendScrollSignal] = useState(0);
-  const acceptQuote = useCallback((quote: ChatQuote) => setQuoteSelection((previous) => ({ quote, revision: (previous?.revision ?? 0) + 1 })), []);
+  const acceptQuote = useCallback((quote: ChatQuote) => composerRef.current?.quote(quote), []);
 
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
@@ -469,11 +469,11 @@ function HomeContent({
                 />
               )}
               <Composer
+                ref={composerRef}
                 key={`composer:${resumed?.agent ?? "none"}`}
                 draftAddress={resumed?.agent}
                 diagnostics={diagnostics}
                 quoteAddress={resumed?.agent}
-                quoteSelection={quoteSelection}
                 hostUploads={resumed?.attachmentUploads}
                 hostCommands={resumed?.hostCommands}
                 canSend={resumed?.canSend}

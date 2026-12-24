@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-support/render";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
-import { Composer } from "./composer";
+import { Composer, type ComposerHandle } from "./composer";
 import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
@@ -138,11 +139,18 @@ describe("Composer input lifecycle", () => {
 describe("selected quote draft", () => {
   const address: AgentUuid = "00000000-0000-7000-8000-000000000042";
   const quote: HostQuote = { source_agent_id: address, source_role: "assistant", source_item_id: "9.0", author: "Agent", created_at: "2026-11-17T09:00:00Z", text: "selected\ncontext" };
-  const at = { draftAddress: address, quoteAddress: address };
+  const handle = createRef<ComposerHandle>();
+  const at = { draftAddress: address, quoteAddress: address, ref: handle };
+  const choose = (selected: ChatQuote) => act(() => handle.current?.quote(selected));
+  const send = (text: string) => {
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: text } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+  };
   it("keeps the quote and draft through reload and sends the current quote on each click", async () => {
     const browser = fakeBrowser();
     const onSend = vi.fn<(content: string, files: readonly SentFile[], id: string, quote?: ChatQuote) => Promise<boolean>>().mockResolvedValue(false);
-    const view = renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} quoteSelection={{quote, revision: 1}} />, { browser });
+    const view = renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} />, { browser });
+    choose(quote);
     const input = screen.getByTestId("composer-input");
     fireEvent.change(input, { target: { value: "explain" } });
     fireEvent.click(screen.getByTestId("composer-send"));
@@ -154,7 +162,7 @@ describe("selected quote draft", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
     expect(onSend.mock.calls[1][2]).toBe(firstId);
     expect(onSend.mock.calls[1][3]).toEqual(quote);
-    view.rerender(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} quoteSelection={{quote: {...quote,text:"different"}, revision: 2}} />);
+    choose({ ...quote, text: "different" });
     await waitFor(() => expect(screen.getByTestId<HTMLTextAreaElement>("composer-input").value).toBe("explain"));
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
@@ -164,22 +172,46 @@ describe("selected quote draft", () => {
     expect(screen.getByTestId("composer-quote").textContent).toContain("different");
     expect(screen.getByTestId<HTMLTextAreaElement>("composer-input").value).toBe("explain");
   });
-  it("ignores a selection quoted from another conversation", () => {
-    const other: HostQuote = { ...quote, source_agent_id: "00000000-0000-7000-8000-000000000043" };
-    renderComposerTree(<Composer {...baseProps} {...at} mode="idle" quoteSelection={{quote: other, revision: 1}} />);
-    expect(screen.queryByTestId("composer-quote")).toBeNull();
-  });
   it("clears the submitted quote after a successful send", async () => {
     const browser = fakeBrowser();
     const onSend = vi.fn(() => Promise.resolve(true));
-    renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} quoteSelection={{quote, revision: 1}} />, { browser });
+    renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} />, { browser });
+    choose(quote);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "explain" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.queryByTestId("composer-quote")).toBeNull());
     expect(browser.session.read(`composer-quote-${address}`).state).toBe("absent");
   });
+  it("stays empty when the page is loaded again after a send", async () => {
+    const browser = fakeBrowser();
+    const onSend = vi.fn(() => Promise.resolve(true));
+    const view = renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} />, { browser });
+    choose(quote);
+    send("explain");
+    await act(() => Promise.resolve());
+    view.unmount();
+    renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} />, { browser });
+    expect(screen.queryByTestId("composer-quote")).toBeNull();
+  });
+  it("sends a quote with one message only, also while its file is still uploading", async () => {
+    const onSend = vi.fn<(content: string, files: readonly SentFile[], id: string, quote?: ChatQuote) => Promise<boolean>>(
+      () => new Promise<boolean>(() => undefined),
+    );
+    const uploads: HostAttachmentUpload = { stage: () => new Promise(() => undefined), discard: () => Promise.resolve() };
+    renderComposerTree(<Composer {...baseProps} {...at} mode="idle" hostUploads={uploads} onSend={onSend} />);
+    choose(quote);
+    fireEvent.drop(screen.getByTestId("composer"), {
+      dataTransfer: { files: [new File(["a"], "a.txt", { type: "text/plain" })], types: ["Files"] },
+    });
+    await waitFor(() => expect(screen.getByTestId("composer-attachment-card").dataset.status).toBe("uploading"));
+    send("first");
+    expect(screen.queryByTestId("composer-quote")).toBeNull();
+    send("second");
+    expect(onSend.mock.calls.map((call) => call[3])).toEqual([quote, undefined]);
+  });
   it("requires supplemental text and removes only the quote", () => {
-    renderComposerTree(<Composer {...baseProps} {...at} mode="idle" quoteSelection={{quote,revision: 1}} />);
+    renderComposerTree(<Composer {...baseProps} {...at} mode="idle" />);
+    choose(quote);
     const input = screen.getByTestId("composer-input");
     fireEvent.change(input, { target: { value: "" } });
     expect(screen.getByTestId<HTMLButtonElement>("composer-send").disabled).toBe(true);

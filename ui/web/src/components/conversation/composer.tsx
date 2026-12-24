@@ -4,7 +4,8 @@ import type { AgentUuid, ChatQuote, CommandItem, SentFile } from "@/lib/contract
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import {
   ComposerAttachmentStrip,
@@ -22,7 +23,8 @@ import {
   SlashAutocomplete,
   type SlashAutocompleteHandle,
 } from "@/components/conversation/slash-autocomplete";
-import { QuotePreview } from "./quote-preview";
+import { QuoteBlock } from "@/components/content/quote-block";
+import { Button } from "@/components/ui/button";
 import { SendButton } from "@/components/ui/send-button";
 import { Textarea } from "@/components/ui/textarea";
 import { useDeployState } from "@/lib/transport/deploy-state";
@@ -60,7 +62,13 @@ const NO_COMMANDS: CommandItem[] = [];
 
 export type ComposerMode = "disabled" | "idle" | "busy";
 
+export interface ComposerHandle {
+  /** Takes a passage the reader chose to quote. From then on the composer alone holds it. */
+  quote: (selected: ChatQuote) => void;
+}
+
 interface Props {
+  ref?: Ref<ComposerHandle>;
   // meiva:note
   // Where a failed command-catalog fetch is reported: the page's sink, the same one a render
   // crash and a stream failure reach. The shell hands it in; a test hands in its own instead
@@ -74,7 +82,6 @@ interface Props {
   children?: React.ReactNode;
   /** Resolves false when the host did not take the message; the composer then takes it back. */
   onSend: (content: string, files: readonly SentFile[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
-  quoteSelection?: { quote: ChatQuote; revision: number } | null;
   quoteAddress?: AgentUuid;
   onStop: () => void;
   focusToken?: number;
@@ -87,6 +94,7 @@ const stagedKeys = (agent: AgentUuid | undefined): string[] =>
   agent === undefined ? [] : (useStagedUploads.getState().byAgent[agent] ?? []).map((entry) => entry.key);
 
 export function Composer({
+  ref,
   diagnostics,
   mode,
   canSend = true,
@@ -95,7 +103,6 @@ export function Composer({
   emptyConversation = false,
   onSend,
   onStop,
-  quoteSelection,
   quoteAddress,
   focusToken,
   draftAddress,
@@ -164,15 +171,13 @@ export function Composer({
   });
   const commands = hostCommands !== undefined ? commandCatalog : NO_COMMANDS;
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const consumedQuoteRevision = useRef<number | null>(null);
-  useEffect(() => {
-    if (!quoteSelection || quoteSelection.revision === consumedQuoteRevision.current || quoteSelection.quote.source_agent_id !== quoteId) return;
-    consumedQuoteRevision.current = quoteSelection.revision;
-    const selected = quoteSelection.quote;
-    setQuote(selected);
-    writeSession(session, quoteKey(quoteSelection.quote.source_agent_id), JSON.stringify(selected));
-    taRef.current?.focus({ preventScroll: true });
-  }, [quoteSelection, quoteId, session]);
+  useImperativeHandle(ref, () => ({
+    quote: (selected) => {
+      setQuote(selected);
+      if (quoteId !== undefined) writeSession(session, quoteKey(quoteId), JSON.stringify(selected));
+      taRef.current?.focus({ preventScroll: true });
+    },
+  }), [quoteId, session]);
   const clearQuote = () => {
     setQuote(null);
     if (quoteId !== undefined) removeSession(session, quoteKey(quoteId));
@@ -415,26 +420,12 @@ export function Composer({
           dragOver && "bg-primary/5 ring-1 ring-inset ring-primary/40",
         )}
       >
-        {quote && (
-          <div data-quote-exclude className="rounded border border-border bg-muted/40 px-3 py-2 text-sm" data-testid="composer-quote">
-            <div className={cn(FLEX, "items-center justify-between gap-2 text-xs text-muted-foreground")}>
-              <span>Quote · {quote.author}</span>
-              <button type="button" aria-label="Remove quote" onClick={clearQuote}>×</button>
-            </div>
-            <QuotePreview text={quote.text} />
-          </div>
-        )}
         {failed && (
           <p role="alert" className="px-0.5 text-xs text-destructive">
             {failed.reason ?? "Not sent."} The message is back in the box.
           </p>
         )}
         <ComposerMetaRow commandHint={commandHint} />
-        <ComposerAttachmentStrip
-          attachments={attachments}
-          onRemove={removeAttachment}
-          onRetry={retryAttachment}
-        />
         <div className="relative">
           <SlashAutocomplete
             ref={acRef}
@@ -444,58 +435,88 @@ export function Composer({
           />
           <div className={cn("gap-2 items-end", COMPOSER_BAND_ROW_CLASS, FLEX)}>
             {children}
-            <Textarea
-              ref={taRef}
-              data-testid="composer-input"
-              aria-label="Message your agent"
-              aria-description={offeredSuggestion !== null ? "Up/Down to choose, Tab or Right Arrow to apply, then Enter to send." : undefined}
-              autoComplete="off"
-              data-form-type="other"
-              data-1p-ignore
-              data-lpignore="true"
-              placeholder={
-                suggestionPlaceholder ??
-                (emptyConversation ? "Send the first message" : "Send a message")
-              }
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value);
-                syncCaret(e.target);
-              }}
-              onKeyUp={(e) => syncCaret(e.currentTarget)}
-              onClick={(e) => syncCaret(e.currentTarget)}
-              onSelect={(e) => syncCaret(e.currentTarget)}
-              onPaste={handlePaste}
-              disabled={mode === "disabled" || !canSend}
-              focusVisible={false}
+            {/* The message being written is one box: its quote, its files, then its text. The box
+                draws the border, so the text area inside is 2px short of the 36px control row. */}
+            <div
+              data-testid="composer-box"
               className={cn(
-                HUMAN_MESSAGE_TEXT_CLASS,
-                // `Textarea` sets its own size for a fine pointer from `md` up.
-                "md:pointer-fine:text-[15px] text-foreground placeholder:text-muted-foreground/60 resize-none max-h-[min(50vh,calc(var(--visual-viewport-height,100dvh)*0.45))] overflow-y-auto min-h-9 py-[5px]",
-                FLEX_1,
+                "rounded-lg border border-input dark:bg-input/30 has-[textarea:disabled]:bg-input/50 dark:has-[textarea:disabled]:bg-input/80",
+                FLEX, FLEX_COL, FLEX_1, MIN_W_0,
               )}
-              suppressHydrationWarning
-              onKeyDown={(e) =>
-                handleComposerKeyDown(e, {
-                  ac: acRef.current,
-                  offeredSuggestion,
-                  suggestions,
-                  replyIndex,
-                  mode,
-                  coarsePointer,
-                  acceptSuggestion,
-                  onCycleSuggestion: (nextIndex) => {
-                    if (!suggestions) return;
-                    setReplySelection({
-                      options: suggestions,
-                      index: nextIndex,
-                      consumed: false,
-                    });
-                  },
-                  submit,
-                })
-              }
-            />
+            >
+              {quote && (
+                <div className="px-2.5 pt-2.5 pb-1">
+                  <QuoteBlock
+                    quote={quote}
+                    testId="composer-quote"
+                    action={
+                      <Button
+                        variant="ghost" size="icon-xs" aria-label="Remove quote" onClick={clearQuote}
+                        className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    }
+                  />
+                </div>
+              )}
+              <ComposerAttachmentStrip
+                attachments={attachments}
+                onRemove={removeAttachment}
+                onRetry={retryAttachment}
+              />
+              <Textarea
+                ref={taRef}
+                data-testid="composer-input"
+                aria-label="Message your agent"
+                aria-description={offeredSuggestion !== null ? "Up/Down to choose, Tab or Right Arrow to apply, then Enter to send." : undefined}
+                autoComplete="off"
+                data-form-type="other"
+                data-1p-ignore
+                data-lpignore="true"
+                placeholder={
+                  suggestionPlaceholder ??
+                  (emptyConversation ? "Send the first message" : "Send a message")
+                }
+                value={value}
+                onChange={(e) => {
+                  setValue(e.target.value);
+                  syncCaret(e.target);
+                }}
+                onKeyUp={(e) => syncCaret(e.currentTarget)}
+                onClick={(e) => syncCaret(e.currentTarget)}
+                onSelect={(e) => syncCaret(e.currentTarget)}
+                onPaste={handlePaste}
+                disabled={mode === "disabled" || !canSend}
+                focusVisible={false}
+                className={cn(
+                  HUMAN_MESSAGE_TEXT_CLASS,
+                  // `Textarea` sets its own size for a fine pointer from `md` up.
+                  "md:pointer-fine:text-[15px] text-foreground placeholder:text-muted-foreground/60 resize-none rounded-none border-0 bg-transparent dark:bg-transparent disabled:bg-transparent dark:disabled:bg-transparent max-h-[min(50vh,calc(var(--visual-viewport-height,100dvh)*0.45))] overflow-y-auto min-h-[34px] py-[5px]",
+                )}
+                suppressHydrationWarning
+                onKeyDown={(e) =>
+                  handleComposerKeyDown(e, {
+                    ac: acRef.current,
+                    offeredSuggestion,
+                    suggestions,
+                    replyIndex,
+                    mode,
+                    coarsePointer,
+                    acceptSuggestion,
+                    onCycleSuggestion: (nextIndex) => {
+                      if (!suggestions) return;
+                      setReplySelection({
+                        options: suggestions,
+                        index: nextIndex,
+                        consumed: false,
+                      });
+                    },
+                    submit,
+                  })
+                }
+              />
+            </div>
             <SendButton
               data-testid="composer-send"
               state={showStop ? "stop" : "send"}

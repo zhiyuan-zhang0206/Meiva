@@ -7,7 +7,7 @@ Text written as Markdown by a model or an author renders through the one `ChatMa
   authenticated document resource API.
 - Timeline: agent replies, human and inter-agent `inbound_chat` bodies, reasoning, compact summaries, system prompts, and system markers (`memory` / `agent_memory` / `inherited_memory` and guidance notes).
 - Open-question content and memory-note bodies.
-- Timeline quote cards and quote previews in the composer and pending strip.
+- Quotes in the composer, in the pending strip and in sent messages: one component (`components/content/quote-block.tsx`), three lines at most; a sent quote also opens in full and leads to its source.
 
 Ordinary Markdown images and the workspace file viewer (`WorkspaceFileView`)
 share the same explicit workspace-agent resolution over the authenticated
