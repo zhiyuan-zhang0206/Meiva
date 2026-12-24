@@ -20,6 +20,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.execution.protocol import ResultPayload
@@ -41,6 +42,7 @@ from meiva_harness.agent.graph.exec.tests.process_inputs import (
 )
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from meiva_harness.agent.state import AgentState, ContextReset
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
@@ -158,7 +160,7 @@ _TOOL_CALL_AIMESSAGE = AIMessage(
         {"name": "execute_code", "args": {"code": "x = 1"}, "id": "tc-1", "type": "tool_call"}
     ],
     response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+    additional_kwargs=reading_kwargs(UsageReading(1, 1)),
 )
 
 

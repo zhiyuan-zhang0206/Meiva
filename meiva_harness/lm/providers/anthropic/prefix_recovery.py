@@ -24,7 +24,7 @@ from langchain_core.outputs import ChatResult
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.log import logger
-from meiva_harness.lm.compat.anthropic_thinking import ImageDownscaler, ThinkingTokensChatAnthropic
+from meiva_harness.lm.compat.anthropic_thinking import HistorySafeChatAnthropic, ImageDownscaler
 from meiva_harness.lm.compat.provider_sdks.anthropic_sdk import anthropic
 from meiva_harness.lm.reasoning import DROPPED_THINKING_KEY, dropped_thinking_model
 
@@ -91,7 +91,7 @@ def _recovery_payload(
     return _with_drop_block(payload)
 
 
-class PrefixRecoveringChatAnthropic(ThinkingTokensChatAnthropic):
+class PrefixRecoveringChatAnthropic(HistorySafeChatAnthropic):
     """The claude chat model: a history whose prefix changed loses its old thinking, not its life."""
 
     # meiva:note

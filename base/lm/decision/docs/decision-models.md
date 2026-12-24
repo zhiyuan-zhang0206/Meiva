@@ -98,6 +98,7 @@ set ([LLM usage](../../../../meiva_harness/lm/usage/README.md)) and writes one `
 `out_total=0`, the provider's billed input tokens, and the caller's `usage_kind` and `source`.
 Current decision providers do not expose cache metering: their rows omit cache-read and cache-write fields, and cache-hit rates exclude them while retaining their usage and cost. A response that
 proves invalid after it was billed is still accounted (`DecisionResponseError.input_tokens`).
+An answer whose billed count is missing or unreadable stands, and its call is booked unpriced.
 Failures before the provider answers are not accounted.
 
 ## Providers

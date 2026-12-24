@@ -42,9 +42,9 @@ def _warm_up() -> None:
 
 def _first_touch(name: str) -> None:
     if name == "anthropic_thinking":
-        from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
+        from meiva_harness.lm.compat.anthropic_thinking import HistorySafeChatAnthropic
 
-        assert ThinkingTokensChatAnthropic is not None
+        assert HistorySafeChatAnthropic is not None
     elif name == "openai_reasoning":
         from meiva_harness.lm.compat.openai_reasoning import ReasoningContentChatModel
 

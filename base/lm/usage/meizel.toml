@@ -1,5 +1,5 @@
-exports = ["recording.py", "reporting.py"]
+exports = ["reading.py", "recording.py", "unpriced.py"]
 
 [purity]
-"." = "strict"
-"reporting.py" = "strict"
+"reading.py" = "strict"
+"recording.py" = "strict"

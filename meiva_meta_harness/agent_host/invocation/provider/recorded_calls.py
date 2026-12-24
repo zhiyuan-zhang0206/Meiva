@@ -35,6 +35,8 @@ from base.lm.harness.codex.transcript.window import (
     session_file,
 )
 from base.lm.harness.session.transcript.record_file import stamp_of
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import ReportedCounts, UsageReading, added, read_usage
 from base.log import logger
 
 from .record_reading import ReadMark
@@ -44,20 +46,24 @@ type Row = Mapping[str, object]
 
 @dataclass(frozen=True, slots=True)
 class RecordedCall:
-    """One model call as its CLI recorded it. `tokens_in` includes cache reads and writes."""
+    """One model call as its CLI recorded it."""
 
     harness: RecordHarness
     call_id: str
     occurred_at: datetime | None
     model: str | None
-    tokens_in: int
-    tokens_out: int
-    tokens_reasoning: int = 0
-    cache_read: int | None = None
-    cache_write_5m: int = 0
-    cache_write_1h: int = 0
-    # Cache writes the record gives without a lifetime.
-    cache_write: int = 0
+    usage: UsageReading | Unpriced
+
+    @property
+    def tokens_out(self) -> int:
+        return 0 if isinstance(self.usage, Unpriced) else self.usage.tokens_out
+
+    def supersedes(self, other: RecordedCall) -> bool:
+        """Claude Code repeats a message's usage on each of its rows, and an early row can hold the
+        count from before the reply was written. A row that could be read beats one that could not."""
+        if isinstance(self.usage, Unpriced):
+            return isinstance(other.usage, Unpriced)
+        return isinstance(other.usage, Unpriced) or self.tokens_out >= other.tokens_out
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,19 +89,9 @@ class _File:
     children: set[str] = field(default_factory=set)
 
     def add(self, call: RecordedCall) -> None:
-        # Claude Code repeats a message's usage on each of its rows, and an early row can hold
-        # the count from before the reply was written.
         known = self.calls.get(call.call_id)
-        if known is None or call.tokens_out >= known.tokens_out:
+        if known is None or call.supersedes(known):
             self.calls[call.call_id] = call
-
-
-def _count(value: object) -> int:
-    return value if type(value) is int and value > 0 else 0
-
-
-def _optional_count(value: object) -> int | None:
-    return value if type(value) is int and value >= 0 else None
 
 
 def _text(value: object) -> str | None:
@@ -117,10 +113,10 @@ def _claude_row(file: _File, row: Row, offset: int) -> None:
         return
     detail = usage.get("cache_creation")
     split = detail if is_object_dict(detail) else {}
-    write_5m = _count(split.get("ephemeral_5m_input_tokens"))
-    write_1h = _count(split.get("ephemeral_1h_input_tokens"))
-    written = max(_count(usage.get("cache_creation_input_tokens")), write_5m + write_1h)
-    cache_read = _optional_count(usage.get("cache_read_input_tokens"))
+    write_5m = split.get("ephemeral_5m_input_tokens")
+    write_1h = split.get("ephemeral_1h_input_tokens")
+    written = usage.get("cache_creation_input_tokens")
+    cache_read = usage.get("cache_read_input_tokens")
     reply = usage.get("output_tokens_details")
     file.add(
         RecordedCall(
@@ -128,13 +124,24 @@ def _claude_row(file: _File, row: Row, offset: int) -> None:
             call_id=f"claude:{file.session_id}:{_text(message.get('id')) or f'offset:{offset}'}",
             occurred_at=stamp_of(row.get("timestamp")),
             model=_text(message.get("model")),
-            tokens_in=_count(usage.get("input_tokens")) + (cache_read or 0) + written,
-            tokens_out=_count(usage.get("output_tokens")),
-            tokens_reasoning=_count(reply.get("thinking_tokens")) if is_object_dict(reply) else 0,
-            cache_read=cache_read,
-            cache_write_5m=write_5m,
-            cache_write_1h=write_1h,
-            cache_write=0 if write_5m or write_1h else written,
+            usage=read_usage(
+                usage,
+                ReportedCounts(
+                    tokens_in=added(
+                        usage.get("input_tokens"),
+                        cache_read,
+                        added(0, write_5m, write_1h) if written is None else written,
+                    ),
+                    tokens_out=usage.get("output_tokens"),
+                    tokens_reasoning=reply.get("thinking_tokens")
+                    if is_object_dict(reply)
+                    else None,
+                    cache_read=cache_read,
+                    cache_write_5m=write_5m,
+                    cache_write_1h=write_1h,
+                    cache_write=written,
+                ),
+            ),
         )
     )
 
@@ -163,11 +170,16 @@ def _codex_row(file: _File, row: Row, offset: int) -> None:
                     call_id=f"codex:{file.session_id}:{response}",
                     occurred_at=stamp_of(row.get("timestamp")),
                     model=_text(payload.get("model")) or file.model,
-                    tokens_in=_count(usage.get("input_tokens")),
-                    tokens_out=_count(usage.get("output_tokens")),
-                    tokens_reasoning=_count(usage.get("reasoning_output_tokens")),
-                    cache_read=_optional_count(usage.get("cached_input_tokens")),
-                    cache_write=_count(usage.get("cache_write_input_tokens")),
+                    usage=read_usage(
+                        usage,
+                        ReportedCounts(
+                            tokens_in=usage.get("input_tokens"),
+                            tokens_out=usage.get("output_tokens"),
+                            tokens_reasoning=usage.get("reasoning_output_tokens"),
+                            cache_read=usage.get("cached_input_tokens"),
+                            cache_write=usage.get("cache_write_input_tokens"),
+                        ),
+                    ),
                 )
             )
         case _:
@@ -180,17 +192,23 @@ def _agy_row(file: _File, row: Row, offset: int) -> None:
     if kind != "PLANNER_RESPONSE" and not (kind == "CHECKPOINT" and "input_tokens" in row):
         return
     file.model = _text(row.get("model")) or file.model
-    cache_read = _optional_count(row.get("cache_read_tokens"))
+    cache_read = row.get("cache_read_tokens")
+    report = {key: value for key, value in row.items() if key.endswith("_tokens")}
     file.add(
         RecordedCall(
             harness="antigravity",
             call_id=f"agy:{file.session_id}:{offset}",
             occurred_at=stamp_of(row.get("created_at")),
             model=file.model,
-            tokens_in=_count(row.get("input_tokens")) + (cache_read or 0),
-            tokens_out=_count(row.get("output_tokens")),
-            tokens_reasoning=_count(row.get("thinking_tokens")),
-            cache_read=cache_read,
+            usage=read_usage(
+                report,
+                ReportedCounts(
+                    tokens_in=added(row.get("input_tokens"), cache_read),
+                    tokens_out=row.get("output_tokens"),
+                    tokens_reasoning=row.get("thinking_tokens"),
+                    cache_read=cache_read,
+                ),
+            ),
         )
     )
 
@@ -286,7 +304,7 @@ class CallReader:
                     continue
                 for call in found.calls.values():
                     known = calls.get(call.call_id)
-                    if known is None or call.tokens_out > known.tokens_out:
+                    if known is None or not known.supersedes(call):
                         calls[call.call_id] = call
                 children |= found.children
                 if home.harness == "antigravity":

@@ -8,14 +8,16 @@
 # meiva:link meiva_harness/agent/graph/llm/docs/llm.md
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage, AIMessageChunk, UsageMetadata
+from langchain_core.messages import AIMessage, AIMessageChunk
 
+from base.lm.usage.reading import UsageReading
 from base.paths import meiva_home
 from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 _STOP = {"model_provider": "google_genai", "finish_reason": "STOP"}
-_USAGE = UsageMetadata(input_tokens=19065, output_tokens=560, total_tokens=19625)
+_USAGE = UsageReading(19065, 560)
 
 
 def _fold(chunks: list[AIMessageChunk]) -> AIMessage:
@@ -38,7 +40,7 @@ def test_text_and_tool_call_in_one_turn_keep_both() -> None:
                     }
                 ],
                 response_metadata=dict(_STOP),
-                usage_metadata=_USAGE,
+                additional_kwargs=reading_kwargs(_USAGE),
             ),
         ]
     )

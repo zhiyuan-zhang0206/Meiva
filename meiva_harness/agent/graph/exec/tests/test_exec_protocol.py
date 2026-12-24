@@ -27,6 +27,7 @@ from base.api_contracts.operation_ids import ExecutionIdentity
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.lm.usage.reading import UsageReading
 from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
@@ -47,6 +48,7 @@ from meiva_harness.agent.execution.protocol import (
     write_result_stdlib,
 )
 from meiva_harness.agent.execution.tests.launch import exec_launch
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 _NOW = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
 
@@ -79,7 +81,7 @@ def test_typed_blob_aimessage_exact_round_trip() -> None:
             {"name": "execute_code", "args": {"code": "x = 1"}, "id": "tc-1", "type": "tool_call"}
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 2, "total_tokens": 3},
+        additional_kwargs=reading_kwargs(UsageReading(1, 2)),
     )
     back = loads_typed(dumps_typed(msg))
     assert type(back) is AIMessage
@@ -108,7 +110,7 @@ def _make_state_dump() -> dict[str, object]:
         tool_calls=[
             {"name": "execute_code", "args": {"code": "pass"}, "id": "tc-1", "type": "tool_call"}
         ],
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
     return {"messages": [msg], "halted": False}
 

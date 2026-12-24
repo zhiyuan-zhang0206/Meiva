@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import TypeGuard
 
 from base.lm.decision import systemone
+from base.lm.decision.billed import billed_input_tokens
 from base.lm.decision.http import post_json
 from base.lm.decision_types import (
     Choice,
@@ -53,7 +54,7 @@ class LocalDecisionBinding:
             raise DecisionRequestError(
                 f"{self._ctx.model}: local decision deadline exceeded"
             ) from exc
-        tokens = systemone.input_tokens(body)
+        tokens = billed_input_tokens(body)
         try:
             self._check_receipt(body)
             return DecisionResult(systemone.parse_answers(body, questions), tokens)
@@ -87,7 +88,7 @@ class LocalDecisionBinding:
             not _is_object(routing) or routing.get("model") != self._registration.wire_model
         ):
             raise DecisionResponseError(f"{self._ctx.model}: service used a different model route")
-        usage = body["usage"]
+        usage = body.get("usage")
         if not _is_object(usage):
             raise DecisionResponseError("local decision usage is not an object")
         if (

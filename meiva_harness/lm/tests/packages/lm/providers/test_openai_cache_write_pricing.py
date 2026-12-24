@@ -4,32 +4,11 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage
 
-# meiva:note
-# The pinned SDK leaves this private helper's dict parameter unparameterized.
-from langchain_openai.chat_models.base import (
-    _create_usage_metadata_responses,  # pyright: ignore[reportUnknownVariableType]
-)
-
-from base.lm.pricing import CacheTokens, quote
-from base.lm.pricing.cache_writes import cache_write_tokens
+from base.lm.pricing import CacheTokens, Unpriced, quote
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
-
-
-def test_openai_sdk_cache_creation_is_a_default_30_minute_write() -> None:
-    usage = _create_usage_metadata_responses(
-        {
-            "input_tokens": 1_000,
-            "output_tokens": 50,
-            "input_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 700},
-        },
-        service_tier="default",
-    )
-    assert cache_write_tokens(usage.get("input_token_details") or {}, default_ttl="30m") == (
-        0,
-        0,
-        700,
-    )
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 def test_openai_usage_snapshot_prices_writes_at_the_served_speed(
@@ -38,17 +17,11 @@ def test_openai_usage_snapshot_prices_writes_at_the_served_speed(
 ) -> None:
     message = AIMessage(
         content="answer",
-        response_metadata={"service_tier": "priority"},
-        usage_metadata=_create_usage_metadata_responses(
-            {
-                "input_tokens": 39_205,
-                "output_tokens": 205,
-                "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 39_202},
-            },
-            service_tier="priority",
+        additional_kwargs=reading_kwargs(
+            UsageReading(39_205, 205, cache_read=0, cache_write=39_202), service="priority"
         ),
     )
-    result = log_usage_from_message(
+    log_usage_from_message(
         message,
         "gpt-6.1-sol-fast",
         catalog=model_catalog,
@@ -56,7 +29,6 @@ def test_openai_usage_snapshot_prices_writes_at_the_served_speed(
         now=datetime(2026, 10, 8, tzinfo=UTC),
     )
     expected = (3 * 2 + 39_202 * 2.5 + 205 * 10) / 1_000_000 * 2
-    assert result == pytest.approx((39_410, expected))
     snapshot = next(r["extra"] for r in loguru_records if r["extra"].get("event") == "llm_usage")
     assert snapshot["cache_write_30m"] == 39_202
     assert snapshot["cache_write_5m"] == 0
@@ -67,8 +39,10 @@ def test_openai_usage_snapshot_prices_writes_at_the_served_speed(
 
 
 @pytest.mark.parametrize("writes", [-1, 101])
-def test_openai_default_writes_must_be_a_valid_input_partition(
+def test_openai_writes_outside_the_input_are_unpriced(
     model_catalog: ModelCatalog, writes: int
 ) -> None:
-    with pytest.raises(ValueError):
-        quote("gpt-6.1-sol", 100, 10, CacheTokens(write_30m=writes), prices=model_catalog.prices)
+    cache = CacheTokens(write_30m=writes)
+    priced = quote("gpt-6.1-sol", 100, 10, cache, prices=model_catalog.prices)
+    assert isinstance(priced, Unpriced)
+    assert priced.cause == "bad_usage"

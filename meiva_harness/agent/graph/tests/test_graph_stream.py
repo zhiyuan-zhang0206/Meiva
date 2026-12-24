@@ -24,6 +24,7 @@ from langgraph.types import Command
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
@@ -38,6 +39,7 @@ from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.node_output import messages_of
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs, usage_of
 
 
 # meiva:note
@@ -129,7 +131,7 @@ async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
                 AIMessageChunk(
                     content=[],
                     response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-                    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                    additional_kwargs=reading_kwargs(UsageReading(1, 1)),
                 ),
             ]
         ]
@@ -153,14 +155,12 @@ async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
     assert set(ended) == {"0", "1", "2"}
 
 
-async def test_llm_node_preserves_usage_metadata(
+async def test_llm_node_keeps_the_usage_reading(
     hosted_resources: HostedTurnResources,
 ) -> None:
-    """usage_metadata must be on the final AIMessage——evals / cost tracking all rely on this
+    """The usage reading must be on the final AIMessage——evals / cost tracking all rely on this
     field. If someday llm_node falls back to only concatenating content without accumulating AIMessageChunk, this
     test will turn red."""
-    # Last chunk carries usage_metadata——real Anthropic stream has this
-    # shape (usage in message_delta event, lands on last chunk)
     fake_llm = ScriptedModel(
         scripts=[
             [
@@ -168,11 +168,7 @@ async def test_llm_node_preserves_usage_metadata(
                 AIMessageChunk(
                     content="",
                     response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-                    usage_metadata={
-                        "input_tokens": 42,
-                        "output_tokens": 7,
-                        "total_tokens": 49,
-                    },
+                    additional_kwargs=reading_kwargs(UsageReading(42, 7)),
                 ),
             ]
         ]
@@ -191,7 +187,7 @@ async def test_llm_node_preserves_usage_metadata(
     msg = messages_of(result)[0]
     assert isinstance(msg, AIMessage)
     assert msg.content == "print(1)"
-    assert msg.usage_metadata == {"input_tokens": 42, "output_tokens": 7, "total_tokens": 49}
+    assert usage_of(msg) == UsageReading(42, 7)
 
 
 async def test_exec_node_protects_archives_referenced_by_its_current_state(

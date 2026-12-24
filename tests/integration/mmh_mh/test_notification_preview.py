@@ -35,6 +35,8 @@ from base.lm.harness.antigravity.transcript.input_store import (
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.usage.reading import UsageReading
+from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.process import run_harness
 from meiva_harness.tests.spec_fixture import make_launch_spec
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
@@ -354,7 +356,7 @@ def _model() -> _ReplyModel:
     response = AIMessageChunk(
         content="MEIVA_DISPLAY_TO_USER\nMeiva **preview**",
         response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
     return _ReplyModel(responses=[response])
 

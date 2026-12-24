@@ -11,12 +11,14 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
 from base.host.env.tests.configuration import defaults
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from meiva_harness.agent.graph.llm_stream.stream import stream_message
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.providers.google.tests.gemini_server import GeminiServer
 from meiva_harness.lm.usage import log_usage_from_message
+from meiva_harness.lm.usage_reading import usage_of
 
 
 def _gemini_flash(model_catalog: ModelCatalog, server: GeminiServer) -> ChatGoogleGenerativeAI:
@@ -28,6 +30,8 @@ def _gemini_flash(model_catalog: ModelCatalog, server: GeminiServer) -> ChatGoog
         overrides=ModelOverrides.from_pins(None),
         streaming=True,
         base_url=server.url,
+        # The caller books the call, as the turn loop does.
+        meter=False,
     )
     assert isinstance(llm, ChatGoogleGenerativeAI)
     return llm
@@ -88,8 +92,7 @@ async def test_google_tool_call_uses_complete_prefix_and_accounts_cache_reads(
     assert request.body["systemInstruction"] == {"parts": [{"text": "stable system head"}]}
     assert request.body["contents"] == [{"parts": [{"text": "history"}], "role": "user"}]
     assert _declared_tool_names(request.body) == ["execute_code"]
-    assert response.usage_metadata is not None
-    assert response.usage_metadata.get("input_token_details", {}).get("cache_read") == 200
+    assert usage_of(response) == UsageReading(1000, 100, cache_read=200)
 
     log_usage_from_message(
         response,

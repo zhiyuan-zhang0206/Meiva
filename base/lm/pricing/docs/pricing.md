@@ -7,7 +7,7 @@
 - Every model entry has official-source provenance (`source_url` + `source_checked_at`) plus gapless effective periods, input-token tiers, and optional recurring UTC rate windows. An entry stays after its model is retired from a provider, so price history survives.
 - Providers declare models, never prices. Catalog construction rejects a spawnable chat model or a decision model the archive does not price. A key ending in `*` prices every id with that prefix; only the user-registered `local-decision-*` ids need one.
 - Every entry declares a stable `vendor` alongside the bare model key. Billing events preserve that separation; see [`pricing_catalog_schema.md`](pricing_catalog_schema.md).
-- `rates_at(model, at, input_tokens)` selects one exact 3-rate tuple `(cache_miss, cache_hit, out)` USD/M. `quote()` returns those rates and the computed cost atomically, so a scheduled boundary cannot split the event snapshot; `cost_usd()` remains the compatibility reader and returns `None` for unknown models.
+- `rates_at(model, at, input_tokens)` selects one exact 3-rate tuple `(cache_miss, cache_hit, out)` USD/M. `quote()` returns those rates and the computed cost atomically, so a scheduled boundary cannot split the event snapshot. What it cannot price it returns as `Unpriced(cause, detail)`; it does not raise on reported figures.
 - Cache-hit and cache-miss input are priced separately on purpose — a 2-tuple that ignores cache hits can overestimate a cache-heavy batch many times over.
 - Optional `cache_write_5m`, `cache_write_1h`, and `cache_write_30m` rates belong to each selected tier/window. Cache writes are subdivisions of total input, removed from ordinary input before pricing, never added as extra input. Anthropic declares 1.25x input for 5-minute writes and 2x for 1-hour writes, including Fast services ([official pricing](https://platform.claude.com/docs/en/about-claude/pricing), checked 2026-10-08). A reported write without its declared rate makes the call unpriced; `VENDOR_CACHE_WRITES` states which classes each vendor reports and a completeness test requires every priced chat model to declare exactly those ([Cache-write pricing](cache-writes.md)).
 - `pricing/cache_writes.py` counts each write once: the TTL breakdown supersedes its aggregate. OpenAI defaults to 30 minutes; Anthropic defaults to 5 minutes. See [Cache-write pricing](cache-writes.md).
@@ -29,8 +29,8 @@ Model-specific rates and caveats: [Published Model Rates](../../../../meiva_harn
 
 ## Notes
 
-- **DeepSeek reasoning tokens** count into output and bill at the merged output rate; `usage_metadata` reports them separately but the underlying rate is the same.
-- Providers reporting a cache hit through the OpenAI `prompt_tokens_details.cached_tokens` field reach `cache_read` with no per-vendor wiring — langchain-openai maps it, `tally_tokens` sums it, `quote()` prices it.
+- **DeepSeek reasoning tokens** count into output and bill at the merged output rate; the usage reading has them separately but the underlying rate is the same.
+- Providers reporting a cache hit through the OpenAI `prompt_tokens_details.cached_tokens` field reach `cache_read` with no per-vendor wiring — langchain-openai maps it, `usage_of` sums it, `quote()` prices it.
 - **Embeddings** are priced through the catalog like chat models, with `tok_out=0` and no cache-metering fields. All input is billed at the ordinary input rate. `image_input` records the image-embedding rate for future multimodal use; today's memory-search driver embeds text only.
 
 - Key deps: [Language Model Provider Layer](../../../../meiva_harness/docs/lm/lm/lm.md) (the provider overview this split out of)

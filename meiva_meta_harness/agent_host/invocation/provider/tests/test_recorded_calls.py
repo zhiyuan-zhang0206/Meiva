@@ -11,6 +11,8 @@ from base.lm.harness.antigravity.transcript import (
     record_paths,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import UsageReading
 from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import (
     CallReader,
     RecordedCall,
@@ -87,11 +89,29 @@ def test_claude_calls_need_no_finished_turn_and_include_sub_agents(tmp_path: Pat
     assert set(first) == {f"claude:{_SESSION}:msg_1", f"claude:{_SESSION}:msg_sub"}
     assert first[f"claude:{_SESSION}:msg_sub"].tokens_out == 70
     call = first[f"claude:{_SESSION}:msg_1"]
-    assert (call.tokens_in, call.cache_read, call.cache_write_5m) == (140, 100, 30)
+    assert call.usage == UsageReading(140, 5, cache_read=100, cache_write_5m=30)
 
     assert _take(reader, home) == {}
     _append(main, [_claude("msg_2", 8)])
     assert set(_take(reader, home)) == {f"claude:{_SESSION}:msg_2"}
+
+
+def test_cache_writes_that_disagree_with_their_lifetimes_are_no_reading(tmp_path: Path) -> None:
+    home = RecordHome("claude_code", tmp_path / "claude")
+    usage = {
+        "input_tokens": 100,
+        "output_tokens": 10,
+        "cache_creation_input_tokens": 50,
+        "cache_creation": {"ephemeral_5m_input_tokens": 30, "ephemeral_1h_input_tokens": 0},
+    }
+    row = _claude("msg_1", 10)
+    row["message"] = {"id": "msg_1", "model": "claude-opus-5-6", "usage": usage}
+    _append(project_record_path(home.provider_home, tmp_path / "work", _SESSION), [row])
+
+    [call] = _take(CallReader(), home).values()
+
+    assert isinstance(call.usage, Unpriced)
+    assert call.usage.cause == "bad_usage"
 
 
 def test_a_claude_session_resumed_in_another_folder_is_read_in_both(tmp_path: Path) -> None:
@@ -175,12 +195,7 @@ def test_codex_calls_follow_child_threads_and_a_moved_rollout(tmp_path: Path) ->
         f"codex:{_CHILD}:resp_c1": "gpt-6.2-sol",
     }
     call = first[f"codex:{_SESSION}:resp_1"]
-    assert (call.tokens_in, call.cache_read, call.cache_write, call.tokens_reasoning) == (
-        400,
-        300,
-        50,
-        7,
-    )
+    assert call.usage == UsageReading(400, 20, 7, cache_read=300, cache_write=50)
 
     # The parent gains no row while the child works on.
     _append(child, [_codex_usage("resp_c2", 31)])
@@ -251,4 +266,4 @@ def test_antigravity_calls_include_compaction_cancelled_rows_and_sub_agents(
         f"agy:{_SESSION}:{offsets[3]}": "gemini-4-neon",
         f"agy:{_CHILD}:0": "gemini-helium",
     }
-    assert {call.tokens_in for call in calls.values()} == {250}
+    assert {call.usage for call in calls.values()} == {UsageReading(250, 9, cache_read=200)}

@@ -62,10 +62,9 @@ provider default) is validated against the selected model's declared options.
 `validate_effort` preserves supported values and rejects unsupported or unknown
 strings at build time; it never substitutes another graded effort.
 
-Streaming / usage_metadata: providers attach `usage_metadata` on the final
-chunk; `AIMessageChunk += chunk` accumulation in `meiva_harness/agent/graph/llm/node.py::llm_node`
-is followed by `message_chunk_to_message` to preserve usage; an assert before
-entering state guards that metadata is not empty.
+Usage: every provider's class mixes in `BilledChat`, which keeps the checked reading of a call's usage
+on the reply (`usage_of`); a streamed reply gets it with one last chunk. LangChain's `usage_metadata`
+stays empty.
 """
 
 from __future__ import annotations

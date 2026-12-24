@@ -13,21 +13,19 @@ def log_llm_usage(
     msg: AIMessage,
     model: str,
     *,
-    agent_id: UUID | None,
+    agent_id: UUID,
     catalog: ModelCatalog,
     now: datetime,
     latency_ms: float | None = None,
     decode_ms: float | None = None,
     priced_at: datetime | None = None,
     usage_kind: str = "agent",
-) -> tuple[int, float] | None:
+) -> None:
     """Log LangChain-standardized usage for one completed agent LLM call.
 
     `agent_id` is required accounting identity supplied by the completed turn.
     """
-    if agent_id is None:
-        raise ValueError("agent LLM usage requires an explicit agent id")
-    return log_usage_from_message(
+    log_usage_from_message(
         msg,
         model,
         catalog=catalog,

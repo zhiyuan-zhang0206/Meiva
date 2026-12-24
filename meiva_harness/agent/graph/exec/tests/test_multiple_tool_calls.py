@@ -21,6 +21,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
@@ -37,6 +38,7 @@ from meiva_harness.agent.graph.exec.tests.process_inputs import (
 )
 from meiva_harness.agent.state import AgentState, build_agent_state
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 
 
@@ -426,7 +428,7 @@ def _ai_with_two_content_tool_uses() -> AIMessage:
             {"name": "execute_code", "args": {"code": first_code}, "id": "call_00"},
         ],
         response_metadata={"stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
 
 
@@ -454,7 +456,7 @@ async def test_exec_node_feeds_back_when_code_key_missing() -> None:
         content=[],
         tool_calls=[{"name": "execute_code", "args": {"foo": "bar"}, "id": "call_88"}],
         response_metadata={"stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
     state = AgentState(messages=[ai])
 

@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -41,10 +40,15 @@ class OpenAIServiceTier(StrEnum):
     PRIORITY = "priority"
 
 
-def served_speed(metadata: Mapping[str, object]) -> InferenceSpeed:
+def served_speed(service: str | None) -> InferenceSpeed | None:
     """GPT-5.6 reports priority for Fast; ramp-rate downgrades report default."""
-    tier = OpenAIServiceTier(metadata.get("service_tier"))
-    return InferenceSpeed.STANDARD if tier == OpenAIServiceTier.DEFAULT else InferenceSpeed.FAST
+    match service:
+        case OpenAIServiceTier.DEFAULT:
+            return InferenceSpeed.STANDARD
+        case OpenAIServiceTier.FAST | OpenAIServiceTier.PRIORITY:
+            return InferenceSpeed.FAST
+        case _:
+            return None
 
 
 def build(ctx: BuildContext) -> BaseChatModel:
@@ -52,7 +56,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     summary}` returns the reasoning summary as a canonical block; a
     caller disabling thinking drops to effort "none". (The Chat
     Completions path returns zero reasoning.)"""
-    from langchain_openai import ChatOpenAI
+    from meiva_harness.lm.compat.provider_sdks.openai_chat import OpenAIChat
 
     # Direct construction keeps this SDK-specific path explicit.
     api_key = ctx.keys.require("OPENAI_API_KEY")
@@ -87,7 +91,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     gpt_reasoning: dict[str, str] = (
         {"effort": gpt_effort} if thinking_disabled else {"effort": gpt_effort, "summary": "auto"}
     )
-    return ChatOpenAI(
+    return OpenAIChat(
         model=(ctx.spec.fast_of if ctx.spec and ctx.spec.fast_of else ctx.model),
         api_key=SecretStr(api_key),
         use_responses_api=True,

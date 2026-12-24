@@ -1,6 +1,6 @@
 """Cross-provider normalization of the LLM terminal (finish/stop) reason.
 
-LangChain (core 1.4) standardizes tool_calls, usage_metadata, content_blocks,
+LangChain (core 1.4) standardizes tool_calls, content_blocks,
 and exposes response_metadata["model_provider"], but does NOT normalize the
 finish/stop reason — each provider keeps its own key + vocabulary:
 

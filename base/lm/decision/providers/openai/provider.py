@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TypeGuard
 
+from base.lm.decision.billed import billed_input_tokens
 from base.lm.decision.http import post_json
 from base.lm.decision.provider import DecisionProviderContribution
 from base.lm.decision_types import (
@@ -46,7 +47,7 @@ class DecisionsBinding:
             "questions": [_wire_question(qid, q) for qid, q in questions.items()],
         }
         body = await post_json(self._ctx, url=ENDPOINT, api_key=self._api_key, payload=payload)
-        tokens = _input_tokens(body)
+        tokens = billed_input_tokens(body)
         try:
             return DecisionResult(_parse_answers(body, questions), tokens)
         except DecisionResponseError as exc:
@@ -108,14 +109,6 @@ def _array(value: object, what: str) -> list[object]:
     if not _is_object_list(value):
         raise DecisionResponseError(f"Decisions response: {what} is not an array")
     return value
-
-
-def _input_tokens(body: Mapping[str, object]) -> int:
-    usage = body.get("usage")
-    tokens = usage.get("input_tokens") if _is_str_dict(usage) else None
-    if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < 0:
-        raise DecisionResponseError("Decisions response carries no valid usage.input_tokens")
-    return tokens
 
 
 def _number(value: object, what: str) -> float:

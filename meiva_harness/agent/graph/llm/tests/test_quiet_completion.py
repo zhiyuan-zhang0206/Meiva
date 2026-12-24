@@ -5,6 +5,7 @@ import random
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.tests.langgraph_views import command_update
 from meiva_harness.agent.graph.llm.node import llm_node
@@ -16,6 +17,7 @@ from meiva_harness.agent.graph.llm.tests.llm_support import (
 )
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.usage_reading import reading_kwargs, usage_of
 
 
 # meiva:note
@@ -30,12 +32,7 @@ from meiva_harness.lm.catalog import ModelCatalog
                 {"type": "text", "text": "", "phase": "final_answer"},
             ],
             response_metadata={"model_provider": "openai", "status": "completed"},
-            usage_metadata={
-                "input_tokens": 56_341,
-                "output_tokens": 14,
-                "total_tokens": 56_355,
-                "output_token_details": {"reasoning": 8},
-            },
+            additional_kwargs=reading_kwargs(UsageReading(56_341, 14, 8)),
         ),
     ],
     ids=["empty", "openai-empty-final"],
@@ -70,7 +67,7 @@ async def test_completion_after_tool_result_ends_without_forced_output(
     final = messages[0]
     assert isinstance(final, AIMessage)
     assert final.content == reply.content
-    assert final.usage_metadata == reply.usage_metadata
+    assert usage_of(final) == usage_of(reply)
     assert not final.tool_calls
     assert len(model.scripts) == 1
     assert not loguru_records.events("silent_idle")
