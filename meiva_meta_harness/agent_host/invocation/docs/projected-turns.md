@@ -65,6 +65,10 @@ no gap. A closed turn whose status, result or origin differs, or whose record na
 an input the projection never linked, still records a gap, and so does a new record
 turn that mixes unowned inputs with inputs another turn owns.
 
+An interrupted turn is not final: its session can still go on with it. Every read of the record
+brings it again, and the projector writes it only when the record says something else about it than
+the stored turn. An unchanged record therefore writes no timeline row.
+
 A replay preserves an existing reply item and its timeline sequence. A projected
 reply's `created_at` is its record turn's end time, so a turn first projected long
 after it ran keeps its original time. Live drafts answer through the session reader.
@@ -74,7 +78,7 @@ teaches the reader a kind of turn that it skipped before. Such a turn is history
 directly before the first row of the turns that ended after it, and the user's read position moves
 down with the rows it covers. The turn therefore makes no chat unread, notifies nobody, shows no
 hidden Agent, and does not ask the Agent to resend a reply. When no later turn was read, the turn
-is the newest one and its reply is new.
+is the newest one and its reply is new. Making room for such a turn rewrites each later row once.
 
 ## Entry points
 
