@@ -108,8 +108,8 @@ async def serve_peer_worker(
     home: Path,
     image: LoadedCommit,
     stop: asyncio.Event,
+    ready: Callable[[], None],
     *,
-    poll_s: float,
     user: UserRelay | None,
     extra_routes: tuple[PeerRoute | StreamPeerRoute, ...] = (),
 ) -> None:
@@ -130,7 +130,7 @@ async def serve_peer_worker(
         home,
         image,
         stop,
+        ready,
         routes,
-        poll_s=poll_s,
         cluster_token_digest=cluster_token_digest,
     )

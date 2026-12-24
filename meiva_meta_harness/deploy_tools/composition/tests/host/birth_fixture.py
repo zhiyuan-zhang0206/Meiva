@@ -377,7 +377,7 @@ async def _start_peer_node(
             2,
             Lock(),
         ),
-        admit_started(active, name, user),
+        admit_started(active, {}, name, user),
         _NoWake(),
     )
     record_hosted(writes.node.host_db, *(entry.agent for entry in state.config.agents))

@@ -498,6 +498,64 @@ def test_fleet_status_stop_start_and_ordering() -> None:
         assert by_node["mini"].status == "skipped"
 
 
+def test_a_reply_names_what_is_degraded_only_when_something_is() -> None:
+    """A CLI of the release before the field refuses an unknown one; on a healthy host it reads
+    every reply."""
+    reply = RootLifecycleReply(node="mini", ok=True, action="start", stopped_or_started=())
+    assert "degraded" not in _JSON_DICT.validate_json(reply.model_dump_json())
+    down = reply.model_copy(update={"degraded": ("web: down",)})
+    assert _JSON_DICT.validate_json(down.model_dump_json())["degraded"] == ["web: down"]
+
+
+def test_a_host_whose_core_serves_is_ok_and_named_with_what_is_down(tmp_path: Path) -> None:
+    targets = _targets()
+    line = "browser: port in use"
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        node = {"127.0.0.1": "mini", "10.0.0.2": "air"}.get(request.url.host, "studio")
+        degraded = (line,) if node == "air" else ()
+        path = request.url.path
+        if path == ROOT_STATUS_PATH:
+            body = _status_reply(node, web_healthy=node != "studio")
+            if degraded:
+                body["degraded"] = list(degraded)
+        elif path == ROOT_STAGE_PATH:
+            release = request.headers[ROOT_RELEASE_ID_HEADER]
+            body = RootStageReply(node=node, ok=True, release_id=release, sha="a" * 40).model_dump(
+                mode="json"
+            )
+        elif path == ROOT_ACTIVATE_PATH:
+            body = RootActivateReply(
+                node=node,
+                ok=True,
+                release_id="rel-aaaaaaaaaa",
+                current_release="rel-aaaaaaaaaa",
+                previous_release=None,
+                restarted_services=("host",),
+                degraded=degraded,
+            ).model_dump(mode="json")
+        else:
+            body = RootLifecycleReply(
+                node=node, ok=True, action="start", stopped_or_started=(), degraded=degraded
+            ).model_dump(mode="json")
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        client = RootControlClient(client=http)
+        status = fleet_status(targets, client)
+        started = fleet_start(targets, client, RootLifecycleRequest())
+        updated = fleet_update(targets, client, archive=_dummy_archive(tmp_path))
+    assert status.ok and started.ok and updated.ok
+    assert [host.status for host in status.hosts] == ["healthy", "degraded", "degraded"]
+    assert status.summary == "1/3 host(s) healthy; degraded: air (1), studio (1)"
+    assert status.hosts[2].degraded == ("web: it does not serve /login",)
+    for result in (started, updated):
+        by_node = {host.node: host for host in result.hosts}
+        assert by_node["air"].status == "degraded" and by_node["air"].degraded == (line,)
+        assert by_node["studio"].degraded == ()
+        assert result.summary is not None and result.summary.endswith("; degraded: air (1)")
+
+
 def test_fleet_update_aborts_on_stage_failure_and_supports_stage_only(tmp_path: Path) -> None:
     targets = _targets()
     archive = _dummy_archive(tmp_path)

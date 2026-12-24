@@ -11,6 +11,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.api_contracts.host.status import HostAttentionSummary
+from base.db.sqlite.schema import SchemaVersionError
 from base.db.sqlite.write import WriteConnectionRejectedError
 from base.log import logger
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
@@ -126,8 +127,9 @@ class HostAttentionService:
     mint_span_id: Callable[[], str] | None = None
     default_timezone: str | tzinfo | None = None
 
-    def initialize(self) -> None:
-        """Create or upgrade the send store. The user's own record is kept for good."""
+    def open(self) -> None:
+        """Create or upgrade the send store; until this succeeds the sends of that time are not
+        counted. The user's own record is kept for good."""
         USER_SENDS_DB.ensure(self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S)
 
     def record_user_send(self, agent_uuid: UUID, at: datetime | None = None) -> None:
@@ -140,8 +142,8 @@ class HostAttentionService:
                     "INSERT INTO user_sends (agent_uuid, sent_at) VALUES (?, ?)",
                     (str(agent_uuid), format_utc_us(sent_at)),
                 )
-        except (OSError, SQLiteError, WriteConnectionRejectedError):
-            logger.warning("Unable to record user send for attention summary")
+        except (OSError, SQLiteError, WriteConnectionRejectedError, SchemaVersionError) as error:
+            logger.warning("Unable to record user send for attention summary: {}", error)
 
     def _store_focus(self, request: AttentionFocusIn) -> None:
         if self.mint_span_id is None:
@@ -168,6 +170,16 @@ class HostAttentionService:
         return 202, b'{"accepted":true}', "application/json"
 
     def read(
+        self, since: datetime, until: datetime
+    ) -> tuple[tuple[FocusSpan, ...], tuple[UserSendRow, ...]] | None:
+        """The user's focus and sends; None while a store does not open, which is not "none"."""
+        try:
+            return self._read(since, until)
+        except (OSError, SQLiteError, WriteConnectionRejectedError, SchemaVersionError) as error:
+            logger.warning("Unable to read the user's attention: {}", error)
+            return None
+
+    def _read(
         self, since: datetime, until: datetime
     ) -> tuple[tuple[FocusSpan, ...], tuple[UserSendRow, ...]]:
         with USER_SENDS_DB.read(self.turn_db, timeout_s=_ATTENTION_TIMEOUT_S) as conn:

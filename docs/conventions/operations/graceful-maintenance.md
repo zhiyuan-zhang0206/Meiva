@@ -12,10 +12,12 @@ Merging a PR does not deploy it ([runbook](../runbook.md)).
 - `meiva update` then asks the Host to stop admitting turns and waits for running turns (up to
   120 seconds; `--force` skips the wait), points `current` at the release, reloads Agent Host,
   Web and the installed release sidecars, and checks the host commit, sidecar processes and Web.
-  Web must own the loopback listener from the target release's `ui/web` directory and return
-  HTTP 200 on `/login`. A failure leaves `current`, `previous` and the units as they are and
-  reports the services restarted so far; the repository has no rollback command (see the
-  [runbook](../runbook.md#updating-a-networked-cluster)).
+  Only a Host whose core does not serve fails the update: it leaves `current`, `previous` and
+  the units as they are; the repository has no rollback command (see the
+  [runbook](../runbook.md#updating-a-networked-cluster)). Web, a sidecar or a bridge that does
+  not work is listed as degraded, and so is what the Host itself reports. Web works when it owns
+  the loopback listener from the target release's `ui/web` directory and returns HTTP 200 on
+  `/login`.
 - `meiva fleet status` reports each host's releases and health.
 
 When the host job has been unloaded, activation bootstraps it after switching

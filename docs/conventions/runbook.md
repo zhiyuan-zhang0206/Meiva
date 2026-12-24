@@ -294,16 +294,20 @@ safeguard applies from the following update.
 Activation drains running turns, switches `current` and reloads the installed
 release LaunchAgents (Agent Host, Web and repo-backed sidecars) on every release,
 including a release with no service source changes. Open tool connections can be
-interrupted and PTY sessions end on update. The updater checks the Host's expected
-commit and waits for the sidecars to run. Web must return HTTP 200 from loopback
-`/login` (default `http://127.0.0.1:8290/login`), the Web LaunchAgent must own
-that listener, and its working directory must be the target release's `ui/web`.
+interrupted and PTY sessions end on update. The update fails only when the Host's
+core does not serve the expected commit on its control port. Everything beside the
+core is checked too, and what does not work is listed as **degraded** while the update
+succeeds: side services of the Host, Agents it left out, Web, sidecars and bridges
+([why](../decisions/runtime/processes/startup/2026-12-24-only-the-core-can-fail-a-host.md)).
+Web works when it returns HTTP 200 from loopback
+`/login` (default `http://127.0.0.1:8290/login`), the Web LaunchAgent owns
+that listener, and its working directory is the target release's `ui/web`.
 Quiesce can report `drained=false` with HTTP 200 and activation can still proceed.
 The [Bridge](../../meiva_meta_harness/external_bridge/README.md) LaunchAgent is
 installed once per machine by `meiva bridge install`.
 
 Each Host writes its activation status to
-`state/deploy-runs/<release>.json`, and a Host that passes every check prunes old
+`state/deploy-runs/<release>.json`, and a Host whose core serves prunes old
 releases. **A failed update stops where it is.** Nothing in the repository restores
 the previous release: no rollback, no commit window and no database backup. A
 failed remote Host skips the local activation, so the fleet can be mixed-version
@@ -311,6 +315,12 @@ until the user repairs it. The command exits nonzero and prints each Host's
 result; `--json` adds the release pointers. An `activate_failed` result can also
 mean that the reply was lost or the CLI's wait expired while `meiva-root` kept
 working. Read `meiva fleet status` and the Host's deploy-run record before acting.
+Run `meiva` from the newest release in the fleet: an older CLI refuses a reply with a
+field it does not know, and reports a Host that serves as `unreachable` or failed.
+
+`meiva update --ref <commit>` refuses a commit that `current` or `previous` selects. To
+go back to the content of the release before, commit that content again (a revert) and
+update to the new commit.
 
 Manual recovery is an out-of-repo procedure on the failed Host: read
 `state/deploy-runs/<release>.json`, point `current` back at the `previous` release,

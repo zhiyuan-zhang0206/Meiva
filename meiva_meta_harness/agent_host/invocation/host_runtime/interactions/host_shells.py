@@ -5,8 +5,8 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager, suppress
+from collections.abc import Callable, Generator, Iterable
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +17,8 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.db.sqlite.schema import SchemaVersionError
+from base.db.sqlite.write import WriteConnectionRejectedError
 from base.host.boundary.untyped import object_of, object_sequence
 from base.paths import run_dir
 from meiva.support.host_sdk import (
@@ -55,6 +57,16 @@ class ShellNotFoundError(LookupError): ...
 
 
 class ShellExpiredError(ValueError): ...
+
+
+class ShellStoreUnavailableError(RuntimeError):
+    """This Host cannot read or write its shells now, so nothing was started or changed."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(
+            f"shell sessions are unavailable on this machine ({why}); "
+            "the Host keeps trying to open their store, so try again later"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,6 +254,12 @@ WHERE released_at IS NULL
 """
 
 
+# meiva:note
+# The shells of this Host's Agents and the store that names them. The store is beside the core: the
+# Host serves while it cannot be opened, and until `open` succeeds every call here raises
+# `ShellStoreUnavailableError`. Nothing about a running command is lost meanwhile. It runs in the
+# PTY service and writes its exit into its own log, where the first sweep after the store opens
+# finds it and tells the Agent.
 class HostShells:
     def __init__(
         self,
@@ -256,12 +274,26 @@ class HostShells:
         self._home = home
         self._now = now
         self._db_path = home / "state" / "shells.sqlite3"
-        self._db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with suppress(OSError):
-            self._db_path.parent.chmod(0o700)
-        SHELLS_DB.ensure(self._db_path, darwin=writes.node.darwin, timeout_s=writes.node.timeout_s)
+        self._closed_because: str | None = "their store is not open yet"
         self._backend = backend
         self._token_factory = token_factory
+
+    def open(self) -> None:
+        """Create or upgrade the store; the calls here work once this returns."""
+        node = self._writes.node
+        try:
+            self._db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with suppress(OSError):
+                self._db_path.parent.chmod(0o700)
+            SHELLS_DB.ensure(self._db_path, darwin=node.darwin, timeout_s=node.timeout_s)
+        except (Exception, SchemaVersionError) as error:
+            self._closed_because = f"{type(error).__name__}: {error}"
+            raise
+        self._closed_because = None
+
+    def require_open(self) -> None:
+        if self._closed_because is not None:
+            raise ShellStoreUnavailableError(self._closed_because)
 
     @property
     def db_path(self) -> Path:
@@ -280,14 +312,32 @@ class HostShells:
         return backend
 
     def _write_tx(self) -> AbstractContextManager[Connection]:
-        return SHELLS_DB.write(
-            self._db_path,
-            darwin=self._writes.node.darwin,
-            timeout_s=self._writes.node.timeout_s,
+        return self._transaction(
+            SHELLS_DB.write(
+                self._db_path,
+                darwin=self._writes.node.darwin,
+                timeout_s=self._writes.node.timeout_s,
+            )
         )
 
     def _read_tx(self) -> AbstractContextManager[Connection]:
-        return SHELLS_DB.read(self._db_path, timeout_s=self._writes.node.timeout_s)
+        return self._transaction(
+            SHELLS_DB.read(self._db_path, timeout_s=self._writes.node.timeout_s)
+        )
+
+    @contextmanager
+    def _transaction(self, store: AbstractContextManager[Connection]) -> Generator[Connection]:
+        self.require_open()
+        try:
+            with store as conn:
+                yield conn
+        except (
+            FileNotFoundError,
+            SQLiteError,
+            WriteConnectionRejectedError,
+            SchemaVersionError,
+        ) as error:
+            raise ShellStoreUnavailableError(f"{type(error).__name__}: {error}") from error
 
     def allocate(
         self,
@@ -472,7 +522,7 @@ class HostShells:
                         (str(agent), now_iso),
                     ).fetchall()
                 )
-        except (OSError, SQLiteError):
+        except ShellStoreUnavailableError:
             return ()
         return tuple(_decode_row(item).to_wire() for item in rows)
 
@@ -495,7 +545,7 @@ class HostShells:
                         (json.dumps([str(agent) for agent in agents]), now_iso),
                     ).fetchall()
                 )
-        except (OSError, SQLiteError):
+        except ShellStoreUnavailableError:
             return {}
         counted = (_row_tuple(row) for row in rows)
         return {UUID(str(agent)): int(str(count)) for agent, count in counted}
@@ -619,6 +669,8 @@ class HostShells:
             _ = self._pty_backend().kill_session(pty_name, graceful=False)
 
     def sweep_once(self) -> int:
+        """Settle every shell that ended. One Agent whose database takes no notice now keeps its
+        shell open for a later sweep and does not hold up the others."""
         open_rows = self._open_rows()
         if not open_rows:
             return 0
@@ -626,8 +678,16 @@ class HostShells:
         live = self._list_live_pty_names()
         handled = 0
         for row in open_rows:
-            if self._sweep_row(row, now=now, live=live):
-                handled += 1
+            try:
+                handled += self._sweep_row(row, now=now, live=live)
+            except ShellStoreUnavailableError:
+                raise
+            except NotCurrentHostError as error:
+                _log.debug("Shell %s of agent %s waits: %s", row.session_id, row.agent, error)
+            except Exception:
+                _log.warning(
+                    "Shell %s of agent %s is not settled", row.session_id, row.agent, exc_info=True
+                )
         return handled
 
     def _sweep_row(self, row: _StoredShell, *, now: datetime, live: set[str] | None) -> bool:
@@ -682,11 +742,14 @@ class HostShells:
             return True
         return False
 
-    async def sweep_loop(self, stop: asyncio.Event, *, interval_s: float = 2.0) -> None:
+    async def serve(
+        self, stop: asyncio.Event, up: Callable[[], None], *, interval_s: float = 2.0
+    ) -> None:
+        """Open the store, say so through `up`, and settle ended shells until `stop`; raises when
+        the store fails, and serving again opens it again."""
+        await asyncio.to_thread(self.open)
+        up()
         while not stop.is_set():
-            try:
-                _ = await asyncio.to_thread(self.sweep_once)
-            except Exception:
-                _log.warning("Host shell sweep failed", exc_info=True)
+            _ = await asyncio.to_thread(self.sweep_once)
             with suppress(TimeoutError):
                 _ = await asyncio.wait_for(stop.wait(), timeout=interval_s)

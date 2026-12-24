@@ -20,6 +20,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
+    ShellStoreUnavailableError,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
@@ -162,6 +163,11 @@ class SourceHost:
                 report(f"the Agent is already on {target_node}")
                 return
             move = entry.moving
+            why = self.workers.writes.unstarted.get(agent)
+            if why is not None and not why.readable:
+                if move is None:
+                    raise MoveRefusedError(f"its database did not open: {why.reason}")
+                raise _unfinished(move, f"the Agent's database did not open: {why.reason}")
             if move is None:
                 move = await self._send(entry, target_node, message, target, report)
             elif (move.target, move.message) != (target_node, message):
@@ -220,6 +226,11 @@ class SourceHost:
         refusal = await asyncio.to_thread(self._refusal, entry, target_node, sessions)
         if refusal is not None:
             raise MoveRefusedError(refusal)
+        # Before anything of the Agent is stopped: the move ends its shells and says which ran.
+        try:
+            self.shells.require_open()
+        except ShellStoreUnavailableError as error:
+            raise MoveRefusedError(str(error)) from error
         size = await asyncio.to_thread(self._size, entry, sessions)
         effective = workers.harness.store.effective(agent, workers.harness.store.pin(agent))
         reply = await target.check(

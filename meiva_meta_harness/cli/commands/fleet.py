@@ -35,6 +35,7 @@ def format_operation_result(result: FleetOperationResult, *, as_json: bool) -> s
             f"{host.node:<{node_width}}  {host.endpoint:<{endpoint_width}}  "
             f"{host.status:<{status_width}}  {host.detail}"
         )
+        lines.extend(f"  does not work: {line}" for line in host.degraded)
     if result.summary:
         lines.append(result.summary)
     return "\n".join(lines)

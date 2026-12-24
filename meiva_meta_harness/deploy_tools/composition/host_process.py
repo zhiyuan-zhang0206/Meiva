@@ -11,9 +11,9 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
+from base.daemon.side_services import SideServices
 from base.lm.harness.session import BackgroundItem
 from base.paths import memory_dir
-from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import BuiltinSchedule
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -34,9 +34,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule
     HostScheduleDatabases,
     HostScheduleSink,
     build_schedule_service,
-    reconcile_builtins_at_start,
-    release_builtins,
-    run_schedule_engine,
     script_launch,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.capability import (
@@ -160,9 +157,8 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostSchedulesService,
 )
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
-from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
-from meiva_meta_harness.browser_http.server import BrowserListenerConfig, maybe_start_browser_server
+from meiva_meta_harness.browser_http.server import BrowserListenerConfig, serve_browser
 from meiva_meta_harness.deploy_tools.composition.roster_streams import (
     changes_publisher,
     compose_roster_streams,
@@ -170,11 +166,10 @@ from meiva_meta_harness.deploy_tools.composition.roster_streams import (
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.fleet.activity import activity_peer_route, pull_activity
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
-from meiva_meta_harness.fleet.aliases import FleetAliasSync
 from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.host_status import HostStatusPeer
-from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute
-from meiva_meta_harness.fleet.runtime import PeerWorker, serve_peer_worker, start_peer_worker
+from meiva_meta_harness.fleet.listener import PeerRoute
+from meiva_meta_harness.fleet.runtime import PeerWorker, start_peer_worker
 from meiva_meta_harness.fleet.schedules import bind_schedule_peers
 from meiva_meta_harness.fleet.user.conversation import ConversationEndpoint
 from meiva_meta_harness.fleet.user.file_stream import FileEndpoint
@@ -183,6 +178,12 @@ from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 
 from .births import start_births
 from .create_agent import compose_create_agent_service
+from .host_side_services import (
+    side_health,
+    start_browser,
+    start_peer_listener,
+    start_side_services,
+)
 from .inherited import compose_inherited_memory
 from .moves import compose_moves
 from .nesting import nested_agent_writer
@@ -221,20 +222,6 @@ def _host_notifications(
         monotonic=monotonic,
     )
     return notifications, link
-
-
-async def _reconcile_builtins(
-    process: HostProcess, writes: HostLocalWrites
-) -> tuple[BuiltinSchedule, ...]:
-    builtins = await asyncio.to_thread(release_builtins, process.schedules)
-    await asyncio.to_thread(
-        reconcile_builtins_at_start,
-        writes,
-        builtins,
-        timezone=process.system_timezone if isinstance(process.system_timezone, str) else None,
-        now=process.clock.now(),
-    )
-    return builtins
 
 
 def _combined_schedule_work(
@@ -326,9 +313,7 @@ async def serve_host(
         )
         delivery = AgentMessageDelivery(writes) if peer is None else peer.delivery
         watch = ConversationStreams()
-        shells = await asyncio.to_thread(
-            partial(HostShells, writes, home, process.clock.now, token_factory=process.read_nonce)
-        )
+        shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         lifecycle = LifecycleAccess(shells=shells)
         sdk = await _start_sdk(
             serving,
@@ -433,7 +418,7 @@ def bridge_model_persister(
     return persist
 
 
-async def _schedule_engine(
+def _schedule_engine(
     process: HostProcess,
     registry: HostRegistry,
     writes: HostLocalWrites,
@@ -449,7 +434,6 @@ async def _schedule_engine(
             process.schedules,
             sdk_socket=sdk.path,
             agent_workspace=registry.workspaces.__getitem__,
-            builtins=await _reconcile_builtins(process, writes),
         ),
         process.clock.now,
         timers=process.clock.timers,
@@ -566,7 +550,7 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
-        engine = await _schedule_engine(process, registry, writes, workers, delivery, sdk)
+        engine = _schedule_engine(process, registry, writes, workers, delivery, sdk)
         mcp_bridge, mcp_router, local_mcp_router = build_external_mcp_router(
             local_node=config.node,
             darwin=process.darwin,
@@ -708,17 +692,6 @@ async def _run_live_services(
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, local_api, quiesce, delivery_service
         )
-        server = await start_health_server(
-            "agent_host",
-            config.port,
-            home=home,
-            image=process.image,
-            auth_digests=frozenset({process.local_token_digest}),
-            # The move command answers as a stream, so it is not one of the bytes routes.
-            extra_routes={**extra_routes, **moves.local_route()},
-            body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
-        )
-        _ = listeners.push_async_callback(stop_health_server, server)
         local_conversation = LocalConversation(
             writes,
             watch,
@@ -741,38 +714,36 @@ async def _run_live_services(
             process,
             balances.read_stored,
         )
-        await maybe_start_browser_server(
-            tasks,
-            listeners,
-            _updating_browser(process, quiesce),
-            extra_routes,
-            mcp_router=mcp_router,
-            local_mcp_router=local_mcp_router,
-            clock=process.clock,
-            open_conversation=(conversation or local_conversation).open,
-            open_roster=roster_streams.open,
-            open_file=files.open,
-        )
-        _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
-        _start_host_background(
-            tasks,
-            workers,
-            provisioned,
+        side = start_side_services(
+            SideServices(tasks, stop, config.poll_s),
+            process,
             shells,
+            usage,
             live_status,
             mcp_bridge.hub,
             engine,
+            writes,
             alias_sync,
-            stop,
+            timezone=_timezone_name(process),
         )
-
-        async def local_activity(query: ActivityRequest) -> ActivitySnapshot:
-            snapshot = partial(usage.activity.snapshot, running=delivery_service.running_count)
-            return await read_local_activity(snapshot, query)
-
-        if conversation is not None:
-            _start_peer_tasks(
-                tasks,
+        browsing = start_browser(
+            side,
+            _updating_browser(process, quiesce),
+            partial(
+                serve_browser,
+                routes=extra_routes,
+                stop=stop,
+                mcp_router=mcp_router,
+                local_mcp_router=local_mcp_router,
+                clock=process.clock,
+                open_conversation=(conversation or local_conversation).open,
+                open_roster=roster_streams.open,
+                open_file=files.open,
+            ),
+        )
+        if peer is not None and conversation is not None:
+            start_peer_listener(
+                side,
                 peer,
                 home,
                 process,
@@ -781,7 +752,7 @@ async def _run_live_services(
                 (
                     *sched_peer,
                     ancestor_peer,
-                    activity_peer_route(config.node, writes.node.known_hosts, local_activity),
+                    _activity_route(writes, usage, delivery_service),
                     alias_sync.route(),
                     *create_agent_peers,
                     conversation.route(),
@@ -790,55 +761,38 @@ async def _run_live_services(
                     *moves.peer_routes(),
                 ),
             )
+        server = await start_health_server(
+            "agent_host",
+            config.port,
+            home=home,
+            image=process.image,
+            auth_digests=frozenset({process.local_token_digest}),
+            # The move command answers as a stream, so it is not one of the bytes routes.
+            extra_routes={**extra_routes, **moves.local_route()},
+            # Every side service is named by now, so whoever reads this sees all of them.
+            extra=lambda: side_health(side, writes),
+            body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
+        )
+        _ = listeners.push_async_callback(stop_health_server, server)
+        workers.start_active(provisioned.bridge_agents | provisioned.cloud_agents)
+        _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         await serve_until(stop)
         _ = quiesce.begin()
         delivery_service.wake_all()
+        # Browsers are let go before the streams and routes that answer them.
+        _ = await asyncio.gather(*browsing)
         await listeners.aclose()
         inbox.stop()
 
 
-def _start_host_background(
-    tasks: asyncio.TaskGroup,
-    workers: BirthWorkers,
-    provisioned: ProvisionedHost,
-    shells: HostShells,
-    live_status: HostStatusService,
-    hub: EventHub,
-    engine: HostScheduleEngine,
-    alias_sync: FleetAliasSync,
-    stop: asyncio.Event,
-) -> None:
-    workers.start_active(provisioned.bridge_agents | provisioned.cloud_agents)
-    _ = tasks.create_task(shells.sweep_loop(stop))
-    _ = tasks.create_task(live_status.run(stop))
-    _ = tasks.create_task(hub.run_webhook_worker(stop))
-    _ = tasks.create_task(run_schedule_engine(engine, stop))
-    _ = tasks.create_task(alias_sync.run(stop))
+def _activity_route(
+    writes: HostLocalWrites, usage: HostUsageServices, delivery_service: DeliveryService
+) -> PeerRoute:
+    async def local_activity(query: ActivityRequest) -> ActivitySnapshot:
+        snapshot = partial(usage.activity.snapshot, running=delivery_service.running_count)
+        return await read_local_activity(snapshot, query)
 
-
-def _start_peer_tasks(
-    tasks: asyncio.TaskGroup,
-    peer: PeerWorker | None,
-    home: Path,
-    process: HostProcess,
-    stop: asyncio.Event,
-    user: UserRelay | None,
-    extra_routes: tuple[PeerRoute | StreamPeerRoute, ...],
-) -> None:
-    if peer is None:
-        return
-    poll_s = process.config.poll_s
-    _ = tasks.create_task(
-        serve_peer_worker(
-            peer,
-            home,
-            process.image,
-            stop,
-            poll_s=poll_s,
-            user=user,
-            extra_routes=extra_routes,
-        )
-    )
+    return activity_peer_route(writes.node.local_node, writes.node.known_hosts, local_activity)
 
 
 async def _start_sdk(

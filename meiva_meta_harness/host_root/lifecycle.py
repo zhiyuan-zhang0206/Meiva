@@ -6,8 +6,10 @@ import logging
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
+from base.api_contracts.host.health import HostHealth
 from base.api_contracts.host.root import (
     RootActivateReply,
     RootActivateRequest,
@@ -32,6 +34,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 from meiva_meta_harness.host_deploy import (
     ActivateSpec,
+    BesideCore,
     Clock,
     DeployResult,
     HealthProbe,
@@ -130,11 +133,29 @@ def _link_name(link: Path) -> str | None:
     return None if target is None else target.name
 
 
-def _host_health(config: RootConfig, effects: RootEffects) -> bool:
-    urls = [f"http://127.0.0.1:{config.local_port}/healthz"]
-    if config.deploy.browser_port != config.local_port:
-        urls.append(f"http://127.0.0.1:{config.deploy.browser_port}/healthz")
-    return all(effects.probe_health(url, 2.0)[0] for url in urls)
+def _host_health(config: RootConfig, effects: RootEffects) -> HostHealth | None:
+    return effects.probe_health(f"http://127.0.0.1:{config.local_port}/healthz", 2.0)
+
+
+def _host_services_down(config: RootConfig, effects: RootEffects) -> tuple[str, ...]:
+    health = _host_health(config, effects)
+    return ("host: it does not answer",) if health is None else health.services_down()
+
+
+def _agents_left_out(config: RootConfig, effects: RootEffects) -> tuple[str, ...]:
+    health = _host_health(config, effects)
+    return () if health is None else health.agents_left_out()
+
+
+def _not_running(name: str, ref: ServiceRef, effects: RootEffects) -> tuple[str, ...]:
+    running = effects.supervisor.status(ref).state is ServiceState.RUNNING
+    return () if running else (f"{name}: it is not running",)
+
+
+def _web_down(config: RootConfig, effects: RootEffects) -> tuple[str, ...]:
+    if _web_health(config, effects):
+        return ()
+    return (f"web: it does not serve /login on port {config.deploy.web_port}",)
 
 
 def _web_health(config: RootConfig, effects: RootEffects) -> bool:
@@ -176,16 +197,26 @@ def get_root_status(
         _service_state(unit.label, unit.label, effects=effects)
         for unit in discover_bridges(config.agents_dir)
     )
+    host = _host_health(config, effects)
+    web_healthy = "web" in services_map and _web_health(config, effects)
+    degraded = [
+        f"{one.name}: it is not running"
+        for one in (*services, *bridges)
+        if not one.running and one.name not in {"host", "web"}
+    ]
+    if host is not None:
+        degraded += [*host.services_down(), *host.agents_left_out()]
     return RootStatusReply(
         node=config.node,
         root_pid=root_pid,
         root_sha=root_sha,
         current_release=_link_name(layout.current_link),
         previous_release=_link_name(layout.previous_link),
-        host_healthy=_host_health(config, effects),
-        web_healthy="web" in services_map and _web_health(config, effects),
+        host_healthy=host is not None,
+        web_healthy=web_healthy,
         services=services,
         bridges=bridges,
+        degraded=tuple(degraded),
     )
 
 
@@ -283,35 +314,18 @@ def stop_services(
     )
 
 
-def _start_single_unit(
-    kind: str,
-    label: str,
-    config: RootConfig,
-    req: RootLifecycleRequest,
-    *,
-    effects: RootEffects,
-) -> None:
+def _start_unit(label: str, config: RootConfig, effects: RootEffects) -> ServiceRef:
     ref = ServiceRef(label, effects.uid)
-    unit_path = config.agents_dir / f"{label}.plist"
-    effects.supervisor.start(ref, unit_path=unit_path)
-    if kind == "host":
-        if not _wait_until(
-            lambda: _host_health(config, effects), timeout_s=req.health_timeout_s, effects=effects
-        ):
-            raise RuntimeError("host health probe failed after start")
-    elif kind == "web":
-        if not _wait_until(
-            lambda: _web_health(config, effects),
-            timeout_s=req.web_health_timeout_s,
-            effects=effects,
-        ):
-            raise RuntimeError(f"web did not serve /login on port {config.deploy.web_port}")
-    elif not _wait_until(
-        lambda r=ref: effects.supervisor.status(r).state is ServiceState.RUNNING,
-        timeout_s=req.health_timeout_s,
-        effects=effects,
+    effects.supervisor.start(ref, unit_path=config.agents_dir / f"{label}.plist")
+    return ref
+
+
+def _start_host(label: str, config: RootConfig, *, timeout_s: float, effects: RootEffects) -> None:
+    _ = _start_unit(label, config, effects)
+    if not _wait_until(
+        lambda: _host_health(config, effects) is not None, timeout_s=timeout_s, effects=effects
     ):
-        raise RuntimeError(f"{kind} ({label}) is not running after start")
+        raise RuntimeError("host health probe failed after start")
 
 
 def _start_order(
@@ -336,14 +350,30 @@ def start_services(
     *,
     effects: RootEffects,
 ) -> RootLifecycleReply:
-    """Start host, sidecars, web, and optional bridges, verifying health probes."""
+    """Start the Host, then sidecars, web and optional bridges. It fails when the Host's core does
+    not serve; what else does not work is in `degraded`."""
     started: list[str] = []
+    beside = BesideCore(effects.monotonic, effects.sleep)
     try:
         services = _discover_services(config)
         bridges = discover_bridges(config.agents_dir) if req.include_bridges else ()
         for kind, label in _start_order(services, bridges):
-            _start_single_unit(kind, label, config, req, effects=effects)
-            started.append(label)
+            if kind == "host":
+                _start_host(label, config, timeout_s=req.health_timeout_s, effects=effects)
+                beside.expect("host", partial(_host_services_down, config, effects))
+                started.append(label)
+                continue
+            name = label if kind == "bridge" else kind
+            with beside.step(name):
+                ref = _start_unit(label, config, effects)
+                started.append(label)
+                beside.expect(
+                    name,
+                    partial(_web_down, config, effects)
+                    if kind == "web"
+                    else partial(_not_running, name, ref, effects),
+                )
+        degraded = (*beside.settle(req.web_health_timeout_s), *_agents_left_out(config, effects))
     except Exception as exc:
         return RootLifecycleReply(
             node=config.node,
@@ -357,6 +387,7 @@ def start_services(
         ok=True,
         action="start",
         stopped_or_started=tuple(started),
+        degraded=degraded,
     )
 
 
@@ -371,28 +402,24 @@ def _switch_harness_current(config: RootConfig, commit_sha: str) -> None:
 
 def _activate_bridges(
     bridges: tuple[BridgeUnit, ...],
+    beside: BesideCore,
     *,
     python_bin: Path,
-    timeout_s: float,
     effects: RootEffects,
 ) -> tuple[str, ...]:
     restarted: list[str] = []
     for unit in bridges:
         ref = ServiceRef(unit.label, effects.uid)
-        updated = retarget_bridge_plist(unit, python_bin=python_bin)
-        effects.supervisor.install(UnitSpec(ref, unit.plist_path, updated, mode=unit.mode))
-        _ = effects.supervisor.reload(
-            ref,
-            unit_path=unit.plist_path,
-            timeout_s=_BRIDGE_RELOAD_TIMEOUT_S,
-        )
-        if not _wait_until(
-            lambda r=ref: effects.supervisor.status(r).state is ServiceState.RUNNING,
-            timeout_s=timeout_s,
-            effects=effects,
-        ):
-            raise RuntimeError(f"bridge {unit.label} is not running after reload")
-        restarted.append(unit.label)
+        with beside.step(unit.label):
+            updated = retarget_bridge_plist(unit, python_bin=python_bin)
+            effects.supervisor.install(UnitSpec(ref, unit.plist_path, updated, mode=unit.mode))
+            _ = effects.supervisor.reload(
+                ref,
+                unit_path=unit.plist_path,
+                timeout_s=_BRIDGE_RELOAD_TIMEOUT_S,
+            )
+            restarted.append(unit.label)
+            beside.expect(unit.label, partial(_not_running, unit.label, ref, effects))
     return tuple(restarted)
 
 
@@ -413,7 +440,6 @@ def _build_activate_spec(
         user_home=str(config.user_home),
         uid=uid,
         port=config.local_port,
-        browser_port=config.deploy.browser_port,
         web_port=config.deploy.web_port,
         host_label=config.deploy.host_label,
         web_label=config.deploy.web_label,
@@ -470,11 +496,12 @@ def _load_staged_release(
 def _run_host_activation(
     spec: ActivateSpec,
     effects: RootEffects,
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The services restarted, and what of them does not work."""
     result, restarted_services = effects.activate_host(spec, effects)
     if result.status != "active":
         raise RuntimeError(result.message)
-    return restarted_services
+    return restarted_services, result.degraded
 
 
 def activate_release(
@@ -487,6 +514,7 @@ def activate_release(
     layout = HostLayout(config.host_home)
     restarted_services: tuple[str, ...] = ()
     restarted_bridges: tuple[str, ...] = ()
+    beside = BesideCore(effects.monotonic, effects.sleep)
     release_id = req.release_id
     try:
         release_id, commit_sha, bridges, bridge_python = _load_staged_release(config, layout, req)
@@ -504,19 +532,18 @@ def activate_release(
             effective_force=effective_force,
             uid=effects.uid,
         )
-        restarted_services = _run_host_activation(spec, effects)
+        restarted_services, degraded = _run_host_activation(spec, effects)
         if bridges:
             restarted_bridges = _activate_bridges(
-                bridges,
-                python_bin=bridge_python,
-                timeout_s=req.health_timeout_s,
-                effects=effects,
+                bridges, beside, python_bin=bridge_python, effects=effects
             )
-            _prune_old_bridge_releases(
-                config,
-                current_release=_link_name(layout.current_link),
-                previous_release=_link_name(layout.previous_link),
-            )
+            with beside.step("removing old bridge releases"):
+                _prune_old_bridge_releases(
+                    config,
+                    current_release=_link_name(layout.current_link),
+                    previous_release=_link_name(layout.previous_link),
+                )
+            degraded = (*degraded, *beside.settle(req.web_health_timeout_s))
         _maybe_remove_staging(layout, release_id)
     except Exception as exc:
         return RootActivateReply(
@@ -537,6 +564,7 @@ def activate_release(
         previous_release=_link_name(layout.previous_link),
         restarted_services=restarted_services,
         restarted_bridges=restarted_bridges,
+        degraded=degraded,
     )
 
 

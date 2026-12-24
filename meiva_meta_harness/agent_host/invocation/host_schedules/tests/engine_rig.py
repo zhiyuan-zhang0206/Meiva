@@ -103,7 +103,7 @@ def make_rig(tmp_path: Path) -> Rig:
         node="mini",
         sdk_socket=tmp_path / "schedule.sock",
         work_root=tmp_path / "node-schedules",
-        builtins={"hello": release},
+        builtins=lambda: {"hello": release},
         agent_workspace=lambda agent: tmp_path / "workspaces" / str(agent),
     )
     engine = HostScheduleEngine(databases, sink, launch, clock, SYSTEM_TIMERS)

@@ -26,7 +26,6 @@ from base.api_contracts.conversation.live_chat import (
 from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    not_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     one_per_key,
@@ -251,7 +250,7 @@ class HostLocalAPI:
         hosted = (await asyncio.to_thread(self.writes.read_hosted, (agent,))).get(agent)
         if hosted is None or not hosted.active:
             return None
-        return _error_answer(503, str(not_started(agent, self.node)))
+        return _error_answer(503, str(self.writes.not_started(agent)))
 
     async def scoped(self, raw: bytes) -> JSONAnswer:
         request = parse_scoped_user(raw)

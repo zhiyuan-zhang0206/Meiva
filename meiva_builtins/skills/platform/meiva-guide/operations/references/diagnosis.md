@@ -43,10 +43,21 @@ Each playbook: symptoms, checks, likely causes, response. Sizes and dates are il
 - Response: attribute the exact consumer and use the smallest lifecycle operation that
   fits. Verify actual progress afterward.
 
+### Something beside the core is degraded
+
+- Symptoms: `meiva fleet status` says `degraded`; the web page, peers, background shells, schedules or
+  one Agent does not work while the rest does.
+- Checks: the `does not work:` lines, or `side_services` and `unstarted_agents` in
+  `:18281/healthz`; `Side service ... is degraded` in `logs/host.jsonl` has the traceback.
+- Causes: a taken port, a database file that cannot be opened or is of another release.
+- Response: remove the cause. A side service comes back by itself within seconds; an Agent that was
+  left out starts at the next restart of the Host. Its data is untouched.
+
 ### Connectivity / port conflicts
 
 - Symptoms: host will not start, `:18281/healthz` refused, a peer shows offline while
-  Tailscale is up.
+  Tailscale is up. Only the control port `:18281` keeps a host from starting; a taken browser or peer
+  port is degraded.
 - Checks: `lsof -nP -iTCP:8280 -iTCP:18281 -iTCP:18282 -iTCP:8290 -sTCP:LISTEN`;
   `tailscale status`; the tails of `logs/host.jsonl` and `logs/agent-host.err.log`; `meiva fleet status`.
 - Causes: a stale or duplicate process holding a port, an unloaded LaunchAgent, a peer

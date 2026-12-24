@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from typing import Final, NamedTuple, Protocol
 from uuid import UUID
 
@@ -106,8 +107,9 @@ class ScriptLaunch:
     sdk_socket: Path
     # The workspace an agent is registered with now; raises `LookupError` for an unknown agent.
     agent_workspace: Callable[[UUID], Path]
-    # The release's built-in scripts by name, for rows whose `script_ref` is `builtin:<name>`.
-    builtins: Mapping[str, Path] = field(default_factory=dict[str, Path])
+    # Reads the release's built-in scripts by name, for rows whose `script_ref` is
+    # `builtin:<name>`. Read at each fire, so a list that cannot be read fails only such a fire.
+    builtins: Callable[[], Mapping[str, Path]] = field(default=dict[str, Path])
 
 
 # One script run: the agent that owns the schedule (None for the node's), its id and its slot.
@@ -180,29 +182,48 @@ class HostScheduleEngine:
     _told: set[tuple[ScheduleScope, int]] = field(
         default_factory=set[tuple[ScheduleScope, int]], init=False
     )
+    # Why the runs an earlier host left in a scope are not ended yet. Such a scope starts no
+    # script: the earlier run of the same schedule may still be alive.
+    _unrecovered: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
 
     # ---- lifecycle -------------------------------------------------------------------------
 
     def recover(self) -> None:
-        for scope in (None, *self.databases.active_agents()):
+        """End what an earlier host left running. A scope that cannot be read now is left for the
+        next rescan or its next script, whichever comes first, and holds up no other scope."""
+        with self._lock:
+            scopes = (None, *self.databases.active_agents())
+            self._unrecovered = dict.fromkeys(scopes, "not looked at yet")
+            self._rescan_at = None
+            self._recover_rest()
+
+    def _recover_rest(self) -> None:
+        for scope in tuple(self._unrecovered):
             try:
                 self._recover_scope(scope)
-            except (LookupError, OSError) as exc:
+            except Exception as exc:
+                self._unrecovered[scope] = f"{type(exc).__name__}: {exc}"
                 _log.warning("Script runs of %s are not recovered: %s", scope or "this node", exc)
+            else:
+                del self._unrecovered[scope]
 
     # meiva:note
     # A run of an earlier host is ended only if its claim proves the process is still that run:
     # after a reboot, or on another machine, the same pid is somebody else's.
     def _recover_scope(self, scope: ScheduleScope) -> None:
-        records = self._records(scope)
+        try:
+            records = self._records(scope)
+        except LookupError:
+            # An Agent without a workspace here, such as a cloud session, never ran a script here.
+            return
         for directory in records.root.glob("*/"):
             pid = claimed_process(directory, self.launch.node)
             if pid is not None:
                 _ = stop(ProcessKind.SCHEDULE, pid, timers=self.timers)
             clear_claim(directory)
         for run in records.running():
-            self._finish(scope, run, RunState.INTERRUPTED, "host restarted")
+            self._record_end(scope, run, RunState.INTERRUPTED, "host restarted")
 
     def stop(self) -> None:
         with self._lock:
@@ -214,6 +235,7 @@ class HostScheduleEngine:
     def release(self, agent: UUID) -> None:
         with self._lock:
             _ = self._due.pop(agent, None)
+            _ = self._unrecovered.pop(agent, None)
             self._interrupt([slot for slot in self._runs if slot.owner == agent], "agent moved")
             # Its directory says whether it was told; it may succeed elsewhere and come back.
             self._told = {told for told in self._told if told[0] != agent}
@@ -251,8 +273,14 @@ class HostScheduleEngine:
             return _IDLE
         return min(_IDLE, max(0.2, (min(heads) - now).total_seconds()))
 
+    def reload(self) -> None:
+        """Read every schedule again now: rows changed that this engine did not write."""
+        with self._lock:
+            self._rescan_at = None
+        self.wake()
+
     def _rescan(self, now: datetime) -> None:
-        self._rescan_at = now + RESCAN
+        self._recover_rest()
         self._hold.clear()
         self._paused.clear()
         due: dict[ScheduleScope, datetime | None] = {}
@@ -269,6 +297,8 @@ class HostScheduleEngine:
             if head is not None:
                 due[agent] = head
         self._due = due
+        # Only now: a rescan that failed is due again at the next tick.
+        self._rescan_at = now + RESCAN
 
     def _transaction(self, scope: ScheduleScope) -> AbstractContextManager[Connection]:
         if scope is None:
@@ -340,7 +370,7 @@ class HostScheduleEngine:
         ref = row.script_ref
         if ref is None or not ref.startswith(BUILTIN_PREFIX):
             raise ValueError(f"unsupported script reference: {ref!r}")
-        script = self.launch.builtins.get(ref.removeprefix(BUILTIN_PREFIX))
+        script = self.launch.builtins().get(ref.removeprefix(BUILTIN_PREFIX))
         if script is None:
             raise ValueError(f"built-in {ref!r} is not in the running release")
         return script.read_text(encoding="utf-8")
@@ -375,7 +405,14 @@ class HostScheduleEngine:
             launch_facts=facts,
         )
 
+    def _require_recovered(self, scope: ScheduleScope) -> None:
+        if scope in self._unrecovered:
+            self._recover_rest()
+        if (reason := self._unrecovered.get(scope)) is not None:
+            raise RuntimeError(f"the script runs of an earlier host are not ended yet: {reason}")
+
     def _start_script(self, slot: ScheduleRun, row: ScheduleRow, now: datetime) -> None:
+        self._require_recovered(slot.owner)
         text = self._script_text(row)
         workdir = self._directory(slot.owner, row.id)
         workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -409,13 +446,17 @@ class HostScheduleEngine:
     def _finish(
         self, scope: ScheduleScope, run: RunRow, state: RunState, error: str | None
     ) -> None:
-        ended = replace(run, state=state, error=error, finished_at=self.now())
         try:
-            records = self._records(scope)
-            records.finish(ended)
-            clear_claim(records.root / str(run.schedule_id))
-        except (LookupError, OSError) as exc:
+            self._record_end(scope, run, state, error)
+        except (LookupError, OSError, SQLiteError) as exc:
             _log.warning("The end of a run of schedule %s is lost: %s", run.schedule_id, exc)
+
+    def _record_end(
+        self, scope: ScheduleScope, run: RunRow, state: RunState, error: str | None
+    ) -> None:
+        records = self._records(scope)
+        records.finish(replace(run, state=state, error=error, finished_at=self.now()))
+        clear_claim(records.root / str(run.schedule_id))
 
     def _observe_runs(self, now: datetime) -> None:
         for slot, run in list(self._runs.items()):

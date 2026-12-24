@@ -10,7 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+from pydantic import ValidationError
 
+from base.api_contracts.host.health import HostHealth
 from base.host import atomic_io
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -57,6 +59,7 @@ def write_deploy_status(
         "current_target": result.current_target,
         "previous_target": result.previous_target,
         "message": result.message,
+        "degraded": list(result.degraded),
         "updated_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
     }
     if extra:
@@ -116,22 +119,17 @@ def default_probe_url(url: str, timeout_s: float = 2.0) -> bool:
     return response.status_code == 200
 
 
-def default_health_probe(url: str, timeout_s: float = 2.0) -> tuple[bool, str | None]:
+def default_health_probe(url: str, timeout_s: float = 2.0) -> HostHealth | None:
     try:
         response = httpx.get(url, timeout=timeout_s, trust_env=False)
     except httpx.HTTPError:
-        return False, None
+        return None
     if not (200 <= response.status_code < 300):
-        return False, None
+        return None
     try:
-        parsed = object_of(json.loads, response.content)
-    except ValueError:
-        return True, None
-    if is_object_dict(parsed):
-        sha = parsed.get("sha")
-        if isinstance(sha, str) and sha:
-            return True, sha
-    return True, None
+        return HostHealth.model_validate_json(response.content)
+    except ValidationError:
+        return None
 
 
 def default_disk_free_bytes(path: Path) -> int:

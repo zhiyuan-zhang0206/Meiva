@@ -3,9 +3,10 @@
 import asyncio
 import os
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import MappingProxyType
 
 import httpx
 import pytest
@@ -35,6 +36,8 @@ async def booted_host(
     *,
     browser: int | None = None,
     account: Path | None = None,
+    options: tuple[str, ...] = (),
+    env: Mapping[str, str] = MappingProxyType({}),
 ) -> AsyncGenerator[httpx.AsyncClient]:
     """Serve `home` in the user account `account`, or in an account whose home it also is."""
     origin = f"http://127.0.0.1:{port if browser is None else browser}"
@@ -54,6 +57,7 @@ async def booted_host(
             "--config",
             str(config),
             *browser_args,
+            *options,
             stdout=output,
             stderr=asyncio.subprocess.STDOUT,
             env={
@@ -61,6 +65,7 @@ async def booted_host(
                 "PATH": os.defpath,
                 "MEIVA_HOME": str(home),
                 "MEIVA_CONFIG_FETCH": "skip",
+                **env,
             },
         )
         try:

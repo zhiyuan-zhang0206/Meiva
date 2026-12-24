@@ -1,0 +1,218 @@
+"""A real Host process whose core serves while something beside the core cannot start."""
+
+import asyncio
+import json
+import socket
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+from pydantic import TypeAdapter
+
+from base.api_contracts.host.health import HostHealth, SideServiceHealth
+from meiva_meta_harness.deploy_tools.composition.tests.host.boot_fixture import (
+    TOKEN,
+    booted_host,
+    write_bootstrap,
+)
+from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import (
+    bulk_agent,
+    seeded_home,
+)
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from meiva_meta_harness.storage.schemas.host import HOST_DB
+from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
+
+
+def _home(tmp_path: Path, port: int, *, agents: int = 0) -> tuple[Path, Path]:
+    """A home and its bootstrap file, with `agents` active Agents."""
+    request, seeded = seeded_home(tmp_path.resolve(), agents=agents, active=agents)
+    _ = meiva_token_file(request.home).write_text(TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+    write_bootstrap(request.config, seeded.model_copy(update={"port": port}))
+    return request.home.resolve(), request.config
+
+
+async def _health(client: httpx.AsyncClient) -> HostHealth:
+    reply = await client.get("/healthz")
+    assert reply.status_code == 200, reply.text
+    return HostHealth.model_validate_json(reply.content)
+
+
+async def _service(client: httpx.AsyncClient, name: str, state: str) -> SideServiceHealth:
+    """The side service `name` once it is in `state`."""
+    async with asyncio.timeout(30):
+        while True:
+            (found,) = [one for one in (await _health(client)).side_services if one.name == name]
+            if found.state == state:
+                return found
+            await asyncio.sleep(0.05)
+
+
+async def test_a_host_serves_without_its_attention_store_and_opens_it_once_it_can(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port)
+    store = home / "turn-activity.sqlite3"
+    _ = store.write_bytes(b"this is not a database" * 100)
+
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        found = await _service(client, "attention", "degraded")
+        assert found.reason is not None and "not a database" in found.reason
+
+        store.unlink()
+        assert (await _service(client, "attention", "up")).reason is None
+
+
+async def test_a_host_serves_while_its_built_in_schedules_cannot_be_reconciled(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port)
+    host_db = home / "state" / "host.db"
+    with HOST_DB.write(host_db, darwin=False, timeout_s=5) as conn:
+        _ = conn.execute(
+            "CREATE TRIGGER refuse_schedules BEFORE INSERT ON schedules "
+            "BEGIN SELECT RAISE(ABORT, 'no schedule fits'); END"
+        )
+
+    async with booted_host(home, config, unused_tcp_port, "host.log", env={"TZ": "UTC"}) as client:
+        found = await _service(client, "built-in schedules", "degraded")
+        assert found.reason is not None and "no schedule fits" in found.reason
+        # Every other schedule fires.
+        _ = await _service(client, "schedules", "up")
+
+        with closing(sqlite3.connect(host_db, timeout=5)) as conn:
+            _ = conn.execute("DROP TRIGGER refuse_schedules")
+        _ = await _service(client, "built-in schedules", "up")
+
+
+async def test_a_host_serves_while_its_browser_port_is_taken_and_listens_once_it_is_free(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    port, browser = unused_tcp_port_factory(), unused_tcp_port_factory()
+    home, config = _home(tmp_path, port)
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", browser))
+        other.listen()
+        async with booted_host(
+            home, config, port, "host.log", options=("--browser-port", str(browser))
+        ) as client:
+            found = await _service(client, "browser", "degraded")
+            assert found.reason is not None and f"127.0.0.1:{browser}" in found.reason
+
+            other.close()
+            _ = await _service(client, "browser", "up")
+            answer = await client.get(f"http://127.0.0.1:{browser}/healthz")
+            assert answer.status_code == 200
+
+
+async def test_a_host_serves_while_its_port_for_other_hosts_is_taken(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    port, peers = unused_tcp_port_factory(), unused_tcp_port_factory()
+    home, config = _home(tmp_path, port)
+    bootstrap = TypeAdapter(dict[str, object]).validate_json(config.read_text())
+    _ = config.write_text(
+        json.dumps({**bootstrap, "peer": {"port": peers, "endpoints": {}}}), encoding="utf-8"
+    )
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", peers))
+        other.listen()
+        async with booted_host(home, config, port, "host.log") as client:
+            _ = await _service(client, "other Hosts", "degraded")
+            other.close()
+            _ = await _service(client, "other Hosts", "up")
+            assert (await client.get(f"http://127.0.0.1:{peers}/healthz")).status_code == 200
+
+
+async def test_a_background_command_that_ends_while_the_shell_store_is_closed_is_still_reported(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port, agents=1)
+    agent, store = bulk_agent(0), home / "state" / "shells.sqlite3"
+    log = tmp_path / "build.log"
+    _ = log.write_text("compiled\n[exit 3]\n")
+    SHELLS_DB.ensure(store, darwin=False, timeout_s=5)
+    now = datetime.now(UTC)
+    with SHELLS_DB.write(store, darwin=False, timeout_s=5) as conn:
+        _ = conn.execute(
+            "INSERT INTO agent_shells (agent_uuid, session_id, pty_name, label, cwd, created_at, "
+            "expires_at, is_background, notify_policy, log_path, completion_token) "
+            "VALUES (?, 0, 'gone', 'build', ?, ?, ?, 1, 'always', ?, 'token')",
+            (
+                str(agent),
+                str(tmp_path),
+                now.isoformat(),
+                (now + timedelta(hours=1)).isoformat(),
+                str(log),
+            ),
+        )
+    _set_version(store, 99)
+
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        found = await _service(client, "shells", "degraded")
+        assert found.reason is not None and "SQLite schema version 99" in found.reason
+        assert _shell_notices(home, agent) == []
+
+        _set_version(store, SHELLS_DB.version)
+        _ = await _service(client, "shells", "up")
+        async with asyncio.timeout(30):
+            while not (notices := _shell_notices(home, agent)):
+                await asyncio.sleep(0.05)
+    (notice,) = notices
+    assert "'build' finished with exit code 3" in notice
+
+
+def _set_version(database: Path, version: int) -> None:
+    with closing(sqlite3.connect(database, timeout=5)) as conn:
+        _ = conn.execute(f"PRAGMA user_version = {version}")
+
+
+def _shell_notices(home: Path, agent: UUID) -> list[str]:
+    database = home / "state" / "agents" / str(agent) / "agent.db"
+    with AGENT_DB.read(database, timeout_s=5) as conn:
+        rows = conn.execute(
+            "SELECT content FROM host_inbox WHERE operation_key LIKE 'shell-bg-complete:%'"
+        ).fetchall()
+    return [content for (content,) in TypeAdapter(list[tuple[str]]).validate_python(rows)]
+
+
+async def _open_chat(client: httpx.AsyncClient, agent: UUID) -> httpx.Response:
+    """What the user gets who opens the Agent's chat."""
+    return await client.post(
+        "/host-local/user-scoped",
+        json={"action": "timeline", "agent": str(agent), "values": {"agent": str(agent)}},
+    )
+
+
+async def test_one_agent_whose_database_has_no_step_to_this_release_stays_out_alone(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port, agents=2)
+    broken, fine = bulk_agent(0), bulk_agent(1)
+    database = home / "state" / "agents" / str(broken) / "agent.db"
+    database.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(database)) as conn:
+        _ = conn.executescript("CREATE TABLE legacy (id INTEGER); PRAGMA user_version = 3;")
+    before = database.read_bytes()
+
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        (unstarted,) = [
+            one for one in (await _health(client)).unstarted_agents if one.agent == broken
+        ]
+        assert "SQLite schema version 3" in unstarted.reason
+
+        roster = await client.post("/host-local/roster", json={})
+        assert roster.status_code == 200, roster.text
+        assert str(fine) in roster.text and str(broken) not in roster.text
+
+        answer = await _open_chat(client, broken)
+        assert answer.status_code == 503
+        assert "has not started it" in answer.text and "SQLite schema version 3" in answer.text
+    assert database.read_bytes() == before
+    assert [path.name for path in database.parent.iterdir()] == ["agent.db"]

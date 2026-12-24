@@ -16,6 +16,7 @@ from meiva_meta_harness.agent_host.invocation.external.harness_skills import (
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalBoot,
     HostLocalWrites,
+    NotStarted,
     admit_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
@@ -148,18 +149,19 @@ async def prepare_host(
     user = OriginPrincipal(f"user:{config.cluster}")
 
     known_hosts = peer_names | {config.node}
+    unstarted: dict[UUID, NotStarted] = {}
     boot = HostLocalBoot(
         config.cluster,
         known_hosts,
         _SQLITE_TIMEOUT_S,
-        admit_started(active, config.node, user),
+        admit_started(active, unstarted, config.node, user),
         inbox,
         lambda _: {},
     )
 
     writer = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
     signals = ClientInboxSignals(mcp_hub, loop, WatchedSet[UUID](writer.changes.mark))
-    writes = replace(writer, notify_delivery=signals.committed)
+    writes = replace(writer, notify_delivery=signals.committed, unstarted=unstarted)
     await asyncio.to_thread(
         ensure_existing_agent_dbs, writes, tuple(entry.agent for entry in config.agents)
     )

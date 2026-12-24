@@ -29,16 +29,20 @@ gives `None` for a missing file and for this state and still refuses every other
 repair the schema. `ensure` and `migrate_existing` run the owner's declared
 steps and stamp the new version in one transaction. A starting Host migrates
 `state/host.db` before its first read, and each existing `agent.db` when it
-opens that Agent. There are no compatibility readers or `IF NOT EXISTS` shims.
+opens that Agent. An `agent.db` that has no path to this release, or whose step fails, leaves out
+that Agent alone: it is not started, takes and sends no message, its file stays as it is, and
+`/healthz` and the rollout say why. When this happens to every Agent, the release is wrong and the Host
+does not start. There are no compatibility readers or `IF NOT EXISTS` shims.
 
 The host initializes `state/agents/<uuid>/agent.db` with `AGENT_DB` at agent activation. The
 schema and version commit together. Provisioning treats an existing version-checked file as
 initialized. An `agent.db` that a killed Host left without a committed schema holds nothing: the
 next start deletes it with a warning and activation creates it again.
 
-The host initializes `turn-activity.sqlite3` at activity startup. The host also
-initializes `state/shells.sqlite3` and `state/runtime-overrides.sqlite3`
-when it constructs `HostShells` and `RuntimeStore`. The persistent browser
+The host initializes `turn-activity.sqlite3` at activity startup and
+`state/runtime-overrides.sqlite3` when it constructs `RuntimeStore`. `state/shells.sqlite3` and the
+store of user sends belong to side services: the Host serves while one cannot be opened, and tries
+it again. The persistent browser
 session store initializes its configured file (by default
 `state/node-browser-sessions.sqlite3`).
 The Meiva Harness process initializes `state/agents/<uuid>/meiva_harness.db` and
