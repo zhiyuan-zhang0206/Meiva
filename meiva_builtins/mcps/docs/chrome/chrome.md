@@ -18,14 +18,17 @@ user clicked in the desktop app, and comes to the front.
 
 The external CLI harnesses mount the tools directly, from one list
 (`agent_host/invocation/provider/desktop_mcps.py`): Claude Code and Antigravity get `chrome` and
-`computer-use`. Codex gets `chrome` only, because it keeps its own computer use for desktop apps and
+`computer-use`. Codex gets `chrome` only (as `meiva_chrome`, so that a server named `chrome` in
+the user's Codex config cannot collide with it), because it keeps its own computer use for desktop apps and
 is told not to use its built-in browser. Claude Code starts with `--no-chrome`, which turns off
 Claude in Chrome on the user's daily browser. Each mounted bridge carries its Agent id, so those
 pages are tab-grouped and expire like any other.
 
 The node's `host.json` `deploy.sidecars` decides what is mounted (`browser` for `chrome`,
 `computer-mcp` for `computer-use`), and the opening text follows the same decision. Whether the
-service is up at that moment does not matter. A CLI lists the tools early, and the bridge waits for
+service is up at that moment does not matter. On a Host with restricted permissions
+(`harness_skip_permissions` false) managed Agents do not have these tools: no harness CLI would get a
+call approved. A CLI lists the tools early, and the bridge waits for
 the service while it does:
 
 - Claude Code holds its first model request until the list arrives, at most 30 seconds. A service

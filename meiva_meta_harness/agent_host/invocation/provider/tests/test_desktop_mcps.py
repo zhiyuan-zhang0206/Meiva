@@ -199,7 +199,7 @@ def test_claude_mounts_both_desktop_tools_and_codex_only_chrome() -> None:
     argv = build_cli_args(claude.config, cli_path="claude")
     claude_servers = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
     assert sorted(claude_servers) == ["chrome", "computer-use"]
-    assert [server.name for server in codex.config.mcp_servers] == ["chrome"]
+    assert [server.name for server in codex.config.mcp_servers] == ["meiva_chrome"]
     assert "Shared Chrome" in (claude.config.system_prompt_append or "")
     assert bare.config.mcp_servers == ()
     assert "Shared Chrome" not in (bare.config.system_prompt_append or "")

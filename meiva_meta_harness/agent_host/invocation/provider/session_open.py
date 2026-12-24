@@ -80,6 +80,9 @@ def _desktop_servers(
     )
 
 
+# Codex merges a server with the same name in the user's config.toml into ours, and an HTTP one
+# there then stops the session from starting. So ours has a name of its own.
+_CODEX_CHROME = "meiva_chrome"
 # Codex keeps its own computer use for desktop apps, so it gets this instead of Meiva's.
 _CODEX_BROWSER_RULE = (
     " Do not use your built-in browser; your built-in computer use is fine for desktop apps, "
@@ -91,7 +94,7 @@ def provider_instructions(
     tools: HostToolLaunch | None,
     *,
     display_to_user: bool = True,
-    browser: bool = False,
+    browser: str | None = None,
     browser_rule_suffix: str = "",
 ) -> str | None:
     parts: list[str] = []
@@ -131,13 +134,13 @@ def provider_instructions(
         )
         if show_steps:
             parts.append(USER_MESSAGE_STEPS_REMINDER)
-    if tools is not None and browser:
-        parts.append(f"Shared Chrome\n{shared_chrome_rule('chrome')}{browser_rule_suffix}")
+    if tools is not None and browser is not None:
+        parts.append(f"Shared Chrome\n{shared_chrome_rule(browser)}{browser_rule_suffix}")
     return "\n\n".join(parts) or None
 
 
 def agy_sdk_note(
-    tools: HostToolLaunch | None, *, display_to_user: bool = True, browser: bool = False
+    tools: HostToolLaunch | None, *, display_to_user: bool = True, browser: str | None = None
 ) -> str | None:
     """How an Antigravity Agent reaches the SDK: the CLI has no system prompt to put it in."""
     instructions = provider_instructions(tools, display_to_user=display_to_user, browser=browser)
@@ -161,7 +164,9 @@ def open_host_claude_session(
         new_session_id=fresh,
         mcp_servers=_desktop_servers(config, environ),
         system_prompt_append=provider_instructions(
-            config.tools, display_to_user=config.display_to_user, browser=config.shared_browser
+            config.tools,
+            display_to_user=config.display_to_user,
+            browser="chrome" if config.shared_browser else None,
         ),
     )
     if config.model is not None:
@@ -179,11 +184,15 @@ def open_host_codex_session(config: HostHarnessConfig, clock: SessionClock) -> C
     environ = _provider_environment(config)
     settings = CodexConfig(
         # Chrome only: Codex keeps its built-in computer use (see `_CODEX_BROWSER_RULE`).
-        mcp_servers=tuple(s for s in _desktop_servers(config, environ) if s.name == "chrome"),
+        mcp_servers=tuple(
+            replace(s, name=_CODEX_CHROME)
+            for s in _desktop_servers(config, environ)
+            if s.name == "chrome"
+        ),
         developer_instructions=provider_instructions(
             config.tools,
             display_to_user=config.display_to_user,
-            browser=config.shared_browser,
+            browser=_CODEX_CHROME if config.shared_browser else None,
             browser_rule_suffix=_CODEX_BROWSER_RULE,
         ),
         cwd=config.workspace,

@@ -12,9 +12,13 @@ their opening text did not mention it; each CLI reached for a browser of its own
   behavior is described in [the Chrome document](../../../../meiva_builtins/mcps/docs/chrome/chrome.md#one-shared-chrome).
 - The daemon refuses what would disturb the user or leave the signed-in profile, and hides it from
   the catalog.
+- A tool is mounted and mentioned only where it can be used: the node's `host.json` configures the
+  service and `harness_skip_permissions` is true. Otherwise no CLI would get a call approved, and
+  Meiva does not approve browser actions on its own under restricted permissions.
 - **Codex differs.** Its built-in computer use stays on for desktop apps, so it does not mount
   Meiva's `computer-use`; its opening text also says not to use its built-in browser. Meiva passes no
-  flag that turns a Codex feature off.
+  flag that turns a Codex feature off. Its server is named `meiva_chrome`: Codex
+  merges a same-named server from the user's config into ours, which can stop the session.
 
 ## Alternatives rejected
 

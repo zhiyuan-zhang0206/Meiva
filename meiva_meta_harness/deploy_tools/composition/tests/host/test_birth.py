@@ -88,6 +88,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _RETRY_AGENT = UUID("0190a000-0000-7000-8000-000000000004")
@@ -147,6 +148,12 @@ def test_external_provider_permissions_follow_the_node_setting(
         {
             **node.model_dump(),
             "harness_skip_permissions": node_opt_in,
+            "deploy": LocalDeployConfig(
+                python_bin=tmp_path / "python",
+                uv_bin=tmp_path / "uv",
+                host_label="host",
+                host=HostUnitConfig(browser_session_db=tmp_path / "sessions.db"),
+            ),
             "agents": [agent.model_dump()],
         }
     )
@@ -160,6 +167,8 @@ def test_external_provider_permissions_follow_the_node_setting(
         input_settings=InputSettings(None, 0),
     )
     assert options.harness_skip_permissions is node_opt_in
+    # Tools a CLI would be refused are neither mounted nor promised.
+    assert (options.shared_browser, options.computer_service) == (node_opt_in, node_opt_in)
 
 
 def test_subscription_account_aliases_are_a_closed_provider_map(tmp_path: Path) -> None:
