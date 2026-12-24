@@ -39,15 +39,14 @@ HTTP(S) links. Production permits `'unsafe-inline'` only through CSP3's
 `style-src-attr`, because dynamic layout attributes require it; `script-src` stays
 nonce-only with no unsafe directive.
 
-The Agent Host browser port proxies page requests to Next.js, and the `/api`
-rewrite in `next.config.ts` covers a frontend served without it.
-The Agent Host browser port also relays the CSP and the static
-browser-security headers on the response, which is the public browser boundary.
+The web server is the only entry for pages. It sends the CSP and the static
+browser-security headers, and the `/api` rewrite in `next.config.ts` forwards API
+requests to the Host named by `MEIVA_NODE_GATEWAY_URL` at build time.
 
 ## Native shell (explicitly non-core)
 
 `ui/app/` is a thin Tauri 2 native host shell for macOS and Android. It loads
-this frontend from the Agent Host browser origin and adds only platform behavior (window/tray,
+this frontend from the web server and adds only platform behavior (window/tray,
 desktop auto-login/updater, Android onboarding, Keystore auto-login, and
 host-snapshot local notifications) across the typed `window.__MEIVA_APP__` bridge
 (`src/components/app/bridge.ts`). The web console remains the universal body and

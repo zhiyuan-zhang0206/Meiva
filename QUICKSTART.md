@@ -124,14 +124,13 @@ page is a second server, on port 8290, that forwards `/api` to the Host. It need
 checkout:
 
 ```bash
-export NODE_HOME="$HOME/.meiva/host"
-port=$(.venv/bin/python -c 'import json, sys; print(json.load(open(sys.argv[1]))["deploy"]["browser_port"])' "$NODE_HOME/host.json") &&
-  export MEIVA_NODE_GATEWAY_URL="http://127.0.0.1:$port" &&
-  cd ui/web && pnpm install --frozen-lockfile && pnpm run build && pnpm exec next start -H 127.0.0.1 -p 8290
+cd ui/web && pnpm install --frozen-lockfile
+export MEIVA_NODE_GATEWAY_URL=http://127.0.0.1:8280
+pnpm run build && pnpm exec next start -H 127.0.0.1 -p 8290
 ```
 
-`MEIVA_NODE_GATEWAY_URL` is the Host address the page forwards to. The build records it: without
-it every `/api` request answers 404, and after changing `browser_port` you have to build again.
+`MEIVA_NODE_GATEWAY_URL` is the Host the page forwards to, at the `browser_port` of Step 2. The
+build records it: without it every `/api` request answers 404, and a new port needs a new build.
 
 Then restart the host with `--browser-origin http://127.0.0.1:8290 --browser-origin
 http://localhost:8290` added to its command, and open <http://127.0.0.1:8290>. A browser on the
