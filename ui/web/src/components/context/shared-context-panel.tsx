@@ -33,8 +33,8 @@ const RESIZE_STEP_PX = 16;
 // meiva:note
 // The right panel is an Antigravity-style file viewer: one bar of tabs and controls aligned with
 // the conversation's header, a unified address/info bar beneath it, then the file preview on the
-// left and a resizable workspace file tree on the right: open on Files, folded away while a file or
-// document is on show until the path bar's toggle opens it (a right-side drawer on mobile).
+// left and a resizable workspace file tree on the right: always there on Files, and beside a file or
+// document for as long as the reader keeps it open (a right-side drawer on mobile).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect }: {
   metadata: LiveInspectorMetadata;
@@ -73,14 +73,10 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const effectiveInspecting = inspecting || !sharedContextAvailable;
   const showFiles = currentFile === undefined && browsing;
   const treeAvailable = Boolean(workspace && openWorkspace && !effectiveInspecting && (showFiles || currentFile !== undefined || maximized));
-  // The tree is open by default on Files only. The toggle flips that for what is on show, and
-  // anything else put on show starts from the default again.
-  const view = currentFile ? `${userScope}:${workspaceTabKey(currentFile)}` : `${userScope}:${showFiles ? "files" : "document"}`;
-  const [tree, setTree] = useState({ view, toggled: false });
-  if (tree.view !== view) setTree({ view, toggled: false });
-  const treeToggled = tree.view === view && tree.toggled;
-  // A phone's Files tab has nothing but the tree.
-  const treeVisible = treeAvailable && ((mobile && showFiles) || showFiles !== treeToggled);
+  const treeOpen = useWorkspaceFileStore((state) => state.treeOpen);
+  const setTreeOpen = useWorkspaceFileStore((state) => state.setTreeOpen);
+  // Files has nothing to show but the tree.
+  const treeVisible = treeAvailable && (showFiles || treeOpen);
   const activeTreeWidth = draggingWidth ?? storedTreeWidth;
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -146,7 +142,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     setStoredTreeWidth(clampFileTreeWidth(next, containerWidth));
   };
 
-  const toggleTree = () => setTree({ view, toggled: !treeToggled });
+  const toggleTree = () => setTreeOpen(!treeOpen);
   const showDocument = () => {
     setBrowsing(false);
     openWorkspace?.(undefined);
@@ -172,8 +168,8 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
   // Preserve browsing intent per agent scope so closing the last file tab opened from Files returns to Files.
   const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
-    // Picking the file already on show folds the tree away too.
-    if (path) setTree({ view, toggled: false });
+    // The tree stays as it is on screen. A phone's covers the file, so there it goes.
+    setTreeOpen(treeVisible && !mobile);
     openWorkspace?.(path, lines, source, via);
   };
   return (
@@ -199,7 +195,10 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
               try { name = decodeURIComponent(name); } catch { name = fileName(file.path); }
               return <ClosableFileTab key={key} path={file.path} name={name}
                 selected={currentFile !== undefined && workspaceTabKey(currentFile) === key}
-                onSelect={() => choose(file.path, file.lineRange, file.sourceItemId, file.via)}
+                onSelect={() => {
+                  if (mobile) setTreeOpen(false);
+                  openWorkspace?.(file.path, file.lineRange, file.sourceItemId, file.via);
+                }}
                 onClose={() => conversation.closeWorkspaceTab?.(file)} />;
             })}
           </ContextTabs>
@@ -215,7 +214,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           documentModifiedAt={document?.modified_at}
           choose={choose}
           treeVisible={treeVisible}
-          onToggleTree={treeAvailable && !(mobile && showFiles) ? toggleTree : undefined}
+          onToggleTree={treeAvailable && !showFiles ? toggleTree : undefined}
           onRefreshDocument={!showFiles && !currentFile ? () => docQuery.refetch() : undefined}
         />
       ) : <FixedDocumentPath documentModifiedAt={document?.modified_at} />)}
