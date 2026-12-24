@@ -14,8 +14,8 @@ _listeners: set[CommitListener] = set()
 
 @contextmanager
 def on_commit(listener: CommitListener) -> Generator[None]:
-    """Call `listener` with the database path after each commit that changed a row, on the thread
-    that committed. It must return at once and not raise."""
+    """Call `listener` with the database path after each commit that changed a row or the schema, on
+    the thread that committed. It must return at once and not raise."""
     _listeners.add(listener)
     try:
         yield

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Callable, Container, Generator, Mapping, MutableSet, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -245,53 +244,32 @@ class HostLocalNode:
     commit_gate: AbstractContextManager[object]
 
 
-type _FileStamp = tuple[int, int, int]
-type DatabaseStamp = tuple[_FileStamp, _FileStamp | None]
-
-
-def _file_stamp(path: str) -> _FileStamp | None:
-    try:
-        st = os.stat(path)  # noqa: PTH116 (the comment above `_db_stamp`)
-    except FileNotFoundError:
-        return None
-    return st.st_ino, st.st_mtime_ns, st.st_size
-
-
-# Strings, not `Path`: a roster takes thousands of these in one pass.
-def _db_stamp(database: str) -> DatabaseStamp | None:
-    main = _file_stamp(database)
-    if main is None:
-        return None
-    wal = _file_stamp(f"{database}-wal")
-    # A reader may create the WAL; an empty one holds nothing.
-    return main, None if wal is None or wal[2] == 0 else wal
-
-
 @dataclass(frozen=True, slots=True)
 class CachedRosterRow[Row]:
-    stamp: DatabaseStamp
+    version: int
     row: Row | None
 
 
 # meiva:note
-# A roster reader's memory of each agent.db, keyed by the database and WAL file stamps (inode,
-# mtime, size). Any writer, in this process or not, changes a stamp, so a changed Agent is read
-# again; an unchanged one (most of a host's thousands of finished workers) is not opened at all.
-# The stamp is taken before the read, so a write racing the read costs one more read, never a
-# stale row.
+# A roster reader's memory of each agent.db, good until the Host hears a commit to that database
+# (`Changes.version`). Asking the files instead takes two calls per Agent, and beside a thread that
+# parses a long record each call waits for the interpreter lock again: a list of a thousand
+# unchanged Agents then took over four seconds. The version is taken before the read, so a write
+# racing the read costs one more read, never a stale row. What another process writes to an agent.db
+# is not heard: it shows after the Host's own next commit to that database, or a restart.
 class RosterCache[Row]:
     def __init__(self) -> None:
         self._rows: dict[UUID, CachedRosterRow[Row]] = {}
         self._lock = Lock()
 
-    def get(self, agent: UUID, stamp: DatabaseStamp) -> CachedRosterRow[Row] | None:
+    def get(self, agent: UUID, version: int) -> CachedRosterRow[Row] | None:
         with self._lock:
             hit = self._rows.get(agent)
-        return hit if hit is not None and hit.stamp == stamp else None
+        return hit if hit is not None and hit.version == version else None
 
-    def put(self, agent: UUID, stamp: DatabaseStamp, row: Row | None) -> None:
+    def put(self, agent: UUID, version: int, row: Row | None) -> None:
         with self._lock:
-            self._rows[agent] = CachedRosterRow(stamp, row)
+            self._rows[agent] = CachedRosterRow(version, row)
 
 
 def not_started(agent: UUID, node: str) -> NotCurrentHostError:
@@ -389,8 +367,8 @@ class HostLocalWrites:
     ) -> Generator[Row]:
         """Each local Agent's projected row; a read path, so it never migrates a database.
 
-        With `cache`, an agent.db is opened only when it or its WAL changed since the cached read,
-        so a roster over thousands of finished workers costs file stats, not database opens.
+        With `cache`, an agent.db is opened only when it changed since the cached read, so a roster
+        over thousands of finished workers touches no file of theirs.
         `project` must then depend only on the database and on facts fixed for the Agent.
         """
         if agents:
@@ -410,10 +388,9 @@ class HostLocalWrites:
             found = rows.get(agent)
             if found is None:
                 continue
-            stamp = _db_stamp(f"{state}/{agent}/agent.db")
-            if stamp is None:
-                continue
-            if cache is not None and (hit := cache.get(agent, stamp)) is not None:
+            version = self.changes.version(f"{state}/{agent}/agent.db")
+            hit = None if cache is None or version is None else cache.get(agent, version)
+            if hit is not None:
                 row = hit.row
             else:
                 try:
@@ -423,8 +400,8 @@ class HostLocalWrites:
                         "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
                     )
                     continue
-                if cache is not None:
-                    cache.put(agent, stamp, row)
+                if cache is not None and version is not None:
+                    cache.put(agent, version, row)
             if row is not None:
                 yield agent, row
 
@@ -437,7 +414,7 @@ class HostLocalWrites:
     ) -> Row | None:
         with AGENT_DB.read_if_installed(database, timeout_s=self.node.timeout_s) as conn:
             if conn is None:
-                return None
+                raise NotCurrentHostError(f"agent {agent} has no database yet")
             return project(agent, conn, hosted)
 
     def activate(self, agent: UUID) -> None:
@@ -550,6 +527,10 @@ class HostLocalWrites:
             return None
         with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return read_alias(conn, sender)
+
+    def database_placed(self, agent: UUID) -> None:
+        """Say that the Agent's database file is another one now, which no commit tells."""
+        self.changes.mark(self._agent_database(agent))
 
     def _agent_database(self, agent: UUID) -> Path:
         database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"

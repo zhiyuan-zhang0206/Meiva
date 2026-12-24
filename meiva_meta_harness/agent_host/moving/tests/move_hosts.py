@@ -245,7 +245,11 @@ async def two_hosts(tmp_path: Path) -> AsyncGenerator[tuple[Machine, Machine]]:
         alpha.registry.register(entry)
         await alpha.workers.register(entry)
         try:
-            yield alpha, beta
+            with (
+                alpha.writes.changes.hear_commits(alpha.home / "state"),
+                beta.writes.changes.hear_commits(beta.home / "state"),
+            ):
+                yield alpha, beta
         finally:
             stop.set()
             for machine in (alpha, beta):

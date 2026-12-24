@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -21,7 +20,6 @@ from .node_fixture import (
     HOST_TOKEN,
     agent_list_when,
     learn_aliases,
-    read_agent_list,
     read_node_document,
     save_node_config,
     serve_fixture,
@@ -35,13 +33,15 @@ _GRANDCHILD = UUID("0190a000-0000-7000-8000-000000000003")
 _DUE = datetime(2099, 12, 13, 17, 0, tzinfo=UTC)
 
 
-def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
-    del alias, machine
-    # An enabled `at` schedule, a stopped one and a fired one (an `at` stops after it fires).
-    definitions: tuple[tuple[int, bool], ...] = ((17, True), (18, False), (20, False))
+async def _start_one_of_three(
+    client: httpx.AsyncClient, home: Path, agent: UUID, *, host: str
+) -> None:
+    """Three stopped `at` schedules, written past the Host, of which it then starts one itself: it
+    hears only its own commits."""
+    database = home / "state" / "agents" / str(agent) / "agent.db"
     trigger = ScheduleTrigger(kind="at", timezone="UTC", run_at=_DUE)
     with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
-        for schedule_id, enabled in definitions:
+        for schedule_id in (17, 18, 20):
             _ = insert_schedule(
                 conn,
                 NewSchedule(
@@ -50,14 +50,19 @@ def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
                     trigger=trigger,
                     action="message",
                     timeout_seconds=30,
-                    next_fire_at=_DUE if enabled else None,
+                    next_fire_at=None,
                     created_by=None,
-                    target_agent_uuid=str(AGENT),
+                    target_agent_uuid=str(agent),
                     message="PRIVATE_WAKE_TEXT",
                 ),
                 now=_DUE,
                 schedule_id=schedule_id,
             )
+    started = await client.post(
+        "/api/schedules/start",
+        json={"host": host, "scope": "local_agent", "id": 17, "scope_agent": str(agent)},
+    )
+    assert started.status_code == 200, started.text
 
 
 def _add_hidden_worker(
@@ -130,13 +135,6 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
         await _assert_worker_schedule(client, source, worker_node)
 
 
-async def _read_afresh(client: httpx.AsyncClient) -> httpx.Response:
-    """The list after rows were seeded past the Host, which hears only its own commits: wait out
-    the streams the last read left open, so every Host reads again."""
-    await asyncio.sleep(4)
-    return await read_agent_list(client, hosts=2)
-
-
 def _without_liveness_diff(row: dict[str, JsonValue]) -> dict[str, JsonValue]:
     ignored = {"active_schedules", "active_schedules_count", "active", "liveness"}
     return {key: value for key, value in row.items() if key not in ignored}
@@ -157,11 +155,13 @@ async def _assert_parent_schedule(
     assert "active_schedules" not in old_row
     assert "host_model" not in old_row
 
-    database = target / "state" / "agents" / str(AGENT) / "agent.db"
-    _seed_rows(database, alias=42)
+    await _start_one_of_three(client, target, AGENT, host="mini")
 
-    response = await _read_afresh(client)
-    assert response.status_code == 200
+    def shown(response: httpx.Response) -> bool:
+        (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+        return "active_schedules" in row
+
+    response = await agent_list_when(client, shown, hosts=2)
     (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
     assert row["active_schedules"] == [
         {
@@ -187,21 +187,23 @@ async def _assert_worker_schedule(
     client: httpx.AsyncClient, source: Path, worker_node: str
 ) -> None:
     nested = worker_node == "mini"
-    scheduled_worker = _GRANDCHILD if nested else OTHER_AGENT
-    worker_db = source / "state" / "agents" / str(scheduled_worker) / "agent.db"
-    _seed_rows(worker_db, alias=44 if nested else 43, machine="air")
-    response = await _read_afresh(client)
-    assert response.status_code == 200
-    (worker_row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
-    expected_count = 2 if nested else 1
-    assert worker_row["active_descendants_count"] == expected_count
-    assert worker_row["active"] is True
-    assert worker_row["working"] is False
-    assert worker_row["liveness"] == "active"
-    listed = _ROWS.validate_python(worker_row["descendants"])
-    below = [(row["agent"], row["parent_id"], row["active_schedules_count"]) for row in listed]
-    assert below == (
+    expected = (
         [(str(OTHER_AGENT), None, 1), (str(_GRANDCHILD), str(OTHER_AGENT), 1)]
         if nested
         else [(str(OTHER_AGENT), None, 1)]
     )
+    await _start_one_of_three(client, source, _GRANDCHILD if nested else OTHER_AGENT, host="air")
+
+    def shown(response: httpx.Response) -> bool:
+        (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+        below = _ROWS.validate_python(row.get("descendants", []))
+        return expected == [
+            (row["agent"], row["parent_id"], row["active_schedules_count"]) for row in below
+        ]
+
+    response = await agent_list_when(client, shown, hosts=2)
+    (worker_row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+    assert worker_row["active_descendants_count"] == len(expected)
+    assert worker_row["active"] is True
+    assert worker_row["working"] is False
+    assert worker_row["liveness"] == "active"

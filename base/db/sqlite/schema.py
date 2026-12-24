@@ -123,6 +123,9 @@ def ensure_database(
         if initialize is not None:
             initialize(conn)
         _repair_private_mode(database)
+    if action != "none":
+        # SQLite counts no row for a statement that changes the schema.
+        committed(database)
 
 
 def discard_uninstalled(database: Path, *, timeout_s: float) -> bool:
@@ -282,9 +285,12 @@ def _write_transaction(
     with _write_connection(database, darwin=darwin, timeout_s=timeout_s) as conn:
         _ = conn.execute("BEGIN IMMEDIATE")
         yield conn
-        _ = conn.execute("COMMIT")
-        if conn.total_changes:
-            committed(database)
+        try:
+            _ = conn.execute("COMMIT")
+        finally:
+            # Also when it raises: whether the change is in the file is then unknown.
+            if conn.total_changes:
+                committed(database)
 
 
 @contextmanager

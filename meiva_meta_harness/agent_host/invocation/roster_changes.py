@@ -27,15 +27,27 @@ class Changes:
         self._seq = 0
         self._lock = Lock()
         self._listeners: set[Callable[[], None]] = set()
+        # The count at the last change of each database since `_heard_from`, by its path.
+        self._databases: dict[str, int] = {}
+        self._heard_from: int | None = None
 
     @property
     def seq(self) -> int:
         """How many changes there have been: a list read at `seq` shows all of them."""
         return self._seq
 
-    def mark(self) -> None:
+    def version(self, database: str) -> int | None:
+        """Differs after every change of `database`; None while commits are not heard. Taken
+        before a read, it tells whether what was read is still current."""
+        with self._lock:
+            return self._databases.get(database, self._heard_from)
+
+    def mark(self, database: Path | None = None) -> None:
+        """`database` names the file that changed, for a change that is one of a file."""
         with self._lock:
             self._seq += 1
+            if database is not None:
+                self._databases[str(database)] = self._seq
             listeners = tuple(self._listeners)
         for listener in listeners:
             listener()
@@ -57,10 +69,17 @@ class Changes:
 
         def committed(database: Path) -> None:
             if database.is_relative_to(state):
-                self.mark()
+                self.mark(database)
 
         with on_commit(committed):
-            yield
+            with self._lock:
+                self._seq += 1
+                self._databases, self._heard_from = {}, self._seq
+            try:
+                yield
+            finally:
+                with self._lock:
+                    self._databases, self._heard_from = {}, None
 
 
 class WatchedDict[K, V](dict[K, V]):

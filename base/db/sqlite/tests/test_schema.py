@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from base.db.sqlite.commit_signal import on_commit
 from base.db.sqlite.schema import (
     SchemaVersionError,
     SqliteSchema,
@@ -54,6 +55,22 @@ def test_ensure_installs_exact_schema_and_private_modes(tmp_path: Path) -> None:
             sidecar = Path(f"{database}{suffix}")
             assert sidecar.exists()
             assert _mode(sidecar) == 0o600
+
+
+def test_a_change_is_reported_though_the_commit_raises(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+    heard: list[Path] = []
+    with (
+        on_commit(heard.append),
+        pytest.raises(sqlite3.OperationalError),
+        _SCHEMA.write(database, darwin=False, timeout_s=0) as conn,
+    ):
+        _ = conn.execute("INSERT INTO items (name) VALUES ('kept')")
+        _ = conn.execute("COMMIT")  # so that the one after this block raises
+    with _SCHEMA.read(database, timeout_s=0) as conn:
+        assert conn.execute("SELECT name FROM items").fetchall() == [("kept",)]
+    assert heard == [database]
 
 
 def test_ensure_repairs_existing_database_and_sidecar_modes(tmp_path: Path) -> None:
@@ -265,7 +282,12 @@ def test_migrate_existing_upgrades_declared_source_and_skips_current_writes(
 ) -> None:
     database = tmp_path / "migrate.db"
     v1 = SqliteSchema(version=1, ddl=_DDL)
-    v1.ensure(database, darwin=False, timeout_s=0)
+    heard: list[Path] = []
+    with on_commit(heard.append):
+        v1.ensure(database, darwin=False, timeout_s=0)
+        assert heard == [database]  # though it wrote no row
+        v1.ensure(database, darwin=False, timeout_s=0)
+        assert heard == [database]
     with v1.write(database, darwin=False, timeout_s=0) as conn:
         _ = conn.execute("INSERT INTO items (name) VALUES ('kept')")
 
@@ -287,7 +309,10 @@ CREATE INDEX idx_items_name ON items (name);
     with pytest.raises(SchemaVersionError), v2.read(database, timeout_s=0):
         pytest.fail("read must stay fail-closed before migration")
 
-    assert v2.migrate_existing(database, darwin=False, timeout_s=0) is True
+    heard.clear()
+    with on_commit(heard.append):
+        assert v2.migrate_existing(database, darwin=False, timeout_s=0) is True
+    assert heard == [database]
     with v2.read(database, timeout_s=0) as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (2,)
         assert conn.execute("SELECT name, extra FROM items").fetchall() == [("kept", "")]

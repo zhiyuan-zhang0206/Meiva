@@ -23,6 +23,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
     ShownLabels,
     birth_displays,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    read_user_choice,
+    write_user_choice,
+)
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
@@ -328,30 +332,48 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
     assert await roster_label() is None
 
 
+def _show(home: Path, agent: UUID, *, shown: bool) -> None:
+    with AGENT_DB.write(home / str(agent) / "agent.db", darwin=False, timeout_s=0) as conn:
+        write_user_choice(conn, shown=shown)
+
+
 def test_a_cached_roster_opens_only_the_agent_databases_that_changed(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _seed_roster(home, 3, darwin=False)
     agents = [_agent(index) for index in range(3)]
     opened: list[UUID] = []
+    while_reading: list[bool] = []
 
-    def project(agent: UUID, _conn: object, state: Hosted) -> UUID:
+    def project(agent: UUID, conn: Connection, _state: Hosted) -> tuple[UUID, bool | None]:
         opened.append(agent)
-        return agent
+        choice = read_user_choice(conn)
+        if while_reading:
+            _show(home, agent, shown=while_reading.pop())
+        return agent, choice
 
-    cache = RosterCache[UUID]()
+    cache = RosterCache[tuple[UUID, bool | None]]()
 
-    def read() -> list[UUID]:
-        return list(writes.read_roster_snapshots(agents, project, cache=cache))
+    def read() -> list[bool | None]:
+        opened.clear()
+        return [choice for _, choice in writes.read_roster_snapshots(agents, project, cache=cache)]
 
-    first = read()
-    _ = read()  # a read may checkpoint the WAL once; the stamps settle after it
-    opened.clear()
-    assert read() == first
-    assert opened == []
-    with AGENT_DB.write(home / str(agents[1]) / "agent.db", darwin=False, timeout_s=0) as conn:
-        _ = conn.execute("CREATE TABLE roster_probe (x INTEGER)")
-    assert read() == first
-    assert opened == [agents[1]]
+    # Nobody hears the commits yet, so nothing may be kept.
+    assert read() == read() == [None, None, None]
+    assert opened == agents
+    with writes.changes.hear_commits(home):
+        assert read() == [None, None, None]
+        assert read() == [None, None, None]
+        assert opened == []
+        while_reading.append(False)
+        _show(home, agents[1], shown=True)
+        assert read() == [None, True, None]
+        assert opened == [agents[1]]
+        # The commit came after that read had begun, so it is read once more.
+        assert read() == [None, False, None]
+    _show(home, agents[2], shown=True)
+    with writes.changes.hear_commits(home):
+        assert read() == [None, False, True]
+        assert opened == agents
 
 
 def test_a_roster_leaves_out_an_agent_whose_database_is_still_being_created(
@@ -377,6 +399,8 @@ def test_a_roster_leaves_out_an_agent_whose_database_is_still_being_created(
     def initialize(_conn: Connection) -> None:
         during.append(read())
 
-    ensure_database(database, AGENT_DB, darwin=False, timeout_s=0, initialize=initialize)
-    assert during == [[ready]]
-    assert read() == [ready, born]
+    with writes.changes.hear_commits(home):
+        assert read() == [ready]
+        ensure_database(database, AGENT_DB, darwin=False, timeout_s=0, initialize=initialize)
+        assert during == [[ready]]
+        assert read() == [ready, born]

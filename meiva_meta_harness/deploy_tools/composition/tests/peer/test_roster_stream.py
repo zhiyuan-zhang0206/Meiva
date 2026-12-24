@@ -6,19 +6,22 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import override
+from types import SimpleNamespace
+from typing import cast, override
 from uuid import UUID
 
 import httpx
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import IteratorBody
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     background,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     write_label,
 )
@@ -27,6 +30,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
+from meiva_meta_harness.deploy_tools.composition.roster_streams import compose_roster_streams
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.user.roster_feed import RosterFeed
@@ -57,7 +61,15 @@ class _Host:
         )
         self.writes = HostLocalWrites(local, lambda _principal, _agent: False, _NoWake())
         self.roster: dict[UUID, Harness] = WatchedDict(self.writes.changes.mark)
-        self.activity = UserActivity(
+        self.api = self.new_api()
+        self.add(agent)
+        self.feed = RosterFeed(
+            self.api, self.writes.changes, lambda: datetime.now(UTC), None, coalesce_s=0.01
+        )
+
+    def new_api(self) -> HostLocalAPI:
+        """One that has read no database yet."""
+        activity = UserActivity(
             self.writes,
             self.roster,
             lambda _agent: None,
@@ -66,18 +78,14 @@ class _Host:
             {},
             running_turn_id=lambda _agent: None,
         )
-        self.api = HostLocalAPI(
+        return HostLocalAPI(
             writes=self.writes,
             apply=_unused,
             local_agents=lambda: tuple(self.roster),
-            activity=self.activity.read,
-            activities=self.activity.read_many,
-            records=self.activity.records_of,
-            local_children=self.activity.children,
-        )
-        self.add(agent)
-        self.feed = RosterFeed(
-            self.api, self.writes.changes, lambda: datetime.now(UTC), None, coalesce_s=0.01
+            activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
+            local_children=activity.children,
         )
 
     def add(self, agent: UUID) -> None:
@@ -95,7 +103,27 @@ class _Host:
     async def assert_current(self) -> None:
         """What the feed holds is what a fresh read gives: no change went unheard."""
         assert self.feed.part is not None
-        assert self.feed.part.snapshot == (await self.feed.compute()).snapshot
+        assert self.feed.part.snapshot == (await self.new_api().read_roster())[0]
+
+
+async def test_every_database_is_read_before_the_first_list(tmp_path: Path) -> None:
+    host = _Host(tmp_path.resolve(), _HERE, _MINE)
+    host.add(_NEW)
+    process = SimpleNamespace(clock=system_clock(), image=SimpleNamespace(sha=None))
+    async with AsyncExitStack() as listeners:
+        _ = await compose_roster_streams(
+            listeners,
+            (_MINE, _NEW),
+            host.api,
+            None,
+            lambda: None,
+            cast("HostProcess", process),
+            tuple,
+        )
+        for agent in (_MINE, _NEW):
+            (host.writes.node.agent_state_dir / str(agent) / "agent.db").chmod(0)
+        listed = (await host.api.read_roster())[0].agents
+    assert {row.agent for row in listed} == {_MINE, _NEW}
 
 
 class _Cuttable(httpx.AsyncByteStream):

@@ -90,6 +90,10 @@ as such (`stream_owner`), but the reply stays open and says again what changed.
   an in-memory source of a row changes
   ([roster_changes](../agent_host/invocation/roster_changes.py)), or when something shown
   expires. A new in-memory source must report its writes there.
+- What it read of an `agent.db` is kept until a commit to that database is heard, and all of them
+  are read once before the Host is ready. What another process writes there is not seen until the
+  Host's own next commit to that database, or a restart. Code that puts such a file in place says so
+  (`HostLocalWrites.database_placed`).
 - Opening a stream to a peer, or receiving one, is how two Hosts learn of each other again,
   so both ends then retry what waits for a Host, such as an alias.
 - A browser allows six HTTP/1.1 connections to one origin. The list stream holds one of
