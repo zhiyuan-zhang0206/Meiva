@@ -1,0 +1,4 @@
+exports = ["chrome_daemon.py"]
+
+[uses]
+"test_chrome_tools.py" = ["chrome_daemon.py"]

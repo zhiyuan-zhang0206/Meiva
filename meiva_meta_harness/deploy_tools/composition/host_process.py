@@ -652,6 +652,7 @@ async def _run_live_services(
             send_schedule_message=HostScheduleSink(delivery, asyncio.get_running_loop()).from_node,
             lifecycle=lifecycle,
             workspaces=workers.workspaces,
+            chrome_home=process.homes.meiva_home,
         )
         _bind_external_services(sdk, harness, mcp_bridge, memory_dir(home=process.homes.meiva_home))
         sdk.bind_schedules(engine)

@@ -30,6 +30,7 @@ class BridgeClaim(BridgeWire):
 class BridgeClaimResult(BridgeBinding):
     agent_alias: int | None
     workspace: str
+    instructions: str
 
 
 class RevokeBridgeBinding(BridgeWire):

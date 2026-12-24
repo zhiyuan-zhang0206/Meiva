@@ -111,11 +111,21 @@ class McpToolContext:
     cloud_principal: CloudMcpPrincipal | None = None
 
 
+def _json_reply(data: dict[str, object]) -> dict[str, object]:
+    return {
+        "content": [{"type": "text", "text": json.dumps(data, sort_keys=True)}],
+        "structuredContent": data,
+        "isError": False,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class McpTool:
     name: str
     descriptor: dict[str, object]
     call: Callable[[object, McpToolContext], Awaitable[dict[str, object]]]
+    # Turns what `call` returned into the `tools/call` result.
+    reply: Callable[[dict[str, object]], dict[str, object]] = _json_reply
 
     @classmethod
     def bind[Input: BaseModel, Output: BaseModel](
@@ -151,11 +161,23 @@ class McpTool:
         )
 
 
+class McpToolSource(Protocol):
+    """Tools another process publishes, so the surface asks for them when a client does."""
+
+    async def descriptors(self) -> Sequence[dict[str, object]]: ...
+
+    def find(self, name: str) -> McpTool | None:
+        """The tool of this name, without asking the other process what it publishes."""
+        ...
+
+
 @dataclass(slots=True)
 class McpService:
     backend: ClusterMcpBackend
     tools: tuple[McpTool, ...] = field(kw_only=True)
     _bound_tools: dict[str, McpTool] = field(init=False, repr=False)
+    # Served to a `LocalMcpPrincipal` only, whichever instance holds them.
+    local_tools: McpToolSource | None = None
     hub: EventHub | None = None
     allow_loopback_webhooks: bool = False
     allow_fake_ip_webhooks: bool = False
@@ -215,18 +237,23 @@ class McpService:
         if method == "ping":
             return _rpc_ok(rpc_id, {})
         if method == "tools/list":
-            return _rpc_ok(
-                rpc_id,
-                {"tools": [tool.descriptor for tool in self._bound_tools.values()]},
-            )
+            return _rpc_ok(rpc_id, {"tools": await self._descriptors(local=local)})
         if method == "tools/call":
             return await self._handle_tool_call(rpc_id, params, ctx)
         if not local and method in {"events/list", "events/subscribe", "events/unsubscribe"}:
             return await self._handle_events(rpc_id, method, params, ctx)
         return _rpc_error(rpc_id, -32601, f"Unknown MCP method: {method}")
 
-    def _tool(self, name: str) -> McpTool:
+    async def _descriptors(self, *, local: bool) -> list[dict[str, object]]:
+        bound = [tool.descriptor for tool in self._bound_tools.values()]
+        if not local or self.local_tools is None:
+            return bound
+        return [*bound, *await self.local_tools.descriptors()]
+
+    def _tool(self, name: str, *, local: bool) -> McpTool:
         tool = self._bound_tools.get(name)
+        if tool is None and local and self.local_tools is not None:
+            tool = self.local_tools.find(name)
         if tool is None:
             raise ValueError(f"Unknown tool: {name}")
         return tool
@@ -249,8 +276,8 @@ class McpService:
         if not isinstance(name, str):
             return _rpc_error(rpc_id, -32602, "tools/call requires string tool name")
         try:
-            tool = self._tool(name)
             context = self._tool_context(ctx)
+            tool = self._tool(name, local=context.local)
             data = await tool.call(params.get("arguments", {}), context)
         except (
             TypeError,
@@ -267,14 +294,7 @@ class McpService:
                 rpc_id,
                 {"content": [{"type": "text", "text": str(exc)}], "isError": True},
             )
-        return _rpc_ok(
-            rpc_id,
-            {
-                "content": [{"type": "text", "text": json.dumps(data, sort_keys=True)}],
-                "structuredContent": data,
-                "isError": False,
-            },
-        )
+        return _rpc_ok(rpc_id, tool.reply(data))
 
     async def _resolve_event_target_uuid(self, ctx: _CallerContext, raw_args: object) -> str:
         target = McpEventParams.parse_arguments(raw_args)

@@ -1,3 +1,4 @@
+from ._tool_schemas import BRIDGED_CHROME_RULE
 from .auth import AuthConfig, McpAuthService, OAuthClientInfo, OAuthStoreProtocol
 from .local_router import create_local_mcp_router
 from .principals import LocalMcpPrincipal, Wakeability
@@ -13,6 +14,7 @@ from .webhooks import (
 )
 
 __all__ = [
+    "BRIDGED_CHROME_RULE",
     "AuthConfig",
     "CallbackEndpointError",
     "ClusterMcpBackend",

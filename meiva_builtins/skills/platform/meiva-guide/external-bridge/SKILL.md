@@ -147,6 +147,19 @@ for exact schemas and caller rules.
   [file handoff protocol](../external-agents/SKILL.md#cloud-personal-agent---cluster-file-handoff-protocol).
   Same-machine agents share paths, commits, or branches via Git.
 
+### Browser
+
+A Local Bridged Agent does web work the user should see with the `chrome_*`
+tools of the local Meiva MCP: the machine's one shared Chrome, already signed in.
+Pass your `agent_uuid` as `caller`; your page and tab group are yours. Use a
+headless browser only for isolated, signed-out or test pages. Do not open another
+browser window, connect to a debugging port, or use your client's built-in
+browser or browser extension. See
+[Chrome MCP](../../../../mcps/docs/chrome/chrome.md). If no
+`chrome_*` tool is listed, the shared Chrome was not running when your client
+listed the tools: reconnect the MCP server. Cloud Personal Agents do not have
+these tools.
+
 ### Personal memory vs. shared cluster memory
 
 - **Personal memory:** Managed Meiva agents keep personal notes in
@@ -194,6 +207,7 @@ Cloud clients have no local skill directory and rely on the MCP server
 | Shared memory (read-only) | `memory_search`, `memory_read` | none | Reads relative note paths inside the cluster Vault; symlink and traversal escapes are rejected |
 | Inbox | `get_inbox`, `ack_inbox` | required | Pull pending messages and acknowledge processed IDs |
 | Identity | `claim_identity` (`/mcp/local` only) | none | Creates and binds this session's Agent |
+| Shared Chrome | `chrome_*` (`/mcp/local` only) | required | See [browser](#browser) |
 
 ### Channel alignment
 
