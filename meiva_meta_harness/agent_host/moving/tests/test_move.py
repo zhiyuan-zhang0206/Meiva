@@ -19,6 +19,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentCo
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    ShownLabels,
+    write_label,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -161,6 +165,24 @@ async def test_an_inactive_agent_can_move_on_from_where_it_arrived(tmp_path: Pat
 
         assert alpha.registry.entry(AGENT) is not None
         assert beta.registry.entry(AGENT) is None
+
+
+async def test_a_host_shows_an_agent_that_came_back_as_it_now_is(tmp_path: Path) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        shown = ShownLabels(alpha.writes, lambda _: "born", lambda _: True)
+        assert shown(AGENT) == "born"
+        await alpha.source.move(AGENT, "beta", "there", Direct(beta.target), lambda _: None)
+        with AGENT_DB.write(beta.agent_db(), darwin=False, timeout_s=2) as conn:
+            _ = write_label(conn, "renamed away")
+        # Inactive, so that no turn writes its database after it arrives.
+        entry = beta.registry.entry(AGENT)
+        assert entry is not None and await beta.workers.release(AGENT)
+        beta.registry.remove(AGENT)
+        beta.registry.register(entry.model_copy(update={"activate": False}))
+
+        await beta.source.move(AGENT, "alpha", "and back", Direct(alpha.target), lambda _: None)
+
+        assert shown(AGENT) == "renamed away"
 
 
 @pytest.mark.parametrize(

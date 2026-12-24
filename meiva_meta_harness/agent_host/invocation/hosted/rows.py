@@ -8,6 +8,8 @@ from enum import StrEnum
 from typing import Final
 from uuid import UUID
 
+from pydantic import TypeAdapter
+
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 
@@ -22,6 +24,8 @@ class Runner(StrEnum):
     CLOUD = "cloud"
     """A cloud client, attached through the remote MCP endpoint."""
 
+
+_ROWS: Final[TypeAdapter[list[object]]] = TypeAdapter(list[object])
 
 ENTRY_HARNESS: Final = Harness.CLAUDE_CODE
 """The harness of a registry entry that names none."""
@@ -39,26 +43,38 @@ class Hosted:
     """The Host of a committed move that is not finished."""
 
 
+def _rows(cursor: sqlite3.Cursor) -> list[object]:
+    """The rows of a query that returns them as one JSON array."""
+    match object_of(cursor.fetchone):
+        case (str() as text,):
+            return _ROWS.validate_json(text)
+        case _:
+            raise ValueError("host agent registry returned no array")
+
+
 def read_hosted(conn: sqlite3.Connection, agents: Iterable[UUID]) -> dict[UUID, Hosted]:
     """The listed Agents this host has; an Agent on no row here is absent."""
+    # One row for all: every row that SQLite returns waits for the interpreter lock again.
     found: dict[UUID, Hosted] = {}
     wanted = {str(agent): agent for agent in agents}
-    rows: list[object] = conn.execute(
-        "SELECT agent_uuid, json_extract(entry_json, '$.activate'), runner, "
-        "json_extract(entry_json, '$.harness'), "
-        "json_extract(entry_json, '$.moving.target') FROM host_agent_registry "
-        "WHERE agent_uuid IN (SELECT value FROM json_each(?))",
-        (json.dumps(list(wanted)),),
-    ).fetchall()
+    rows = _rows(
+        conn.execute(
+            "SELECT json_group_array(json_array(agent_uuid, json_extract(entry_json, '$.activate'), "
+            "runner, json_extract(entry_json, '$.harness'), "
+            "json_extract(entry_json, '$.moving.target'))) FROM host_agent_registry "
+            "WHERE agent_uuid IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(wanted)),),
+        )
+    )
     for values in rows:
         match values:
-            case (
+            case [
                 str() as ident,
                 int() as activate,
                 str() as runner,
                 str() | None as harness,
                 str() | None as moving_to,
-            ) if activate in (0, 1):
+            ] if activate in (0, 1):
                 found[wanted[ident]] = Hosted(
                     activate == 1,
                     Runner(runner),
@@ -91,13 +107,15 @@ def read_links(conn: sqlite3.Connection) -> tuple[dict[UUID, UUID], dict[UUID, U
     """Every registered Agent's birth parent, and the one the user put it under."""
     birth: dict[UUID, UUID] = {}
     nested: dict[UUID, UUID] = {}
-    rows: list[object] = conn.execute(
-        "SELECT agent_uuid, json_extract(entry_json, '$.parent'), "
-        "json_extract(entry_json, '$.nested_under') FROM host_agent_registry"
-    ).fetchall()
+    rows = _rows(
+        conn.execute(
+            "SELECT json_group_array(json_array(agent_uuid, json_extract(entry_json, '$.parent'), "
+            "json_extract(entry_json, '$.nested_under'))) FROM host_agent_registry"
+        )
+    )
     for row in rows:
         match row:
-            case (str() as agent, str() | None as parent, str() | None as nested_under):
+            case [str() as agent, str() | None as parent, str() | None as nested_under]:
                 if parent is not None:
                     birth[UUID(agent)] = UUID(parent)
                 if nested_under is not None:

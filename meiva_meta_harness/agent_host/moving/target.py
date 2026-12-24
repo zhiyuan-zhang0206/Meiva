@@ -216,6 +216,8 @@ class TargetHost:
             left = await asyncio.to_thread(self._undo, request.entry.agent, request.transfer_id)
             stays = f"; left there, changed since: {', '.join(left)}" if left else ""
             return ActivateReply(outcome=Activation.REFUSED, reason=f"{error}{stays}")
+        # It may have lived here before, and what was read then is of its old database.
+        self.workers.writes.database_placed(request.entry.agent)
         await asyncio.to_thread(self._register, request)
         return None
 

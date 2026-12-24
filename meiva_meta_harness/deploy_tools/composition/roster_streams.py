@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable
+import logging
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import UUID
@@ -22,6 +23,12 @@ from meiva_meta_harness.fleet.user.roster_feed import (
 )
 from meiva_meta_harness.fleet.user.roster_stream import RosterStreams
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
+
+_log = logging.getLogger(__name__)
+
+# The first read of a database waits for the disk, not for the interpreter: over a thousand
+# databases, eight at a time took a quarter of the time of one at a time, and four a third.
+_READ_AT_ONCE = 8
 
 
 def initial_workspaces(
@@ -46,17 +53,34 @@ def changes_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
     return publish
 
 
-def compose_roster_streams(
+async def _read_ahead(local_api: HostLocalAPI, agents: Sequence[UUID]) -> None:
+    """Read once what the Agent list keeps of every database.
+
+    Before the Host is ready: the first list opens them all, and next to the lanes, which open them
+    too when they start, it can miss its deadline again and again."""
+    try:
+        _ = await asyncio.gather(
+            *(local_api.records(agents[first::_READ_AT_ONCE]) for first in range(_READ_AT_ONCE))
+        )
+    except Exception:
+        # The list reads again whatever is missing, and says what is wrong with it.
+        _log.exception("Cannot read this Host's Agent list ahead")
+
+
+async def compose_roster_streams(
     listeners: AsyncExitStack,
+    agents: Sequence[UUID],
     local_api: HostLocalAPI,
     relay: UserRelay | None,
     on_peer_connected: Callable[[], None],
     process: HostProcess,
     balances: Callable[[], Iterable[object]],
 ) -> RosterStreams:
-    """Also starts counting this Host's database commits, until `listeners` closes."""
+    """Also hears this Host's database commits, until `listeners` closes: only then is anything
+    kept that the list reads of a database."""
     writes = local_api.writes
     _ = listeners.enter_context(writes.changes.hear_commits(writes.node.host_db.parent))
+    await _read_ahead(local_api, agents)
     feed = RosterFeed(
         local_api,
         writes.changes,

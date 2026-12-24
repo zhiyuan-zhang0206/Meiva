@@ -57,7 +57,15 @@ class _Host:
         )
         self.writes = HostLocalWrites(local, lambda _principal, _agent: False, _NoWake())
         self.roster: dict[UUID, Harness] = WatchedDict(self.writes.changes.mark)
-        self.activity = UserActivity(
+        self.api = self.new_api()
+        self.add(agent)
+        self.feed = RosterFeed(
+            self.api, self.writes.changes, lambda: datetime.now(UTC), None, coalesce_s=0.01
+        )
+
+    def new_api(self) -> HostLocalAPI:
+        """One that has read no database yet."""
+        activity = UserActivity(
             self.writes,
             self.roster,
             lambda _agent: None,
@@ -66,18 +74,14 @@ class _Host:
             {},
             running_turn_id=lambda _agent: None,
         )
-        self.api = HostLocalAPI(
+        return HostLocalAPI(
             writes=self.writes,
             apply=_unused,
             local_agents=lambda: tuple(self.roster),
-            activity=self.activity.read,
-            activities=self.activity.read_many,
-            records=self.activity.records_of,
-            local_children=self.activity.children,
-        )
-        self.add(agent)
-        self.feed = RosterFeed(
-            self.api, self.writes.changes, lambda: datetime.now(UTC), None, coalesce_s=0.01
+            activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
+            local_children=activity.children,
         )
 
     def add(self, agent: UUID) -> None:
@@ -95,7 +99,7 @@ class _Host:
     async def assert_current(self) -> None:
         """What the feed holds is what a fresh read gives: no change went unheard."""
         assert self.feed.part is not None
-        assert self.feed.part.snapshot == (await self.feed.compute()).snapshot
+        assert self.feed.part.snapshot == (await self.new_api().read_roster())[0]
 
 
 class _Cuttable(httpx.AsyncByteStream):

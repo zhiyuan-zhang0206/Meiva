@@ -748,8 +748,14 @@ async def _run_live_services(
             local_routes.agent_by_alias,
             op_relay,
         )
-        roster_streams = compose_roster_streams(
-            listeners, local_api, op_relay, alias_sync.wake, process, balances.read_stored
+        roster_streams = await compose_roster_streams(
+            listeners,
+            tuple(active),
+            local_api,
+            op_relay,
+            alias_sync.wake,
+            process,
+            balances.read_stored,
         )
         await maybe_start_browser_server(
             tasks,
