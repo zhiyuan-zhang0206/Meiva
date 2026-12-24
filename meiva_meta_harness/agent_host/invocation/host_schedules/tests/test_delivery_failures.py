@@ -26,6 +26,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     MessageTooLargeError,
 )
 
+from . import crash_after_launch
 from .engine_rig import OWNER, T0, Rig, make_rig
 
 _TARGET = UUID("0190a000-0000-7000-8000-00000000f002")
@@ -242,39 +243,17 @@ def test_a_machine_schedule_wakes_the_caller_that_created_it(rig: Rig, creator: 
     assert told == ([_CALLER] if creator == f"external:{_CALLER}" else [])
 
 
-_CRASH_AFTER_LAUNCH = """
-import os, sys, time
-from pathlib import Path
-from meiva_meta_harness.agent_host.invocation.host_schedules.tests import (
-    test_delivery_failures as cases,
-)
-
-home, effects = Path(sys.argv[1]), Path(sys.argv[2])
-rig = cases.make_rig(home)
-script = f"with open({str(effects)!r}, 'a') as out: out.write('x')"
-rig.engine.create(cases.OWNER, cases._script(script))
-
-def crash(process):
-    while not effects.exists() or not effects.read_text():
-        time.sleep(0.01)
-    os._exit(73)
-
-cases.psutil.Process = crash  # the first thing the engine asks about a process it started
-rig.engine.tick()
-"""
-
-
 def test_a_script_does_not_run_twice_when_the_host_dies_right_after_its_launch(
     tmp_path: Path,
 ) -> None:
     effects = tmp_path / "effects"
     died = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", _CRASH_AFTER_LAUNCH, str(tmp_path), str(effects)],
+        [sys.executable, "-m", crash_after_launch.__name__, str(tmp_path), str(effects)],
         capture_output=True,
         timeout=30,
         check=False,
     )
-    assert died.returncode == 73, died.stderr.decode()
+    assert died.returncode == crash_after_launch.DIED, died.stderr.decode()
 
     again = make_rig(tmp_path)
     _ = again.engine.tick()

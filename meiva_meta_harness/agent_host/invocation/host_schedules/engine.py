@@ -86,6 +86,8 @@ RESCAN: Final[timedelta] = timedelta(minutes=5)
 _IDLE: Final[float] = 30.0
 SCRIPT_FILE: Final[str] = "run.py"
 LOG_FILE: Final[str] = "latest.log"
+# The process of a run recorded before its start: above any pid a system assigns.
+_NO_PROCESS: Final[int] = 2**31 - 1
 # Where an agent's scripts run, under its workspace.
 AGENT_WORK_DIRECTORY: Final[str] = "schedules"
 # How much of a failed run's output (`latest.log`) its error carries.
@@ -486,8 +488,7 @@ class HostScheduleEngine:
         isolated = ("-I",) if slot.owner is None else ()
         environment = self._environment(slot, row)
         records = self._records(slot.owner)
-        # Until there is a process, the record names the host that starts it.
-        record = RunRow(row.id, slot.nominal, RunState.RUNNING, os.getpid(), now, None, None)
+        record = RunRow(row.id, slot.nominal, RunState.RUNNING, _NO_PROCESS, now, None, None)
         with (workdir / LOG_FILE).open("wb") as log:
             records.start(record)
             try:
