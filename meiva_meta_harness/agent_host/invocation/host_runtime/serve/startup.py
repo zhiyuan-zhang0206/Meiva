@@ -12,9 +12,8 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.agents.messages.envelope import sender_class
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
+from base.agents.messages.reply_intent import REPLY_INVISIBLE_RESEND, REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.harness.arp.jsonl import CommittedTurn
 from base.clock import Clock
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -36,8 +35,10 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
+    ReplyFault,
     TurnEvidencePlan,
     external_evidence,
+    meiva_evidence,
     observed_turn,
     plan_turn_evidence,
     show_turn,
@@ -73,8 +74,14 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.to_user.questions import last_asked_at
 
 _REPLAY_CHUNK_SIZE = 32
+_RESEND = {
+    ReplyFault.UNMARKED: REPLY_VISIBILITY_RESEND,
+    ReplyFault.INVISIBLE: REPLY_INVISIBLE_RESEND,
+}
 
 type ProfileFor = Callable[[UUID, str], RecordProfile | None]
 
@@ -96,13 +103,6 @@ def startup_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...] | None
         if hosted.runner is not Runner.HOST:
             return None
         return record_input_keys(conn)
-
-
-def meiva_evidence(committed: CommittedTurn | None) -> TurnEvidencePlan:
-    if committed is None:
-        raise ValueError("The Meiva Harness record does not hold this turn")
-    work = tuple(item for item in committed.items if item.kind != "user_message")
-    return TurnEvidencePlan(work, committed.reply is not None, "naive", committed.reply)
 
 
 def _check_committed_inputs(observation: TurnObservation, inbox_ids: tuple[int, ...]) -> None:
@@ -158,43 +158,72 @@ def _already_projected(
 
 
 def _correct_reply(
-    writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, *, shown: bool
+    writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, fault: ReplyFault, *, shown: bool
 ) -> None:
-    """Ask the Agent once to resend a reply without a valid visibility marker.
+    """Ask the Agent once to send the user a reply that did not reach them.
 
     The turn is settled already, so a request that cannot be written waits for the next catch-up.
     With it, a turn whose rows are `shown` has nothing left to publish."""
     try:
         with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
             require_host_runner(hosted)
-            _stage_correction(conn, writes, agent, turn)
+            asked = _stage_correction(conn, writes, agent, turn, fault)
             if shown:
                 _ = mark_published(conn, turn)
     except Exception:
         logger.opt(exception=True).error("Turn {} was not asked to resend its reply", turn.turn_key)
+        return
+    if asked:
+        logger.warning(
+            "Turn {turn} left the user without a reply ({fault})",
+            event="reply_not_shown",
+            agent_id=str(agent),
+            harness=turn.result.harness,
+            turn=turn.turn_key,
+            fault=fault.value,
+        )
 
 
 def _stage_correction(
-    conn: Connection, writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn
-) -> None:
-    inbox_ids = read_projected_turn_inputs(conn, turn.turn_key)
+    conn: Connection, writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, fault: ReplyFault
+) -> bool:
+    """Whether the Agent is asked now. The request itself comes from the system, so the turn that
+    answers it is never asked again."""
     # Nobody waits for the reply of a turn that a later one already followed.
-    if not inbox_ids or has_later_turn(conn, turn):
-        return
-    inbound = read_inbound_fact(conn, agent, inbox_ids[-1])
-    if inbound is None or sender_class(inbound_source(inbound)) != "user":
-        return
-    _ = writes.stage_inbound(
-        conn,
-        InboundRequest(
-            agent=agent,
-            principal=OriginPrincipal("system"),
-            operation_key=OperationKey(f"reply-visibility:{inbound.receipt.inbox_operation_id}"),
-            kind=InboxKind.REPLY_VISIBILITY,
-            content=REPLY_VISIBILITY_RESEND,
-        ),
-        target=agent,
+    if has_later_turn(conn, turn):
+        return False
+    inputs = (
+        read_inbound_fact(conn, agent, inbox_id)
+        for inbox_id in read_projected_turn_inputs(conn, turn.turn_key)
     )
+    waiting = [
+        inbound
+        for inbound in inputs
+        if inbound is not None and sender_class(inbound_source(inbound)) == "user"
+    ]
+    if not waiting or (fault is ReplyFault.INVISIBLE and _reached_user(conn, turn)):
+        return False
+    request = InboundRequest(
+        agent=agent,
+        principal=OriginPrincipal("system"),
+        operation_key=OperationKey(f"reply-visibility:{waiting[-1].receipt.inbox_operation_id}"),
+        kind=InboxKind.REPLY_VISIBILITY,
+        content=_RESEND[fault],
+    )
+    return writes.stage_inbound(conn, request, target=agent).inserted
+
+
+def _reached_user(conn: Connection, turn: ProjectedTurn) -> bool:
+    """Whether the Agent sent the user a message or a question since the turn began.
+
+    No turn follows this one, so whatever is that recent belongs to it."""
+    began = turn.started_at or turn.ended_at
+    if began is None:
+        raise ValueError(f"Turn {turn.turn_key} has no time")
+    message = TimelineStoreV4().latest_assistant_message(conn, user_facing_only=True)
+    shown = None if message is None else message.created_at
+    times = (None if shown is None else datetime.fromisoformat(shown), last_asked_at(conn))
+    return any(at is not None and at >= datetime.fromisoformat(began) for at in times)
 
 
 def _commit_projection(
@@ -230,9 +259,9 @@ def _commit_projection(
             return None
         require_host_runner(hosted)
         shown = write_projection(conn, observation, evidence, now=now)
-    if evidence.invalid_visibility:
+    if evidence.fault is not None:
         turn = observed_turn(observation)
-        _correct_reply(writes, agent, turn, shown=not isinstance(shown, NotShown))
+        _correct_reply(writes, agent, turn, evidence.fault, shown=not isinstance(shown, NotShown))
     return ProjectedCommit(observation, members)
 
 
@@ -274,8 +303,8 @@ def _publish_late(
         if current is None or current.published or current != turn:
             return True
         shown = show_turn(conn, current, evidence, now=now)
-    if evidence.invalid_visibility:
-        _correct_reply(writes, agent, turn, shown=not isinstance(shown, NotShown))
+    if evidence.fault is not None:
+        _correct_reply(writes, agent, turn, evidence.fault, shown=not isinstance(shown, NotShown))
     return True
 
 

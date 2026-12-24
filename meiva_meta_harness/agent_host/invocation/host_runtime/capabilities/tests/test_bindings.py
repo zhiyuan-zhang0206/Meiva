@@ -68,7 +68,7 @@ def test_identity_row_does_not_require_the_capability_service() -> None:
     identity = by_key["identity"].sdk
     assert isinstance(identity, AgentSdkBinding)
     assert identity.service_required is False
-    for key in ("ask", "close_question", "set_steps"):
+    for key in ("ask", "close_question", "display_to_user", "set_steps"):
         binding = by_key[key].sdk
         assert isinstance(binding, AgentSdkBinding)
         assert binding.service_required is True

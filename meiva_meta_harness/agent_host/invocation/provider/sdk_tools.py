@@ -21,6 +21,7 @@ class HostToolLaunch:
     may_send: bool = True
     peer_tools: tuple[str, ...] = ()
     may_ask: bool = False
+    may_display: bool = False
     may_close_question: bool = False
     may_set_steps: bool = False
 
@@ -32,6 +33,7 @@ class HostToolLaunch:
                 self.may_send,
                 self.may_spawn,
                 self.may_ask,
+                self.may_display,
                 self.may_close_question,
                 self.may_set_steps,
                 self.peer_tools,

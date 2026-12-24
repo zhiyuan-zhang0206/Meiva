@@ -44,12 +44,8 @@ from meiva_harness.agent.llm.errors import (
     LLMStreamTruncatedError,
 )
 from meiva_harness.agent.llm.usage import log_llm_usage
-from meiva_harness.agent.nodes import BEFORE_TURN, CLAIM, EXEC
+from meiva_harness.agent.nodes import CLAIM, EXEC
 from meiva_harness.input_composer.message import harness_note_message
-from meiva_harness.input_composer.reply_visibility import (
-    has_invalid_reply_visibility,
-    reply_visibility_note,
-)
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
 from meiva_harness.lm.reasoning import dropped_thinking_model
 from meiva_harness.messages.kwargs import read_meiva_kwargs
@@ -281,16 +277,6 @@ async def llm_attempt(
             return result
 
 
-def _is_reply_correction(messages: Sequence[BaseMessage]) -> bool:
-    for message in reversed(messages):
-        kwargs = read_meiva_kwargs(message)
-        if kwargs.get("meiva_note_tag") == NoteTag.REPLY_VISIBILITY:
-            return True
-        if kwargs.get("meiva_inbound_id") is not None:
-            return False
-    return False
-
-
 # meiva:note
 # The first reply the provider gave without the history's earlier thinking says so in the history
 # and the timeline; the replies after it carry the same mark and add nothing. The recovery itself is
@@ -397,14 +383,6 @@ async def _llm_node_impl(
 
     notes = _dropped_thinking_notes(state.messages, final_msg, ctx)
     if not final_msg.tool_calls:
-        if has_invalid_reply_visibility(final_msg) and not _is_reply_correction(state.messages):
-            note = reply_visibility_note(
-                ctx.require_clock().now(), inputs=runtime.context.timestamp_policy()
-            )
-            return Command[LlmGoto](
-                update={"messages": [final_msg, *notes, note], "halted": False},
-                goto=BEFORE_TURN,
-            )
         logger.info("[halt] {body}", event="halt", body="no tool_call (idle)", agent_id=agent_id)
         return Command[LlmGoto](
             update={"messages": [final_msg, *notes], "halted": True},

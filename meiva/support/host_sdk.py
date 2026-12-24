@@ -161,6 +161,16 @@ class AskUser(_Wire):
     body: AskBatch
 
 
+class DisplayToUser(_Wire):
+    action: Literal["display_to_user"] = "display_to_user"
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)]
+    content: Annotated[str, Field(min_length=1)]
+
+
+class DisplayedToUser(_Wire):
+    result: Literal["displayed_to_user"] = "displayed_to_user"
+
+
 class CloseUserQuestion(_Wire):
     action: Literal["close_user_question"] = "close_user_question"
     id: Annotated[int, Field(gt=0, le=2**53 - 1)]
@@ -421,6 +431,7 @@ type HostSDKRequest = (
     | ReadSelfTimeline
     | HostAgentCall
     | AskUser
+    | DisplayToUser
     | CloseUserQuestion
     | SetSteps
     | AllocateShellSession
@@ -441,6 +452,7 @@ type HostSDKResult = (
     | SelfTimelineRead
     | HostAgentResult
     | QuestionsAsked
+    | DisplayedToUser
     | QuestionClosed
     | StepsUpdatedResult
     | ShellSessionAllocated
@@ -518,6 +530,15 @@ class HostSDKClient:
         if not isinstance(reply, QuestionsAsked):
             raise HostSDKError("Node host SDK returned another response")
         return reply.ids
+
+    def display_to_user(self, content: str, *, operation_key: str) -> None:
+        request = DisplayToUser(content=content, operation_key=operation_key)
+        try:
+            reply = self._request(request)
+        except _HostSDKTransportError:
+            reply = self._request(request)
+        if not isinstance(reply, DisplayedToUser):
+            raise HostSDKError("Node host SDK returned another response")
 
     def restart_self(self, request: RestartSelf) -> None:
         if not isinstance(self._request(request), RestartQueued):

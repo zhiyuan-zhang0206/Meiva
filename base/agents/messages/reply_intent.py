@@ -24,9 +24,11 @@ REPLY_VISIBILITY_RESEND = (
     f"{_REPLY_VISIBILITY_FAILURE} If it was meant for the user, resend it "
     f"with {DISPLAY_TO_USER} on its own first line."
 )
-REPLY_VISIBILITY_CORRECTION = (
-    f"{_REPLY_VISIBILITY_FAILURE} {REPLY_VISIBILITY_RULE} "
-    "If it was meant for the user, resend it with the display prefix."
+REPLY_INVISIBLE_RESEND = (
+    "You ended the turn that answered the user's message without anything the user can see. "
+    "Text between tool calls can reach MMH only as a rewritten summary, which is never shown as "
+    "a reply. If the user should get an answer, send it now as your final message, with "
+    f"{DISPLAY_TO_USER} on its own first line. If the user asked for no reply, send none."
 )
 
 
@@ -54,6 +56,17 @@ def parse_reply_visibility(text: str) -> tuple[str, bool] | None:
 
 def invalid_reply_text(text: str) -> bool:
     return bool(text.strip()) and parse_reply_visibility(text) is None
+
+
+def visible_inline_content(content: str) -> str | None:
+    """Resolve an explicit display body, including an optional reply visibility marker."""
+    if not content.strip():
+        return None
+    visibility = parse_reply_visibility(content)
+    if visibility is None:
+        return content
+    body, visible = visibility
+    return body if visible else None
 
 
 def _resolve_prefix_reply(text: str) -> tuple[str, bool] | None:

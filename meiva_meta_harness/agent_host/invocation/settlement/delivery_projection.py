@@ -11,11 +11,13 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from sqlite3 import Connection
 
 from base.agents.messages.reply_intent import invalid_reply_text
 from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
+from base.api_contracts.harness.arp.jsonl import CommittedTurn
 from base.api_contracts.harness.values import TimelineItem
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
@@ -92,13 +94,23 @@ class RecordProfile:
     meiva_thread_id: str | None = None
 
 
+class ReplyFault(StrEnum):
+    """Why the record of a completed turn shows that its reply did not reach the user."""
+
+    # The closing text has no valid visibility marker.
+    UNMARKED = "unmarked"
+    # Neither the reply nor a step is for the user. A message or question that the Agent sent
+    # with the SDK is not in the record.
+    INVISIBLE = "invisible"
+
+
 @dataclass(frozen=True, slots=True)
 class TurnEvidencePlan:
     work_steps: tuple[TimelineItem, ...]
     has_reply: bool
     reply_mode: ReplyMode
     reply_text: str | None = None
-    invalid_visibility: bool = False
+    fault: ReplyFault | None = None
     # The record does not tell now what there is to show.
     missing: bool = False
 
@@ -165,7 +177,37 @@ def external_evidence(
         reply is not None,
         reply_mode,
         stored_reply,
-        result.provider_status is None and any(map(invalid_reply_text, raw)),
+        # A turn that the provider ended with an error could not reply.
+        None if result.provider_status is not None else _reply_fault(raw, reply, work),
+    )
+
+
+def _reply_fault(
+    closing: Sequence[str], reply: str | None, work: Sequence[TimelineItem]
+) -> ReplyFault | None:
+    if any(map(invalid_reply_text, closing)):
+        return ReplyFault.UNMARKED
+    if reply is not None or any(
+        step.kind == "assistant_message" and evaluate_item_visibility(step).user_facing
+        for step in work
+    ):
+        return None
+    return ReplyFault.INVISIBLE
+
+
+def meiva_evidence(committed: CommittedTurn | None) -> TurnEvidencePlan:
+    if committed is None:
+        raise ValueError("The Meiva Harness record does not hold this turn")
+    work = tuple(item for item in committed.items if item.kind != "user_message")
+    last = work[-1] if work else None
+    marked = last is not None and last.kind == "assistant_message" and last.explicit_visibility
+    closing = (last.payload,) if last is not None and marked else ()
+    return TurnEvidencePlan(
+        work,
+        committed.reply is not None,
+        "naive",
+        committed.reply,
+        _reply_fault(closing, committed.reply, work),
     )
 
 
@@ -251,7 +293,7 @@ def show_turn(
     """Write the timeline rows of a recorded turn, or a note that they are missing. `NotShown` says
     that some of them are still to be written.
 
-    A reply without a valid marker is published once it was asked for again."""
+    A turn whose reply did not reach the user is published once that was looked into."""
     shown = (
         NotShown()
         if evidence.missing
@@ -276,7 +318,7 @@ def show_turn(
         )
         return NotShown()
     note_shown(conn, _missing_id(turn))
-    return shown if evidence.invalid_visibility else mark_published(conn, shown)
+    return shown if evidence.fault is not None else mark_published(conn, shown)
 
 
 @dataclass(frozen=True, slots=True)
@@ -384,9 +426,11 @@ def _place_in_record(
 __all__ = [
     "NO_EVIDENCE",
     "RecordProfile",
+    "ReplyFault",
     "TurnEvidencePlan",
     "expand_members",
     "external_evidence",
+    "meiva_evidence",
     "observed_turn",
     "plan_turn_evidence",
     "show_turn",

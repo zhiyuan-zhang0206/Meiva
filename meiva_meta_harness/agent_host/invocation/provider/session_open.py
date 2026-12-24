@@ -115,6 +115,7 @@ def provider_instructions(
                 tools.may_spawn,
                 'meiva.agents.spawn("task", config_overlay={"llm_model": model}, label="worker")',
             ),
+            (tools.may_display, 'meiva.ui.display_to_user("message", operation_key=key)'),
             (tools.may_ask, 'meiva.ui.ask([{"title": "Which option?"}], operation_key=key)'),
             (tools.may_close_question, "meiva.ui.close_question(question_id)"),
             (
@@ -129,7 +130,7 @@ def provider_instructions(
             "The Meiva Python SDK is not exposed as MCP tools. From your shell/command tool, run "
             + """`"$MEIVA_PYTHON" -c 'import meiva; meiva.help()'`. """
             + "Use the same pattern for the enabled calls below. Supply your own arguments "
-            "and reuse the operation key when retrying the same send, interrupt, or ask.\n"
+            "and reuse the operation key when retrying the same send, interrupt, display, or ask.\n"
             + methods
         )
         if show_steps:

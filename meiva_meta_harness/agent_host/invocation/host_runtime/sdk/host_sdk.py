@@ -150,6 +150,7 @@ class HostSDKServer:
             may_send=self._delivery is not None,
             peer_tools=self._provider_peer_tools(),
             may_ask=self._questions_available,
+            may_display=self._external_bridge is not None,
             may_close_question=self._questions_available,
             may_set_steps=self._steps_available,
         )

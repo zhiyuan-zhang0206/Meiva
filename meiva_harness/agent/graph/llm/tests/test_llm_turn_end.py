@@ -177,24 +177,3 @@ async def test_an_unmarked_reply_to_a_non_human_wake_halts_without_correction(
     assert result.goto == "claim"
     assert command_update(result)["halted"] is True
     assert len(command_messages(result)) == 1
-
-
-async def test_invalid_final_reply_gets_one_immediate_correction(
-    model_catalog: ModelCatalog,
-) -> None:
-    model = ScriptedModel(
-        scripts=[[end_turn_chunk("Unmarked.")], [end_turn_chunk("Still unmarked.")]]
-    )
-    runtime = llm_runtime(model, model_catalog=model_catalog)
-    result = await llm_node(_STATE, runtime, _config_with_thread(), rng=_rng())
-    assert result.goto == "before_turn"
-    reply, note = command_messages(result)
-    assert reply.content == "Unmarked."
-    assert object_mapping(note.additional_kwargs)["meiva_note_tag"] == "reply_visibility"
-    assert "folded into Details" in note.text
-
-    state = AgentState(messages=[*_STATE.messages, reply, note], halted=False)
-    result = await llm_node(state, runtime, _config_with_thread(), rng=_rng())
-    assert result.goto == "claim"
-    assert command_update(result)["halted"] is True
-    assert len(command_messages(result)) == 1

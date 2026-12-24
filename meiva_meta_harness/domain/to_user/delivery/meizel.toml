@@ -1,9 +1,8 @@
-exports = ["inline.py", "preview.py", "read_state.py", "sqlite_store.py"]
+exports = ["preview.py", "read_state.py", "sqlite_store.py"]
 
 [uses]
 "tests" = ["sqlite_store.py"]
 
 [purity]
 "__init__.py" = "strict"
-"inline.py" = "strict"
 "preview.py" = "strict"

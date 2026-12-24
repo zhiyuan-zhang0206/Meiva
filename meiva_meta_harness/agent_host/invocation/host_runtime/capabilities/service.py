@@ -237,6 +237,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     ) -> DisplayToUserResult:
         return await self._self.display_to_user(query, caller)
 
+    async def publish_to_user(self, agent: UUID, content: str, operation_key: str) -> None:
+        await self._self.publish_to_user(agent, content, operation_key)
+
     async def ask(self, query: AskQuery, caller: ExternalCaller) -> AskQuestionsResult:
         return await self._self.ask(query, caller)
 
