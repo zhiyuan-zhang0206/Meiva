@@ -226,6 +226,27 @@ def _input_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...]:
         return record_input_keys(conn)
 
 
+def _new_turns(
+    writes: HostLocalWrites, agent: UUID, observations: Sequence[TurnObservation]
+) -> tuple[TurnObservation, ...]:
+    """The turns of a record that are not projected yet.
+
+    One read answers for all of them: a record names every turn of its session, and each read
+    opens the databases, for which SQLite writes even when nothing changed."""
+
+    def is_new(conn: Connection, observation: TurnObservation) -> bool:
+        try:
+            members = resolve_members(conn, observation)
+            return not _already_projected(conn, observation, members)
+        except (RuntimeError, ValueError):
+            return True  # Its own commit meets the same error and records it as a gap.
+
+    if not observations:
+        return ()
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+        return tuple(observed for observed in observations if is_new(conn, observed))
+
+
 def _record_chunk(
     writes: HostLocalWrites,
     now: datetime,
@@ -272,14 +293,15 @@ async def record_observations(
     now = clock.now()
     committed: list[ProjectedCommit] = []
     all_gaps = list(gaps)
-    for start in range(0, len(observations), _REPLAY_CHUNK_SIZE):
+    new = await asyncio.to_thread(_new_turns, writes, agent, observations)
+    for start in range(0, len(new), _REPLAY_CHUNK_SIZE):
         result = await asyncio.to_thread(
             _record_chunk,
             writes,
             now,
             profile_for,
             agent,
-            observations[start : start + _REPLAY_CHUNK_SIZE],
+            new[start : start + _REPLAY_CHUNK_SIZE],
             cache,
         )
         committed.extend(result.turns)

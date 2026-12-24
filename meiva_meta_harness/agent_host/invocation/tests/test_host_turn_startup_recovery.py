@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -685,6 +686,29 @@ async def test_an_unchanged_record_writes_nothing(tmp_path: Path) -> None:
     assert (await session.read())[0] > 0
 
     assert await session.read() == (0, 0)
+
+
+async def test_reading_a_longer_record_opens_no_more_databases(tmp_path: Path) -> None:
+    opened: list[str] = []
+    listening = True
+
+    def on_event(event: str, _: tuple[object, ...]) -> None:
+        if listening and event == "sqlite3.connect":
+            opened.append(event)
+
+    async def read_again(later: int) -> int:
+        session = _session(tmp_path.resolve() / str(later), interrupted=4, later=later)
+        session.record()
+        _ = await session.read()
+        opened.clear()
+        _ = await session.read()
+        return len(opened)
+
+    sys.addaudithook(on_event)
+    try:
+        assert 0 < await read_again(40) == await read_again(5)
+    finally:
+        listening = False  # An audit hook cannot be removed.
 
 
 async def test_a_new_turn_writes_no_more_in_a_long_session_than_in_a_short_one(
