@@ -62,7 +62,7 @@ class InheritedContent:
 
 
 # meiva:note
-# The first `depth` rows of the birth chain, nearest first: those stored on this host can be
+# The first `depth` rows of the ancestor chain, nearest first: those stored on this host can be
 # read, the others are named in the footer.
 def split_ancestors(chain: Sequence[Ancestor], *, depth: int, this_host: str) -> AncestorSplit:
     nearest = chain[:depth]

@@ -3,7 +3,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.host.host_capability_wire import BornAncestor, MemoryHit
+from base.api_contracts.host.host_capability_wire import AncestorRow, MemoryHit
 from base.api_contracts.memory_search import MemoryContextBlock
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 
@@ -14,8 +14,8 @@ from ..interactions.external_mcp_bridge import HostExternalMcpBridge
 def standing_context(
     bridge: HostExternalMcpBridge, shared_memory: Path
 ) -> Callable[[UUID], HostedMemory]:
-    def ancestors(agent: UUID) -> tuple[tuple[BornAncestor, Path | None], ...]:
-        chain = bridge.capabilities.born_chain(agent)
+    def ancestors(agent: UUID) -> tuple[tuple[AncestorRow, Path | None], ...]:
+        chain = bridge.capabilities.ancestor_chain(agent)
         workspaces = bridge.capabilities.ancestor_workspaces(chain)
         return tuple((row, workspaces.get(row.uuid)) for row in chain)
 

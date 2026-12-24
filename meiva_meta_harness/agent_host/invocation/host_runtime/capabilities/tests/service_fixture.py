@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -298,12 +298,15 @@ class RecordedCalls:
         return self.spawn_agent, self.spawn_alias
 
 
-def _born(agent: UUID, parent: UUID, label: str | None) -> AgentConfig:
+def _born(
+    agent: UUID, parent: UUID, label: str | None, nested_under: UUID | None = None
+) -> AgentConfig:
     return AgentConfig(
         agent=agent,
         workspace=Path("/workspaces") / str(agent),
         activate=True,
         parent=parent,
+        nested_under=nested_under,
         label=label,
     )
 
@@ -463,7 +466,9 @@ def capability_host(
     with_sender: bool = True,
     peer: RecordedPeer | None = None,
     lifecycle: LifecycleAccess | None = None,
+    nested: Mapping[UUID, UUID] | None = None,
 ) -> CapabilityHost:
+    nested = {} if nested is None else nested
     db = ensure_host_db(tmp_path / "state")
     agents = RecordedAgents()
     engine = recorded_schedule_engine(db, tmp_path, lambda: NOW)
@@ -553,8 +558,8 @@ def capability_host(
         routing=CapabilityRouting(agents.resolve, ALIASES.get),
         memory=MemoryAccess(None) if memory is None else memory,
         entries={
-            CHILD: _born(CHILD, ROOT, "lead"),
-            GRANDCHILD: _born(GRANDCHILD, CHILD, None),
+            CHILD: _born(CHILD, ROOT, "lead", nested_under=nested.get(CHILD)),
+            GRANDCHILD: _born(GRANDCHILD, CHILD, None, nested_under=nested.get(GRANDCHILD)),
         },
         provider_roster={ROOT: Harness.MEIVA, CHILD: Harness.CLAUDE_CODE},
         roster_facts=lambda agents: {agent: RosterFacts(None, True, None) for agent in agents},

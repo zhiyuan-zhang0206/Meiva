@@ -16,7 +16,7 @@ Two types of memory, each serving different audiences:
 
 An agent hands standing guidance to the descendants it spawns by writing pure Markdown in `INHERIT.md` in its personal memory folder; there are no fences or special tags. Only `INHERIT.md` is injected; detail files the agent keeps under `inherit/<slug>.md` are read on demand by descendants.
 
-- `INHERIT.md` in the personal memory folder is read at every context-window establishment (cold start / post-compact) for the first `memory_inherit_depth` (default 1, 0=off, ≤10) hops up the birth chain, nearest ancestor first.
+- `INHERIT.md` in the personal memory folder is read at every context-window establishment (cold start / post-compact) for the first `memory_inherit_depth` (default 1, 0=off, ≤10) hops up the ancestor chain (the effective parent at each hop), nearest ancestor first.
 - Only ancestors that ran on the same machine contribute; a remote ancestor is skipped and named in the note's footer.
 - Size guardrails: `memory_inherit_max_block_chars` (4000) / `memory_inherit_max_total_chars` (16000) — over either, the note carries a visible `[truncated …]` marker and the log a warning; 0 disables one.
 - Content is a pure function of (chain, files, settings) — no timestamps — so unchanged state re-renders byte-identical.

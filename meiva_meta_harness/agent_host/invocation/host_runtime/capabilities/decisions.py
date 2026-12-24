@@ -1,7 +1,7 @@
 # meiva:note
 # The schedule decisions of `HostCapabilityService`: which agent a new schedule targets and how a
 # stored schedule row reads in the SDK's `meiva.schedules.Schedule` shape. The service shell reads
-# the stores and runs the effects; the read decisions (memory hits, birth chain) are `reads.py`.
+# the stores and runs the effects; the read decisions (memory hits, ancestor chain) are `reads.py`.
 
 from __future__ import annotations
 

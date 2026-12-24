@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import AncestorRow
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
 from meiva.support.context.tests.agents import agent_uuid
@@ -63,10 +63,10 @@ def test_an_index_over_its_line_cap_is_kept_whole_with_a_reminder(tmp_path: Path
 
 
 def test_inheritance_reads_local_ancestors_up_to_its_depth(tmp_path: Path) -> None:
-    rows: list[tuple[BornAncestor, Path | None]] = []
+    rows: list[tuple[AncestorRow, Path | None]] = []
     for depth, host in ((1, "here"), (2, "elsewhere"), (3, "here")):
         _write(tmp_path / f"{depth}/memory/INHERIT.md", f"rules of {depth}")
-        row = BornAncestor(uuid=agent_uuid(depth), alias=depth, label=None, host=host, depth=depth)
+        row = AncestorRow(uuid=agent_uuid(depth), alias=depth, label=None, host=host, depth=depth)
         rows.append((row, tmp_path / str(depth)))
     memory = _memory(tmp_path)
 

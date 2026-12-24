@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import AncestorRow
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 from base.packages.text_budget import LengthBudget, Level, Unit, evaluate
@@ -78,7 +78,7 @@ def personal_index_text(workspace: Path, slices: AgentSlices) -> str | None:
 # meiva:link meiva_builtins/features/memory/docs/memory-inheritance.md
 def inherited_text(
     memory: HostedMemory,
-    ancestors: tuple[tuple[BornAncestor, Path | None], ...],
+    ancestors: tuple[tuple[AncestorRow, Path | None], ...],
     slices: AgentSlices,
 ) -> str | None:
     depth = slices.memory.memory_inherit_depth

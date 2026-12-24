@@ -11,7 +11,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decision
     schedule_target,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.reads import (
-    BORN_CHAIN_MAX_DEPTH,
+    ANCESTOR_CHAIN_MAX_DEPTH,
     ancestor_path,
 )
 
@@ -34,6 +34,6 @@ def test_the_ancestor_path_is_nearest_first_and_a_corrupt_chain_raises() -> None
     assert ancestor_path(_A, {}) == ()
     with pytest.raises(ValueError, match="returns to"):
         _ = ancestor_path(_C, {_C: _B, _B: _C})
-    long_chain = {UUID(int=i): UUID(int=i + 1) for i in range(1, BORN_CHAIN_MAX_DEPTH + 3)}
+    long_chain = {UUID(int=i): UUID(int=i + 1) for i in range(1, ANCESTOR_CHAIN_MAX_DEPTH + 3)}
     with pytest.raises(ValueError, match="exceeds"):
         _ = ancestor_path(UUID(int=1), long_chain)

@@ -123,8 +123,8 @@ state to the rows.
   with. It touches the schedule engine's types, so it is not part of the
   strict decisions.
 - `reads.py` (strict) shapes the memory hits a search answers with and walks the
-  birth chain from the recorded birth parents. A cycle, or a chain deeper than
-  `BORN_CHAIN_MAX_DEPTH`, raises.
+  ancestor chain from the effective parents (the user's nesting if set, else the birth
+  parent). A cycle, or a chain deeper than `ANCESTOR_CHAIN_MAX_DEPTH`, raises.
 - `memory.py` is the two-stage `memory-search` client and vault reader. Stage 1
   issues `POST /v1/search_text` (applying `exclude` and navigation
   basename filtering), verifies each hit's vault-relative path and SHA-256 `content_hash` against the local vault,
@@ -195,7 +195,7 @@ state to the rows.
 - `memory_read` reads one canonical vault-relative note and refuses absolute
   paths, `~`, backslashes, `..` traversal, symlinks and non-files.
 - `exclude` drops pool paths before the hits are counted against `k`.
-- The birth chain lists the ancestors that have an alias in this host's alias table,
+- The ancestor chain lists the ancestors that have an alias in this host's alias table,
   nearest first. `machine` is this host's node for an ancestor this host runs,
   and `None` for any other ancestor.
 - Peer operations are addressed and identified by UUID/alias/label only; a peer

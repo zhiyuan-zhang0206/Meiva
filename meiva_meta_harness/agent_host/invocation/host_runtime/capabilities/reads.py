@@ -1,6 +1,6 @@
 # meiva:note
 # The read decisions of `HostCapabilityService`: which memory rows a search answers with, and the
-# birth chain above an agent. The service shell runs the search and reads the births.
+# ancestor chain above an agent. The service shell runs the search and reads the chain.
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from base.api_contracts.host.host_capability_wire import MemoryHit
 
-BORN_CHAIN_MAX_DEPTH = 64
+ANCESTOR_CHAIN_MAX_DEPTH = 64
 
 
 class _MemoryRow(BaseModel):
@@ -51,18 +51,21 @@ def memory_hits(rows: Sequence[Mapping[str, object]], *, k: int) -> tuple[Memory
 
 
 # meiva:note
-# The agents above `agent` in birth order, nearest first, from each agent's recorded birth
-# parent. A chain longer than `BORN_CHAIN_MAX_DEPTH` or one that returns to an agent already on it
-# is a corrupt record and raises instead of looping.
+# The agents above `agent`, nearest first, from each agent's effective parent (the user's
+# nesting if one is set, else its recorded birth parent). A chain longer than
+# `ANCESTOR_CHAIN_MAX_DEPTH` or one that returns to an agent already on it is a corrupt record
+# and raises instead of looping.
 def ancestor_path(agent: UUID, parents: Mapping[UUID, UUID | None]) -> tuple[UUID, ...]:
     path: list[UUID] = []
     seen = {agent}
     current = parents.get(agent)
     while current is not None:
         if current in seen:
-            raise ValueError(f"birth chain of {agent} returns to {current}")
-        if len(path) == BORN_CHAIN_MAX_DEPTH:
-            raise ValueError(f"birth chain of {agent} exceeds {BORN_CHAIN_MAX_DEPTH} ancestors")
+            raise ValueError(f"ancestor chain of {agent} returns to {current}")
+        if len(path) == ANCESTOR_CHAIN_MAX_DEPTH:
+            raise ValueError(
+                f"ancestor chain of {agent} exceeds {ANCESTOR_CHAIN_MAX_DEPTH} ancestors"
+            )
         path.append(current)
         seen.add(current)
         current = parents.get(current)

@@ -26,7 +26,7 @@ from base.agents.to_user.limits import to_user_limits_from_agent
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import AncestorRow
 from base.host.env.agent_slices import AgentSlices
 from base.lm.system_note import context_window_note, unwrap_system_note
 from meiva.support.notes.external_notes import project_skills_note
@@ -77,7 +77,7 @@ async def window_note(
 def _compose(
     turn: HarnessTurn,
     config: AgentProfile,
-    ancestors: tuple[tuple[BornAncestor, Path | None], ...],
+    ancestors: tuple[tuple[AncestorRow, Path | None], ...],
     agent_text: Callable[[], str],
     now: datetime,
     inputs: TimestampPolicy,

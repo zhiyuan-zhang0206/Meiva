@@ -5,7 +5,7 @@
 # tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, sends
 # schedule-process messages, reads peer status and last messages and lists hosts on demand, sends
 # messages, spawns workers and interrupts peers for both principals, searches the shared memory
-# pool through the memory-search sidecar, reads vault notes and reads the birth chain above an
+# pool through the memory-search sidecar, reads vault notes and reads the ancestor chain above an
 # agent. The decisions are `decisions.py` and `reads.py`; this shell reads the stores and runs the
 # effects with the handles a root passed in and `peer.py` holds the peer helpers and port.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
@@ -37,7 +37,7 @@ from base.api_contracts.host.agent_roster import (
     AgentDirectoryRow,
     RosterAgent,
 )
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import AncestorRow
 from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
@@ -82,6 +82,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 
 from ..config import AgentConfig
 from ..user_views.agent_label import ReadRosterFacts
+from ..user_views.lineage import effective_parents
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import collect_agents_page
@@ -720,7 +721,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def memory_read(self, path: str) -> dict[str, object]:
         return await asyncio.to_thread(read_memory_note, self._memory.root, path)
 
-    def ancestor_workspaces(self, chain: tuple[BornAncestor, ...]) -> dict[UUID, Path]:
+    def ancestor_workspaces(self, chain: tuple[AncestorRow, ...]) -> dict[UUID, Path]:
         """The registered workspace of each ancestor in ``chain`` that this host runs."""
         entries = self._entries
         return {
@@ -729,14 +730,23 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             if row.host == self._local_node and (entry := entries.get(row.uuid)) is not None
         }
 
-    def born_chain(self, agent: UUID) -> tuple[BornAncestor, ...]:
+    def ancestor_chain(self, agent: UUID) -> tuple[AncestorRow, ...]:
+        """The ancestors of `agent`, nearest first: the user's nesting if set, else the birth parent."""
         entries = self._entries
-        parents = {child: entry.parent for child, entry in tuple(entries.items())}
-        ancestors: list[BornAncestor] = []
+        birth = {
+            child: entry.parent for child, entry in entries.items() if entry.parent is not None
+        }
+        nested = {
+            child: entry.nested_under
+            for child, entry in entries.items()
+            if entry.nested_under is not None
+        }
+        parents = effective_parents(birth, nested)
+        ancestors: list[AncestorRow] = []
         for depth, ancestor in enumerate(ancestor_path(agent, parents), start=1):
             entry = entries.get(ancestor)
             ancestors.append(
-                BornAncestor(
+                AncestorRow(
                     uuid=ancestor,
                     alias=self._routing.alias_for(ancestor),
                     label=None if entry is None else entry.label,

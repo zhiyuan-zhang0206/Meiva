@@ -16,7 +16,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import StepItemIn
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import AncestorRow
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.composer.input_context import (
     SessionContext,
@@ -409,7 +409,7 @@ async def test_every_harness_starts_with_the_same_ranked_memory(
         shared,
         lambda: (
             (
-                BornAncestor(uuid=OTHER_AGENT, alias=42, label="Parent", host="mini", depth=1),
+                AncestorRow(uuid=OTHER_AGENT, alias=42, label="Parent", host="mini", depth=1),
                 ancestor,
             ),
         ),

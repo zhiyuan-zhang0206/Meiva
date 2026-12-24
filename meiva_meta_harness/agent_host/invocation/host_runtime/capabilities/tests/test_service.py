@@ -1,4 +1,4 @@
-"""`HostCapabilityService` against a real host.db: schedules, external labels, memory, birth chain."""
+"""`HostCapabilityService` against a real host.db: schedules, external labels, memory, ancestor chain."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import AncestorRow
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,
 )
@@ -158,12 +158,29 @@ async def test_a_schedule_send_refuses_unknown_targets_and_a_missing_sink(tmp_pa
         await unavailable.service.send_from_schedule(305, "tick", "one")
 
 
-def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHost) -> None:
-    assert host.service.born_chain(GRANDCHILD) == (
-        BornAncestor(uuid=CHILD, alias=306, label="lead", host="mini", depth=1),
-        BornAncestor(uuid=ROOT, alias=305, label=None, host="mini", depth=2),
+def test_the_ancestor_chain_walks_the_birth_parents_nearest_first(host: CapabilityHost) -> None:
+    assert host.service.ancestor_chain(GRANDCHILD) == (
+        AncestorRow(uuid=CHILD, alias=306, label="lead", host="mini", depth=1),
+        AncestorRow(uuid=ROOT, alias=305, label=None, host="mini", depth=2),
     )
-    assert host.service.born_chain(ROOT) == ()
+    assert host.service.ancestor_chain(ROOT) == ()
+
+
+def test_a_user_nesting_replaces_the_birth_parent_in_the_ancestor_chain(
+    tmp_path: Path,
+) -> None:
+    nested = capability_host(tmp_path, nested={GRANDCHILD: ROOT})
+    assert nested.service.ancestor_chain(GRANDCHILD) == (
+        AncestorRow(uuid=ROOT, alias=305, label=None, host="mini", depth=1),
+    )
+
+
+def test_a_nesting_on_a_cycle_leaves_the_birth_parents(tmp_path: Path) -> None:
+    nested = capability_host(tmp_path, nested={ROOT: GRANDCHILD})
+    assert nested.service.ancestor_chain(GRANDCHILD) == (
+        AncestorRow(uuid=CHILD, alias=306, label="lead", host="mini", depth=1),
+        AncestorRow(uuid=ROOT, alias=305, label=None, host="mini", depth=2),
+    )
 
 
 async def test_memory_search_excludes_paths_and_skips_when_unconfigured(

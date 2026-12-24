@@ -2,14 +2,15 @@
 
 An ancestor shares standing content with its descendants by writing it as pure
 Markdown into `<workspace>/memory/INHERIT.md` — no fences or special tags. Every
-descendant within `memory_inherit_depth` hops up the immutable birth chain
-(nearest first) receives the body of each ancestor's `INHERIT.md` as part of its
+descendant within `memory_inherit_depth` hops up the ancestor chain (nearest
+first) receives the body of each ancestor's `INHERIT.md` as part of its
 [standing context](../../../../meiva_meta_harness/docs/agents/harness/recall.md): at the start of a
 session and after a compaction, on every harness. Only `INHERIT.md` is
 injected; optional detail files under `memory/inherit/<slug>.md` stay on disk for
 descendants to read on demand.
 
-The Host reads the chain from its record of birth parents. Entry files are read from this
+The Host reads the chain from each Agent's effective parent: the Agent the user nested it
+under, when one is set, else its record of birth parent. Entry files are read from this
 machine's workspaces: an ancestor on another machine is skipped and named in the footer.
 
 ## The entry body

@@ -39,7 +39,7 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import dump_event
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import NoteTag
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import AncestorRow
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -721,7 +721,7 @@ async def test_hosted_context_with_ancestors_remains_in_checkpoint(tmp_path: Pat
         home / "shared-memory",
         lambda: (
             (
-                BornAncestor(
+                AncestorRow(
                     uuid=UUID("01900000-0000-7000-8000-000000000009"),
                     alias=None,
                     label="Parent",

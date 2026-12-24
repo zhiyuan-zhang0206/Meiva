@@ -1,7 +1,7 @@
 # meiva:note
 # The Unix-socket wire of the host capabilities an agent's SDK reaches through
 # `HostCapabilityService`: schedule writes, schedule-process send, shared-memory search
-# and the birth chain. The
+# and the ancestor chain. The
 # `/mcp` tools of an external agent call the same service; this module is only the socket
 # shape of its requests and answers. `host_sdk.py` folds these into the one request and result
 # union its client and server speak.
@@ -131,7 +131,7 @@ class AliasClaimed(SdkWire):
     alias: AgentAlias
 
 
-class BornAncestor(SdkWire):
+class AncestorRow(SdkWire):
     uuid: UUID7
     alias: AgentAlias | None
     label: str | None
