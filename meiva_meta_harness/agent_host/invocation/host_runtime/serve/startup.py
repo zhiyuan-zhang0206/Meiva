@@ -236,13 +236,12 @@ def _correct_reply(
                 _ = mark_published(conn, turn)
     if asked:
         logger.warning(
-            "Turn {turn} left the user without a reply ({fault}, {rewritten_notes} rewritten notes)",
-            event="reply_not_shown",
+            "{} turn {} left the user without a reply ({}, {} rewritten notes)",
+            turn.result.harness,
+            turn.turn_key,
+            fault.value,
+            evidence.rewritten_notes,
             agent_id=str(agent),
-            harness=turn.result.harness,
-            turn=turn.turn_key,
-            fault=fault.value,
-            rewritten_notes=evidence.rewritten_notes,
         )
 
 

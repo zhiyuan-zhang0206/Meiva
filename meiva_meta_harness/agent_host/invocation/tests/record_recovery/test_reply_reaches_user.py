@@ -136,12 +136,10 @@ async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_pat
     writes, config = record_host(home, QueuedLane()), record_config(home)
     _, key = accept_batch(writes, from_user("Q"))
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone, see above.")
-    events: list[object] = []
+    messages: list[str] = []
     sink = logger.add(
-        lambda message: events.append(
-            (message.record["extra"].get("fault"), message.record["extra"].get("rewritten_notes"))
-        ),
-        filter=lambda record: record["extra"].get("event") == "reply_not_shown",
+        lambda message: messages.append(message.record["message"]),
+        filter=lambda record: "without a reply" in record["message"],
     )
     try:
         for _time in range(2):
@@ -149,7 +147,10 @@ async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_pat
             assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
     finally:
         logger.remove(sink)
-    assert events == [("invisible", 1)]
+    (message,) = messages
+    assert message.startswith("claude_code turn ") and message.endswith(
+        "(invisible, 1 rewritten notes)"
+    )
     # The rewritten summary is no reply.
     assert not any(_SUMMARY in text for text in said(writes))
 

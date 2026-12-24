@@ -42,8 +42,8 @@ An MMH `reply_visibility` system note asks once for a reply that did not reach a
 it. The Host decides that between two turns, by the same rule for every harness
 (`_stage_correction` in `meiva_meta_harness/agent_host/invocation/host_runtime/serve/startup.py`):
 either the closing text block has no valid marker, or the whole turn left nothing the user can see
-(no visible text and no question). Each request logs one
-`reply_not_shown` event with its `fault` and `rewritten_notes` and is one `host_inbox` row of kind `reply_visibility`.
+(no visible text and no question). Each request is one `host_inbox` row of kind `reply_visibility`;
+count those rows. The Host also writes a warning to its log for a person to read.
 Text without a marker is folded into Details exactly like a hidden block, so a block the agent's own
 tool call follows (narration between calls) and any reply to a non-human wake (agent message, system note,
 heartbeat) never triggers the first kind. A later marked block replaces an earlier unmarked one as the closing text.

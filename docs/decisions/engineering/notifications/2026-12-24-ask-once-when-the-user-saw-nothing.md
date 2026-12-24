@@ -46,9 +46,9 @@ serves all four harnesses.
 
 ## Consequences
 
-An Agent that hides its whole answer to a user costs one more short turn. The `reply_not_shown` log
-event and the `reply_visibility` inbox rows count how often this happens. The event also has the
-number of texts in the turn that Claude returned as a summary (`rewritten_notes`), to judge whether
-Agents need a tool that sends a message during a turn. That number is read from an undocumented
-signature and nothing else depends on it. An answer lost in the
-middle of a turn that also shows the user something else is not noticed.
+An Agent that hides its whole answer to a user costs one more short turn. The
+`reply_visibility` rows in `host_inbox` count how often this happens, and their text tells an unmarked
+reply from an invisible one. The Host also writes a warning to its log. It names the number of texts
+in the turn that Claude returned as a summary, to judge whether Agents need a tool that sends a
+message during a turn. That number is read from an undocumented signature and nothing else depends on
+it. An answer lost in the middle of a turn that also shows the user something else is not noticed.
