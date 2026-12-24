@@ -10,6 +10,9 @@ from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from sqlite3 import IntegrityError
+from threading import Event
+from typing import override
+from uuid import UUID
 
 import pytest
 
@@ -54,8 +57,16 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     projection_gap,
 )
 from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
+from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
-from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
+    record_delivery_batch,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    OpenTurn,
+    read_open_turn,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -125,7 +136,7 @@ def _not_shown_text(writes: HostLocalWrites) -> str:
 class _Lane:
     """A lane whose session reports what the test sends."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, driver: type[OrderDriver] = OrderDriver) -> None:
         self.wake = asyncio.Event()
         self.writes = delivery_writes(root, self.wake)
         self.session = GapSession()
@@ -134,7 +145,7 @@ class _Lane:
         self.service = DeliveryService(
             self.writes,
             system_clock(),
-            OrderDriver(self.session),
+            driver(self.session),
             mint_selection=lambda: "selection",
             publish_item=lambda _agent, item: self.published.append(item.item_id),
             publish_delta=lambda _agent, _item, _rev, _text: None,
@@ -367,7 +378,6 @@ async def test_a_notice_is_logged_when_not_even_a_word_can_be_written(tmp_path: 
 async def test_a_turn_is_shown_by_the_next_host_when_nothing_could_be_written(
     tmp_path: Path,
 ) -> None:
-    """Not even the note about it: then the recorded turns say what is missing."""
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
     record = record_path(config)
@@ -548,6 +558,189 @@ async def test_a_turn_is_shown_from_the_record_of_the_harness_that_ran_it(tmp_pa
     driver.meiva = MeivaHarnessSessions(
         lambda _agent: meiva, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    _ = await driver.startup(AGENT)
+    _ = await driver.catch_up(AGENT)
 
     assert (said(writes), _not_shown(writes)) == (["from the Meiva Harness"], [])
+
+
+async def test_a_turn_without_any_trace_is_shown_although_a_later_one_was(tmp_path: Path) -> None:
+    """Neither its reply nor the note about it could be written; the turn after it could."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    first_id, first = accept_batch(writes, from_user("First"))
+    _, later = accept_batch(writes, from_user("Later"))
+    write_turn(record_path(config), first, "First")
+    write_turn(record_path(config), later, "Later", at=record_time() + timedelta(minutes=5))
+    _refuse(writes, "NEW.payload LIKE '%First reply' OR NEW.item_id GLOB '*:not-shown'")
+    _ = await recover(writes, config)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert is_settled(conn, first_id)
+    assert (said(writes), _not_shown(writes)) == (["First", "Later", "Later reply"], [])
+
+    _accept_writes(writes)
+    _ = await recover(writes, config)
+    assert said(writes) == ["First", "First reply", "Later", "Later reply"]
+
+
+async def test_a_request_to_resend_a_reply_that_is_refused_is_made_later(tmp_path: Path) -> None:
+    """The reply has no marker, so nobody sees it. Its turn is settled without the request."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    inbox_id, key = accept_batch(writes, from_user("First"))
+    write_turn(record_path(config), key, "First", marker="")
+    _refuse(writes, "NEW.source = 'reply_visibility'")
+
+    def requests() -> int:
+        return [row.source for row in _rows(writes)].count("reply_visibility")
+
+    _ = await recover(writes, config)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert is_settled(conn, inbox_id)
+    assert requests() == 0
+
+    _accept_writes(writes)
+    for _time in range(2):
+        _ = await recover(writes, config)
+        assert requests() == 1
+
+
+async def test_an_input_shown_late_stands_before_its_reply_and_names_its_turn(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    _, later = accept_batch(writes, from_user("Later"))
+    # It waits behind the row of the later turn, and could not leave its place when it was read.
+    first_id = writes.accept(from_user("First")).receipt.inbox_id
+    first = combined_input_key(AGENT, [first_id])
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        at = record_time().isoformat()
+        record_delivery_batch(conn, first, [first_id], agent=AGENT, created_at=at)
+    write_turn(record_path(config), first, "First")
+    write_turn(record_path(config), later, "Later", at=record_time() + timedelta(minutes=5))
+    _refuse(writes, f"OLD.inbox_id = {first_id}", on="UPDATE")
+    _ = await recover(writes, config)
+    assert _not_shown(writes) != []
+
+    _accept_writes(writes, on="UPDATE")
+    _ = await recover(writes, config)
+    assert said(writes) == ["First", "First reply", "Later", "Later reply"]
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        row = TimelineStoreV4().get_item_by_inbox_id(conn, first_id)
+        turn = read_projected_turn_for_inbox(conn, first_id)
+    assert row is not None and turn is not None
+    assert (row.turn_id, row.status) == (turn.turn_key, TimelineItemStatus.COMPLETED)
+
+
+async def _hidden_first_turn(home: Path) -> tuple[HostLocalWrites, HostHarnessConfig]:
+    """A settled turn whose reply the timeline refused, and that nothing refuses any more."""
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    _, key = accept_batch(writes, from_user("First"))
+    write_turn(record_path(config), key, "First")
+    _refuse(writes, "NEW.kind = 'assistant_message'")
+    _ = await recover(writes, config)
+    _accept_writes(writes)
+    assert (said(writes), len(_not_shown(writes))) == (["First"], 1)
+    return writes, config
+
+
+async def test_a_running_reply_keeps_its_revision_while_an_older_turn_is_missing(
+    tmp_path: Path,
+) -> None:
+    """Whoever watches a reply appends to the revision they have; rows move between turns only."""
+    writes, config = await _hidden_first_turn(tmp_path.resolve())
+    driver, lane = record_driver(writes, config), LaneRecords(writes, record_time)
+    at = record_time().isoformat()
+    turn = OpenTurn("claude_code", None, "running", at, at)
+    await lane.open_turn(AGENT, turn)
+    assert await driver.catch_up(AGENT)
+    assert said(writes) == ["First"]
+
+    live = await lane.open_reply(AGENT, "live", turn_id="running", harness=Harness.CLAUDE_CODE)
+    assert live is not None
+    # A record that is read meanwhile can already close the turn on whose reply text still comes.
+    await lane.end_turn(AGENT, "running")
+    assert await driver.catch_up(AGENT)
+    assert [row for row in _rows(writes) if row.item_id == "live"] == [live]
+
+    _ = await lane.close_steps(AGENT, None)
+    assert await driver.catch_up(AGENT)
+    assert said(writes)[:2] == ["First", "First reply"]
+    assert not await driver.catch_up(AGENT)
+
+
+async def test_a_turn_is_settled_while_the_record_of_an_older_one_is_read(tmp_path: Path) -> None:
+    writes, config = await _hidden_first_turn(tmp_path.resolve())
+    driver = record_driver(writes, config)
+    reading, release, profile_for = Event(), Event(), driver.profile_for
+
+    def slow(agent: UUID, harness: str) -> RecordProfile | None:
+        reading.set()
+        assert release.wait(5)
+        return profile_for(agent, harness)
+
+    driver.profile_for = slow
+    late = asyncio.create_task(driver.catch_up(AGENT))
+    try:
+        assert await asyncio.to_thread(reading.wait, 5)
+        later_id, later = accept_batch(writes, from_user("Later"))
+        write_turn(record_path(config), later, "Later", at=record_time() + timedelta(minutes=5))
+        _ = await record_driver(writes, config).startup(AGENT)
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert is_settled(conn, later_id)
+        assert said(writes) == ["First", "Later", "Later reply"]
+    finally:
+        release.set()
+    assert await late
+    assert said(writes) == ["First", "First reply", "Later", "Later reply"]
+
+
+class _HangingCatchUp(OrderDriver):
+    """The timeline never catches up."""
+
+    def __init__(self, session: GapSession) -> None:
+        super().__init__(session)
+        self.begun = 0
+
+    @override
+    async def catch_up(self, agent: UUID) -> bool:
+        self.begun += 1
+        await asyncio.Event().wait()
+        return True
+
+
+async def test_a_lane_never_waits_for_its_timeline_to_catch_up(tmp_path: Path) -> None:
+    wake, stop = asyncio.Event(), asyncio.Event()
+    writes, session = delivery_writes(tmp_path.resolve(), wake), GapSession()
+    driver = _HangingCatchUp(session)
+    service = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "selection")
+    worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))
+    try:
+        await wait_for(lambda: driver.begun == 1, "The timeline did not begin to catch up")
+        _ = accept(writes, "go", InboxDelivery.STEER)
+        await wait_for(lambda: bool(session.delivered_keys), "The turn waited")
+        # What a switch of the harness waits for.
+        await asyncio.wait_for(service.quiesce(AGENT), 5)
+    finally:
+        stop.set()
+        wake.set()
+        await asyncio.wait_for(worker, 5)
+    assert driver.begun == 1
+
+
+async def test_a_lane_catches_up_after_each_turn_and_not_during_one(tmp_path: Path) -> None:
+    looks: list[bool] = []
+
+    class _Looks(OrderDriver):
+        @override
+        async def catch_up(self, agent: UUID) -> bool:
+            looks.append(lane.service.busy(agent))
+            return False
+
+    lane = _Lane(tmp_path.resolve(), _Looks)
+    await lane.run(
+        ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
+        TurnFaulted(turn_id=_TURN, error="ended"),
+        until=lambda: len(looks) > 1,
+    )
+    assert not any(looks)

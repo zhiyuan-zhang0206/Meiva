@@ -58,6 +58,11 @@ class SessionDriver(Protocol):
         """Read the record again for inputs that it could not decide about. No session is open."""
         ...
 
+    async def catch_up(self, agent: UUID) -> bool:
+        """Show what the timeline of `agent` lacks, as far as no turn runs; whether it lacked
+        anything. Nothing may wait for this."""
+        ...
+
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession: ...
 
     async def broken_by_update(self, session: HarnessSession) -> bool:
@@ -210,6 +215,10 @@ class AgentLane:
     session: HarnessSession | None = None
     reader: asyncio.Task[None] | None = None
     projection: asyncio.Task[None] | None = None
+    # Shows what the timeline lacks while no turn runs. `unshown` says that there may be something:
+    # turns or inputs were settled since the last look.
+    catch_up: asyncio.Task[None] | None = None
+    unshown: bool = False
     terminals: deque[Terminal] = field(default_factory=deque)
     lost: set[str] = field(default_factory=set)
     tail_dirty: bool = False

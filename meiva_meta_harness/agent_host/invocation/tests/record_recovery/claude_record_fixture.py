@@ -174,7 +174,11 @@ def record_driver(writes: HostLocalWrites, config: HostHarnessConfig) -> HostDri
 
 
 async def recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozenset[int]:
-    return await record_driver(writes, config).startup(AGENT)
+    """What a lane does first: settle what the previous Host left, and then show what is missing."""
+    driver = record_driver(writes, config)
+    undecided = await driver.startup(AGENT)
+    _ = await driver.catch_up(AGENT)
+    return undecided
 
 
 def record_config(home: Path) -> HostHarnessConfig:

@@ -163,7 +163,7 @@ def _apply(writes: HostLocalWrites, *batch: BridgePayload) -> str | None:
     """Apply a batch; the turn that a Bridge would read from after it."""
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         apply_events(conn, _SCOPE, batch)
-        return turn_to_read_from(conn, _SCOPE.binding_id)
+        return turn_to_read_from(conn, _SCOPE)
 
 
 def _accept_writes(writes: HostLocalWrites) -> None:
@@ -192,8 +192,8 @@ def test_an_item_the_timeline_refuses_holds_up_nothing_and_is_shown_by_a_replay(
     later = _item("later", "assistant_message").model_copy(update={"provider_turn_id": "t2"})
     _refuse(writes, "timeline_items", "NEW.kind = 'reasoning'")
 
-    assert _apply(writes, *first, _COMPLETED) == "t1"
-    # A Bridge that starts again reads from the turn that lacks an item, not from the newest one.
+    _ = _apply(writes, *first, _COMPLETED)
+    # A Bridge that starts again reads all that this session did here, not only the newest turn.
     assert _apply(writes, later) == "t1"
     assert _shown(writes) == [
         (_MISSING, "interrupted"),
@@ -204,7 +204,7 @@ def test_an_item_the_timeline_refuses_holds_up_nothing_and_is_shown_by_a_replay(
     assert turn_status == "completed"
 
     _accept_writes(writes)
-    assert _apply(writes, *first, _COMPLETED, later) == "t2"
+    _ = _apply(writes, *first, _COMPLETED, later)
     assert _shown(writes) == [
         ("thought", "completed"),
         ("reply", "completed"),
@@ -213,6 +213,48 @@ def test_an_item_the_timeline_refuses_holds_up_nothing_and_is_shown_by_a_replay(
     once = _records(writes)
     _ = _apply(writes, *first, _COMPLETED, later)
     assert _records(writes) == once
+
+
+def test_an_item_is_shown_by_a_replay_when_not_even_its_note_could_be_written(
+    tmp_path: Path,
+) -> None:
+    """Then nothing on the timeline says that it is missing, and later turns are there."""
+    writes = _writes(tmp_path)
+    first = [
+        _STARTED,
+        _item("thought", "reasoning", created_at="2026-12-21T10:00:00+00:00"),
+        _item("reply", "assistant_message", created_at="2026-12-21T10:01:00+00:00"),
+        _COMPLETED,
+    ]
+    later = _item("later", "assistant_message", created_at="2026-12-21T10:02:00+00:00").model_copy(
+        update={"provider_turn_id": "t2"}
+    )
+    _refuse(writes, "timeline_items", "NEW.item_id LIKE '%:t1:%'")
+    assert _apply(writes, *first, later) == "t1"
+    assert _shown(writes) == [("later", "completed")]
+
+    _accept_writes(writes)
+    assert _apply(writes, *first, later) == "t1"
+    assert _shown(writes) == [
+        ("thought", "completed"),
+        ("reply", "completed"),
+        ("later", "completed"),
+    ]
+
+
+def test_a_bridge_reads_only_the_turns_of_its_own_session(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    earlier = _SCOPE.model_copy(update={"native_session_id": "thread-0"})
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        apply_events(conn, earlier, [_item("before", "assistant_message")])
+        assert turn_to_read_from(conn, _SCOPE) is None
+        # The first turn of a session counts from its start, before it is closed.
+        assert turn_to_read_from(conn, earlier) == "t1"
+    second = _item("reply", "assistant_message").model_copy(update={"provider_turn_id": "t2"})
+    assert _apply(writes, second) == "t2"
+    third = second.model_copy(update={"provider_turn_id": "t3"})
+    fourth = second.model_copy(update={"provider_turn_id": "t4"})
+    assert _apply(writes, third, fourth) == "t2"
 
 
 def _statuses(writes: HostLocalWrites) -> list[tuple[str]]:

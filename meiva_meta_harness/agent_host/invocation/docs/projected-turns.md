@@ -55,6 +55,7 @@ key before an input is offered. The record projector resolves these keys and the
 original inbox operation IDs through one membership resolver.
 `host_projected_turn_inputs` allows one turn per inbox ID and one current ordinal
 per turn. A projection transaction records the turn and its inputs, and then shows them.
+`projection_version` 3 marks a turn that is not published yet; 1 and 2 mean that it is.
 
 ## The timeline is downstream
 
@@ -69,19 +70,23 @@ what it holds or on whether it can be written
   An error that ends the whole transaction, such as a full disk, still fails the settlement.
 - **What is missing.** The log has the error, and a note `<id>:not-shown` with the source
   `status:failed` takes the place of what was refused. For a turn its `turn_id` names the turn. A
-  turn whose record cannot be read is settled and noted too. When not even the note can be written,
-  `missing_turns` finds the turn: it took an input, no row names it, and it ended after every turn
-  that a row does name. A notice of the Host is recorded nowhere else, so a short note says that one
+  turn whose record cannot be read is settled and noted too. The note is only for the reader: the
+  turn itself is recorded as not published until its rows are written, and `unpublished_turns` reads
+  that. A notice of the Host is recorded nowhere else, so a short note says that one
   is missing, and it is not written later.
-- **Catching up.** The Host tries again when it starts, after each turn and when a session ends. It
-  reads a missing turn again from the record of the harness that ran it, which need not be the
-  current one, and writes its rows where the note about it is. Writing the same rows again changes
+- **Asking for a reply again.** A reply without a valid marker is asked for again in a transaction of
+  its own, after the turn is settled. The turn is published when that request is out too.
+- **Catching up.** The lane looks for unpublished turns after it started, after each turn and when a
+  session ends, on a task of its own that nothing waits for. It reads such a turn again from the
+  record of the harness that ran it, which need not be the current one. It writes the rows where the
+  note is, in one short transaction, and only while no turn runs and no row grows (`turn_runs`):
+  rows that move get a new `rev`, and a running reply appends to the one it has. Writing the same rows again changes
   no `rev`. Clients get the rows as any other change after their last `rev`. The note then gets the
   source `now_shown`, which clients hide, because the change feed cannot remove a row.
 - **Attached sessions.** The Bridge's events follow the same rule: the turn, the receipt of an input
   and the status are recorded or refused with a 409, and an item that the timeline refuses is
-  accepted and noted. `last_turn_id` then names the oldest turn that lacks an item, and a Bridge that
-  starts sends it again.
+  accepted and noted. `last_turn_id` names the first turn of the session that the Host recorded, and
+  a Bridge that starts sends everything from there again.
 - **Live steps.** [`LiveTimeline`](../host_runtime/serve/live_timeline.py) shows a running turn. None
   of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
   itself records the open turn.

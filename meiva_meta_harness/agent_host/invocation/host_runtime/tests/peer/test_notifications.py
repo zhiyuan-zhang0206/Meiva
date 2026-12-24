@@ -60,6 +60,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
     set_runner,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
     ProjectedTurnResult,
     ProjectedTurnStatus,
     TurnObservation,
@@ -220,7 +221,7 @@ def _publish_cli(world: _World, agent: UUID, key: str, text: str) -> None:
             TurnEvidencePlan((), has_reply=True, reply_mode="prefix"),
             now=fixed_now(),
         )
-        assert published.reply_item_id is not None
+        assert isinstance(published, ProjectedTurn) and published.reply_item_id is not None
 
 
 def _chat_view(world: _World, agent: UUID, command: object) -> None:

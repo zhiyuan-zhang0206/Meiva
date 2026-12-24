@@ -126,9 +126,8 @@ async def _running_turn(directory: Path) -> AsyncGenerator[_Running]:
     lane = asyncio.create_task(delivery.run_inbox(AGENT, waker.lane, stop))
     try:
         async with asyncio.timeout(5):
-            # The lane announces what it found at its start, and then the turn, once its record
-            # is written.
-            while len(timeline) < 2:
+            # The start of the turn is announced once its record is written.
+            while not timeline:
                 await asyncio.sleep(0.01)
         assert _open_inputs(writes) == (1,)
         yield _Running(delivery, session, writes, gate, timeline)

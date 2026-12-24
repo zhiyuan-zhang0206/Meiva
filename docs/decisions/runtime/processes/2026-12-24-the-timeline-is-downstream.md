@@ -22,23 +22,34 @@ The timeline shows what an Agent did. Four paths also made it a condition for th
 2. **Showing runs in a savepoint of the settling transaction.** On success both commit at once, as
    before, so clients never see a settled turn without its reply. On failure only the savepoint is
    undone.
-3. **What is missing follows from what is stored.** A note takes the place of what the timeline
-   refused, and it says which turn that is. When not even the note can be written, the turn is one
-   with an input that no row names, and that ended after every turn that a row does name. There is no
-   new table, so an older release can still open the database.
-4. **The Host catches up at events it already has:** when it starts, after each turn and when a
-   session ends. There is no timer. The rows come from the turn's harness record again. Each turn is
-   repaired in its own transaction, so one that stays broken holds up no other.
-5. **The Bridge catches up when it reads its session again,** which it does when it starts. The Host
-   accepts an item that the timeline refuses, and names the oldest turn that lacks one as the place
-   to read from. A turn, a receipt or a status that cannot be recorded is still refused with a 409.
-6. **A repaired part goes where it belongs.** The note that says it is missing holds its place. A
-   turn without that note goes before the first row of the turns that ended after it.
-7. **A missing part is visible:** the log has the error, and the note tells the user in one sentence.
+3. **The recorded turn says whether it is published.** It is recorded as not published, in the
+   transaction that settles it, and is marked once its rows are written. What is missing is
+   therefore known without any trace on the timeline, however many later turns are shown. The mark is
+   a value of the column `projection_version`, which no release decided anything by. There is no new
+   table or column, so an older release can still open the database.
+4. **A request to resend a reply is a transaction of its own.** The Host asks for a reply again that
+   has no valid marker. That request is an input with its own row, so it can be refused. The turn is
+   settled before, and is published only when the request is out too.
+5. **The Host catches up between two turns.** It looks after it started, after each turn and when a
+   session ends, on a task that no settlement, turn, close or harness switch waits for. It reads the
+   turn's harness record again without a transaction. The write is short, and it is given up when a
+   turn has begun meanwhile; the end of that turn brings the next look. Each turn has its own
+   transaction, so one that stays broken holds up no other.
+6. **Rows of the past move only while no turn runs.** To put a row before others gives those a new
+   `rev`. Whoever watches a reply appends text to the `rev` they have, so a move under a running
+   reply would lose its text.
+7. **The Bridge reads its session again from the first turn it did here,** when it starts. The Host
+   accepts an item that the timeline refuses. What is shown already does not change. A turn, a receipt
+   or a status that cannot be recorded is still refused with a 409.
+8. **A repaired part goes where it belongs.** The note that says it is missing holds its place.
+   Without that note, a turn goes before the first row of the turns that ended after it, and an item
+   of the Bridge before those of the turns that began after it. An input that a turn took goes with
+   that turn. One that was settled without a turn stays where it is.
+9. **A missing part is visible:** the log has the error, and the note tells the user in one sentence.
    Once the part is shown, clients hide the note.
-8. **A notice of the Host has no other record.** When the timeline refuses it, a short note says that
+10. **A notice of the Host has no other record.** When the timeline refuses it, a short note says that
    a notice is missing here. When that is refused too, only the log has it.
-9. **Live steps have one boundary.** `LiveTimeline` catches and logs every error of its own, and the
+11. **Live steps have one boundary.** `LiveTimeline` catches and logs every error of its own, and the
    lane records the open turn by itself.
 
 A failure to record a turn, an input or the open turn is still an error of the session or of the
@@ -55,9 +66,16 @@ settlement. Accepting an input still writes its timeline row in the same transac
   behind.
 - **A table that lists what is missing.** It could also keep a whole notice or live step until it can
   be written. But it raises the version of `agent.db`, an older release refuses such a database, and
-  the timeline and the turns already tell which turns are missing.
-- **Take every turn without rows as missing.** A quiet turn has no reply and may have no step, so the
-  Host would read its record again after each turn. Only turns after the newest one shown count.
+  the turn itself can say that it is not published.
+- **Conclude from the timeline what is missing.** A note can be refused like any other row, and a
+  turn without rows can be a quiet one. Every bound on that search, such as the newest turn shown,
+  loses a turn that failed before one that did not.
+- **Give a running reply its new `rev` when rows move.** The live text is only in memory, so the move,
+  the stream buffer and every client would have to change at once. Waiting for the end of the turn
+  needs none of that.
+- **Let a restarted Bridge begin at the oldest item known to be missing.** That an item is missing is
+  known only from a note, which can be refused too. Claude Code and Antigravity already read the
+  whole record again when the Bridge starts.
 - **Remove the note once the part is shown.** Clients follow changes by `rev`, and that feed cannot
   say that a row is gone. A client that is open would keep the note until it loads the chat again.
   Teaching the feed, its replay and every client about removed rows is a larger change than one
@@ -78,5 +96,7 @@ settlement. Accepting an input still writes its timeline row in the same transac
 - The steps of an interrupted turn come only from its live rows, so a step that the timeline refuses
   then is lost, and only the log says so. A completed turn gets its steps from its record.
 - A notice that the timeline refuses is not written later, unless what it is about is reported again.
-- A turn of the harness's own, without an input, is found again only by its note.
 - An item from the Bridge stays missing until the Bridge starts again.
+- A restarted Bridge reads all of a Codex session that the Host has, in pages of 25 turns.
+- An Agent that goes from one turn to the next without a pause catches up when its queue is empty.
+- After a return to an older release, turns that are not published stay so until the next update.

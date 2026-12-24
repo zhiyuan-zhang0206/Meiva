@@ -10,6 +10,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import replace
 from sqlite3 import Connection
+from typing import Final
 
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
@@ -26,6 +27,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import settle_open_turn
 
+# `projection_version` of a turn that still has something to publish, and of one that has not. Older
+# releases wrote 1 or 2, always in one transaction with the rows of the turn.
+_TO_PUBLISH: Final = 3
+_PUBLISHED: Final = 2
+
 
 def _require_transaction(conn: Connection, operation: str) -> None:
     if not conn.in_transaction:
@@ -38,6 +44,10 @@ def _normalized_turn(turn: ProjectedTurn) -> ProjectedTurn:
         started_at=normalize_projected_timestamp(turn.started_at, "started_at"),
         ended_at=normalize_projected_timestamp(turn.ended_at, "ended_at"),
     )
+
+
+def _stored_version(turn: ProjectedTurn) -> int:
+    return _PUBLISHED if turn.published else _TO_PUBLISH
 
 
 def _validate_inputs(conn: Connection, turn_key: str, inbox_ids: Sequence[int]) -> None:
@@ -74,7 +84,7 @@ def _insert_turn(conn: Connection, stored: ProjectedTurn) -> None:
             stored.failure_detail,
             stored.started_at,
             stored.ended_at,
-            stored.projection_version,
+            _stored_version(stored),
         ),
     )
 
@@ -103,7 +113,7 @@ def _replace_interrupted(
             stored.failure_detail,
             stored.started_at,
             stored.ended_at,
-            stored.projection_version,
+            _stored_version(stored),
             stored.turn_key,
         ),
     )
@@ -156,6 +166,30 @@ def write_projected_turn(
             (inbox_id, stored.turn_key, ordinal),
         )
     return stored
+
+
+def mark_published(conn: Connection, turn: ProjectedTurn) -> ProjectedTurn:
+    """Record that nothing is left to do for this turn."""
+    _require_transaction(conn, "A projected turn")
+    _ = conn.execute(
+        "UPDATE host_projected_turns SET projection_version = ? WHERE turn_key = ?",
+        (_PUBLISHED, turn.turn_key),
+    )
+    return replace(turn, published=True)
+
+
+def unpublished_turns(conn: Connection) -> tuple[ProjectedTurn, ...]:
+    """The recorded turns with something left to do, oldest first."""
+    rows = conn.execute(
+        """
+        SELECT turn_key, origin, status, result_json, reply_item_id, failure_reason,
+               failure_detail, started_at, ended_at, projection_version
+        FROM host_projected_turns WHERE projection_version = ?
+        ORDER BY COALESCE(ended_at, started_at), rowid
+        """,
+        (_TO_PUBLISH,),
+    )
+    return tuple(_projected_turn(row) for row in object_sequence(rows.fetchall()))
 
 
 def has_later_turn(conn: Connection, turn: ProjectedTurn) -> bool:
@@ -211,8 +245,8 @@ def _projected_turn(row: object) -> ProjectedTurn:
                 failure_detail=failure_detail,
                 started_at=started_at,
                 ended_at=ended_at,
-                projection_version=version,
                 origin=origin,
+                published=version != _TO_PUBLISH,
             )
         case _:
             raise ValueError("Malformed projected turn row")

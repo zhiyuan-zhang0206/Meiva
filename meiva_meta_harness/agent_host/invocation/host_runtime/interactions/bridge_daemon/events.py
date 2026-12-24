@@ -34,12 +34,16 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
+    projected_harness,
+    read_open_turn,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import latest_turn_start
 from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
     missing_place,
     note_missing,
     note_shown,
-    oldest_missing,
     show,
 )
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
@@ -112,28 +116,29 @@ def latest_applied_model(
     return updated
 
 
-def turn_to_read_from(conn: Connection, binding_id: str) -> str | None:
-    """The provider turn from which a restarted Bridge reads on: the oldest one with an item that
-    the timeline lacks, else the one of the newest item that this binding's session added."""
-    items = (f"br:{binding_id}:", f"br:{binding_id};")
-    missing = oldest_missing(conn, *items)
-    if missing is not None:
-        return missing.meta.provider_turn_id
+def turn_to_read_from(conn: Connection, binding: BridgeBinding) -> str | None:
+    """The provider turn from which a restarted Bridge reads the record again: the first one that
+    this session worked on here.
+
+    An item that the timeline refused may have left no trace on it, so no later turn is safe to
+    begin at. What is shown already does not change."""
+    prefix = f"{projected_harness(binding.provider)}:{binding.native_session_id}"
     row = object_of(
         conn.execute(
-            # `+item_id` makes SQLite walk back from the newest row instead of sorting them all.
-            "SELECT json_extract(meta_json, '$.provider_turn_id') FROM timeline_items "
-            "WHERE +item_id >= ? AND +item_id < ? ORDER BY seq DESC LIMIT 1",
-            items,
+            "SELECT json_extract(result_json, '$.provider_turn_id') FROM host_projected_turns "
+            "WHERE turn_key >= ? AND turn_key < ? ORDER BY rowid LIMIT 1",
+            (f"{prefix}:", f"{prefix};"),
         ).fetchone
     )
     match row:
-        case None | (None,):
-            return None
+        case None:
+            current = read_open_turn(conn)
+            ours = current is not None and current.session_id == binding.native_session_id
+            return current.provider_turn_id if current is not None and ours else None
         case (str() as turn,):
             return turn
         case _:
-            raise ValueError("Malformed Bridge timeline turn")
+            raise ValueError("Malformed projected turn result")
 
 
 def read_projected_status(conn: Connection, binding_id: str) -> AttachedRunStatus:
@@ -262,13 +267,40 @@ def _non_negative_span(
     return started_at, ended_at
 
 
+def _place_in_history(conn: Connection, write: TimelineItemWrite) -> int | None:
+    """The first row of the turns that began after this item, if there are any."""
+    at, latest = parse_utc(write.created_at or write.started_at), latest_turn_start(conn)
+    if at is None or latest is None or at.isoformat() >= latest:
+        return None
+    row = object_of(
+        conn.execute(
+            """
+            SELECT MIN(seq) FROM timeline_items
+            WHERE json_extract(meta_json, '$.provider_turn_id') IN (
+                SELECT json_extract(result_json, '$.provider_turn_id') FROM host_projected_turns
+                WHERE started_at > ?1
+                UNION ALL SELECT provider_turn_id FROM host_open_turn WHERE started_at > ?1
+            )
+            """,
+            (at.isoformat(),),
+        ).fetchone
+    )
+    match row:
+        case (None,):
+            return None
+        case (int() as seq,):
+            return seq
+        case _:
+            raise ValueError("Malformed timeline place")
+
+
 def _write_item(conn: Connection, write: TimelineItemWrite) -> TimelineItemV4:
     """Upsert a record item. An older copy of it never undoes a newer one."""
     existing = _STORE.get_item(conn, write.item_id)
     if existing is None:
         started_at, ended_at = _non_negative_span(write.started_at, write.ended_at)
-        # An item that was missing goes where the note about it is.
-        place = missing_place(conn, write.item_id)
+        # An item that was missing goes where the note about it is, if that was not refused too.
+        place = missing_place(conn, write.item_id) or _place_in_history(conn, write)
         return _STORE.upsert_item(
             conn,
             replace(write, started_at=started_at, ended_at=ended_at),
@@ -319,7 +351,6 @@ def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProj
             "Part of this turn is not shown yet. It is saved and will appear after the Bridge "
             "restarts.",
             created_at=item.item.created_at,
-            provider_turn_id=item.provider_turn_id,
         )
     else:
         note_shown(conn, item_id)

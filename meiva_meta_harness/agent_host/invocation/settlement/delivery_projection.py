@@ -2,8 +2,8 @@
 
 A driver hands over what a record or checkpoint says of a turn. `write_projection` expands its
 delivery keys to the ordered inbox rows and records the turn, and then shows it from its evidence:
-the reply and the work steps. Showing is downstream: it can fail, and be done again later from the
-recorded turn alone, without a change to what was settled.
+the reply and the work steps. Showing is downstream: it can fail or wait, and be done later from the
+recorded turn alone, without a change to what was settled. The turn says whether it is done.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from sqlite3 import Connection
 
 from base.agents.messages.reply_intent import invalid_reply_text
 from base.api_contracts.harness.values import TimelineItem
+from base.host.boundary.untyped import object_of
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -47,7 +48,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     resolve_members,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    mark_published,
     read_projected_turn_inputs,
     write_projected_turn,
 )
@@ -215,7 +218,7 @@ def _split_published_reply(
 
 
 def observed_turn(observation: TurnObservation) -> ProjectedTurn:
-    """The turn as the store holds it once this observation is written, before any reply."""
+    """The turn as the store holds it once this observation is written, before it is shown."""
     return ProjectedTurn(
         observation.turn_key,
         observation.status,
@@ -225,12 +228,13 @@ def observed_turn(observation: TurnObservation) -> ProjectedTurn:
         started_at=normalize_projected_timestamp(observation.started_at, "started_at"),
         ended_at=normalize_projected_timestamp(observation.ended_at, "ended_at"),
         origin=observation.origin,
+        published=False,
     )
 
 
 def write_projection(
     conn: Connection, observation: TurnObservation, evidence: TurnEvidencePlan, *, now: datetime
-) -> ProjectedTurn:
+) -> ProjectedTurn | NotShown:
     """Settle one turn, and show it."""
     members = resolve_members(conn, observation)
     turn = write_projected_turn(conn, observed_turn(observation), inbox_ids=members)
@@ -239,8 +243,10 @@ def write_projection(
 
 def show_turn(
     conn: Connection, turn: ProjectedTurn, evidence: TurnEvidencePlan, *, now: datetime
-) -> ProjectedTurn:
-    """Write the timeline rows of a recorded turn, or a note that they are missing."""
+) -> ProjectedTurn | NotShown:
+    """Write the timeline rows of a recorded turn, or a note that they are missing.
+
+    A reply without a valid marker is published once it was asked for again."""
     shown = (
         NotShown()
         if evidence.missing
@@ -254,9 +260,21 @@ def show_turn(
             turn_id=turn.turn_key,
             created_at=turn.ended_at,
         )
-        return turn
+        return shown
     note_shown(conn, _missing_id(turn))
-    return shown
+    return shown if evidence.invalid_visibility else mark_published(conn, shown)
+
+
+def turn_runs(conn: Connection) -> bool:
+    """Whether a turn runs or a row still grows.
+
+    Whoever watches such a row appends to the revision they have, so no other row may move it."""
+    # The first condition is the one of `idx_timeline_items_active`.
+    growing = conn.execute(
+        "SELECT 1 FROM timeline_items "
+        "WHERE status IN ('pending', 'streaming') AND status = 'streaming' LIMIT 1"
+    )
+    return read_open_turn(conn) is not None or object_of(growing.fetchone) is not None
 
 
 def _missing_id(turn: ProjectedTurn) -> str:
@@ -265,7 +283,7 @@ def _missing_id(turn: ProjectedTurn) -> str:
 
 def _write_rows(
     conn: Connection, turn: ProjectedTurn, evidence: TurnEvidencePlan, now: datetime
-) -> ProjectedTurn:
+) -> ProjectedTurn | NotShown:
     steps, reply_step_id, reply = evidence.work_steps, None, evidence.reply_text
     publish = evidence.has_reply and turn.status is ProjectedTurnStatus.COMPLETED
     if publish:
@@ -280,10 +298,12 @@ def _write_rows(
     later = later_turn_place(conn, turn.turn_key, turn.ended_at)
     places = (later, missing_place(conn, _missing_id(turn)))
     place = min((seq for seq in places if seq is not None), default=None)
+    if place is not None and turn_runs(conn):
+        return NotShown()  # Room for the rows of a past turn is made between two turns.
+    place = write_input_rows(conn, turn, read_projected_turn_inputs(conn, turn.turn_key), place)
     if place is not None:
         # One row for each step, and one more for a reply that is no step or for the status note.
         place = TimelineStoreV4().make_room(conn, place, len(evidence.work_steps) + 1)
-    write_input_rows(conn, turn, read_projected_turn_inputs(conn, turn.turn_key))
     write_status_row(conn, turn, place)
     write_step_rows(conn, turn, steps, place)
     if publish:
@@ -310,5 +330,6 @@ __all__ = [
     "observed_turn",
     "plan_turn_evidence",
     "show_turn",
+    "turn_runs",
     "write_projection",
 ]

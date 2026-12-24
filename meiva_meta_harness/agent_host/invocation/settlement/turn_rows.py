@@ -155,7 +155,12 @@ def write_status_row(conn: Connection, stored: ProjectedTurn, before_seq: int | 
     )
 
 
-def write_input_rows(conn: Connection, stored: ProjectedTurn, inbox_ids: Sequence[int]) -> None:
+def write_input_rows(
+    conn: Connection, stored: ProjectedTurn, inbox_ids: Sequence[int], before_seq: int | None
+) -> int | None:
+    """Close the input rows of a turn. One that still waited goes to the end, or before the row at
+    `before_seq`; returns where that row is then."""
+    successor = None if before_seq is None else _STORE.get_item_by_seq(conn, before_seq)
     target = (
         TimelineItemStatus.COMPLETED
         if stored.status is ProjectedTurnStatus.COMPLETED
@@ -179,8 +184,12 @@ def write_input_rows(conn: Connection, stored: ProjectedTurn, inbox_ids: Sequenc
                 status=target,
                 ended_at=stored.ended_at or existing.ended_at,
             ),
-            promote_to_tail=existing.status is TimelineItemStatus.PENDING,
+            promote_to_tail=successor is None and existing.status is TimelineItemStatus.PENDING,
         )
+        if successor is not None and existing.status is TimelineItemStatus.PENDING:
+            _STORE.move_before(conn, existing.item_id, successor.item_id)
+    moved = None if successor is None else _STORE.get_item(conn, successor.item_id)
+    return None if moved is None else int(moved.seq)
 
 
 def _item_v4_to_write(

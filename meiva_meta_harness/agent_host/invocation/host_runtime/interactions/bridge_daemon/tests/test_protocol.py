@@ -780,14 +780,14 @@ async def test_a_recorded_input_is_delivered_and_its_late_ack_matches(tmp_path: 
             assert item is not None
             assert item.status is TimelineItemStatus.COMPLETED
         page = await _page(client)
-        assert (page.items, page.last_turn_id) == ([], None)
+        assert (page.items, page.last_turn_id) == ([], "main:agy:9")
         ack = offered.model_dump(exclude={"content", "delivery_mode", "attachments"}, mode="json")
         ack["receipt"] = {"provider": "antigravity", "native_key": offered.operation_id}
         assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": True}
         assert _user_items(writes) == [(f"inbox:{inbox_id}", "hello race\n", "user", "main:agy:9")]
 
 
-async def test_a_pull_names_the_newest_turn_the_host_holds(tmp_path: Path) -> None:
+async def test_a_pull_names_the_first_turn_the_host_holds(tmp_path: Path) -> None:
     client, _writes, _hub, _grant = _fixture(tmp_path)
     async with client:
         assert (await _page(client)).last_turn_id is None
@@ -796,9 +796,7 @@ async def test_a_pull_names_the_newest_turn_the_host_holds(tmp_path: Path) -> No
             _assistant_projection("t1", "i1", "one"),
             _assistant_projection("t2", "i2", "two"),
         )
-        # An older row sent again does not become the newest.
-        await _post_events_ok(client, _assistant_projection("t1", "i1", "one"))
-        assert (await _page(client)).last_turn_id == "t2"
+        assert (await _page(client)).last_turn_id == "t1"
 
 
 async def test_updating_existing_projected_user_item_does_not_steal_later_inbox_row(

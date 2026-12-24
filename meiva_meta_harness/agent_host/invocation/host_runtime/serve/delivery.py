@@ -129,8 +129,7 @@ class DeliveryService(SessionEvents):
             return
         state.undecided.update(await self._driver.startup(agent))
         await self.close_left_open(agent)
-        self.notify_timeline(agent)
-        state.settled = True
+        state.settled = state.unshown = True
 
     def _blocked(self) -> bool:
         return self._block_new_claims is not None and self._block_new_claims()
@@ -390,6 +389,7 @@ class DeliveryService(SessionEvents):
                 await self._count_failed_close(agent, state, close, error)
                 raise
             state.session_closed()
+            state.unshown = True
             try:
                 await self._finished(agent, state)
                 await self.close_left_open(agent)
@@ -584,6 +584,7 @@ class DeliveryService(SessionEvents):
             return
         state.undecided &= record.undecided
         state.drop_settled(record.consumed)
+        state.unshown = True
         self.notify_timeline(agent)
 
     async def _advance(self, agent: UUID, state: AgentLane) -> bool:
@@ -606,7 +607,32 @@ class DeliveryService(SessionEvents):
     async def _advance_locked(self, agent: UUID, state: AgentLane) -> bool:
         async with nullcontext() if self._agent_lock is None else self._agent_lock(agent):
             await self._settle_previous_host(agent, state)
-            return await self._advance(agent, state)
+            more = await self._advance(agent, state)
+        if not more:
+            self._start_catch_up(agent, state)
+        return more
+
+    # meiva:note
+    # The timeline catches up beside the lane, in the time between two turns: no settlement, turn,
+    # switch or close waits for it. A turn that begins meanwhile ends it, and the projection of that
+    # turn asks for it again.
+    def _start_catch_up(self, agent: UUID, state: AgentLane) -> None:
+        running = state.catch_up is not None and not state.catch_up.done()
+        if state.unshown and not running and not state.busy and not self._blocked():
+            state.unshown = False
+            state.catch_up = state.task_group.create_task(self._catch_up(agent, state))
+
+    async def _catch_up(self, agent: UUID, state: AgentLane) -> None:
+        lacked = False
+        try:
+            lacked = await self._driver.catch_up(agent)
+        except Exception:
+            logger.opt(exception=True).error("The timeline of agent {} did not catch up", agent)
+        if lacked:
+            self.notify_timeline(agent)
+        if lacked or state.unshown:
+            # It may have staged an input, or not have seen what was settled since it began.
+            state.wake.set()
 
     async def run_inbox(self, agent: UUID, wake: asyncio.Event, stop: asyncio.Event) -> None:
         state = self._lane(agent)
@@ -629,6 +655,8 @@ class DeliveryService(SessionEvents):
                 # off on its way is settled like any other that the session holds: by its record.
                 async with state.uncut:
                     _ = work.cancel()
+                if state.catch_up is not None:
+                    _ = state.catch_up.cancel()
                 await self._stop_lane(agent, state)
                 state.tasks = None
 

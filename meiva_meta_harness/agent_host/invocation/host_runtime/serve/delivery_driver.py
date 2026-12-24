@@ -26,7 +26,6 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStartError
-from base.log import logger
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
@@ -134,6 +133,8 @@ class HostDrivers:
     _settling: asyncio.Semaphore = field(
         default_factory=lambda: asyncio.Semaphore(_SETTLING_AT_ONCE)
     )
+    # Nothing waits for a timeline to catch up, so it never takes more than one worker thread.
+    _catching_up: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1))
 
     def __post_init__(self) -> None:
         self.processes = HarnessProcessRecord(self.writes)
@@ -330,7 +331,6 @@ class HostDrivers:
     async def _commit(
         self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
     ) -> ObservationCommit:
-        await self._catch_up(agent)
         await book_reported_calls(self.writes, agent, scan.calls)
         return await record_observations(
             self.writes,
@@ -342,20 +342,11 @@ class HostDrivers:
             analyses=analyses,
         )
 
-    async def _catch_up(self, agent: UUID) -> None:
-        """Show what the timeline lacks. No turn or settlement depends on it, so a failure waits
-        for the next try."""
-        analyses = RecordAnalysisBatch(self.readings.load)
-        try:
-            await asyncio.to_thread(
-                catch_up_timeline,
-                self.writes,
-                agent,
-                self.harness.clock.now(),
-                partial(self._evidence_of, agent, analyses),
-            )
-        except Exception:
-            logger.opt(exception=True).error("The timeline of agent {} did not catch up", agent)
+    async def catch_up(self, agent: UUID) -> bool:
+        async with self._catching_up:
+            analyses = RecordAnalysisBatch(self.readings.load)
+            evidence_of = partial(self._evidence_of, agent, analyses)
+            return await catch_up_timeline(self.writes, self.harness.clock, agent, evidence_of)
 
     def _evidence_of(
         self,
@@ -585,8 +576,6 @@ class HostDrivers:
             analyses = RecordAnalysisBatch(self.readings.load)
             scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
             undecided = await self.recover(agent, scan, analyses)
-        else:
-            await self._catch_up(agent)
         await self._book_known_sessions(agent)
         return undecided
 

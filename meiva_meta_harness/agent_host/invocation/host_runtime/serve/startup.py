@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -15,6 +16,7 @@ from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.jsonl import CommittedTurn
 from base.clock import Clock
+from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     inbound_source,
@@ -39,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     observed_turn,
     plan_turn_evidence,
     show_turn,
+    turn_runs,
     write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
@@ -47,16 +50,18 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     has_later_turn,
+    mark_published,
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
     record_input_keys,
+    unpublished_turns,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     settled_inputs_shown_as_waiting,
     show_settled_inputs,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import missing_turns
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import NotShown
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import record_projection_gap
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -74,7 +79,6 @@ type ProfileFor = Callable[[UUID, str], RecordProfile | None]
 class ProjectedCommit:
     observation: TurnObservation
     inbox_ids: tuple[int, ...]
-    invalid_visibility: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,16 +154,28 @@ def _already_projected(
 
 
 def _correct_reply(
-    conn: Connection,
-    writes: HostLocalWrites,
-    agent: UUID,
-    turn: ProjectedTurn,
-    evidence: TurnEvidencePlan,
+    writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, *, shown: bool
 ) -> None:
-    """Ask the Agent once to resend a reply without a valid visibility marker."""
+    """Ask the Agent once to resend a reply without a valid visibility marker.
+
+    The turn is settled already, so a request that cannot be written waits for the next catch-up.
+    With it, a turn whose rows are `shown` has nothing left to publish."""
+    try:
+        with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+            require_host_runner(hosted)
+            _stage_correction(conn, writes, agent, turn)
+            if shown:
+                _ = mark_published(conn, turn)
+    except Exception:
+        logger.opt(exception=True).error("Turn {} was not asked to resend its reply", turn.turn_key)
+
+
+def _stage_correction(
+    conn: Connection, writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn
+) -> None:
     inbox_ids = read_projected_turn_inputs(conn, turn.turn_key)
     # Nobody waits for the reply of a turn that a later one already followed.
-    if not evidence.invalid_visibility or not inbox_ids or has_later_turn(conn, turn):
+    if not inbox_ids or has_later_turn(conn, turn):
         return
     inbound = read_inbound_fact(conn, agent, inbox_ids[-1])
     if inbound is None or sender_class(inbound_source(inbound)) != "user":
@@ -209,35 +225,75 @@ def _commit_projection(
         if _already_projected(conn, observation, members):
             return None
         require_host_runner(hosted)
-        turn = write_projection(conn, observation, evidence, now=now)
-        _correct_reply(conn, writes, agent, turn, evidence)
-    return ProjectedCommit(observation, members, evidence.invalid_visibility)
+        shown = write_projection(conn, observation, evidence, now=now)
+    if evidence.invalid_visibility:
+        turn = observed_turn(observation)
+        _correct_reply(writes, agent, turn, shown=not isinstance(shown, NotShown))
+    return ProjectedCommit(observation, members)
 
 
-def catch_up_timeline(
+@contextmanager
+def _between_turns(writes: HostLocalWrites, agent: UUID) -> Generator[Connection | None]:
+    """A write transaction for rows of the past, or None while a turn runs."""
+    with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+        yield conn if hosted.runner is Runner.HOST and not turn_runs(conn) else None
+
+
+def _unshown(writes: HostLocalWrites, agent: UUID) -> tuple[bool, tuple[ProjectedTurn, ...]]:
+    """Whether settled inputs are shown as waiting, and the turns with something to publish."""
+    with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
+        if hosted.runner is not Runner.HOST:
+            return False, ()
+        return bool(settled_inputs_shown_as_waiting(conn)), unpublished_turns(conn)
+
+
+def _publish_late(
     writes: HostLocalWrites,
     agent: UUID,
     now: datetime,
-    evidence_of: Callable[[ProjectedTurn, Callable[[], tuple[str, ...]]], TurnEvidencePlan],
-) -> None:
-    """Show what the timeline could not show before.
+    turn: ProjectedTurn,
+    evidence: TurnEvidencePlan,
+) -> bool:
+    """Show one turn from evidence read before; False when a turn runs meanwhile."""
+    with _between_turns(writes, agent) as conn:
+        if conn is None:
+            return False
+        current = read_projected_turn(conn, turn.turn_key)
+        if current is None or current.published or current != turn:
+            return True
+        shown = show_turn(conn, current, evidence, now=now)
+    if evidence.invalid_visibility:
+        _correct_reply(writes, agent, turn, shown=not isinstance(shown, NotShown))
+    return True
 
-    What is still refused stays missing, so this can run any number of times."""
-    with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
-        if hosted.runner is not Runner.HOST:
-            return
-        waiting = settled_inputs_shown_as_waiting(conn)
-        found = (read_projected_turn(conn, key) for key in missing_turns(conn))
-        turns = tuple(turn for turn in found if turn is not None)
+
+async def catch_up_timeline(
+    writes: HostLocalWrites,
+    clock: Clock,
+    agent: UUID,
+    evidence_of: Callable[[ProjectedTurn, Callable[[], tuple[str, ...]]], TurnEvidencePlan],
+) -> bool:
+    """Publish what the recorded turns still lack; whether there was anything.
+
+    Reading a record can be slow, so it holds no transaction. Only the short write needs the time
+    between two turns: when the next one has begun, the rest waits until that ends. What is refused
+    again stays recorded as lacking, so this can run any number of times."""
+    waiting, turns = await asyncio.to_thread(_unshown, writes, agent)
+    now = clock.now()
+
+    def show_inputs() -> None:
+        with _between_turns(writes, agent) as conn:
+            if conn is not None:
+                show_settled_inputs(conn, now)
+
     if waiting:
-        with writes.local_turn_transaction(agent, write=True) as (conn, _):
-            show_settled_inputs(conn, now)
+        await asyncio.to_thread(show_inputs)
     for turn in turns:
         read = partial(evidence_of, turn, partial(_input_keys, writes, agent))
-        evidence = plan_turn_evidence(turn, read)
-        with writes.local_turn_transaction(agent, write=True) as (conn, _):
-            _ = show_turn(conn, turn, evidence, now=now)
-            _correct_reply(conn, writes, agent, turn, evidence)
+        evidence = await asyncio.to_thread(plan_turn_evidence, turn, read)
+        if not await asyncio.to_thread(_publish_late, writes, agent, now, turn, evidence):
+            break
+    return waiting or bool(turns)
 
 
 def _input_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...]:

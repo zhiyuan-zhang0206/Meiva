@@ -220,6 +220,10 @@ class GapDriver:
         del agent
         return frozenset()
 
+    async def catch_up(self, agent: UUID) -> bool:
+        del agent
+        return False
+
     async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
         del agent
         return RecordDrain(frozenset(), undecided=undecided)

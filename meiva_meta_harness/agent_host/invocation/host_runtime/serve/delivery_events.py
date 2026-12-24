@@ -268,6 +268,7 @@ class SessionEvents:
                         state.release(key)
                 # A failed turn owns its lost inputs; they are not offered again.
                 state.drop_settled(record.consumed | uncertain)
+                state.unshown = True
                 state.wake.set()
                 self.notify_timeline(agent)
         except Exception:

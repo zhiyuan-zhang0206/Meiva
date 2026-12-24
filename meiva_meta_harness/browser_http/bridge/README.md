@@ -11,8 +11,8 @@ checks that binding under the same commit gate as revocation.
   `limit` (1 through 100). Follow `next_cursor` while present and restart from
   0 on the next sweep. The Host offers pending Inbox rows in order. A running
   session's queue stays held beyond the last steer row. `last_turn_id` is the
-  provider turn to read on from after a restart: the oldest one with an item that the timeline
-  lacks, else the newest one whose items the Host holds.
+  provider turn from which a restarted Bridge reads again: the first one of this session that the
+  Host recorded. The Host may not know which later items its timeline lacks.
 - `POST /bridge/v1/inbox/ack` takes `inbox_id`, `operation_id` and the
   provider's `receipt`. The Host commits consumption and native admission
   together. Replaying the exact ACK returns `already_acked: true`.
