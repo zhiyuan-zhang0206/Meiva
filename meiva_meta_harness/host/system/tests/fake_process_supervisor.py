@@ -11,7 +11,6 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from stat import S_IMODE
 from typing import Literal
 
 from base.host.atomic_io import write_bytes_atomic
@@ -22,19 +21,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
     UnitSpec,
 )
 
-SupervisorAction = Literal["install", "start", "stop", "restart", "reload", "remove"]
-
-
-def _unit_is_current(unit: UnitSpec) -> bool:
-    try:
-        return (
-            unit.path.is_file()
-            and not unit.path.is_symlink()
-            and S_IMODE(unit.path.stat().st_mode) == (unit.mode & 0o777)
-            and unit.path.read_bytes() == unit.content
-        )
-    except OSError:
-        return False
+SupervisorAction = Literal["start", "stop", "restart", "reload", "remove"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +46,6 @@ class FakeProcessSupervisor:
         first_pid: int = 1000,
     ) -> None:
         self.calls: list[SupervisorCall] = []
-        self.units: dict[ServiceRef, UnitSpec] = {}
         self.status_calls: list[ServiceRef] = []
         self.scripted_status_returns = 0
         self._states: dict[ServiceRef, ProcessStatus] = dict(initial or {})
@@ -82,16 +68,6 @@ class FakeProcessSupervisor:
         """Answer the next `status` queries for `service` with these results, in order."""
         queue = self._scripts.setdefault(service, deque())
         queue.extend(statuses)
-
-    def install(self, unit: UnitSpec) -> None:
-        self.units[unit.service] = unit
-        if not _unit_is_current(unit):
-            write_bytes_atomic(unit.path, unit.content, mode=unit.mode)
-        self.calls.append(
-            SupervisorCall(
-                "install", unit.service, unit_path=unit.path, pid=self.current(unit.service).pid
-            )
-        )
 
     def start(
         self,
@@ -150,16 +126,12 @@ class FakeProcessSupervisor:
             )
         )
 
-    def reload(
-        self,
-        service: ServiceRef,
-        *,
-        unit_path: Path,
-        timeout_s: float,
-    ) -> int | None:
+    def reload(self, unit: UnitSpec, *, timeout_s: float) -> int | None:
         del timeout_s
+        service, unit_path = unit.service, unit.path
         old_pid = self.current(service).pid
         self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)
+        write_bytes_atomic(unit_path, unit.content, mode=unit.mode)
         _ = self._start(service, unit_path)
         self.calls.append(
             SupervisorCall(

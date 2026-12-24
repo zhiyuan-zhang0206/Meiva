@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from typing import Literal, overload
@@ -22,7 +22,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessSupervisor,
     ServiceRef,
-    UnitSpec,
+    ServiceState,
 )
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
@@ -47,8 +47,9 @@ from .fs_ops import (
     read_symlink_target,
     write_deploy_status,
 )
-from .host_check import host_health, require_updated
+from .host_check import AnsweringHost, answering_host, require_updated
 from .host_units import HostUnits, remove_replaced
+from .installed import InstalledServices
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,
@@ -125,19 +126,28 @@ class ActivateSpec:
     host_home: str
     user_home: str
     uid: int
-    # Where the Host and the web server of this release answer.
-    port: int
+    # Where the web server of this release answers.
     web_port: int
     units: HostUnits
-    # The services installed before, by kind, and the port of their Host.
-    installed: Mapping[str, str]
-    running_port: int
+    # The services installed before.
+    installed: InstalledServices
+    # The Meiva Harness of this release, `<harness root>/releases/<commit>`, when the host has one.
+    harness_release: Path | None = None
     launch_agents_dir: str | None = None
     drain_timeout_s: float = 120.0
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0
     keep_releases: int = 2
     force: bool = False
+
+
+class HostState(StrEnum):
+    """How far an activation got with the Host."""
+
+    UNTOUCHED = "untouched"
+    ASKED_TO_STOP = "asked to stop"
+    STOPPED = "stopped"
+    STARTED = "started"
 
 
 class _Activation:
@@ -164,11 +174,12 @@ class _Activation:
         self.supervisor = supervisor
         self.http_post = http_post
         self.status_path = status_path
-        # True while the host was asked to stop admitting turns and was not reloaded yet.
-        self.quiesced = False
+        self.host_state = HostState.UNTOUCHED
         # The kinds of the services restarted so far; a failed update reports them as plain data.
         self.restarted: list[str] = []
         self.beside = BesideCore(monotonic, sleep)
+        self.units = spec.units.specs(self.agents_dir(), uid=spec.uid)
+        self.host = self.units["host"]
 
     def agents_dir(self) -> Path:
         spec = self.spec
@@ -176,11 +187,25 @@ class _Activation:
             return Path(spec.launch_agents_dir)
         return Path(spec.user_home) / "Library" / "LaunchAgents"
 
-    def quiesce(self) -> None:
-        """Ask the local host to stop admitting turns before activation."""
+    def answering(self, service: ServiceRef) -> AnsweringHost | None:
+        return answering_host(
+            self.supervisor.status(service).pid,
+            home=self.layout.host_home,
+            run_subprocess=self.run,
+            probe=self.probe_health,
+        )
+
+    def quiesce(self, service: ServiceRef) -> None:
+        """Ask a running Host to stop admitting turns before it is stopped."""
         spec = self.spec
+        host = self.answering(service)
+        if host is None:
+            raise RuntimeError(
+                f"{service.label} runs but does not answer, so it cannot be asked to end its turns; "
+                "a forced update does not ask"
+            )
         token = read_local_token(self.layout.config_path)
-        url = f"http://127.0.0.1:{spec.running_port}{HOST_QUIESCE_PATH}"
+        url = f"http://127.0.0.1:{host.port}{HOST_QUIESCE_PATH}"
         request = HostQuiesceRequest(timeout_s=spec.drain_timeout_s)
         status, body = self.http_post(
             url,
@@ -202,7 +227,8 @@ class _Activation:
             raise RuntimeError("host did not enter quiesce")
 
     def host_health(self) -> HostHealth | None:
-        return host_health(self.probe_health, port=self.spec.port, home=self.layout.host_home)
+        host = self.answering(self.host.service)
+        return None if host is None else host.health
 
     def wait_host_healthy(self) -> None:
         deadline = self.monotonic() + self.spec.health_timeout_s
@@ -225,13 +251,6 @@ class _Activation:
             probe_url=self.probe_url,
         )
 
-    def restart(self, label: str) -> None:
-        _ = self.supervisor.reload(
-            ServiceRef(label, self.spec.uid),
-            unit_path=self.agents_dir() / f"{label}.plist",
-            timeout_s=_RELOAD_EXIT_TIMEOUT_S,
-        )
-
     def _down(self, kind: str, label: str, release: Path) -> tuple[str, ...]:
         """What is wrong with one restarted service beside the Host."""
         if kind == "web":
@@ -242,65 +261,77 @@ class _Activation:
             why = f"{kind}: it is not running after its restart"
         return () if served else (why,)
 
-    def start_units(self, units: Mapping[str, UnitSpec], release: Path) -> tuple[str, ...]:
-        """Install and restart the Host, then everything beside it. Raises when the Host's core does
-        not serve; returns what else does not work."""
+    def start_units(self, release: Path) -> tuple[str, ...]:
+        """Start the Host, then restart everything beside it. Raises when the Host's core does not
+        serve; returns what else does not work."""
         self.spec.units.install_launchers(self.layout)
-        host = units["host"]
-        self.supervisor.install(host)
+        _ = self.supervisor.reload(self.host, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
         self.restarted.append("host")
-        self.restart(host.service.label)
-        self.quiesced = False
+        self.host_state = HostState.STARTED
         self.wait_host_healthy()
         self.beside.expect("host", self.host_services_down)
-        for kind, unit in units.items():
+        for kind, unit in self.units.items():
             if kind == "host":
                 continue
-            label = unit.service.label
             with self.beside.step(kind):
-                self.supervisor.install(unit)
-                self.restart(label)
+                _ = self.supervisor.reload(unit, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
                 self.restarted.append(kind)
-                self.beside.expect(kind, partial(self._down, kind, label, release))
+                self.beside.expect(kind, partial(self._down, kind, unit.service.label, release))
         degraded = self.beside.settle(self.spec.web_health_timeout_s)
         health = require_updated(self.host_health(), self.spec.commit_sha)
         return (*self.spec.units.problem_lines(), *degraded, *health.agents_left_out())
 
-    def stop_admitting(self) -> None:
-        """Quiesce the host unless forced."""
-        if not self.spec.force:
-            self.quiesce()
-            self.quiesced = True
+    # meiva:note
+    # `current` moves only while no Host runs. Wherever an update is interrupted, a running Host is
+    # therefore the one that `current` names, and without one `meiva start` runs what it names.
+    def stop_hosts(self) -> None:
+        """End the turns unless forced, then stop every installed Host and know that it is gone."""
+        hosts = [one.service for one in self.spec.installed.hosts()]
+        running = [
+            one for one in hosts if self.supervisor.status(one).state is ServiceState.RUNNING
+        ]
+        if running:
+            self.host_state = HostState.ASKED_TO_STOP
+        for service in () if self.spec.force else running:
+            self.quiesce(service)
+        for service in hosts:
+            self.supervisor.stop(service, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
+        self.host_state = HostState.STOPPED
 
-    def point_cli_entry(self) -> None:
-        try:
-            _ = point_path_entry(Path(self.spec.user_home), self.layout.current_link)
-        except OSError:
-            _log.warning("Could not point the PATH meiva entry at current", exc_info=True)
+    def switch_release(self, release: Path) -> None:
+        prior = read_symlink_target(self.layout.current_link)
+        if prior is not None and prior != release:
+            atomic_symlink(self.layout.previous_link, prior)
+        harness = self.spec.harness_release
+        if harness is not None:
+            atomic_symlink(harness.parent.parent / "current", harness)
+        atomic_symlink(self.layout.current_link, release)
+
+    def where_it_stopped(self) -> str:
+        """What the user finds after a failure, and how to go on."""
+        current = read_symlink_target(self.layout.current_link)
+        active = f"{'no release' if current is None else current.name} is active"
+        if self.host_state is HostState.ASKED_TO_STOP:
+            return f"{active} and its Host was asked to stop; run `meiva stop`, then `meiva start`"
+        if self.host_state is HostState.STOPPED:
+            return f"{active} and the Host is stopped; `meiva start` starts it"
+        return active
 
     def run_activation(self) -> tuple[DeployResult, dict[str, object]]:
-        """Flip, restart and check. A Host whose core does not serve raises and is left where it
-        stopped; whatever else does not work is in the result."""
+        """Stop the Host, switch, start and check. A Host whose core does not serve raises and is
+        left where it stopped; whatever else does not work is in the result."""
         spec, layout = self.spec, self.layout
         release_dir = layout.releases_dir / spec.release_id
         if not release_dir.is_dir():
             raise FileNotFoundError(f"Staged release not found: {release_dir}")
-        prior = read_symlink_target(layout.current_link)
-        units = spec.units.specs(self.agents_dir(), uid=spec.uid)
-        self.stop_admitting()
-        if prior is not None and prior != release_dir:
-            atomic_symlink(layout.previous_link, prior)
-        atomic_symlink(layout.current_link, release_dir)
-        self.point_cli_entry()
+        self.stop_hosts()
+        self.switch_release(release_dir)
+        with self.beside.step("the meiva command"):
+            _ = point_path_entry(Path(spec.user_home), layout.current_link)
         removed = remove_replaced(
-            spec.installed,
-            spec.units,
-            agents_dir=self.agents_dir(),
-            uid=spec.uid,
-            supervisor=self.supervisor,
-            beside=self.beside,
+            spec.installed, spec.units, supervisor=self.supervisor, beside=self.beside
         )
-        degraded = self.start_units(units, release_dir)
+        degraded = self.start_units(release_dir)
         message = f"Activated release {spec.release_id}"
         if degraded:
             message += "; degraded: " + "; ".join(degraded)
@@ -374,12 +405,12 @@ def run_transient_update(
             result, extra = activation.run_activation()
         except Exception as exc:
             _log.warning("Update to %s failed and stays where it stopped: %s", spec.release_id, exc)
-            result = activation.result("failed", str(exc))
+            result = activation.result("failed", f"{exc}. {activation.where_it_stopped()}")
             extra = {
                 "restarted_services": list(activation.restarted),
                 # Of the services restarted, only the Host's core can make an update fail.
                 "failed_service": "host" if activation.restarted else None,
-                "quiesced": activation.quiesced,
+                "host_state": activation.host_state,
             }
         ok = result.status == "active"
         write_deploy_status(

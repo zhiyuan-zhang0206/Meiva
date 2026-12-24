@@ -7,6 +7,7 @@ import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Self
 
 from meiva_meta_harness.fleet.config import read_fleet_bootstrap
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
@@ -39,21 +40,32 @@ class RootConfig:
     peer_endpoints: Mapping[str, str] = field(default_factory=dict[str, str])
 
 
-@dataclass(slots=True)
-class LiveConfig:
-    """`running` is what the services were started with: a stop and a status reading keep to it,
-    whatever `host.json` says by now. `wanted` reads `host.json`; a start, a staging and an
-    activation go by that, and have it in full before they change anything."""
+@dataclass(frozen=True, slots=True)
+class RootHost:
+    """The Host that this meiva-root looks after: what stays the same while the root runs.
 
-    running: RootConfig
+    Everything else in `host.json` is read anew by the operation that needs it, and what runs is
+    asked of the installed services. So an edit changes neither what a stop stops nor what the status
+    reads, also after the root itself restarted.
+    """
+
+    node: str
+    host_home: Path
+    user_home: Path
+    agents_dir: Path
     read: Callable[[], RootConfig]
 
+    @classmethod
+    def of(cls, config: RootConfig, read: Callable[[], RootConfig]) -> Self:
+        return cls(config.node, config.host_home, config.user_home, config.agents_dir, read)
+
     def wanted(self) -> RootConfig:
+        """What `host.json` says now, in full before anything is changed."""
         config = self.read()
-        if config.node != self.running.node:
+        if config.node != self.node:
             raise ValueError(
                 f"host.json names this host {config.node}, but its services and meiva-root were "
-                f"installed as {self.running.node}"
+                f"installed as {self.node}"
             )
         return config
 
@@ -135,8 +147,8 @@ def read_bearer_token(host_home: Path) -> str | None:
 
 
 __all__ = [
-    "LiveConfig",
     "RootConfig",
+    "RootHost",
     "load_root_config",
     "read_bearer_token",
     "root_plist_label",

@@ -760,7 +760,10 @@ async def _run_live_services(
             extra_routes={**extra_routes, **moves.local_route()},
             # Every side service is named by now, so whoever reads this sees all of them.
             extra=lambda: side_health(
-                side, writes, no_agent_database_opens=no_agent_database_opens
+                side,
+                writes,
+                no_agent_database_opens=no_agent_database_opens,
+                quiescing=quiesce.is_quiescing(),
             ),
             body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )

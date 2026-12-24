@@ -25,7 +25,7 @@ from meiva_meta_harness.host_deploy import (
 )
 
 from .app import build_server
-from .config import LiveConfig, load_root_config
+from .config import RootHost, load_root_config
 from .lifecycle import RootEffects
 
 
@@ -76,11 +76,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sleep=time.sleep,
     )
     server = build_server(
-        LiveConfig(config, read_config),
+        RootHost.of(config, read_config),
         effects=effects,
         root_pid=os.getpid(),
         root_sha=LoadedCommit.capture().sha,
-        host=config.bind_host if args.host is None else args.host,
+        bind_host=config.bind_host if args.host is None else args.host,
         port=config.root_port if args.port is None else args.port,
     )
     # uvicorn re-raises SIGINT after its graceful shutdown.

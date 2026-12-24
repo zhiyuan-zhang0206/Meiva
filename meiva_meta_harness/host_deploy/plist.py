@@ -27,9 +27,7 @@ from .config import (
     SidecarDeployConfig,
 )
 from .contracts import validate_node_name
-
-_HOST_ENTRY_SCRIPT: Final[str] = "node_entry.py"
-
+from .installed import NODE_ENTRY, WEB_ENTRY
 
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
@@ -45,30 +43,6 @@ def sidecar_plist_label(node_name: str, kind: str) -> str:
     if kind not in SIDECAR_MODULES:
         raise ValueError(f"Unknown sidecar kind: {kind}")
     return f"meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
-
-
-def installed_sidecar_kinds(agents_dir: Path, host_name: str) -> tuple[str, ...]:
-    """The managed sidecar kinds installed in `agents_dir`, by plist label."""
-    return tuple(
-        kind
-        for kind in SIDECAR_MODULES
-        if (agents_dir / f"{sidecar_plist_label(host_name, kind)}.plist").is_file()
-    )
-
-
-def discover_installed_services(
-    agents_dir: Path, host_name: str, *, host_label: str, web_label: str | None
-) -> dict[str, str]:
-    """Installed managed service kinds mapped to their launchd labels."""
-    found: dict[str, str] = {}
-    if (agents_dir / f"{host_label}.plist").is_file():
-        found["host"] = host_label
-    web = web_label if web_label is not None else web_plist_label(host_name)
-    if (agents_dir / f"{web}.plist").is_file():
-        found["web"] = web
-    for kind in installed_sidecar_kinds(agents_dir, host_name):
-        found[kind] = sidecar_plist_label(host_name, kind)
-    return found
 
 
 def web_plist_label(node_name: str) -> str:
@@ -235,9 +209,9 @@ def _memory_search_port(context: UnitSpecContext) -> int:
     uri = _memory_search_uri(context)
     parsed = urlsplit(uri)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError(f"memory_search_uri must be an http(s) URL: {uri!r}")
+        raise ValueError("memory_search_uri must be an http(s) URL")
     if parsed.port is None:
-        raise ValueError(f"memory_search_uri must name an explicit port: {uri!r}")
+        raise ValueError("memory_search_uri must name an explicit port")
     return parsed.port
 
 
@@ -270,7 +244,7 @@ def _memory_indexer_search_uri(context: UnitSpecContext) -> str:
         return uri
     parsed = urlsplit(uri)
     if parsed.port is None:
-        raise ValueError(f"memory_search_uri must name an explicit port: {uri!r}")
+        raise ValueError("memory_search_uri must name an explicit port")
     return f"{parsed.scheme}://127.0.0.1:{parsed.port}"
 
 
@@ -341,7 +315,7 @@ def _sidecar_launch(context: UnitSpecContext, kind: str, module: str) -> UnitLau
         label=label,
         program_arguments=(
             _interpreter(context, config),
-            str((resolved_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()),
+            str((resolved_home / "bin" / NODE_ENTRY).resolve()),
             "--home",
             str(resolved_home),
             "--module",
@@ -363,7 +337,7 @@ def _host_launch(context: UnitSpecContext) -> UnitLaunch:
     node = _node(context, what="host unit spec")
     args = [
         _interpreter(context),
-        str((resolved_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()),
+        str((resolved_home / "bin" / NODE_ENTRY).resolve()),
         "--home",
         str(resolved_home),
         "--config",
@@ -401,7 +375,7 @@ def _web_launch(context: UnitSpecContext) -> UnitLaunch:
     logs_dir = resolved_home / "logs"
     args = [
         _interpreter(context),
-        str((resolved_home / "bin" / "web_entry.py").resolve()),
+        str((resolved_home / "bin" / WEB_ENTRY).resolve()),
         "--home",
         str(resolved_home),
         "--port",

@@ -17,14 +17,14 @@ from meiva_meta_harness.host_deploy.config import (
     LocalDeployConfig,
     SidecarsConfig,
 )
+from meiva_meta_harness.host_deploy.installed import find_installed, service_kind
 from meiva_meta_harness.host_deploy.plist import (
     SIDECAR_MODULES,
     UnitSpecContext,
-    discover_installed_services,
     make_unit_context,
     render_unit_content,
-    sidecar_plist_label,
 )
+from meiva_meta_harness.host_deploy.tests.unit_fixture import units_of
 
 
 def _run(
@@ -163,29 +163,6 @@ def test_pools_hit_miss_server_file_rewrite_and_gc(tmp_path: Path) -> None:
     removed = shared_pools.prune_shared_pools(host, [r3])
     assert any(item.startswith("web-builds/") for item in removed)
     assert len(list((host / "shared/web-builds").iterdir())) == 1
-
-
-def test_installed_service_discovery(tmp_path: Path) -> None:
-    agents = tmp_path / "agents"
-    agents.mkdir()
-    label = sidecar_plist_label("n1", "browser")
-    (agents / f"{label}.plist").write_bytes(
-        plistlib.dumps(
-            {
-                "Label": label,
-                "ProgramArguments": [
-                    "/usr/bin/browser-unit",
-                    "--machine-name",
-                    "n1",
-                ],
-            }
-        )
-    )
-    (agents / "meiva.host.n1.plist").write_bytes(b"x")
-    found = discover_installed_services(
-        agents, "n1", host_label="meiva.host.n1", web_label="meiva.web.n1"
-    )
-    assert found == {"host": "meiva.host.n1", "browser": label}
 
 
 def _deploy(tmp_path: Path, *, web_label: str | None = "meiva.web.n1") -> LocalDeployConfig:
@@ -448,3 +425,37 @@ def test_memory_indexer_shared_mode_plist_uses_loopback_and_token_file(tmp_path:
     assert "--require-api-key" in indexer_args
     assert "fixture-secret" not in _plist_env(indexer_plist).values()
     assert "--token-file" not in _module_args(render_unit_content("memory-indexer", base))
+
+
+def test_every_unit_is_found_again_by_what_it_says(tmp_path: Path) -> None:
+    home, agents = (tmp_path / "host").resolve(), tmp_path / "agents"
+    agents.mkdir()
+    deploy = _deploy(tmp_path).model_copy(update={"sidecars": SidecarsConfig()})
+    units = units_of(deploy, home=home, user_home=tmp_path / "user", agents=agents)
+    for unit in units.units:
+        _ = (agents / f"{unit.label}.plist").write_text(unit.plist)
+    _ = (agents / "meiva.bridge.local.plist").write_bytes(
+        plistlib.dumps({"Label": "meiva.bridge.local", "ProgramArguments": ["/py", "--home", "x"]})
+    )
+    _ = (agents / "com.example.broken.plist").write_text("<plist>")
+    found = find_installed(agents, home, uid=501)
+    assert {one.kind: one.service.label for one in found.services} == {
+        unit.kind: unit.label for unit in units.units
+    }
+    assert [one.kind for one in found.services[:2]] == ["host", "web"]
+    assert [one.label for one in found.unreadable] == ["com.example.broken"]
+    assert find_installed(agents, tmp_path / "other", uid=501).services == ()
+
+
+def test_a_definition_is_ours_only_if_both_its_script_and_its_home_are(tmp_path: Path) -> None:
+    home, other = (tmp_path / "host").resolve(), (tmp_path / "other").resolve()
+
+    def kind(script_home: Path, named: Path) -> str | None:
+        script = script_home / "bin" / "node_entry.py"
+        return service_kind(
+            {"Label": "a", "ProgramArguments": ["/py", str(script), "--home", str(named)]}, home
+        )
+
+    assert kind(home, home) == "host"
+    assert kind(home, other) is None
+    assert kind(other, home) is None

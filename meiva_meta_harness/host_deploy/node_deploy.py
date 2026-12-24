@@ -16,7 +16,7 @@ from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 
-from .config import LocalDeployConfig
+from .config import LocalDeployConfig, refused_fields
 from .contracts import HostLayout, SubprocessRunner
 from .host_units import HostUnits
 
@@ -26,6 +26,12 @@ PREFLIGHT_SCRIPT: Final[str] = (
     "import meiva_meta_harness.deploy_tools.composition.host_runtime; "
     "import meiva_meta_harness.browser_http.external_mcp.router; "
     "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
+)
+
+
+_NO_UNITS: Final[str] = (
+    "{release} does not say which services it runs ({why}). A release older than the meiva-root "
+    "that would start it cannot: see 'Manual recovery' in docs/conventions/runbook.md"
 )
 
 
@@ -109,12 +115,14 @@ def render_host_units(
             lines = [line for line in output.strip().splitlines() if line.strip()]
             raise RuntimeError(f"host preflight failed: {lines[-1] if lines else f'exit={code}'}")
         try:
-            return HostUnits.model_validate_json(out.read_bytes())
-        except (OSError, ValidationError) as error:
-            raise RuntimeError(
-                f"{release.name} does not say which services it runs: it is older than the meiva-root "
-                "that would start it. See 'Manual recovery' in docs/conventions/runbook.md"
-            ) from error
+            units = HostUnits.model_validate_json(out.read_bytes())
+        except OSError:
+            raise RuntimeError(_NO_UNITS.format(release=release.name, why="no answer")) from None
+        except ValidationError as error:
+            why = refused_fields(error)
+            raise RuntimeError(_NO_UNITS.format(release=release.name, why=why)) from None
+        units.require_of_home(homes.host_home)
+        return units
 
 
 def run_harness_preflight(

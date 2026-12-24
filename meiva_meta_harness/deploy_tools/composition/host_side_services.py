@@ -72,7 +72,7 @@ async def start_side_services(
 
 
 def side_health(
-    side: SideServices, writes: HostLocalWrites, *, no_agent_database_opens: bool
+    side: SideServices, writes: HostLocalWrites, *, no_agent_database_opens: bool, quiescing: bool
 ) -> dict[str, object]:
     """What `/healthz` says of everything but the core; none of it makes the Host unhealthy."""
     health = BesideCoreHealth(
@@ -82,6 +82,7 @@ def side_health(
             for agent, why in sorted(writes.unstarted.copy().items())
         ),
         no_agent_database_opens=no_agent_database_opens,
+        quiescing=quiescing,
     )
     return health.model_dump(mode="json")
 

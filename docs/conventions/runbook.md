@@ -295,8 +295,9 @@ safeguard applies from the following update. The service definitions, the launch
 and the choice of sidecars are the new release's own, made by its code, and apply with it.
 
 Activation has the release make its definitions once more, from `host.json` as it is then, and changes
-nothing if the Host's cannot be made. It drains running turns, switches `current`, removes the services
-`host.json` no longer names and installs and reloads the others (Agent Host, Web and repo-backed
+nothing if the Host's cannot be made, or if a label belongs to a service that is not of this Host home.
+It drains running turns, stops the Host, switches `current` once the Host is gone, removes the services
+`host.json` no longer names, starts the new Host and installs and reloads the others (Web and repo-backed
 sidecars) on every release, including a release with no service source changes. A sidecar or Web whose
 definition cannot be made stays as it is and is listed as degraded. Open tool connections can be
 interrupted and PTY sessions end on update. The update fails only when the Host's
@@ -337,7 +338,7 @@ update to the new commit.
 Manual recovery is an out-of-repo procedure on the failed Host. Read
 `state/deploy-runs/<release>.json` for the `previous` release, then in this order:
 
-1. `meiva stop --force`: a failed update can leave the old Host quiesced.
+1. `meiva stop --force`: a failed update can leave some services of either release running.
 2. Point `current` back at the `previous` release, and `<MEIVA_HOME>/harness/current` at the
    matching harness release.
 3. Restart the root from it: `launchctl kickstart -k gui/<uid>/meiva.root.<node>`.
@@ -350,7 +351,12 @@ Manual recovery is an out-of-repo procedure on the failed Host. Read
 A release from before
 [that decision](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md) starts
 what is installed, and only its own root can start it. A newer root refuses to start or activate it and
-changes nothing, so an update cannot go back to it either. A schema-changing release needs the
+changes nothing, so an update cannot go back to it either. What is installed is by then what the newer
+release made. Before the update, copy `~/Library/LaunchAgents/meiva.host.<node>*.plist`,
+`meiva.web.<node>.plist`, `<host_home>/bin/` and `host.json`. After step 1, remove the installed
+definitions of this Host and put the copies back, then go on with step 2.
+
+A schema-changing release needs the
 matching database copy taken before the update; see
 [disaster recovery](data/disaster-recovery.md). If stage runs out of space, free space outside the
 release tree and try again.
@@ -368,9 +374,14 @@ service definitions from `host.json` as it is then
 ([why](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md)).
 
 - A file that cannot be read, or that gives no Host that could run, fails the start with the reason.
-  Services that run go on as they are, and `meiva stop` and `meiva fleet status` still work.
+  It names the fields and what is wrong with them, never their values. Services that run go on as they
+  are, and `meiva stop` and `meiva fleet status` still work.
 - `meiva start` leaves a running service alone. If one runs with other settings than `host.json` has
-  now, the start changes nothing, names it and asks for `meiva stop` first.
+  now or from another release than the active one, or the Host was already asked to stop, the start
+  changes nothing, names it and asks for `meiva stop` first. After an update that was interrupted,
+  `meiva stop` and `meiva start` therefore lead to the active release.
+- A stop, a start and an update touch only services whose installed definition runs a launch script of
+  this Host home. A label in `host.json` that any other service has is refused.
 - `deploy.root_port`, `peer.host` and `deploy.env` also belong to the root itself, whose own definition
   only `meiva root install` writes: run that too after changing one of them.
 - After a reboot launchd loads the installed definitions, so an edit without a stop and a start does

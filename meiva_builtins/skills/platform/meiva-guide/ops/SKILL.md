@@ -72,8 +72,8 @@ to update a host.
   underneath a serving process: stage a new release and activate it, which
   restarts the host onto it.
 - **A failed update stays put.** After a failure, read the per-host state the command
-  prints (including whether the host was left quiesced). The repository has no rollback;
-  repair the host by the runbook's manual recovery procedure outside the repository, or fix
+  prints (which release is active, and whether its Host runs, is stopped or was asked to
+  stop). The repository has no rollback; repair the host by the runbook's manual recovery procedure outside the repository, or fix
   the cause in a new commit and run `meiva update --all` again.
 - **Inspect the running implementation first.** A new mechanism cannot protect
   the deployment that introduces it. Respect any explicit CI-only or

@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.health import HostHealth, SideServiceHealth
+from base.api_contracts.host.health import HOST_NAME, HostHealth, SideServiceHealth
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import fixture_registry
 from meiva_meta_harness.deploy_tools.composition.tests.host.boot_fixture import (
     TOKEN,
@@ -26,8 +26,8 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture imp
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file, meiva_token_file
+from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 from meiva_meta_harness.host_deploy.fs_ops import default_health_probe
-from meiva_meta_harness.host_deploy.host_check import host_health
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
@@ -80,13 +80,25 @@ async def test_an_attention_store_that_goes_away_while_the_host_runs_is_noticed(
     store = home / "turn-activity.sqlite3"
     async with booted_host(home, config, unused_tcp_port, "host.log") as client:
         _ = await _service(client, "attention", "up")
-        assert host_health(default_health_probe, port=unused_tcp_port, home=home) is not None
+        said = default_health_probe(f"http://127.0.0.1:{unused_tcp_port}/healthz")
+        assert said is not None and said.name == HOST_NAME and Path(said.home) == home.resolve()
         for path in home.glob("turn-activity.sqlite3*"):
             path.unlink()
         _ = store.write_bytes(b"this is not a database" * 100)
         _ = await _service(client, "attention", "degraded")
         store.unlink()
         _ = await _service(client, "attention", "up")
+
+
+async def test_a_host_that_was_asked_to_end_its_turns_says_so(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port)
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        assert not (await _health(client)).quiescing
+        reply = await client.post(HOST_QUIESCE_PATH, json={})
+        assert reply.status_code == 200, reply.text
+        assert (await _health(client)).quiescing
 
 
 async def test_a_host_serves_without_its_built_in_skills_and_copies_them_once_it_can(

@@ -63,10 +63,6 @@ class UnitSpec:
 class ProcessSupervisor(Protocol):
     """The lifecycle operations `host_deploy` needs from the platform's service manager."""
 
-    def install(self, unit: UnitSpec) -> None:
-        """Write or replace `unit.path`; `reload` is what makes the service run it."""
-        ...
-
     def start(
         self,
         service: ServiceRef,
@@ -90,14 +86,12 @@ class ProcessSupervisor(Protocol):
         """Gracefully restart `service`, bootstrapping from `unit_path` when it is not loaded."""
         ...
 
-    def reload(
-        self,
-        service: ServiceRef,
-        *,
-        unit_path: Path,
-        timeout_s: float,
-    ) -> int | None:
-        """Unload `service`, wait for its old process, load `unit_path`, and return the old pid."""
+    def reload(self, unit: UnitSpec, *, timeout_s: float) -> int | None:
+        """Unload the service, wait for its old process, write `unit` and load it; return the old pid.
+
+        The definition is written only while the service is not loaded, so an installed definition
+        is always the one that its loaded service has, wherever this is interrupted.
+        """
         ...
 
     def status(self, service: ServiceRef) -> ProcessStatus:

@@ -8,25 +8,20 @@ from pathlib import Path
 from typing import override
 from uuid import UUID
 
-import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.host.health import (
-    HOST_NAME,
     BesideCoreHealth,
     HostHealth,
     SideServiceHealth,
     UnstartedAgent,
 )
-from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
     ServiceRef,
     ServiceState,
-    UnitSpec,
 )
-from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy.config import (
     HostUnitConfig,
     LocalDeployConfig,
@@ -34,7 +29,13 @@ from meiva_meta_harness.host_deploy.config import (
 )
 from meiva_meta_harness.host_deploy.contracts import DeployResult, HostLayout
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
+from meiva_meta_harness.host_deploy.installed import find_installed
 from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
+from meiva_meta_harness.host_deploy.tests.service_fixture import (
+    RunningServices,
+    install_and_run,
+    write_host_json,
+)
 from meiva_meta_harness.host_deploy.tests.unit_fixture import LAUNCHERS, units_of
 from meiva_meta_harness.host_deploy.updater import ActivateSpec, run_transient_update
 
@@ -61,11 +62,12 @@ def _activate(
     healthy: bool,
     beside: BesideCoreHealth | None = None,
     ends: bool = False,
-    supervised: type[FakeProcessSupervisor] = FakeProcessSupervisor,
+    supervised: type[RunningServices] = RunningServices,
+    unwritable: str | None = None,
     pruned: list[str] | None = None,
     sidecars: Mapping[str, object] | None = None,
     installed: Sequence[str] = (),
-) -> tuple[HostLayout, Path, FakeProcessSupervisor, DeployResult]:
+) -> tuple[HostLayout, Path, RunningServices, DeployResult]:
     home, user_home = tmp_path / "host", tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
@@ -75,10 +77,11 @@ def _activate(
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-old")
     layout.bin_dir.mkdir(parents=True)
     _ = (layout.bin_dir / "node_entry.py").write_text("# installed\n", encoding="utf-8")
-    _ = (agents / f"{_HOST}.plist").write_bytes(b"<old plist/>")
     layout.deploy_runs_dir.mkdir(parents=True)
-    config = home / "host.json"
-    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = write_host_json(home)
+    supervisor = supervised(home)
+    for label in (_HOST, *(sidecar_plist_label("mini", kind) for kind in installed)):
+        _ = install_and_run(supervisor, agents, label)
     deploy = LocalDeployConfig(
         python_bin=Path("/opt/toolchain/bin/python"),
         uv_bin=Path("/opt/uv"),
@@ -95,53 +98,32 @@ def _activate(
         user_home=str(user_home),
         launch_agents_dir=str(agents),
         uid=501,
-        port=18281,
         web_port=8290,
         units=units_of(deploy, home=home, user_home=user_home, agents=agents),
-        installed={
-            "host": _HOST,
-            **{kind: sidecar_plist_label("mini", kind) for kind in installed},
-        },
-        running_port=18281,
+        installed=find_installed(agents, home, uid=501),
         health_timeout_s=0.5,
         force=True,
     )
     bridge = ServiceRef(_BRIDGE, 501)
     _ = (agents / f"{_BRIDGE}.plist").write_bytes(b"<independent bridge definition/>")
-    services = [ServiceRef(sidecar_plist_label("mini", kind), 501) for kind in installed]
-    for service in services:
-        _ = (agents / f"{service.label}.plist").write_bytes(b"<old plist/>")
-    supervisor = supervised(
-        initial={
-            ServiceRef(_HOST, 501): ProcessStatus(ServiceState.RUNNING, 100),
-            bridge: ProcessStatus(ServiceState.RUNNING, 101),
-            **{service: ProcessStatus(ServiceState.RUNNING, 200) for service in services},
-        }
-    )
+    supervisor.set_running(bridge, 101)
+    supervisor.calls.clear()
+    supervisor.beside = beside or BesideCoreHealth()
+    supervisor.host_is_silent = not healthy
+    if unwritable is not None:
+        supervisor.unwritable = {sidecar_plist_label("mini", unwritable)}
     mono = [0.0]
     answers = [0]
 
-    def probe(_url: str, _timeout: float) -> HostHealth | None:
-        answers[0] += 1
-        if ends and answers[0] > 1:
-            return None
-        sha = _NEW if healthy else _OLD
-        said = {} if beside is None else beside.model_dump()
-        return HostHealth.model_validate({"name": HOST_NAME, "home": str(home), "sha": sha, **said})
+    def probe(url: str, timeout: float) -> HostHealth | None:
+        health = supervisor.health(url, timeout)
+        answers[0] += health is not None
+        return None if ends and answers[0] > 1 else health
 
     def prune(_keep: int, prune_layout: HostLayout) -> dict[str, list[str]]:
         if pruned is not None:
             pruned.append(prune_layout.current_link.resolve().name)
         return {}
-
-    def run(
-        args: Sequence[str],
-        _env: dict[str, str] | None,
-        *,
-        cwd: Path | None = None,
-        operation: DeployOperation = DeployOperation.PREFLIGHT,
-    ) -> tuple[int, str]:
-        pytest.fail(f"Unexpected {operation} command in {cwd}: {args}")
 
     result = run_transient_update(
         spec,
@@ -149,7 +131,7 @@ def _activate(
         monotonic=lambda: mono[0],
         sleep=lambda s: mono.__setitem__(0, mono[0] + s),
         supervisor=supervisor,
-        run_subprocess=run,
+        run_subprocess=supervisor.run,
         probe_health=probe,
         probe_url=lambda _u, _t: True,
         prune=prune,
@@ -157,7 +139,7 @@ def _activate(
     return layout, agents / f"{_HOST}.plist", supervisor, result
 
 
-def _reloads(supervisor: FakeProcessSupervisor, label: str | None = None) -> list[Path | None]:
+def _reloads(supervisor: RunningServices, label: str | None = None) -> list[Path | None]:
     return [
         call.unit_path
         for call in supervisor.calls
@@ -224,7 +206,7 @@ def test_what_the_host_reports_beside_its_core_is_listed_on_an_active_update(
 def test_a_host_that_ends_after_its_first_answer_fails_the_update(tmp_path: Path) -> None:
     layout, _, _, result = _activate(tmp_path, healthy=True, ends=True)
     assert result.status == "failed"
-    assert result.message == "the Host stopped serving after it had started"
+    assert result.message.startswith("the Host stopped serving after it had started")
     doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_bytes())
     assert doc["ok"] is False and doc["failed_service"] == "host"
 
@@ -241,16 +223,8 @@ def test_a_release_that_opens_no_agents_database_fails_the_update(tmp_path: Path
     assert f"agent {agent}: its database did not open" in result.message
 
 
-class _RefusesPtyUnit(FakeProcessSupervisor):
-    @override
-    def install(self, unit: UnitSpec) -> None:
-        if unit.service.label == sidecar_plist_label("mini", "pty-sessions"):
-            raise OSError("unit file not writable")
-        super().install(unit)
-
-
 def test_a_sidecar_that_cannot_be_installed_is_listed_and_the_others_start(tmp_path: Path) -> None:
-    _, _, supervisor, result = _activate(tmp_path, healthy=True, supervised=_RefusesPtyUnit)
+    _, _, supervisor, result = _activate(tmp_path, healthy=True, unwritable="pty-sessions")
     assert result.status == "active"
     assert result.degraded == ("pty-sessions: unit file not writable",)
     others = set(_DEFAULT_SIDECARS) - {"pty-sessions"}
@@ -263,7 +237,7 @@ def test_a_sidecar_that_does_not_stay_up_is_listed(tmp_path: Path) -> None:
     assert result.degraded == ("pty-sessions: it is not running after its restart",)
 
 
-class _PtyEndsAtOnce(FakeProcessSupervisor):
+class _PtyEndsAtOnce(RunningServices):
     @override
     def status(self, service: ServiceRef) -> ProcessStatus:
         if service.label == sidecar_plist_label("mini", "pty-sessions"):
@@ -285,7 +259,7 @@ def test_activation_leaves_independent_bridge_running(tmp_path: Path) -> None:
 _DEFAULT_SIDECARS = ("browser", "computer-mcp", "mcp-daemon", "pty-sessions")
 
 
-def _state(supervisor: FakeProcessSupervisor, kind: str) -> ServiceState:
+def _state(supervisor: RunningServices, kind: str) -> ServiceState:
     return supervisor.status(ServiceRef(sidecar_plist_label("mini", kind), 501)).state
 
 
