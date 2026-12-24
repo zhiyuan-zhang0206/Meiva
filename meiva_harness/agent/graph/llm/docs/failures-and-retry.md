@@ -8,11 +8,13 @@
 
 ## Chunk assembly and stop-reason validation
 
-`meiva_harness/agent/graph/llm_stream/chunk.py:settle_reply` turns a finished stream into a reply, for a turn and for a compaction summary, in this order:
+`meiva_harness/agent/graph/llm_stream/stream.py:settle_stream` is the one way out of a streamed call, for a turn and for a compaction summary. A stream that ends becomes a reply in this order:
 
-1. `fold_chunks` folds the streamed `AIMessageChunk` frames into one `AIMessage`, and `sanitize_thinking_blocks` repairs the established DeepSeek missing-`thinking`-field drift in place (`thinking=""`).
-2. The caller books the call. The provider charged for it whatever the reply is worth, so a reply refused in the next step is already booked, once. A reply without a usage report is booked unpriced: Chat Completions providers send usage in a chunk after the one with `finish_reason`, so a stream can end between them. `messages/occupancy.py` then estimates the occupancy from the last reading.
-3. `validate_stop_reason` checks missing (`LLMStreamCorruptedError`), truncated (`LLMStreamTruncatedError`), or unexpected (`LLMStreamUnexpectedStopReasonError`) terminal reasons, and rejects a tool-claiming stop reason whose `final_msg.tool_calls` is empty and any tool call whose arguments cannot be parsed (`LLMStreamCorruptedError`). The terminal reason alone tells a whole reply from a stream cut off before its terminal frame.
+1. `fold_chunks` folds the streamed `AIMessageChunk` frames into one `AIMessage`. It reads every tool call from its raw arguments: LangChain closes the brackets and strings that a cut stream left open, so arguments that are not a whole JSON object make the call invalid. `sanitize_thinking_blocks` repairs the established DeepSeek missing-`thinking`-field drift in place (`thinking=""`).
+2. The caller books the call. The provider charged for it whatever the reply is worth, so a reply refused in the next step is already booked, once. A reply without a usage report is booked unpriced, and `messages/occupancy.py` estimates the occupancy from the last reading.
+3. `validate_stop_reason` checks missing (`LLMStreamCorruptedError`), truncated (`LLMStreamTruncatedError`), or unexpected (`LLMStreamUnexpectedStopReasonError`) terminal reasons, and rejects an invalid tool call and a tool-claiming stop reason whose `final_msg.tool_calls` is empty (`LLMStreamCorruptedError`). The terminal reason alone tells a whole reply from a stream cut off before its terminal frame.
+
+A stream that fails, stalls or is cancelled after its first chunk is booked once as unpriced (`interrupted`), and its partial reply is dropped, also when the stop reason had already arrived. Each try of a retried call is its own call. A call that never sent a chunk is not booked.
 
 Protocol validation failures raise once without automatic re-streaming and keep the failed turn visible.
 

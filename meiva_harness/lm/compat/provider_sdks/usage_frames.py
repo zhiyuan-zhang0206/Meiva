@@ -25,6 +25,14 @@ A reading needs an input and an output count that are given and valid. These fie
 | Gemini `thoughtsTokenCount` or `candidatesTokenCount`, not both | none of that kind | `google/genai/types.py`: "if applicable"; a reply can be all thought or have none |
 | Gemini `cachedContentTokenCount`, `toolUsePromptTokenCount` | none | `google/genai/types.py`: `Optional` |
 
+A report is final only when no more of the reply follows it: text, thoughts or tool arguments that
+arrive after the last report leave the call unpriced, since no count covers them.
+
+The service receipt counts only beside the usage that counts. OpenAI gives `service_tier` on the
+response: the one of an opening event is not evidence of what ran, and a final one that is absent or
+malformed is no receipt, since the SDK documents no meaning for its absence. Anthropic gives `speed`
+in the usage itself, so it joins as the counts do.
+
 `output_tokens` on Anthropic's `message_start` counts a reply that has only begun, so it is left out:
 without the final count there is no reading.
 """
@@ -33,7 +41,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, Self, TypeGuard
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -107,8 +115,8 @@ def _gemini_counts(usage: Mapping[str, object]) -> ReportedCounts:
 
 @dataclass(frozen=True, slots=True)
 class _Billing:
-    """What one frame says about billing. `amends`: its fields replace those of earlier frames one by
-    one; otherwise it replaces them as a whole."""
+    """What one frame says about billing. `amends`: what it gives replaces what earlier frames gave,
+    field by field; otherwise it replaces them as a whole."""
 
     usage: object
     counts: _Counts
@@ -121,33 +129,49 @@ class UsageReport:
 
     def __init__(self) -> None:
         self._last: _Billing | None = None
-        self._service: str | None = None
+        self._outgrown = False
 
-    def add(self, part: _Billing) -> None:
-        if isinstance(part.service, str):
-            self._service = part.service
-        usage, last = part.usage, self._last
+    def add(self, part: _Billing, *, grows: bool = False) -> None:
+        """Take in one frame. `grows`: it carries more of the reply."""
+        usage, service, last = part.usage, part.service, self._last
         if usage is None:
+            self._outgrown = self._outgrown or grows
             return
+        self._outgrown = False
+        if part.amends and service is None and last:
+            service = last.service
         if part.amends and is_object_dict(usage) and last and is_object_dict(last.usage):
             usage = last.usage | {key: value for key, value in usage.items() if value is not None}
-        self._last = _Billing(usage, part.counts)
+        self._last = replace(part, usage=usage, service=service)
 
     def kwargs(self) -> dict[str, object]:
         """The `additional_kwargs` that keep the reading on the reply; none without a report."""
         if self._last is None:
             return {}
-        usage = self._last.usage
+        usage, service = self._last.usage, self._last.service
+        if self._outgrown:
+            detail = f"the reply went on after its last usage report: {usage!r}"
+            return reading_kwargs(Unpriced("no_usage", detail))
         reading = (
             read_usage(usage, self._last.counts(usage))
             if is_object_dict(usage)
             else Unpriced("bad_usage", f"the usage report is not an object: {usage!r}")
         )
-        return reading_kwargs(reading, service=self._service)
+        return reading_kwargs(reading, service=service if isinstance(service, str) else None)
 
 
 def _without(frame: _Frame, *keys: str) -> _Frame:
     return {key: value for key, value in frame.items() if key not in keys}
+
+
+def _says_more(part: object, *labels: str) -> bool:
+    """Whether a part of a reply has content beside its `labels`."""
+    return is_object_dict(part) and any(value for key, value in part.items() if key not in labels)
+
+
+def _is_delta(frame: _Frame) -> bool:
+    kind = frame.get("type")
+    return isinstance(kind, str) and kind.endswith("delta") and kind != "message_delta"
 
 
 def _take_openai(frame: _Frame, report: UsageReport) -> _Frame:
@@ -156,7 +180,10 @@ def _take_openai(frame: _Frame, report: UsageReport) -> _Frame:
         rest = _take_openai({**response, "object": "response"}, report)
         return {**frame, "response": rest}
     counts = _responses_counts if frame.get("object") == "response" else _chat_counts
-    report.add(_Billing(frame.get("usage"), counts, service=frame.get("service_tier")))
+    report.add(
+        _Billing(frame.get("usage"), counts, service=frame.get("service_tier")),
+        grows=_is_delta(frame) or _says_more(frame.get("delta"), "role"),
+    )
     rest = _without(frame, "usage", "service_tier")
     choices = rest.get("choices")
     if is_object_list(choices):
@@ -175,7 +202,9 @@ def _take_anthropic(frame: _Frame, report: UsageReport) -> _Frame:
         return {**frame, "message": _take_anthropic(message, report)}
     usage = frame.get("usage")
     speed = usage.get("speed") if is_object_dict(usage) else None
-    report.add(_Billing(usage, _anthropic_counts, service=speed, amends=True))
+    report.add(
+        _Billing(usage, _anthropic_counts, service=speed, amends=True), grows=_is_delta(frame)
+    )
     return _without(frame, "usage")
 
 
@@ -241,6 +270,16 @@ class _GeminiApi(Protocol):
     def async_request_streamed(self) -> Callable[..., Awaitable[AsyncIterator[_HasBody]]]: ...
 
 
+def _gemini_says_more(payload: _Frame) -> bool:
+    candidates = payload.get("candidates")
+    for candidate in candidates if is_object_list(candidates) else ():
+        content = candidate.get("content") if is_object_dict(candidate) else None
+        parts = content.get("parts") if is_object_dict(content) else None
+        if is_object_list(parts):
+            return any(_says_more(part, "thought", "thoughtSignature") for part in parts)
+    return False
+
+
 class ReportingGeminiApi:
     """`api` for one call: its responses come without usage, which goes to `report`."""
 
@@ -253,7 +292,8 @@ class ReportingGeminiApi:
     def _take(self, response: _HasBody) -> _HasBody:
         payload = object_of(json.loads, response.body) if response.body else None
         if is_object_dict(payload):
-            self._report.add(_Billing(payload.get("usageMetadata"), _gemini_counts))
+            usage = _Billing(payload.get("usageMetadata"), _gemini_counts)
+            self._report.add(usage, grows=_gemini_says_more(payload))
             response.body = json.dumps(_without(payload, "usageMetadata"))
         return response
 

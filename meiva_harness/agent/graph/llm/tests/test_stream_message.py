@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.pricing import Unpriced
 from base.lm.usage.reading import UsageReading
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
 from meiva_harness.agent.graph.llm_stream.stream import stream_message
@@ -57,14 +58,22 @@ async def test_a_summary_that_stops_midway_fails_as_a_stall(model_catalog: Model
         scripts=[[AIMessageChunk(content="a"), AIMessageChunk(content="b"), "hang"]]
     )
 
+    booked: list[AIMessage] = []
+
+    async def book(reply: AIMessage) -> None:
+        booked.append(reply)
+
     with pytest.raises(LLMStreamStallTimeoutError, match="mid-stream after 2 chunks"):
         await stream_message(
             model,
             [HumanMessage(content="history")],
             agent=_agent(),
             catalog=model_catalog,
-            book=_unbooked,
+            book=book,
         )
+    [reading] = [usage_of(reply) for reply in booked]
+    assert isinstance(reading, Unpriced)
+    assert reading.cause == "interrupted"
 
 
 # meiva:note

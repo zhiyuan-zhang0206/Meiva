@@ -11,13 +11,17 @@ context budget, which reads the newest reply's input tokens.
 ## Decision
 
 - The terminal reason alone says whether a reply is whole. Without one, the stream is still corrupt.
-- A declared tool call whose arguments cannot be parsed makes the reply corrupt, with or without usage. The
-  Responses API ends such a reply as completed, so the terminal reason does not show it.
+- A declared tool call whose raw arguments are not a whole JSON object makes the reply corrupt, with or without usage. The
+  Responses API ends such a reply as completed, so the terminal reason does not show it, and LangChain completes cut arguments, so half
+  a program would run.
 - A whole reply without usage is kept and its call is booked unpriced (`no_usage`).
-- A finished stream is booked before it is validated, by one function that both the turn and the compaction
-  summary use. The provider charged for a truncated or corrupt reply too.
+- A finished stream is booked before it is validated, by one function (`settle_stream`) that both the turn and
+  the compaction summary use. The provider charged for a truncated or corrupt reply too.
 - A corrupt or truncated reply is not requested again. It costs one call, the turn fails, and the user is told
   that the model gave no complete answer.
+
+- A stream that fails or is cancelled after its first chunk is booked once as unpriced (`interrupted`) by the same
+  function. Its text is dropped, also when the stop reason had arrived: the stream did not end.
 
 ## Alternatives rejected
 
@@ -27,4 +31,4 @@ context budget, which reads the newest reply's input tokens.
 ## Consequences
 
 - Usage totals include replies the user never saw.
-- A stream that stalls or loses its connection has no finished reply and is still not booked.
+- An interrupted call has no figures: the provider's final report never came.

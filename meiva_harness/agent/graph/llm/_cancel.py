@@ -3,8 +3,8 @@
 ``race_stream_vs_cancel`` races the streaming coroutine against the
 ``subscribe_interrupt`` cancel event and decides which won: a cancel that
 fires first discards the partial generation and returns the halted Command
-(goto=after_exec, so claim dispatches the inbound); a completed stream
-propagates classified provider errors and returns None.
+(goto=after_exec, so claim dispatches the inbound); otherwise the settled reply
+is returned (None: a stream without a chunk), or the classified error propagates.
 
 Split out of ``node.py``; the goto type both
 share lives in ``goto.py``.
@@ -15,11 +15,11 @@ from __future__ import annotations
 from collections.abc import Coroutine
 from uuid import UUID
 
+from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 from base.log import logger
 from meiva.support.context import MeivaContext
-from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph.interrupt import (
     ModelInterruptedError,
     interruptible_model,
@@ -36,7 +36,7 @@ from .goto import LlmGoto
 # Race the streaming task against the durable-interrupt cancel event.
 #
 #     Returns the cancelled Command (halted=True → after_exec, so claim
-#     dispatches the inbound) when the cancel event fires first; returns None
+#     dispatches the inbound) when the cancel event fires first; returns the reply
 #     once the stream completed cleanly (stream exceptions propagate, with the
 #     provider-error classification applied).
 #
@@ -70,21 +70,17 @@ from .goto import LlmGoto
 # instead of exhausting the full backoff budget and dying into
 # terminated. TRANSIENT errors reach the explicit retry predicate;
 # UNKNOWN errors propagate once with their original traceback.
-# finish: observe the remaining partial-JSON code increment and close the
-# active block's end time. Not called on the cancel path: a cancelled
-# generation is discarded whole.
 async def race_stream_vs_cancel(
     ctx: MeivaContext,
     agent_id: UUID,
-    stream_coro: Coroutine[object, object, None],
-    handler: StreamObserver,
-) -> Command[LlmGoto] | None:
+    settling: Coroutine[object, object, AIMessage | None],
+) -> Command[LlmGoto] | AIMessage | None:
     async with subscribe_interrupt(
         agent_id,
         resources=ctx.hosted_resources,
     ) as cancel_event:
         try:
-            await interruptible_model(stream_coro, cancel_event)
+            return await interruptible_model(settling, cancel_event)
         except ModelInterruptedError:
             logger.info(
                 "[{label}] {body}",
@@ -103,5 +99,3 @@ async def race_stream_vs_cancel(
             if fatal is not None:
                 raise fatal from e
             raise
-        handler.finish()
-        return None

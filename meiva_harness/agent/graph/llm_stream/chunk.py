@@ -1,12 +1,15 @@
 # meiva:note
-# Chunk assembly, booking order and final-message validation for a streamed model call. `settle_reply` folds the streamed `AIMessageChunk` list into one `AIMessage` via chunk addition (`fold_chunks`, with the DeepSeek thinking-delta drift repair of `sanitize_thinking_blocks`), has the caller book it, then runs the fail-fast `validate_stop_reason` (missing, truncated or unexpected terminal reason). A leaf of the llm node and of the compaction summary call; nothing here imports back into either.
+# Chunk assembly and final-message validation for a streamed model call, the two steps around booking it (`stream.py:settle_stream`). `fold_chunks` folds the streamed `AIMessageChunk` list into one `AIMessage` via chunk addition, reads the tool calls from their raw arguments and repairs DeepSeek's thinking-delta drift (`sanitize_thinking_blocks`); `validate_stop_reason` fails fast on a missing, truncated or unexpected terminal reason and on a tool call that did not arrive whole. A leaf of the llm node and of the compaction summary call; nothing here imports back into either.
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import json
 from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AIMessageChunk, message_chunk_to_message
+from langchain_core.messages.tool import invalid_tool_call, tool_call
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.usage.reading import UsageReading
 from base.log import logger
 from meiva_harness.agent.llm.errors import (
@@ -80,11 +83,6 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
             stop_reason=raw,
             output_tokens=output_tokens,
         )
-    if raw in _TOOL_CLAIMED_REASONS and not final_msg.tool_calls:
-        raise LLMStreamCorruptedError(
-            f"terminal reason={raw!r} claims a tool call but final_msg.tool_calls is empty — "
-            "server emitted a tool intent but no tool block in stream; cannot fallthrough as idle."
-        )
     if final_msg.invalid_tool_calls:
         # The Responses API ends such a reply with the reason of a plain answer.
         names = [call["name"] for call in final_msg.invalid_tool_calls]
@@ -92,35 +90,46 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
             f"the model called {names!r} with arguments that are not a JSON object; the call cannot "
             "run, and leaving it out would end the turn as if nothing had been asked."
         )
+    if raw in _TOOL_CLAIMED_REASONS and not final_msg.tool_calls:
+        raise LLMStreamCorruptedError(
+            f"terminal reason={raw!r} claims a tool call but final_msg.tool_calls is empty — "
+            "server emitted a tool intent but no tool block in stream; cannot fallthrough as idle."
+        )
+
+
+# meiva:note
+# The arguments of a tool call that arrived whole, else None. LangChain closes the brackets and
+# strings a cut stream left open, and the result would run as half a program, so the text itself
+# must be a JSON object. Models put raw line breaks into strings; those are whole.
+def _whole_arguments(text: str | None) -> dict[str, object] | None:
+    try:
+        args = object_of(json.loads, text or "{}", strict=False)
+    except json.JSONDecodeError:
+        return None
+    return args if is_object_dict(args) else None
 
 
 # meiva:note
 # Fold streamed chunks into one `AIMessage` (`message_chunk_to_message` narrows chat-model
 # chunks whose langchain stubs remain untyped) and repair missing `thinking` keys in place
-# (DeepSeek drift). The result is not validated yet.
+# (DeepSeek drift). Every protocol's tool calls are read here from their raw arguments. The result
+# is not validated yet.
 def fold_chunks(chunks: list[AIMessageChunk]) -> AIMessage:
     accumulated = chunks[0]
     for c in chunks[1:]:
         accumulated = accumulated + c
     final_msg = message_chunk_to_message(accumulated)
     assert isinstance(final_msg, AIMessage)  # noqa: S101
+    final_msg.tool_calls, final_msg.invalid_tool_calls = [], []
+    for call in accumulated.tool_call_chunks:
+        args = _whole_arguments(call["args"])
+        if args is None:
+            final_msg.invalid_tool_calls.append(
+                invalid_tool_call(name=call["name"], args=call["args"], id=call["id"], error=None)
+            )
+        else:
+            final_msg.tool_calls.append(
+                tool_call(name=call["name"] or "", args=args, id=call["id"])
+            )
     sanitize_thinking_blocks(final_msg)
-    return final_msg
-
-
-# meiva:note
-# The one way a finished stream becomes a reply: fold it, book the call, then validate it. The
-# provider charged for the call whatever the reply is worth, so a cut or corrupt reply is booked
-# before it is refused. The terminal reason alone tells a whole reply from a stream cut off before
-# its terminal frame; a whole reply without a usage report is kept and booked unpriced.
-# meiva:link meiva_harness/agent/graph/llm/docs/failures-and-retry.md
-async def settle_reply(
-    chunks: list[AIMessageChunk],
-    *,
-    book: Callable[[AIMessage], Awaitable[None]],
-    catalog: ModelCatalog,
-) -> AIMessage:
-    final_msg = fold_chunks(chunks)
-    await book(final_msg)
-    validate_stop_reason(final_msg, catalog=catalog)
     return final_msg

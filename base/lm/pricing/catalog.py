@@ -53,7 +53,7 @@ class CostQuote:
 
 
 type UnpricedCause = Literal[
-    "no_price", "no_cache_write_rate", "no_usage", "bad_usage", "unknown_service"
+    "no_price", "no_cache_write_rate", "no_usage", "bad_usage", "unknown_service", "interrupted"
 ]
 
 
