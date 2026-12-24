@@ -14,6 +14,7 @@ import httpx
 from pydantic import TypeAdapter
 
 from base.api_contracts.host.health import HostHealth, SideServiceHealth
+from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import fixture_registry
 from meiva_meta_harness.deploy_tools.composition.tests.host.boot_fixture import (
     TOKEN,
     booted_host,
@@ -23,7 +24,8 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture imp
     bulk_agent,
     seeded_home,
 )
-from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file, meiva_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
@@ -67,6 +69,62 @@ async def test_a_host_serves_without_its_attention_store_and_opens_it_once_it_ca
 
         store.unlink()
         assert (await _service(client, "attention", "up")).reason is None
+
+
+async def test_an_attention_store_that_goes_away_while_the_host_runs_is_noticed(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port)
+    store = home / "turn-activity.sqlite3"
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        _ = await _service(client, "attention", "up")
+        for path in home.glob("turn-activity.sqlite3*"):
+            path.unlink()
+        _ = store.write_bytes(b"this is not a database" * 100)
+        _ = await _service(client, "attention", "degraded")
+        store.unlink()
+        _ = await _service(client, "attention", "up")
+
+
+async def test_a_host_serves_while_no_agent_can_be_born_and_no_session_can_join(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port)
+    root = tmp_path / "new-agents"
+    _ = root.write_text("a file where the workspaces belong")
+    bootstrap = TypeAdapter(dict[str, object]).validate_json(config.read_text())
+    births = {"enable_sdk": True, "claude": "/usr/bin/false", "workspace_root": str(root)}
+    _ = config.write_text(json.dumps({**bootstrap, **births}), encoding="utf-8")
+    token = local_mcp_token_file(home)
+    _ = token.write_text("invalid")
+    token.chmod(0o600)
+
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        no_births = await _service(client, "new Agents", "degraded")
+        assert no_births.reason is not None and "File exists" in no_births.reason
+        no_sessions = await _service(client, "local sessions", "degraded")
+        assert no_sessions.reason is not None and token.name in no_sessions.reason
+
+        root.unlink()
+        token.unlink()
+        _ = await _service(client, "new Agents", "up")
+        _ = await _service(client, "local sessions", "up")
+    assert root.is_dir() and token.is_file()
+
+
+async def test_a_host_serves_when_none_of_its_agents_databases_opens(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port, agents=1)
+    fixture_registry(home).remove(AGENT)
+    broken = bulk_agent(0)
+    before = _database_without_a_step(home, broken).read_bytes()
+
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        health = await _health(client)
+        assert health.no_agent_database_opens
+        assert [one.agent for one in health.unstarted_agents] == [broken]
+    assert _agent_db(home, broken).read_bytes() == before
 
 
 async def test_a_host_serves_while_its_built_in_schedules_cannot_be_reconciled(
@@ -168,14 +226,26 @@ async def test_a_background_command_that_ends_while_the_shell_store_is_closed_is
     assert "'build' finished with exit code 3" in notice
 
 
+def _agent_db(home: Path, agent: UUID) -> Path:
+    return home / "state" / "agents" / str(agent) / "agent.db"
+
+
+def _database_without_a_step(home: Path, agent: UUID) -> Path:
+    """An `agent.db` of a version this release cannot upgrade."""
+    database = _agent_db(home, agent)
+    database.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(database)) as conn:
+        _ = conn.executescript("CREATE TABLE legacy (id INTEGER); PRAGMA user_version = 3;")
+    return database
+
+
 def _set_version(database: Path, version: int) -> None:
     with closing(sqlite3.connect(database, timeout=5)) as conn:
         _ = conn.execute(f"PRAGMA user_version = {version}")
 
 
 def _shell_notices(home: Path, agent: UUID) -> list[str]:
-    database = home / "state" / "agents" / str(agent) / "agent.db"
-    with AGENT_DB.read(database, timeout_s=5) as conn:
+    with AGENT_DB.read(_agent_db(home, agent), timeout_s=5) as conn:
         rows = conn.execute(
             "SELECT content FROM host_inbox WHERE operation_key LIKE 'shell-bg-complete:%'"
         ).fetchall()
@@ -195,16 +265,12 @@ async def test_one_agent_whose_database_has_no_step_to_this_release_stays_out_al
 ) -> None:
     home, config = _home(tmp_path, unused_tcp_port, agents=2)
     broken, fine = bulk_agent(0), bulk_agent(1)
-    database = home / "state" / "agents" / str(broken) / "agent.db"
-    database.parent.mkdir(parents=True)
-    with closing(sqlite3.connect(database)) as conn:
-        _ = conn.executescript("CREATE TABLE legacy (id INTEGER); PRAGMA user_version = 3;")
+    database = _database_without_a_step(home, broken)
     before = database.read_bytes()
 
     async with booted_host(home, config, unused_tcp_port, "host.log") as client:
-        (unstarted,) = [
-            one for one in (await _health(client)).unstarted_agents if one.agent == broken
-        ]
+        health = await _health(client)
+        (unstarted,) = [one for one in health.unstarted_agents if one.agent == broken]
         assert "SQLite schema version 3" in unstarted.reason
 
         roster = await client.post("/host-local/roster", json={})

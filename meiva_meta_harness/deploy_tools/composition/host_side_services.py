@@ -1,7 +1,7 @@
 """What one Host runs beside its core, by name, and how `/healthz` reports it."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Protocol
@@ -32,7 +32,7 @@ from meiva_meta_harness.fleet.runtime import PeerWorker, serve_peer_worker
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
 
-def start_side_services(
+async def start_side_services(
     side: SideServices,
     process: HostProcess,
     shells: HostShells,
@@ -44,12 +44,17 @@ def start_side_services(
     alias_sync: FleetAliasSync,
     *,
     timezone: str | None,
+    checks: Mapping[str, Callable[[], None]],
 ) -> SideServices:
-    """Everything this Host runs beside its core, but for its two listeners."""
+    """Everything this Host runs beside its core, but for its two listeners. `checks` are what only
+    has to be opened and to stay so, by name."""
+    # First, so that no loop below is under way while these are waited for.
+    for name, check in {"attention": usage.activity.attention.check, **checks}.items():
+        await side.keep_open(name, check)
     stop = side.stop
     _ = side.start("shells", lambda service: shells.serve(stop, service.up))
-    _ = side.start("attention", lambda _service: asyncio.to_thread(usage.activity.attention.open))
-    _ = side.start("schedules", partial(run_schedule_engine, engine, stop))
+    # A script run never outlives the Host, and it outlives a failure of the engine's loop.
+    _ = side.start("schedules", partial(run_schedule_engine, engine, stop), close=engine.stop)
     _ = side.start(
         "built-in schedules",
         lambda _service: serve_builtin_schedules(
@@ -62,11 +67,13 @@ def start_side_services(
     )
     _ = side.start("balances", always(partial(live_status.run, stop)))
     _ = side.start("webhooks", always(partial(hub.run_webhook_worker, stop)))
-    _ = side.start("aliases", always(partial(alias_sync.run, stop)))
+    _ = side.start("aliases", lambda service: alias_sync.run(stop, service.up))
     return side
 
 
-def side_health(side: SideServices, writes: HostLocalWrites) -> dict[str, object]:
+def side_health(
+    side: SideServices, writes: HostLocalWrites, *, no_agent_database_opens: bool
+) -> dict[str, object]:
     """What `/healthz` says of everything but the core; none of it makes the Host unhealthy."""
     health = HostHealth(
         side_services=side.health(),
@@ -74,6 +81,7 @@ def side_health(side: SideServices, writes: HostLocalWrites) -> dict[str, object
             UnstartedAgent(agent=agent, reason=why.reason)
             for agent, why in sorted(writes.unstarted.copy().items())
         ),
+        no_agent_database_opens=no_agent_database_opens,
     )
     return health.model_dump(mode="json", exclude={"sha"})
 
@@ -102,10 +110,16 @@ def start_peer_listener(
     stop: asyncio.Event,
     user: UserRelay | None,
     routes: tuple[PeerRoute | StreamPeerRoute, ...],
+    alias_sync: FleetAliasSync,
 ) -> None:
     async def serve(service: SideService) -> None:
+        def opened() -> None:
+            service.up()
+            # Whoever could not ask this Host back until now does so once it is asked again.
+            alias_sync.wake()
+
         await serve_peer_worker(
-            peer, home, process.image, stop, service.up, user=user, extra_routes=routes
+            peer, home, process.image, stop, opened, user=user, extra_routes=routes
         )
 
     _ = side.start("other Hosts", serve)

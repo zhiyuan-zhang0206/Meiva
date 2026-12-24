@@ -268,13 +268,12 @@ class _Activation:
         health = self.probe_health(f"http://127.0.0.1:{self.spec.port}/healthz", 2.0)
         return health if health is not None and health.sha == self.spec.commit_sha else None
 
-    def wait_host_healthy(self) -> HostHealth:
+    def wait_host_healthy(self) -> None:
         deadline = self.monotonic() + self.spec.health_timeout_s
-        while (health := self.host_health()) is None:
+        while self.host_health() is None:
             if self.monotonic() >= deadline:
                 raise RuntimeError("host health probe failed")
             self.sleep(0.25)
-        return health
 
     def host_services_down(self) -> tuple[str, ...]:
         health = self.host_health()
@@ -316,7 +315,7 @@ class _Activation:
         self.restarted.append("host")
         self.restart(host.service.label)
         self.quiesced = False
-        _ = self.wait_host_healthy()
+        self.wait_host_healthy()
         self.beside.expect("host", self.host_services_down)
         for kind, unit in units.items():
             if kind == "host":
@@ -328,8 +327,15 @@ class _Activation:
                 self.restarted.append(kind)
                 self.beside.expect(kind, partial(self._down, kind, label, release))
         degraded = self.beside.settle(self.spec.web_health_timeout_s)
-        # The Host may have ended since it first answered.
-        return (*degraded, *self.wait_host_healthy().agents_left_out())
+        health = self.host_health()
+        if health is None:
+            raise RuntimeError("the Host stopped serving after it had started")
+        if health.no_agent_database_opens:
+            raise RuntimeError(
+                "this release opens the database of no Agent here: "
+                + "; ".join(health.agents_left_out())
+            )
+        return (*degraded, *health.agents_left_out())
 
     def stop_admitting(self) -> None:
         """Quiesce the host unless forced."""

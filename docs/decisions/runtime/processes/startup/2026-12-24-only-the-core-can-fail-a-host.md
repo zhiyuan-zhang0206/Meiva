@@ -15,22 +15,54 @@ their errors, a schedule run that could not be recovered killed the task group.
 
 1. **The core is what every message and turn needs**: configuration and credentials, `host.db`, the
    store of runtime choices, the files of the release itself (built-in skills, prices), delivery, turns, the
-   SDK socket and the control port. An error there ends the Host, loudly.
+   SDK socket and the control port. An error there ends the Host, loudly. The table below goes through
+   every step before the control port opens.
 2. **Everything else is a side service** and starts through `SideServices`: shells, user sends
-   (`attention`), schedules, built-in schedules, balances, webhooks, aliases, the browser listener and the
-   listener for other Hosts. `SideServices` owns the one task, the one retry (it doubles, up to 15
-   seconds) and the one state of each. A service says when it is up; an error is the reason it is not.
-   There is no second place that catches errors to keep the Host alive.
+   (`attention`), the token of local sessions, the directory of new Agents, schedules, built-in schedules,
+   balances, webhooks, aliases, the browser listener and the listener for other Hosts. `SideServices` owns
+   the one task, the one retry (it doubles, up to 15 seconds) and the one state of each. The state says
+   whether the service works **now**, not whether it once started: a loop raises what stops it, and what is
+   only opened is checked again every 5 seconds.
 3. **What a side service cannot do is refused, never pretended.** While the shell store is closed a
    shell call is refused with the reason, and a move of an Agent is refused before it stops anything. A command that
    ends meanwhile is reported when the store opens. A schedule scope whose earlier runs were not ended
    starts no script.
 4. **An Agent whose database does not open is left out alone.** `HostLocalWrites` is the only way to an
    `agent.db` and refuses such an Agent, so no later code reads or writes a file of another version.
-   When every Agent's database fails, the release is wrong, not the data, and the Host does not start.
+   This holds however many they are. When a release opens none of the databases there are, the Host still
+   serves and says so, and the update that installed the release fails and lists them.
 5. **Degraded is always visible and never a failure.** `/healthz` answers 200 when the core serves and lists
    `side_services` and `unstarted_agents`. An update, a start and `fleet status` fail only for the core.
-   They list the rest line by line, together with Web, sidecars and bridges.
+   They list the rest line by line, together with Web, sidecars and bridges. The core is looked at once
+   more at the end: a Host that is not installed, that ended meanwhile or that serves another commit is
+   a failure, never a degraded service.
+6. **The schedule engine is called from worker threads only.** A fire holds its lock while the event loop
+   delivers the message, so waiting for the lock on that loop would stop the Host. The lock refuses it.
+
+## Every step before the control port opens
+
+| Step, in order | | Why |
+| --- | --- | --- |
+| home, log, SQLite version, instance lock | core | two Hosts on one home would write the same databases |
+| `host.db`: migrate, registry, identities, aliases, balances | core | every message is routed and admitted by it |
+| `host.json`, credentials, `meiva.token` | core | configuration: who this Host is and who may talk to it |
+| list of peers and the cluster token | core | configuration: delivery and aliases go by the list, and a Host that took itself for alone would give out numbers twice |
+| spec files an earlier Host left | core | they lie in the Host's own home; one that cannot be deleted is skipped |
+| each `agent.db` | that Agent | 4 |
+| `runtime-overrides.sqlite3` | core | an Agent on the wrong harness is worse than none |
+| built-in skills of the release, price book | core | an unreadable one means an incomplete release |
+| copies of the skills in the homes of Meiva and the harnesses | not core | an error is logged; every start and every session on that harness copies again |
+| each Agent's old process, session, workspace and provider | that Agent | left out with the reason |
+| SDK socket | core | the tools of every turn |
+| moves that are not finished | core | read from `host.db`; an Agent must not run on two Hosts |
+| read-ahead of the Agent list | not core | an error is logged; the list reads again |
+| user sends (`attention`) | side service | only statistics |
+| `local-mcp.token` | side service `local sessions` | only sessions that the Host does not run |
+| directory for new workspaces | side service `new Agents` | the Agents there are have theirs |
+| shells, schedules, built-in schedules, balances, webhooks, aliases, browser, other Hosts | side service | no turn waits for them |
+
+The first check of the three that are only opened is awaited, for at most 2 seconds each, so that whoever
+sees the control port answer also finds the token.
 
 ## Alternatives rejected
 

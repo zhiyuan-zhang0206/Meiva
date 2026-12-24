@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -156,6 +157,25 @@ def operation_key(scope: ScheduleScope, schedule_id: int, nominal: datetime) -> 
     return f"schedule:{owner}:{schedule_id}:{format_instant(nominal)}"
 
 
+class _WorkerLock:
+    """The engine's lock, for worker threads only. A fire holds it while it waits for the event loop
+    to deliver, so a wait for it on that loop would stop the whole Host; it raises instead."""
+
+    def __init__(self) -> None:
+        self._lock: threading.RLock = threading.RLock()
+
+    def __enter__(self) -> None:
+        try:
+            _ = asyncio.get_running_loop()
+        except RuntimeError:
+            _ = self._lock.acquire()
+            return
+        raise RuntimeError("the schedule engine is called from a worker thread, not the event loop")
+
+    def __exit__(self, *_error: object) -> None:
+        self._lock.release()
+
+
 # meiva:note
 # `HostScheduleEngine` is the only writer of schedule rows on a host. `tick` fires what is due
 # (one slot per schedule, catching up without replay), observes running scripts, and returns how
@@ -173,7 +193,7 @@ class HostScheduleEngine:
     timers: Timers
     register_process: RegisterProcess | None = None
     wake: Callable[[], None] = field(default=lambda: None, repr=False)
-    _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
+    _lock: _WorkerLock = field(default_factory=_WorkerLock, init=False, repr=False)
     _due: dict[ScheduleScope, datetime | None] = field(default_factory=dict, init=False)
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
     _paused: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
@@ -185,14 +205,17 @@ class HostScheduleEngine:
     # Why the runs an earlier host left in a scope are not ended yet. Such a scope starts no
     # script: the earlier run of the same schedule may still be alive.
     _unrecovered: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
+    _recovered: bool = field(default=False, init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
 
     # ---- lifecycle -------------------------------------------------------------------------
 
     def recover(self) -> None:
-        """End what an earlier host left running. A scope that cannot be read now is left for the
-        next rescan or its next script, whichever comes first, and holds up no other scope."""
+        """End what an earlier host left running, before anything else here starts a script. A scope
+        that cannot be read now is left for the next rescan or its next script, whichever comes
+        first, and holds up no other scope."""
         with self._lock:
+            self._recovered = True
             scopes = (None, *self.databases.active_agents())
             self._unrecovered = dict.fromkeys(scopes, "not looked at yet")
             self._rescan_at = None
@@ -252,6 +275,8 @@ class HostScheduleEngine:
 
     def tick(self) -> float:
         with self._lock:
+            if not self._recovered:
+                self.recover()
             now = self.now()
             if self._rescan_at is None or now >= self._rescan_at:
                 self._rescan(now)
@@ -272,6 +297,12 @@ class HostScheduleEngine:
         if not heads:
             return _IDLE
         return min(_IDLE, max(0.2, (min(heads) - now).total_seconds()))
+
+    def trouble(self) -> str | None:
+        """What holds schedules back now, one reason for each scope; the others go on."""
+        with self._lock:
+            held = {**self._paused, **self._unrecovered}
+        return "; ".join(f"{scope or 'this node'}: {why}" for scope, why in held.items()) or None
 
     def reload(self) -> None:
         """Read every schedule again now: rows changed that this engine did not write."""
@@ -406,6 +437,8 @@ class HostScheduleEngine:
         )
 
     def _require_recovered(self, scope: ScheduleScope) -> None:
+        if not self._recovered:
+            self.recover()
         if scope in self._unrecovered:
             self._recover_rest()
         if (reason := self._unrecovered.get(scope)) is not None:

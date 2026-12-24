@@ -315,6 +315,12 @@ until the user repairs it. The command exits nonzero and prints each Host's
 result; `--json` adds the release pointers. An `activate_failed` result can also
 mean that the reply was lost or the CLI's wait expired while `meiva-root` kept
 working. Read `meiva fleet status` and the Host's deploy-run record before acting.
+
+A machine's root carries out its own update, so **the first update to a release with
+these checks is still judged by the old ones**: every service has to work, and nothing is listed as
+degraded. Accept that update by the old checks. `meiva fleet status` shows the commit
+of each root; rely on `degraded` for a machine only once its root is on the new commit.
+
 Run `meiva` from the newest release in the fleet: an older CLI refuses a reply with a
 field it does not know, and reports a Host that serves as `unreachable` or failed.
 

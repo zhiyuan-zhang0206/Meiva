@@ -69,7 +69,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers i
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedSet
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
-from meiva_meta_harness.agent_host.lifecycle.local_token import ensure_local_mcp_token
 from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
@@ -123,12 +122,7 @@ class PreparedHost:
     balance_db: HostBalanceHandles
     harness_configs: dict[UUID, HostHarnessConfig]
     make_settings: Callable[[AgentConfig], HostHarnessConfig]
-
-
-def _require_local_token(identity: BridgeIdentityStore, home: Path) -> None:
-    """Write this machine's token on the first start, and fail now if it cannot be read."""
-    _ = ensure_local_mcp_token(home, identity.mint_secret)
-    _ = identity.local_token()
+    no_agent_database_opens: bool
 
 
 async def prepare_host(
@@ -162,7 +156,7 @@ async def prepare_host(
     writer = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
     signals = ClientInboxSignals(mcp_hub, loop, WatchedSet[UUID](writer.changes.mark))
     writes = replace(writer, notify_delivery=signals.committed, unstarted=unstarted)
-    await asyncio.to_thread(
+    no_agent_database_opens = await asyncio.to_thread(
         ensure_existing_agent_dbs, writes, tuple(entry.agent for entry in config.agents)
     )
     registry = HostRegistry(
@@ -222,7 +216,6 @@ async def prepare_host(
         writes.node.commit_gate,
         partial(read_local_token, local_mcp_token_file(home), home=home),
     )
-    await asyncio.to_thread(_require_local_token, identity, home)
     clients = PreparedClients(
         identity, signals, AttachedRunStatusReader(writes, identity.active_binding)
     )
@@ -243,6 +236,7 @@ async def prepare_host(
         balance_db,
         harness_configs,
         make_settings,
+        no_agent_database_opens,
     )
 
 

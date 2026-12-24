@@ -107,3 +107,52 @@ async def test_the_core_still_fails_loudly_beside_side_services() -> None:
             _ = SideServices(tasks, stop, 0.01).start("shells", always(_until(stop)))
             _ = tasks.create_task(core())
     assert failed.group_contains(RuntimeError, match=r"host\.db is gone")
+
+
+async def _state(side: SideServices, state: str) -> str | None:
+    while (found := side.health()[0]).state != state:
+        await asyncio.sleep(0.005)
+    return found.reason
+
+
+async def test_a_service_that_was_opened_and_breaks_later_is_seen_and_opened_again() -> None:
+    broken: list[OSError] = []
+
+    def check() -> None:
+        if broken:
+            raise broken[0]
+
+    stop = asyncio.Event()
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        side = SideServices(tasks, stop, 0.01, longest_retry_s=0.02, check_s=0.01)
+        await side.keep_open("attention", check)
+        # Whoever asks from here on finds it checked.
+        assert side.health()[0].state == "up"
+        broken.append(OSError("the file is gone"))
+        assert await _state(side, "degraded") == "OSError: the file is gone"
+        broken.clear()
+        assert await _state(side, "up") is None
+        stop.set()
+
+
+async def test_what_a_service_holds_outlives_its_failures_and_ends_with_the_host() -> None:
+    attempts, closed = 0, 0
+
+    async def serve(_service: SideService) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise OSError("host.db is locked")
+
+    def close() -> None:
+        nonlocal closed
+        closed += 1
+
+    stop = asyncio.Event()
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        side = SideServices(tasks, stop, 0.001, longest_retry_s=0.002)
+        _ = side.start("schedules", serve, close=close)
+        while attempts < 3:
+            await asyncio.sleep(0.001)
+        assert closed == 0
+        stop.set()
+    assert closed == 1

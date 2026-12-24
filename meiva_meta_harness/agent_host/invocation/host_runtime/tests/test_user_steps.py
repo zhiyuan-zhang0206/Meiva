@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import sys
-import time
 from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field
@@ -244,8 +244,8 @@ async def test_schedule_routes_run_now_logs_and_delete(
         )
         if status == 200 and isinstance(runs, list) and runs and runs[0]["ok"] is True:
             break
-        time.sleep(0.1)
-        _ = service.engine.tick()
+        await asyncio.sleep(0.1)
+        _ = await asyncio.to_thread(service.engine.tick)
     else:
         raise AssertionError("the run did not finish")
     status, logs = await _schedule_post(

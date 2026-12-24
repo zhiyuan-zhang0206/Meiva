@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.agent_contract import Harness
-from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
+from base.db.sqlite.schema import SqliteSchema
 from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -76,13 +76,10 @@ def test_an_agent_whose_database_has_no_step_to_this_release_is_left_out_alone(
     v3_schema.ensure(database, darwin=False, timeout_s=0)
     before = database.read_bytes()
 
-    # None of the Agents opens, so this Host could run no turn.
-    with pytest.raises(SchemaVersionError, match=f"version 3, expected {AGENT_DB_VERSION}"):
-        ensure_existing_agent_dbs(writes, (AGENT,))
-    assert database.read_bytes() == before
-
     record_hosted(writes.node.host_db, OTHER_AGENT)
-    ensure_existing_agent_dbs(writes, (AGENT, OTHER_AGENT))
+    # An Agent without a database says nothing about the release.
+    assert ensure_existing_agent_dbs(writes, (AGENT, OTHER_AGENT))
+    assert database.read_bytes() == before
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
@@ -125,12 +122,12 @@ def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_pa
     unfinished = home / str(OTHER_AGENT) / "agent.db"
     unfinished.parent.mkdir()
     record_hosted(writes.node.host_db, OTHER_AGENT)
-    ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
+    assert not ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
     assert not unfinished.exists()
     unfinished.touch(mode=0o600)
     finished = (home / str(AGENT) / "agent.db").read_bytes()
 
-    ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
+    assert not ensure_existing_agent_dbs(writes, (AGENT, OTHER_AGENT))
 
     assert list(unfinished.parent.iterdir()) == []
     assert (home / str(AGENT) / "agent.db").read_bytes() == finished

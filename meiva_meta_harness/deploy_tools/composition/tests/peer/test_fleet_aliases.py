@@ -180,7 +180,7 @@ async def test_a_host_that_missed_another_waits_until_that_one_asks(tmp_path: Pa
     with pytest.raises(FleetAliasError):
         _ = await air.claim_alias(_agent(1))
     stop = asyncio.Event()
-    running = asyncio.create_task(air.run(stop))
+    running = asyncio.create_task(air.run(stop, lambda: None))
     await asyncio.sleep(0.2)
     fleet.down.clear()
 

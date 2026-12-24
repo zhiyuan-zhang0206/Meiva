@@ -44,6 +44,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
     RUNTIME_CONFIGURE_PATH,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
+    BridgeIdentityStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
@@ -157,6 +160,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostSchedulesService,
 )
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
+from meiva_meta_harness.agent_host.lifecycle.local_token import check_local_mcp_token
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig, serve_browser
 from meiva_meta_harness.deploy_tools.composition.roster_streams import (
@@ -385,7 +389,17 @@ async def serve_host(
             local.balances,
             local.clients,
             inherited_link,
+            no_agent_database_opens=local.no_agent_database_opens,
         )
+
+
+def _opened_beside(
+    home: Path, managed: ManagedBirthState | None, identity: BridgeIdentityStore
+) -> dict[str, Callable[[], None]]:
+    """What sessions and new Agents need of the disk, which no turn does."""
+    token = partial(check_local_mcp_token, home, identity.mint_secret, identity.local_token)
+    checks = {"local sessions": token}
+    return checks if managed is None else {**checks, "new Agents": managed.check}
 
 
 def bridge_model_persister(
@@ -469,6 +483,8 @@ async def _run_live_services(
     balances: LocalSubscriptionBalances,
     clients: PreparedClients,
     inherited_link: InheritedMemoryLink,
+    *,
+    no_agent_database_opens: bool,
 ) -> None:
     config = process.config
     worker_identities = user_worker_identities(registry, provider_roster, harness.running_model)
@@ -714,7 +730,7 @@ async def _run_live_services(
             process,
             balances.read_stored,
         )
-        side = start_side_services(
+        side = await start_side_services(
             SideServices(tasks, stop, config.poll_s),
             process,
             shells,
@@ -725,6 +741,7 @@ async def _run_live_services(
             writes,
             alias_sync,
             timezone=_timezone_name(process),
+            checks=_opened_beside(home, managed, clients.identity),
         )
         browsing = start_browser(
             side,
@@ -760,6 +777,7 @@ async def _run_live_services(
                     files.route(),
                     *moves.peer_routes(),
                 ),
+                alias_sync,
             )
         server = await start_health_server(
             "agent_host",
@@ -770,7 +788,9 @@ async def _run_live_services(
             # The move command answers as a stream, so it is not one of the bytes routes.
             extra_routes={**extra_routes, **moves.local_route()},
             # Every side service is named by now, so whoever reads this sees all of them.
-            extra=lambda: side_health(side, writes),
+            extra=lambda: side_health(
+                side, writes, no_agent_database_opens=no_agent_database_opens
+            ),
             body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )
         _ = listeners.push_async_callback(stop_health_server, server)

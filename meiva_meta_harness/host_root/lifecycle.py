@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -56,6 +56,7 @@ from meiva_meta_harness.host_deploy import (
 
 from .bridges import (
     BridgeUnit,
+    DiscoveredBridges,
     bridge_release_python,
     discover_bridges,
     prune_bridge_releases,
@@ -142,9 +143,25 @@ def _host_services_down(config: RootConfig, effects: RootEffects) -> tuple[str, 
     return ("host: it does not answer",) if health is None else health.services_down()
 
 
-def _agents_left_out(config: RootConfig, effects: RootEffects) -> tuple[str, ...]:
+def _require_host(
+    config: RootConfig, effects: RootEffects, *, commit_sha: str | None = None
+) -> HostHealth:
+    """The Host at the end of an operation, serving `commit_sha` when that is given. One that ended
+    meanwhile fails the operation: the core is never merely degraded."""
     health = _host_health(config, effects)
-    return () if health is None else health.agents_left_out()
+    if health is None:
+        raise RuntimeError("the Host stopped serving after it had started")
+    if commit_sha is not None and health.sha != commit_sha:
+        raise RuntimeError(f"the Host serves commit {health.sha}, not {commit_sha}")
+    return health
+
+
+def _require_installed_host(services: Mapping[str, str], config: RootConfig) -> None:
+    if "host" not in services:
+        raise RuntimeError(
+            f"the Host is not installed: {config.agents_dir} has no "
+            f"{config.deploy.host_label}.plist; run `meiva update`"
+        )
 
 
 def _not_running(name: str, ref: ServiceRef, effects: RootEffects) -> tuple[str, ...]:
@@ -193,10 +210,8 @@ def get_root_status(
     services = tuple(
         _service_state(kind, label, effects=effects) for kind, label in services_map.items()
     )
-    bridges = tuple(
-        _service_state(unit.label, unit.label, effects=effects)
-        for unit in discover_bridges(config.agents_dir)
-    )
+    found = discover_bridges(config.agents_dir)
+    bridges = tuple(_service_state(unit.label, unit.label, effects=effects) for unit in found.units)
     host = _host_health(config, effects)
     web_healthy = "web" in services_map and _web_health(config, effects)
     degraded = [
@@ -204,6 +219,7 @@ def get_root_status(
         for one in (*services, *bridges)
         if not one.running and one.name not in {"host", "web"}
     ]
+    degraded += found.unreadable
     if host is not None:
         degraded += [*host.services_down(), *host.agents_left_out()]
     return RootStatusReply(
@@ -289,7 +305,7 @@ def stop_services(
     stopped: list[str] = []
     try:
         services = _discover_services(config)
-        bridges = discover_bridges(config.agents_dir) if req.include_bridges else ()
+        bridges = discover_bridges(config.agents_dir).units if req.include_bridges else ()
         if "host" in services:
             _drain_host_if_running(
                 config, services["host"], timeout_s=req.drain_timeout_s, effects=effects
@@ -356,8 +372,9 @@ def start_services(
     beside = BesideCore(effects.monotonic, effects.sleep)
     try:
         services = _discover_services(config)
-        bridges = discover_bridges(config.agents_dir) if req.include_bridges else ()
-        for kind, label in _start_order(services, bridges):
+        _require_installed_host(services, config)
+        found = discover_bridges(config.agents_dir) if req.include_bridges else DiscoveredBridges()
+        for kind, label in _start_order(services, found.units):
             if kind == "host":
                 _start_host(label, config, timeout_s=req.health_timeout_s, effects=effects)
                 beside.expect("host", partial(_host_services_down, config, effects))
@@ -373,7 +390,8 @@ def start_services(
                     if kind == "web"
                     else partial(_not_running, name, ref, effects),
                 )
-        degraded = (*beside.settle(req.web_health_timeout_s), *_agents_left_out(config, effects))
+        waited = beside.settle(req.web_health_timeout_s)
+        degraded = (*found.unreadable, *waited, *_require_host(config, effects).agents_left_out())
     except Exception as exc:
         return RootLifecycleReply(
             node=config.node,
@@ -411,6 +429,8 @@ def _activate_bridges(
     for unit in bridges:
         ref = ServiceRef(unit.label, effects.uid)
         with beside.step(unit.label):
+            if not python_bin.is_file():
+                raise FileNotFoundError(f"Staged bridge venv not found: {python_bin}")
             updated = retarget_bridge_plist(unit, python_bin=python_bin)
             effects.supervisor.install(UnitSpec(ref, unit.plist_path, updated, mode=unit.mode))
             _ = effects.supervisor.reload(
@@ -477,20 +497,15 @@ def _maybe_remove_staging(layout: HostLayout, release_id: str) -> None:
 
 
 def _load_staged_release(
-    config: RootConfig,
     layout: HostLayout,
     req: RootActivateRequest,
-) -> tuple[str, str, tuple[BridgeUnit, ...], Path]:
+) -> tuple[str, str]:
     release_id = validate_release_id(req.release_id)
     release_dir = layout.releases_dir / release_id
     record = read_release_record(release_dir)
     if not release_dir.is_dir() or record is None:
         raise FileNotFoundError(f"Staged release not found: {release_dir}")
-    bridges = discover_bridges(config.agents_dir) if req.include_bridges else ()
-    bridge_python = bridge_release_python(config.meiva_home, release_id)
-    if bridges and not bridge_python.is_file():
-        raise FileNotFoundError(f"Staged bridge venv not found: {bridge_python}")
-    return release_id, record.commit, bridges, bridge_python
+    return release_id, record.commit
 
 
 def _run_host_activation(
@@ -517,7 +532,8 @@ def activate_release(
     beside = BesideCore(effects.monotonic, effects.sleep)
     release_id = req.release_id
     try:
-        release_id, commit_sha, bridges, bridge_python = _load_staged_release(config, layout, req)
+        release_id, commit_sha = _load_staged_release(layout, req)
+        found = discover_bridges(config.agents_dir) if req.include_bridges else DiscoveredBridges()
         host_running = (
             effects.supervisor.status(ServiceRef(config.deploy.host_label, effects.uid)).state
             is ServiceState.RUNNING
@@ -533,9 +549,13 @@ def activate_release(
             uid=effects.uid,
         )
         restarted_services, degraded = _run_host_activation(spec, effects)
-        if bridges:
+        degraded = (*degraded, *found.unreadable)
+        if found.units:
             restarted_bridges = _activate_bridges(
-                bridges, beside, python_bin=bridge_python, effects=effects
+                found.units,
+                beside,
+                python_bin=bridge_release_python(config.meiva_home, release_id),
+                effects=effects,
             )
             with beside.step("removing old bridge releases"):
                 _prune_old_bridge_releases(
@@ -544,6 +564,7 @@ def activate_release(
                     previous_release=_link_name(layout.previous_link),
                 )
             degraded = (*degraded, *beside.settle(req.web_health_timeout_s))
+            _ = _require_host(config, effects, commit_sha=commit_sha)
         _maybe_remove_staging(layout, release_id)
     except Exception as exc:
         return RootActivateReply(

@@ -159,11 +159,9 @@ def setup_bridge_app(
 ) -> tuple[FastAPI, HostExternalMcpBridge, list[AgentConfig]]:
     home, user_home, config = _build_config(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
-    state = prepare_managed_birth(
-        config,
-        registry=HostRegistry(home.resolve(), darwin=False, now=lambda: now),
-        meiva_home=user_home,
-    )
+    registry = HostRegistry(home.resolve(), darwin=False, now=lambda: now)
+    registry.load()
+    state = prepare_managed_birth(config, registry=registry, meiva_home=user_home)
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)

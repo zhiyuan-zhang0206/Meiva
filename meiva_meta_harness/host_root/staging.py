@@ -247,7 +247,7 @@ def _default_stage_bridges(
     config: RootConfig,
     run: SubprocessRunner,
 ) -> tuple[str, ...]:
-    bridges = discover_bridges(config.agents_dir)
+    bridges = discover_bridges(config.agents_dir).units
     if not bridges:
         return ()
     _ = stage_bridge_venv(

@@ -23,6 +23,8 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, H
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
     HostScheduleSink,
+    ScheduleLaunch,
+    serve_builtin_schedules,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
@@ -93,7 +95,7 @@ def _cluster(tmp_path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery
     return mini, air
 
 
-def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
+async def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
     writes = delivery.writes
     engine = HostScheduleEngine(
         HostScheduleDatabases(writes, lambda: (OTHER_AGENT,)),
@@ -110,7 +112,7 @@ def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
         lambda: _NOW,
         timers=SYSTEM_TIMERS,
     )
-    engine.recover()
+    await asyncio.to_thread(engine.recover)
     return engine
 
 
@@ -163,8 +165,10 @@ async def test_a_node_message_schedule_reaches_a_remote_agent_through_the_peer(
 ) -> None:
     mini, air = _cluster(tmp_path)
     async with _peer(air) as exchange:
-        engine = _engine(replace(mini, exchange=exchange), tmp_path)
-        row = engine.create(None, _message(AGENT, "arbitrate", "machine-schedule:mini"))
+        engine = await _engine(replace(mini, exchange=exchange), tmp_path)
+        row = await asyncio.to_thread(
+            engine.create, None, _message(AGENT, "arbitrate", "machine-schedule:mini")
+        )
         _ = await asyncio.to_thread(engine.tick)
 
     assert _inbox(air, AGENT) == [("machine-schedule:mini", "arbitrate")]
@@ -201,8 +205,10 @@ async def test_a_node_message_to_a_local_agent_is_accepted_here(tmp_path: Path) 
 async def test_an_agent_schedule_wakes_a_remote_agent(tmp_path: Path) -> None:
     mini, air = _cluster(tmp_path)
     async with _peer(air) as exchange:
-        engine = _engine(replace(mini, exchange=exchange), tmp_path)
-        row = engine.create(OTHER_AGENT, _message(AGENT, "wake up", f"agent:{OTHER_AGENT}"))
+        engine = await _engine(replace(mini, exchange=exchange), tmp_path)
+        row = await asyncio.to_thread(
+            engine.create, OTHER_AGENT, _message(AGENT, "wake up", f"agent:{OTHER_AGENT}")
+        )
         _ = await asyncio.to_thread(engine.tick)
 
     assert _inbox(air, AGENT) == [(f"agent:{OTHER_AGENT}", "wake up")]
@@ -213,8 +219,10 @@ async def test_a_fire_to_an_unreachable_machine_is_recorded_and_not_sent_later(
     tmp_path: Path,
 ) -> None:
     mini, air = _cluster(tmp_path)
-    engine = _engine(mini, tmp_path)  # no connection to any peer
-    row = engine.create(None, _message(AGENT, "arbitrate", "machine-schedule:mini"))
+    engine = await _engine(mini, tmp_path)  # no connection to any peer
+    row = await asyncio.to_thread(
+        engine.create, None, _message(AGENT, "arbitrate", "machine-schedule:mini")
+    )
 
     _ = await asyncio.to_thread(engine.tick)
 
@@ -222,3 +230,43 @@ async def test_a_fire_to_an_unreachable_machine_is_recorded_and_not_sent_later(
     assert failed.last_error is not None and "machine air" in failed.last_error
     assert failed.next_fire_at is not None and failed.next_fire_at > _NOW
     assert _inbox(air, AGENT) == []
+
+
+async def test_the_built_in_schedules_are_read_while_a_fire_waits_for_the_event_loop(
+    tmp_path: Path,
+) -> None:
+    mini, _air = _cluster(tmp_path)
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow_machine(_request: httpx.Request) -> httpx.Response:
+        asked.set()
+        _ = await answer.wait()
+        return httpx.Response(503)
+
+    exchange = AgentMessagePeerExchange(
+        lambda _node: httpx.URL("http://air.test"), transport=httpx.MockTransport(slow_machine)
+    )
+    engine = await _engine(replace(mini, exchange=exchange), tmp_path)
+    message = _message(AGENT, "arbitrate", "machine-schedule:mini")
+    _ = await asyncio.to_thread(engine.create, None, message)
+    launch = ScheduleLaunch(
+        interpreter=Path("python"),
+        environ={},
+        source_root=Path(__file__).parents[5],
+        homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
+        node="mini",
+    )
+
+    async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
+        # The fire holds the engine's lock until this loop has delivered its message.
+        _ = tasks.create_task(asyncio.to_thread(engine.tick))
+        _ = await asked.wait()
+        builtins = tasks.create_task(
+            serve_builtin_schedules(launch, mini.writes, engine, timezone="UTC", now=lambda: _NOW)
+        )
+        await asyncio.sleep(0.1)
+        assert not builtins.done()
+        answer.set()
+
+    rows, _ = engine.snapshot(None)
+    assert "memory-sync" in {row.name for row in rows}

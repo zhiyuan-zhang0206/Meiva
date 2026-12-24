@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -351,3 +352,10 @@ def test_stop_start_delete_and_run_now(rig: Rig) -> None:
         _ = rig.engine.read(OWNER, row.id)
     with rig.databases.agent_transaction(OWNER, write=False) as conn:
         assert read_schedule(conn, row.id) is None
+
+
+async def test_the_engine_refuses_to_wait_on_the_event_loop(tmp_path: Path) -> None:
+    rig = await asyncio.to_thread(make_rig, tmp_path)
+
+    with pytest.raises(RuntimeError, match="worker thread, not the event loop"):
+        rig.engine.reload()

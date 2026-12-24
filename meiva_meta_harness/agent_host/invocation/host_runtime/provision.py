@@ -135,31 +135,30 @@ def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
     return directory
 
 
-def ensure_existing_agent_dbs(writes: HostLocalWrites, agents: Iterable[UUID]) -> None:
+def ensure_existing_agent_dbs(writes: HostLocalWrites, agents: Iterable[UUID]) -> bool:
     """Run declared AGENT_DB migrations on each registered Agent's agent.db before reads.
 
     One that a killed Host never finished holds nothing and is deleted, so that everything after
     this sees either no database or a complete one. An Agent whose database does not open is left
-    out alone, and its file is touched no more. When none of them opens, the release is what is
-    wrong: this Host can run no turn, so it does not start."""
-    failed: list[Exception | SchemaVersionError] = []
-    wanted = tuple(agents)
-    for agent in wanted:
+    out alone, and its file is touched no more, however many they are. Returns whether there are
+    such databases and none of them opened: whoever installed this release then takes it back."""
+    opened = refused = 0
+    for agent in agents:
         try:
-            _ensure_existing_agent_db_path(writes, _agent_db_path(writes, agent))
+            opened += _ensure_existing_agent_db_path(writes, _agent_db_path(writes, agent))
         except (Exception, SchemaVersionError) as error:
-            failed.append(error)
+            refused += 1
             why = f"its database did not open: {type(error).__name__}: {error}"
             _leave_out(writes, agent, NotStarted(why, readable=False))
-    if failed and len(failed) == len(wanted):
-        raise failed[0]
+    return refused > 0 and opened == 0
 
 
 def _agent_db_path(writes: HostLocalWrites, agent: UUID) -> Path:
     return writes.node.agent_state_dir / str(agent) / "agent.db"
 
 
-def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> None:
+def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> bool:
+    """Whether there is a database, which now has the schema of this release."""
     node = writes.node
     with node.commit_gate:
         if database.resolve() != database:
@@ -170,8 +169,9 @@ def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> N
                 database.parent.name,
             )
         if not database.is_file():
-            return
+            return False
         _ = AGENT_DB.migrate_existing(database, darwin=node.darwin, timeout_s=node.timeout_s)
+        return True
 
 
 def _open_local_placement(

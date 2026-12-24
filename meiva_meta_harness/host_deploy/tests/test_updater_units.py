@@ -61,6 +61,7 @@ def _activate(
     *,
     healthy: bool,
     health: HostHealth | None = None,
+    ends: bool = False,
     supervised: type[FakeProcessSupervisor] = FakeProcessSupervisor,
     pruned: list[str] | None = None,
     sidecars: Mapping[str, object] | None = None,
@@ -123,6 +124,13 @@ def _activate(
         }
     )
     mono = [0.0]
+    answers = [0]
+
+    def probe(_url: str, _timeout: float) -> HostHealth | None:
+        answers[0] += 1
+        if ends and answers[0] > 1:
+            return None
+        return health or HostHealth(sha=_NEW if healthy else _OLD)
 
     def prune(_keep: int, prune_layout: HostLayout) -> dict[str, list[str]]:
         if pruned is not None:
@@ -145,7 +153,7 @@ def _activate(
         sleep=lambda s: mono.__setitem__(0, mono[0] + s),
         supervisor=supervisor,
         run_subprocess=run,
-        probe_health=lambda _u, _t: health or HostHealth(sha=_NEW if healthy else _OLD),
+        probe_health=probe,
         probe_url=lambda _u, _t: True,
         prune=prune,
     )
@@ -219,6 +227,27 @@ def test_what_the_host_reports_beside_its_core_is_listed_on_an_active_update(
     assert result.status == "active" and result.degraded == expected
     doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_bytes())
     assert doc["ok"] is True and doc["degraded"] == list(expected)
+
+
+def test_a_host_that_ends_after_its_first_answer_fails_the_update(tmp_path: Path) -> None:
+    layout, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, ends=True)
+    assert result.status == "failed"
+    assert result.message == "the Host stopped serving after it had started"
+    doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_bytes())
+    assert doc["ok"] is False and doc["failed_service"] == "host"
+
+
+def test_a_release_that_opens_no_agents_database_fails_the_update(tmp_path: Path) -> None:
+    agent = UUID("0190a000-0000-7000-8000-00000000f001")
+    health = HostHealth(
+        sha=_NEW,
+        unstarted_agents=(UnstartedAgent(agent=agent, reason="its database did not open"),),
+        no_agent_database_opens=True,
+    )
+    _, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, health=health)
+    assert result.status == "failed"
+    assert "opens the database of no Agent here" in result.message
+    assert f"agent {agent}: its database did not open" in result.message
 
 
 class _RefusesPtyUnit(FakeProcessSupervisor):

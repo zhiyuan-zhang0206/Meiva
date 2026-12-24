@@ -169,8 +169,10 @@ state.write_text(str(rounds + 1))
 time.sleep(0 if rounds else 60)
 """
     async with two_hosts(tmp_path) as (alpha, beta):
-        here, there = _schedules(alpha, now), _schedules(beta, now + timedelta(minutes=5))
-        row = here.create(
+        here = await asyncio.to_thread(_schedules, alpha, now)
+        there = await asyncio.to_thread(_schedules, beta, now + timedelta(minutes=5))
+        row = await asyncio.to_thread(
+            here.create,
             AGENT,
             NewSchedule(
                 name="poll",
@@ -194,10 +196,12 @@ time.sleep(0 if rounds else 60)
         _ = await asyncio.to_thread(there.tick)
 
         def settled() -> bool:
-            _ = there.tick()
             return there.runs(AGENT, row.id, limit=1)[0].state is RunState.SUCCEEDED
 
-        await wait_for(settled, "the script did not run on beta")
+        async with asyncio.timeout(20):
+            while not settled():
+                _ = await asyncio.to_thread(there.tick)
+                await asyncio.sleep(0.05)
         states = [each.state for each in there.runs(AGENT, row.id, limit=9)]
         assert states == [RunState.SUCCEEDED, RunState.INTERRUPTED]
         moved = beta.registry.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"

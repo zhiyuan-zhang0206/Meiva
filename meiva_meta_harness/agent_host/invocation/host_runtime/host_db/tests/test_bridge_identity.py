@@ -116,6 +116,9 @@ def test_only_the_token_in_the_file_is_admitted(tmp_path: Path) -> None:
     assert replaced.value.status == 401
     store.require_token("b" * 40)
 
+    path.unlink()
+    assert not store.admits("b" * 40)
+
 
 @pytest.mark.parametrize(
     "bad",

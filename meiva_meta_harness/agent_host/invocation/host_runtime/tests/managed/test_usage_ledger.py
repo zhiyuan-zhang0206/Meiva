@@ -579,7 +579,7 @@ async def test_activity_reads_exact_window_from_canonical_ledger_and_projection(
         False,
         lambda: _NOW,
     )
-    attention.open()
+    attention.check()
     reader = LocalHostActivity(
         "mini",
         lambda: _NOW,
@@ -614,7 +614,7 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
         lambda: now,
         mint_span_id=lambda: next(seq),
     )
-    attention.open()
+    attention.check()
 
     status, _, _ = await attention.record_focus(
         AttentionFocusIn.model_validate_json(
@@ -906,11 +906,11 @@ def test_recorded_user_sends_are_kept_across_host_starts(tmp_path: Path) -> None
     host_db = ensure_host_db(tmp_path / "home" / "state")
     turn_db = tmp_path / "home" / "turn-activity.sqlite3"
     attention = HostAttentionService(turn_db, host_db, "mini", False, lambda: _NOW)
-    attention.open()
+    attention.check()
     long_ago = _NOW - timedelta(days=200)
     attention.record_user_send(UUID("0190a000-0000-7000-8000-000000000305"), long_ago)
 
-    attention.open()
+    attention.check()
 
     found = attention.read(long_ago - timedelta(hours=1), long_ago + timedelta(hours=1))
     assert found is not None and [send.at for send in found[1]] == [long_ago]
@@ -925,7 +925,7 @@ def test_a_send_store_that_does_not_open_costs_only_the_attention_summary(tmp_pa
         turn_db, ensure_host_db(tmp_path / "home" / "state"), "mini", False, lambda: _NOW
     )
     with pytest.raises(SchemaVersionError):
-        attention.open()
+        attention.check()
 
     # A user's message goes through here, so it must not fail with the store.
     attention.record_user_send(_AGENT)

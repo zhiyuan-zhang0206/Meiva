@@ -1,4 +1,4 @@
-exports = ["__init__.py", "contracts.py", "engine.py", "plan.py", "service.py", "store.py", "triggers.py"]
+exports = ["__init__.py", "contracts.py", "engine.py", "plan.py", "service.py", "store.py", "tests", "triggers.py"]
 
 [uses]
 "__init__.py" = ["builtins.py", "contracts.py", "engine.py", "service.py", "store.py"]

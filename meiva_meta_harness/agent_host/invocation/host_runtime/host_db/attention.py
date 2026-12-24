@@ -127,10 +127,15 @@ class HostAttentionService:
     mint_span_id: Callable[[], str] | None = None
     default_timezone: str | tzinfo | None = None
 
-    def open(self) -> None:
-        """Create or upgrade the send store; until this succeeds the sends of that time are not
-        counted. The user's own record is kept for good."""
+    def check(self) -> None:
+        """Create or upgrade the send store, or find that it takes a send and can be read; raises
+        while it does not, and the sends of that time are not counted. The user's own record is
+        kept for good."""
         USER_SENDS_DB.ensure(self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S)
+        with USER_SENDS_DB.write(
+            self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S
+        ) as conn:
+            _ = conn.execute("SELECT agent_uuid, sent_at FROM user_sends LIMIT 1").fetchall()
 
     def record_user_send(self, agent_uuid: UUID, at: datetime | None = None) -> None:
         sent_at = self.clock() if at is None else at

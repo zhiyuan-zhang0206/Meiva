@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
@@ -230,14 +229,13 @@ class FleetAliasSync:
             _log.info("Fleet aliases: %s answers again", node)
         self._lost = lost
 
-    async def run(self, stop: asyncio.Event) -> None:
+    async def run(self, stop: asyncio.Event, up: Callable[[], None]) -> None:
+        """Sync at every wake until `stop`, and call `up` after each round that worked. Raises when
+        one fails, and running again starts with a new round. A silent peer is no failure."""
         while not stop.is_set():
             self._wake.clear()
-            due_s = None
-            try:
-                due_s = await self.sync()
-            except (OSError, RuntimeError, SQLiteError, ValueError):
-                _log.exception("Fleet alias sync failed")
+            due_s = await self.sync()
+            up()
             await self._next_round(stop, due_s)
 
     async def _next_round(self, stop: asyncio.Event, due_s: float | None) -> None:

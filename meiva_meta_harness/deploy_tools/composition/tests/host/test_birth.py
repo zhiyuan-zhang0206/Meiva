@@ -204,12 +204,12 @@ def test_birth_refuses_a_workspace_root_that_overlaps_an_agent_workspace(tmp_pat
             "enable_sdk": True,
         }
     )
+    state = prepare_managed_birth(
+        configured, registry=fixture_registry(request.home), meiva_home=tmp_path
+    )
+    assert state is not None
     with pytest.raises(ValueError, match="overlaps an existing Agent workspace"):
-        _ = prepare_managed_birth(
-            configured,
-            registry=fixture_registry(request.home),
-            meiva_home=tmp_path,
-        )
+        state.check()
 
 
 def test_managed_workspace_root_matches_the_context_meiva_home(tmp_path: Path) -> None:

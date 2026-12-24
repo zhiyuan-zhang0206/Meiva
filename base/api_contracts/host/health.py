@@ -37,6 +37,8 @@ class HostHealth(BaseModel):
     sha: str | None = None
     side_services: tuple[SideServiceHealth, ...] = ()
     unstarted_agents: tuple[UnstartedAgent, ...] = ()
+    no_agent_database_opens: bool = False
+    """The Agents here have databases, and this release opened none of them."""
 
     def services_down(self) -> tuple[str, ...]:
         """The side services that do not work now, one line each; the Host goes on trying."""

@@ -31,8 +31,8 @@ steps and stamp the new version in one transaction. A starting Host migrates
 `state/host.db` before its first read, and each existing `agent.db` when it
 opens that Agent. An `agent.db` that has no path to this release, or whose step fails, leaves out
 that Agent alone: it is not started, takes and sends no message, its file stays as it is, and
-`/healthz` and the rollout say why. When this happens to every Agent, the release is wrong and the Host
-does not start. There are no compatibility readers or `IF NOT EXISTS` shims.
+`/healthz` and the rollout say why. When this happens to every Agent that has a database, the update
+that installed the release fails; the Host still serves. There are no compatibility readers or `IF NOT EXISTS` shims.
 
 The host initializes `state/agents/<uuid>/agent.db` with `AGENT_DB` at agent activation. The
 schema and version commit together. Provisioning treats an existing version-checked file as
