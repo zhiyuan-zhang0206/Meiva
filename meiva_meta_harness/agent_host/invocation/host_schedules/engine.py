@@ -282,7 +282,7 @@ class HostScheduleEngine:
     def release(self, agent: UUID) -> None:
         with self._lock:
             _ = self._due.pop(agent, None)
-            self._observe_runs(self.now(), tell=False)
+            self._observe_runs(self.now(), tell=False, only=agent)
             self._interrupt([slot for slot in self._runs if slot.owner == agent], "agent moved")
             # Its directory says what it was told; it may succeed elsewhere and come back.
             self._told = {key: out for key, out in self._told.items() if key[0] != agent}
@@ -568,10 +568,13 @@ class HostScheduleEngine:
 
     # meiva:note
     # Settle the runs that ended. `tell` is false while the host stops or the agent leaves: a notice
-    # is then left to the next start or failure, since sending one can wait on another machine.
-    def _observe_runs(self, now: datetime, *, tell: bool = True) -> None:
+    # is then left to the next start or failure, since sending one can wait on another machine. `only`
+    # is the agent that leaves: the runs of the others are left to the next tick, which tells.
+    def _observe_runs(self, now: datetime, *, tell: bool = True, only: UUID | None = None) -> None:
         self._record_ends(now)
         for slot, run in list(self._runs.items()):
+            if only is not None and slot.owner != only:
+                continue
             returncode = run.process.poll()
             verdict = settle_run(
                 RunObservation(

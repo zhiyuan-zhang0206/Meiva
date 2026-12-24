@@ -474,9 +474,9 @@ def test_a_one_shot_script_cut_short_by_its_host_is_reported_and_not_repeated(
     rig.engine.stop()
 
 
-def _exited(rig: Rig, schedule_id: int) -> None:
+def _exited(rig: Rig, schedule_id: int, owner: UUID = OWNER) -> None:
     """Wait, without a tick, until the running script has ended."""
-    [run, *_] = rig.engine.runs(OWNER, schedule_id, limit=1)
+    [run, *_] = rig.engine.runs(owner, schedule_id, limit=1)
     process = psutil.Process(run.pgid)
     while process.status() != psutil.STATUS_ZOMBIE:
         time.sleep(0.01)
@@ -535,3 +535,17 @@ def test_a_success_that_could_not_be_recorded_at_once_still_ends_the_outage(
     assert len(_notices(rig)) == 2
     states = [run.state for run in rig.engine.runs(OWNER, row.id, limit=9)]
     assert states == [RunState.FAILED, RunState.SUCCEEDED, RunState.FAILED, RunState.SUCCEEDED]
+
+
+def test_an_agent_that_leaves_does_not_silence_the_failure_of_another(tmp_path: Path) -> None:
+    rig = make_rig(tmp_path, agents=(OWNER, _TARGET))
+    _ = rig.engine.create(OWNER, _script("import time; time.sleep(60)"))
+    failing = replace(_script("raise SystemExit(7)"), trigger=_EVERY)
+    other = rig.engine.create(_TARGET, failing)
+    _ = rig.engine.tick()
+    _exited(rig, other.id, _TARGET)
+    rig.engine.release(OWNER)
+    _ = rig.engine.tick()
+    [run] = rig.engine.runs(_TARGET, other.id, limit=9)
+    assert run.state is RunState.FAILED
+    assert [target for _, target, _, _ in rig.sink.sent] == [_TARGET]

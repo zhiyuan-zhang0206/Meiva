@@ -30,6 +30,7 @@ T0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 class Databases:
     root: Path
     frozen: set[UUID] = field(default_factory=set)
+    agents: tuple[UUID, ...] = (OWNER,)
 
     def _path(self, agent: UUID | None) -> Path:
         return self.root / ("host.db" if agent is None else f"{agent}.db")
@@ -54,7 +55,7 @@ class Databases:
         return self._open(self._path(agent))
 
     def active_agents(self) -> Iterable[UUID]:
-        return (OWNER,)
+        return self.agents
 
 
 @dataclass
@@ -96,10 +97,11 @@ class Rig:
     clock: Clock
 
 
-def make_rig(tmp_path: Path) -> Rig:
-    databases = Databases(tmp_path)
+def make_rig(tmp_path: Path, agents: tuple[UUID, ...] = (OWNER,)) -> Rig:
+    databases = Databases(tmp_path, agents=agents)
     ensure_database(tmp_path / "host.db", HOST_DB, darwin=False, timeout_s=0)
-    AGENT_DB.ensure(tmp_path / f"{OWNER}.db", darwin=False, timeout_s=0)
+    for agent in agents:
+        AGENT_DB.ensure(tmp_path / f"{agent}.db", darwin=False, timeout_s=0)
     sink = Sink()
     clock = Clock()
     release = tmp_path / "release.py"
