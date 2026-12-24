@@ -208,6 +208,11 @@ class NodeConfig(StrictJSON):
             raise ValueError("Subscription account aliases cannot start with 'id-' or 'host-'")
         return aliases
 
+    @property
+    def has_shared_browser(self) -> bool:
+        """Whether this node's deployment runs the shared Chrome's service."""
+        return self.deploy is not None and self.deploy.sidecars.browser is not None
+
     def executable_for(self, harness: Harness) -> Path | None:
         return {
             Harness.MEIVA: self.meiva_harness_executable,

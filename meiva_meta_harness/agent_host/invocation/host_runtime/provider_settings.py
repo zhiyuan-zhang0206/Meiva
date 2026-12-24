@@ -101,7 +101,7 @@ def harness_config(
         settings=input_settings.for_agent(entry),
         label=entry.label,
         display_to_user=entry.display_to_user,
-        shared_browser=sidecars is not None and sidecars.browser is not None,
+        shared_browser=config.harness_skip_permissions and config.has_shared_browser,
         computer_service=sidecars is not None and sidecars.computer_mcp is not None,
     )
 

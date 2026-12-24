@@ -17,8 +17,13 @@ _TOOL = {
 
 
 @asynccontextmanager
-async def fake_chrome_daemon(path: Path) -> AsyncGenerator[list[dict[str, object]]]:
-    """Listen on `path`; yields the requests received."""
+async def fake_chrome_daemon(
+    path: Path, *, starting: int = 0
+) -> AsyncGenerator[list[dict[str, object]]]:
+    """Listen on `path`; yields the requests received.
+
+    The first `starting` requests find the upstream session not yet up.
+    """
     seen: list[dict[str, object]] = []
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -28,6 +33,12 @@ async def fake_chrome_daemon(path: Path) -> AsyncGenerator[list[dict[str, object
             listing = request["method"] == "list_tools"
             result = [_TOOL] if listing else {"content": [IMAGE], "isError": False}
             reply: dict[str, object] = {"id": request["id"], "ok": True, "result": result}
+            if len(seen) <= starting:
+                reply = {
+                    "id": request["id"],
+                    "ok": False,
+                    "error": "chrome upstream session is down",
+                }
             writer.write((json.dumps(reply) + "\n").encode())
             await writer.drain()
         writer.close()

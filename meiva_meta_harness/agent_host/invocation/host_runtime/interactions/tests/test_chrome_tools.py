@@ -54,8 +54,15 @@ async def test_a_call_runs_as_the_claimed_caller_and_keeps_its_image(socket_path
     )
 
 
-async def test_a_stopped_chrome_fails_calls_but_not_listing(socket_path: Path) -> None:
+async def test_a_first_listing_waits_for_a_chrome_that_is_starting(socket_path: Path) -> None:
     chrome = SharedChromeTools(socket_path)
+    async with fake_chrome_daemon(socket_path, starting=2):
+        (published,) = await chrome.descriptors()
+    assert published["name"] == "chrome_take_screenshot"
+
+
+async def test_a_stopped_chrome_fails_calls_but_not_listing(socket_path: Path) -> None:
+    chrome = SharedChromeTools(socket_path, list_timeout_s=0.5)
     assert await chrome.descriptors() == ()
     async with fake_chrome_daemon(socket_path):
         listed = await chrome.descriptors()

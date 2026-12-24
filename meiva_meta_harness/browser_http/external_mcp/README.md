@@ -79,9 +79,9 @@ token.
 
 ### Shared Chrome
 
-`/mcp/local` also serves the shared Chrome's tools, each named `chrome_` plus the
-tool's own name and each with a required `caller`: the claimed UUID owns its
-page and tab group. The Host forwards a call to the browser daemon's socket and
+On a computer whose deployment runs the browser service, `/mcp/local` also serves
+the shared Chrome's tools, each named `chrome_` plus the tool's own name and each
+with a required `caller`: the claimed UUID owns its page and tab group. The Host forwards a call to the browser daemon's socket and
 returns the daemon's result unchanged, images included.
 [Chrome MCP](../../../meiva_builtins/mcps/docs/chrome/chrome.md) describes the
 browser itself. A bridged session is told to use these tools for web work, a
@@ -91,10 +91,13 @@ tools stay installed.
 
 The list comes from the daemon each time a client asks. While the daemon cannot
 answer (stopped, or busy with a call for more than five seconds), the Host lists
-what it last got and a call fails at once with the reason. A Host that has not
-reached the daemon since it started lists no Chrome tools, and the surface has no
-channel to announce them: the client gets them the next time it lists, which is
-when it reconnects.
+what it last got and a call fails at once with the reason. The surface has no
+channel to announce tools later, so until a Host has got the list once, it asks
+again for up to those five seconds: a daemon that is still starting answers
+before its browser session is up. If the time runs out, the Host lists no Chrome
+tools and the client gets them the next time it lists, which is when it
+reconnects. A computer without the browser service has no Chrome tools, and its
+listing does not wait.
 
 `/mcp` has none of these tools: the service gives them to the local principal
 only, and only this computer's router is built with them.
