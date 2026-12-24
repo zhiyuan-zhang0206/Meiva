@@ -195,7 +195,8 @@ describe("detail-block duration display", () => {
     });
     rerender(<TimelineView items={[outbound, reasoning]} turnActive activeTurnStartedAt={sentIso} />);
     expect(screen.getByTestId("turn-toggle").closest("[data-turn-id]")).toBe(work);
-    expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 1s");
+    // The step began after the send, and the seconds already shown stay.
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3s");
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     fireEvent.click(screen.getByTestId("turn-toggle"));
     expect(screen.getByTestId("card-toggle")).toBeTruthy();
@@ -337,9 +338,10 @@ describe("detail-block duration display", () => {
   });
 
   it.each([
-    { hasTurnStart: true, hasInputEnd: true },
-    { hasTurnStart: false, hasInputEnd: false },
-  ])("uses the last input timestamp for an empty work block (%j)", ({ hasTurnStart, hasInputEnd }) => {
+    { hasTurnStart: true, hasInputEnd: true, label: "Working for 3s" },
+    { hasTurnStart: true, hasInputEnd: false, label: "Working for 3s" },
+    { hasTurnStart: false, hasInputEnd: true, label: "Working" },
+  ])("counts an empty work block from the message read in the turn, once the turn has a start (%j)", ({ hasTurnStart, hasInputEnd, label }) => {
     const now = Date.now();
     const turnStart = new Date(now - 5 * 60_000).toISOString();
     const steerAt = new Date(now - 3_000).toISOString();
@@ -353,7 +355,7 @@ describe("detail-block duration display", () => {
         ]}
       />,
     );
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 3s");
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe(label);
   });
 });
 

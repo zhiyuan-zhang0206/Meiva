@@ -290,7 +290,7 @@ export function useLiveConversation(
   const sends = useLocalSends((s) => row ? s.byAgent[row.agent] : undefined);
   const settledSends = cached?.settledSends;
   const turnStartedAt = working ? parseServerTimestampMs(cached.run.turnStartedAt) : null;
-  const { items, waiting: pendingMessages, unread } = useMemo(
+  const { items, waiting: pendingMessages, unreadSince } = useMemo(
     () => placeMessages(rows, (sends ?? []).filter((sent) => !settledSends?.has(sent.id)), turnStartedAt),
     [rows, sends, settledSends, turnStartedAt],
   );
@@ -312,7 +312,7 @@ export function useLiveConversation(
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
   const observedTailSeq = useMemo(() => tailSeq(ordered), [ordered]);
   const available = cached !== undefined && !loadFailed && reachable;
-  const hasActive = available && (working || hasWaitingInput(ordered) || unread);
+  const hasActive = available && (working || hasWaitingInput(ordered) || unreadSince !== null);
   const canStop = available && row?.capabilities.stop === true && activeTurnId !== null;
 
   const serverClockOffsetMs = cached?.serverClockOffsetMs;
@@ -412,23 +412,14 @@ export function useLiveConversation(
     );
   }, [client, loadingOlder, nextBeforeSeq, queryClient, row, scope, timelineKey]);
 
-  const activeStartedAt = useMemo(() => {
-    for (let i = ordered.length - 1; i >= 0; i -= 1) {
-      const item = ordered[i].item;
-      if (item.status === "streaming" || item.status === "pending") {
-        return item.started_at ?? item.created_at ?? null;
-      }
-    }
-    return null;
-  }, [ordered]);
-
   return {
     run: cached?.run,
     items,
     suggestions,
     hasActiveWork: hasActive,
     attachedRunning: available && working,
-    activeTurnStartedAt: reachable ? activeStartedAt : null,
+    // A running turn that has no start yet says so: no other time tells when it began.
+    activeTurnStartedAt: working ? cached.run.turnStartedAt : unreadSince,
     serverClockOffsetMs,
     pendingMessages,
     canSend,

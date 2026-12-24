@@ -66,9 +66,9 @@ function formatWholeSecondParts(totalSec: number): string {
 }
 
 // meiva:note
-// Whole-second duration for active/settled TurnBlock and PendingLiveActivityWindow headers:
+// Whole-second duration for active/settled TurnBlock headers:
 // clamps values below 1s to "1s" so timestamped sub-second blocks
-// render "Working for 1s" / "Worked for 1s" instead of "0s", and floors >= 1s to
+// render "Worked for 1s" instead of "0s", and floors >= 1s to
 // "1s".."59s", "1m", "1m 12s" without 60s rollover.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 export function formatWholeSecondsDuration(ms: number): string {

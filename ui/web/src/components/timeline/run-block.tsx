@@ -23,7 +23,6 @@ import {
   BAR_STICKY_TOP_CLASS,
   BAR_STICKY_TOP_MASK_CLASS,
   FLEX,
-  FLEX_1,
   FLEX_COL,
   MIN_H_0,
   MIN_W_0,
@@ -48,8 +47,7 @@ interface TurnBlockProps {
   liveWindow?: boolean;
   children?: ReactNode;
   displayRank?: number;
-  // Server-provided `active_turn_started_at` (epoch ms), used only when the
-  // active work block has no timestamped items yet.
+  // When the wait or the turn behind this work began (epoch ms), if that is known.
   activeTurnStartedAtMs?: number | null;
 }
 
@@ -99,35 +97,27 @@ export const TurnBlock = memo(function TurnBlock({
   const rootRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   // meiva:note
-  // Pure server-timestamp work duration (spec section 6, definition A):
-  // - Working = serverNow - block's first item `started_at` (or `active_turn_started_at`
-  //   when the block has no items yet).
+  // Server-timestamp work duration (spec section 6, definition A):
+  // - Working = serverNow - the earliest start this row has had while live: the wait or the turn
+  //   behind the work (`activeTurnStartedAtMs`), or the block's first item `started_at`.
   // - Worked = block's last item `ended_at` - first item `started_at`.
+  // The seconds shown never go down, also when the browser's clock offset is corrected.
   // Missing timestamps never fall back to local mount/user-message clocks.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  const liveStartMs = turnActive ? (summary.startedAtMs ?? activeTurnStartedAtMs) : null;
-  const liveNow = useNow(Boolean(turnActive) && liveStartMs !== null);
+  const elapsedKey = toggleKey ?? id;
+  const [counted, setCounted] = useState<{ key: string; startMs: number; seconds: number } | null>(null);
+  const previous = turnActive && counted?.key === elapsedKey ? counted : null;
+  const starts = [previous?.startMs, activeTurnStartedAtMs, summary.startedAtMs].filter((ms) => typeof ms === "number");
+  const liveStartMs = turnActive && starts.length > 0 ? Math.min(...starts) : null;
+  const liveNow = useNow(liveStartMs !== null);
+  const seconds = liveStartMs === null ? 0
+    : Math.max(previous?.seconds ?? 0, Math.floor((liveNow - liveStartMs) / 1000));
+  if (liveStartMs === null ? counted !== null
+    : previous?.startMs !== liveStartMs || previous.seconds !== seconds) {
+    setCounted(liveStartMs === null ? null : { key: elapsedKey, startMs: liveStartMs, seconds });
+  }
 
   const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
-  const elapsedKey = toggleKey ?? id;
-  const [liveElapsed, setLiveElapsed] = useState<{ id: string; startMs: number | null; seconds: number } | null>(null);
-  const sameElapsedAnchor =
-    turnActive &&
-    liveElapsed?.id === elapsedKey &&
-    (liveStartMs === null || liveElapsed.startMs === null || liveElapsed.startMs === liveStartMs);
-  const previousSeconds = sameElapsedAnchor ? liveElapsed.seconds : null;
-  const seconds = liveStartMs === null ? previousSeconds
-    : Math.max(previousSeconds ?? 0, Math.floor((liveNow - liveStartMs) / 1000));
-  const nextStartMs = liveStartMs ?? (sameElapsedAnchor ? liveElapsed.startMs : null);
-  if (
-    seconds !== previousSeconds ||
-    (seconds === null && liveElapsed !== null) ||
-    (seconds !== null && (liveElapsed?.id !== elapsedKey || liveElapsed.startMs !== nextStartMs))
-  ) {
-    setLiveElapsed(seconds === null ? null : { id: elapsedKey, startMs: nextStartMs, seconds });
-  }
-  const liveDuration = seconds === null ? null
-    : formatWholeSecondsDuration(seconds * 1000);
   const settledDurationMs =
     !turnActive &&
     hasWork &&
@@ -140,8 +130,8 @@ export const TurnBlock = memo(function TurnBlock({
       ? formatWholeSecondsDuration(settledDurationMs)
       : null;
   const workedLabel = turnActive
-    ? liveDuration !== null
-      ? `Working for ${liveDuration}`
+    ? seconds > 0
+      ? `Working for ${formatWholeSecondsDuration(seconds * 1000)}`
       : "Working"
     : hasWork
       ? settledDuration !== null
@@ -271,45 +261,6 @@ export const TurnBlock = memo(function TurnBlock({
     </div>
   );
 }, turnBlockPropsEqual);
-
-// meiva:note
-// Immediate inline activity row rendered right after human message submission
-// before the first reasoning or tool item arrives, matching TurnBlock's header geometry.
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
-export const PendingLiveActivityWindow = memo(function PendingLiveActivityWindow({
-  startedAtMs = null,
-}: {
-  startedAtMs?: number | null;
-}) {
-  const liveNow = useNow(startedAtMs !== null);
-  const label =
-    startedAtMs !== null
-      ? `Working for ${formatWholeSecondsDuration(Math.max(liveNow - startedAtMs, 0))}`
-      : "Working";
-  return (
-    <div
-      data-live-activity-window="true"
-      data-testid="pending-live-activity-window"
-      role="status"
-      className="relative"
-    >
-      <div
-        className={cn(
-          "w-[calc(100%+0.5rem)] -ml-2 px-2 py-0.5 items-start gap-1.5 rounded-md text-left select-none text-muted-foreground",
-          FLEX,
-        )}
-      >
-        <span className={cn("items-center gap-1.5 text-[13px] leading-snug", FLEX, FLEX_1, MIN_W_0)}>
-          <WorkingRing />
-          <span className="truncate whitespace-nowrap tabular-nums">
-            {label}
-          </span>
-        </span>
-      </div>
-    </div>
-  );
-});
 
 function TurnCallChip({ call, showDot }: { call: SdkCall; showDot: boolean }) {
   return (
