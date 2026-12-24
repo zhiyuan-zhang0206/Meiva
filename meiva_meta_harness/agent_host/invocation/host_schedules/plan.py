@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Final, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -17,17 +17,31 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 __all__ = [
     "MIN_INTERVAL_SECONDS",
+    "AfterFailure",
     "FireDecision",
+    "FireFailure",
     "RunObservation",
     "RunState",
     "RunVerdict",
     "ScheduleTrigger",
+    "after_failure",
     "catch_up_base",
     "decide_fire",
     "settle_run",
 ]
 
 MIN_INTERVAL_SECONDS: Final[int] = 30
+
+# meiva:note
+# When a one-shot fire that failed is tried again. The wait equals the time already passed since
+# `run_at`, so it doubles, within two bounds: 30 seconds, because a restarting host or a dropped
+# connection is back within a minute or two and trying faster only repeats the same failure; and
+# 30 minutes, so that a machine that comes back gets its message within half an hour, for about
+# two attempts an hour. A day covers the longest ordinary absence of a target, a laptop closed
+# overnight; a target that is still away then needs its owner to decide.
+RETRY_WAIT_MIN: Final[timedelta] = timedelta(seconds=30)
+RETRY_WAIT_MAX: Final[timedelta] = timedelta(minutes=30)
+RETRY_WINDOW: Final[timedelta] = timedelta(hours=24)
 
 type TriggerKind = Literal["at", "cron", "every"]
 
@@ -88,15 +102,49 @@ class FireDecision(StrEnum):
 
 # meiva:note
 # What to do with a schedule at `now`. Not yet due: nothing. Due while its previous script run is
-# still running: skip the slot and advance (fires never overlap). Otherwise fire. A fire that is
-# refused (frozen agent, inactive target) is not retried: the slot is skipped and the refusal is
-# the schedule's `last_error`.
+# still running: do not start another (fires never overlap). Otherwise fire. A recurring schedule
+# whose fire failed or was skipped goes on at its next slot; a one-shot has no other slot and is
+# tried again (`after_failure`).
 def decide_fire(*, next_fire_at: datetime | None, running: bool, now: datetime) -> FireDecision:
     if next_fire_at is None or next_fire_at > now:
         return FireDecision.NOT_DUE
     if running:
         return FireDecision.SKIP_OVERRUN
     return FireDecision.FIRE
+
+
+# Why a due schedule did not fire. `final`: it must not be tried again. `skipped`: the slot was lost
+# without a fault of the schedule, so the owner of a recurring one is not told.
+@dataclass(frozen=True, slots=True)
+class FireFailure:
+    error: str
+    final: bool = False
+    skipped: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AfterFailure:
+    next_fire_at: datetime | None
+    retry: bool
+    tell_owner: bool
+
+
+# meiva:note
+# What follows a failed fire. A recurring schedule goes on at `next_slot`; its owner is told unless
+# the slot was only skipped. A one-shot (`run_at`) is tried again, the last time as its window ends, and
+# its owner is told when it is over. This needs no stored attempt count, so a
+# restarted host goes on where it was, and one that was down for longer still tries once.
+def after_failure(
+    failure: FireFailure, *, run_at: datetime | None, next_slot: datetime | None, now: datetime
+) -> AfterFailure:
+    if run_at is None:
+        return AfterFailure(next_slot, retry=False, tell_owner=not failure.skipped)
+    late = now - run_at
+    if failure.final or late >= RETRY_WINDOW:
+        return AfterFailure(None, retry=False, tell_owner=True)
+    wait = min(max(late, RETRY_WAIT_MIN), RETRY_WAIT_MAX)
+    upcoming = min(now + wait, run_at + RETRY_WINDOW)
+    return AfterFailure(upcoming, retry=True, tell_owner=False)
 
 
 class RunState(StrEnum):

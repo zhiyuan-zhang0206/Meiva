@@ -102,7 +102,7 @@ def test_a_node_schedule_delivers_as_the_node(rig: Rig) -> None:
 
 
 def test_a_refused_fire_skips_its_slot_and_is_recorded(rig: Rig) -> None:
-    rig.sink.refuse = True
+    rig.sink.failing[_TARGET] = ValueError("target is not active")
     row = rig.engine.create(OWNER, _message())
     _ = rig.engine.tick()
     _ = rig.engine.tick()

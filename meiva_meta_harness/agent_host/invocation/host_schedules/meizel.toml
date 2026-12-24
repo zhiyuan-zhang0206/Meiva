@@ -9,7 +9,7 @@ exports = ["__init__.py", "contracts.py", "engine.py", "plan.py", "service.py", 
 "run_records.py" = ["plan.py", "run_files.py", "store.py"]
 "service.py" = ["contracts.py", "engine.py", "store.py"]
 "store.py" = ["plan.py"]
-"tests" = ["builtins.py", "engine.py", "plan.py", "run_files.py", "store.py", "triggers.py"]
+"tests" = ["builtins.py", "engine.py", "plan.py", "run_files.py", "run_records.py", "store.py", "triggers.py"]
 "triggers.py" = ["plan.py"]
 
 [purity]
