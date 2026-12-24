@@ -52,61 +52,68 @@ next.
 
 ## A browser on this computer needs no login
 
-Web pages come from the web server (port 8290), which forwards `/api` to the Host; the Host's
-ports serve no page. Which entry a request comes in by decides whether it needs a login. The Host has
-two browser entries, both loopback ports:
+The Host has one listener, `deploy.browser_port` (8280), loopback only unless it
+serves TLS. It gives no web page: pages come from the web server (port 8290),
+which forwards `/api` to the Host and names the address the browser used in
+`X-Forwarded-Host`.
 
-| | Local entry | Public entry |
-|---|---|---|
-| Port | `deploy.browser_port` (8280) | `deploy.public_port`, off until set |
-| For | a browser on this computer, the CLI, the Bridge | a tunnel or reverse proxy |
-| Login | none | always; no header changes that |
-| Origins | `localhost`, `127.0.0.1`, `[::1]` at the browser port and the web server port, and configured loopback origins | the configured HTTPS origins |
-| Routes | all | browser API, login, external MCP, OAuth, `/healthz` |
+**The door.** Who a request is from is decided once, by `admit`
+(`meiva_meta_harness/host/net/browser_origins.py`):
 
-`/mcp/local`, the Bridge and `/bridge/admin/revoke` are not mounted on the public
-entry. A browser listener that serves TLS is a public entry: it asks for a login
-and mounts none of them. A configured HTTPS origin without `deploy.public_port`
-stops the Host at start with a message saying so. The host-to-host listeners
-serve no browser route and give nothing without the cluster token.
+| Kind | How it is recognized | Login | What it opens |
+|---|---|---|---|
+| This computer | a loopback peer asking a loopback address, as below | none | every route |
+| Web page | the name is a configured HTTPS origin (`deploy.host.browser_origins`) | always | `/api/*` |
+| Cloud MCP | the name is the external MCP issuer's (`external_mcp_issuer_url`) | OAuth or the token | `/mcp` and OAuth |
+| Anyone else | | refused with 403 | nothing |
 
-**The local entry serves only this computer.** It answers 403 on every path to a
-request that was not sent to a local address, so a proxy pointed at it by mistake
-fails at once. The peer address cannot tell this apart, because a proxy on the
-same machine also connects from loopback; `local_request_origin`
-(`meiva_meta_harness/host/net/browser_origins.py`) reads the request:
+The name is the `Host` of the request. When the peer is on this computer and
+`Host` is one of this computer's addresses, `X-Forwarded-Host` replaces it if
+present: that is how the web server's rewrite arrives. A client of a public name
+cannot claim another name with that header.
 
-- the connection is plain HTTP;
-- there is exactly one `Host`, a loopback name with the port of a loopback origin;
+A route is open to this computer only unless the line that mounts it says
+otherwise (`Doors.mount`, `meiva_meta_harness/browser_http/doors.py`); any other
+kind gets 404 for it. So `/mcp/local`, the Bridge, `/bridge/admin/revoke`,
+`/healthz` and whatever is added without a declaration are closed to every
+public name, and a tunnel or reverse proxy needs no list of paths.
+
+**This computer** takes all of these:
+
+- the peer is a loopback address, and the connection is plain HTTP;
+- there is exactly one `Host`, a loopback name with the port of a loopback origin:
+  `localhost`, `127.0.0.1` or `[::1]` at the browser port and the web server
+  port, or a configured loopback origin;
 - every forwarding header agrees: `X-Forwarded-Host` names such an address,
   `X-Forwarded-Proto` is `http`, `X-Forwarded-Port` is such a port,
   `X-Forwarded-For` and `X-Real-IP` are one loopback address each. A header given
   twice, a list, an empty value, `Forwarded` or any other `X-Forwarded-*` header
   makes the request not local.
 
+The peer address is needed and not enough: a tunnel, a proxy and the web server
+all connect from loopback.
+
 **This check alone is not a login.** A proxy that replaces `Host` with the
 upstream address and adds no forwarding header (nginx's `proxy_pass` does so by
-default), or a plain TCP forwarder, hands the local entry requests that say
-nothing about their origin, and a client can send `Host: localhost` itself through
-a forwarder. Point every proxy, tunnel, forwarder and port publish at the public
-port, never at the local one, and never at the web server behind them.
+default), or a plain TCP forwarder, passes on requests that say nothing about
+their origin, and a client can send `Host: localhost` itself through a
+forwarder. A proxy or tunnel for the web page points at the web server and passes
+`Host` unchanged; one for external MCP points at the Host and does the same.
 
-**The way round through the web server.** The public entry proxies pages to the
-web server, which rewrites `/api` back to the local entry. Two things stop that
-path, each on its own: the public entry answers 404 to any path with a backend
-name in any segment after full percent-decoding, and it marks what it proxies
-with `X-Forwarded-Meiva-Entry`, which the local entry treats as not local.
+The cross-site checks apply to every kind: an `/api` call carries
+`X-Meiva-Browser-Origin`, which a page of another origin cannot set; it must be
+an origin of that kind of request, and `Origin` and `Sec-Fetch-Site` must say
+same origin. On this computer a file's bytes (`files/media`) are given without a
+session cookie only to a request that shows it comes from a page of this computer
+(`Sec-Fetch-Site: same-origin`, or a matching `Referer` when the browser sends no
+`Sec-Fetch-Site`).
 
-The cross-site checks apply on both entries: an `/api` call carries
-`X-Meiva-Browser-Origin`, which a page of another origin cannot set, and `Origin`
-and `Sec-Fetch-Site` must say same origin. On the local entry a file's bytes
-(`files/media`) are given without a session cookie only to a request that shows it
-comes from a page of this computer (`Sec-Fetch-Site: same-origin`, or a matching
-`Referer` when the browser sends no `Sec-Fetch-Site`).
+A listener that serves TLS treats nothing as local. The host-to-host listeners
+serve no browser route and give nothing without the cluster token.
 
-### Who can use the local entry
+### Who can act without a login
 
-The cost of no login: whoever can open a connection to the local port from this
+The cost of no login: whoever can open a connection to the Host from this
 computer can act as the user without knowing `meiva.token`.
 
 | Who | What they get |

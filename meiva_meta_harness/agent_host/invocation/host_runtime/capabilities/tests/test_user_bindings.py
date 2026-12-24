@@ -28,6 +28,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.cap
     user_endpoint,
 )
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 
 
 def _user_rows():
@@ -103,6 +104,7 @@ async def test_user_session_transport_requires_authentication(tmp_path: Path) ->
         wall_clock=lambda: 0.0,
         mint_session=lambda: "s" * 40,
         session_db_path=tmp_path / "sessions.sqlite3",
+        admit=signed_in_web(),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"

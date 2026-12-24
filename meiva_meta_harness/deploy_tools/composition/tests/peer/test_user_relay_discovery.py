@@ -42,6 +42,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
 )
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.server import local_route_caller
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
@@ -189,6 +190,7 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
             wall_clock=_NOW.timestamp,
             mint_session=lambda: "s" * 40,
             session_db_path=tmp_path / "sessions.sqlite3",
+            admit=signed_in_web(),
         )
         gateway = await stack.enter_async_context(
             httpx.AsyncClient(

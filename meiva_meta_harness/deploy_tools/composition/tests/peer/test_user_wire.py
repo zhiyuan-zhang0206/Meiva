@@ -13,6 +13,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 from meiva_meta_harness.deploy_tools.composition.tests.agent_list_fixture import read_list
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
@@ -311,6 +312,7 @@ async def _relay_http(
             wall_clock=_NOW.timestamp,
             mint_session=lambda: "s" * 40,
             session_db_path=tmp_path / "sessions.sqlite3",
+            admit=signed_in_web(),
         )
         yield await stack.enter_async_context(
             httpx.AsyncClient(
@@ -651,6 +653,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             wall_clock=_NOW.timestamp,
             mint_session=lambda: "s" * 40,
             session_db_path=tmp_path / "sessions.sqlite3",
+            admit=signed_in_web(),
         )
         http = await stack.enter_async_context(
             httpx.AsyncClient(

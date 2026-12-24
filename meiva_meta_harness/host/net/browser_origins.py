@@ -1,12 +1,18 @@
 # meiva:note
-# Browser origins as values. Stdlib only, so it is safe to import at module load.
+# Browser origins and who a request is from, as values. Stdlib only, so it is safe to import at
+# module load.
 from __future__ import annotations
 
 import ipaddress
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from enum import StrEnum
 from urllib.parse import urlsplit
 
 __all__ = [
+    "Admission",
+    "Door",
+    "admit",
     "browser_origin_of",
     "local_browser_origins",
     "local_request_origin",
@@ -94,6 +100,78 @@ def local_request_origin(
     if host not in addresses or addressed not in addresses:
         return None
     return addresses[addressed] if _forwarding_is_local(said, ports) else None
+
+
+class Door(StrEnum):
+    """Who a request is from. A route says which of these it is open to."""
+
+    LOCAL = "local"
+    """A program or a browser on this computer. It opens every route and needs no login."""
+    PUBLIC_WEB = "public_web"
+    """The web page at a configured HTTPS origin. It signs in."""
+    CLOUD_MCP = "cloud_mcp"
+    """A client that came to the external MCP issuer's name. It signs in with OAuth."""
+
+
+@dataclass(frozen=True, slots=True)
+class Admission:
+    doors: frozenset[Door]
+    """More than one only when one name serves both the web page and external MCP."""
+    origin: str | None
+    """The web origin the request was addressed to."""
+    browser_origins: frozenset[str]
+    """The origins a page may claim for itself on this request."""
+
+
+# meiva:note
+# The origin among `origins` whose host and port `name` is, the scheme's port given or not.
+def _named(name: str, origins: Iterable[str]) -> str | None:
+    asked = name.lower()
+    for origin in origins:
+        parts = urlsplit(origin)
+        authority = parts.netloc.lower()
+        if asked in (authority, f"{authority}:{_DEFAULT_PORTS.get(parts.scheme)}"):
+            return origin
+    return None
+
+
+# meiva:note
+# The one place that decides who a request is from; None refuses it. `local_origins` are the
+# plain HTTP origins of this computer, `web_origins` the configured ones of the web page and
+# `mcp_origins` those of the external MCP issuer. A request is local only from a loopback `peer`
+# to a loopback name; neither is enough alone, since a tunnel and the web server connect from
+# loopback too. The web server's rewrite replaces `Host` with this listener's address and names
+# the original in `X-Forwarded-Host`, so only from a loopback peer behind such a `Host` is that
+# header read: a client of a public name cannot use it to claim another name.
+def admit(
+    scheme: str,
+    peer: str | None,
+    headers: Iterable[tuple[str, str]],
+    *,
+    local_origins: tuple[str, ...],
+    web_origins: tuple[str, ...],
+    mcp_origins: tuple[str, ...],
+) -> Admission | None:
+    headers = tuple(headers)
+    nearby = peer is not None and _is_loopback(peer)
+    local = local_request_origin(scheme, headers, local_origins) if nearby else None
+    if local is not None:
+        return Admission(frozenset({Door.LOCAL}), local, frozenset(local_origins))
+    said = _addressing_headers(headers)
+    if said is None or "host" not in said:
+        return None
+    name = said["host"]
+    if nearby and _named(name, local_origins) is not None:
+        name = said.get("x-forwarded-host", name)
+    web = _named(name, web_origins)
+    doors = set[Door]()
+    if web is not None:
+        doors.add(Door.PUBLIC_WEB)
+    if _named(name, mcp_origins) is not None:
+        doors.add(Door.CLOUD_MCP)
+    if not doors:
+        return None
+    return Admission(frozenset(doors), web, frozenset(web_origins if web is not None else ()))
 
 
 # meiva:note

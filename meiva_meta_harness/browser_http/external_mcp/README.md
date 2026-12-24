@@ -56,8 +56,8 @@ opening its stream. `get_status` and the web roster return that time as
 ## Local Bridged MCP
 
 `/mcp/local` serves the Claude Code, Codex and Antigravity sessions of the
-Host's own machine, on its
-[local entry only](../../../docs/conventions/data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login). All of them use one machine token,
+Host's own machine, from that
+[machine only](../../../docs/conventions/data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login). All of them use one machine token,
 `<host_home>/local-mcp.token` (mode 0600), which the Host writes on its first
 start. They run as the same OS user, so a token per Agent would add no
 isolation: a session's identity is its binding, passed as `caller`.

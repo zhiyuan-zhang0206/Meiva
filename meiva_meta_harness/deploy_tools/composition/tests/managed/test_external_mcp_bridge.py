@@ -75,7 +75,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.contracts.routes import (
     BROWSER_ROUTES,
-    LOCAL_ONLY_ROUTES,
+    MCP,
 )
 from meiva_meta_harness.browser_http.external_mcp import (
     AuthConfig,
@@ -101,6 +101,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
+from meiva_meta_harness.host.net.browser_origins import Door
 
 _OBJ = TypeAdapter(dict[str, object])
 _ROWS = TypeAdapter(list[dict[str, object]])
@@ -814,11 +815,18 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     assert all(route.path is not None and route.methods for route in contexts)
     mounted = [(method, route.path) for route in contexts for method in route.methods or ()]
     assert sorted(mounted) == sorted(BROWSER_ROUTES)
-    public = build_browser_listener_app(
-        browser, {}, mcp_router=router, clock=system_clock(), public=True
-    )
-    assert {route.path for route in iter_route_contexts(public.routes)} == {
-        path for _, path in BROWSER_ROUTES if path not in LOCAL_ONLY_ROUTES
+
+    def opened(door: Door) -> set[tuple[str, str]]:
+        return {
+            (method, route.path or "")
+            for route in iter_route_contexts(app.state.opened[door])
+            for method in route.methods or ()
+        }
+
+    # What each door but this computer's opens. Everything else is local only.
+    assert opened(Door.PUBLIC_WEB) == {r for r in BROWSER_ROUTES if r[1].startswith("/api/")}
+    assert opened(Door.CLOUD_MCP) == {
+        r for r in BROWSER_ROUTES if r[1] == MCP or r[1].startswith(("/oauth/", "/.well-known/"))
     }
     async with app.router.lifespan_context(app), mcp_client(app) as client:
         resp = await client.get("/.well-known/oauth-authorization-server")

@@ -21,9 +21,14 @@ from base.clock import Clock
 from base.daemon.health import RouteHandler
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
-from meiva_meta_harness.host.net.browser_origins import local_browser_origins
+from meiva_meta_harness.host.net.browser_origins import (
+    admit,
+    browser_origin_of,
+    local_browser_origins,
+)
 
 from .app import CallHost, build_browser_fastapi_app, with_release_header
+from .doors import Admit
 from .file_media import AnswerCutShortError, OpenFileStream
 from .live_chat import OpenConversationStream, OpenRosterStream
 
@@ -47,38 +52,7 @@ class BrowserListenerConfig:
     extra_routers: tuple[APIRouter, ...] = ()
     commit_sha: str | None = None
     updating: asyncio.Event | None = None
-    public_port: int | None = None
-    public_origins: tuple[str, ...] = ()
-
-
-def _check_ports(port: int, public_port: int | None) -> None:
-    for name, value in (("Browser listener", port), ("Public browser", public_port)):
-        if value is not None and not 1 <= value <= 65535:
-            raise ValueError(f"{name} port must be between 1 and 65535")
-    if public_port == port:
-        raise ValueError("Public browser port must differ from the browser port")
-
-
-def _split_origins(
-    port: int, configured: tuple[str, ...], public_port: int | None, *, tls: bool
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The origins of the listener on `port`, and those of the public entry."""
-    if tls:
-        if public_port is not None:
-            raise ValueError("A TLS browser listener already requires a login; remove public_port")
-        return tuple(dict.fromkeys(configured)), ()
-    # Configured HTTPS origins are how other computers name this Host; plain HTTP ones are loopback.
-    public = tuple(dict.fromkeys(o for o in configured if o.startswith("https://")))
-    if public and public_port is None:
-        raise ValueError(
-            f"Browser origins {list(public)} are for other computers, which the local entry on "
-            f"port {port} refuses. Set `deploy.public_port` in host.json (or pass --public-port) "
-            "and point the tunnel or front proxy at that port, or remove them."
-        )
-    # A plain listener is loopback only, so its own addresses need no configuration. Every other
-    # origin, another local port included, still has to be listed.
-    local = (*local_browser_origins(port), *(o for o in configured if o not in public))
-    return tuple(dict.fromkeys(local)), public
+    external_mcp_issuer_url: str | None = None
 
 
 def build_browser_listener(
@@ -93,33 +67,46 @@ def build_browser_listener(
     tls_key_file: Path | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,
-    public_port: int | None = None,
+    external_mcp_issuer_url: str | None = None,
 ) -> BrowserListenerConfig:
-    """The local entry on `port` and, with `public_port`, the public entry.
-
-    A plain `port` is the local entry: loopback only, no login. Other computers reach the Host
-    through the public entry, or through `port` itself when it serves TLS; both require a login.
-    """
+    """The Host's one listener. A plain one is loopback only; a proxy or a tunnel connects to it."""
     if (tls_cert_file is None) != (tls_key_file is None):
         raise ValueError("Both TLS files are required when configuring TLS")
+    if not 1 <= port <= 65535:
+        raise ValueError("Browser listener port must be between 1 and 65535")
     tls = tls_cert_file is not None
-    _check_ports(port, public_port)
     if not ip_address(host).is_loopback and not tls:
         raise ValueError("A non-loopback browser listener bind requires TLS")
-    entry_origins, public_origins = _split_origins(port, browser_origins, public_port, tls=tls)
+    # A plain listener's own addresses need no configuration. Every other origin, another local
+    # port included, still has to be listed.
+    own = () if tls else local_browser_origins(port)
     return BrowserListenerConfig(
         host=host,
         port=port,
         token_digest=token_digest,
         mint_session=mint_session,
-        browser_origins=entry_origins,
-        public_port=public_port,
-        public_origins=public_origins,
+        browser_origins=tuple(dict.fromkeys((*own, *browser_origins))),
         session_db_path=session_db_path,
         tls_cert_file=tls_cert_file,
         tls_key_file=tls_key_file,
         extra_routers=extra_routers,
         commit_sha=commit_sha,
+        external_mcp_issuer_url=external_mcp_issuer_url,
+    )
+
+
+def _admit_of(browser: BrowserListenerConfig) -> Admit:
+    """Only plain HTTP can be local, and configured HTTP origins are loopback by construction."""
+    tls = browser.tls_cert_file is not None
+    issuer = browser.external_mcp_issuer_url
+    mcp = None if issuer is None else browser_origin_of(issuer)
+    return partial(
+        admit,
+        local_origins=tuple(
+            o for o in browser.browser_origins if not tls and o.startswith("http://")
+        ),
+        web_origins=tuple(o for o in browser.browser_origins if tls or o.startswith("https://")),
+        mcp_origins=() if mcp is None else (mcp,),
     )
 
 
@@ -176,8 +163,8 @@ def _not_a_cut_answer(record: logging.LogRecord) -> bool:
 
 class EmbeddedUvicornServer(uvicorn.Server):
     # meiva:note
-    # The Host owns the signals and stops its listeners itself. Two entries capturing them would
-    # also restore each other's handlers in whatever order they happen to stop.
+    # The Host owns the signals and stops its listeners itself. A server capturing them would
+    # also restore handlers in whatever order the listeners happen to stop.
     @contextlib.contextmanager
     def capture_signals(self) -> Generator[None]:
         yield
@@ -238,25 +225,19 @@ def build_browser_listener_app(
     open_roster: OpenRosterStream | None = None,
     open_file: OpenFileStream | None = None,
     local_mcp_router: APIRouter | None = None,
-    public: bool = False,
 ) -> FastAPI:
-    """The app of one entry. Only the local one mounts the routes of programs on this computer."""
-    local_entry = not public and browser.tls_cert_file is None
-    local_routers = (
-        (*browser.extra_routers, *(() if local_mcp_router is None else (local_mcp_router,)))
-        if local_entry
-        else ()
-    )
+    local_routers = () if local_mcp_router is None else (local_mcp_router,)
     return build_browser_fastapi_app(
         local_route_caller(routes),
         gateway_token_digest=browser.token_digest,
         monotonic=clock.timers.monotonic,
         wall_clock=lambda: clock.now().timestamp(),
         mint_session=browser.mint_session,
-        browser_origins=browser.public_origins if public else browser.browser_origins,
+        admit=_admit_of(browser),
+        browser_origins=browser.browser_origins,
         session_db_path=browser.session_db_path,
-        extra_routers=(*local_routers, mcp_router),
-        local_entry=local_entry,
+        extra_routers=(*browser.extra_routers, *local_routers),
+        mcp_router=mcp_router,
         commit_sha=browser.commit_sha,
         updating=browser.updating,
         open_conversation=open_conversation,
@@ -292,37 +273,25 @@ async def maybe_start_browser_server(
         local_mcp_router=local_mcp_router,
     )
     release = f"rel-{browser.commit_sha}" if browser.commit_sha is not None else "unknown"
-
-    async def start(
-        app: FastAPI, host: str, port: int, cert: Path | None, key: Path | None
-    ) -> None:
-        config = uvicorn.Config(
-            with_release_header(app, release),
-            host=host,
-            port=port,
-            ssl_certfile=None if cert is None else str(cert),
-            ssl_keyfile=None if key is None else str(key),
-            proxy_headers=False,
-            server_header=False,
-            log_level="warning",
-        )
-        server = EmbeddedUvicornServer(config)
-        task = tasks.create_task(server.serve(), name=f"agent_host_browser_http:{port}")
-        while not server.started:
-            if task.done():
-                await task
-                raise RuntimeError(f"Browser HTTP listener failed to bind {host}:{port}")
-            await asyncio.sleep(0.01)
-        _ = listeners.push_async_callback(stop_browser_server, server, task)
-        _log.info("Agent Host browser HTTP ready on %s:%s", host, port)
-
-    await start(
-        await asyncio.to_thread(build),
-        browser.host,
-        browser.port,
-        browser.tls_cert_file,
-        browser.tls_key_file,
+    app = await asyncio.to_thread(build)
+    config = uvicorn.Config(
+        with_release_header(app, release),
+        host=browser.host,
+        port=browser.port,
+        ssl_certfile=None if browser.tls_cert_file is None else str(browser.tls_cert_file),
+        ssl_keyfile=None if browser.tls_key_file is None else str(browser.tls_key_file),
+        proxy_headers=False,
+        server_header=False,
+        log_level="warning",
     )
-    if browser.public_port is not None:
-        app = await asyncio.to_thread(partial(build, public=True))
-        await start(app, "127.0.0.1", browser.public_port, None, None)
+    server = EmbeddedUvicornServer(config)
+    task = tasks.create_task(server.serve(), name=f"agent_host_browser_http:{browser.port}")
+    while not server.started:
+        if task.done():
+            await task
+            raise RuntimeError(
+                f"Browser HTTP listener failed to bind {browser.host}:{browser.port}"
+            )
+        await asyncio.sleep(0.01)
+    _ = listeners.push_async_callback(stop_browser_server, server, task)
+    _log.info("Agent Host browser HTTP ready on %s:%s", browser.host, browser.port)

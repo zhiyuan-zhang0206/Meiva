@@ -301,7 +301,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/integration/entry_access/test_entry_access.py": (
         "integration",
-        "real-process proof of who the local and the public entry let in, across agent_host, browser_http and the built ui/web server",
+        "real-process proof of who the Host lets in by each name, across agent_host, browser_http and the built ui/web server",
     ),
     "tests/scripts/structure/test_placement_contract.py": (
         "contract",

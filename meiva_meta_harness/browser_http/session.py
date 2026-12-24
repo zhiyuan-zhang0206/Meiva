@@ -5,25 +5,24 @@ from hashlib import sha256
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
-from starlette.requests import HTTPConnection
-from starlette.types import ASGIApp, Receive, Scope, Send
+from fastapi.responses import JSONResponse
 
 from base.host.net.auth import verify_bearer_digest
 from meiva_meta_harness.browser_http.contracts.routes import AUTH_CHECK, AUTH_LOGIN, AUTH_LOGOUT
 from meiva_meta_harness.browser_http.contracts.session import AuthAck, AuthCheck
 from meiva_meta_harness.host.net.browser_origins import (
+    Door,
     browser_origin_of,
-    local_request_origin,
     parse_node_browser_origin,
 )
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
 
+from .doors import admission_of
+
 # Browser session and bearer admission is the user transport's principal gate: an
 # authenticated user session reaches the host-local capability user bindings, and so does a browser
-# on this computer on the local entry, while every other caller and every agent or external MCP
-# transport are refused. Which entry a request came in by decides whether it can skip the login:
-# no header of a request on a public entry ever does.
+# on this computer, while every other caller and every agent or external MCP transport are refused.
+# Who a request is from is decided at the door (`doors.py`); only a local one skips the login.
 
 _BROWSER_ORIGIN = "X-Meiva-Browser-Origin"
 _COOKIE_PATH = "/api"
@@ -32,37 +31,6 @@ _IDLE_TTL = 2 * 60 * 60
 _MAX_SESSIONS = 512
 _NO_CACHE = {"Cache-Control": "no-store"}
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-_NOT_LOCAL = (
-    "This is the local entry of this Host: it serves only programs on this computer, at "
-    "localhost or 127.0.0.1. Point a tunnel or front proxy at the public port "
-    "(`deploy.public_port` in host.json)."
-)
-
-
-class LocalEntryOnly:
-    """The local entry refuses, on every path, a request not sent to this computer's address.
-
-    A tunnel or front proxy pointed here by mistake then fails at once instead of letting the
-    public in without a login.
-    """
-
-    def __init__(self, app: ASGIApp, origins: tuple[str, ...]) -> None:
-        self._app = app
-        self._origins = origins
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "lifespan":
-            await self._app(scope, receive, send)
-            return
-        connection = HTTPConnection(scope)
-        headers = connection.headers.items()
-        if local_request_origin(connection.url.scheme, headers, self._origins) is not None:
-            await self._app(scope, receive, send)
-        elif scope["type"] == "http":
-            refusal = PlainTextResponse(_NOT_LOCAL, status_code=403, headers=_NO_CACHE)
-            await refusal(scope, receive, send)
-        else:
-            await send({"type": "websocket.close", "code": 1008})
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,7 +146,6 @@ class NodeSessions:
     mint: Callable[[], str]
     session_db_path: Path
     wall_clock: Callable[[], float]
-    local_entry: bool = False
     _origins: dict[str, _BrowserOrigin] = field(init=False)
     _sessions: _SessionStore = field(init=False)
 
@@ -188,7 +155,9 @@ class NodeSessions:
 
     def _browser(self, request: Request) -> _BrowserOrigin:
         selected = request.headers.getlist(_BROWSER_ORIGIN)
-        scope = self._origins.get(selected[0]) if len(selected) == 1 else None
+        claimed = selected[0] if len(selected) == 1 else None
+        allowed = claimed in admission_of(request).browser_origins
+        scope = self._origins.get(claimed or "") if allowed else None
         if scope is None or request.headers.get("Sec-Fetch-Site") not in (None, "same-origin"):
             raise HTTPException(403, "Node browser origin is not allowed", headers=_NO_CACHE)
         presented = request.headers.getlist("Origin")
@@ -202,17 +171,12 @@ class NodeSessions:
             return None
         return scope.value, sha256(value.encode()).hexdigest()
 
-    def local_origin(self, request: Request) -> str | None:
-        if not self.local_entry:
-            return None
-        return local_request_origin(request.url.scheme, request.headers.items(), self._origins)
-
     def _has_session(self, request: Request, scope: _BrowserOrigin) -> bool:
         key = self._key(request, scope)
         return key is not None and self._sessions.touch(key, self.bearer_digest)
 
     def _is_valid(self, request: Request, scope: _BrowserOrigin) -> bool:
-        return self.local_origin(request) is not None or self._has_session(request, scope)
+        return Door.LOCAL in admission_of(request).doors or self._has_session(request, scope)
 
     def authorized(self, request: Request) -> bool:
         bearer = request.headers.getlist("Authorization")
@@ -243,28 +207,19 @@ class NodeSessions:
         site = request.headers.get("Sec-Fetch-Site")
         if site not in (None, "none", "same-origin"):
             raise HTTPException(403, "Node browser origin is not allowed", headers=_NO_CACHE)
-        scope = self._addressed(request)
+        scope = self._origins.get(admission_of(request).origin or "")
         if scope is None or request.headers.getlist("Origin") not in ([], [scope.value]):
             raise _unauthenticated()
         if not (self._from_own_page(request, site) or self._has_session(request, scope)):
             raise _unauthenticated()
 
     def _from_own_page(self, request: Request, site: str | None) -> bool:
-        local = self.local_origin(request)
-        if local is None:
+        admission = admission_of(request)
+        if Door.LOCAL not in admission.doors:
             return False
         if site is None:
-            return browser_origin_of(request.headers.get("Referer", "")) == local
+            return browser_origin_of(request.headers.get("Referer", "")) == admission.origin
         return site == "same-origin"
-
-    # meiva:note
-    # The origin the browser sent the request to. The web server's rewrite and a TLS front replace
-    # `Host` or the scheme and pass on the original as `X-Forwarded-*`. A page of another origin
-    # cannot forge these: a media element or link sets no headers, and `fetch` needs a preflight.
-    def _addressed(self, request: Request) -> _BrowserOrigin | None:
-        scheme = request.headers.get("X-Forwarded-Proto") or request.url.scheme
-        host = request.headers.get("X-Forwarded-Host") or request.headers.get("Host", "")
-        return self._origins.get(browser_origin_of(f"{scheme}://{host}") or "")
 
     def _revoke(self, request: Request, scope: _BrowserOrigin) -> None:
         key = self._key(request, scope)

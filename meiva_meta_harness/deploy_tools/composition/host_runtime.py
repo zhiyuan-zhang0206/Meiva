@@ -172,6 +172,7 @@ def _browser_listener(
     home: Path,
     token_digest: str,
     commit_sha: str | None = None,
+    external_mcp_issuer_url: str | None = None,
 ) -> BrowserListenerConfig | None:
     if args.browser_port is None:
         return None
@@ -190,7 +191,7 @@ def _browser_listener(
         tls_cert_file=args.browser_tls_cert_file,
         tls_key_file=args.browser_tls_key_file,
         commit_sha=commit_sha,
-        public_port=args.public_port,
+        external_mcp_issuer_url=external_mcp_issuer_url,
     )
 
 
@@ -295,6 +296,7 @@ def _serve(
             home=home,
             token_digest=token_digest,
             commit_sha=image.sha,
+            external_mcp_issuer_url=config.external_mcp_issuer_url,
         )
         timezone_name = zone_name(system_timezone)
         external_environment = external_cli_base_environment(
