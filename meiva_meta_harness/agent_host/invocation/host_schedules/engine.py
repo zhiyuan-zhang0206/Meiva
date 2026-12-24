@@ -266,7 +266,7 @@ class HostScheduleEngine:
                 _ = stop(ProcessKind.SCHEDULE, pid, timers=self.timers)
             clear_claim(directory)
         for run in records.running():
-            self._finish(scope, run, RunState.INTERRUPTED, "host restarted")
+            self._end_interrupted(scope, run, "host restarted")
 
     def stop(self) -> None:
         with self._lock:
@@ -288,7 +288,23 @@ class HostScheduleEngine:
         for slot in slots:
             run = self._runs.pop(slot)
             _ = stop(ProcessKind.SCHEDULE, run.process, timers=self.timers)
-            self._finish(slot.owner, run.record, RunState.INTERRUPTED, reason)
+            self._end_interrupted(slot.owner, run.record, reason)
+
+    # meiva:note
+    # A recurring schedule runs again at its next slot. A one-shot does not, so it ends as a failure
+    # and the next rescan, here or where its agent moved, tells its owner. The failure is stored
+    # first: a run that is still recorded as running is ended again at the next start.
+    def _end_interrupted(self, scope: ScheduleScope, run: RunRow, reason: str) -> None:
+        try:
+            with self._transaction(scope) as conn:
+                row = read_schedule(conn, run.schedule_id)
+                if row is not None and row.trigger.run_at == run.nominal_fire_at:
+                    error = f"interrupted, it may have done part of its work: {reason}"
+                    set_last_error(conn, row.id, error=error, now=self.now())
+        except Exception as exc:
+            _log.warning("The interrupted run of schedule %s stays: %s", run.schedule_id, exc)
+            return
+        self._finish(scope, run, RunState.INTERRUPTED, reason)
 
     # ---- the tick --------------------------------------------------------------------------
 

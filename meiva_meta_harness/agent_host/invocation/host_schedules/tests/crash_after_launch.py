@@ -20,12 +20,15 @@ from .engine_rig import OWNER, T0, make_rig
 DIED = 73
 
 
+def _exit() -> str:
+    os._exit(DIED)
+
+
 # An interpreter whose path is asked for only when the script is launched.
 class _Fatal(PosixPath):
     @override
     def __str__(self) -> str:
-        os._exit(DIED)
-        return super().__str__()
+        return _exit()
 
 
 def main(home: Path, effects: Path, moment: str) -> None:

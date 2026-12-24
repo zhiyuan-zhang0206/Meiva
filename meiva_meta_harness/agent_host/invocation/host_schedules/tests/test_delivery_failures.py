@@ -450,3 +450,25 @@ def test_the_last_success_outlives_the_runs_that_are_kept(rig: Rig) -> None:
     kept = records.recent(row.id, limit=RUNS_KEPT)
     assert len(kept) == RUNS_KEPT
     assert kept[-1].nominal_fire_at == T0 and kept[-1].state is RunState.SUCCEEDED
+
+
+@pytest.mark.parametrize("how", ["stopped", "killed", "moved"])
+def test_a_one_shot_script_cut_short_by_its_host_is_reported_and_not_repeated(
+    rig: Rig, tmp_path: Path, how: str
+) -> None:
+    row = rig.engine.create(OWNER, _script("import time; time.sleep(60)"))
+    _ = rig.engine.tick()
+    assert not rig.engine.read(OWNER, row.id).enabled
+    if how == "stopped":
+        rig.engine.stop()
+    elif how == "moved":
+        rig.engine.release(OWNER)
+
+    again = make_rig(tmp_path)
+    again.clock.at = T0 + timedelta(minutes=1)
+    _ = again.engine.tick()
+    [notice] = _notices(again)
+    assert "may have done part of its work" in notice
+    [run] = again.engine.runs(OWNER, row.id, limit=9)
+    assert run.state is RunState.INTERRUPTED
+    rig.engine.stop()

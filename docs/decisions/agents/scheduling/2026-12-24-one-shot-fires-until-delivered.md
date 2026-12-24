@@ -66,7 +66,8 @@ Recurring schedules keep their rule: a failed slot is skipped.
 - A one-shot can arrive up to a day late. A message that is worthless later should say its time.
 - A release before this one opens the same databases. It drops a one-shot at its next failure, as it
   always did, and its key differs, so a message whose receipt was lost could arrive twice.
-- A one-shot script that a host restart interrupts is still not run again.
+- A one-shot script that a restart, a stop or a move of its agent interrupts is not run again, since
+  it may have done part of its work. It ends as a failure and its owner is told.
 - A host that dies between starting a script and claiming its process leaves that process running,
   as before; it is not started a second time.
 - An owner that was told before this change hears once more of a script that still fails. One-shots
