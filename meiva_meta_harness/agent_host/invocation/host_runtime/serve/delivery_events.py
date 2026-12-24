@@ -128,12 +128,14 @@ class SessionEvents:
         self.notify_timeline(agent)
 
     async def _finished(self, agent: UUID, state: AgentLane) -> None:
-        active, state.active = state.active, None
+        active = state.active
         state.last_used = self._clock.monotonic()
         state.flush = False
         if active is not None:
             active.finished.set()
+            # Active until that is saved: if it fails, the close of the session ends the turn.
             await self._records.end_turn(agent, active.provider_turn)
+            state.active = None
         if self._on_turn_finished is not None:
             self._on_turn_finished()
         self.notify_timeline(agent)
