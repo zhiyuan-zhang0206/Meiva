@@ -5,6 +5,9 @@ their turns are the `provider_turn_id` of the projected record items. A turn wit
 reported end closes when the next turn begins, or with the next status that says the session
 stopped (`idle` completed it, `unavailable` interrupted it).
 
+A restarted Bridge reads the record from the start, so an item can belong to a turn older than
+one already known. Such a turn is history: it is written closed and the open turn stays.
+
 A closed turn is never reopened, so a resent event cannot produce a second turn: it only
 extends the closed turn's time span.
 """
@@ -29,6 +32,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     record_open_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    latest_turn_start,
     read_projected_turn,
     widen_projected_turn,
     write_projected_turn,
@@ -104,8 +108,13 @@ def _observe(conn: Connection, binding: BridgeBinding, turn: OpenTurn) -> None:
         widen_projected_turn(conn, key, turn.started_at, turn.active_at)
         return
     current = read_open_turn(conn)
-    if current is not None and current.provider_turn_id != turn.provider_turn_id:
-        _close(conn, current, ProjectedTurnStatus.COMPLETED)
+    if current is None or current.provider_turn_id != turn.provider_turn_id:
+        latest = latest_turn_start(conn)
+        if turn.active_at is not None and latest is not None and turn.active_at < latest:
+            _close(conn, turn, ProjectedTurnStatus.COMPLETED)
+            return
+        if current is not None:
+            _close(conn, current, ProjectedTurnStatus.COMPLETED)
     record_open_turn(conn, turn)
 
 
