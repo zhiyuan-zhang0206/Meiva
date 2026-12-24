@@ -94,7 +94,7 @@ than 60 s on the holding host's clock may be overwritten. A claim for an Agent t
 alias returns that alias.
 
 No host polls another. A request from a host that had not answered tells the receiver that it is
-back, and the receiver then retries the claims of its waiting Agents.
+back, and the receiver then reads its peers again and claims for its waiting Agents.
 
 ## Live snapshots
 

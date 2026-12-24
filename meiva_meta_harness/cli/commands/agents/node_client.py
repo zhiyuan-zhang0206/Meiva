@@ -380,7 +380,12 @@ def open_node_gateway(connection: LocalHostConnection) -> httpx.Client:
 
 
 def _node_http_error(response: httpx.Response) -> str:
-    return f"host returned HTTP {response.status_code}"
+    status = f"host returned HTTP {response.status_code}"
+    try:
+        reason = BrowserError.model_validate_json(response.content).error
+    except ValueError:
+        return status
+    return status if reason is None else f"{status}: {reason}"
 
 
 def run_node_command(args: argparse.Namespace) -> int:

@@ -21,6 +21,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 __all__ = [
+    "AgentMovingError",
     "DeliveryReceipt",
     "DeliveryResult",
     "EmptyMessageError",
@@ -195,6 +196,10 @@ class WrongTargetError(ValueError): ...
 
 
 class NotCurrentHostError(RuntimeError): ...
+
+
+class AgentMovingError(NotCurrentHostError):
+    """The Agent takes no writes while it moves; the message says where and what to do."""
 
 
 class PrincipalNotAuthorizedError(PermissionError): ...

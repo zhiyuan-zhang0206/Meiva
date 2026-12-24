@@ -74,6 +74,7 @@ from meiva_meta_harness.browser_http.contracts.receipts import (
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.domain.inbox.host_write import (
+    AgentMovingError,
     DeliveryResult,
     EmptyMessageError,
     InboundRequest,
@@ -180,6 +181,9 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
     async def handle(body: bytes) -> JSONAnswer:
         try:
             return await route(body)
+        except AgentMovingError as exc:
+            # Unlike the other refusals, this one says what the user can do.
+            return _json(503, BrowserError(error=str(exc)).wire())
         except Exception as exc:
             for exc_type, status, payload in _ERROR_RESPONSES:
                 if isinstance(exc, exc_type):
