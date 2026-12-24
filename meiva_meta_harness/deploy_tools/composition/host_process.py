@@ -13,7 +13,6 @@ from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.lm.harness.session import BackgroundItem
 from base.paths import memory_dir
-from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import BuiltinSchedule
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -31,13 +30,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory i
     semantic_memory,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
-    HostScheduleDatabases,
     HostScheduleSink,
     build_schedule_service,
-    reconcile_builtins_at_start,
-    release_builtins,
     run_schedule_engine,
-    script_launch,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.script_schedules import (
     CREATE_SCRIPT_ROUTE,
@@ -183,7 +178,6 @@ from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.host_status import HostStatusPeer
 from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute
 from meiva_meta_harness.fleet.runtime import PeerWorker, serve_peer_worker, start_peer_worker
-from meiva_meta_harness.fleet.schedules import bind_schedule_peers
 from meiva_meta_harness.fleet.user.conversation import ConversationEndpoint
 from meiva_meta_harness.fleet.user.file_stream import FileEndpoint
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
@@ -192,6 +186,7 @@ from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 from .births import start_births
 from .create_agent import compose_create_agent_service
 from .moves import compose_moves
+from .schedules import compose_schedule_engine, schedule_routes
 
 _log = logging.getLogger(__name__)
 _PEER_TIMEOUT_S = 5.0
@@ -227,20 +222,6 @@ def _host_notifications(
         monotonic=monotonic,
     )
     return notifications, link
-
-
-async def _reconcile_builtins(
-    process: HostProcess, writes: HostLocalWrites
-) -> tuple[BuiltinSchedule, ...]:
-    builtins = await asyncio.to_thread(release_builtins, process.schedules)
-    await asyncio.to_thread(
-        reconcile_builtins_at_start,
-        writes,
-        builtins,
-        timezone=process.timezone_name,
-        now=process.clock.now(),
-    )
-    return builtins
 
 
 def _combined_schedule_work(
@@ -468,31 +449,6 @@ def _bridge_model_persister(
     return persist
 
 
-async def _schedule_engine(
-    process: HostProcess,
-    writes: HostLocalWrites,
-    workers: BirthWorkers,
-    delivery: AgentMessageDelivery,
-    sdk: HostSDKServer,
-) -> HostScheduleEngine:
-    """The engine of this Host's schedules, told when an Agent leaves."""
-    engine = HostScheduleEngine(
-        HostScheduleDatabases(writes, lambda: tuple(workers.active)),
-        HostScheduleSink(delivery, asyncio.get_running_loop()),
-        script_launch(
-            process.schedules,
-            sdk_socket=sdk.path,
-            agent_workspace=workers.workspaces.__getitem__,
-            builtins=await _reconcile_builtins(process, writes),
-        ),
-        process.clock.now,
-        timers=process.clock.timers,
-        register_process=sdk.register_schedule_process,
-    )
-    workers.release_schedules = engine.release
-    return engine
-
-
 async def _run_live_services(
     home: Path,
     process: HostProcess,
@@ -602,7 +558,7 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
-        engine = await _schedule_engine(process, writes, workers, delivery, sdk)
+        engine = await compose_schedule_engine(process, writes, workers, delivery, sdk)
         mcp_bridge, mcp_router, local_mcp_router = build_external_mcp_router(
             local_node=config.node,
             darwin=process.darwin,
@@ -727,7 +683,7 @@ async def _run_live_services(
             agents=lambda: tuple(provider_roster),
             agent_alias=fleet.alias,
         )
-        sched_service, sched_peer = _schedule_routes(sched_service, peer)
+        sched_service, sched_peer = schedule_routes(sched_service, peer)
         _wire_user_access(
             mcp_bridge.user,
             sched_service,
@@ -943,21 +899,6 @@ def _user_relay(
     notifications.relay = relay
     liveness.read = (relay or local_api).agent_liveness
     return relay
-
-
-def _schedule_routes(
-    sched_service: HostSchedulesService, peer: PeerWorker | None
-) -> tuple[HostSchedulesService, tuple[PeerRoute, ...]]:
-    sched_peer = ()
-    if peer is not None:
-        sched_service, peer_schedules = bind_schedule_peers(
-            sched_service,
-            peer.exchange,
-            frozenset(peer.endpoints or {}),
-        )
-        path, handler, limit = peer_schedules.route_spec()
-        sched_peer = (PeerRoute(path, handler, limit),)
-    return sched_service, sched_peer
 
 
 def _relay_conversation(

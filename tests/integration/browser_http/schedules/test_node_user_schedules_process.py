@@ -15,8 +15,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
-
-from .node_fixture import (
+from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     agent_list_when,
     learn_aliases,
@@ -25,7 +24,7 @@ from .node_fixture import (
     serve_fixture,
     start_host,
 )
-from .node_user_fixture import configure_user_relay
+from tests.integration.browser_http.node_user_fixture import configure_user_relay
 
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _VALUES = TypeAdapter(dict[str, JsonValue])
