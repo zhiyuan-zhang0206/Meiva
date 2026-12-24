@@ -35,6 +35,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.inbox.quiet_notice import opens_turn_sql
 from meiva_meta_harness.domain.inbox.sqlite_store import read_receipt
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
@@ -57,10 +58,16 @@ class _HandoffPayload(TypedDict):
 _PAYLOAD = TypeAdapter(_HandoffPayload)
 
 
-def _pending_inbox_count(conn: Connection, running: frozenset[int] = frozenset()) -> int:
+def _pending_inbox_count(
+    conn: Connection, running: frozenset[int] = frozenset(), *, waking_only: bool = False
+) -> int:
+    # A quiet notice is an unread input the new harness is told of, but it opens no turn of its
+    # own; `waking_only` leaves it out when asking whether the inbox itself opens the next one.
     excluded = [f"NOT {INPUT_IS_SETTLED}"]
     if running:
         excluded.append("host_inbox.id NOT IN (SELECT value FROM json_each(?))")
+    if waking_only:
+        excluded.append(opens_turn_sql())
     where = " AND ".join(("kind IN (SELECT value FROM json_each(?))", *excluded))
     values: tuple[object, ...] = (json.dumps(sorted(DELIVERABLE_INBOX_KINDS)),)
     if running:
@@ -235,7 +242,9 @@ def switch_handoff(
         transition = transition.model_copy(update={"inbox_id": record_handoff(writes, request)})
     if transition.wake:
         with writes.local_turn_transaction(agent, write=False) as (conn, _):
-            transition = transition.model_copy(update={"wake": _pending_inbox_count(conn) == 0})
+            transition = transition.model_copy(
+                update={"wake": _pending_inbox_count(conn, waking_only=True) == 0}
+            )
     return pin.model_copy(update={"transition": transition})
 
 

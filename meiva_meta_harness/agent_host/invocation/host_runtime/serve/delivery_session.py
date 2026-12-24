@@ -24,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
     is_stop_note,
 )
+from meiva_meta_harness.domain.inbox.quiet_notice import is_quiet_notice
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
 from .lane_records import StoppedTurn
@@ -298,6 +299,16 @@ class AgentLane:
         # What a stop interrupted comes before the messages that arrived during it.
         return tuple(sorted(facts, key=lambda fact: not is_stop_note(fact)))
 
+    def waking(self) -> tuple[HostInboundFact, ...]:
+        """The inputs that open a turn of their own: every eligible input when any of them does.
+
+        A quiet notice opens none; it is shown at once and waits for the next turn the lane
+        starts for other input, which then takes it in the same batch."""
+        facts = self.eligible()
+        if any(not is_quiet_notice(fact.kind, fact.payload_json) for fact in facts):
+            return facts
+        return ()
+
     @property
     def can_compact(self) -> bool:
         if not self.controls or self.active is not None:
@@ -338,10 +349,10 @@ class AgentLane:
     def begin_to_decide(self) -> bool:
         """Whether to read the record again for the undecided inputs: once after each session, and
         before a newer input opens the next one. A session that is open writes to its record, so
-        the reading waits for its end."""
+        the reading waits for its end; a quiet notice opens no turn, so it is no newer input."""
         if not self.undecided or self.session is not None:
             return False
-        if self.decided_in == self.epoch and not self.eligible():
+        if self.decided_in == self.epoch and not self.waking():
             return False
         self.decided_in = self.epoch
         return True
@@ -355,7 +366,7 @@ class AgentLane:
             self.retries = 0
         if self.busy or self.close is not None or blocked:
             return None
-        if self.controls or restart or (self.eligible() and not self.held):
+        if self.controls or restart or (self.waking() and not self.held):
             return self.next_retry()
         self.retries = 0
         if self.session is None:

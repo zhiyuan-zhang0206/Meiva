@@ -251,6 +251,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans every .github/workflows file for unfiltered pull_request/push triggers",
     ),
+    "tests/integration/browser_http/fleet/test_ancestor_memory_process.py": (
+        "integration",
+        "nests an Agent on one real Host under a parent on another and reads the inherited memory over the peer route",
+    ),
     "tests/integration/browser_http/test_consolidated_agent_host_process.py": (
         "integration",
         "real-process proof of consolidated agent_host --browser-port serving browser_http SSE and sessions across agent_host and browser_http",

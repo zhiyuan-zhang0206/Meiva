@@ -1,7 +1,7 @@
-exports = ["attention", "host_write.py", "sqlite_store.py", "tests"]
+exports = ["attention", "host_write.py", "quiet_notice.py", "sqlite_store.py", "tests"]
 
 [uses]
-"sqlite_store.py" = ["host_write.py"]
+"sqlite_store.py" = ["host_write.py", "quiet_notice.py"]
 "tests" = ["host_write.py"]
 
 [purity]

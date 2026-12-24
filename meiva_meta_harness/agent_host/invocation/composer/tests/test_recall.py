@@ -45,7 +45,11 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory, RecallSearch
+from meiva_meta_harness.agent_host.invocation.hosted_memory import (
+    AncestorChain,
+    HostedMemory,
+    RecallSearch,
+)
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextWindow
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
@@ -67,6 +71,10 @@ _KINDS = {
     "system": InboxKind.SYSTEM_NOTICE,
 }
 _GATE = "Does this message ask the recipient"
+
+
+async def _no_ancestors() -> AncestorChain:
+    return AncestorChain()
 
 
 class _Wake:
@@ -129,7 +137,7 @@ class _Host:
         memory = (
             None
             if search is None
-            else HostedMemory("mini", self.root / "shared", lambda: (), search)
+            else HostedMemory("mini", self.root / "shared", _no_ancestors, search)
         )
         return HarnessTurn("turn", members, hosted_context=memory)
 

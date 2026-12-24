@@ -1,7 +1,7 @@
 # meiva:note
 # The Unix-socket wire of the host capabilities an agent's SDK reaches through
 # `HostCapabilityService`: schedule writes, schedule-process send, shared-memory search
-# and the birth chain. The
+# and alias claims. The
 # `/mcp` tools of an external agent call the same service; this module is only the socket
 # shape of its requests and answers. `host_sdk.py` folds these into the one request and result
 # union its client and server speak.
@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Annotated, ClassVar, Literal, Self
 from uuid import UUID
 
-from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from base.api_contracts.host.schedule_capability import (
     Schedule,
@@ -142,14 +142,6 @@ class ClaimAlias(SdkWire):
 class AliasClaimed(SdkWire):
     result: Literal["alias_claimed"] = "alias_claimed"
     alias: AgentAlias
-
-
-class BornAncestor(SdkWire):
-    uuid: UUID7
-    alias: AgentAlias | None
-    label: str | None
-    host: str | None
-    depth: Annotated[int, Field(ge=1)]
 
 
 type HostCapabilityCall = (

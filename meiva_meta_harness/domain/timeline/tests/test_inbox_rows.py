@@ -4,7 +4,7 @@ import pytest
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from meiva_meta_harness.domain.timeline.mapping import inbox_item_write
 
 _NOTE = TimelineItemKind.SYSTEM_NOTE
@@ -36,6 +36,7 @@ def test_each_kind_has_one_timeline_row(
         payload_json=None,
         delivery=InboxDelivery.STEER,
         received_at=None,
+        status=TimelineItemStatus.PENDING,
     )
 
     assert (write.kind, write.note_type, write.source) == row

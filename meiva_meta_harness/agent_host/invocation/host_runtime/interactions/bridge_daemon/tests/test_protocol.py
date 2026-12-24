@@ -53,6 +53,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.inbox.quiet_notice import QUIET_NOTICE_PAYLOAD
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
@@ -216,6 +217,37 @@ async def test_a_retired_message_type_is_never_offered(tmp_path: Path) -> None:
         _ = conn.execute("UPDATE host_inbox SET kind = 'retired' WHERE id = ?", (retired,))
     async with client:
         assert [item.inbox_id for item in (await _page(client)).items] == [kept]
+
+
+async def test_an_idle_bridge_is_not_woken_by_a_quiet_notice_alone(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    quiet = _quiet_notice(writes, "quiet-one")
+    async with client:
+        assert (await _events(client, BridgeStatus(status="idle"))).status_code == 204
+        assert (await _page(client)).items == []
+
+        message = _accept(writes, "hello")
+        page = await _page(client)
+        assert [item.inbox_id for item in page.items] == [quiet, message]
+
+        # A running session takes a quiet notice like any steer input.
+        assert (await _events(client, BridgeStatus(status="running"))).status_code == 204
+        second = _quiet_notice(writes, "quiet-two")
+        page = await _page(client)
+        assert [item.inbox_id for item in page.items] == [quiet, message, second]
+
+
+def _quiet_notice(writes: HostLocalWrites, key: str) -> int:
+    return writes.store_notice(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("system"),
+            OperationKey(key),
+            InboxKind.SYSTEM_NOTICE,
+            f"quiet notice {key}",
+            payload_json=QUIET_NOTICE_PAYLOAD,
+        )
+    ).receipt.inbox_id
 
 
 async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path: Path) -> None:

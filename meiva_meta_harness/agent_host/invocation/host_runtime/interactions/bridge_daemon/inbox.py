@@ -25,6 +25,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     inbound_source,
 )
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
+from meiva_meta_harness.domain.inbox.quiet_notice import opens_turn_sql
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentRequest,
@@ -58,6 +59,15 @@ def _upper_bound(conn: Connection, body: BridgePull) -> int:
 
 
 def _pending_ids(conn: Connection, body: BridgePull) -> list[int]:
+    upper = _upper_bound(conn, body)
+    ids = _unacked_ids(conn, body, upper)
+    if not ids or read_projected_status(conn, body.binding_id) != "idle":
+        return ids
+    # An idle session is not woken for a quiet notice alone; with other input it gets it too.
+    return ids if _has_waking_input(conn, body, upper) else []
+
+
+def _unacked_ids(conn: Connection, body: BridgePull, upper: int) -> list[int]:
     rows = conn.execute(
         """
         SELECT i.id FROM host_inbox AS i
@@ -66,7 +76,7 @@ def _pending_ids(conn: Connection, body: BridgePull) -> list[int]:
         )
         ORDER BY i.id LIMIT ?
         """,
-        (body.cursor, _upper_bound(conn, body), InboxKind.RETIRED.value, body.limit + 1),
+        (body.cursor, upper, InboxKind.RETIRED.value, body.limit + 1),
     )
     ids: list[int] = []
     for row in object_sequence(rows.fetchall()):
@@ -76,6 +86,23 @@ def _pending_ids(conn: Connection, body: BridgePull) -> list[int]:
             case _:
                 raise ValueError("Malformed Bridge inbox ID")
     return ids
+
+
+def _has_waking_input(conn: Connection, body: BridgePull, upper: int) -> bool:
+    """Whether any unread input up to `upper` opens a turn; a quiet notice alone does not."""
+    row = object_of(
+        conn.execute(
+            f"""
+            SELECT 1 FROM host_inbox AS i
+            WHERE i.id > ? AND i.id <= ? AND i.kind <> ? AND NOT EXISTS (
+                SELECT 1 FROM host_client_inbox_ack WHERE inbox_id = i.id
+            ) AND {opens_turn_sql("i")}
+            LIMIT 1
+            """,  # noqa: S608
+            (body.cursor, upper, InboxKind.RETIRED.value),
+        ).fetchone
+    )
+    return row is not None
 
 
 def _render_input(fact: HostInboundFact, lookup: SenderLookup | None) -> str:

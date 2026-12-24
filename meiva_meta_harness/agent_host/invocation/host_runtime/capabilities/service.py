@@ -5,8 +5,7 @@
 # tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, sends
 # schedule-process messages, reads peer status and last messages and lists hosts on demand, sends
 # messages, spawns workers and interrupts peers for both principals, searches the shared memory
-# pool through the memory-search sidecar, reads vault notes and reads the birth chain above an
-# agent. The decisions are `decisions.py` and `reads.py`; this shell reads the stores and runs the
+# pool through the memory-search sidecar, reads vault notes and answers the ancestor layers this Host holds. The decisions are `decisions.py` and `reads.py`; this shell reads the stores and runs the
 # effects with the handles a root passed in and `peer.py` holds the peer helpers and port.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
 
@@ -37,7 +36,7 @@ from base.api_contracts.host.agent_roster import (
     AgentDirectoryRow,
     RosterAgent,
 )
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.ancestor_wire import AncestorLayer, AncestorQuery, AncestorReply
 from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
@@ -69,11 +68,13 @@ from base.api_contracts.identity import try_parse_agent_alias
 from base.api_contracts.memory_search import MemoryContextBlock, MemorySearchPurpose
 from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
+from meiva_meta_harness.agent_host.invocation.composer.inherited_blocks import extract_inherit_body
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     DirectoryUnavailableError,
     SilentHostsError,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
+from meiva_meta_harness.agent_host.invocation.hosted.rows import RegisteredAgent, read_registered
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     OperationKey,
@@ -81,7 +82,8 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 
 from ..config import AgentConfig
-from ..user_views.agent_label import ReadRosterFacts
+from ..user_views.agent_label import ReadRosterFacts, RosterFacts
+from ..user_views.lineage import effective_parents
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller, ScheduleProcessCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import collect_agents_page
@@ -104,7 +106,7 @@ from .peer import (
 from .peer import (
     read_peer_message as read_cluster_last_message,
 )
-from .reads import ancestor_path
+from .reads import local_ancestor_chain
 from .schedule_rows import new_schedule, schedule_wire
 from .self_capability import SelfAccess, SelfCapability
 from .user.capability import (
@@ -114,6 +116,21 @@ from .user.capability import (
 )
 
 _log = logging.getLogger(__name__)
+
+
+# meiva:note
+# The body of one ancestor's `memory/INHERIT.md`: frontmatter stripped, at most one character
+# over `max_body_chars` so the reader can see it was clipped; None when there is no file.
+def _inherit_body(path: Path, *, max_body_chars: int) -> str | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        _log.warning("[standing-context] unreadable memory file %s: %s", path, exc)
+        return None
+    body = extract_inherit_body(text)
+    return body[: max_body_chars + 1] if body else None
 
 
 class UnknownAgentError(LookupError):
@@ -736,28 +753,58 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def memory_read(self, path: str) -> dict[str, object]:
         return await asyncio.to_thread(read_memory_note, self._memory.root, path)
 
-    def ancestor_workspaces(self, chain: tuple[BornAncestor, ...]) -> dict[UUID, Path]:
-        """The registered workspace of each ancestor in ``chain`` that this host runs."""
-        entries = self._entries
-        return {
-            row.uuid: entry.workspace
-            for row in chain
-            if row.host == self._local_node and (entry := entries.get(row.uuid)) is not None
-        }
+    # meiva:note
+    # The consecutive ancestors on this Host, starting at `query.agent`: each one's alias, label,
+    # workspace `memory/INHERIT.md` path and body (at most one character over the asked cap), and
+    # the parent above them when it is on another Host. The links come from the registry rows, so
+    # a nesting written a moment ago counts without a restart.
+    async def ancestor_layers(self, query: AncestorQuery) -> AncestorReply:
+        return await asyncio.to_thread(self._ancestor_layers, query)
 
-    def born_chain(self, agent: UUID) -> tuple[BornAncestor, ...]:
-        entries = self._entries
-        parents = {child: entry.parent for child, entry in tuple(entries.items())}
-        ancestors: list[BornAncestor] = []
-        for depth, ancestor in enumerate(ancestor_path(agent, parents), start=1):
-            entry = entries.get(ancestor)
-            ancestors.append(
-                BornAncestor(
-                    uuid=ancestor,
-                    alias=self._routing.alias_for(ancestor),
-                    label=None if entry is None else entry.label,
-                    host=self._local_node if ancestor in self._provider_roster else None,
-                    depth=depth,
-                )
+    def _ancestor_layers(self, query: AncestorQuery) -> AncestorReply:
+        with self._open_db(read_only=True) as conn:
+            registered = read_registered(conn)
+        birth = {agent: row.parent for agent, row in registered.items() if row.parent is not None}
+        nested = {
+            agent: row.nested_under
+            for agent, row in registered.items()
+            if row.nested_under is not None
+        }
+        chain = local_ancestor_chain(
+            query.agent,
+            parents=effective_parents(birth, nested),
+            on_host=registered,
+            levels=query.levels,
+        )
+        facts = self._roster_facts(chain.agents)
+        layers = tuple(
+            self._ancestor_layer(
+                agent, registered[agent], facts, max_body_chars=query.max_body_chars
             )
-        return tuple(ancestors)
+            for agent in chain.agents
+        )
+        return AncestorReply(node=self._local_node, layers=layers, next=chain.next)
+
+    def _ancestor_layer(
+        self,
+        agent: UUID,
+        row: RegisteredAgent,
+        facts: Mapping[UUID, RosterFacts],
+        *,
+        max_body_chars: int,
+    ) -> AncestorLayer:
+        workspace = row.workspace
+        if workspace is None and (entry := self._entries.get(agent)) is not None:
+            workspace = entry.workspace
+        path = None if workspace is None else workspace / "memory" / "INHERIT.md"
+        label = None if (found := facts.get(agent)) is None else found.label
+        return AncestorLayer(
+            uuid=agent,
+            alias=self._routing.alias_for(agent),
+            label=label,
+            host=self._local_node,
+            inherit_path=None if path is None else str(path),
+            inherit_body=None
+            if path is None
+            else _inherit_body(path, max_body_chars=max_body_chars),
+        )

@@ -119,16 +119,20 @@ def inbox_item_write(
     payload_json: str | None,
     delivery: InboxDelivery,
     received_at: str | None,
+    status: TimelineItemStatus,
     sender_alias: int | None = None,
 ) -> TimelineItemWrite:
-    """Convert a newly inserted `host_inbox` row into a `TimelineItemWrite`."""
+    """Convert a newly inserted `host_inbox` row into a `TimelineItemWrite`.
+
+    `status` is pending for an input a turn has yet to take, and completed for a quiet notice
+    that opens no turn of its own: it is not waiting input and never moves."""
     payload = _parse_payload(payload_json)
     item_kind, note_type, source = _inbox_classification(kind, principal)
     normalized_at = normalize_utc_iso(received_at)
     return TimelineItemWrite(
         item_id=f"inbox:{inbox_id}",
         kind=item_kind,
-        status=TimelineItemStatus.PENDING,
+        status=status,
         note_type=note_type,
         note_harness=None,
         source=source,

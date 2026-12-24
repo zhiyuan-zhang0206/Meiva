@@ -1,17 +1,17 @@
 # meiva:note
 # The read decisions of `HostCapabilityService`: which memory rows a search answers with, and the
-# birth chain above an agent. The service shell runs the search and reads the births.
+# ancestors this Host can answer for. The service shell runs the search and reads the registry.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from base.api_contracts.host.ancestor_wire import ANCESTOR_LEVELS_MAX
 from base.api_contracts.host.host_capability_wire import MemoryHit
-
-BORN_CHAIN_MAX_DEPTH = 64
 
 
 class _MemoryRow(BaseModel):
@@ -50,20 +50,36 @@ def memory_hits(rows: Sequence[Mapping[str, object]], *, k: int) -> tuple[Memory
     return tuple(hits)
 
 
+@dataclass(frozen=True, slots=True)
+class LocalChain:
+    """The consecutive layers on one Host starting at the asked Agent, and the parent above them."""
+
+    agents: tuple[UUID, ...]
+    next: UUID | None
+
+
 # meiva:note
-# The agents above `agent` in birth order, nearest first, from each agent's recorded birth
-# parent. A chain longer than `BORN_CHAIN_MAX_DEPTH` or one that returns to an agent already on it
-# is a corrupt record and raises instead of looping.
-def ancestor_path(agent: UUID, parents: Mapping[UUID, UUID | None]) -> tuple[UUID, ...]:
-    path: list[UUID] = []
-    seen = {agent}
-    current = parents.get(agent)
-    while current is not None:
-        if current in seen:
-            raise ValueError(f"birth chain of {agent} returns to {current}")
-        if len(path) == BORN_CHAIN_MAX_DEPTH:
-            raise ValueError(f"birth chain of {agent} exceeds {BORN_CHAIN_MAX_DEPTH} ancestors")
-        path.append(current)
+# `agent` and its consecutive parents on this Host, nearest first, at most `levels` layers.
+# `parents` is each Agent's effective parent; `next` is the parent of the last layer when it is not
+# on this Host. An Agent not on this Host has no layers; a cycle ends the walk with no next.
+def local_ancestor_chain(
+    agent: UUID,
+    *,
+    parents: Mapping[UUID, UUID],
+    on_host: Collection[UUID],
+    levels: int,
+) -> LocalChain:
+    wanted = min(levels, ANCESTOR_LEVELS_MAX)
+    if agent not in on_host:
+        return LocalChain((), None)
+    chain: list[UUID] = []
+    seen: set[UUID] = set()
+    current: UUID | None = agent
+    while (
+        current is not None and len(chain) < wanted and current not in seen and current in on_host
+    ):
+        chain.append(current)
         seen.add(current)
         current = parents.get(current)
-    return tuple(path)
+    following = None if current is None or current in seen or current in on_host else current
+    return LocalChain(tuple(chain), following)

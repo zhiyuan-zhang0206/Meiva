@@ -16,7 +16,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import StepItemIn
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.ancestor_wire import AncestorLayer
 from base.clock.tests.fakes import system_clock
 from base.lm.system_note import SYSTEM_NOTE_OPEN
 from meiva.support.packages.skills.tests.homes import start_without_builtins
@@ -38,7 +38,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
+from meiva_meta_harness.agent_host.invocation.hosted_memory import AncestorChain, HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextWindow
 from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import AgentProfile
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
@@ -440,17 +440,22 @@ async def test_every_harness_opens_a_window_with_the_same_note(
             "Continue",
         )
     )
-    standing = HostedMemory(
-        "mini",
-        shared,
-        lambda: (
+
+    async def ancestors() -> AncestorChain:
+        return AncestorChain(
             (
-                BornAncestor(uuid=OTHER_AGENT, alias=42, label="Parent", host="mini", depth=1),
-                ancestor,
-            ),
-        ),
-        no_hits,
-    )
+                AncestorLayer(
+                    uuid=OTHER_AGENT,
+                    alias=42,
+                    label="Parent",
+                    host="mini",
+                    inherit_path=str(ancestor / "memory" / "INHERIT.md"),
+                    inherit_body="inheritance fixture",
+                ),
+            )
+        )
+
+    standing = HostedMemory("mini", shared, ancestors, no_hits)
     turn = _turn(
         HostInboundFact(delivery.receipt, InboxKind.USER, "Continue", None, InboxDelivery.STEER),
         hosted_context=standing,

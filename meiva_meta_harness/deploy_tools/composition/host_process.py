@@ -71,7 +71,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     read_local_activity,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
-    HostExternalMcpBridge,
     build_external_mcp_router,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
@@ -125,15 +124,15 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import serve_until
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.inherited_memory import (
+    InheritedMemoryLink,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.local_boot import (
     PreparedClients,
     prepare_host,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.standing_context import (
-    standing_context,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_calls import (
     ReadLiveness,
@@ -156,7 +155,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
-    worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
@@ -187,7 +185,9 @@ from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 
 from .births import start_births
 from .create_agent import compose_create_agent_service
+from .inherited import compose_inherited_memory
 from .moves import compose_moves
+from .nesting import nested_agent_writer
 
 _log = logging.getLogger(__name__)
 _PEER_TIMEOUT_S = 5.0
@@ -361,6 +361,7 @@ async def serve_host(
             mint_span_id=lambda: str(fresh_agent(process.clock)),
             system_timezone=process.system_timezone,
         )
+        inherited_link = InheritedMemoryLink()
         delivery_service, provider_roster, quiesce = host_delivery(
             writes,
             process,
@@ -370,6 +371,7 @@ async def serve_host(
             sdk,
             watch,
             usage,
+            turn_start=inherited_link.request_fill,
         )
         provider_roster.update(
             {entry.agent: entry.harness for entry in config.agents if entry.agent in client_run}
@@ -398,38 +400,8 @@ async def serve_host(
             usage,
             local.balances,
             local.clients,
+            inherited_link,
         )
-
-
-def _bind_external_services(
-    sdk: HostSDKServer,
-    harness: RuntimeHarnesses,
-    bridge: HostExternalMcpBridge,
-    shared_memory: Path,
-) -> None:
-    sdk.register_external_bridge(bridge)
-    harness.standing_context = standing_context(bridge, shared_memory)
-
-
-def agent_nester(
-    registry: HostRegistry, writes: HostLocalWrites, workers: dict[UUID, WorkerIdentity]
-) -> Callable[[UUID, UUID | None], None]:
-    """The user's write of where one of this Host's Agents is nested."""
-
-    def nest(agent: UUID, nested_under: UUID | None) -> None:
-        # Under the commit gate, so a move that pauses the Agent sees the write or refuses it.
-        with writes.node.commit_gate:
-            writes.require_not_moving(agent)
-            entry = registry.set_nested_under(agent, nested_under)
-            identity = worker_identity(entry)
-            if identity is None:
-                _ = workers.pop(agent, None)
-            elif (current := workers.get(agent)) is None:
-                workers[agent] = identity
-            else:  # the running model may differ from the recorded one
-                workers[agent] = replace(current, nested_under=nested_under)
-
-    return nest
 
 
 def _bridge_model_persister(
@@ -513,6 +485,7 @@ async def _run_live_services(
     usage: HostUsageServices,
     balances: LocalSubscriptionBalances,
     clients: PreparedClients,
+    inherited_link: InheritedMemoryLink,
 ) -> None:
     config = process.config
     entries = harness.store.entries
@@ -654,7 +627,16 @@ async def _run_live_services(
             workspaces=workers.workspaces,
             chrome_home=process.homes.meiva_home,
         )
-        _bind_external_services(sdk, harness, mcp_bridge, memory_dir(home=process.homes.meiva_home))
+        inherited, ancestor_peer = compose_inherited_memory(
+            process,
+            peer,
+            harness,
+            writes,
+            sdk,
+            mcp_bridge,
+            memory_dir(home=process.homes.meiva_home),
+            inherited_link,
+        )
         sdk.bind_schedules(engine)
         sender_lookup = harness.sender_lookup = timeline_sender_lookup(
             mcp_bridge.labels, fleet.alias
@@ -692,10 +674,12 @@ async def _run_live_services(
             on_user_send=usage.activity.attention.record_user_send,
             commands=HostCommands(home=process.homes.meiva_home),
             labels=UserLabels(mcp_bridge.labels.birth),
-            nest=agent_nester(
+            nest=nested_agent_writer(
                 HostRegistry(home, darwin=process.darwin, now=process.clock.now),
                 writes,
                 worker_identities,
+                inherited,
+                delivery_service.notify_timeline,
             ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
@@ -810,6 +794,7 @@ async def _run_live_services(
                 op_relay,
                 (
                     *sched_peer,
+                    ancestor_peer,
                     activity_peer_route(config.node, writes.node.known_hosts, local_activity),
                     alias_sync.route(),
                     *create_agent_peers,
