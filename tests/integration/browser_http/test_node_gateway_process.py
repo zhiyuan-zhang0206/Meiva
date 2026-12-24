@@ -147,14 +147,16 @@ async def test_node_user_keyspace_preserves_receipts(
             assert _RECEIPT.validate_json(replay.content)["inserted"] is False
             assert _RECEIPT.validate_json(replay.content)["inbox_id"] == 1
             operation = ("send", str(AGENT), "a distinct new operation", "--source", "user")
-            code, output, error = await user_cli(home, *operation, "--new-operation")
+            code, output, error = await user_cli(home, "agents", *operation, "--new-operation")
             assert code == 0, error
             accepted = _RECEIPT.validate_json(output)
             new_key = str(accepted["operation_key"])
             assert new_key.startswith("node-send-v2:") and error == ""
             assert accepted["inserted"] is True
             _ = await _completed(web, accepted["inbox_id"], "reply 2: a distinct new operation")
-            code, output, error = await user_cli(home, *operation, "--client-message-id", new_key)
+            code, output, error = await user_cli(
+                home, "agents", *operation, "--client-message-id", new_key
+            )
             assert (code, error) == (0, "")
             assert _RECEIPT.validate_json(output) == {
                 **accepted,
@@ -482,6 +484,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
 async def _user_send(home: Path, agent: str, content: str) -> tuple[int, str, str]:
     return await user_cli(
         home,
+        "agents",
         "send",
         agent,
         content,
@@ -506,7 +509,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
     config = configure_node(home, host_port, numbered=True)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
     write_user_cli_home(home, gateway_port)
-    code, out, error = await user_cli(home, "ls")
+    code, out, error = await user_cli(home, "agents", "ls")
     assert (code, out, error) == (1, "", "meiva agents: host is unreachable\n")
     host = partial(start_host, home, config, browser_port=gateway_port)
     async with httpx.AsyncClient(
@@ -517,7 +520,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
         roster_path = "/api/agents"
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
-            code, out, error = await user_cli(home, "ls", "--query", "42")
+            code, out, error = await user_cli(home, "agents", "ls", "--query", "42")
             assert (code, error) == (0, "")
             assert str(AGENT) in out
             await _assert_unknown_alias_refused(home)
@@ -537,7 +540,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
             first = await _completed(web, receipt["inbox_id"], "reply 1: first CLI message")
             await _assert_cli_timeline(home, first)
 
-    code, out, error = await user_cli(home, "ls")
+    code, out, error = await user_cli(home, "agents", "ls")
     assert (code, out, error) == (1, "", "meiva agents: host is unreachable\n")
 
 
@@ -861,12 +864,12 @@ async def test_browser_session_survives_host_restart_and_logout_is_durable(
 
 
 async def _assert_cli_timeline(home: Path, first: _Item) -> None:
-    code, out, error = await user_cli(home, "timeline", "42", "--limit", "1")
+    code, out, error = await user_cli(home, "agents", "timeline", "42", "--limit", "1")
     assert (code, error) == (0, "")
     last_page = _PAGE.validate_json(out)
     assert len(last_page["items"]) == 1
     head_seq = last_page["head_seq"]
-    code, out, error = await user_cli(home, "timeline", str(AGENT), "--after", head_seq)
+    code, out, error = await user_cli(home, "agents", "timeline", str(AGENT), "--after", head_seq)
     assert (code, error) == (0, "")
     assert _PAGE.validate_json(out)["items"] == []
     assert int(first["seq"]) <= int(head_seq)
