@@ -1,6 +1,6 @@
-"""A host that dies right after it launched a one-shot script, once the script has had its effect.
+"""A host that dies as it starts a one-shot script: before the launch, or once the script has written.
 
-Run as a process of its own with the engine's home and the file the script writes to.
+Run as a process of its own with the engine's home, the file the script writes to and the moment.
 """
 
 from __future__ import annotations
@@ -8,7 +8,9 @@ from __future__ import annotations
 import os
 import sys
 import time
-from pathlib import Path
+from dataclasses import replace
+from pathlib import Path, PosixPath
+from typing import override
 
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import NewSchedule
@@ -18,14 +20,25 @@ from .engine_rig import OWNER, T0, make_rig
 DIED = 73
 
 
-def main(home: Path, effects: Path) -> None:
+# An interpreter whose path is asked for only when the script is launched.
+class _Fatal(PosixPath):
+    @override
+    def __str__(self) -> str:
+        os._exit(DIED)
+        return super().__str__()
+
+
+def main(home: Path, effects: Path, moment: str) -> None:
     def die(_pid: int, _run: object) -> None:
         while not effects.exists() or not effects.read_text():
             time.sleep(0.01)
         os._exit(DIED)
 
     rig = make_rig(home)
-    rig.engine.register_process = die
+    if moment == "before":
+        rig.engine.launch = replace(rig.engine.launch, interpreter=_Fatal("python"))
+    else:
+        rig.engine.register_process = die
     _ = rig.engine.create(
         OWNER,
         NewSchedule(
@@ -43,4 +56,4 @@ def main(home: Path, effects: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])

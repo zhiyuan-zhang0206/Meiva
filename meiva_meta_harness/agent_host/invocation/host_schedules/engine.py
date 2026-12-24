@@ -45,12 +45,11 @@ from .plan import (
     settle_run,
 )
 from .run_files import (
-    Outage,
     claimed_process,
     clear_claim,
-    read_outage,
+    read_told,
     write_claim,
-    write_outage,
+    write_told,
 )
 from .run_records import AgentRuns, MachineRuns, RunRecords
 from .store import (
@@ -243,8 +242,8 @@ class HostScheduleEngine:
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
     _paused: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
     _runs: dict[ScheduleRun, _Run] = field(default_factory=dict, init=False)
-    # The last outage of a schedule, also while `outage.json` cannot be written.
-    _outages: dict[tuple[ScheduleScope, int], Outage] = field(default_factory=dict, init=False)
+    # The outage a schedule's owner was told of, also while `owner-told.json` cannot be written.
+    _told: dict[tuple[ScheduleScope, int], datetime] = field(default_factory=dict, init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
 
     # ---- lifecycle -------------------------------------------------------------------------
@@ -280,8 +279,8 @@ class HostScheduleEngine:
         with self._lock:
             _ = self._due.pop(agent, None)
             self._interrupt([slot for slot in self._runs if slot.owner == agent], "agent moved")
-            # Its directory holds its outages; it may succeed elsewhere and come back.
-            self._outages = {key: out for key, out in self._outages.items() if key[0] != agent}
+            # Its directory says what it was told; it may succeed elsewhere and come back.
+            self._told = {key: out for key, out in self._told.items() if key[0] != agent}
 
     # A run never outlives the host: it ends `interrupted` whatever it was doing, so there is no
     # grace period to wait out.
@@ -401,7 +400,7 @@ class HostScheduleEngine:
             if started is not None:
                 return self._after_recorded(slot, started)
             if decision is FireDecision.SKIP_OVERRUN:
-                return FireFailure("overrun: the previous run was still running", overrun=True)
+                return FireFailure("overrun: the previous run was still running", skipped=True)
             self._deliver(slot.owner, row, slot.nominal, now)
         except Exception as exc:
             return FireFailure(f"{type(exc).__name__}: {exc}", final=isinstance(exc, _FINAL))
@@ -413,13 +412,17 @@ class HostScheduleEngine:
 
     # meiva:note
     # A run is recorded before its process starts, so a slot with a record may have run and never
-    # runs again. One still recorded as running that this host does not run was left half started.
+    # runs again. Its record says how the slot ended when the cursor was not stored. One still
+    # recorded as running that this host does not run was left half started.
     def _after_recorded(self, slot: ScheduleRun, run: RunRow) -> FireFailure | None:
-        if run.state is not RunState.RUNNING or slot in self._runs:
+        if run.state is RunState.SUCCEEDED or slot in self._runs:
             return None
-        error = "interrupted while it was started; it may have run"
-        self._finish(slot.owner, run, RunState.INTERRUPTED, error)
-        return FireFailure(error, final=True)
+        if run.state is RunState.FAILED:
+            return FireFailure(run.error or "failed", final=True)
+        if run.state is RunState.RUNNING:
+            self._finish(slot.owner, run, RunState.INTERRUPTED, "interrupted at its start")
+        error = "interrupted before its start was confirmed; it may have run"
+        return FireFailure(error, final=True, skipped=True)
 
     def _deliver(
         self, scope: ScheduleScope, row: ScheduleRow, nominal: datetime, now: datetime
@@ -580,11 +583,11 @@ class HostScheduleEngine:
         if scope is None and creator is None:
             return
         try:
-            outage = self._outage(slot, row)
-            if outage.told:
+            directory = self._directory(scope, row.id)
+            outage = self._outage(scope, row)
+            if outage in (self._told.get((scope, row.id)), read_told(directory)):
                 return
-            self._keep_outage(slot, outage)
-            key = f"{operation_key(scope, slot.schedule_id, outage.since)}:failed"
+            key = f"{operation_key(scope, row.id, outage)}:failed"
             # A conflict means that the owner has this outage's notice, with an earlier error.
             with suppress(OperationKeyConflictError):
                 if scope is not None:
@@ -594,31 +597,24 @@ class HostScheduleEngine:
         except Exception as exc:
             _log.warning("The owner of %s was not told that it fails: %s", slot, exc)
             return
-        self._keep_outage(slot, outage.model_copy(update={"told": True}))
+        self._told[scope, row.id] = outage
+        try:
+            write_told(directory, outage)
+        except OSError as exc:
+            _log.warning("The notice about %s is not recorded: %s", slot, exc)
 
     # meiva:note
-    # The outage a failure at `slot` belongs to: the recorded one if nothing succeeded since it
-    # began and the one-shot was not made due anew, else a new one. So a success has nothing to
-    # clear.
-    def _outage(self, slot: ScheduleRun, row: ScheduleRow) -> Outage:
-        scope = slot.owner
-        known = self._outages.get((scope, row.id)) or read_outage(self._directory(scope, row.id))
-        ends = [row.trigger.run_at]
+    # The name of the outage a failing schedule is in: the instant of a one-shot, else the last
+    # success or, before any, the creation. It is read from what is stored anyway, so it is the
+    # same after a restart and when nothing can be written in the schedule's directory.
+    def _outage(self, scope: ScheduleScope, row: ScheduleRow) -> datetime:
+        if row.trigger.run_at is not None:
+            return row.trigger.run_at
         if row.action == "message":
-            ends.append(row.last_fired_at)
-        else:
-            runs = self._records(scope).recent(row.id, limit=RUNS_KEPT)
-            ends += [run.finished_at for run in runs if run.state is RunState.SUCCEEDED]
-        if known is not None and all(end is None or end <= known.since for end in ends):
-            return known
-        return Outage(since=slot.nominal)
-
-    def _keep_outage(self, slot: ScheduleRun, outage: Outage) -> None:
-        self._outages[slot.owner, slot.schedule_id] = outage
-        try:
-            write_outage(self._directory(slot.owner, slot.schedule_id), outage)
-        except (LookupError, OSError) as exc:
-            _log.warning("The outage of %s is not recorded: %s", slot, exc)
+            return row.last_fired_at or row.created_at
+        runs = self._records(scope).recent(row.id, limit=RUNS_KEPT)
+        successes = (run.nominal_fire_at for run in runs if run.state is RunState.SUCCEEDED)
+        return next(successes, row.created_at)
 
     # meiva:note
     # A failed run's error carries the end of what the script printed (its traceback goes to

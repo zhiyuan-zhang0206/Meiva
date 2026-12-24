@@ -99,7 +99,11 @@ class AgentRuns:
     def start(self, run: RunRow) -> None:
         directory = self._directory(run.schedule_id)
         history = read_history(directory)
+        # The last success stays, since it names the outage that lasts since then.
+        success = next((old for old in history.runs if old.state is RunState.SUCCEEDED), None)
         runs = (run, *history.runs)[:RUNS_KEPT]
+        if success is not None and success not in runs:
+            runs = (*runs[:-1], success)
         write_history(directory, history.model_copy(update={"runs": runs}))
 
     def launched(self, run: RunRow) -> None:

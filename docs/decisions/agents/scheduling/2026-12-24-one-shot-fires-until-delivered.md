@@ -32,16 +32,17 @@ failing scripts woke their owner.
 - **Scripts follow the same rule up to their start.** A one-shot script that cannot start, or that
   comes due while a run started by hand is going, is tried again. The run is recorded before its
   process starts and taken back only when the start itself failed. A slot with a record may have
-  run and is never run again, also when the host died right after the start.
+  run and is never run again, also when the host died around the start. Such a
+  one-shot is over as a failure, since nothing confirms that it ran, and its owner is told.
 - **Every schedule that starts to fail wakes its owner once**, as scripts did, until a success.
   A one-shot tells its owner when it is refused or given up. The owner of
   a machine schedule is the `/mcp` caller that created it; one the release or a user created has
   no one to wake and shows `last_error`.
-- **An outage has one identity**, the slot of its first failure. `outage.json` in the schedule's
-  directory keeps it and whether the owner was told, and the notice's key is made from it, so a
-  notice whose receipt was lost is not delivered again at the next failure. A later success, or a
-  later `run_at`, ends the outage without anything being cleared, so a failed write cannot hide the
-  next one.
+- **An outage has one name**, taken from what is stored anyway: `run_at` of a one-shot, else the last
+  success or, before any, the creation. The notice's key is made from it, so a notice that was sent
+  again, also after a restart or a failed write, arrives once. `owner-told.json` in the schedule's
+  directory only spares sending it again. A success gives the next outage another name, so nothing
+  has to be cleared. The run history keeps the last success for this.
 - **A one-shot's notice is sent until it is taken.** It has no later failure to report. At its start
   and every five minutes the engine sends the notice of each one-shot that ended in a failure in
   the last seven days and whose owner does not know, with the same key. Seven days outlast a machine

@@ -113,12 +113,13 @@ def decide_fire(*, next_fire_at: datetime | None, running: bool, now: datetime) 
     return FireDecision.FIRE
 
 
-# Why a due schedule did not fire. `final`: it must not be tried again.
+# Why a due schedule did not fire. `final`: it must not be tried again. `skipped`: the slot was lost
+# without a fault of the schedule, so the owner of a recurring one is not told.
 @dataclass(frozen=True, slots=True)
 class FireFailure:
     error: str
     final: bool = False
-    overrun: bool = False
+    skipped: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +138,7 @@ def after_failure(
     failure: FireFailure, *, run_at: datetime | None, next_slot: datetime | None, now: datetime
 ) -> AfterFailure:
     if run_at is None:
-        return AfterFailure(next_slot, retry=False, tell_owner=not failure.overrun)
+        return AfterFailure(next_slot, retry=False, tell_owner=not failure.skipped)
     late = now - run_at
     if failure.final or late >= RETRY_WINDOW:
         return AfterFailure(None, retry=False, tell_owner=True)

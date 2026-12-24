@@ -19,7 +19,12 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.plan import (
     RunState,
     ScheduleTrigger,
 )
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import NewSchedule, RunRow
+from meiva_meta_harness.agent_host.invocation.host_schedules.run_records import AgentRuns
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
+    RUNS_KEPT,
+    NewSchedule,
+    RunRow,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     MessageNotDeliveredError,
     MessageRefusedError,
@@ -243,10 +248,12 @@ def test_a_machine_schedule_wakes_the_caller_that_created_it(rig: Rig, creator: 
     assert told == ([_CALLER] if creator == f"external:{_CALLER}" else [])
 
 
-def test_a_script_does_not_run_twice_when_the_host_dies_right_after_its_launch(
-    tmp_path: Path,
+@pytest.mark.parametrize(("moment", "written"), [("before", ""), ("after", "x")])
+def test_a_one_shot_script_whose_host_died_at_its_start_is_over_and_reported(
+    tmp_path: Path, moment: str, written: str
 ) -> None:
     effects = tmp_path / "effects"
+    effects.touch()
     died = subprocess.run(  # noqa: S603
         [
             sys.executable,
@@ -254,6 +261,7 @@ def test_a_script_does_not_run_twice_when_the_host_dies_right_after_its_launch(
             "meiva_meta_harness.agent_host.invocation.host_schedules.tests.crash_after_launch",
             str(tmp_path),
             str(effects),
+            moment,
         ],
         capture_output=True,
         timeout=30,
@@ -265,8 +273,11 @@ def test_a_script_does_not_run_twice_when_the_host_dies_right_after_its_launch(
     _ = again.engine.tick()
     [run] = again.engine.runs(OWNER, 1, limit=9)
     assert run.state is RunState.INTERRUPTED
-    assert not again.engine.read(OWNER, 1).enabled
-    assert effects.read_text() == "x"
+    over = again.engine.read(OWNER, 1)
+    assert not over.enabled and over.last_fired_at is None
+    assert "may have run" in (over.last_error or "")
+    assert len(_notices(again)) == 1
+    assert effects.read_text() == written
 
 
 def test_a_script_that_was_never_started_is_tried_again(rig: Rig) -> None:
@@ -406,3 +417,36 @@ def test_a_notice_whose_receipt_was_lost_is_not_delivered_again(rig: Rig) -> Non
     rig.sink.lose_receipt = False
     _ = _next_try(rig, row.id)
     assert len(_notices(rig)) == 1
+
+
+def test_a_notice_that_could_not_be_recorded_is_not_delivered_again_after_a_restart(
+    rig: Rig, tmp_path: Path
+) -> None:
+    row = rig.engine.create(OWNER, _message(_EVERY))
+    directory = rig.engine.log_file(OWNER, row.id).parent
+    directory.mkdir(parents=True)
+    directory.chmod(0o500)
+    try:
+        rig.sink.failing[_TARGET] = _AWAY
+        _ = _next_try(rig, row.id)
+    finally:
+        directory.chmod(0o700)
+    assert len(_notices(rig)) == 1
+
+    again = make_rig(tmp_path)
+    again.sink.sent.extend(rig.sink.sent)
+    again.sink.failing[_TARGET] = _AWAY
+    _ = _next_try(again, row.id)
+    assert len(_notices(again)) == 1
+
+
+def test_the_last_success_outlives_the_runs_that_are_kept(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, replace(_script("pass"), trigger=_EVERY))
+    assert _settled(rig, row.id).state is RunState.SUCCEEDED
+    records = AgentRuns(rig.engine.log_file(OWNER, row.id).parent.parent)
+    for slot in range(1, RUNS_KEPT + 5):
+        at = T0 + timedelta(minutes=slot)
+        records.start(RunRow(row.id, at, RunState.FAILED, 2, at, at, "exit status 1"))
+    kept = records.recent(row.id, limit=RUNS_KEPT)
+    assert len(kept) == RUNS_KEPT
+    assert kept[-1].nominal_fire_at == T0 and kept[-1].state is RunState.SUCCEEDED
