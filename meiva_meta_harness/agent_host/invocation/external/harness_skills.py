@@ -6,24 +6,28 @@ not to one `MEIVA_HOME`, so only the account's installed Host writes them
 (`base.paths.home.is_prod_install`). Any other Host leaves all three untouched.
 
 How a directory is shared with its user and how a copy is replaced is
-`meiva/support/packages/skills/builtin_copies.py`. A failure is logged and the Host keeps serving.
+`meiva/support/packages/skills/builtin_copies.py`. The Host serves without a copy that failed, and
+tries again (`base/daemon/side_services.py`).
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 
 from base.api_contracts.agent_contract import Harness
 from base.native_process.os_platform import LockTimeoutError
 from base.paths import skills_dir
-from base.paths.home import is_prod_install
 from meiva.support.packages.skills import (
     BuiltinSkill,
+    BuiltinSkillsNotInstalledError,
+    SkillsSyncReport,
     converge_skills,
+    installed_builtins,
 )
 
 _log = logging.getLogger(__name__)
@@ -51,76 +55,99 @@ def harness_tool_home(harness: Harness, provider_home: Path) -> Path:
     return provider_home
 
 
-def _converge_and_log(
-    skills_root: Path,
-    builtins: Mapping[str, BuiltinSkill],
-    *,
-    backup_for: Callable[[str], Path] | None = None,
-) -> None:
-    try:
-        report = converge_skills(skills_root, builtins, backup_for=backup_for)
-    except (OSError, ValueError, LockTimeoutError) as exc:
-        _log.error("built-in skills not converged into %s: %s", skills_root, exc)
-        return
+class SkillsNotCopiedError(RuntimeError):
+    """Where the built-in skills are not in place, and why."""
+
+
+# meiva:note
+# The skills are copied once for each directory of a Host's life. A directory that has them is then
+# only looked at, not copied again: that would undo, within seconds, what its user is editing.
+@dataclass(slots=True)
+class SkillCopies:
+    """Every copy of the release's built-in skills that this Host keeps, and what is wrong with it."""
+
+    builtins: Mapping[str, BuiltinSkill]
+    meiva_home: Path
+    now: Callable[[], datetime]
+    # Where a harness has its provider home; None in a Host that is not the account's installed one.
+    provider_home: Callable[[Harness], Path] | None
+    _copied: set[Path] = field(default_factory=set[Path], init=False)
+    _failed: dict[Path, str] = field(default_factory=dict[Path, str], init=False)
+    _lock: Lock = field(default_factory=Lock, init=False, repr=False)
+
+    def check(self) -> None:
+        """Copy what is not copied yet and find the rest still there; raises with all that is wrong."""
+        unknown: list[str] = []
+        home_of = self.provider_home
+        with self._lock:
+            self._keep(skills_dir(self.meiva_home), self._backup_for())
+            for harness in EXTERNAL_HARNESSES:
+                if home_of is None:
+                    break
+                try:
+                    home = home_of(harness)
+                except (OSError, RuntimeError) as exc:
+                    unknown.append(f"{harness.value}: {exc}")
+                else:
+                    self._keep_harness(harness, home)
+            wrong = [*unknown, *(f"{root}: {why}" for root, why in self._failed.items())]
+        if wrong:
+            raise SkillsNotCopiedError("; ".join(wrong))
+
+    def prepare(self, harness: Harness, provider_home: Path) -> None:
+        """Copy into the home an Agent is about to use, unless that was tried before. It never
+        raises: `check` tells what failed, and tries again."""
+        with self._lock:
+            root = harness_skills_root(harness, provider_home)
+            if self.provider_home is not None and root not in self._copied | self._failed.keys():
+                self._keep_harness(harness, provider_home)
+
+    def _keep_harness(self, harness: Harness, provider_home: Path) -> None:
+        root = harness_skills_root(harness, provider_home)
+        if harness_tool_home(harness, provider_home).is_dir():
+            self._keep(root, None)
+        else:
+            # That CLI has no home on this machine.
+            self._copied.discard(root)
+            _ = self._failed.pop(root, None)
+
+    def _keep(self, root: Path, backup_for: Callable[[str], Path] | None) -> None:
+        try:
+            if root in self._copied:
+                _ = installed_builtins(root)
+            else:
+                _log_report(converge_skills(root, self.builtins, backup_for=backup_for))
+        except (OSError, ValueError, LockTimeoutError, BuiltinSkillsNotInstalledError) as exc:
+            self._copied.discard(root)
+            self._failed[root] = str(exc)
+        else:
+            self._copied.add(root)
+            _ = self._failed.pop(root, None)
+
+    def _backup_for(self) -> Callable[[str], Path]:
+        backups = self.meiva_home / "backups" / "skills"
+        stamp = f"{self.now().astimezone(UTC):%Y%m%dT%H%M%S%fZ}"
+        return lambda name: backups / f"{name}-{stamp}"
+
+
+def _log_report(report: SkillsSyncReport) -> None:
     if report.written or report.removed:
         _log.info(
             "built-in skills converged into %s: wrote %s, removed %s",
-            skills_root,
+            report.skills_root,
             report.written,
             report.removed,
         )
     for backup in report.backups:
         _log.warning(
-            "a built-in skill in %s was edited; the edited copy is now at %s", skills_root, backup
+            "a built-in skill in %s was edited; the edited copy is now at %s",
+            report.skills_root,
+            backup,
         )
     if report.preserved:
         _log.warning(
             "built-in skills missing from %s, where the user's own entries have their names: %s. "
             "To get a built-in, rename or move that entry away and restart the Host.",
-            skills_root,
+            report.skills_root,
             report.preserved,
         )
-
-
-def write_home_skills(
-    builtins: Mapping[str, BuiltinSkill], *, meiva_home: Path, now: datetime
-) -> None:
-    """Make `$MEIVA_HOME/skills` hold this release's built-in skills beside the user's own."""
-    backups = meiva_home / "backups" / "skills"
-    stamp = f"{now.astimezone(UTC):%Y%m%dT%H%M%S%fZ}"
-    _converge_and_log(
-        skills_dir(meiva_home),
-        builtins,
-        backup_for=lambda name: backups / f"{name}-{stamp}",
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class HarnessSkills:
-    """The built-in skills the installed Host ships, converged into each external harness home."""
-
-    builtins: Mapping[str, BuiltinSkill]
-
-    @classmethod
-    def of_install(
-        cls, builtins: Mapping[str, BuiltinSkill], repo: Path, *, meiva_home: Path, user_home: Path
-    ) -> HarnessSkills | None:
-        """The skills to write, or None when `repo` is not the account's installed Host."""
-        if not is_prod_install(repo=repo, home=meiva_home, user_home=user_home):
-            return None
-        return cls(builtins)
-
-    def prepare(self, harness: Harness, provider_home: Path) -> None:
-        """Converge one harness home, or do nothing when that CLI has no home on this machine."""
-        if not harness_tool_home(harness, provider_home).is_dir():
-            return
-        _converge_and_log(harness_skills_root(harness, provider_home), self.builtins)
-
-    def prepare_all(self, provider_home: Callable[[Harness], Path]) -> None:
-        for harness in EXTERNAL_HARNESSES:
-            try:
-                home = provider_home(harness)
-            except (OSError, RuntimeError) as exc:
-                _log.error("built-in skills not converged for %s: %s", harness.value, exc)
-                continue
-            self.prepare(harness, home)

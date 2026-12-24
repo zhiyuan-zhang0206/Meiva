@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -9,9 +11,9 @@ from pydantic import BaseModel
 from base.api_contracts.agent_contract import Harness
 from meiva.support.packages.skills import MANIFEST_NAME, builtin_skills, converge_skills
 from meiva_meta_harness.agent_host.invocation.external.harness_skills import (
-    HarnessSkills,
+    SkillCopies,
+    SkillsNotCopiedError,
     harness_skills_root,
-    write_home_skills,
 )
 
 
@@ -85,48 +87,65 @@ def test_a_changed_builtin_replaces_an_edited_copy_in_a_cli_directory(tmp_path: 
     assert (root / "meiva-guide" / "SKILL.md").read_text().endswith("body\n")
 
 
-def test_a_harness_without_a_home_is_left_alone(tmp_path: Path) -> None:
-    skills = HarnessSkills(builtin_skills(_repo(tmp_path)))
-    user_home = tmp_path / "user"
-    user_home.mkdir()
+_NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
-    skills.prepare(Harness.ANTIGRAVITY, user_home)
-    assert not (user_home / ".gemini").exists()
 
-    (user_home / ".gemini").mkdir()
-    skills.prepare(Harness.ANTIGRAVITY, user_home)
-    root = user_home / ".gemini" / "config" / "skills"
-    assert root == harness_skills_root(Harness.ANTIGRAVITY, user_home)
+def _copies(tmp_path: Path, *, account: Path | None = None) -> SkillCopies:
+    """Of the account's installed Host when `account` is given: Claude Code's home is known then,
+    Codex's is not."""
+
+    def provider_home(harness: Harness) -> Path:
+        assert account is not None
+        return account / f".{harness.value}" if harness is not Harness.ANTIGRAVITY else account
+
+    return SkillCopies(
+        builtin_skills(_repo(tmp_path)),
+        tmp_path / "home",
+        lambda: _NOW,
+        None if account is None else provider_home,
+    )
+
+
+def test_a_harness_without_a_home_is_left_alone_until_it_has_one(tmp_path: Path) -> None:
+    account = tmp_path / "account"
+    account.mkdir()
+    copies = _copies(tmp_path, account=account)
+    copies.check()
+    copies.prepare(Harness.ANTIGRAVITY, account)
+    assert list(account.iterdir()) == []
+
+    (account / ".gemini").mkdir()
+    copies.prepare(Harness.ANTIGRAVITY, account)
+    root = account / ".gemini" / "config" / "skills"
+    assert root == harness_skills_root(Harness.ANTIGRAVITY, account)
     assert (root / "meiva-guide" / "SKILL.md").is_file()
 
 
-def test_only_the_installed_host_has_cli_skills_to_write(tmp_path: Path) -> None:
-    repo, account = _repo(tmp_path), tmp_path / "account"
-    builtins = builtin_skills(repo)
-
-    installed = HarnessSkills.of_install(
-        builtins, repo, meiva_home=account / ".meiva", user_home=account
-    )
-
-    assert installed is not None
-    assert installed.builtins == builtins
-    scratch = tmp_path / "scratch"
-    assert HarnessSkills.of_install(builtins, repo, meiva_home=scratch, user_home=account) is None
-
-
-_NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+def test_only_the_installed_host_writes_the_skills_of_a_cli(tmp_path: Path) -> None:
+    account = tmp_path / "account"
+    (account / ".gemini").mkdir(parents=True)
+    copies = _copies(tmp_path)
+    copies.check()
+    copies.prepare(Harness.ANTIGRAVITY, account)
+    assert list((account / ".gemini").iterdir()) == []
+    assert (tmp_path / "home" / "skills" / "meiva-guide" / "SKILL.md").is_file()
 
 
 def test_a_host_start_names_what_it_kept_and_what_it_backed_up(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    home, builtins = tmp_path / "home", builtin_skills(_repo(tmp_path))
+    home = tmp_path / "home"
     mine = _skill(home / "skills" / "meiva-fleet", "meiva-fleet", "mine\n")
-    write_home_skills(builtins, meiva_home=home, now=_NOW)
-    _ = (home / "skills" / "meiva-guide" / "SKILL.md").write_text("an edit")
-
+    copies = _copies(tmp_path)
+    copies.check()
+    guide = home / "skills" / "meiva-guide" / "SKILL.md"
+    _ = guide.write_text("an edit")
     caplog.clear()
-    write_home_skills(builtins, meiva_home=home, now=_NOW)
+
+    # A Host that runs leaves alone what is being edited; the next start replaces it.
+    copies.check()
+    assert guide.read_text() == "an edit" and caplog.records == []
+    replace(copies).check()
 
     backup = home / "backups" / "skills" / "meiva-guide-20260102T030405000000Z"
     assert (backup / "SKILL.md").read_text() == "an edit"
@@ -136,14 +155,24 @@ def test_a_host_start_names_what_it_kept_and_what_it_backed_up(
     assert "meiva-fleet" in kept and str(home / "skills") in kept
 
 
-def test_a_failed_write_is_logged_and_the_host_goes_on(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    _ = (home / "skills").write_text("not a directory")
+def test_a_copy_that_fails_or_goes_away_is_named_and_made_again(tmp_path: Path) -> None:
+    account = tmp_path / "account"
+    (account / ".gemini").mkdir(parents=True)
+    copies, home = _copies(tmp_path, account=account), tmp_path / "home" / "skills"
+    home.parent.mkdir()
+    _ = home.write_text("not a directory")
+    with pytest.raises(SkillsNotCopiedError, match=str(home)):
+        copies.check()
+    # One that fails holds up no other.
+    other = harness_skills_root(Harness.ANTIGRAVITY, account)
+    assert (other / "meiva-guide" / "SKILL.md").is_file()
 
-    write_home_skills(builtin_skills(_repo(tmp_path)), meiva_home=home, now=_NOW)
+    home.unlink()
+    copies.check()
+    assert (home / "meiva-guide" / "SKILL.md").is_file()
 
-    (record,) = caplog.records
-    assert record.levelname == "ERROR" and str(home / "skills") in record.getMessage()
+    shutil.rmtree(other)
+    with pytest.raises(SkillsNotCopiedError, match="are not in"):
+        copies.check()
+    copies.check()
+    assert (other / "meiva-guide" / "SKILL.md").is_file()

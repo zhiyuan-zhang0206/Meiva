@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -44,9 +44,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
     RUNTIME_CONFIGURE_PATH,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
-    BridgeIdentityStore,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
@@ -129,6 +126,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.inherited_memor
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.local_boot import (
     PreparedClients,
+    PreparedHost,
     prepare_host,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
@@ -389,16 +387,16 @@ async def serve_host(
             local.balances,
             local.clients,
             inherited_link,
+            checks=_opened_beside(home, local),
             no_agent_database_opens=local.no_agent_database_opens,
         )
 
 
-def _opened_beside(
-    home: Path, managed: ManagedBirthState | None, identity: BridgeIdentityStore
-) -> dict[str, Callable[[], None]]:
+def _opened_beside(home: Path, local: PreparedHost) -> dict[str, Callable[[], None]]:
     """What sessions and new Agents need of the disk, which no turn does."""
+    identity, managed = local.clients.identity, local.managed
     token = partial(check_local_mcp_token, home, identity.mint_secret, identity.local_token)
-    checks = {"local sessions": token}
+    checks = {"skills": local.skills.check, "local sessions": token}
     return checks if managed is None else {**checks, "new Agents": managed.check}
 
 
@@ -484,6 +482,7 @@ async def _run_live_services(
     clients: PreparedClients,
     inherited_link: InheritedMemoryLink,
     *,
+    checks: Mapping[str, Callable[[], None]],
     no_agent_database_opens: bool,
 ) -> None:
     config = process.config
@@ -741,7 +740,7 @@ async def _run_live_services(
             writes,
             alias_sync,
             timezone=_timezone_name(process),
-            checks=_opened_beside(home, managed, clients.identity),
+            checks=checks,
         )
         browsing = start_browser(
             side,

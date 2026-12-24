@@ -148,8 +148,8 @@ def installed_builtins(skills_root: Path) -> frozenset[str]:
     except FileNotFoundError:
         raise BuiltinSkillsNotInstalledError(
             f"Meiva's built-in skills are not in {skills_root}: the Host copies them there when "
-            "it starts. Start this home's Host once; if it has started, its log says why the copy "
-            "failed."
+            "it starts. Start this home's Host once; if it has started, `meiva fleet status` "
+            "says why the copy failed."
         ) from None
     except ValidationError as exc:
         raise BuiltinSkillsNotInstalledError(

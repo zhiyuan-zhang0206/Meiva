@@ -18,7 +18,7 @@ their errors, a schedule run that could not be recovered killed the task group.
    SDK socket and the control port. An error there ends the Host, loudly. The table below goes through
    every step before the control port opens.
 2. **Everything else is a side service** and starts through `SideServices`: shells, user sends
-   (`attention`), the token of local sessions, the directory of new Agents, schedules, built-in schedules,
+   (`attention`), the copies of the built-in skills, the token of local sessions, the directory of new Agents, schedules, built-in schedules,
    balances, webhooks, aliases, the browser listener and the listener for other Hosts. `SideServices` owns
    the one task, the one retry (it doubles, up to 15 seconds) and the one state of each. The state says
    whether the service works **now**, not whether it once started: a loop raises what stops it, and what is
@@ -51,17 +51,17 @@ their errors, a schedule run that could not be recovered killed the task group.
 | each `agent.db` | that Agent | 4 |
 | `runtime-overrides.sqlite3` | core | an Agent on the wrong harness is worse than none |
 | built-in skills of the release, price book | core | an unreadable one means an incomplete release |
-| copies of the skills in the homes of Meiva and the harnesses | not core | an error is logged; every start and every session on that harness copies again |
 | each Agent's old process, session, workspace and provider | that Agent | left out with the reason |
 | SDK socket | core | the tools of every turn |
 | moves that are not finished | core | read from `host.db`; an Agent must not run on two Hosts |
 | read-ahead of the Agent list | not core | an error is logged; the list reads again |
+| copies of the skills in the homes of Meiva and the harnesses | side service `skills` | an Agent works without them. Copied once in a Host's life, then only looked at: copying again would undo what a user edits |
 | user sends (`attention`) | side service | only statistics |
 | `local-mcp.token` | side service `local sessions` | only sessions that the Host does not run |
 | directory for new workspaces | side service `new Agents` | the Agents there are have theirs |
 | shells, schedules, built-in schedules, balances, webhooks, aliases, browser, other Hosts | side service | no turn waits for them |
 
-The first check of the three that are only opened is awaited, for at most 2 seconds each, so that whoever
+The first check of the four that are only opened is awaited, for at most 2 seconds each, so that whoever
 sees the control port answer also finds the token.
 
 ## Alternatives rejected

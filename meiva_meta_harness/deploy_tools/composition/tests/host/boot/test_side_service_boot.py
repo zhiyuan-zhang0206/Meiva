@@ -86,6 +86,20 @@ async def test_an_attention_store_that_goes_away_while_the_host_runs_is_noticed(
         _ = await _service(client, "attention", "up")
 
 
+async def test_a_host_serves_without_its_built_in_skills_and_copies_them_once_it_can(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port)
+    skills = home / "skills"
+    _ = skills.write_text("a file where the skills belong")
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        found = await _service(client, "skills", "degraded")
+        assert found.reason is not None and str(skills) in found.reason
+        skills.unlink()
+        _ = await _service(client, "skills", "up")
+    assert (skills / "meiva-guide" / "SKILL.md").is_file()
+
+
 async def test_a_host_serves_while_no_agent_can_be_born_and_no_session_can_join(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
