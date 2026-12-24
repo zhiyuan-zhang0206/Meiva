@@ -126,9 +126,18 @@ menu. The sidebar reserves their leading space; its restore button, maximized
 context-panel bar, and compact-desktop context overlay header take that space into
 account when they own the leading edge. Every attached desktop header bar can drag
 the window while buttons, tabs, scrollbar tracks, links and other interactive
-descendants keep their usual actions. Fullscreen uses the available row for content,
-and both fullscreen transitions and WebKit back-forward cache restores re-synchronize
-the native title bar style.
+descendants keep their usual actions. Whether the page has such a header decides the
+native title bar style; full screen keeps the style and only gives the row's leading
+space back to content, because a style change made in full screen would leave the
+window a title bar shorter afterwards. WebKit back-forward cache restores
+re-synchronize the style.
+
+The buttons are centred in that row. The injected script reports the height of the
+header it was given (`app_set_titlebar_height`), so the served console alone decides
+how tall the bar is; `src-tauri/src/window_buttons.rs` places the buttons and, since
+AppKit lays the title bar out again for reasons of its own, places them again whenever
+the frame of a button or of its holders changes. A screen that reports no bar keeps them
+where a native title bar has them.
 
 The shell and the served console update independently. Both opt into the overlay:
 an older app, an older console, and bundled or sign-in screens retain their ordinary

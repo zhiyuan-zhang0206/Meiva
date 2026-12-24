@@ -29,6 +29,8 @@ mod update;
 mod update_android;
 mod urls;
 mod window;
+#[cfg(target_os = "macos")]
+mod window_buttons;
 
 use tauri::Manager;
 
@@ -70,6 +72,7 @@ pub fn run() {
             commands::app_save_settings,
             commands::app_retry_entry,
             commands::app_open_settings,
+            commands::app_set_titlebar_height,
             commands::app_notify,
             commands::app_take_pending_click,
             commands::app_update_info,

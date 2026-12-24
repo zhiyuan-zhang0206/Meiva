@@ -18,6 +18,7 @@ export {
   BAR_DIVIDER_CLASS,
   BAR_HEIGHT_CLASS,
   BAR_HEIGHT_PX,
+  BAR_SIZE_STYLE,
   BAR_STICKY_TOP_CLASS,
   BAR_STICKY_TOP_GAP_PX,
   BAR_STICKY_TOP_MASK_CLASS,
@@ -34,19 +35,15 @@ export {
 } from "./primitives/flex";
 
 // Top padding that clears the floating HeaderBar for content scrolling
-// beneath it (timeline content column). 44px =
-// BAR_HEIGHT_PX + 8px breathing room — NOT an independent value: change
-// BAR_HEIGHT_PX / BAR_HEIGHT_CLASS and this must move with it, or the
-// first content row slides under the bar (the same class of layout
-// regression).
-export const BAR_CLEAR_TOP_PADDING_CLASS = "pt-[44px]";
+// beneath it (timeline content column): the bar plus its breathing room.
+export const BAR_CLEAR_TOP_PADDING_CLASS = "pt-[var(--bar-clearance)]";
 
 // meiva:note
 // Sticky top offset and ceiling mask for expanded secondary CardHeaders inside
-// a TurnBlock: pins immediately below the sticky TurnBlock header (`top-[44px]`
+// a TurnBlock: pins immediately below the sticky TurnBlock header (the bar clearance
 // + measured `--turn-header-height`, defaulting to 0px outside a TurnBlock).
 export const CARD_STICKY_TOP_CLASS =
-  "top-[calc(44px+var(--turn-header-height,0px))]";
+  "top-[calc(var(--bar-clearance)+var(--turn-header-height,0px))]";
 export const CARD_STICKY_TOP_MASK_CLASS =
   "before:pointer-events-none before:absolute before:inset-x-0 before:-top-1 before:h-1 before:bg-background";
 

@@ -5,7 +5,7 @@ import { connection } from "next/server";
 
 import { AppShell } from "./app-shell";
 import "./globals.css";
-import { FLEX, FLEX_COL } from "@/lib/layout/layout";
+import { BAR_SIZE_STYLE, FLEX, FLEX_COL } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 const inter = Inter({
@@ -75,6 +75,7 @@ export default async function RootLayout({
       lang="en"
       suppressHydrationWarning
       className={`${inter.variable} ${geistMono.variable} h-full antialiased`}
+      style={BAR_SIZE_STYLE}
     >
       <body
         // Devtools extensions like Kapture add classes (e.g.

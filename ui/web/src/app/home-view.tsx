@@ -385,7 +385,7 @@ function HomeContent({
             // The bar floats over this surface, so the notice starts below it. The timeline moves
             // down by the notice alone: its own top clearance is the part tucked under the bar.
             // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-            <div data-testid="timeline-notice" className={cn("relative z-10 -mb-[44px] shrink-0 bg-background", BAR_CLEAR_TOP_PADDING_CLASS)}>
+            <div data-testid="timeline-notice" className={cn("relative z-10 -mb-[var(--bar-clearance)] shrink-0 bg-background", BAR_CLEAR_TOP_PADDING_CLASS)}>
               <div className="mx-auto w-full px-2 pb-2 sm:px-4" style={{ maxWidth: contentColumnMaxWidth }}>{notice}</div>
             </div>
           )}

@@ -57,7 +57,7 @@ Secondary items group into unboxed inline `TurnBlock`s whose classifier, expansi
 
 The scroll surface is full-bleed — the scrollbar sits at the pane edge and the
 gutters scroll — while the item column stays capped at 800px and centered inside it. The column clears the floating HeaderBar
-with 44px (36px bar + 8px clearance, derived from `BAR_HEIGHT_PX`) so a bar-height change cannot slide the first row underneath it. The
+with 52px (44px bar + 8px clearance, derived from `BAR_HEIGHT_PX`) so a bar-height change cannot slide the first row underneath it. The
 composer dock reserves its resting band below the surface and grows upward as an
 overlay (together with the pending strip) when drafts expand or messages queue, separated from the last message row at rest by the
 log's fixed bottom padding (`timeline-log`, 24px) + `pt-0.5` (26px) and from the
