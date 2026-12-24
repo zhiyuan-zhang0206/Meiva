@@ -211,11 +211,13 @@ async def test_a_new_host_copies_the_whole_table(tmp_path: Path) -> None:
             held = await mini.aliases()
         mini.join(air)
         air.join(mini)
-        async with mini.serve(), air.serve():
-            await mini.ready(client)
+        # The new Host is up first: it finds nobody to read, and copies when `mini` then asks it.
+        async with air.serve():
             await air.ready(client)
-            copied = await _until(air.aliases, lambda a: born in a)
-            assert copied.items() >= held.items()
+            async with mini.serve():
+                await mini.ready(client)
+                copied = await _until(air.aliases, lambda a: born in a)
+                assert copied.items() >= held.items()
 
 
 async def test_an_old_database_opens_empty_and_aliases_loaded_by_hand_are_kept(

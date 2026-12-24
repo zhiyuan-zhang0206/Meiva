@@ -42,6 +42,7 @@ from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
+    AgentMovingError,
     DeliveryResult,
     HostFacts,
     HostWake,
@@ -333,8 +334,19 @@ class HostLocalWrites:
             self.paused.add(agent)
 
     def require_not_moving(self, agent: UUID) -> None:
-        if agent in self.paused:
-            raise NotCurrentHostError(f"agent {agent} is moving to another host")
+        if agent not in self.paused:
+            return
+        hosted = self.read_hosted((agent,)).get(agent)
+        target = None if hosted is None else hosted.moving_to
+        if target is None:  # Not committed yet: the move ends by itself.
+            raise AgentMovingError(
+                f"agent {agent} is being moved to another Host; try again shortly"
+            )
+        raise AgentMovingError(
+            f"agent {agent} is moving to Host {target} and the move is not finished: run "
+            f"`meiva agents transfer {agent} --to {target}` to finish it, or "
+            f"`meiva agents transfer {agent} --cancel` to keep it where it is"
+        )
 
     def is_known_host(self, node: str) -> bool:
         return node in self.node.known_hosts

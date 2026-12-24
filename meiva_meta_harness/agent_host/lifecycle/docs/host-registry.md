@@ -53,8 +53,8 @@ settled entry is never changed or removed.
   from the host's alias sync, which runs after a birth or after the user shows an Agent. A hidden
   Agent has none until it calls `claim_alias`.
 - While any host does not answer, `alias` is null for new Agents and `claim_alias` fails with an
-  error that names that host. Everything else runs. The waiting Agents are named when that host
-  asks this one something, which it does when it starts.
+  error that names that host. Everything else runs. When that host asks this one something, which
+  it does when it starts, this one reads its peers again and names the waiting Agents.
 - Two hosts that claim at the same moment can both fail. `claim_alias` then says so, and their
   syncs retry after one, three, five seconds and so on by their place in the sorted names.
 - Nothing polls. A host copies the settled entries of its peers when it starts, when it claims and

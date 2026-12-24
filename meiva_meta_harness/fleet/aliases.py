@@ -61,9 +61,9 @@ type UnnamedAgents = Callable[[], Awaitable[Sequence[UUID]]]
 # Host claims for its own Agents and settles on itself first, and a move carries the alias, which
 # the target records as it registers the Agent.
 #
-# Nothing polls. A Host reads its peers when it starts and whenever it claims. A claim that found a
-# Host silent is tried again when that Host asks this one something; only two claims that collided
-# wait on a timer.
+# Nothing polls. A Host reads its peers when it starts and whenever it claims. When a Host it found
+# silent asks it something, it reads them again and claims for the Agents that wait; only two claims
+# that collided wait on a timer.
 class FleetAliasSync:
     """This host's side of the fleet aliases. Build it on the Host's event loop."""
 
@@ -258,7 +258,7 @@ class FleetAliasSync:
         except ValueError:
             error = PeerErrorReply(error="invalid fleet alias request")
             return 400, error.model_dump_json().encode(), _JSON
-        await self._heard_from(request.sender)
+        self._heard_from(request.sender)
         accepted = True
         match request:
             case ReserveAlias(agent=agent, alias=alias, claim=claim):
@@ -279,11 +279,11 @@ class FleetAliasSync:
         )
         return 200, reply.model_dump_json().encode(), _JSON
 
-    async def _heard_from(self, node: str) -> None:
-        """Try again for the Agents that wait, when a Host that had not answered asks."""
+    def _heard_from(self, node: str) -> None:
+        """Sync again when a Host that had not answered asks: what it has settled was never read,
+        and Agents here may wait for it."""
         if node not in self._lost:
             return
         self._lost -= {node}
         _log.info("Fleet aliases: %s answers again", node)
-        if await self._unnamed():
-            self.wake()
+        self.wake()
