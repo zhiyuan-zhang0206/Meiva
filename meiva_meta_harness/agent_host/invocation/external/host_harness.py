@@ -49,7 +49,7 @@ from meiva_meta_harness.agent_host.invocation.provider.session_config import (
 from meiva_meta_harness.agent_host.invocation.provider.session_open import (
     ExternalSession,
     OpenCodexSession,
-    agy_sdk_input,
+    agy_sdk_note,
     open_host_agy_session,
     open_host_claude_session,
     open_host_codex_session,
@@ -331,10 +331,10 @@ class HostHarnessAdapter:
 
         messages = await self._input.members(turn, config)
         lead = await self.input_context.lead(context.given, turn, config, read_compaction)
-        entry = led_input(turn.key, lead, messages)
         if isinstance(context.session, AgySession):
-            entry = agy_sdk_input(entry, config.tools, display_to_user=config.display_to_user)
-        return entry
+            guidance = agy_sdk_note(config.tools, display_to_user=config.display_to_user)
+            lead = "\n\n".join(filter(None, (lead, guidance)))
+        return led_input(turn.key, lead, messages)
 
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
         self.input_context.withdraw(self._contexts[session].given, key)

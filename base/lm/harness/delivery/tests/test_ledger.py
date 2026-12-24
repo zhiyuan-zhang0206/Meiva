@@ -13,7 +13,6 @@ from base.lm.harness.delivery import (
     HarnessInput,
     ImageBlock,
     InputPhase,
-    TextBlock,
     validated_batch,
 )
 
@@ -82,21 +81,3 @@ def test_inputs_are_validated_at_the_boundary() -> None:
         _ = validated_batch([HarnessInput.of("k", "a"), HarnessInput.of("k", "b")])
     with pytest.raises(ValueError, match="at least one"):
         _ = validated_batch([])
-
-
-def test_what_rides_in_front_of_an_input_goes_before_its_first_block() -> None:
-    image = ImageBlock("image/png", "aGk=")
-
-    texts = HarnessInput("k", (TextBlock("one"), image, TextBlock("two")))
-    opens_with_image = HarnessInput("k", (image,))
-
-    assert texts.with_lead_text(lambda t: f"intro\n\n{t}").blocks == (
-        TextBlock("intro\n\none"),
-        image,
-        TextBlock("two"),
-    )
-    assert opens_with_image.with_lead_text(lambda t: f"intro{t}").blocks == (
-        TextBlock("intro"),
-        image,
-    )
-    assert opens_with_image.with_lead_text(lambda t: t).blocks == (image,)

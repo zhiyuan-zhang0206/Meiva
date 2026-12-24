@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import with_config
@@ -93,17 +93,6 @@ class HarnessInput:
     @property
     def images(self) -> tuple[ImageBlock, ...]:
         return tuple(b for b in self.blocks if isinstance(b, ImageBlock))
-
-    # meiva:note
-    # The same input with its first text block rewritten (what rides in front of the first message:
-    # the handoff, a reminder). An input that opens with an image gets the rewrite of "" as a text
-    # block of its own in front.
-    def with_lead_text(self, rewrite: Callable[[str], str]) -> HarnessInput:
-        first = self.blocks[0]
-        if isinstance(first, TextBlock):
-            return replace(self, blocks=(TextBlock(rewrite(first.text)), *self.blocks[1:]))
-        lead = rewrite("")
-        return replace(self, blocks=(*((TextBlock(lead),) if lead.strip() else ()), *self.blocks))
 
 
 @with_config(ARP_CONFIG)

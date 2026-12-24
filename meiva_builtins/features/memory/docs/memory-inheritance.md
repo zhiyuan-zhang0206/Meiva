@@ -27,10 +27,11 @@ cap (`memory_inherit_max_block_chars`) applies first, then the total budget
 and omits the rest behind one marker; `0` disables either. Truncation leaves
 visible markers and a warning; the lengths are the shared character measure.
 
-## The note
+## The rendered text
 
 One section per ancestor, nearest first, behind the framing, with no timestamps, so unchanged
-content renders the same bytes. There is no note when `memory_inherit_depth` is 0 or no ancestor
+content renders the same bytes. Each names its source file.
+Nothing is rendered when `memory_inherit_depth` is 0 or no ancestor
 declared anything.
 
 `meiva_meta_harness/agent_host/invocation/composer/inherited_blocks.py` decides from plain values which

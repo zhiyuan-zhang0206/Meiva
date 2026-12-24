@@ -18,6 +18,7 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock.tests.fakes import system_clock
+from base.lm.system_note import SYSTEM_NOTE_OPEN
 from meiva_meta_harness.agent_host.invocation.composer.input_context import (
     SessionContext,
 )
@@ -379,7 +380,7 @@ def _profile(harness: Harness, workspace: Path, home: Path) -> AgentProfile:
 
 
 @pytest.mark.parametrize("harness", list(Harness))
-async def test_every_harness_starts_with_the_same_ranked_memory(
+async def test_every_harness_opens_a_window_with_the_same_note(
     tmp_path: Path, harness: Harness
 ) -> None:
     home = tmp_path.resolve()
@@ -391,6 +392,11 @@ async def test_every_harness_starts_with_the_same_ranked_memory(
         (shared / "MEMORY.md", "shared index fixture"),
         (workspace / "memory" / "MEMORY.md", "personal index fixture"),
         (ancestor / "memory" / "INHERIT.md", "inheritance fixture"),
+        (workspace / ".git" / "HEAD", "ref: refs/heads/main"),
+        (
+            workspace / ".agents" / "skills" / "deploy" / "SKILL.md",
+            "---\nname: deploy\ndescription: Fixture playbook\n---\n",
+        ),
     ):
         path.parent.mkdir(parents=True)
         _ = path.write_text(content, encoding="utf-8")
@@ -422,23 +428,35 @@ async def test_every_harness_starts_with_the_same_ranked_memory(
     context = input_context(writes, system_clock())
     fresh = SessionContext(ContextWindow())
     prompt = await context.lead(fresh, turn, profile, _no_compaction)
+    root = home if harness is Harness.ANTIGRAVITY else "~"
     markers = (
         "Use Meiva memory",
-        "meiva.memory.SHARED_PATH",
-        "Conversation timezone",
+        "# Sharing files\n\nTo share an existing file",
+        "# Timezone\n\nConversation timezone",
+        f"# Shared memory\n\nShared memory index (MEMORY.md) in {root}/vault/memory (",
         "shared index fixture",
-        "Your Agent ID",
+        "# Agent identity\n\nYour Agent ID",
+        f"Your workspace is {root}/configured-agent.",
+        f"# Personal memory\n\nPersonal memory index (MEMORY.md) in {root}/configured-agent/memory (",
+        f"`{root}/configured-agent/memory/INHERIT.md`",
         "personal index fixture",
+        "# Inherited memory\n\nMemory your ancestors",
+        f"{root}/configured-parent/memory/INHERIT.md\n",
         "inheritance fixture",
+        "# Project skills\n\nRead the relevant SKILL.md",
     )
     assert [prompt.index(marker) for marker in markers] == sorted(
         prompt.index(marker) for marker in markers
     )
-    assert str(shared) in prompt and str(workspace / "memory") in prompt
+    heading = f"{SYSTEM_NOTE_OPEN}\nStanding context from Meiva Meta-Harness (MMH):"
+    opening, _, sections = prompt.partition("\n\n")
+    assert opening == heading
+    assert prompt.count(f"{SYSTEM_NOTE_OPEN}\n") == 1
+    assert prompt.count("Meiva Meta-Harness") == prompt.count("in the user role") == 1
     assert prompt.count(REPLY_VISIBILITY_RULE) == 1
     session = SessionContext(ContextWindow(resumed=True))
     resumed = await context.lead(session, turn, profile, _no_compaction)
     assert not any(marker in resumed for marker in (*markers, REPLY_VISIBILITY_RULE))
     compacted = await context.lead(session, turn, profile, _compacted)
-    assert all(marker in compacted for marker in markers)
-    assert compacted.count(REPLY_VISIBILITY_RULE) == 1
+    assert compacted.startswith(f"{heading}\n\nThe harness compacted its context.")
+    assert compacted.endswith(f"\n\n{sections}")

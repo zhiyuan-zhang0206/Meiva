@@ -8,12 +8,6 @@ from base.api_contracts.harness.values import NoteTag
 
 from .note import render_note
 
-WORKSPACE_REPLY_INSTRUCTION = (
-    "To share an existing workspace file in your Chat reply, use a Markdown link such as "
-    "[Report](./report.md) or an image such as ![Plot](./plot.png). "
-    "Use paths relative to your workspace. Never include its absolute host path."
-)
-
 
 def inbox_head(
     source: str,
@@ -51,18 +45,3 @@ def inbox_text(
 
 def note(text: str, tag: NoteTag, *, now: datetime, inputs: TimestampPolicy) -> OpeningNote:
     return render_note(content=text, tag=tag, inputs=inputs, picked_up_at=now, created_at=now)
-
-
-def turn_guidance(*, now: datetime, inputs: TimestampPolicy) -> OpeningNote:
-    return render_note(
-        content=(
-            "MMH delivers free human chat and system notes in the user role. Each note's first "
-            "line identifies its purpose and sender.\n"
-            f"{WORKSPACE_REPLY_INSTRUCTION}"
-        ),
-        heading="Notice from MMH (turn guidance)",
-        tag=NoteTag.CONTEXT,
-        picked_up_at=now,
-        created_at=now,
-        inputs=inputs,
-    )

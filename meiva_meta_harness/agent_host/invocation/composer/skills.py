@@ -18,7 +18,7 @@ from base.packages.skills.tree import target
 from meiva.skills import names_under
 
 _PRELOADED_FRAMING = (
-    "Preloaded skills — each section below contains a skill's complete SKILL.md. "
+    "Each section below contains a skill's complete SKILL.md. "
     "Follow these instructions as standing guidance; you do not need to reload "
     "these bodies. Read any supporting files referenced by a skill with "
     "{file_tool}."

@@ -13,6 +13,8 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand, TextBlock
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -35,7 +37,7 @@ from base.api_contracts.harness.arp.jsonl import (
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import OpenQuestion, QuestionType, TextQuestion
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.lm.system_note import context_window_note
+from base.lm.system_note import context_window_note, wrap_system_note
 from meiva_harness.agent.graph.hooks.compact import COMPACTION_INSTRUCTION
 from meiva_harness.process import STANDING_CONTEXT_WAIT_S, run_harness
 from meiva_harness.tests.fake_model import (
@@ -48,8 +50,8 @@ from meiva_harness.tests.spec_fixture import MODEL, make_launch_spec
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _CHAT = "c" * 64
 _NOTE = "n" * 64
-_STANDING = context_window_note(1, "Shared index fixture")
-_AGAIN = context_window_note(2, "Shared index fixture, again")
+_STANDING = context_window_note("Shared index fixture")
+_AGAIN = context_window_note("Shared index fixture, again")
 
 type Answer = Callable[[ArpEvent], Sequence[ArpCommand]]
 
@@ -134,14 +136,23 @@ def _holds(model: ScriptedHarnessModel, call: int, text: str) -> int:
     return sum(message.text.count(text) for message in model.requests[call])
 
 
+@pytest.mark.parametrize(
+    "standing",
+    [
+        _STANDING,
+        # What a session that an earlier version opened keeps in its checkpoint.
+        wrap_system_note("Notice from MMH (turn guidance):\n\nShared index fixture"),
+        wrap_system_note("Notice from MMH (context window 1)\n\nShared index fixture"),
+    ],
+)
 async def test_a_session_reports_whether_its_window_still_holds_the_standing_context(
-    tmp_path: Path,
+    tmp_path: Path, standing: str
 ) -> None:
     spec = make_launch_spec(tmp_path)
     compact = CompactFrame(command_id=1, claimed_at=_NOW, open_questions=())
 
     first = await _serve(
-        spec, make_model(MODEL), _Host(_script((SessionStarted, _chat(lead=_STANDING))))
+        spec, make_model(MODEL), _Host(_script((SessionStarted, _chat(lead=standing))))
     )
     summary = make_model(MODEL)
     summary.responses = [summary.responses[0].model_copy(update={"content": "summary " * 200})]

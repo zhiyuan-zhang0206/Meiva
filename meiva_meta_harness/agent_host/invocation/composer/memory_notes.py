@@ -1,6 +1,7 @@
 # meiva:link meiva_builtins/features/memory/docs/memory-index-notes.md
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from base.api_contracts.host.host_capability_wire import BornAncestor
@@ -40,19 +41,23 @@ def _read(path: Path) -> str:
         return ""
 
 
-def shared_index_text(memory: HostedMemory, slices: AgentSlices) -> str | None:
+def shared_index_text(
+    memory: HostedMemory, slices: AgentSlices, *, shown: Callable[[Path], str]
+) -> str | None:
     if not slices.read("agent", "memory_index_inject_enabled"):
         return None
     index = _read(memory.shared_memory / _INDEX_FILE)
     if not index:
         return None
     return (
-        f"Shared memory index (MEMORY.md) in {memory.shared_memory} (meiva.memory.SHARED_PATH). "
-        f"Use meiva.memory.search for semantic lookup.\n\n{index}"
+        f"Shared memory index (MEMORY.md) in {shown(memory.shared_memory)} "
+        f"(meiva.memory.SHARED_PATH). Use meiva.memory.search for semantic lookup.\n\n{index}"
     )
 
 
-def personal_index_text(workspace: Path, slices: AgentSlices) -> str | None:
+def personal_index_text(
+    workspace: Path, slices: AgentSlices, *, shown: Callable[[Path], str]
+) -> str | None:
     if not slices.read("agent", "memory_per_agent_inject_enabled"):
         return None
     personal = workspace / _PERSONAL_DIRNAME
@@ -69,8 +74,9 @@ def personal_index_text(workspace: Path, slices: AgentSlices) -> str | None:
         "" if size.level is Level.OK else _OVER_CAP_NOTE.format(lines=size.measured, cap=cap)
     )
     return (
-        f"Personal memory index (MEMORY.md) in {personal} (meiva.memory.PERSONAL_PATH). "
-        f"Inheritance file: `{personal / _INHERIT_FILE}`.\n\n"
+        f"Personal memory index (MEMORY.md) in {shown(personal)} "
+        f"(meiva.memory.PERSONAL_PATH). "
+        f"Inheritance file: `{shown(personal / _INHERIT_FILE)}`.\n\n"
         f"{index or '(no content)'}{maintenance}"
     )
 
@@ -80,6 +86,8 @@ def inherited_text(
     memory: HostedMemory,
     ancestors: tuple[tuple[BornAncestor, Path | None], ...],
     slices: AgentSlices,
+    *,
+    shown: Callable[[Path], str],
 ) -> str | None:
     depth = slices.memory.memory_inherit_depth
     if depth <= 0:
@@ -97,7 +105,7 @@ def inherited_text(
             continue
         path = workspace / _PERSONAL_DIRNAME / _INHERIT_FILE
         if body := extract_inherit_body(_read(path)):
-            entries.append(EntryBlocks(ancestor, str(path), (body,)))
+            entries.append(EntryBlocks(ancestor, shown(path), (body,)))
     rendered = render_inherited(
         entries,
         split.remote,

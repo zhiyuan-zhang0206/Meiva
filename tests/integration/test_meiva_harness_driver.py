@@ -624,7 +624,7 @@ async def test_a_message_queued_behind_a_compact_command_is_answered(tmp_path: P
     assert turn.committed is not None
     assert [item.input_key for item in turn.committed.inputs] == [queued.key]
     items = turn.committed.items
-    assert items[3].payload.startswith("Notice from MMH (context window 1)")
+    assert items[3].payload.startswith("Standing context from Meiva Meta-Harness (MMH):")
     assert [item.source or item.kind for item in items] == [
         *("exec_timeout", "compact_request", "history_dump", "context"),
         *("user", "assistant_message"),
@@ -647,7 +647,7 @@ async def test_a_compact_command_before_any_message_changes_nothing(tmp_path: Pa
             assert refused.result() == "There is no conversation to compact yet."
             entry = await factory.prepare_input(AGENT, session, chat)
             assert "Conversation timezone" in entry.text
-            assert "context window" not in entry.text
+            assert "compacted its context" not in entry.text
             await session.deliver((entry,))
             assert (await _wait_for(events, TurnCompleted)).turn_id == chat.key
         assert len(factory.scan_record(AGENT, (chat.key,)).turns) == 1

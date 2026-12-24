@@ -180,6 +180,36 @@ def test_codex_conflicting_native_receipt_is_an_observable_gap(tmp_path: Path, f
     assert gap.input_keys in ((_KEY,), None)
 
 
+@pytest.mark.parametrize(
+    ("key", "known"),
+    [
+        (f"mmh-context-window:3:{_KEY}", True),
+        ("mmh-context-window:3:another-input", False),
+        (f"unknown:{_KEY}", False),
+    ],
+)
+def test_a_context_refresh_is_known_by_its_key_not_by_its_text(
+    tmp_path: Path, key: str, known: bool
+) -> None:
+    *rows, reply, terminal = _messages()
+    refresh = _event(
+        "item_completed",
+        started_at_ms=1797033600000,
+        completed_at_ms=1797033600001,
+        turn_id=_TURN,
+        thread_id=_SESSION,
+        item={
+            "type": "UserMessage",
+            "id": "input-2",
+            "client_id": key,
+            "content": [{"type": "text", "text": "A heading no version has written"}],
+        },
+    )
+    _write(tmp_path, _SESSION, (*rows, refresh, reply, terminal))
+    _, scan = scan_codex_record(tmp_path, _SESSION, (_KEY,), now=_NOW, writer_alive=False)
+    assert (len(scan.turns), len(scan.gaps)) == ((1, 0) if known else (0, 1))
+
+
 def test_a_rollout_may_grow_but_not_shrink_while_it_is_read(tmp_path: Path) -> None:
     path = tmp_path / "rollout.jsonl"
     _ = path.write_bytes(b"{}\n{}\n")

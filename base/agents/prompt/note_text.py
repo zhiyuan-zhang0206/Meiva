@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from uuid import UUID
 
 _EXEC_TIMEOUT_FRAMING = (
@@ -49,13 +48,6 @@ def exec_timeout_text(timeout_s: float) -> str:
 def timezone_text(name: str, now: datetime) -> str:
     raw = now.strftime("%z")
     return _TIMEZONE_FRAMING.format(name=name, offset=f"{raw[:3]}:{raw[3:]}")
-
-
-def workspace_display(workspace: Path, home: Path) -> str:
-    try:
-        return f"~/{workspace.relative_to(home)}"
-    except ValueError:
-        return str(workspace)
 
 
 @dataclass(frozen=True)
