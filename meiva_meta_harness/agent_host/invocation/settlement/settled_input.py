@@ -13,7 +13,8 @@ from uuid import UUID
 
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import show, show_item
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.timeline.mapping import normalize_utc_iso
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
@@ -35,9 +36,41 @@ def settle_without_record(conn: Connection, inbox_ids: Collection[int], at: str 
         "INSERT INTO host_stopped_input (inbox_id) VALUES (?) ON CONFLICT DO NOTHING",
         [(inbox_id,) for inbox_id in inbox_ids],
     )
+    _ = show(conn, named_inputs(inbox_ids), lambda: _complete_rows(conn, inbox_ids, at))
+
+
+def _complete_rows(conn: Connection, inbox_ids: Collection[int], at: str | None) -> None:
     for inbox_id in inbox_ids:
         _ = TimelineStoreV4().mark_inbox_completed(
             conn, inbox_id, ended_at=at, promote_to_tail=True
+        )
+
+
+def settled_inputs_shown_as_waiting(conn: Connection) -> tuple[int, ...]:
+    """The inputs whose timeline row did not hear that they are settled."""
+    rows = conn.execute(
+        # The first condition is the one of `idx_timeline_items_active`.
+        "SELECT host_inbox.id FROM timeline_items t JOIN host_inbox ON host_inbox.id = t.inbox_id "  # noqa: S608
+        "WHERE t.status IN ('pending', 'streaming') AND t.status = 'pending' "
+        f"AND {INPUT_IS_SETTLED} ORDER BY host_inbox.id"
+    )
+    inbox_ids: list[int] = []
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (int() as inbox_id,):
+                inbox_ids.append(inbox_id)
+            case _:
+                raise ValueError("Malformed inbox id")
+    return tuple(inbox_ids)
+
+
+def show_settled_inputs(conn: Connection, at: datetime) -> None:
+    shown = normalize_utc_iso(at.isoformat())
+    for inbox_id in settled_inputs_shown_as_waiting(conn):
+        _ = show(
+            conn,
+            named_inputs((inbox_id,)),
+            lambda settled=inbox_id: _complete_rows(conn, (settled,), shown),
         )
 
 
@@ -120,7 +153,7 @@ def _listed(conn: Connection, agent: UUID, inbox_ids: Collection[int]) -> str:
 
 
 def _write_note(conn: Connection, item_id: str, text: str, at: str | None) -> None:
-    _ = TimelineStoreV4().upsert_item(
+    _ = show_item(
         conn,
         TimelineItemWrite(
             item_id=item_id,

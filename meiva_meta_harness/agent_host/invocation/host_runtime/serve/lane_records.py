@@ -38,9 +38,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     record_open_turn,
     stop_open_turn,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    has_final_row,
-)
 from meiva_meta_harness.agent_host.invocation.settlement.refusal_note import (
     record_session_refusal,
     record_unfinished_close,
@@ -52,6 +49,12 @@ from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     settle_without_record,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import settle_stop
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
+    NotShown,
+    has_final_row,
+    show,
+    show_item,
+)
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import (
     HostInboundFact,
@@ -60,10 +63,10 @@ from meiva_meta_harness.domain.inbox.sqlite_store import (
 )
 from meiva_meta_harness.domain.timeline.mapping import (
     normalize_utc_iso,
+    publication_item_write,
     timeline_item_write_from_item,
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
 _PAGE = 128
 
@@ -259,15 +262,23 @@ class LaneRecords:
         at = self.now()
         await self._write(agent, lambda conn: record_session_refusal(conn, error, at))
 
-    async def note_unfinished_close(self, agent: UUID, error: Exception, began: str) -> None:
+    async def note_unfinished_close(self, agent: UUID, error: Exception, began: str) -> bool:
+        """Say that the session does not close; False while the timeline does not show it."""
         at = self.now()
-        await self._write(agent, lambda conn: record_unfinished_close(conn, error, began, at))
+        return await self._write(
+            agent, lambda conn: record_unfinished_close(conn, error, began, at)
+        )
 
     async def publish_inline(self, agent: UUID, key: str, message: str) -> None:
         at = self.now()
 
         def publish(conn: Connection) -> None:
-            _ = append_inline_publication(conn, key, message, created_at=at)
+            _ = show_item(
+                conn,
+                publication_item_write(
+                    item_id=f"pub:{key}", source_key=key, content=message, created_at=at
+                ),
+            )
 
         await self._write_own(agent, publish)
 
@@ -287,37 +298,27 @@ class LaneRecords:
         item: TimelineItem,
         *,
         turn_id: str,
-        harness: Harness | None,
-        open_turn: OpenTurn | None,
+        harness: Harness,
     ) -> TimelineItemV4 | None:
-        """Save one step of a turn, and that the turn still runs when `open_turn` says so."""
+        """Save one step of a turn. None when it is final, or waits in the backlog."""
         status = (
             TimelineItemStatus.STREAMING if item.activity_pending else TimelineItemStatus.COMPLETED
         )
 
-        def save(conn: Connection) -> TimelineItemV4 | None:
-            if open_turn is not None:
-                self._record_open(conn, agent, open_turn)
-            if has_final_row(conn, item.item_id):
-                return None
-            return TimelineStoreV4().upsert_item(
-                conn,
-                timeline_item_write_from_item(
-                    item,
-                    item_id=item.item_id,
-                    turn_id=turn_id,
-                    parent_item_id=None,
-                    status=status,
-                    harness=harness,
-                ),
-            )
-
-        return await self._write(agent, save)
+        row = timeline_item_write_from_item(
+            item,
+            item_id=item.item_id,
+            turn_id=turn_id,
+            parent_item_id=None,
+            status=status,
+            harness=harness,
+        )
+        return await self._write(agent, lambda conn: show_item(conn, row))
 
     async def open_reply(
-        self, agent: UUID, item_id: str, *, turn_id: str, harness: Harness | None
+        self, agent: UUID, item_id: str, *, turn_id: str, harness: Harness
     ) -> TimelineItemV4 | None:
-        """The empty row that a streamed reply grows in; None when its text is already final.
+        """The empty row that a streamed reply grows in; None when the text cannot be watched.
 
         It opens with the first text for the user, and its `started_at` says when that was."""
         at = self.now().astimezone(UTC).isoformat()
@@ -330,15 +331,15 @@ class LaneRecords:
             payload="",
             created_at=at,
             started_at=at,
-            meta=TimelineItemMeta(harness=harness, reply_mode="naive")
-            if harness is not None
-            else TimelineItemMeta(reply_mode="naive"),
+            meta=TimelineItemMeta(harness=harness, reply_mode="naive"),
         )
 
         def save(conn: Connection) -> TimelineItemV4 | None:
-            return (
-                None if has_final_row(conn, item_id) else TimelineStoreV4().upsert_item(conn, row)
-            )
+            if has_final_row(conn, item_id):
+                return None
+            # An empty row has nothing to keep. The text has its own row when it is complete.
+            shown = show(conn, f"item {item_id}", lambda: TimelineStoreV4().upsert_item(conn, row))
+            return None if isinstance(shown, NotShown) else shown
 
         return await self._write(agent, save)
 

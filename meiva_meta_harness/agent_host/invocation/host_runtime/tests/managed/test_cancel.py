@@ -31,8 +31,9 @@ async def test_interrupt_while_steer_write_is_outstanding(tmp_path: Path) -> Non
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
         async with asyncio.timeout(5):
-            await timeline.wait()
-            assert delivery.running_inputs(AGENT) == (first,)
+            while delivery.running_inputs(AGENT) != (first,):
+                await timeline.wait()
+                timeline.clear()
             old = delivery.running_turn_id(AGENT)
             assert old == "first"
             # The turn in progress is part of the turn record.

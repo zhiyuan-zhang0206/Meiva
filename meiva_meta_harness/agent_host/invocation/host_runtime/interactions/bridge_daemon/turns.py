@@ -97,7 +97,6 @@ def _close(conn: Connection, turn: OpenTurn, status: ProjectedTurnStatus) -> Non
             ended_at=times[1],
             origin="harness",
         ),
-        status_note=False,
     )
 
 

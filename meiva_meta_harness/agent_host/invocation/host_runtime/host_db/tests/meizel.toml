@@ -1,8 +1,9 @@
-exports = ["agent_version_10.py", "agent_version_11.py", "agent_version_12.py", "agent_version_5.py", "agent_version_6.py", "agent_version_8.py", "agent_version_9.py", "version_4.py", "version_7.py"]
+exports = ["agent_version_10.py", "agent_version_11.py", "agent_version_12.py", "agent_version_13.py", "agent_version_5.py", "agent_version_6.py", "agent_version_8.py", "agent_version_9.py", "version_4.py", "version_7.py"]
 
 [uses]
 "agent_version_10.py" = ["agent_version_11.py"]
 "agent_version_11.py" = ["agent_version_12.py"]
+"agent_version_12.py" = ["agent_version_13.py"]
 "agent_version_5.py" = ["agent_version_6.py"]
 "agent_version_6.py" = ["agent_version_8.py", "version_4.py", "version_7.py"]
 "agent_version_8.py" = ["agent_version_9.py"]

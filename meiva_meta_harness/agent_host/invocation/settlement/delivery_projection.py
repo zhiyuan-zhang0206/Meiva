@@ -1,19 +1,21 @@
-"""Project closed delivery turns and write their publication and sequence rows.
+"""Settle the closed turns of a record, and show them on the timeline.
 
-Drivers hand the service a closed record or checkpoint observation. This module expands the
-combined delivery keys to their ordered inbox rows, reads the record/checkpoint evidence (reply and
-work steps) and writes the projected turn in the caller's transaction.
+A driver hands over what a record or checkpoint says of a turn. `write_projection` expands its
+delivery keys to the ordered inbox rows and records the turn, and then shows it from its evidence:
+the reply and the work steps. Showing is downstream: it can fail, and be done again later from the
+recorded turn alone, without a change to what was settled.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 
 from base.agents.messages.reply_intent import invalid_reply_text
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.harness.values import TimelineItem
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
@@ -47,11 +49,25 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     resolve_members,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    attach_projected_reply_publication,
-    order_projected_rows,
+    read_projected_turn_inputs,
     write_projected_turn,
 )
-from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
+    NotShown,
+    forget_missing_turn,
+    record_missing_turn,
+    show,
+    show_item,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
+    attach_projected_reply_publication,
+    later_turn_place,
+    order_projected_rows,
+    write_input_rows,
+    write_status_row,
+    write_step_rows,
+)
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import (
     evaluate_assistant_payload_visibility,
     evaluate_item_visibility,
@@ -77,21 +93,26 @@ class TurnEvidencePlan:
     reply_mode: ReplyMode
     reply_text: str | None = None
     invalid_visibility: bool = False
-    evidence_error: str | None = None
+    # Why the record does not tell what there is to show.
+    missing: NotShown | None = None
 
 
-def _external_plan(
+# A turn that did not complete keeps the steps that were shown live.
+NO_EVIDENCE = TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix")
+
+
+def external_evidence(
     profile: RecordProfile,
-    observation: TurnObservation,
+    turn: ProjectedTurn,
+    input_key: str | None,
     *,
     analyses: RecordAnalysisBatch,
     input_keys: Callable[[], tuple[str, ...]],
 ) -> TurnEvidencePlan:
     home = profile.provider_home
-    result = observation.result
+    result = turn.result
     if home is None:
         raise ValueError(f"{profile.harness} record source is unavailable")
-    primary_key = observation.input_keys[0] if observation.input_keys else None
 
     def project(text: str) -> str | None:
         return public_reply(text, "prefix")
@@ -113,12 +134,12 @@ def _external_plan(
         context = analysis
         raw = (read_claude_turn_reply(context, result.provider_turn_id),)
         replay = read_claude_turn_reply_with_work(
-            context, result.provider_turn_id, primary_key, public_text=project
+            context, result.provider_turn_id, input_key, public_text=project
         )
     elif isinstance(analysis, CodexRecordAnalysis):
         raw = (read_codex_turn_reply(analysis, result.provider_turn_id),)
         replay = read_codex_turn_reply_with_work(
-            analysis, result.provider_turn_id, primary_key, public_text=project
+            analysis, result.provider_turn_id, input_key, public_text=project
         )
     else:
         agy = analysis
@@ -126,7 +147,7 @@ def _external_plan(
         replay = read_agy_turn_reply_with_work(
             agy,
             result.provider_turn_id,
-            primary_key,
+            input_key,
             project_reply=lambda blocks: public_reply_blocks(blocks, "prefix"),
         )
     if replay is None:
@@ -138,7 +159,7 @@ def _external_plan(
         reply is not None,
         reply_mode,
         stored_reply,
-        observation.result.provider_status is None and any(map(invalid_reply_text, raw)),
+        result.provider_status is None and any(map(invalid_reply_text, raw)),
     )
 
 
@@ -160,36 +181,18 @@ def _select_stored_reply(raw: Sequence[str], reply: str | None) -> tuple[ReplyMo
 
 
 def plan_turn_evidence(
-    profile: RecordProfile,
-    observation: TurnObservation,
-    *,
-    analyses: RecordAnalysisBatch,
-    input_keys: Callable[[], tuple[str, ...]],
+    turn: ProjectedTurn, read: Callable[[], TurnEvidencePlan]
 ) -> TurnEvidencePlan:
-    if observation.status is not ProjectedTurnStatus.COMPLETED:
-        return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix")
+    """What there is to show of `turn`, or why its record does not tell now."""
+    if turn.status is not ProjectedTurnStatus.COMPLETED:
+        return NO_EVIDENCE
     try:
-        return _external_plan(
-            profile,
-            observation,
-            analyses=analyses,
-            input_keys=input_keys,
-        )
-    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        return read()
+    except Exception as error:
         logger.opt(exception=error).warning(
-            "Projected turn {} evidence unavailable: {}",
-            observation.turn_key,
-            type(error).__name__,
+            "Projected turn {} evidence unavailable: {}", turn.turn_key, type(error).__name__
         )
-        return TurnEvidencePlan(
-            work_steps=(),
-            has_reply=False,
-            reply_mode="prefix",
-            reply_text=None,
-            evidence_error=f"{type(error).__name__}: {error}"
-            if str(error)
-            else type(error).__name__,
-        )
+        return replace(NO_EVIDENCE, missing=NotShown.because(error))
 
 
 def _split_published_reply(
@@ -212,11 +215,6 @@ def _split_published_reply(
     return work_steps, None, None
 
 
-def _published_at(observation: TurnObservation, now: datetime) -> datetime:
-    """A reply is published when its record turn ended, so a replayed turn keeps its record time."""
-    return now if observation.ended_at is None else datetime.fromisoformat(observation.ended_at)
-
-
 def observed_turn(observation: TurnObservation) -> ProjectedTurn:
     """The turn as the store holds it once this observation is written, before any reply."""
     return ProjectedTurn(
@@ -232,55 +230,105 @@ def observed_turn(observation: TurnObservation) -> ProjectedTurn:
 
 
 def write_projection(
-    conn: Connection,
-    observation: TurnObservation,
-    *,
-    profile: RecordProfile,
-    now: datetime,
-    work_steps: tuple[TimelineItem, ...] = (),
-    has_reply: bool = False,
-    reply_mode: ReplyMode | None = None,
-    reply_text: str | None = None,
-    before_seq: int | None = None,
-) -> ProjectedTurn | None:
-    """Write one turn: its new rows go at the end, or directly before the row at `before_seq`."""
-    member_ids = resolve_members(conn, observation)
-    turn = observed_turn(observation)
-    mode: PublicationMode = reply_mode or ("prefix" if profile.harness != "meiva" else "naive")
-    publish = has_reply and observation.status is ProjectedTurnStatus.COMPLETED
+    conn: Connection, observation: TurnObservation, evidence: TurnEvidencePlan, *, now: datetime
+) -> ProjectedTurn:
+    """Settle one turn, and show it."""
+    members = resolve_members(conn, observation)
+    turn = write_projected_turn(conn, observed_turn(observation), inbox_ids=members)
+    return show_turn(conn, turn, evidence, now=now)
+
+
+def show_turn(
+    conn: Connection, turn: ProjectedTurn, evidence: TurnEvidencePlan, *, now: datetime
+) -> ProjectedTurn:
+    """Write the timeline rows of a recorded turn; what fails is left to the backlog."""
+    shown = evidence.missing or show(
+        conn, f"turn {turn.turn_key}", lambda: _write_rows(conn, turn, evidence, now)
+    )
+    if isinstance(shown, NotShown):
+        record_missing_turn(conn, turn.turn_key, shown)
+        _ = show_item(conn, _missing_note(turn, shown))
+        return turn
+    if forget_missing_turn(conn, turn.turn_key):
+        _ = show_item(conn, _missing_note(turn, None))
+    return shown
+
+
+def _write_rows(
+    conn: Connection, turn: ProjectedTurn, evidence: TurnEvidencePlan, now: datetime
+) -> ProjectedTurn:
+    steps, reply_step_id, reply = evidence.work_steps, None, evidence.reply_text
+    publish = evidence.has_reply and turn.status is ProjectedTurnStatus.COMPLETED
     if publish:
-        filtered_steps, preferred_reply_id, matched_raw = _split_published_reply(
-            work_steps, reply_text, mode
+        steps, reply_step_id, matched = _split_published_reply(
+            evidence.work_steps, evidence.reply_text, evidence.reply_mode
         )
         # A naive reply is stored as shown; only a prefixed one keeps its raw marker.
-        stored_reply = reply_text if mode == "naive" or matched_raw is None else matched_raw
-    else:
-        filtered_steps, preferred_reply_id, stored_reply = work_steps, None, reply_text
-    if before_seq is not None:
+        if evidence.reply_mode != "naive" and matched is not None:
+            reply = matched
+    # New rows go at the end, or directly before the turns that ended after this one.
+    # A turn that was missing goes where the note about it is, also when a later turn still runs.
+    note = TimelineStoreV4().get_item(conn, _note_id(turn))
+    later = later_turn_place(conn, turn.turn_key, turn.ended_at)
+    places = (later, None if note is None else int(note.seq))
+    place = min((seq for seq in places if seq is not None), default=None)
+    if place is not None:
         # One row for each step, and one more for a reply that is no step or for the status note.
-        before_seq = TimelineStoreV4().make_room(conn, before_seq, len(work_steps) + 1)
-    stored = write_projected_turn(
-        conn, turn, inbox_ids=member_ids, work_steps=filtered_steps, before_seq=before_seq
-    )
-    if publish and stored.status is ProjectedTurnStatus.COMPLETED:
-        stored = attach_projected_reply_publication(
+        place = TimelineStoreV4().make_room(conn, place, len(evidence.work_steps) + 1)
+    write_input_rows(conn, turn, read_projected_turn_inputs(conn, turn.turn_key))
+    write_status_row(conn, turn, place)
+    write_step_rows(conn, turn, steps, place)
+    if publish:
+        turn = attach_projected_reply_publication(
             conn,
-            stored,
-            mode=mode,
-            created_at=_published_at(observation, now),
-            reply_text=stored_reply,
-            preferred_item_id=preferred_reply_id,
-            before_seq=before_seq,
+            turn,
+            mode=evidence.reply_mode,
+            # A replayed turn keeps its record time.
+            created_at=now if turn.ended_at is None else datetime.fromisoformat(turn.ended_at),
+            reply_text=reply,
+            preferred_item_id=reply_step_id,
+            before_seq=place,
         )
-    order_projected_rows(conn, stored, work_steps, preferred_reply_id)
-    return stored
+    order_projected_rows(conn, turn, evidence.work_steps, reply_step_id)
+    return turn
+
+
+def _note_id(turn: ProjectedTurn) -> str:
+    return f"turn:{turn.turn_key}:not-shown"
+
+
+def _missing_note(turn: ProjectedTurn, missing: NotShown | None) -> TimelineItemWrite:
+    """Say that a turn is not shown in full, and later that it is."""
+    ended = "" if turn.ended_at is None else f" that ended at {turn.ended_at}"
+    if missing is None:
+        status = TimelineItemStatus.COMPLETED
+        text = f"Part of the turn{ended} was missing here for a while. It is shown now."
+    else:
+        status = TimelineItemStatus.INTERRUPTED
+        text = (
+            f"Part of the turn{ended} is missing here, so a reply may not be shown. The turn "
+            "itself is recorded. The host tries to show it again after the next turn and when it "
+            f"starts. Reason: {missing.reason}"
+        )
+    return TimelineItemWrite(
+        item_id=_note_id(turn),
+        kind=TimelineItemKind.SYSTEM_NOTE,
+        status=status,
+        note_type="platform_notice",
+        source=f"status:{status.value}",
+        payload=text,
+        created_at=turn.ended_at,
+    )
 
 
 __all__ = [
+    "NO_EVIDENCE",
     "RecordProfile",
     "TurnEvidencePlan",
     "expand_members",
+    "external_evidence",
     "observed_turn",
     "plan_turn_evidence",
+    "show_turn",
     "write_projection",
 ]

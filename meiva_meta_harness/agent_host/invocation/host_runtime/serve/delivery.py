@@ -114,10 +114,6 @@ class DeliveryService(SessionEvents):
     def busy(self, agent: UUID) -> bool:
         return self._lane(agent).busy
 
-    def running_turn_id(self, agent: UUID) -> str | None:
-        active = self._active(agent)
-        return None if active is None else active.selection
-
     def running_inbox(self, agent: UUID) -> int | None:
         active = self._active(agent)
         return None if active is None else min(active.members, default=None)
@@ -133,6 +129,7 @@ class DeliveryService(SessionEvents):
             return
         state.undecided.update(await self._driver.startup(agent))
         await self.close_left_open(agent)
+        self.notify_timeline(agent)
         state.settled = True
 
     def _blocked(self) -> bool:
@@ -432,12 +429,11 @@ class DeliveryService(SessionEvents):
         if state.stop is None or close.told or close.failures <= MAX_STOP_NOTES_IN_A_ROW:
             return
         try:
-            await self._records.note_unfinished_close(agent, error, state.stop.stop.at)
+            close.told = await self._records.note_unfinished_close(agent, error, state.stop.stop.at)
         except Exception:
             # The next try that fails says it.
             logger.opt(exception=True).warning("Could not report the open session of {}", agent)
             return
-        close.told = True
         self.notify_timeline(agent)
 
     async def _end_session(
@@ -452,8 +448,8 @@ class DeliveryService(SessionEvents):
         await self._driver.close_session(agent, session, reason=close.reason)
         if state.reader is not None:
             await state.reader
-        if state.active is not None and state.active.steps is not None:
-            await state.active.steps.finish()
+        if state.active is not None and state.active.view is not None:
+            await self._timeline.finish(agent, state.active.view)
         if state.projection is not None:
             await state.projection
         record = await self._driver.project(

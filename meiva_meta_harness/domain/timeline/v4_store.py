@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Literal, TypeGuard
 
@@ -29,6 +29,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     can_transition_status,
 )
 from base.host.boundary.untyped import object_of, object_sequence
+from base.log import logger
 from meiva_meta_harness.domain.timeline.user_view import show_if_unread
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
@@ -341,6 +342,8 @@ _SELECT_COLUMNS = (
     "created_at, started_at, ended_at, inbox_id, meta_json, source_key"
 )
 _ASSISTANT_SCAN_BATCH = 64
+# Greater than every `seq`.
+_AFTER_ALL = 2**63 - 1
 
 
 def _read_after_page(
@@ -391,6 +394,26 @@ def _read_before_page(
     kept_asc = list(reversed(kept_desc))
     next_before = int(kept_asc[0].seq) if kept_asc and (len(raw_rows) > limit or trimmed) else None
     return TimelinePageResult(head_seq, head_rev, tuple(kept_asc), next_before, None)
+
+
+def _seq_of(row: object) -> int:
+    if not _is_row_tuple(row):
+        raise TypeError("Malformed timeline_items row")
+    return _require_int(row[0], "seq")
+
+
+def _readable_items(rows: Iterable[object]) -> Iterator[TimelineItemV4]:
+    """The items of `rows` without those that cannot be read.
+
+    For what an Agent is told of its conversation. One bad row must not keep its session from
+    opening or its harness from being switched."""
+    for row in rows:
+        try:
+            item, _ = _row_to_item(row)
+        except (TypeError, ValueError):
+            logger.opt(exception=True).error("Timeline row {} cannot be read", _seq_of(row))
+            continue
+        yield item
 
 
 def _is_for_user(item: TimelineItemV4) -> bool:
@@ -739,43 +762,24 @@ class TimelineStoreV4:
         *,
         user_facing_only: bool = True,
     ) -> TimelineItemV4 | None:
-        if not user_facing_only:
-            raw = object_of(
+        """The latest readable message, of those for the user or of all that have a text."""
+        before_seq = _AFTER_ALL
+        while True:
+            rows = object_sequence(
                 conn.execute(
                     f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
-                    "WHERE kind = 'assistant_message' "
-                    "AND (payload <> '' OR body_state = 'unavailable') "
-                    "ORDER BY seq DESC LIMIT 1"
-                ).fetchone
+                    "WHERE kind = 'assistant_message' AND seq < ? "
+                    "AND (? OR payload <> '' OR body_state = 'unavailable') "
+                    "ORDER BY seq DESC LIMIT ?",
+                    (before_seq, user_facing_only, _ASSISTANT_SCAN_BATCH),
+                ).fetchall()
             )
-            return None if raw is None else _row_to_item(raw)[0]
-        before_seq: int | None = None
-        while True:
-            if before_seq is None:
-                raw_rows = object_sequence(
-                    conn.execute(
-                        f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
-                        "WHERE kind = 'assistant_message' ORDER BY seq DESC LIMIT ?",
-                        (_ASSISTANT_SCAN_BATCH,),
-                    ).fetchall()
-                )
-            else:
-                raw_rows = object_sequence(
-                    conn.execute(
-                        f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
-                        "WHERE kind = 'assistant_message' AND seq < ? ORDER BY seq DESC LIMIT ?",
-                        (before_seq, _ASSISTANT_SCAN_BATCH),
-                    ).fetchall()
-                )
-            if not raw_rows:
-                return None
-            for raw in raw_rows:
-                item, _ = _row_to_item(raw)
-                if _is_for_user(item):
+            for item in _readable_items(rows):
+                if not user_facing_only or _is_for_user(item):
                     return item
-                before_seq = int(item.seq)
-            if len(raw_rows) < _ASSISTANT_SCAN_BATCH:
+            if len(rows) < _ASSISTANT_SCAN_BATCH:
                 return None
+            before_seq = _seq_of(rows[-1])
 
     def recent_conversation(
         self, conn: sqlite3.Connection, *, limit: int, exclude_inbox: Collection[int] = ()
@@ -794,7 +798,7 @@ class TimelineStoreV4:
                 (json.dumps(sorted(exclude_inbox)), limit),
             ).fetchall()
         )
-        return [_row_to_item(row)[0] for row in rows]
+        return list(_readable_items(rows))
 
     def get_item_by_inbox_id(
         self, conn: sqlite3.Connection, inbox_id: int

@@ -31,6 +31,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     is_stopped,
     named_inputs,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
+    NotShown,
+    show,
+    show_item,
+)
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -40,7 +45,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.host_write import decide_inbound as _decide_inbound
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
-from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite
 
 _PRINCIPAL = OriginPrincipal("system")
 _TURN_KEY = "host-restart-interrupted:"
@@ -76,6 +81,17 @@ def _shown_time(at: str) -> str:
 
 def _cut(text: str) -> str:
     return text if len(text) <= _TOOL_CALL_CHARS else f"{text[:_TOOL_CALL_CHARS]}…"
+
+
+def _tool_call_text(conn: Connection, turn: OpenTurn) -> str | None:
+    """What the timeline says of the last tool call. The note is due whatever it says."""
+    call = show(conn, "the last tool call of a stopped turn", lambda: _last_tool_call(conn, turn))
+    if isinstance(call, NotShown):
+        return (
+            "Your last recorded tool call could not be read, so the host cannot name it. Check "
+            "what your last calls did before you repeat one."
+        )
+    return call
 
 
 def _last_tool_call(conn: Connection, turn: OpenTurn) -> str | None:
@@ -212,7 +228,7 @@ def _notes_since_a_completed_turn(conn: Connection) -> int:
 
 
 def _say_the_agent_stays_idle(conn: Connection, inputs: tuple[int, ...], at: str) -> None:
-    _ = TimelineStoreV4().upsert_item(
+    _ = show_item(
         conn,
         TimelineItemWrite(
             item_id=f"{_ENDED_ITEM}{inputs[0]}",
@@ -272,7 +288,7 @@ def settle_stop(
             interrupted=interrupted,
             undecided=undecided,
             earlier=earlier,
-            tool_call=None if stopped is None else _last_tool_call(conn, stopped),
+            tool_call=None if stopped is None else _tool_call_text(conn, stopped),
             lost=lost,
         ),
     )

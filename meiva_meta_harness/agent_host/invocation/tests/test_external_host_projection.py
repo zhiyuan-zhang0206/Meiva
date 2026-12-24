@@ -188,14 +188,6 @@ def test_claude_record_follow(tmp_path: Path) -> None:
     assert follow.written == (observed.turn_key,)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.turn_key == observed.turn_key
-    from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
-
-    steps = [
-        it
-        for it in TimelineStoreV4().read_page(conn, limit=50).items
-        if it.turn_id == stored.turn_key
-    ]
-    assert steps
 
 
 def test_a_combined_delivery_batch_is_one_turn(tmp_path: Path) -> None:
