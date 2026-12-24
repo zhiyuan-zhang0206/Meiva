@@ -125,7 +125,7 @@ def host_delivery(
         _ = loop.call_soon_threadsafe(watch.changed, agent)
 
     async def admit(agent: UUID) -> bool:
-        if harness.admit_restart is not None and not await harness.admit_restart(agent):
+        if harness.admit_change is not None and not await harness.admit_change(agent):
             return False
         return await drivers.ready(agent)
 
@@ -169,7 +169,8 @@ def host_delivery(
         publish_delta=_publish_delta,
         timeline_changed=timeline_changed,
         admit=admit,
-        pending_restart=lambda agent: harness.store.pending(agent) is not None,
+        pending_change=lambda agent: harness.store.pending(agent) is not None,
+        hands_over=harness.hands_over,
         block_new_claims=quiesce.is_quiescing,
         on_turn_finished=quiesce.notify_turn_finished,
         deploying=quiesce.updating.is_set,

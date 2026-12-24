@@ -191,6 +191,17 @@ class LiveHostModel(_Wire):
     reasoning_effort: _DisplayText | None
 
 
+class LivePendingRuntime(_Wire):
+    """What an Agent runs on from its next turn: saved, and applied when the running turn ends."""
+
+    # Lax: `meiva agents ls` reads it from rows that are parsed already.
+    harness: Annotated[Harness, Field(strict=False)]
+    model: _DisplayText | None
+    reasoning_effort: _DisplayText | None
+    # Why it could not be applied yet; the Agent goes on with what it has.
+    problem: str | None = Field(default=None, exclude_if=_unset)
+
+
 class LiveContextUsage(_Wire):
     used_tokens: Annotated[int, Field(ge=0)]
     window_tokens: Annotated[int, Field(gt=0)] | None = None
@@ -262,6 +273,7 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     host_model: LiveHostModel | None = Field(default=None, exclude_if=_unset)
+    pending_runtime: LivePendingRuntime | None = Field(default=None, exclude_if=_unset)
     context_usage: LiveContextUsage | None = Field(default=None, exclude_if=_unset)
     descendants: tuple[LiveDescendant, ...] | None = Field(default=None, exclude_if=_unset)
     shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)

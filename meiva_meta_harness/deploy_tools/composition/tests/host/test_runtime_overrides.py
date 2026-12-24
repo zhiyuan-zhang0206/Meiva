@@ -11,10 +11,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.live_chat import LivePendingRuntime
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
     TimelineItemV4,
@@ -313,17 +314,38 @@ def _assert_two_starts_logged_to_the_host_log(home: Path) -> None:
     assert "Agent Host starting" not in (home / "host.log").read_text(errors="replace")
 
 
-async def _wait_for_launch(marker: Path) -> str:
-    for _ in range(100):
-        if marker.is_file() and (args := marker.read_text()):
+async def _wait_for_launch(marker: Path, text: str = "") -> str:
+    for _ in range(200):
+        if marker.is_file() and (args := marker.read_text()) and text in args:
             return args
         await asyncio.sleep(0.05)
     pytest.fail("Provider did not launch")
 
 
-async def test_host_conflicts_with_runtime_change_during_an_actual_turn(
-    tmp_path: Path,
-    unused_tcp_port: int,
+class _Configured(BaseModel):
+    pending_runtime: LivePendingRuntime | None
+
+
+async def _waiting(client: httpx.AsyncClient) -> LivePendingRuntime | None:
+    response = await client.post("/host-local/roster", json={})
+    (row,) = AgentRoster.model_validate_json(response.content).agents
+    return row.pending_runtime
+
+
+async def _configure(
+    client: httpx.AsyncClient, agent: str, override: dict[str, str]
+) -> LivePendingRuntime | None:
+    """The settings that wait for the end of the turn, as the reply and the roster say them."""
+    reply = await client.post(_RUNTIME, json={"agent": agent, "override": override})
+    assert reply.status_code == 200, reply.text
+    waiting = _Configured.model_validate_json(reply.content).pending_runtime
+    assert await _waiting(client) == waiting
+    return waiting
+
+
+@pytest.mark.parametrize("host_restarts", [False, True])
+async def test_a_change_during_an_actual_turn_applies_to_the_next_one(
+    tmp_path: Path, unused_tcp_port: int, host_restarts: bool
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
@@ -344,7 +366,10 @@ if sys.argv[1] == "auth":
     print(json.dumps({"loggedIn": True}))
     sys.exit(0)
 if "--no-session-persistence" in sys.argv:  # the model probe runs in the pytest cwd
-    models = [{"value": "claude-hot-override", "supportedEffortLevels": ["high"]}]
+    models = [
+        {"value": "claude-hot-override", "supportedEffortLevels": ["high"]},
+        {"value": "claude-next", "supportedEffortLevels": ["low", "high"]},
+    ]
     print(json.dumps({"type": "control_response", "response": {"response": {"models": models}}}))
     sys.exit(0)
 
@@ -401,12 +426,35 @@ while not Path("release-provider").exists():
                 assert conn.execute(
                     "SELECT count(*) FROM host_runtime_overrides WHERE pin LIKE '%Goal: %'"
                 ).fetchone() == (0,)
-            for override in (None, {"model": "claude-midturn"}):
-                reply = await client.post(_RUNTIME, json={"agent": agent, "override": override})
-                assert reply.status_code == 409, reply.text
+            unknown = {"agent": agent, "override": {"model": "claude-midturn"}}
+            assert (await client.post(_RUNTIME, json=unknown)).status_code == 400
+            for effort in ("high", "low"):
+                override = {"model": "claude-next", "reasoning_effort": effort}
+                waiting = await _configure(client, agent, override)
+                assert waiting == LivePendingRuntime(
+                    harness=Harness.CLAUDE_CODE, model="claude-next", reasoning_effort=effort
+                )
             await _assert_roster(client, Harness.CLAUDE_CODE, "claude-hot-override", "high")
+            assert (entry.workspace / "provider-args").read_text() == args
+            if not host_restarts:
+                (entry.workspace / "release-provider").touch()
+                await _assert_next_turn_runs_on_the_change(client, agent, entry.workspace)
         finally:
             (entry.workspace / "release-provider").touch()
+    if host_restarts:
+        async with _host(request.home, request.config, config.port) as client:
+            client.headers["Authorization"] = f"Bearer {_TOKEN}"
+            await _assert_next_turn_runs_on_the_change(client, agent, entry.workspace)
+
+
+async def _assert_next_turn_runs_on_the_change(
+    client: httpx.AsyncClient, agent: str, workspace: Path
+) -> None:
+    await _send_chat(client, agent, "the next turn")
+    args = (await _wait_for_launch(workspace / "provider-args", "claude-next")).splitlines()
+    assert args[args.index("--effort") + 1] == "low"
+    await _assert_roster(client, Harness.CLAUDE_CODE, "claude-next", "low")
+    assert await _waiting(client) is None
 
 
 def _write_subscription_window(home: Path, account: str, remaining: float, reset: datetime) -> None:
@@ -484,11 +532,8 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
             queued = await _wait_for_launch(entry.workspace / "restart-queued")
             assert "Harness switch queued" in queued
             assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
-            pending = await _await_entry(client, agent, handoff_text, "pending")
-            assert (
-                pending.source == InboxKind.HARNESS_HANDOFF.value
-                or pending.note_type == "platform_notice"
-            )
+            waiting = await _waiting(client)
+            assert waiting is not None and waiting.harness is Harness.ANTIGRAVITY
         finally:
             (entry.workspace / "release-restart").touch()
 

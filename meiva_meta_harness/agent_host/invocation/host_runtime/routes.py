@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import delivery_argument
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.live_chat import LiveHostModel
+from base.api_contracts.conversation.live_chat import LiveHostModel, LivePendingRuntime
 from base.api_contracts.conversation.quote import host_chat_payload
 from base.api_contracts.conversation.timeline_v4 import (
     RunStateFrame,
@@ -203,6 +203,9 @@ class LocalRoutes(UserRouteActions):
     questions: HostQuestions | None = None
     steps: HostSteps | None = None
     models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
+    waiting: Mapping[UUID, LivePendingRuntime] = field(
+        default_factory=dict[UUID, LivePendingRuntime]
+    )
     sender_lookup: SenderLookup | None = None
     usage_activity: ActivityReader | None = None
     on_user_send: Callable[[UUID], None] | None = None
@@ -546,7 +549,7 @@ class LocalRoutes(UserRouteActions):
             roster_facts(self.labels.birth, self.birth_displays),
             cache=self._roster,
         ):
-            model = self.models.get(agent)
+            model, waiting = self.models.get(agent), self.waiting.get(agent)
             agents.append(
                 {
                     "agent": agent,
@@ -559,6 +562,7 @@ class LocalRoutes(UserRouteActions):
                     if facts.last_active_at is None
                     else facts.last_active_at.isoformat(),
                     **({"host_model": model.model_dump()} if model else {}),
+                    **({"pending_runtime": waiting.model_dump(mode="json")} if waiting else {}),
                 }
             )
         return [(row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)]

@@ -381,7 +381,7 @@ class AgentLane:
         self.decided_in = self.epoch
         return True
 
-    def recheck_after(self, *, blocked: bool, restart: bool, idle_left: float) -> float | None:
+    def recheck_after(self, *, blocked: bool, change: bool, idle_left: float) -> float | None:
         """Seconds until the lane looks again although nothing woke it; None to only wait.
 
         Everything that can change what a lane does wakes it, except time and what happens outside
@@ -390,7 +390,7 @@ class AgentLane:
             self.retries = 0
         if self.busy or self.close is not None or blocked:
             return None
-        if self.controls or restart or (self.waking() and not self.held):
+        if self.controls or change or (self.waking() and not self.held):
             return self.next_retry()
         self.retries = 0
         if self.session is None:

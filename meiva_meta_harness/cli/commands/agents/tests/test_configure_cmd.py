@@ -6,13 +6,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+import pytest
+
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cli.commands.agents.parsers import add_agents_parser, node_connection
 
 
-def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
+def test_configure_sends_authenticated_host_request(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     received: list[tuple[str, str | None, object]] = []
+    waiting = {"harness": "codex", "model": "gpt-6.3-astra", "reasoning_effort": "xhigh"}
+    replies = iter([{"pending_runtime": waiting}, {"pending_runtime": None}])
+    said: list[bool] = []
+
+    def run(*flags: str) -> None:
+        _run(tmp_path, *flags)
+        said.append("takes effect when the running turn ends" in capsys.readouterr().err)
 
     class _Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -22,7 +33,7 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
             )
             self.send_response(200)
             self.end_headers()
-            _ = self.wfile.write(b"{}")
+            _ = self.wfile.write(json.dumps(next(replies)).encode())
 
     token_file = tmp_path / "meiva.token"
     _ = token_file.write_text("a" * 40)
@@ -32,8 +43,7 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
         runner.start()
         try:
             _ = (tmp_path / "host.json").write_text(json.dumps({"port": server.server_port}))
-            _run(
-                tmp_path,
+            run(
                 "--model",
                 "gpt-6.3-astra",
                 "--harness",
@@ -41,10 +51,11 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
                 "--reasoning-effort",
                 "xhigh",
             )
-            _run(tmp_path, "--clear")
+            run("--clear")
         finally:
             server.shutdown()
             runner.join(5)
+    assert said == [True, False]
     assert received == [
         (
             "/host-local/agents/runtime",

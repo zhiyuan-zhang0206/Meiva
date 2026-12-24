@@ -365,6 +365,12 @@ export interface components {
             attachments?: true | null;
             workspace_files?: true | null;
         };
+        LivePendingRuntime: {
+            harness: components["schemas"]["Harness"];
+            model: components["schemas"]["_DisplayText"] | null;
+            reasoning_effort: components["schemas"]["_DisplayText"] | null;
+            problem?: string | null;
+        };
         LiveRosterAgent: {
             agent: string;
             harness: components["schemas"]["_RosterHarness"];
@@ -376,6 +382,7 @@ export interface components {
             chat_view?: components["schemas"]["ChatViewState"] | null;
             active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
             host_model?: components["schemas"]["LiveHostModel"] | null;
+            pending_runtime?: components["schemas"]["LivePendingRuntime"] | null;
             context_usage?: components["schemas"]["LiveContextUsage"] | null;
             descendants?: components["schemas"]["LiveDescendant"][] | null;
             shells?: components["schemas"]["LiveShell"][] | null;

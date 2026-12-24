@@ -24,7 +24,6 @@ from base.api_contracts.conversation.timeline_v4 import (
     DEFAULT_TIMELINE_PAGE_LIMIT,
     MAX_TIMELINE_PAGE_LIMIT,
 )
-from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.api_contracts.runtime_event import ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import LabelText
@@ -84,20 +83,6 @@ class LabelResult(UserAgentTarget):
     applied: AppliedAt | None = Field(default=None, exclude_if=not_applied)
 
 
-class HarnessRestartTarget(StrictJSON):
-    harness: Harness
-    model: Annotated[str, Field(pattern=r"\S", max_length=256)]
-    reasoning_effort: str | None = None
-
-    @model_validator(mode="after")
-    def validate_effort(self) -> Self:
-        if self.reasoning_effort is not None and self.reasoning_effort not in EFFORT_VOCAB:
-            raise ValueError("Unknown reasoning effort for harness restart")
-        if self.reasoning_effort == "ultra" and self.harness is not Harness.CODEX:
-            raise ValueError("Ultra reasoning effort requires Codex")
-        return self
-
-
 type _RuntimeModel = Annotated[str, Field(pattern=r"\S", max_length=256)]
 
 
@@ -120,16 +105,28 @@ class HarnessTransition(StrictJSON):
     wake: bool | None = Field(default=None, exclude_if=not_)
 
 
-class PendingHarnessRestart(StrictJSON):
-    target: HarnessRestartTarget
-    transition: HarnessTransition
+def _missing(value: object) -> bool:
+    return value is None
+
+
+# meiva:note
+# A change of what an Agent runs on that waits for the end of its turn. There is one per Agent: a
+# later request replaces it. `target` None goes back to the birth configuration. `transition` and
+# `message`, the letter to the successor, belong to a harness switch. `handing_over`: the Agent asked
+# for the switch itself and ends its turn, so new messages are left to its successor.
+class PendingRuntime(StrictJSON):
+    target: RuntimePin | None
+    transition: HarnessTransition | None = None
+    message: RestartLetter | None = Field(default=None, exclude_if=_missing)
+    handing_over: bool = Field(default=False, exclude_if=not_)
 
 
 class StoredRuntimePin(_RuntimeSettings[_RuntimeModel | None]):
     transition: HarnessTransition | None = None
 
 
-# `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it.
+# `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it. A turn
+# that runs goes on as it is.
 class UserConfigure(UserAgentTarget):
     override: RuntimePin | None
     message: RestartLetter | None = None

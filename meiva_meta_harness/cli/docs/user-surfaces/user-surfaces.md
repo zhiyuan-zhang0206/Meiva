@@ -4,9 +4,10 @@
 
 - `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints every agent in the
   cluster, whatever its harness and including agents hidden from the user's chat list, as
-  `alias / uuid / node / harness / visible / label / last_active_at` columns (`-` for no label or no
-  recorded activity; `visible` is whether the user sees the Agent now), filtered by a
-  case-insensitive substring of every column but the last. The host it asks adds each peer's own rows; a peer
+  `alias / uuid / node / harness / visible / label / last_active_at / after_turn` columns (`-` for no
+  label or no recorded activity; `visible` is whether the user sees the Agent now; `after_turn` is the
+  harness, model and effort that apply when the running turn ends), filtered by a
+  case-insensitive substring of every column but the last two. The host it asks adds each peer's own rows; a peer
   that does not answer within the roster deadline is named on stderr as `incomplete: <node>`.
   Malformed rows are reported on stderr and the valid rows still appear.
   It prints every match unless `--limit N` is given; a truncated listing says on stderr how many
@@ -30,7 +31,8 @@
   MCP `set_label(caller, label)`, where `caller` is its UUID. The last write wins. The label is
   at most 256 printable characters; the command prints `uuid / label` as the host stored it.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
-  agent's runtime for subsequent turns (`--clear` restores the birth configuration). It posts to
+  agent's runtime for subsequent turns (`--clear` restores the birth configuration). During a turn
+  the change is saved, stderr says so, and it applies when the turn ends. It posts to
   the local Agent Host, which serves it on the host that runs the agent: this node, or another
   node through its user relay (a peer on an older release refuses the relayed action).
 - `meiva agents transfer ID --to MACHINE --message REASON` moves an Agent and its history to
