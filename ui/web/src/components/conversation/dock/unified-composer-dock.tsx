@@ -96,9 +96,10 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly onSelectAgent?: (agent: AgentUuid) => void;
   /** Opens another Agent's activity, from its row of the tree. */
   readonly onShowActivity?: (agent: AgentUuid, section: ActivitySection) => void;
-  /** Activity to open the dock on, as soon as the Agent has it. */
+  /** Activity to open the dock on: a one-off request, dropped if the Agent has none of it. */
   readonly focusSection?: ActivitySection;
-  readonly onSectionFocused?: () => void;
+  /** The request is settled, whether or not the dock opened. */
+  readonly onFocusSettled?: () => void;
 }
 
 export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>({
@@ -125,7 +126,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   onSelectAgent,
   onShowActivity,
   focusSection,
-  onSectionFocused,
+  onFocusSettled,
 }: UnifiedComposerDockProps<T>) {
   const questionsCollapsed = useStore((s) => Boolean(s.questionPanelCollapsed[agentId]));
   const toggleQuestionPanel = useStore((s) => s.toggleQuestionPanel);
@@ -214,13 +215,13 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     }
   }
 
-  const focusTab = focusSection && visibleTabs.includes(ACTIVITY_TAB[focusSection]) ? ACTIVITY_TAB[focusSection] : null;
+  const sectionCounts = { shells: shellCount, schedules: scheduleCount, descendants: activeDescendantCount };
+  const sectionToOpen = focusSection && sectionCounts[focusSection] > 0 ? focusSection : null;
   const [openedSection, setOpenedSection] = useState<ActivitySection | null>(null);
-  const sectionToOpen = focusTab ? (focusSection ?? null) : null;
   if (openedSection !== sectionToOpen) {
     setOpenedSection(sectionToOpen);
-    if (focusTab) {
-      setSelectedTab(focusTab);
+    if (sectionToOpen) {
+      setSelectedTab(ACTIVITY_TAB[sectionToOpen]);
       setExpanded(true);
       setOpenedForPending(false);
     }
@@ -228,13 +229,16 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   const { view } = useBrowser();
   const activityRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!openedSection) return;
-    const section = activityRef.current?.querySelector<HTMLElement>(`[data-activity-section="${openedSection}"]`);
-    if (!section) return;
-    section.focus({ preventScroll: true });
-    view.scrollIntoView(section, "start");
-    onSectionFocused?.();
-  }, [openedSection, onSectionFocused, view]);
+    if (!focusSection) return;
+    const section = openedSection
+      ? activityRef.current?.querySelector<HTMLElement>(`[data-activity-section="${openedSection}"]`)
+      : null;
+    if (section) {
+      section.focus({ preventScroll: true });
+      view.scrollIntoView(section, "start");
+    }
+    onFocusSettled?.();
+  }, [focusSection, openedSection, onFocusSettled, view]);
 
   const [prevTabCount, setPrevTabCount] = useState(visibleTabs.length);
   if (prevTabCount !== visibleTabs.length) {

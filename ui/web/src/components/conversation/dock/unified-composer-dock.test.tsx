@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
@@ -169,7 +170,7 @@ describe("UnifiedComposerDock", () => {
   });
 
   it("shows an Agent's schedules when it has nothing else in the background, and opens on them when asked", () => {
-    const onSectionFocused = vi.fn();
+    const onFocusSettled = vi.fn();
     renderDock({
       pendingMessages: [makePending({ id: 1, content: "follow up" })],
       schedules: [{
@@ -178,7 +179,7 @@ describe("UnifiedComposerDock", () => {
         next_launch_at: null,
       }],
       focusSection: "schedules",
-      onSectionFocused,
+      onFocusSettled,
     });
 
     expect(screen.getByTestId("dock-tab-background").getAttribute("aria-label")).toBe("1 active schedule");
@@ -186,7 +187,29 @@ describe("UnifiedComposerDock", () => {
     const section = screen.getByRole("region", { name: "Schedules" });
     expect(within(section).getByText("Nightly report")).toBeTruthy();
     expect(document.activeElement).toBe(section);
-    expect(onSectionFocused).toHaveBeenCalledOnce();
+    expect(onFocusSettled).toHaveBeenCalledOnce();
+  });
+
+  it("drops a request for activity the Agent no longer has, so it cannot open the dock later", () => {
+    const schedule = {
+      id: 1, external_id: null, source: "platform", name: "Nightly report", status: "scheduled",
+      trigger_kind: "every", interval_seconds: 3600, cron_expr: null, run_at: null, timezone: null,
+      next_launch_at: null,
+    } as const;
+    function Parent({ schedules }: Pick<UnifiedComposerDockProps, "schedules">) {
+      const [focus, setFocus] = useState<UnifiedComposerDockProps["focusSection"]>("schedules");
+      return (
+        <UnifiedComposerDock
+          agentId={AGENT_A} shells={[makeShell(1)]} schedules={schedules}
+          focusSection={focus} onFocusSettled={() => setFocus(undefined)}
+        />
+      );
+    }
+    const view = renderWithProviders(<Parent />, { wallNow: () => WALL_NOW });
+    view.rerender(<Parent schedules={[schedule]} />);
+
+    expect(screen.getByTestId("dock-tab-background").getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByRole("region", { name: "Schedules" })).toBeNull();
   });
 
   it("renders read-only Pending messages with quotes and file cards and without Cancel button", () => {

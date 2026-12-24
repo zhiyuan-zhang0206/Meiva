@@ -467,7 +467,7 @@ function HomeContent({
                     onShowActivity(agent, section);
                   }}
                   focusSection={activityFocus?.agent === resumed.agent ? activityFocus.section : undefined}
-                  onSectionFocused={onActivityShown}
+                  onFocusSettled={onActivityShown}
                 />
               )}
               <Composer
