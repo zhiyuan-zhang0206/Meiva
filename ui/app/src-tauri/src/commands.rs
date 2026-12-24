@@ -444,7 +444,7 @@ mod tests {
         let config = AppConfig {
             version: "1.2.3".to_string(),
             platform: "android",
-            entry_url: Some("http://127.0.0.1:8280/".to_string()),
+            entry_url: Some("http://127.0.0.1:8290/".to_string()),
         };
         assert_eq!(
             serde_json::to_value(&config).expect("serialize AppConfig"),
@@ -459,11 +459,11 @@ mod tests {
             app: AppConfig {
                 version: "1.2.3".to_string(),
                 platform: "android",
-                entry_url: Some("http://127.0.0.1:8280/".to_string()),
+                entry_url: Some("http://127.0.0.1:8290/".to_string()),
             },
             backup_urls: vec!["https://meiva.example.com/".to_string()],
             tried_urls: vec![
-                "http://127.0.0.1:8280/".to_string(),
+                "http://127.0.0.1:8290/".to_string(),
                 "https://meiva.example.com/".to_string(),
             ],
         };

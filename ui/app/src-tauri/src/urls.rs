@@ -6,7 +6,7 @@ use std::net::ToSocketAddrs;
 
 use tauri::Url;
 
-use crate::app_origins::default_browser_port;
+use crate::app_origins::default_web_port;
 use crate::settings::Settings;
 
 /// The browser endpoint the app talks to.
@@ -35,7 +35,7 @@ pub(crate) fn normalize_server_address(raw: &str) -> Result<Url, String> {
         .ok_or_else(|| format!("'{raw}' is not a server address"))?;
 
     if url.port().is_none() && url.scheme() == "http" {
-        url.set_port(Some(default_browser_port()))
+        url.set_port(Some(default_web_port()))
             .expect("HTTP(S) URLs with a host can carry a port");
     }
 
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn checked_resolution_refuses_a_persisted_public_cleartext_target() {
         let settings = Settings {
-            entry_url: Some("http://1.1.1.1:8280".into()),
+            entry_url: Some("http://1.1.1.1:8290".into()),
             ..Settings::default()
         };
         assert!(resolve_checked(&settings, true).is_none());
@@ -209,16 +209,16 @@ mod tests {
     #[test]
     fn navigation_allows_only_the_configured_origins() {
         let endpoints = resolve(&Settings {
-            entry_url: Some("http://box:8280".into()),
+            entry_url: Some("http://box:8290".into()),
             ..Settings::default()
         })
         .expect("resolved");
         assert!(is_allowed_nav(
-            &url("http://box:8280/agents"),
+            &url("http://box:8290/agents"),
             Some(&endpoints)
         ));
         assert!(is_allowed_nav(
-            &url("http://box:8280/api/system"),
+            &url("http://box:8290/api/system"),
             Some(&endpoints)
         ));
         assert!(!is_allowed_nav(
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn navigation_rejects_everything_else() {
         let endpoints = resolve(&Settings {
-            entry_url: Some("http://box:8280".into()),
+            entry_url: Some("http://box:8290".into()),
             ..Settings::default()
         })
         .expect("resolved");
@@ -247,7 +247,7 @@ mod tests {
             Some(&endpoints)
         ));
         assert!(!is_allowed_nav(
-            &url("https://box:8280/scheme-changed"),
+            &url("https://box:8290/scheme-changed"),
             Some(&endpoints)
         ));
         assert!(!is_allowed_nav(
@@ -273,21 +273,21 @@ mod tests {
     #[test]
     fn cleartext_is_confined_to_private_space() {
         // Loopback and RFC1918 literals are what a cluster actually lives on.
-        assert!(is_private_host(&url("http://127.0.0.1:8280/")));
-        assert!(is_private_host(&url("http://192.168.1.10:8280/")));
-        assert!(is_private_host(&url("http://10.1.2.3:8280/")));
-        assert!(is_private_host(&url("http://172.16.0.9:8280/")));
+        assert!(is_private_host(&url("http://127.0.0.1:8290/")));
+        assert!(is_private_host(&url("http://192.168.1.10:8290/")));
+        assert!(is_private_host(&url("http://10.1.2.3:8290/")));
+        assert!(is_private_host(&url("http://172.16.0.9:8290/")));
         // 100.64.0.0/10 — the CGNAT / VPN-overlay range.
-        assert!(is_private_host(&url("http://100.101.102.103:8280/"))); // tailnet-ip-ok: CGNAT in-range boundary fixture
+        assert!(is_private_host(&url("http://100.101.102.103:8290/"))); // tailnet-ip-ok: CGNAT in-range boundary fixture
     }
 
     #[test]
     fn cleartext_to_a_public_address_is_refused() {
-        assert!(!is_private_host(&url("http://1.1.1.1:8280/")));
+        assert!(!is_private_host(&url("http://1.1.1.1:8290/")));
         // 100.128.x is just outside 100.64.0.0/10 and must not be mistaken
         // for it — the boundary is the whole point of the mask.
-        assert!(!is_private_host(&url("http://100.128.0.1:8280/")));
-        assert!(!is_private_host(&url("http://172.32.0.1:8280/")));
+        assert!(!is_private_host(&url("http://100.128.0.1:8290/")));
+        assert!(!is_private_host(&url("http://172.32.0.1:8290/")));
     }
 
     #[test]
@@ -297,6 +297,6 @@ mod tests {
 
     #[test]
     fn an_unresolvable_host_is_refused_rather_than_assumed_private() {
-        assert!(!is_private_host(&url("http://no-such-host.invalid:8280/")));
+        assert!(!is_private_host(&url("http://no-such-host.invalid:8290/")));
     }
 }

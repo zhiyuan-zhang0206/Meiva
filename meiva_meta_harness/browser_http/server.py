@@ -46,21 +46,17 @@ class BrowserListenerConfig:
     tls_key_file: Path | None = None
     extra_routers: tuple[APIRouter, ...] = ()
     commit_sha: str | None = None
-    web_upstream_port: int | None = None
     updating: asyncio.Event | None = None
     public_port: int | None = None
     public_origins: tuple[str, ...] = ()
 
 
-def _check_ports(port: int, web_upstream_port: int | None, public_port: int | None) -> None:
-    named = (("Browser listener", port), ("Web upstream", web_upstream_port))
-    for name, value in (*named, ("Public browser", public_port)):
+def _check_ports(port: int, public_port: int | None) -> None:
+    for name, value in (("Browser listener", port), ("Public browser", public_port)):
         if value is not None and not 1 <= value <= 65535:
             raise ValueError(f"{name} port must be between 1 and 65535")
-    if web_upstream_port == port:
-        raise ValueError("Web upstream port must differ from the browser listener port")
-    if public_port is not None and public_port in (port, web_upstream_port):
-        raise ValueError("Public browser port must differ from the browser and web ports")
+    if public_port == port:
+        raise ValueError("Public browser port must differ from the browser port")
 
 
 def _split_origins(
@@ -97,7 +93,6 @@ def build_browser_listener(
     tls_key_file: Path | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,
-    web_upstream_port: int | None = None,
     public_port: int | None = None,
 ) -> BrowserListenerConfig:
     """The local entry on `port` and, with `public_port`, the public entry.
@@ -108,7 +103,7 @@ def build_browser_listener(
     if (tls_cert_file is None) != (tls_key_file is None):
         raise ValueError("Both TLS files are required when configuring TLS")
     tls = tls_cert_file is not None
-    _check_ports(port, web_upstream_port, public_port)
+    _check_ports(port, public_port)
     if not ip_address(host).is_loopback and not tls:
         raise ValueError("A non-loopback browser listener bind requires TLS")
     entry_origins, public_origins = _split_origins(port, browser_origins, public_port, tls=tls)
@@ -125,7 +120,6 @@ def build_browser_listener(
         tls_key_file=tls_key_file,
         extra_routers=extra_routers,
         commit_sha=commit_sha,
-        web_upstream_port=web_upstream_port,
     )
 
 
@@ -264,7 +258,6 @@ def build_browser_listener_app(
         extra_routers=(*local_routers, mcp_router),
         local_entry=local_entry,
         commit_sha=browser.commit_sha,
-        web_upstream_port=browser.web_upstream_port,
         updating=browser.updating,
         open_conversation=open_conversation,
         open_roster=open_roster,

@@ -2,17 +2,17 @@
   "app_config": {
     "version": "1.2.3",
     "platform": "android",
-    "entryUrl": "http://127.0.0.1:8280/"
+    "entryUrl": "http://127.0.0.1:8290/"
   },
   "setup_config": {
     "version": "1.2.3",
     "platform": "android",
-    "entryUrl": "http://127.0.0.1:8280/",
+    "entryUrl": "http://127.0.0.1:8290/",
     "backupUrls": [
       "https://meiva.example.com/"
     ],
     "triedUrls": [
-      "http://127.0.0.1:8280/",
+      "http://127.0.0.1:8290/",
       "https://meiva.example.com/"
     ]
   },

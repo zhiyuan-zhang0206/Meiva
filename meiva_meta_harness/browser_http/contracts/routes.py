@@ -73,8 +73,6 @@ MCP_LOCAL = f"{MCP}/local"
 BRIDGE_ADMIN_REVOKE = "/bridge/admin/revoke"
 OAUTH_SCOPED_RESOURCE = OAUTH_RESOURCE + "/{resource_path:path}"
 
-WEB_PROXY = "/{path:path}"
-WEB_PROXY_METHODS = ("GET", "HEAD")
 
 BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", AUTH_LOGIN),
@@ -155,5 +153,3 @@ LOCAL_ONLY_ROUTES = frozenset(
         BRIDGE_BINDINGS,
     }
 )
-
-LOCAL_PREFIXES = frozenset("/" + path.split("/", 2)[1] for _, path in BROWSER_ROUTES)

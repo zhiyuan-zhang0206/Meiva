@@ -1,11 +1,11 @@
 {
-  "default_browser_port": 8280,
-  "default_entry_url": "http://127.0.0.1:8280",
+  "default_web_port": 8290,
+  "default_entry_url": "http://127.0.0.1:8290",
   "normalize_cases": [
     {
-      "name": "bare_host_gets_the_deploy_browser_port",
+      "name": "bare_host_gets_the_web_port",
       "input": "box.local",
-      "expected": "http://box.local:8280/"
+      "expected": "http://box.local:8290/"
     },
     {
       "name": "host_and_port_is_kept",
@@ -13,9 +13,9 @@
       "expected": "http://10.0.0.3:3100/"
     },
     {
-      "name": "http_without_a_port_gets_the_deploy_browser_port",
+      "name": "http_without_a_port_gets_the_web_port",
       "input": "http://box.local",
-      "expected": "http://box.local:8280/"
+      "expected": "http://box.local:8290/"
     },
     {
       "name": "https_keeps_its_default_port",
@@ -35,7 +35,7 @@
     {
       "name": "query_and_fragment_are_dropped",
       "input": "http://box.local?x=1#fragment",
-      "expected": "http://box.local:8280/"
+      "expected": "http://box.local:8290/"
     },
     {
       "name": "credentials_are_dropped",

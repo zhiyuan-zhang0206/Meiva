@@ -330,6 +330,8 @@ def test_host_renderer_separates_homes_and_applies_deploy_proxy(tmp_path: Path) 
     assert "fixture-secret" not in env.values()
     host_args = _plist_arguments(raw_host)
     assert host_args[host_args.index("--home") + 1] == str((tmp_path / "host").resolve())
+    # Without its own address the Host refuses the web server's page.
+    assert "http://localhost:8290" in host_args
     sidecar = render_unit_content("browser", _unit_context(tmp_path, deploy=deployment))
     assert _plist_env(sidecar)["MEIVA_HOME"] == env["MEIVA_HOME"]
     assert _plist_env(sidecar)["MEIVA_NODE_HOME"] == env["MEIVA_NODE_HOME"]

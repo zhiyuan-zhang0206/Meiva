@@ -7,7 +7,6 @@ class HostArguments(argparse.Namespace):
     config: Path
     browser_host: str
     browser_port: int | None
-    web_upstream_port: int | None
     public_port: int | None
     browser_origin: list[str]
     browser_session_db: Path | None
@@ -28,12 +27,6 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument("--browser-host", default="127.0.0.1")
     _ = parser.add_argument("--browser-port", type=int, default=None)
-    _ = parser.add_argument(
-        "--web-upstream-port",
-        type=int,
-        default=None,
-        help="Serve the web console on the browser port by proxying it from this loopback port",
-    )
     _ = parser.add_argument(
         "--public-port",
         type=int,

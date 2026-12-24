@@ -113,16 +113,12 @@ See [the service domain](../../meiva_meta_harness/docs/services/services.md) for
 roster.
 
 
-The Agent Host browser port preserves the browser `Host` while proxying to the
-loopback Next.js server, so the frontend CSP derives the same host that its API
-client uses. A TLS or reverse proxy in front of it points at the public port
-(`deploy.public_port`), passes `Host` unchanged and overwrites
-`X-Forwarded-Host` and `X-Forwarded-Proto` with the public browser origin; the
-host relays those headers only when present
-([the two browser entries](data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login)). Use lowercase `http` or `https`
-for `X-Forwarded-Proto`; the frontend normalizes other casing before deriving
-its CSP origin. The host also relays the frontend CSP and static
-browser-security headers to the public response.
+The web server forwards `/api` to the Agent Host browser port and names the browser's `Host` in
+`X-Forwarded-Host`, so the Host knows which address the page was opened at
+([who has to sign in](data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login)).
+A TLS or reverse proxy in front passes `Host` unchanged and overwrites `X-Forwarded-Proto` with the
+public scheme. Use lowercase `http` or `https`; the frontend normalizes other casing before
+deriving its CSP origin.
 
 #### Optional HTTPS browser entries
 
@@ -361,9 +357,8 @@ cancel, compact or restart receipts may remain held and require inspection.
 
 ## Private-network deployment (phone / multi-device access)
 
-Each host serves its API and web console on the single origin `:8280` (the
-Agent Host browser port); the Next.js app binds loopback `:8290` only and is
-reachable through that reverse proxy. Any device on the tailnet (another
+Each host serves its API on `:8280` (the Agent Host browser port) and its web
+console from the Next.js app, which binds loopback `:8290` only. Any device on the tailnet (another
 host, a phone) reaches the host at its tailnet address. The access model below is the
 authoritative description of ports and trust boundary.
 

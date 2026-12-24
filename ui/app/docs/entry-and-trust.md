@@ -2,14 +2,14 @@
 
 `settings.json` in the platform app-config directory is the persisted
 non-credential configuration. `entryUrl` names the single origin (default
-`http://127.0.0.1:8280` from the host deploy owner's default browser port) that
+`http://127.0.0.1:8290` from the host deploy owner's default web server port) that
 serves the console, authentication, API, and SSE. `backupUrls` lists the
 addresses to try when it stops answering.
 `endpoint_candidates.rs` orders those routes: local loopback (desktop only), then
 the backup addresses as the user listed them. The app has no built-in remote
-address, and the console page never receives the list. The first candidate whose `/healthz` answers with a 2xx itself wins. A
+address, and the console page never receives the list. The first candidate whose `/login` answers with a 2xx itself wins. A
 redirect counts as unavailable. The deployment facts
-(default browser port and default entry) and the address
+(default web server port and default entry) and the address
 normalization cases come from the shared fixture
 `meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json`, owned by the
 host deploy owner and embedded by `src-tauri/src/app_origins.rs`. The reachability watchdog applies
@@ -19,7 +19,7 @@ only (the navigation allow list follows it) and is dropped when settings change,
 the next launch tries the configured entry first.
 
 Both platforms use one address normalization on save and on resolve: a bare
-host or `http` URL without a port gets the deploy browser port (`8280` by
+host or `http` URL without a port gets the deploy web server port (`8290` by
 default), `https` without a port keeps the scheme default, any explicit custom
 port is kept, and credentials, paths, queries and fragments are dropped.
 Worktree clusters therefore use an explicit `host:port` origin, without a path.

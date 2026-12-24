@@ -111,18 +111,18 @@ for item in json.load(sys.stdin)["items"]:
 
 ### Web page (optional)
 
-This setup has no web page: the browser port, on `127.0.0.1` only, answers a browser with a 404. The
-page needs Node.js 22 and pnpm; `corepack enable` provides pnpm. Build and start it from the
+This setup has no web page: the browser port, on `127.0.0.1` only, serves the API and MCP. The
+page is a second server, on port 8290, that forwards `/api` to the Host. It needs Node.js 22 and pnpm; `corepack enable` provides pnpm. Build and start it from the
 checkout:
 
 ```bash
 cd ui/web && pnpm install --frozen-lockfile && pnpm run build && pnpm exec next start -H 127.0.0.1 -p 8290
 ```
 
-Then restart the host with `--web-upstream-port 8290` added to its command, open
-<http://127.0.0.1:8280>. A browser on the host itself needs no password; other computers come in
-through a second port and sign in with the token in `$NODE_HOME/meiva.token`
-([the two entries and what each costs](docs/conventions/data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login)).
+Then restart the host with `--browser-origin http://127.0.0.1:8290 --browser-origin
+http://localhost:8290` added to its command, and open <http://127.0.0.1:8290>. A browser on the
+host itself needs no password
+([who has to sign in](docs/conventions/data/reachability-and-credentials.md#a-browser-on-this-computer-needs-no-login)).
 
 ---
 

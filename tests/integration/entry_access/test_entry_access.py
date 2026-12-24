@@ -270,7 +270,9 @@ async def test_the_public_entry_serves_who_signed_in(tmp_path: Path) -> None:
 
 async def test_the_web_server_opens_no_way_around_the_login(tmp_path: Path) -> None:
     port, public_port, host_port, web_port = lease_fixture_ports(4)
-    option = ("--web-upstream-port", str(web_port))
+    # What the Host unit passes for the web server's own address.
+    web_origin = f"http://127.0.0.1:{web_port}"
+    option = ("--browser-origin", web_origin)
     async with (
         serve_web(port, web_port),
         _host(tmp_path, port, public_port, host_port, *option) as entries,
@@ -278,15 +280,17 @@ async def test_the_web_server_opens_no_way_around_the_login(tmp_path: Path) -> N
     ):
         _ = await get_when(web, "/login", lambda reply: reply.status_code == 200)
         pages = [("GET", page) for page in _PAGES]
-        assert set((await _statuses(entries.local, pages, {})).values()) == {200}
-        assert set((await _statuses(entries.public, pages, _tunnel({}))).values()) == {200}
+        assert set((await _statuses(web, pages, {})).values()) == {200}
+        # The web server is the only source of pages; the Host has none to give.
+        assert set((await _statuses(entries.local, pages, {})).values()) == {404}
+        assert set((await _statuses(entries.public, pages, _tunnel({}))).values()) == {404}
         await _assert_foreign_requests_refused(entries)
 
         # The web server sends every `/api` request on to the local entry.
-        here = {**_page(entries.local_origin), "Host": f"127.0.0.1:{port}"}
+        here = _page(web_origin)
         behind = [route for route in _API if route != _LOGIN]
         assert _not_served(await _statuses(web, behind, here)) == {}
-        for sent in ({}, _page(_PUBLIC_ORIGIN), _page(entries.local_origin)):
+        for sent in ({}, _page(_PUBLIC_ORIGIN), _page(web_origin)):
             statuses = await _statuses(web, _API, _tunnel(sent))
             assert _outside(statuses, _REFUSED) == {}, sent
 

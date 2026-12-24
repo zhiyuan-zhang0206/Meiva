@@ -12,6 +12,6 @@ table (`meiva_meta_harness/host_deploy/plist.py:UNIT_SPECS`).
 | `memory-indexer` | memory pool vector index | [Memory Indexer](memory_indexer/memory-indexer.md) |
 | `memory-search` | NumPy exact-search HTTP service | [Memory Search](memory_search/memory-search.md) |
 
-The Agent Host's browser-origin API and web proxy live in
+The Agent Host's browser-origin API lives in
 `meiva_meta_harness/browser_http/`; the Next.js web unit is `ui/web`. See
 [Background services](../services.md).

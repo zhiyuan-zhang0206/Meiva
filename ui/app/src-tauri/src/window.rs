@@ -370,7 +370,7 @@ fn choose_route(
         Ok(()) => primary.clone(),
         Err(failure) => crate::endpoint_candidates::select_reachable(
             fallbacks,
-            crate::endpoint_candidates::probe_healthz,
+            crate::endpoint_candidates::probe_login_page,
         )
         .map(|entry| Endpoints { entry })
         .ok_or(failure)?,
@@ -569,13 +569,13 @@ mod route_tests {
     fn setup_opens_only_when_nothing_but_this_computer_was_tried() {
         let url = |raw: &str| Url::parse(raw).expect("url");
         let local = Endpoints {
-            entry: url("http://127.0.0.1:8280/"),
+            entry: url("http://127.0.0.1:8290/"),
         };
         let legacy = Endpoints {
             entry: url("http://localhost:3000/"),
         };
         let remote = Endpoints {
-            entry: url("http://10.0.0.9:8280/"),
+            entry: url("http://10.0.0.9:8290/"),
         };
         let page = |primary: &Endpoints, fallbacks: &[Url], desktop| {
             FailurePage::of(primary, fallbacks, desktop).url(EntryFailure::Unreachable)

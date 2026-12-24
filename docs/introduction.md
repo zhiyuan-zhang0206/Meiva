@@ -236,9 +236,10 @@ Every machine runs the same stack, and any host's web console shows the whole cl
 
 ```mermaid
 flowchart LR
-    User([Browser / CLI / MCP client]) -->|HTTP + SSE :8280| H1
+    Browser([Browser / app]) -->|HTTP + SSE :8290| W1
+    User([CLI / MCP client]) -->|HTTP + SSE :8280| H1
     subgraph A[Machine A]
-        H1[Agent host] -->|proxies| W1[Web console<br/>Next.js :8290]
+        W1[Web console<br/>Next.js :8290] -->|forwards /api| H1[Agent host]
         H1 <-->|only writer| D1[(SQLite<br/>host.db + one agent.db per agent)]
         H1 <-->|Agent Runtime Protocol| R1[Harness<br/>Meiva · Claude Code · Codex · Antigravity]
     end

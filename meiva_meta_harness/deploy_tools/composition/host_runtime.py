@@ -172,7 +172,6 @@ def _browser_listener(
     home: Path,
     token_digest: str,
     commit_sha: str | None = None,
-    web_upstream_port: int | None = None,
 ) -> BrowserListenerConfig | None:
     if args.browser_port is None:
         return None
@@ -191,7 +190,6 @@ def _browser_listener(
         tls_cert_file=args.browser_tls_cert_file,
         tls_key_file=args.browser_tls_key_file,
         commit_sha=commit_sha,
-        web_upstream_port=web_upstream_port,
         public_port=args.public_port,
     )
 
@@ -297,11 +295,6 @@ def _serve(
             home=home,
             token_digest=token_digest,
             commit_sha=image.sha,
-            web_upstream_port=(
-                args.web_upstream_port
-                if args.web_upstream_port is not None
-                else config.web_upstream_port
-            ),
         )
         timezone_name = zone_name(system_timezone)
         external_environment = external_cli_base_environment(
