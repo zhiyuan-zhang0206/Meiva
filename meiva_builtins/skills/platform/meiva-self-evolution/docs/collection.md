@@ -3,8 +3,10 @@
 `collect.py` builds the dataset that feeds the loop described on the
 [skill page](meiva-self-evolution.md). It reads through the `meiva` CLI only:
 `meiva agents ls` names every Agent in the cluster, and
-`meiva agents timeline` is paged from the start for each Agent that was active
-since the window opened. An Agent whose label starts with `TEST-` is left out
+`meiva agents timeline` is paged from the start for each Agent whose
+`last_active_at` is not before the window. An Agent listed without one is read
+too, since that does not say it did nothing. The rest are counted in
+`inactive_agents`, which is no gap. An Agent whose label starts with `TEST-` is left out
 unless `--agent` names it.
 
 Parent: [meiva-self-evolution skill — Mining regressions from real runs](meiva-self-evolution.md).

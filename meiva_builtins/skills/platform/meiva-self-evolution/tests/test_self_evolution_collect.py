@@ -58,7 +58,7 @@ class _Meiva:
         if arguments[1] == "ls":
             rows = [
                 _row("1", _A),
-                _row("-", _B),
+                _row("-", _B, active="-"),
                 _row("3", _OLD, active="2025-12-01T00:00:00+00:00"),
                 _row("4", _TEST, label="TEST-probe"),
             ]
@@ -93,7 +93,8 @@ def test_reads_every_active_agents_whole_timeline(tmp_path: Path) -> None:
         "assistant_message",
     ]
     assert [c[4] for c in meiva.calls[1:]] == ["0", "1", "0", "1"]
-    assert (coverage["agents_read"], coverage["test_agents_excluded"]) == (2, 1)
+    left_out = (coverage["inactive_agents"], coverage["test_agents_excluded"])
+    assert (coverage["agents_read"], left_out) == (2, (1, 1))
     for path in (tmp_path / "self_evolution" / "dataset").iterdir():
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
