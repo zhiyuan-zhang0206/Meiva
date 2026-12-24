@@ -68,6 +68,10 @@ first claim creates the Agent and its workspace, and binds the session, in one
 stateless: it issues no session ID, so a Host restart needs no reconnect. Tools
 that act as an Agent are refused until its session has claimed it.
 
+A session the Host runs already is an Agent, and one native session belongs to
+one Agent. A claim that names it is refused with that Agent's UUID, and the
+Agent uses its Meiva SDK instead.
+
 The registry exposes the collaboration tools, `display_to_user`, `get_inbox`
 and `ack_inbox`. The machine's [Bridge](../../external_bridge/README.md)
 delivers messages and projects the session over `/bridge/v1` with the same
