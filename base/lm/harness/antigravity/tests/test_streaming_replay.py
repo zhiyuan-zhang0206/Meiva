@@ -7,8 +7,11 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.arp.events import (
+    AckSignal,
     ArpEvent,
     AssistantText,
+    InputInContext,
+    InputLost,
     ReasoningDelta,
     ReasoningText,
     TextDelta,
@@ -25,6 +28,7 @@ from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.fake_replay import STREAMING
 from base.lm.harness.antigravity.tests.support import (
     input_row,
+    sent_request,
     start,
     streaming_session,
 )
@@ -799,4 +803,68 @@ def test_pending_text_consumption_respects_boundaries_whitespace_and_crlf() -> N
     after_rem = deque([_chunk("all"), _chunk("  \r\n"), _chunk("Next")])
     assert PlannerRowCodec.consume_pending_text(after_rem, "all") and list(after_rem) == [
         _chunk("Next")
+    ]
+
+
+def _event_order(events: list[ArpEvent]) -> list[str]:
+    """The inputs, replies and calls of a turn in the order the host receives them."""
+    order: list[str] = []
+    for event in events:
+        match event:
+            case InputInContext(key=key):
+                order.append(key)
+            case AssistantText(text=text):
+                order.append(text)
+            case ToolUse(name=name):
+                order.append(name)
+            case InputLost(key=key):
+                order.append(f"lost {key}")
+            case _:
+                pass
+    return order
+
+
+@pytest.mark.parametrize("observer", ["poll", "usage", "echo", "result"])
+def test_each_input_is_acknowledged_between_the_output_before_and_after_it(
+    tmp_path: Path, observer: str
+) -> None:
+    """The record already holds all of a turn when it is read: the first message, its call, a
+    message that joined the running turn, and the reply to that one."""
+    session, turn, emitted, record = streaming_session(tmp_path, key="first")
+    turn.requires_output_attribution = turn.record_input_links = True
+    turn.register_request(2, "joined")
+    assert session._projection is not None
+    session._projection.keys.append("joined")
+    for key in turn.keys:
+        session._ledger = session._ledger.sent(key).scoped(key, turn.ticket.turn_id)
+        session._apply(session._ledger.received(key, AckSignal.WEAK))
+    args: dict[str, object] = {"Path": str(tmp_path / "a")}
+    joined = sent_request(record, "joined", "more")
+    rows: tuple[dict[str, object], ...] = (
+        {**_planner("Reading.", 10), "tool_calls": [{"name": "read_file", "args": args}]},
+        {"type": "USER_INPUT", "status": "DONE", "content": joined},
+        _planner("Both done.", 20),
+    )
+    for row in rows:
+        _append_row(record, row)
+    _feed(session, _chunk("Reading."), _tool_frame("call-1", "read_file", args))
+    session._handle_update(_chunk("Both done."))
+    assert _event_order(_drain_events(session, emitted)) == []
+
+    match observer:
+        case "poll":
+            session._watch_output()
+        case "usage":
+            session._handle_update(_usage_update(30))
+        case "echo":
+            session._handle_update({"sessionUpdate": "user_message_chunk"})
+        case _:
+            session._handle_prompt_result(2, {"result": {"stopReason": "end_turn"}})
+
+    assert _event_order(_drain_events(session, emitted)) == [
+        "first",
+        "Reading.",
+        "read_file",
+        "joined",
+        "Both done.",
     ]

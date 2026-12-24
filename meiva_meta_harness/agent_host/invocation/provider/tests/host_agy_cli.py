@@ -95,6 +95,9 @@ def _live_work_prompt(record: Path, req: int, home: Path, prompt: str) -> None:
     next_step = 3
     if (home / "burst-agy-work").exists():
         next_step = _live_work_burst(record, next_step)
+    if (home / "join-agy-work").exists():
+        (home / "agy-work-joinable").touch()
+        req, next_step = _joined_prompt(record, req, next_step)
     _wait_for_marker(home / "release-agy-work-turn")
     answer = "MEIVA_DISPLAY_TO_USER\nfixture AGY final reply"
     _append_rows(
@@ -111,6 +114,31 @@ def _live_work_prompt(record: Path, req: int, home: Path, prompt: str) -> None:
     )
     _updated("agent_message_chunk", content={"type": "text", "text": answer})
     _frame({"id": req, "result": {"stopReason": "end_turn"}})
+
+
+def _joined_prompt(record: Path, first: int, step: int) -> tuple[int, int]:
+    """Take a prompt that joins the running turn, right after one more note of the first one."""
+    joined = cast(dict[str, object], json.loads(sys.stdin.readline()))
+    if joined.get("method") != "session/prompt":
+        raise ValueError("expected a prompt that joins the running turn")
+    params = cast(dict[str, list[dict[str, str]]], joined["params"])
+    text = "".join(item["text"] for item in params["prompt"] if item.get("type") == "text")
+    note = "MEIVA_HIDE_FROM_USER\nfixture note before the joined message"
+    model = {"type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE"}
+    _append_rows(
+        record,
+        {**model, "step_index": step, "content": note, "input_tokens": 10, "output_tokens": 4},
+        {
+            "step_index": step + 1,
+            "type": "USER_INPUT",
+            "source": "USER_EXPLICIT",
+            "status": "DONE",
+            "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>",
+        },
+    )
+    _updated("agent_message_chunk", content={"type": "text", "text": note})
+    _frame({"id": first, "result": {"stopReason": "end_turn"}})
+    return cast(int, joined["id"]), step + 2
 
 
 def _live_work_burst(record: Path, step: int) -> int:

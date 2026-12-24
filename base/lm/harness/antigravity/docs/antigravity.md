@@ -85,6 +85,14 @@ Application visibility must still be evaluated for that block.
 Restored foreground text can be displayed from the record. Publication after
 admission requires separate reply evidence or a verified record opening.
 
+The transcript is the only proof that the model took an input, and it holds the
+input before the output it led to. Output frames can wait for the row that names
+their owner, so one read of the transcript can release several inputs and their
+output together. The adapter releases them in the order of the transcript: an
+input is acknowledged (`InputInContext`) right before the first output recorded
+after it, and an input that joined a running turn after the output recorded
+before it. Every read of the transcript during a turn goes through this one step.
+
 ## Interrupt and permission handling
 
 `session/cancel` is a notification. The matching `cancelled` result confirms the

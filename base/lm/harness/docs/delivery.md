@@ -58,6 +58,10 @@ one that arrives after a later generation began.
 | `InterruptConfirmed(turn_id)` | The harness reported the turn interrupted. |
 
 A turn ending does not settle an input: only `InputInContext`, `InputRejected` or `InputLost` does.
+
+The order of events is the order of the timeline: the host puts a message at the end when its
+`InputInContext` arrives. A harness emits it before any output the input led to, and after the
+output that came before an input that joined a running turn.
 A harness-started turn is a first-class turn: its text, tools and end are attributed to it, never to
 a neighbouring turn, and an input delivered meanwhile is handed to that turn or refused, never started beside it.
 
