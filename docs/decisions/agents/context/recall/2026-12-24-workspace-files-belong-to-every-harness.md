@@ -28,8 +28,8 @@ it alone, so it is kept short enough for a client that cuts server instructions.
 **After a compaction the first request is to compare `to_user.md` with the work.** That is when the Agent
 has just lost the detail and the document is most likely behind.
 
-**A displayed message has a limit: five sentences, without headings or tables.** The rule is on by default
-and says what goes in `to_user.md` instead. "A few sentences" left replies about twice as long.
+**A displayed message holds the conclusion and what the user has to do.** The rule on length is on by
+default. It says what goes in `to_user.md` or in a linked file instead.
 
 **After a wake that was not the human's, three cases are shown**: something they asked for is finished or
 what keeps them waiting is found, something they rely on failed or changed, and an urgent risk or a step
@@ -47,6 +47,9 @@ only they can take. The rule names what is not a result.
 - **More conditions in the rule on visible messages.** The old rule had them and did not hold.
 - **"When unsure, hide" and "only a final result".** In a replay of real wakes they also hid the cause of a
   failure the user was waiting for.
+
+- **A fixed limit of five sentences, without headings or tables.** It gave the shortest replies in the
+  replay. The project owner did not want a fixed limit.
 
 ## Consequences
 

@@ -29,12 +29,11 @@ _KEEP_IT_SIMPLE = (
 
 _REPLY_LENGTH = (
     "# Keep replies short\n\n"
-    "A displayed message holds the conclusion and what the user has to do, in five sentences or "
-    f"fewer, without headings or tables. Next steps and other work go in `{DOCUMENT_FILENAME}`; "
-    "evidence, CI links, commit hashes and code paths go in a file you link, or stay hidden. Answer "
-    "a question directly, and leave out what they did not ask unless it changes a decision of "
-    "theirs. Explain a term or number they have not met before you use it. Write more when they ask "
-    "for more."
+    "A displayed message holds the conclusion and what the user has to do. Next steps and other work "
+    f"go in `{DOCUMENT_FILENAME}`; evidence, CI links, commit hashes and code paths go in a file you "
+    "link, or stay hidden. Answer a question directly, and leave out what they did not ask unless it "
+    "changes a decision of theirs. Explain a term or number they have not met before you use it. "
+    "Write more when they ask for more."
 )
 
 _ACTION_CAUTION = (
