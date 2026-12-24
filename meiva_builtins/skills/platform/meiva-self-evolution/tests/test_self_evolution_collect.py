@@ -13,7 +13,7 @@ collect = cast(Any, load_skill_script("platform", "meiva-self-evolution", "scrip
 mine = cast(Any, load_skill_script("platform", "meiva-self-evolution", "scripts", "mine.py"))
 
 _NOW = datetime(2026, 1, 15, tzinfo=UTC)
-_A, _B, _OLD, _TEST = (f"0190a000-0000-7000-8000-00000000000{n}" for n in range(1, 5))
+_A, _B, _OLD, _TEST, _NONE = (f"0190a000-0000-7000-8000-00000000000{n}" for n in range(1, 6))
 _HEADER = "alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at"
 
 
@@ -58,9 +58,10 @@ class _Meiva:
         if arguments[1] == "ls":
             rows = [
                 _row("1", _A),
-                _row("-", _B, active="-"),
+                _row("-", _B),
                 _row("3", _OLD, active="2025-12-01T00:00:00+00:00"),
                 _row("4", _TEST, label="TEST-probe"),
+                _row("5", _NONE, active="-"),
             ]
             err = f"incomplete: {self.silent}\n" if self.silent else ""
             return collect.Reply(0, "\n".join([_HEADER, *rows]) + "\n", err)
@@ -94,7 +95,7 @@ def test_reads_every_active_agents_whole_timeline(tmp_path: Path) -> None:
     ]
     assert [c[4] for c in meiva.calls[1:]] == ["0", "1", "0", "1"]
     left_out = (coverage["inactive_agents"], coverage["test_agents_excluded"])
-    assert (coverage["agents_read"], left_out) == (2, (1, 1))
+    assert (coverage["agents_read"], left_out) == (2, (2, 1))
     for path in (tmp_path / "self_evolution" / "dataset").iterdir():
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
 

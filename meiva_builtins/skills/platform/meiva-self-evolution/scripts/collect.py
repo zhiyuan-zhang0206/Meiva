@@ -147,16 +147,12 @@ class Chosen(NamedTuple):
 
 
 def _choose(agents: Sequence[Listed], start: datetime, wanted: set[str]) -> Chosen:
-    """The agents whose timelines can hold work of the window, and how many were left out.
-
-    Only a last activity before the window rules one out. An agent with none listed (`-`) has no
-    turn record or an unreadable one, which does not say it did nothing, so it is read.
-    """
+    """Every Host records every Agent's turns, so no turn since `start` means nothing to collect."""
     asked = [listed for listed in agents if not wanted or wanted & _names(listed.subject)]
     active = [
         listed.subject
         for listed in asked
-        if listed.last_active_at is None or listed.last_active_at >= start
+        if listed.last_active_at is not None and listed.last_active_at >= start
     ]
     real = [s for s in active if wanted or not (s.label_text or "").startswith(TEST_PREFIX)]
     return Chosen(real, len(asked) - len(active), len(active) - len(real))
