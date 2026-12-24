@@ -3,9 +3,8 @@
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from sqlite3 import Connection
-from sqlite3 import Error as SQLiteError
-from typing import Literal
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -21,16 +20,10 @@ from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
 )
-from meiva_meta_harness.storage.schemas.runtime_changes import RUNTIME_CHANGES_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
-from ...capabilities.user.contracts import (
-    HarnessTransition,
-    PendingRuntime,
-    RuntimePin,
-    StoredRuntimePin,
-)
-from ...config import AgentConfig, NodeConfig, StrictJSON
+from ...capabilities.user.contracts import PendingRuntime, StoredRuntimePin
+from ...config import AgentConfig, NodeConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,39 +42,25 @@ class SavedRuntime:
     change: OpenChange | None = None
 
 
-# A self-restart that waited when its Host was still on a release that kept it next to the pin.
-class _QueuedRestart(StrictJSON):
-    target: RuntimePin
-    transition: HarnessTransition
-
-
-class _QueuedRuntime(StrictJSON):
-    pin: StoredRuntimePin | None
-    restart: _QueuedRestart
-
-    def change(self) -> PendingRuntime:
-        transition = self.restart.transition
-        return PendingRuntime(
-            revision=transition.decided_at.isoformat(),
-            target=self.restart.target,
-            transition=transition,
-            handing_over=True,
-        )
-
-
-_STORED_PIN: TypeAdapter[StoredRuntimePin | _QueuedRuntime] = TypeAdapter(
-    StoredRuntimePin | _QueuedRuntime
-)
-# `null` stands for the birth settings.
-_PIN: TypeAdapter[StoredRuntimePin | None] = TypeAdapter(StoredRuntimePin | None)
-_CHANGE_ROWS = TypeAdapter(list[tuple[str, str, str, str | None, str | None]])
+_PIN_ROWS = TypeAdapter(list[tuple[str, str | None, int]])
+_CHANGE_ROWS = TypeAdapter(list[tuple[str, str, str | None]])
 
 
 class RuntimeConflictError(ValueError): ...
 
 
-def _stored(pin: StoredRuntimePin | None) -> str | None:
-    return None if pin is None else pin.model_dump_json()
+def _read_pin(text: str | None) -> StoredRuntimePin | None:
+    return None if text is None else StoredRuntimePin.model_validate_json(text)
+
+
+def _read_change(agent: str, text: str, refused: str | None) -> OpenChange:
+    """A change that cannot be read is one that is refused: the Agent is told and goes on."""
+    try:
+        return OpenChange(PendingRuntime.model_validate_json(text), refused)
+    except ValidationError:
+        logger.error("The saved change of Agent {} cannot be read", agent)
+        change = PendingRuntime(revision=sha256(text.encode()).hexdigest(), target=None)
+        return OpenChange(change, refused or "What was saved cannot be read.")
 
 
 def entry_on(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
@@ -112,72 +91,32 @@ class RuntimeStore:
         self.entries = entries
         node = writes.node
         self.database = node.host_db.with_name("runtime-overrides.sqlite3")
-        self.changes = node.host_db.with_name("runtime-changes.sqlite3")
         with node.commit_gate:
             RUNTIME_OVERRIDES_DB.ensure(self.database, darwin=node.darwin, timeout_s=node.timeout_s)
-            RUNTIME_CHANGES_DB.ensure(self.changes, darwin=node.darwin, timeout_s=node.timeout_s)
         self.saved: dict[UUID, SavedRuntime] = {}
+        self.unreadable: dict[UUID, str] = {}
         self.running: Callable[[UUID], bool] | None = None
 
     def load(self) -> None:
+        """Settings that cannot be read keep their Agent alone from starting (`effective`)."""
         node = self.writes.node
         with (
             node.commit_gate,
             RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=node.timeout_s) as conn,
         ):
             cursor = conn.execute("SELECT agent, pin, switched FROM host_runtime_overrides")
-            rows = TypeAdapter(list[tuple[str, str | None, int]]).validate_python(
-                object_of(cursor.fetchall), strict=True
-            )
-        with (
-            node.commit_gate,
-            RUNTIME_CHANGES_DB.read(self.changes, timeout_s=node.timeout_s) as conn,
-        ):
-            cursor = conn.execute(
-                "SELECT agent, change, replaces, becomes, refused FROM host_runtime_changes"
-            )
+            pins = _PIN_ROWS.validate_python(object_of(cursor.fetchall), strict=True)
+            cursor = conn.execute("SELECT agent, change, refused FROM host_runtime_changes")
             changes = _CHANGE_ROWS.validate_python(object_of(cursor.fetchall), strict=True)
-        for agent, text, switched in rows:
-            self.saved[UUID(agent)] = self._read(UUID(agent), text, switched=bool(switched))
-        for agent, text, replaces, becomes, refused in changes:
-            self._take_up(UUID(agent), text, replaces, becomes, refused)
-
-    def _read(self, agent: UUID, text: str | None, *, switched: bool) -> SavedRuntime:
-        """The settings an Agent has; a self-restart queued next to them moves to its own file."""
-        stored = None if text is None else _STORED_PIN.validate_json(text)
-        if not isinstance(stored, _QueuedRuntime):
-            return SavedRuntime(stored, switched)
-        change = stored.change()
-        self._write_change(agent, change, replaces=stored.pin)
-        self._write_pin(agent, stored.pin, switched=switched)
-        return SavedRuntime(stored.pin, switched, OpenChange(change))
-
-    # meiva:note
-    # What became of a change when the last Host ended. A refusal is final. Otherwise the settings the
-    # Agent has decide: those the change was to bring, so it was made and only its row is left over;
-    # those it was asked for on top of, so it still waits; others, so the Agent was configured by a Host
-    # on an older release meanwhile, and that was the later word.
-    def _take_up(
-        self, agent: UUID, text: str, replaces: str, becomes: str | None, refused: str | None
-    ) -> None:
-        saved = self.saved.get(agent, SavedRuntime(None, switched=False))
-        if saved.change is not None:
-            return
-        try:
-            change = PendingRuntime.model_validate_json(text)
-            before = _PIN.validate_json(replaces)
-            after = None if becomes is None else (_PIN.validate_json(becomes),)
-        except ValidationError:
-            # A later release wrote it. The Host and the Agent do without it.
-            logger.error("The waiting change of Agent {} cannot be read by this release", agent)
-            return
-        self.saved[agent] = replace(saved, change=OpenChange(change, refused))
-        if refused is not None:
-            return
-        if after == (saved.pin,):
-            self.settle(agent)
-        elif saved.pin != before:
-            self.refuse(agent, "You were configured again after they were saved.")
+        for agent, text, switched in pins:
+            try:
+                self.saved[UUID(agent)] = SavedRuntime(_read_pin(text), bool(switched))
+            except ValidationError as error:
+                self.unreadable[UUID(agent)] = f"its saved settings cannot be read: {error}"
+        for agent, text, refused in changes:
+            if UUID(agent) not in self.unreadable:
+                saved = self._saved(UUID(agent))
+                self.saved[UUID(agent)] = replace(saved, change=_read_change(agent, text, refused))
 
     def row(self, agent: UUID) -> tuple[str | None, bool] | None:
         """This Agent's saved runtime as stored, for the Host it moves to."""
@@ -197,15 +136,14 @@ class RuntimeStore:
     def adopt(self, agent: UUID, row: tuple[str | None, bool] | None) -> None:
         """Take over the saved runtime an Agent had on the Host it moved from."""
         text, switched = row or (None, False)
-        self._discard(agent)
-        saved = self._read(agent, text, switched=switched)
-        self._write_pin(agent, saved.pin, switched=switched)
-        self.saved[agent] = saved
+        saved = SavedRuntime(_read_pin(text), switched)
+        with self.writes.node.commit_gate:
+            self._put(agent, saved)
 
     def forget(self, agent: UUID) -> None:
-        self._discard(agent)
-        self._write_pin(agent, None, switched=False)
-        _ = self.saved.pop(agent, None)
+        with self.writes.node.commit_gate:
+            self._put(agent, SavedRuntime(None, switched=False))
+            _ = self.saved.pop(agent, None)
 
     def switched_agents(self) -> frozenset[UUID]:
         return frozenset(agent for agent, saved in self.saved.items() if saved.switched)
@@ -226,6 +164,9 @@ class RuntimeStore:
         return None if previous is None else previous.result
 
     def effective(self, agent: UUID, pin: StoredRuntimePin | None) -> AgentConfig:
+        if (why := self.unreadable.get(agent)) is not None:
+            # On its birth settings it might run on the wrong harness.
+            raise ValueError(why)
         base = self.entries[agent]
         if pin is None:
             return base
@@ -276,86 +217,60 @@ class RuntimeStore:
         return None if opened is None or opened.refused is not None else opened.change
 
     def queue(self, agent: UUID, change: PendingRuntime) -> None:
-        """Keep a change until the turn ends, in place of one that is not over."""
-        self.writes.require_not_moving(agent)
-        saved = self.saved.get(agent, SavedRuntime(None, switched=False))
-        self._write_change(agent, change, replaces=saved.pin)
-        self.saved[agent] = replace(saved, change=OpenChange(change))
+        """Keep a change until the turn ends, in place of the one that waits."""
+        self._store(agent, replace(self._saved(agent), change=OpenChange(change)))
 
     def refuse(self, agent: UUID, reason: str) -> None:
         """Decide that the change that waits is not made. It is over once the Agent was told."""
-        saved = self.saved[agent]
-        if saved.change is None:
+        change = self.waiting(agent)
+        if change is None:
             raise ValueError(f"No change of Agent {agent} waits")
-        self._mark(agent, "refused", reason)
-        self.saved[agent] = replace(saved, change=replace(saved.change, refused=reason))
+        self._store(agent, replace(self._saved(agent), change=OpenChange(change, reason)))
 
     def settle(self, agent: UUID) -> None:
         """Nothing is left to do for the change."""
-        self._discard(agent)
-        self.saved[agent] = replace(self.saved[agent], change=None)
+        self._store(agent, replace(self._saved(agent), change=None))
+
+    def save(self, agent: UUID, pin: StoredRuntimePin | None, *, switched: bool) -> None:
+        """Set what an Agent runs on. The change that waits is made by this."""
+        self._store(agent, SavedRuntime(pin, switched or self._saved(agent).switched))
+
+    def _saved(self, agent: UUID) -> SavedRuntime:
+        return self.saved.get(agent, SavedRuntime(None, switched=False))
 
     # meiva:note
-    # Set what an Agent runs on; a change that waits is made by this. The write of the pin alone
-    # decides whether it happened. The row says before what the pin is going to be, so that a row which
-    # is left over is known as one, and an older one is gone before the settings can come back to those
-    # it was asked for on top of. A refusal the Agent was not told of yet stays.
-    def save(self, agent: UUID, pin: StoredRuntimePin | None, *, switched: bool) -> None:
-        self.writes.require_not_moving(agent)
-        previous = self.saved.get(agent, SavedRuntime(None, switched=False))
-        switched = switched or previous.switched
-        made = self.waiting(agent) is not None
-        if made:
-            self._mark(agent, "becomes", _PIN.dump_json(pin).decode())
-        elif previous.change is None:
-            self._discard(agent)
-        self._write_pin(agent, pin, switched=switched)
-        self.saved[agent] = SavedRuntime(pin, switched, None if made else previous.change)
-        if made:
-            try:
-                self._discard(agent)
-            except (OSError, SQLiteError):
-                logger.opt(exception=True).warning(
-                    "The change of Agent {} was made; its row is left over", agent
-                )
+    # The gate is the one under which a move stops the writes of an Agent (`HostLocalWrites.pause`).
+    # What the move reads in `saved` after that is therefore the last word.
+    def _store(self, agent: UUID, saved: SavedRuntime) -> None:
+        with self.writes.node.commit_gate:
+            self.writes.require_not_moving(agent)
+            self._put(agent, saved)
 
-    def _write_changes(self) -> AbstractContextManager[Connection]:
-        node = self.writes.node
-        return RUNTIME_CHANGES_DB.write(self.changes, darwin=node.darwin, timeout_s=node.timeout_s)
-
-    def _write_change(
-        self, agent: UUID, change: PendingRuntime, *, replaces: StoredRuntimePin | None
-    ) -> None:
-        with self.writes.node.commit_gate, self._write_changes() as conn:
-            _ = conn.execute(
-                "INSERT INTO host_runtime_changes (agent, change, replaces) VALUES (?, ?, ?) "
-                "ON CONFLICT(agent) DO UPDATE SET change = excluded.change, "
-                "replaces = excluded.replaces, becomes = NULL, refused = NULL",
-                (str(agent), change.model_dump_json(), _PIN.dump_json(replaces).decode()),
-            )
-
-    def _mark(self, agent: UUID, column: Literal["becomes", "refused"], value: str) -> None:
-        with self.writes.node.commit_gate, self._write_changes() as conn:
-            _ = conn.execute(
-                f"UPDATE host_runtime_changes SET {column} = ? WHERE agent = ?",  # noqa: S608
-                (value, str(agent)),
-            )
-
-    def _discard(self, agent: UUID) -> None:
-        with self.writes.node.commit_gate, self._write_changes() as conn:
-            _ = conn.execute("DELETE FROM host_runtime_changes WHERE agent = ?", (str(agent),))
-
-    def _write_pin(self, agent: UUID, pin: StoredRuntimePin | None, *, switched: bool) -> None:
-        with self.writes.node.commit_gate, self._write() as conn:
-            if pin is None and not switched:
+    def _put(self, agent: UUID, saved: SavedRuntime) -> None:
+        """Replace all that is stored for an Agent, in one transaction."""
+        pin, change = saved.pin, saved.change
+        with self._write() as conn:
+            if pin is None and not saved.switched:
                 _ = conn.execute(
                     "DELETE FROM host_runtime_overrides WHERE agent = ?", (str(agent),)
                 )
             else:
                 _ = conn.execute(
-                    """
-                    INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, ?, ?)
-                    ON CONFLICT(agent) DO UPDATE SET pin = excluded.pin, switched = excluded.switched
-                """,
-                    (str(agent), _stored(pin), int(switched)),
+                    "INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, ?, ?) "
+                    "ON CONFLICT(agent) DO UPDATE SET pin = excluded.pin, switched = excluded.switched",
+                    (
+                        str(agent),
+                        None if pin is None else pin.model_dump_json(),
+                        int(saved.switched),
+                    ),
                 )
+            if change is None:
+                _ = conn.execute("DELETE FROM host_runtime_changes WHERE agent = ?", (str(agent),))
+            else:
+                _ = conn.execute(
+                    "INSERT INTO host_runtime_changes (agent, change, refused) VALUES (?, ?, ?) "
+                    "ON CONFLICT(agent) DO UPDATE SET change = excluded.change, "
+                    "refused = excluded.refused",
+                    (str(agent), change.change.model_dump_json(), change.refused),
+                )
+        self.saved[agent] = saved

@@ -340,7 +340,20 @@ update can leave the old Host quiesced). Unload and delete the plist of any side
 that the previous release does not contain, or launchd keeps restarting it. A
 schema-changing release needs the
 matching database copy taken before the update; see
-[disaster recovery](data/disaster-recovery.md). If stage runs out of space, free space outside the
+[disaster recovery](data/disaster-recovery.md).
+
+`state/runtime-overrides.sqlite3` needs no copy. A release that knows only version 1 of it refuses to
+start; while the Host is stopped, take it back:
+
+```bash
+sqlite3 -bail <host_home>/state/runtime-overrides.sqlite3 \
+  "BEGIN IMMEDIATE; DROP TABLE host_runtime_changes; PRAGMA user_version = 1; COMMIT;"
+```
+
+That gives up the setting changes that wait for the end of a turn. What the Agents run on and their
+messages stay. The next update migrates it again.
+
+If stage runs out of space, free space outside the
 release tree and try again.
 
 Merging a PR does not deploy it.

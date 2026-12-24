@@ -267,6 +267,8 @@ class SourceHost:
             self._require_settled(agent)
             stopped = await asyncio.to_thread(self.shells.stop_all, agent)
             await asyncio.to_thread(writes.pause, agent)
+            # From here on none can be saved any more; one saved until now was not packed.
+            self._require_settled(agent)
             notice = moved_notice(
                 source=self._node,
                 target=target_node,
@@ -301,7 +303,10 @@ class SourceHost:
             self.workers.resume(agent)
 
     def _require_settled(self, agent: UUID) -> None:
-        if self.workers.harness.store.open_change(agent) is not None:
+        store = self.workers.harness.store
+        if (why := store.unreadable.get(agent)) is not None:
+            raise MoveRefusedError(why)
+        if store.open_change(agent) is not None:
             raise MoveRefusedError(
                 "new settings are saved for it and apply when its turn ends; move it after that"
             )

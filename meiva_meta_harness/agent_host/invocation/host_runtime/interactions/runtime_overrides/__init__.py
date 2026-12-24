@@ -367,6 +367,7 @@ class RuntimeHarnesses:
         async with self._change_lock(agent):
             if self._basis(agent) != basis:
                 return False
+            await self._tell_refusal(agent)
             change = self._change(
                 agent, request, basis.harness, reason=reason, handing_over=handing_over
             )
@@ -417,7 +418,10 @@ class RuntimeHarnesses:
                 except (RuntimeConflictError, NotCurrentHostError, OSError, SQLiteError) as error:
                     self._report(agent, error)
                     return False
-            await self._tell_refusal(agent)
+            try:
+                await self._tell_refusal(agent)
+            except (NotCurrentHostError, OSError, SQLiteError) as error:
+                logger.warning("The refused change of Agent {} is not over yet: {}", agent, error)
         return True
 
     async def _make(self, agent: UUID, change: PendingRuntime, roster: dict[UUID, Harness]) -> None:
@@ -437,7 +441,8 @@ class RuntimeHarnesses:
             self._show_waiting(agent)
 
     async def _tell_refusal(self, agent: UUID) -> None:
-        """Tell the Agent of a change that was refused; its timeline shows it too."""
+        """Tell the Agent of a change that was refused; its timeline shows it too. Until that is
+        stored no other change takes its place."""
         opened = self.store.open_change(agent)
         if opened is None or opened.refused is None:
             return
@@ -453,11 +458,8 @@ class RuntimeHarnesses:
             # An Agent that ended its turn for its successor has to go on by itself.
             payload_json=None if opened.change.handing_over else QUIET_NOTICE_PAYLOAD,
         )
-        try:
-            _ = await asyncio.to_thread(self.store.writes.store_notice, notice)
-            await asyncio.to_thread(self.store.settle, agent)
-        except (NotCurrentHostError, OSError, SQLiteError) as error:
-            logger.warning("The refused change of Agent {} is not over yet: {}", agent, error)
+        _ = await asyncio.to_thread(self.store.writes.store_notice, notice)
+        await asyncio.to_thread(self.store.settle, agent)
 
     def _report(self, agent: UUID, error: Exception) -> None:
         problem = str(error) or type(error).__name__
@@ -531,6 +533,7 @@ class RuntimeHarnesses:
                     async with self._change_lock(agent):
                         if self._basis(agent) != basis:
                             return False
+                        await self._tell_refusal(agent)
                         change = self._change(
                             agent, request, basis.harness, reason=reason, handing_over=False
                         )

@@ -193,7 +193,7 @@ outgoing turn ends. New messages wait for the successor from then on.
 ### A change during a turn
 
 A change asked for while a turn runs, by the user or by the Agent itself, never touches that
-turn. The Host checks it at once, stores it in `runtime-changes.sqlite3` and applies it when the
+turn. The Host checks it at once, stores it next to the present settings and applies it when the
 turn ends, before it takes the next input. It survives a Host restart.
 
 - There is one waiting change per Agent, and the last request wins. A request that names no harness
@@ -210,9 +210,9 @@ turn ends, before it takes the next input. It survives a Host restart.
 - Until its change is over an Agent does not move to another Host; the move is refused and says so.
 - If the change cannot be stored, the next turn waits and the Host tries again;
   `pending_runtime.problem` and the Host log say why.
-- A Host on a release without waiting changes does not read that file and runs the Agents on their
-  present settings. Back on this release the change applies, unless the Agent was configured
-  meanwhile: then it is given up with the same notice.
+- A release without waiting changes cannot open the database they are in. Going back to one gives up
+  the changes that wait and keeps the present settings
+  ([runbook](../../../../docs/conventions/runbook.md), Manual recovery).
 
 [Subscription balances](../../../agent_host/invocation/docs/subscription-balances.md)
 are available to operators in Host status. Provider turn failures appear in

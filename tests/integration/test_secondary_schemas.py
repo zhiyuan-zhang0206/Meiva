@@ -8,7 +8,6 @@ import pytest
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
 from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
-from meiva_meta_harness.storage.schemas.runtime_changes import RUNTIME_CHANGES_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
 
@@ -46,16 +45,10 @@ from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
             "runtime-overrides.sqlite3",
             RUNTIME_OVERRIDES_DB,
             [
-                ("index", "sqlite_autoindex_host_runtime_overrides_1"),
-                ("table", "host_runtime_overrides"),
-            ],
-        ),
-        (
-            "runtime-changes.sqlite3",
-            RUNTIME_CHANGES_DB,
-            [
                 ("index", "sqlite_autoindex_host_runtime_changes_1"),
+                ("index", "sqlite_autoindex_host_runtime_overrides_1"),
                 ("table", "host_runtime_changes"),
+                ("table", "host_runtime_overrides"),
             ],
         ),
         (
@@ -72,7 +65,7 @@ def test_secondary_schema_contract(
     schema.ensure(database, darwin=False, timeout_s=0)
 
     with schema.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (schema.version,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert (
             conn.execute("SELECT type, name FROM sqlite_schema ORDER BY type, name").fetchall()
@@ -94,7 +87,7 @@ def test_secondary_schema_contract(
         _ = conn.execute("PRAGMA user_version = 0")
     before = database.read_bytes()
 
-    error = "SQLite schema version 0, expected 1"
+    error = f"SQLite schema version 0, expected {schema.version}"
     with pytest.raises(SchemaVersionError, match=error):
         schema.ensure(database, darwin=False, timeout_s=0)
     with pytest.raises(SchemaVersionError, match=error), schema.read(database, timeout_s=0):

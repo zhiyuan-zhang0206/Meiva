@@ -28,28 +28,25 @@ for the other, through two code paths.
     crash between the note and the switch does not write it twice, and a new letter is a new note.
 - Nothing runs on settings that are not stored: the launch configuration is built before and put in
   place after.
-- One write decides each outcome, and what follows it is only cleaning up. A change is made by the
-  write of the settings, and refused by the write of the reason on its row. A failure before that
-  write leaves the change waiting; one after it holds no turn and changes no outcome. Two files share
-  no transaction, so the row says what the settings were and, just before they are written, what
-  they are going to be. A Host that starts compares the settings with both: the first, and the change
-  still waits; the second, and it was made; neither, and the Agent was configured by an older
-  Host. A row that is left over is deleted before the settings are written again, or a return to the
-  earlier settings would bring the change back.
+- The settings, the waiting change and the reason why it is refused are rows of one database,
+  `runtime-overrides.sqlite3`, and everything that is stored for an Agent is replaced in one
+  transaction. A change was made, waits or is refused; no crash and no failed write leaves anything
+  between these, and a Host that starts has nothing to compare or clean up.
 - A reason on the row is final. The change is not judged again, the notice is repeated under the same
-  key until it is stored, and turns go on meanwhile.
+  key until it is stored, and turns go on meanwhile. Another change takes the row only after the
+  notice is stored; if it cannot be, the request for that change fails.
 - A change that is refused when it is due is over. The Agent works on with its present settings and
   is told why by a system notice, which its timeline shows. Only what may pass by itself, a failure to
   store or to close the session, keeps the change and holds the next turn, because the Host could not
   say afterwards what the Agent runs on. A catalogue that cannot be read is no refusal: the switch was
   offered when it was asked for, so it is made.
-- It is kept in a file of its own, `runtime-changes.sqlite3`, together with the settings it was asked
-  for on top of. Going back a release is how a bad release is repaired, and no request of a user may
-  stand in the way: the older Host does not read the file and starts. If the Agent has other settings
-  when the change is read again, a later request made them, and the change is given up like one that
-  is refused.
+- One Agent's row stops only that Agent. Settings that cannot be read keep it from starting, with the
+  reason in the status: on its birth settings it might run on the wrong harness. A change that cannot
+  be read is refused like any other.
 - An Agent whose change is not over does not move to another Host. The change is over when its turn
-  ends, and carrying it along would add a field that a Host on another release refuses.
+  ends, and carrying it along would add a field that a Host on another release refuses. A move stops
+  the Agent's writes and then looks for a change; storing one checks for the stop under the same lock.
+  So a change that was answered with success is seen by the move, and one that comes later is refused.
 - Only the roster row says that a change waits. Hosts read each other's rows leniently, but the rows
   of the live list strictly: one new field there and a Host on another release refuses the whole
   list. No page shows it yet.
@@ -58,8 +55,14 @@ for the other, through two code paths.
 
 - **Keeping a refused change and trying it again.** After a self-restart the Agent would take no
   message during its turns for as long as the other harness refuses.
-- **Next to the pin in `runtime-overrides.sqlite3`**, where the self-restart was kept. The older
-  Host refuses to start with a row it cannot read.
+- **A database of its own for the changes**, so that a release without them starts when a Host goes
+  back to it. It was built. No transaction covers two files, so each row had to say what the settings
+  were before and after it, every write had to come in the right order, and each start had to work out
+  from both files what had happened. Three reviews found cases that this got wrong, such as a change
+  back to the present settings. Going back is a procedure by hand that already has steps for what
+  changed; one more statement there replaces all of it.
+- **Within the pin's row**, where the self-restart was kept. A reader of the settings has to know the
+  form of the change as well, and a change it cannot read takes the settings with it.
 - **A list of waiting changes.** Applying several in order would switch harnesses that nobody wants
   any more and write a handoff note for each.
 - **Interrupting the turn.** The user asked for other settings, not to lose work.
@@ -71,7 +74,10 @@ for the other, through two code paths.
 ## Consequences
 
 - A turn that runs keeps its settings to the end; there is no way to change them within it.
-- A self-restart that waits in the old place while its Host is updated is moved to the new file at
-  the first start, with the letter that the older Host has written already.
+- The database has version 2. A self-restart that waits in the old place while its Host is updated is
+  moved by the migration, with the letter that the older Host has written already.
+- A release that knows version 1 refuses the database. Going back takes the statement in the
+  [runbook](../../../conventions/runbook.md) (Manual recovery), which gives up the changes that wait and
+  keeps the settings.
 - Every write named here has a row in `test_change_write_points.py`, which lets it fail with the Host
   going on and with the Host starting again. A new write gets one too.

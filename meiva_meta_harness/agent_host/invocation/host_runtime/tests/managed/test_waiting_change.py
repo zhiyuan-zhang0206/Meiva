@@ -1,13 +1,15 @@
 """A change of what an Agent runs on, asked for while its turn runs."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from sqlite3 import OperationalError
+from threading import Lock
 from uuid import UUID
 
 import pytest
-from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -17,7 +19,7 @@ from base.lm.harness.protocol import HarnessSession
 from meiva.support.host_sdk import RestartSelf
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
-    StoredRuntimePin,
+    PendingRuntime,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     CatalogueUnreadError,
@@ -26,6 +28,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import fixture_host
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.runtime_fixture import (
     RuntimeAgent,
+    claude_agent,
     on_claude,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
@@ -33,27 +36,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     ScriptedSession,
     inbound_request,
 )
+from meiva_meta_harness.domain.inbox.host_write import AgentMovingError
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.storage.schemas.runtime_changes import RUNTIME_CHANGES_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
-
-
-def _pins(agent: RuntimeAgent) -> list[tuple[str | None, int]]:
-    """What a Host on a release without waiting changes reads."""
-    database = agent.harnesses.store.database
-    with RUNTIME_OVERRIDES_DB.read(database, timeout_s=5) as conn:
-        cursor = conn.execute("SELECT pin, switched FROM host_runtime_overrides")
-        return TypeAdapter(list[tuple[str | None, int]]).validate_python(cursor.fetchall())
-
-
-def _write_pin(agent: RuntimeAgent, pin: str) -> None:
-    """Store `pin` as such a Host does."""
-    database = agent.harnesses.store.database
-    with RUNTIME_OVERRIDES_DB.write(database, darwin=False, timeout_s=5) as conn:
-        _ = conn.execute(
-            "INSERT OR REPLACE INTO host_runtime_overrides (agent, pin, switched) VALUES (?, ?, 0)",
-            (str(AGENT), pin),
-        )
 
 
 def _to_codex() -> RestartSelf:
@@ -87,45 +72,20 @@ async def test_a_refused_change_leaves_the_one_that_waits(tmp_path: Path) -> Non
     assert agent.waiting() == (Harness.CLAUDE_CODE, "first", None)
 
 
-async def test_a_host_on_the_release_before_reads_only_the_present_settings(tmp_path: Path) -> None:
-    agent = on_claude(tmp_path)
-    assert await agent.configure({"model": "first"}) == 200
-    assert _pins(agent) == []
-
-    assert await agent.end_turn()
-    present = _pins(agent)
-    agent.running = True
-    assert await agent.configure({"harness": "codex", "model": "second"}, message="Read on") == 200
-    await agent.harnesses.restart(AGENT, _to_codex())
-    assert _pins(agent) == present
-
-
-async def test_a_change_from_before_a_later_configure_is_given_up(tmp_path: Path) -> None:
+async def test_a_change_no_one_can_read_is_told_and_stops_neither_host_nor_agent(
+    tmp_path: Path,
+) -> None:
     before = on_claude(tmp_path)
     assert await before.configure({"model": "first"}) == 200
-    # The Host went back a release, and the Agent was configured there.
-    later = StoredRuntimePin(harness=Harness.CLAUDE_CODE, model="later")
-    _write_pin(before, later.model_dump_json())
-
-    after = before.next_boot()
-    assert await after.end_turn()
-    assert after.waiting() is None
-    assert after.harnesses.store.pin(AGENT) == later
-    ((told, wakes),) = after.notices()
-    assert "configured again" in told and not wakes
-    assert before.next_boot().waiting() is None
-
-
-async def test_a_change_no_one_can_read_stops_neither_host_nor_agent(tmp_path: Path) -> None:
-    before = on_claude(tmp_path)
-    assert await before.configure({"model": "first"}) == 200
-    changes = before.harnesses.store.changes
-    with RUNTIME_CHANGES_DB.write(changes, darwin=False, timeout_s=5) as conn:
+    database = before.harnesses.store.database
+    with RUNTIME_OVERRIDES_DB.write(database, darwin=False, timeout_s=5) as conn:
         _ = conn.execute("""UPDATE host_runtime_changes SET change = '{"of": "a later release"}'""")
 
     after = before.next_boot()
     assert after.waiting() is None
     assert await after.end_turn()
+    ((told, wakes),) = after.notices()
+    assert "What was saved cannot be read" in told and not wakes
     after.running = True
     assert await after.configure({"model": "second"}) == 200
     assert after.waiting() == (Harness.CLAUDE_CODE, "second", None)
@@ -323,3 +283,31 @@ async def test_a_refused_self_restart_lets_messages_reach_the_turn_again(tmp_pat
         _ = agent.writes.accept(inbound_request("More", InboxDelivery.STEER))
         delivery.wake_all()
         _ = await driver.session.writing.wait()
+
+
+@dataclass
+class _GateAMoveTakesFirst:
+    """The Host's `commit_gate`. Whoever asks for it next gets it after a move stopped the Agent."""
+
+    moves: Callable[[], None] | None = None
+    lock: Lock = field(default_factory=Lock)
+
+    def __enter__(self) -> None:
+        if self.moves is not None:
+            moves, self.moves = self.moves, None
+            moves()
+        _ = self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+
+
+def test_a_change_is_not_saved_once_a_move_has_stopped_the_agent(tmp_path: Path) -> None:
+    writes, gate = fixture_host(tmp_path), _GateAMoveTakesFirst()
+    writes = replace(writes, node=replace(writes.node, commit_gate=gate))
+    agent = RuntimeAgent(partial(claude_agent, tmp_path, writes), writes)
+    store = agent.harnesses.store
+    gate.moves = partial(writes.pause, AGENT)
+    with pytest.raises(AgentMovingError):
+        store.queue(AGENT, PendingRuntime(revision="late", target=None))
+    assert store.open_change(AGENT) is None and agent.next_boot().waiting() is None

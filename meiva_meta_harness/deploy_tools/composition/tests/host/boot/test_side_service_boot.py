@@ -30,6 +30,7 @@ from meiva_meta_harness.host_deploy.fs_ops import default_health_probe
 from meiva_meta_harness.host_deploy.host_check import host_health
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
+from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
 
 
@@ -275,6 +276,27 @@ async def _open_chat(client: httpx.AsyncClient, agent: UUID) -> httpx.Response:
         "/host-local/user-scoped",
         json={"action": "timeline", "agent": str(agent), "values": {"agent": str(agent)}},
     )
+
+
+async def test_one_agent_whose_saved_settings_cannot_be_read_stays_out_alone(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    home, config = _home(tmp_path, unused_tcp_port, agents=2)
+    broken, fine = bulk_agent(0), bulk_agent(1)
+    database = home / "state" / "runtime-overrides.sqlite3"
+    RUNTIME_OVERRIDES_DB.ensure(database, darwin=False, timeout_s=5)
+    with RUNTIME_OVERRIDES_DB.write(database, darwin=False, timeout_s=5) as conn:
+        _ = conn.execute(
+            "INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, 'no pin', 1)",
+            (str(broken),),
+        )
+
+    async with booted_host(home, config, unused_tcp_port, "host.log") as client:
+        (unstarted,) = (await _health(client)).unstarted_agents
+        assert unstarted.agent == broken
+        assert "its saved settings cannot be read" in unstarted.reason
+        roster = await client.post("/host-local/roster", json={})
+        assert str(fine) in roster.text and str(broken) not in roster.text
 
 
 async def test_one_agent_whose_database_has_no_step_to_this_release_stays_out_alone(

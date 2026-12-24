@@ -1,8 +1,9 @@
 """Every write that a change of an Agent's settings makes, each failing in turn.
 
 A Host that ends right after a write leaves what it leaves when that write works and every later one
-fails, so a row of the table with a restart is a crash. The failures are SQLite's own, in the real
-databases.
+fails, so a row of the table with a restart is a crash. The settings, the change and why it is refused
+are written together: one of their statements that fails takes the others back. The failures are
+SQLite's own, in the real databases.
 """
 
 import asyncio
@@ -33,30 +34,25 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     ScriptedSession,
     inbound_request,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
-from meiva_meta_harness.storage.schemas.runtime_changes import RUNTIME_CHANGES_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
 # What each write does to which table.
 _WRITES: dict[str, tuple[SqliteSchema, str]] = {
-    "ask": (RUNTIME_CHANGES_DB, "INSERT ON host_runtime_changes"),
+    "ask": (RUNTIME_OVERRIDES_DB, "INSERT ON host_runtime_changes WHEN NEW.refused IS NULL"),
     "letter": (AGENT_DB, "INSERT ON host_inbox WHEN NEW.kind = 'harness_handoff'"),
-    "becomes": (RUNTIME_CHANGES_DB, "UPDATE OF becomes ON host_runtime_changes"),
     "pin": (RUNTIME_OVERRIDES_DB, "INSERT ON host_runtime_overrides"),
-    "no pin": (RUNTIME_OVERRIDES_DB, "DELETE ON host_runtime_overrides"),
-    "refused": (RUNTIME_CHANGES_DB, "UPDATE OF refused ON host_runtime_changes"),
+    "refused": (RUNTIME_OVERRIDES_DB, "INSERT ON host_runtime_changes WHEN NEW.refused NOTNULL"),
     "notice": (AGENT_DB, "INSERT ON host_inbox WHEN NEW.kind = 'system_notice'"),
-    "over": (RUNTIME_CHANGES_DB, "DELETE ON host_runtime_changes"),
+    "over": (RUNTIME_OVERRIDES_DB, "DELETE ON host_runtime_changes"),
 }
 
 
 @contextmanager
 def _failing(agent: RuntimeAgent, writes: Sequence[str]) -> Generator[None]:
-    store = agent.harnesses.store
     files = {
-        RUNTIME_CHANGES_DB: store.changes,
-        RUNTIME_OVERRIDES_DB: store.database,
+        RUNTIME_OVERRIDES_DB: agent.harnesses.store.database,
         AGENT_DB: agent.writes.agent_database(AGENT),
     }
 
@@ -171,11 +167,38 @@ _QUEUED_LETTER = {
 }
 
 
+# The database of that release.
+_RELEASED_DB = SqliteSchema(
+    version=1,
+    ddl="""
+CREATE TABLE host_runtime_overrides (
+    agent TEXT PRIMARY KEY,
+    pin TEXT,
+    switched INTEGER NOT NULL CHECK (switched IN (0, 1))
+) STRICT;
+""",
+)
+
+
+def _back_a_release(agent: RuntimeAgent) -> None:
+    """The statements of the runbook (Manual recovery)."""
+    database = agent.harnesses.store.database
+    with RUNTIME_OVERRIDES_DB.write(database, darwin=False, timeout_s=5) as conn:
+        _ = conn.execute("DROP TABLE host_runtime_changes")
+        _ = conn.execute("PRAGMA user_version = 1")
+
+
+def _pins(agent: RuntimeAgent, schema: SqliteSchema) -> list[object]:
+    with schema.read(agent.harnesses.store.database, timeout_s=5) as conn:
+        return conn.execute("SELECT agent, pin, switched FROM host_runtime_overrides").fetchall()
+
+
 def _released(tmp_path: Path) -> RuntimeAgent:
     """An Agent whose Host was on that release and has not started since."""
     agent = on_claude(tmp_path)
-    store = agent.harnesses.store
-    with RUNTIME_OVERRIDES_DB.write(store.database, darwin=False, timeout_s=5) as conn:
+    _back_a_release(agent)
+    database = agent.harnesses.store.database
+    with _RELEASED_DB.write(database, darwin=False, timeout_s=5) as conn:
         _ = conn.execute(
             "INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, ?, 0)",
             (str(AGENT), _QUEUED),
@@ -210,14 +233,12 @@ class _Change:
 
 
 _CHANGES = {
-    "user switches": _Change(_user_switches, ("letter", "becomes", "pin", "over")),
-    "agent switches": _Change(_agent_switches, ("letter", "becomes", "pin", "over")),
-    "switch from the release before": _Change(
-        _agent_switched_before_the_update, ("becomes", "pin", "over")
-    ),
+    "user switches": _Change(_user_switches, ("letter", "pin", "over")),
+    "agent switches": _Change(_agent_switches, ("letter", "pin", "over")),
+    "switch from the release before": _Change(_agent_switched_before_the_update, ("pin", "over")),
     "user sets a model": _Change(
         _user_sets_a_model,
-        ("becomes", "pin", "over"),
+        ("pin", "over"),
         (Harness.MEIVA, "born"),
         (Harness.MEIVA, "first"),
         letter=False,
@@ -239,9 +260,9 @@ async def test_a_change_is_made_once_whichever_write_fails(
 ) -> None:
     change = _CHANGES[name]
     agent = await change.ask(tmp_path)
-    made = works > change.writes.index("pin")
+    made = works == len(change.writes)
     with _failing(agent, change.writes[works:]):
-        # Until the settings are stored the next turn waits; from then on nothing holds it.
+        # Until the settings are stored the next turn waits.
         assert await agent.end_turn() is made
         assert agent.runs_on() == (change.after if made else change.before)
         assert (agent.waiting() is None) is made
@@ -319,7 +340,7 @@ async def test_a_request_that_cannot_be_saved_changes_nothing(
 @pytest.mark.parametrize("restarts", [False, True])
 @pytest.mark.parametrize(
     ("asked_before", "works"),
-    [(False, works) for works in range(3)] + [(True, works) for works in range(5)],
+    [(False, works) for works in range(3)] + [(True, works) for works in range(4)],
 )
 async def test_a_change_between_two_turns_is_made_or_answered_with_the_failure(
     tmp_path: Path, asked_before: bool, works: int, restarts: bool
@@ -329,8 +350,8 @@ async def test_a_change_between_two_turns_is_made_or_answered_with_the_failure(
         # The turn ended, and the lane has not made this change yet.
         assert await agent.configure({"model": "first"}) == 200
     agent.running = False
-    writes = ("letter", "becomes", "pin", "over") if asked_before else ("letter", "pin")
-    made = works > writes.index("pin")
+    writes = ("letter", "pin", "over") if asked_before else ("letter", "pin")
+    made = works == len(writes)
     switch = {"harness": "codex", "model": "second"}
     with _failing(agent, writes[works:]):
         if made:
@@ -350,41 +371,94 @@ async def test_a_change_between_two_turns_is_made_or_answered_with_the_failure(
     assert len(await _letters_of_the_next_turn(agent)) == made
 
 
-@pytest.mark.parametrize("works", _each_write(("ask", "no pin")))
-async def test_a_restart_that_waits_moves_to_its_file_whichever_write_fails(
-    tmp_path: Path, works: int
+async def test_a_restart_that_waits_during_the_update_is_moved_whole_or_not_at_all(
+    tmp_path: Path,
 ) -> None:
     before = _released(tmp_path)
-    writes = ("ask", "no pin")[works:]
-    with _failing(before, writes):
-        if writes:
-            with pytest.raises(SQLiteError):
-                _ = before.next_boot()
-        else:
-            _ = before.next_boot()
+    database, stored = before.harnesses.store.database, _pins(before, _RELEASED_DB)
+    with _RELEASED_DB.write(database, darwin=False, timeout_s=5) as conn:
+        _ = conn.execute(
+            "CREATE TRIGGER fail BEFORE UPDATE ON host_runtime_overrides "
+            "BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
+        )
+    with pytest.raises(SQLiteError):
+        _ = before.next_boot()
+    assert _pins(before, _RELEASED_DB) == stored
+    with _RELEASED_DB.write(database, darwin=False, timeout_s=5) as conn:
+        _ = conn.execute("DROP TRIGGER fail")
+        # What is wrong with one Agent does not hold up the others.
+        _ = conn.execute(
+            "INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, 'no pin', 0)",
+            (str(OTHER_AGENT),),
+        )
+
     agent = before.next_boot()
+    assert list(agent.harnesses.store.unreadable) == [OTHER_AGENT]
     assert agent.waiting() == (Harness.CODEX, "first", None) and agent.harnesses.hands_over(AGENT)
     assert agent.runs_on() == (Harness.CLAUDE_CODE, None)
     assert await agent.end_turn()
     assert len(await _letters_of_the_next_turn(agent)) == _handoffs(agent) == 1
 
 
-async def test_a_row_that_is_left_over_does_not_bring_a_change_back(tmp_path: Path) -> None:
+async def test_going_back_a_release_keeps_the_settings_and_gives_up_the_change(
+    tmp_path: Path,
+) -> None:
     agent = on_claude(tmp_path)
     agent.running = False
     assert await agent.configure({"model": "first"}) == 200
     agent.running = True
     assert await agent.configure({"model": "second"}) == 200
-    with _failing(agent, ["over"]):
-        assert await agent.end_turn()
-        # It has to go before the settings are those again that it was asked for on top of.
-        with pytest.raises(SQLiteError):
-            _ = await agent.configure({"model": "first"})
-        assert agent.runs_on() == (Harness.CLAUDE_CODE, "second")
-    assert await agent.configure({"model": "first"}) == 200
+    stored = _pins(agent, RUNTIME_OVERRIDES_DB)
+    _back_a_release(agent)
+    assert _pins(agent, _RELEASED_DB) == stored != []
+
     again = agent.next_boot()
-    assert again.waiting() is None and await again.end_turn()
-    assert again.runs_on() == (Harness.CLAUDE_CODE, "first")
+    assert again.runs_on() == (Harness.CLAUDE_CODE, "first") and again.waiting() is None
+
+
+@pytest.mark.parametrize("restarts", [False, True])
+@pytest.mark.parametrize("fails", ["pin", "over"])
+async def test_going_back_to_the_present_settings_is_made_like_any_other_change(
+    tmp_path: Path, fails: str, restarts: bool
+) -> None:
+    """What the Agent runs on does not tell whether this change was made."""
+    agent = on_claude(tmp_path)
+    agent.running = False
+    assert await agent.configure({"model": "first"}) == 200
+    agent.running = True
+    assert await agent.configure({"model": "second"}) == 200
+    assert await agent.configure({"model": "first"}) == 200
+    with _failing(agent, [fails]):
+        assert not await agent.end_turn()
+        assert agent.waiting() == (Harness.CLAUDE_CODE, "first", None)
+
+    agent = agent.next_boot() if restarts else agent
+    assert agent.waiting() == (Harness.CLAUDE_CODE, "first", None)
+    assert await agent.end_turn()
+    assert agent.runs_on() == (Harness.CLAUDE_CODE, "first") and agent.waiting() is None
+
+
+@pytest.mark.parametrize("in_a_turn", [False, True])
+@pytest.mark.parametrize("fails", ["notice", "over"])
+async def test_a_refusal_is_told_before_another_change_takes_its_place(
+    tmp_path: Path, fails: str, in_a_turn: bool
+) -> None:
+    agent = await _agent_switches(tmp_path)
+    agent.refused = "first"
+    with _failing(agent, [fails]):
+        assert await agent.end_turn()
+        agent.running = in_a_turn
+        with pytest.raises(SQLiteError):
+            _ = await agent.configure({"model": "second"})
+        opened = agent.harnesses.store.open_change(AGENT)
+        assert opened is not None and opened.refused is not None
+        assert agent.runs_on() == (Harness.CLAUDE_CODE, None)
+
+    assert await agent.configure({"model": "second"}) == 200
+    ((told, _wakes),) = agent.notices()
+    assert "model first is not offered" in told
+    assert await agent.end_turn()
+    assert agent.runs_on() == (Harness.CLAUDE_CODE, "second") and len(agent.notices()) == 1
 
 
 async def test_a_refusal_that_cannot_be_told_yet_does_not_hold_the_next_turn(
