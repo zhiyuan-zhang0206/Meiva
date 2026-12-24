@@ -1,9 +1,7 @@
 import asyncio
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from datetime import datetime
-from hashlib import sha256
 from sqlite3 import Connection
 from typing import TypedDict
 from uuid import UUID
@@ -12,7 +10,6 @@ from pydantic import TypeAdapter
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.handoff import RECENT_EXCHANGES, HandoffFacts, HumanExchange, handoff_notes
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineBodyState,
@@ -43,7 +40,7 @@ from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
 
 from ...capabilities.user.contracts import (
     HarnessTransition,
-    RuntimePin,
+    PendingRuntime,
     StoredRuntimePin,
 )
 from ...config import AgentConfig
@@ -188,7 +185,11 @@ def _recent_exchanges(
 
 
 async def prepare_handoff(
-    reader: ProjectionReader, agent: UUID, transition: HarnessTransition, letter: str | None
+    reader: ProjectionReader,
+    agent: UUID,
+    transition: HarnessTransition,
+    letter: str | None,
+    revision: str,
 ) -> InboundRequest:
     facts = await asyncio.to_thread(_handoff_facts, reader, agent, transition, letter)
     exchanges, unreadable = await asyncio.to_thread(_recent_exchanges, reader, agent)
@@ -197,11 +198,10 @@ async def prepare_handoff(
         now=reader.now(),
         inputs=TimestampPolicy.off(),
     )
-    identity = f"{facts.before.value}:{facts.after.value}:{transition.decided_at.isoformat()}:{facts.reason}"
     return InboundRequest(
         agent,
         OriginPrincipal("system"),
-        OperationKey(f"harness-switch:{sha256(identity.encode()).hexdigest()}"),
+        OperationKey(f"harness-switch:{revision}"),
         InboxKind.HARNESS_HANDOFF,
         wrap_system_note(
             f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."
@@ -244,28 +244,17 @@ def switch_handoff(
     return pin.model_copy(update={"transition": transition})
 
 
-def user_pin(
-    base: AgentConfig,
-    override: RuntimePin | None,
-    previous: StoredRuntimePin | None,
-    current: Harness,
-    target: Harness,
-    now: Callable[[], datetime],
+def pin_for(
+    base: AgentConfig, change: PendingRuntime, previous: StoredRuntimePin | None
 ) -> StoredRuntimePin | None:
-    transition = None if previous is None else previous.transition
-    if override is None and target == current and transition is None:
+    """The pin that carries out `change`; None when the birth configuration needs none."""
+    target = change.target
+    transition = change.transition or (None if previous is None else previous.transition)
+    if target is None and transition is None:
         return None
-    if target != current:
-        transition = HarnessTransition(
-            from_harness=current,
-            to_harness=target,
-            reason="the user requested a harness switch",
-            decided_at=now(),
-            wake=True,
-        )
     return StoredRuntimePin(
-        harness=target,
-        model=base.model if override is None else override.model,
-        reasoning_effort=base.reasoning_effort if override is None else override.reasoning_effort,
+        harness=base.harness if target is None else target.harness,
+        model=base.model if target is None else target.model,
+        reasoning_effort=base.reasoning_effort if target is None else target.reasoning_effort,
         transition=transition,
     )

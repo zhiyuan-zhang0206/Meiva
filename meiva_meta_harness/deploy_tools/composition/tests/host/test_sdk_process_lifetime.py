@@ -62,10 +62,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     RecordedTurns,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
-    HarnessRestartTarget,
     HarnessTransition,
-    PendingHarnessRestart,
-    StoredRuntimePin,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
@@ -85,9 +82,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import H
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
     host_sdk_socket_path,
     serve_host_sdk,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart import (
-    HarnessRestarts,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import complete_codex
 from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleRun
@@ -404,38 +398,11 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         Harness.CODEX: Harness.ANTIGRAVITY,
         Harness.ANTIGRAVITY: Harness.MEIVA,
     }[origin]
-    queued: dict[UUID, PendingHarnessRestart] = {}
-    pins: dict[UUID, StoredRuntimePin] = {}
+    asked: list[RestartSelf] = []
 
-    async def check(agent: UUID, entry: HarnessRestartTarget) -> HarnessRestartTarget:
-        assert agent == AGENT and entry.harness == target
-        return entry
-
-    async def switch(agent: UUID, restart: PendingHarnessRestart) -> bool:
-        assert restart.target.harness == target and queued[agent] == restart
-        pins[agent] = StoredRuntimePin(
-            harness=target, model=restart.target.model, transition=restart.transition
-        )
-        del queued[agent]
-        return True
-
-    async def queue_restart(agent: UUID, restart: PendingHarnessRestart, letter: str) -> None:
-        request = await prepare_handoff(
-            ProjectionReader(writes, now=lambda: _NOW), agent, restart.transition, letter
-        )
-        inbox_id = record_handoff(writes, request)
-        transition = restart.transition.model_copy(update={"inbox_id": inbox_id})
-        queued[agent] = restart.model_copy(update={"transition": transition})
-
-    restarts = HarnessRestarts(
-        check=check,
-        switch=switch,
-        pending=queued.get,
-        queue_restart=queue_restart,
-        current=lambda _: origin,
-        notify=_Wake().wake,
-        clock=lambda: _NOW,
-    )
+    async def restart(agent: UUID, request: RestartSelf) -> None:
+        assert agent == AGENT and request.config_overlay.harness == target
+        asked.append(request)
 
     async def timeline(agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
         assert agent == AGENT and request.before_seq is None
@@ -461,7 +428,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
                 clock=lambda: _NOW,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000992"),
                 lifecycle=LifecycleAccess(
-                    restart=restarts.request_restart,
+                    restart=restart,
                     timeline=timeline,
                 ),
             )
@@ -481,12 +448,20 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         tables_before = _tables(writes)
         assert await _request(caller, f"restart:{target.value}".encode()) == "queued"
         assert await _request(caller, b"timeline") == "0"
-        assert pins == {}
-        assert await restarts.admit(AGENT)
-        assert queued == {}
 
     assert _tables(writes) == tables_before
-    _verify_successor_handoff(writes, pins[AGENT].transition, origin, target)
+    (request,) = asked
+    transition = HarnessTransition(
+        from_harness=origin,
+        to_harness=target,
+        reason="the Agent requested a switch at turn end",
+        decided_at=_NOW,
+        wake=True,
+    )
+    handoff = await prepare_handoff(
+        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, request.message, "revision"
+    )
+    _verify_successor_handoff(writes, record_handoff(writes, handoff), origin, target)
 
 
 async def test_socket_lifecycle_and_shell_rows_enforce_principal_refusals(
@@ -611,11 +586,10 @@ async def test_socket_lifecycle_rows_report_missing_hooks(tmp_path: Path) -> Non
 
 def _verify_successor_handoff(
     writes: HostLocalWrites,
-    transition: HarnessTransition | None,
+    handoff_id: int,
     origin: Harness,
     target: Harness,
 ) -> None:
-    assert transition is not None and transition.inbox_id is not None
     new_input = writes.accept(
         InboundRequest(
             AGENT,
@@ -626,7 +600,7 @@ def _verify_successor_handoff(
         )
     ).receipt
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        handoff = read_inbound_fact(conn, AGENT, transition.inbox_id)
+        handoff = read_inbound_fact(conn, AGENT, handoff_id)
         fact = read_inbound_fact(conn, AGENT, new_input.inbox_id)
         assert conn.execute(
             "SELECT count(*) FROM host_inbox WHERE payload_json LIKE '%Goal: transfer this turn.%'"
@@ -657,7 +631,7 @@ async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: 
         wake=True,
     )
     request = await prepare_handoff(
-        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, None
+        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, None, "revision"
     )
     assert request.payload_json is not None
     assert "Unprocessed inbox: 1." in request.payload_json

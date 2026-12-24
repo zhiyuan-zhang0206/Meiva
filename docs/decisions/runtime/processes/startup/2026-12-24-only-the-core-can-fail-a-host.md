@@ -51,7 +51,7 @@ their errors, a schedule run that could not be recovered killed the task group.
 | list of peers and the cluster token | core | configuration: delivery and aliases go by the list, and a Host that took itself for alone would give out numbers twice |
 | spec files an earlier Host left | core | they lie in the Host's own home; one that cannot be deleted is skipped |
 | each `agent.db` | that Agent | 4 |
-| `runtime-overrides.sqlite3` | core | an Agent on the wrong harness is worse than none |
+| `runtime-overrides.sqlite3` | core | an Agent on the wrong harness is worse than none; a row that cannot be read leaves out only its Agent |
 | built-in skills of the release, price book | core | an unreadable one means an incomplete release |
 | each Agent's old process, session, workspace and provider | that Agent | left out with the reason |
 | SDK socket | core | the tools of every turn |

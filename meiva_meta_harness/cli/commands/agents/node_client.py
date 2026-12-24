@@ -17,7 +17,11 @@ import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
-from base.api_contracts.host.agent_roster import AgentRosterEnvelope, read_roster_rows
+from base.api_contracts.host.agent_roster import (
+    AgentRosterEnvelope,
+    RosterPendingRuntime,
+    read_roster_rows,
+)
 from base.api_contracts.web.submissions import LabelSubmission, NestSubmission
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
@@ -157,11 +161,20 @@ def _usable_token(path: Path) -> Path | None:
     return path
 
 
+def _after_turn(waiting: RosterPendingRuntime | None) -> str:
+    """The settings an Agent takes when its turn ends, and why it could not take them yet."""
+    if waiting is None:
+        return "-"
+    settings = (waiting.harness.value, waiting.model, waiting.reasoning_effort)
+    text = " ".join(word for word in settings if word is not None)
+    return text if waiting.problem is None else f"{text} ({' '.join(waiting.problem.split())})"
+
+
 def print_agents(client: httpx.Client, opts: ListOptions) -> None:
     if opts.limit is not None and opts.limit < 1:
         raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
-    print("alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at")
+    print("alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at\tafter_turn")
     roster = AgentRosterEnvelope[object].model_validate_json(response.content)
     rows = [
         (
@@ -172,11 +185,12 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
             "yes" if row.display_to_user else "no",
             row.label or "-",
             "-" if row.last_active_at is None else row.last_active_at.isoformat(),
+            _after_turn(row.pending_runtime),
         )
         for _, row in read_roster_rows(roster.agents, lambda issue: print(issue, file=sys.stderr))
     ]
     query = opts.query.casefold()
-    selected = [row for row in rows if query in "\t".join(row[:-1]).casefold()]
+    selected = [row for row in rows if query in "\t".join(row[:-2]).casefold()]
     shown = selected if opts.limit is None else selected[: opts.limit]
     for row in shown:
         print(*row, sep="\t")
@@ -293,29 +307,32 @@ class _RuntimeOptions:
     message: str | None = None
 
 
-def _post_host_local(
-    *,
-    command: str,
-    host_config: Path,
-    path: str,
-    payload: dict[str, object],
-) -> int:
+class _Configured(BaseModel):
+    # A peer on an older release says nothing of it.
+    pending_runtime: RosterPendingRuntime | None = None
+
+
+def _configure(host_config: Path, payload: dict[str, object]) -> int:
     try:
         config_path = host_config.expanduser()
         host = _HostConfig.model_validate_json(config_path.read_bytes())
         token_file = meiva_token_file(config_path.parent)
         with _open_client(host.port, token_file) as client:
-            response = client.post(path, json=payload, timeout=_CONFIGURE_TIMEOUT_S)
+            response = client.post(
+                RUNTIME_CONFIGURE_PATH, json=payload, timeout=_CONFIGURE_TIMEOUT_S
+            )
         if response.is_error:
             error = _NODE_ERROR.validate_json(response.content).get("error")
             print(
-                f"meiva agents {command}: Agent Host HTTP {response.status_code} ({error})",
+                f"meiva agents configure: Agent Host HTTP {response.status_code} ({error})",
                 file=sys.stderr,
             )
             return 1
         print(response.text)
+        if _Configured.model_validate_json(response.content).pending_runtime is not None:
+            print("Saved. It takes effect when the running turn ends.", file=sys.stderr)
     except (OSError, ValueError, httpx.HTTPError) as exc:
-        print(f"meiva agents {command}: {exc}", file=sys.stderr)
+        print(f"meiva agents configure: {exc}", file=sys.stderr)
         return 1
     return 0
 
@@ -400,12 +417,7 @@ def run_runtime_command(args: argparse.Namespace) -> int:
     payload: dict[str, object] = {"agent": agent, "override": pin}
     if opts.message is not None:
         payload["message"] = opts.message
-    return _post_host_local(
-        command="configure",
-        host_config=opts.host_config,
-        path=RUNTIME_CONFIGURE_PATH,
-        payload=payload,
-    )
+    return _configure(opts.host_config, payload)
 
 
 # meiva:note

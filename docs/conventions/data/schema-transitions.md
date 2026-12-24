@@ -40,7 +40,7 @@ initialized. An `agent.db` that a killed Host left without a committed schema ho
 next start deletes it with a warning and activation creates it again.
 
 The host initializes `turn-activity.sqlite3` at activity startup and
-`state/runtime-overrides.sqlite3` when it constructs `RuntimeStore`. `state/shells.sqlite3` and the
+`state/runtime-overrides.sqlite3` when it constructs `RuntimeStore`, which also migrates it. `state/shells.sqlite3` and the
 store of user sends belong to side services: the Host serves while one cannot be opened, and tries
 it again. The persistent browser
 session store initializes its configured file (by default

@@ -22,7 +22,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelinePageV4,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.agent_roster import RosterAgent, read_roster_rows
+from base.api_contracts.host.agent_roster import RosterAgent, RosterPendingRuntime, read_roster_rows
 from base.api_contracts.identity import parse_agent_uuid
 from base.daemon.health import RouteHandler
 from meiva.support.host_sdk import ReadSelfTimeline
@@ -203,6 +203,9 @@ class LocalRoutes(UserRouteActions):
     questions: HostQuestions | None = None
     steps: HostSteps | None = None
     models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
+    waiting: Mapping[UUID, RosterPendingRuntime] = field(
+        default_factory=dict[UUID, RosterPendingRuntime]
+    )
     sender_lookup: SenderLookup | None = None
     usage_activity: ActivityReader | None = None
     on_user_send: Callable[[UUID], None] | None = None
@@ -546,7 +549,7 @@ class LocalRoutes(UserRouteActions):
             roster_facts(self.labels.birth, self.birth_displays),
             cache=self._roster,
         ):
-            model = self.models.get(agent)
+            model, waiting = self.models.get(agent), self.waiting.get(agent)
             agents.append(
                 {
                     "agent": agent,
@@ -559,6 +562,7 @@ class LocalRoutes(UserRouteActions):
                     if facts.last_active_at is None
                     else facts.last_active_at.isoformat(),
                     **({"host_model": model.model_dump()} if model else {}),
+                    **({"pending_runtime": waiting.model_dump(mode="json")} if waiting else {}),
                 }
             )
         return [(row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)]

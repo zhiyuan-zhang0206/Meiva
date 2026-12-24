@@ -75,7 +75,9 @@ class DeliveryService(SessionEvents):
         publish_delta: Callable[[UUID, str, str, str], None] | None = None,
         timeline_changed: Callable[[UUID], None] | None = None,
         admit: Callable[[UUID], Awaitable[bool]] | None = None,
-        pending_restart: Callable[[UUID], bool] | None = None,
+        pending_change: Callable[[UUID], bool] | None = None,
+        holds_turn: Callable[[UUID], bool] | None = None,
+        hands_over: Callable[[UUID], bool] | None = None,
         block_new_claims: Callable[[], bool] | None = None,
         on_turn_finished: Callable[[], None] | None = None,
         deploying: Callable[[], bool] | None = None,
@@ -98,7 +100,9 @@ class DeliveryService(SessionEvents):
         self._active_handoff, self._opening_notes = active_handoff, opening_notes
         self._turn_start = turn_start
         self._previous_turn = previous_turn
-        self._admit, self._pending_restart = admit, pending_restart
+        # `pending_change`: admission has something to do. `holds_turn`: no turn may start before it.
+        self._admit, self._pending_change = admit, pending_change
+        self._holds_turn, self._hands_over = holds_turn, hands_over
         self._block_new_claims = block_new_claims
         self._agent_lock, self._policy = agent_lock, policy
         self._deploying, self._kill_after_s = deploying, kill_after_s
@@ -209,11 +213,14 @@ class DeliveryService(SessionEvents):
     ) -> bool:
         """Give a prepared input to the session; False when the session never took it."""
 
+        # A change that was saved since the lane was admitted goes first: the turn is not claimed, and
+        # the lane, which the change wakes, applies it before it offers these inputs again.
         def takes_input() -> bool:
             return (
                 state.session is session
                 and state.active is target
                 and not (state.interrupt_target or state.close or state.exited)
+                and not (target is None and self._holds_turn and self._holds_turn(agent))
             )
 
         if not takes_input() or self._blocked():
@@ -531,8 +538,8 @@ class DeliveryService(SessionEvents):
             async with state.uncut:
                 await self._close(agent, state, reason="idle session")
 
-    async def _admitted(self, agent: UUID, state: AgentLane, *, restart: bool) -> bool:
-        async with state.uncut if restart else nullcontext():
+    async def _admitted(self, agent: UUID, state: AgentLane, *, change: bool) -> bool:
+        async with state.uncut if change else nullcontext():
             if self._admit is not None and not await self._admit(agent):
                 return False
         session = state.session
@@ -544,13 +551,13 @@ class DeliveryService(SessionEvents):
         # A Host stop may have begun meanwhile; no session opens after that.
         return not (state.exited or state.close or self._blocked())
 
-    async def _advance_idle(self, agent: UUID, state: AgentLane, *, restart: bool) -> bool:
-        if restart and state.projection is not None and not state.projection.done():
+    async def _advance_idle(self, agent: UUID, state: AgentLane, *, change: bool) -> bool:
+        if change and state.projection is not None and not state.projection.done():
             return False
-        if not restart and not state.waking() and not state.controls:
+        if not change and not state.waking() and not state.controls:
             await self._retire_expired_session(agent, state)
             return False
-        if not await self._admitted(agent, state, restart=restart):
+        if not await self._admitted(agent, state, change=change):
             return False
         facts = state.waking()
         if facts and state.active is None and not state.held:
@@ -597,10 +604,10 @@ class DeliveryService(SessionEvents):
             return False
         await self._decide(agent, state)
         facts = state.eligible()
-        restart = self._pending_restart is not None and self._pending_restart(agent)
         if state.active is None:
-            return await self._advance_idle(agent, state, restart=restart)
-        if facts and state.flush and not restart:
+            change = self._change_waits(agent)
+            return await self._advance_idle(agent, state, change=change)
+        if facts and state.flush and not (self._hands_over and self._hands_over(agent)):
             await self._send(agent, state, facts)
         return False
 
@@ -676,11 +683,14 @@ class DeliveryService(SessionEvents):
         state = self._agents.pop(agent, None)
         return state is None or state.session is None
 
+    def _change_waits(self, agent: UUID) -> bool:
+        return self._pending_change is not None and self._pending_change(agent)
+
     def _recheck_after(self, agent: UUID, state: AgentLane) -> float | None:
-        restart = self._pending_restart is not None and self._pending_restart(agent)
+        change = self._change_waits(agent)
         idle_until = state.last_used + self._policy.idle_ttl_seconds
         return state.recheck_after(
-            blocked=self._blocked(), restart=restart, idle_left=idle_until - self._clock.monotonic()
+            blocked=self._blocked(), change=change, idle_left=idle_until - self._clock.monotonic()
         )
 
     async def _run_lane(self, agent: UUID, state: AgentLane) -> None:
