@@ -141,34 +141,6 @@ function computeTurnKeySnapshot(
   };
 }
 
-const itemTimeMs = (item: BackendTimelineItem): number | null =>
-  parseServerTimestampMs(item.ended_at) ?? parseServerTimestampMs(item.started_at);
-
-// meiva:note
-// When the turn took up the work at the end of the list: as it began, or, when it had already
-// read or done something before, as it read the first message directly above the work. Work
-// that follows a reply has no message above and starts with its own first timed step.
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-function workStartMs(
-  items: readonly BackendTimelineItem[],
-  { prompt, members, summary }: Extract<RankedTimelineGroup, { kind: "turn" }>,
-  turnStartMs: number | null,
-): number | null {
-  if (turnStartMs === null || (prompt === null && summary.startedAtMs !== null)) return null;
-  const above = (prompt ?? members.at(0))?.index ?? items.length;
-  for (let i = above - 1; i >= 0; i -= 1) {
-    const beforeMs = itemTimeMs(items[i]);
-    if (beforeMs === null) continue;
-    if (beforeMs <= turnStartMs) break;
-    for (const item of items.slice(above)) {
-      const readMs = itemTimeMs(item);
-      if (readMs !== null) return Math.max(beforeMs, readMs);
-    }
-    return beforeMs;
-  }
-  return turnStartMs;
-}
-
 export function useTimelineGroupWindow({
   items,
   threadKey,
@@ -257,7 +229,7 @@ export function useTimelineGroupWindow({
 }
 
 export function TimelineGroupList({
-  items,
+  hasMoreOlder,
   turnActive,
   loading = false,
   activeTurnStartedAt = null,
@@ -269,7 +241,7 @@ export function TimelineGroupList({
   virtualRange,
   rowRange,
 }: {
-  items: readonly BackendTimelineItem[];
+  hasMoreOlder: boolean;
   turnActive: boolean;
   loading?: boolean;
   activeTurnStartedAt?: string | null;
@@ -320,8 +292,6 @@ export function TimelineGroupList({
     );
   };
 
-  const turnStartMs = parseServerTimestampMs(activeTurnStartedAt);
-
   return (
     <>
       {virtualEnabled && virtualRange.before > 0 ? (
@@ -344,6 +314,9 @@ export function TimelineGroupList({
             const anchor = first ?? group.prompt;
             const turnId = first ? first.item.item_id : `_work.${anchor?.item.item_id ?? "start"}`;
             const rows = rowRange(virtualRange.start + offset);
+            // The first loaded rows can be the middle of the work: its start is above them.
+            const startLoaded = !hasMoreOlder || group.prompt !== null || virtualRange.start + offset > 0;
+            const startMs = startLoaded ? group.span.startMs : null;
             return (
               <TurnBlock
                 id={turnId}
@@ -355,7 +328,8 @@ export function TimelineGroupList({
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                activeTurnStartedAtMs={isLiveTurn ? workStartMs(items, group, turnStartMs) : null}
+                startedAtMs={startMs ?? (isLiveTurn ? parseServerTimestampMs(activeTurnStartedAt) : null)}
+                endedAtMs={group.span.endMs}
                 liveWindow={isLiveTurn}
                 displayRank={anchor?.rank ?? 0}
               >

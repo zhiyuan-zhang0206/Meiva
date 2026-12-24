@@ -290,7 +290,7 @@ export function useLiveConversation(
   const sends = useLocalSends((s) => row ? s.byAgent[row.agent] : undefined);
   const settledSends = cached?.settledSends;
   const turnStartedAt = working ? parseServerTimestampMs(cached.run.turnStartedAt) : null;
-  const { items, waiting: pendingMessages, unreadSince } = useMemo(
+  const { items, waiting: pendingMessages, unread } = useMemo(
     () => placeMessages(rows, (sends ?? []).filter((sent) => !settledSends?.has(sent.id)), turnStartedAt),
     [rows, sends, settledSends, turnStartedAt],
   );
@@ -312,7 +312,7 @@ export function useLiveConversation(
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
   const observedTailSeq = useMemo(() => tailSeq(ordered), [ordered]);
   const available = cached !== undefined && !loadFailed && reachable;
-  const hasActive = available && (working || hasWaitingInput(ordered) || unreadSince !== null);
+  const hasActive = available && (working || hasWaitingInput(ordered) || unread);
   const canStop = available && row?.capabilities.stop === true && activeTurnId !== null;
 
   const serverClockOffsetMs = cached?.serverClockOffsetMs;
@@ -419,7 +419,7 @@ export function useLiveConversation(
     hasActiveWork: hasActive,
     attachedRunning: available && working,
     // A running turn that has no start yet says so: no other time tells when it began.
-    activeTurnStartedAt: working ? cached.run.turnStartedAt : unreadSince,
+    activeTurnStartedAt: working ? cached.run.turnStartedAt : null,
     serverClockOffsetMs,
     pendingMessages,
     canSend,

@@ -5,6 +5,7 @@ import { render } from "@/lib/transport/tests/wall-clock-render";
 import { TurnBlock } from "../run-block";
 import { ServerClockOffset } from "../model/reasoning-clock";
 import { summarizeTurn, type TurnSummary } from "../model/runs";
+import { workSpan } from "../model/work-span";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 afterEach(cleanup);
@@ -21,10 +22,10 @@ const sampleSummary: TurnSummary = {
   memories: 0,
   agentMessages: 0,
   systemNotes: 0,
-  startedAtMs: SAMPLE_START,
-  endedAtMs: SAMPLE_START + 12_000,
   sdkCalls: [{ method: "files.read", count: 2 }],
 };
+
+const sampleSpan = { startedAtMs: SAMPLE_START, endedAtMs: SAMPLE_START + 12_000 };
 
 describe("TurnBlock component", () => {
   it("renders aggregate SDK chips in namespace and count order once expanded", () => {
@@ -62,30 +63,30 @@ describe("TurnBlock component", () => {
 
   it("skips re-rendering when a regroup rebuilds equal member ids and summary", () => {
     let renders = 0;
-    const makeSummary = (over: Partial<TurnSummary> = {}): TurnSummary => {
+    const makeSummary = (): TurnSummary => {
       const sdkCalls = [{ method: "files.read", count: 2 }];
       const origMap = sdkCalls.map.bind(sdkCalls);
       sdkCalls.map = ((...args: Parameters<typeof origMap>) => {
         renders += 1;
         return origMap(...args);
       }) as typeof sdkCalls.map;
-      return { ...sampleSummary, ...over, sdkCalls };
+      return { ...sampleSummary, sdkCalls };
     };
     const onToggle = vi.fn();
-    const block = (memberIds: string[], summary: TurnSummary) => (
-      <TurnBlock id="turn-1" memberIds={memberIds} summary={summary} expanded onToggle={onToggle} />
+    const block = (memberIds: string[], span: Partial<typeof sampleSpan> = {}) => (
+      <TurnBlock id="turn-1" memberIds={memberIds} summary={makeSummary()} {...sampleSpan} {...span} expanded onToggle={onToggle} />
     );
-    const { rerender } = render(block(["1.0", "1.1"], makeSummary()));
+    const { rerender } = render(block(["1.0", "1.1"]));
     expect(renders).toBe(1);
 
-    rerender(block(["1.0", "1.1"], makeSummary()));
+    rerender(block(["1.0", "1.1"]));
     expect(renders).toBe(1);
 
-    rerender(block(["1.0", "1.1"], makeSummary({ endedAtMs: SAMPLE_START + 13_000 })));
+    rerender(block(["1.0", "1.1"], { endedAtMs: SAMPLE_START + 13_000 }));
     expect(renders).toBe(2);
     expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for 13s");
 
-    rerender(block(["1.0", "1.1"], makeSummary({ startedAtMs: SAMPLE_START + 1_000, endedAtMs: SAMPLE_START + 13_000 })));
+    rerender(block(["1.0", "1.1"], { startedAtMs: SAMPLE_START + 1_000, endedAtMs: SAMPLE_START + 13_000 }));
     expect(renders).toBe(3);
   });
 
@@ -93,9 +94,8 @@ describe("TurnBlock component", () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(SAMPLE_START + 14_000);
-      const live = { ...sampleSummary, startedAtMs: SAMPLE_START, endedAtMs: SAMPLE_START + 12_000 };
       const { rerender } = render(
-        <TurnBlock id="turn-1" memberIds={["1.0"]} summary={live} expanded={false} turnActive onToggle={vi.fn()} />,
+        <TurnBlock id="turn-1" memberIds={["1.0"]} summary={sampleSummary} {...sampleSpan} expanded={false} turnActive onToggle={vi.fn()} />,
       );
       expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 14s");
       act(() => { vi.advanceTimersByTime(1_000); });
@@ -103,7 +103,7 @@ describe("TurnBlock component", () => {
       expect(vi.getTimerCount()).toBe(1);
 
       rerender(
-        <TurnBlock id="turn-1" memberIds={["1.0"]} summary={live} expanded={false} turnActive={false} onToggle={vi.fn()} />,
+        <TurnBlock id="turn-1" memberIds={["1.0"]} summary={sampleSummary} {...sampleSpan} expanded={false} turnActive={false} onToggle={vi.fn()} />,
       );
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -117,7 +117,7 @@ describe("TurnBlock component", () => {
       vi.setSystemTime(SAMPLE_START + 5_000);
       const renderBlock = (offset: number, id: string) => (
         <ServerClockOffset.Provider value={offset}>
-          <TurnBlock id={id} memberIds={[]} summary={sampleSummary} expanded={false}
+          <TurnBlock id={id} memberIds={[]} summary={sampleSummary} {...sampleSpan} expanded={false}
             turnActive onToggle={vi.fn()} />
         </ServerClockOffset.Provider>
       );
@@ -151,6 +151,11 @@ describe("TurnBlock component", () => {
     expect(onToggle).toHaveBeenCalledWith("turn-8", true, button);
   });
 });
+
+const spanOf = (work: readonly BackendTimelineItem[]) => {
+  const { startMs, endMs } = workSpan({ above: [], work, before: null, answer: null });
+  return { startedAtMs: startMs, endedAtMs: endMs };
+};
 
 function blockItem(
   kind: BackendTimelineItem["kind"],
@@ -199,6 +204,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
         id="h10.0"
         memberIds={seg2Live.map((it) => it.item_id)}
         summary={summarizeTurn(seg2Live)}
+        {...spanOf(seg2Live)}
         expanded={false}
         onToggle={vi.fn()}
         turnActive={true}
@@ -217,6 +223,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
         id="h10.0"
         memberIds={seg2Live.map((it) => it.item_id)}
         summary={summarizeTurn(seg2Live)}
+        {...spanOf(seg2Live)}
         expanded={false}
         onToggle={vi.fn()}
         turnActive={true}
@@ -236,6 +243,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
         id="h10.0"
         memberIds={settled.map((it) => it.item_id)}
         summary={summarizeTurn(settled)}
+        {...spanOf(settled)}
         expanded={false}
         onToggle={vi.fn()}
         turnActive={false}
@@ -252,7 +260,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
 
     const { rerender } = render(
       <TurnBlock id="1.0" memberIds={[]} summary={summarizeTurn([])} hasDetails={false} expanded={false}
-        onToggle={vi.fn()} turnActive activeTurnStartedAtMs={startMs} />,
+        onToggle={vi.fn()} turnActive startedAtMs={startMs} />,
     );
     expect(screen.getByText("Working for 5s")).toBeTruthy();
 
@@ -272,10 +280,10 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
         id="1.0"
         memberIds={["1.0"]}
         summary={summarizeTurn(inFlightItems)}
+        {...spanOf(inFlightItems)}
         expanded={false}
         onToggle={vi.fn()}
         turnActive={true}
-        activeTurnStartedAtMs={startMs}
       />,
     );
     expect(screen.getByText("Working for 7s")).toBeTruthy();
@@ -296,6 +304,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
         id="1.0"
         memberIds={["1.0"]}
         summary={summarizeTurn(settledItems)}
+        {...spanOf(settledItems)}
         expanded={false}
         onToggle={vi.fn()}
         turnActive={false}

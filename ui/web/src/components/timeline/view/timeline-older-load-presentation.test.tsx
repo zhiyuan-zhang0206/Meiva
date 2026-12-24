@@ -152,7 +152,7 @@ describe("timeline loading presentation", () => {
 
   it("real work remains expandable while a reader load is in progress", () => {
     const now = Date.now();
-    render(<TimelineView items={[human, makeItem({ item_id: "2.0", kind: "reasoning", payload: "Actual reasoning", created_at: new Date(now).toISOString(), started_at: new Date(now - 2_000).toISOString(), ended_at: new Date(now).toISOString() })]} readerLoadingOlder turnActive />);
+    render(<TimelineView items={[{ ...human, created_at: new Date(now - 2_000).toISOString() }, makeItem({ item_id: "2.0", kind: "reasoning", payload: "Actual reasoning", created_at: new Date(now).toISOString(), started_at: new Date(now - 2_000).toISOString(), ended_at: new Date(now).toISOString() })]} readerLoadingOlder turnActive />);
     const header = screen.getByTestId("turn-toggle");
     expect(header.textContent).toContain("Working for 2s");
     fireEvent.click(header);

@@ -9,6 +9,7 @@ import {
   type TurnSummary,
 } from "./runs";
 import { isLiveExecution } from "./reasoning-clock";
+import { workSpan, type WorkSpan } from "./work-span";
 
 export interface RankedTimelineItem {
   readonly item: BackendTimelineItem;
@@ -27,6 +28,7 @@ export type RankedTimelineGroup =
       readonly members: readonly RankedTimelineItem[];
       readonly hasDetails: boolean;
       readonly summary: TurnSummary;
+      readonly span: WorkSpan;
       // The first of the inputs directly above the work, which names its row before it has steps.
       readonly prompt: RankedTimelineItem | null;
     };
@@ -68,12 +70,15 @@ export function groupTimelineSegments(
   let run: RankedTimelineItem[] = [];
   let runStartIndex = 0;
   let prompt: RankedTimelineItem | null = null;
+  let above: BackendTimelineItem[] = [];
   let workIndex = 0;
-  let afterReply = false;
+  let reply: BackendTimelineItem | null = null;
 
   const flush = (answer?: BackendTimelineItem, pending = false): RankedTimelineItem | undefined => {
     const promptMember = prompt;
+    const messages = above;
     prompt = null;
+    above = [];
     const hasDetails = run.some(({ item }) => !isWorkPlaceholder(item));
     const details = run.map((member) => member.item);
     const hasLiveItem = run.some(({ item }) => item.status === "streaming" || item.status === "pending");
@@ -88,6 +93,7 @@ export function groupTimelineSegments(
       : run;
     const group: RankedTimelineGroup = {
       kind: "turn", members, hasDetails, summary, prompt: promptMember,
+      span: workSpan({ above: messages, work: details, before: reply, answer: answer ?? null }),
     };
     groups.splice(promptMember ? workIndex : runStartIndex, 0, group);
     run = [];
@@ -106,15 +112,16 @@ export function groupTimelineSegments(
     if (item.kind === "assistant_message") {
       const slot = flush(item);
       groups.push(slot ? { kind: "single", member, slot } : { kind: "single", member });
-      afterReply = true;
+      reply = item;
       continue;
     }
     if (run.length > 0) flush();
     groups.push({ kind: "single", member });
-    afterReply = false;
+    reply = null;
     prompt ??= member;
+    above.push(item);
     workIndex = groups.length;
   }
-  flush(undefined, working && !afterReply);
+  flush(undefined, working && reply === null);
   return groups;
 }

@@ -158,7 +158,7 @@ describe("useLiveConversation v4 single-track flow", () => {
 
     // 3-element rule: user message + collapsed sealed Worked block + assistant message
     expect(screen.getByText("Deploy v4")).toBeTruthy();
-    expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked");
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 1s");
     expect(screen.queryByText("Checking diff")).toBeNull();
     expect(screen.getByText("Initial reply")).toBeTruthy();
 

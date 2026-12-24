@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, TypeGuard
 
 from base.api_contracts.agent_contract import Harness
@@ -564,7 +564,9 @@ class TimelineStoreV4:
         promote_to_tail: bool = False,
         before_seq: int | None = None,
     ) -> TimelineItemV4:
-        """Write a row in its place; `before_seq` is only for a row that has none yet."""
+        """Write a row in its place; `before_seq` is only for a row that has none yet.
+
+        A reply keeps the `started_at` it has: only its live row saw the first text appear."""
         _require_write_transaction(conn)
         meta_json = _validate_write(item)
         raw = object_of(
@@ -591,6 +593,8 @@ class TimelineStoreV4:
                 f"Forbidden transition for {item.item_id!r}: "
                 f"{existing.status.value} -> {item.status.value}"
             )
+        if existing.kind is TimelineItemKind.ASSISTANT_MESSAGE and existing.started_at is not None:
+            item = replace(item, started_at=existing.started_at)
         existing_seq = int(existing.seq)
         target_seq = self._resolve_target_seq(conn, existing_seq, promote_to_tail=promote_to_tail)
         if target_seq == existing_seq and _item_matches_write(existing, existing_source_key, item):

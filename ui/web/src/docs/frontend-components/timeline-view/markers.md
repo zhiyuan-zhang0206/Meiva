@@ -59,7 +59,7 @@ rest. A payload that names no harnesses keeps the plain `Harness switch` title a
 own text. It is an ordinary work-level row: it folds into the surrounding Work Block beside
 thinking and tool rows, starts collapsed, and adds no divider and no primary message:
 a switch draws no boundary. It is a wake marker for active-time summaries, so the idle gap between the
-two sessions is not counted as work: `runs.ts` treats it as standing context, so it never
+two sessions is not counted as work: `work-span.ts` treats it as standing context, so it never
 sets either end of a Work Block's span. A harness switch shares no conversation with the
 new harness; the card only records that it happened.
 

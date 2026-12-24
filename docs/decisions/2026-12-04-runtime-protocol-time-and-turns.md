@@ -96,3 +96,5 @@ Initial load, switching agents, SSE reconnect, and `delta_seq` gaps all follow t
 
 - **Phase 1** (Sections 2-8 of this specification): server-side timestamps in protocol, single writer for turn boundaries, pure-projection frontend, executable invariant checks.
 - **Phase 2**: persist completed external-harness blocks from the host mid-turn; demote record recovery to crash catch-up; delete V1 (`ReadTimelineSink` V1 branch, legacy frontend store, `timeline_snapshot`); simplify snapshot size caps and eviction rules.
+
+Section 6 superseded in part (start and end of a work block) by: [The work timer counts from the submitted message](frontend/ui/2026-12-24-work-timer-from-submission.md)
