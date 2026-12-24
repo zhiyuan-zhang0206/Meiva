@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
-import { type CurrentInspectorProps, CurrentInspector } from "@/components/inspector/inspector-panel";
+import { CurrentInspector } from "@/components/inspector/inspector-panel";
 import { HostFileTree } from "./file-tree";
 import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBarChrome } from "./panel-bar";
 import { FixedDocumentPath, HostWorkspacePathBar } from "./path-bar";
@@ -36,7 +36,7 @@ const RESIZE_STEP_PX = 16;
 // left and a resizable workspace file tree on the right: open on Files, folded away while a file or
 // document is on show until the path bar's toggle opens it (a right-side drawer on mobile).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectDescendantActivity }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
@@ -45,7 +45,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   inspecting: boolean;
   onDocument: () => void;
   onInspect: () => void;
-} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "onInspectDescendantActivity">) {
+}) {
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const userScope = `${conversation.agent}:${metadata.node}`;
   const [browsingScopes, setBrowsingScopes] = useState<ReadonlySet<string>>(() => new Set());
@@ -221,7 +221,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
       ) : <FixedDocumentPath documentModifiedAt={document?.modified_at} />)}
       <div ref={splitContainerRef} className={cn("relative", MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
         {effectiveInspecting ? (
-          <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectDescendantActivity={onInspectDescendantActivity} />
+          <CurrentInspector metadata={metadata} />
         ) : (
           <>
             {!(mobile && showFiles) && (

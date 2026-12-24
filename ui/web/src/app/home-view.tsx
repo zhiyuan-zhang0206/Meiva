@@ -26,7 +26,7 @@ import { cn } from "@/lib/format/utils";
 import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
-import type { InspectorActivitySection, Store } from "@/lib/state/store";
+import type { ActivitySection, Store } from "@/lib/state/store";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import { overlayHeight } from "@/lib/layout/bottom-overlay";
 import { type LiveContinuationView, type LiveRosterState, usePage, useWallNow } from "@/lib/transport/transport-context";
@@ -113,7 +113,7 @@ export function HomePageView(props: HomePageProps) {
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
   const session = useBrowser().session;
   const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
-  const [activityFocus, setActivityFocus] = useState<{ agent: AgentUuid; section: InspectorActivitySection } | null>(null);
+  const [activityFocus, setActivityFocus] = useState<{ agent: AgentUuid; section: ActivitySection } | null>(null);
   const current = continuation?.address === selectedAddress && continuation.inspector ? continuation : undefined;
   const choiceKey = current && `meiva.live-chat.context:${current.agent}`;
   const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
@@ -135,12 +135,13 @@ export function HomePageView(props: HomePageProps) {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
   }, [isLarge, contextPanel]);
-  const inspectLiveActivity = (agent: AgentUuid, section: InspectorActivitySection) => {
-    const key = `meiva.live-chat.context:${agent}`;
-    saveContextChoice(key, true);
+  // Activity lives in the dock above the composer, so anything covering the conversation closes.
+  const showLiveActivity = (agent: AgentUuid, section: ActivitySection) => {
     setActivityFocus({ agent, section });
-    openContext();
+    setMobileContextOpen(false);
+    useWorkspaceFileStore.getState().setMaximized(false);
   };
+  const clearActivityFocus = useCallback(() => setActivityFocus(null), []);
   const workspaceFile = current?.workspaceFile;
   const openedWorkspaceFiles = useRef(new WeakSet<NonNullable<typeof workspaceFile>>());
   useLayoutEffect(() => {
@@ -167,7 +168,7 @@ export function HomePageView(props: HomePageProps) {
       <AgentSidebar
         liveAgents={liveAgents}
         isLoading={liveRoster?.loading === true}
-        onInspectLiveActivity={inspectLiveActivity}
+        onInspectLiveActivity={showLiveActivity}
         onCollapse={() => sidebar.setOpen(false)}
       />
     </ErrorBoundary>
@@ -197,6 +198,9 @@ export function HomePageView(props: HomePageProps) {
         selectedAddress={selectedAddress}
         liveAgents={liveAgents}
         liveRoster={liveRoster}
+        activityFocus={activityFocus}
+        onShowActivity={showLiveActivity}
+        onActivityShown={clearActivityFocus}
         bfcacheId={bfcacheId}
         HeaderBar={HeaderBar}
         TimelineView={TimelineView}
@@ -213,9 +217,6 @@ export function HomePageView(props: HomePageProps) {
         onClose={dismissContext}
         onOpenSidebar={maximizeContext && sidebarCollapsed ? () => sidebar.setOpen(true) : undefined}
         inspecting={currentInspecting}
-        focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
-        onSectionFocused={() => setActivityFocus(null)}
-        onInspectDescendantActivity={inspectLiveActivity}
         onDocument={() => setCurrentChoice(false)}
         onInspect={() => setCurrentChoice(!currentInspecting)}
       />
@@ -256,6 +257,9 @@ interface HomeContentProps {
   selectedAddress: ConversationAddress | null;
   liveAgents?: readonly LiveConversationLink[];
   liveRoster?: LiveRosterState;
+  activityFocus: { agent: AgentUuid; section: ActivitySection } | null;
+  onShowActivity: (agent: AgentUuid, section: ActivitySection) => void;
+  onActivityShown: () => void;
   bfcacheId: string;
   HeaderBar: HeaderBarSlot;
   TimelineView: TimelineViewSlot;
@@ -276,6 +280,9 @@ function HomeContent({
   selectedAddress,
   liveAgents,
   liveRoster,
+  activityFocus,
+  onShowActivity,
+  onActivityShown,
   bfcacheId,
   HeaderBar,
   TimelineView,
@@ -446,12 +453,21 @@ function HomeContent({
                   preservedDraftIds={resumed.inFlightQuestionIds}
                   steps={resumed.steps}
                   shells={resumed.inspector?.shells}
+                  schedules={resumed.inspector?.active_schedules}
+                  machine={resumed.inspector?.node}
+                  harness={resumed.inspector?.harness}
                   descendants={activeDescendants}
                   descendantCount={resumed.inspector?.active_descendants_count ?? 0}
                   pendingMessages={pendingMessages}
                   pendingReady={resumed.available}
                   host={resumed}
                   onSelectAgent={store.selectAgent}
+                  onShowActivity={(agent, section) => {
+                    store.selectAgent?.(agent);
+                    onShowActivity(agent, section);
+                  }}
+                  focusSection={activityFocus?.agent === resumed.agent ? activityFocus.section : undefined}
+                  onFocusSettled={onActivityShown}
                 />
               )}
               <Composer

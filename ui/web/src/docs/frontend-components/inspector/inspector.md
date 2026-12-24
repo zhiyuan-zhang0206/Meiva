@@ -6,11 +6,9 @@ selected agent from its live metadata. The Activity section has its own read
 in [section details](section-details/section-details.md), and Activity has its own
 node ([Activity section](activity.md)).
 
-**Section order.** Shells, Descendants, Schedules, Configuration, Context and
-Activity. Descendants is a tree of rows
-(`components/agents/descendant-tree.tsx`), shared with the composer dock. Its row
-is the [sidebar](../agent-sidebar.md)'s (`AgentRow`); a harness's own sub-agent has
-no conversation to open, so its row shows no hand cursor.
+**Section order.** Configuration, Context and Activity. What the Agent has in
+progress — shells, schedules and descendants — is listed by the
+[composer dock](../../frontend-state/shared-context/questions.md) alone.
 
 The Context section renders the selected Agent's latest `context_usage` from
 the shared roster snapshot — used tokens and the model window — for all four
@@ -19,11 +17,10 @@ has zero used tokens. External
 harnesses supply the reading from their CLI session's `ContextUsage`, and the
 Meiva harness from its latest checkpoint and configured model window.
 
-**Empty and pending sections.** Shells, Descendants, Schedules and Context render
-only when their data is present. While the Activity read is pending with no data,
-`Section` (`components/inspector/inspector-section.tsx`) sets `aria-busy` and shows
-a single `Spinner` without the header. Sidebar activity icons open the panel and
-focus their corresponding section.
+**Empty and pending sections.** Context renders only when its data is present.
+While the Activity read is pending with no data, `Section`
+(`components/inspector/inspector-section.tsx`) sets `aria-busy` and shows a single
+`Spinner` without the header.
 
 **Single column chrome owner.** `SharedContextPanel` owns the right column's
 outer chrome at every breakpoint — the desktop `document-bar` with the

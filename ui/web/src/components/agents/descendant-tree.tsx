@@ -11,7 +11,7 @@ import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 import { STATUS_WORKING, harnessSessionScope } from "@/lib/shared-copy";
-import type { InspectorActivitySection } from "@/lib/state/store";
+import type { ActivitySection } from "@/lib/state/store";
 
 import { AgentHoverContent, AgentHoverGroup, AgentModelDetails, LIVE_LIVENESS_LABELS, useAgentRowHover } from "./agent-hover-card";
 import { AgentRow, AgentRowName } from "./agent-row";
@@ -19,7 +19,7 @@ import { AGENT_ACTIVITIES, RowActivity } from "./row-activity";
 
 interface RowHandlers {
   readonly onSelect?: (agent: AgentUuid) => void;
-  readonly onInspect?: (agent: AgentUuid, section: InspectorActivitySection) => void;
+  readonly onInspect?: (agent: AgentUuid, section: ActivitySection) => void;
 }
 
 /** The descendants of one Agent as a tree, the same rows at every depth. `total` counts every

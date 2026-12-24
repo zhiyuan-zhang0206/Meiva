@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
@@ -142,7 +143,7 @@ describe("userPending", () => {
 });
 
 describe("UnifiedComposerDock", () => {
-  it("lists descendants as a tree in the Running tab and opens only the Meiva ones", () => {
+  it("lists descendants as a tree in their own tab and opens only the Meiva ones", () => {
     const onSelectAgent = vi.fn();
     renderDock({
       shells: [makeShell(1, "pytest tests/unit -q")],
@@ -157,8 +158,8 @@ describe("UnifiedComposerDock", () => {
       onSelectAgent,
     });
 
-    fireEvent.click(screen.getByTestId("dock-tab-running"));
-    const panel = screen.getByTestId("dock-panel-running");
+    fireEvent.click(screen.getByTestId("dock-tab-descendants"));
+    const panel = screen.getByTestId("dock-panel-descendants");
     const parent = within(panel).getByRole("button", { name: /#42 · Code reviewer/ }).closest("li")!;
     expect(within(parent).getByText("Observed helper")).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: /Observed helper/ })).toBeNull();
@@ -166,6 +167,49 @@ describe("UnifiedComposerDock", () => {
 
     fireEvent.click(within(panel).getByRole("button", { name: /#42 · Code reviewer/ }));
     expect(onSelectAgent).toHaveBeenCalledWith(CHILD_AGENT);
+  });
+
+  it("shows an Agent's schedules when it has no other activity, and opens on them when asked", () => {
+    const onFocusSettled = vi.fn();
+    renderDock({
+      pendingMessages: [makePending({ id: 1, content: "follow up" })],
+      schedules: [{
+        id: 1, external_id: null, source: "platform", name: "Nightly report", status: "scheduled",
+        trigger_kind: "every", interval_seconds: 3600, cron_expr: null, run_at: null, timezone: null,
+        next_launch_at: null,
+      }],
+      focusSection: "schedules",
+      onFocusSettled,
+    });
+
+    expect(screen.getByTestId("dock-tab-schedules").getAttribute("aria-label")).toBe("1 active schedule");
+    expect(screen.getByTestId("dock-tab-schedules").getAttribute("aria-selected")).toBe("true");
+    const section = screen.getByRole("region", { name: "Schedules" });
+    expect(within(section).getByText("Nightly report")).toBeTruthy();
+    expect(document.activeElement).toBe(section);
+    expect(onFocusSettled).toHaveBeenCalledOnce();
+  });
+
+  it("drops a request for activity the Agent no longer has, so it cannot open the dock later", () => {
+    const schedule = {
+      id: 1, external_id: null, source: "platform", name: "Nightly report", status: "scheduled",
+      trigger_kind: "every", interval_seconds: 3600, cron_expr: null, run_at: null, timezone: null,
+      next_launch_at: null,
+    } as const;
+    function Parent({ schedules }: Pick<UnifiedComposerDockProps, "schedules">) {
+      const [focus, setFocus] = useState<UnifiedComposerDockProps["focusSection"]>("schedules");
+      return (
+        <UnifiedComposerDock
+          agentId={AGENT_A} shells={[makeShell(1)]} schedules={schedules}
+          focusSection={focus} onFocusSettled={() => setFocus(undefined)}
+        />
+      );
+    }
+    const view = renderWithProviders(<Parent />, { wallNow: () => WALL_NOW });
+    view.rerender(<Parent schedules={[schedule]} />);
+
+    expect(screen.getByTestId("dock-tab-schedules").getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByRole("region", { name: "Schedules" })).toBeNull();
   });
 
   it("renders read-only Pending messages with quotes and file cards and without Cancel button", () => {
@@ -251,7 +295,7 @@ describe("UnifiedComposerDock", () => {
   it("marks no tab selected while the dock is collapsed and only the open panel's tab while expanded", () => {
     renderDock({ shells: [makeShell(1)], pendingMessages: [makePending({ id: 1, content: "follow up" })] });
     const dock = screen.getByTestId("composer-dock");
-    const running = screen.getByTestId("dock-tab-running");
+    const running = screen.getByTestId("dock-tab-shells");
     const pending = screen.getByTestId("dock-tab-pending");
     const selectedTabs = () => within(dock).getAllByRole("tab").filter((tab) => tab.getAttribute("aria-selected") === "true");
     const pills = () => within(dock).getAllByRole("tab").filter((tab) => tab.classList.contains("bg-accent"));

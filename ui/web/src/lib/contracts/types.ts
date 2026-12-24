@@ -91,12 +91,6 @@ export const INSPECTOR_ACTIVITY_WINDOWS = [null, 0, 1, 24, 168] as const;
 export type AgentInspectStatistics = Schemas["AgentInspectStatistics"];
 export type AgentInspectStatisticsWire = Schemas["AgentInspectStatistics"];
 export type AgentCostWire = Schemas["AgentCost"];
-export type InspectorScheduleInfo = Schemas["ActiveSchedule"] & {
-  readonly enabled: boolean;
-  readonly harness?: Schemas["Harness"] | null;
-  readonly machine: string;
-};
-
 // --- Workspace files ---
 
 export type WorkspaceFileResponse = Schemas["WorkspaceFileResponse"];

@@ -1,6 +1,6 @@
 "use client";
 
-import type { InspectorActivitySection } from "@/lib/state/store";
+import type { ActivitySection } from "@/lib/state/store";
 import type { ReactNode } from "react";
 
 import * as Popover from "@radix-ui/react-popover";
@@ -40,7 +40,7 @@ function focusAndSelect(input: HTMLInputElement | null) {
 interface TreeActions {
   active: ConversationAddress | null;
   onSelect: (address: ConversationAddress, agent: AgentUuid) => void;
-  onInspectActivity?: (address: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
+  onInspectActivity?: (address: ConversationAddress, agent: AgentUuid, section: ActivitySection) => void;
   hoverDetails?: ReactNode;
 }
 

@@ -7,25 +7,18 @@ import { QuotePreview } from "../quote-preview";
 import { MessageAttachment, type AttachmentReader } from "@/components/content/attachments";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
-import { DescendantTree } from "@/components/agents/descendant-tree";
-import { descendantName, ownedBy, type DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
-  AgentUuid,
   ChatQuote,
-  LiveShell,
   PendingChatMessage,
   StepItem,
 } from "@/lib/contracts/types";
-import { useNow } from "@/lib/format/now/use-now";
-import { formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
-import { useWallNow } from "@/lib/transport/transport-context";
 
 const DEFAULT_MAX_VISIBLE_ITEMS = 6;
 const ROW_HEIGHT_REM = 2.0;
-const DOCK_BODY_MAX_HEIGHT_CLASS = "max-h-[min(16rem,45dvh)] overscroll-y-contain";
+export const DOCK_BODY_MAX_HEIGHT_CLASS = "max-h-[min(16rem,45dvh)] overscroll-y-contain";
 
 /** A sent message keeps one name from the click until a turn reads it. */
 export function pendingKey(item: PendingChatMessage): string {
@@ -130,88 +123,6 @@ export function StepsDockPanel({
         </ScrollArea>
       ) : list}
     </div>
-  );
-}
-
-function DockSectionHeader({ title, count }: { title: string; count: number }) {
-  return (
-    <div className={cn("items-center justify-between gap-2 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground", FLEX)}>
-      <span>{title}</span>
-      <span className="tabular-nums">{count}</span>
-    </div>
-  );
-}
-
-export function RunningDockPanel({
-  shells,
-  descendants,
-  descendantCount,
-  onSelectAgent,
-}: {
-  shells: readonly LiveShell[];
-  descendants: readonly DescendantNode[];
-  descendantCount: number;
-  onSelectAgent?: (agent: AgentUuid) => void;
-}) {
-  const now = useNow(1_000, useWallNow());
-  const below = ownedBy(descendants, (node) => node.shells);
-  const shellCount = shells.length + below.reduce((sum, group) => sum + group.items.length, 0);
-  if (shellCount === 0 && descendantCount === 0) return null;
-
-  const shellList = (owned: readonly LiveShell[]) => (
-    <ul className="px-3">
-      {owned.map((task) => {
-        const command = task.label ?? "(unnamed)";
-        const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
-        const duration = Number.isFinite(openedAt)
-          ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
-          : task.uptime_seconds;
-        return (
-          <li
-            key={task.task_id}
-            title={command}
-            className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
-          >
-            <span className={cn("truncate font-mono text-xs text-foreground", FLEX_1, MIN_W_0)}>
-              {command}
-            </span>
-            {duration != null && (
-              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                {formatUptime(duration)}
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-
-  return (
-    <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
-      <div data-testid="dock-panel-running" className="divide-y divide-border/40">
-        {shellCount > 0 && (
-          <section aria-label="Background shells" className="pb-1">
-            <DockSectionHeader title="Background shells" count={shellCount} />
-            {shells.length > 0 && shellList(shells)}
-            {below.map(({ owner, items }) => (
-              <div key={owner.key} role="group" aria-label={descendantName(owner)}>
-                <p className="truncate px-3 pt-1 text-[11px] text-muted-foreground">{descendantName(owner)}</p>
-                {shellList(items)}
-              </div>
-            ))}
-          </section>
-        )}
-        {descendantCount > 0 && (
-          <section aria-label="Descendants" className="pb-1">
-            <DockSectionHeader title="Descendants" count={descendantCount} />
-            {/* The tree's names and right column line up with the headers above. */}
-            <div className="px-0.5">
-              <DescendantTree nodes={descendants} total={descendantCount} onSelect={onSelectAgent} />
-            </div>
-          </section>
-        )}
-      </div>
-    </ScrollArea>
   );
 }
 
