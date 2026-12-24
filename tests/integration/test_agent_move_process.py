@@ -1,8 +1,8 @@
 """Moves between two real Host processes that are killed with SIGKILL partway; only the CLI is fake."""
 
 import asyncio
-import json
 import os
+import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -59,16 +59,18 @@ class _Host:
             timeout=30,
         )
 
-    async def start(self) -> None:
-        env = {
+    def env(self) -> dict[str, str]:
+        return {
             "HOME": str(self.home),
             "PATH": os.defpath,
             "MEIVA_HOME": str(self.home),
             "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
         }
+
+    async def start(self) -> None:
         with (self.home / "host.log").open("ab") as log:
             self.process = await start_host(
-                self.home, self.config, env, log, browser_port=self.browser_port
+                self.home, self.config, self.env(), log, browser_port=self.browser_port
             )
         _ = await agent_list_when(self.client, lambda reply: reply.status_code == 200)
 
@@ -168,11 +170,27 @@ async def _exchange(host: _Host, prompt: str) -> None:
     _ = await get_when(host.client, _TIMELINE, _answered(prompt))
 
 
-async def _move(host: _Host, body: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    """The last line of the move command's reply."""
-    reply = await host.client.post(f"{_AGENT}/move", json=body, timeout=60)
-    assert reply.status_code == 200, reply.text
-    return _OBJECT.validate_json([line for line in reply.text.splitlines() if line.strip()][-1])
+async def _move(host: _Host, *how: str) -> tuple[int, str]:
+    """`meiva agents transfer` on `host`: its exit status and what it said."""
+    command = (sys.executable, "-m", "meiva_meta_harness.cli", "agents", "transfer", str(AGENT))
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        *how,
+        "--host-config",
+        str(host.config),
+        env=host.env(),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    async with asyncio.timeout(60):
+        said, _ = await process.communicate()
+    assert process.returncode is not None
+    return process.returncode, said.decode(errors="replace")
+
+
+async def _moved(host: _Host, *how: str) -> None:
+    status, said = await _move(host, *how)
+    assert status == 0, said
 
 
 async def _row(host: _Host, ready: Callable[[dict[str, JsonValue]], bool]) -> dict[str, JsonValue]:
@@ -224,16 +242,16 @@ async def _assert_arrived(target: _Host, workspace: Path) -> None:
     await _exchange(target, "after the move")
 
 
-async def _move_until_placing(source: _Host, target: _Host) -> asyncio.Task[object]:
+async def _move_until_placing(source: _Host, target: _Host) -> asyncio.Task[tuple[int, str]]:
     """Start a move and return once the source has committed it and the target has placed all
     but the last item, the Agent's own directory."""
     last = target.home / "state" / "agents" / str(AGENT)
     _ = (target.home / HOLD_PLACE).write_text(str(last), encoding="utf-8")
-    moving = asyncio.create_task(_move(source, {"to": _TO, "message": "more room"}))
+    moving = asyncio.create_task(_move(source, "--to", _TO, "--message", "more room"))
     async with asyncio.timeout(30):
         while not (target.home / HELD_PLACE).exists():
             if moving.done():
-                raise AssertionError(f"the move ended early: {json.dumps(await moving)}")
+                raise AssertionError(f"the move ended early: {await moving}")
             await asyncio.sleep(0.05)
     return moving
 
@@ -262,7 +280,7 @@ async def test_a_killed_source_stays_held_until_the_move_is_cancelled(
         _ = await _row(source, lambda row: (row["node"], row.get("moving_to")) == (_FROM, _TO))
         assert (await _send(source, "while held")).status_code != 200
 
-        assert await _move(source, {"cancel": True}) == {"done": True}
+        await _moved(source, "--cancel")
 
         _ = await _row(source, lambda row: row["node"] == _FROM and "moving_to" not in row)
         _ = await _row(target, lambda row: row["node"] == _FROM)
@@ -270,7 +288,7 @@ async def test_a_killed_source_stays_held_until_the_move_is_cancelled(
         await _exchange(source, "after the cancel")
 
         # What the killed target had already placed does not stand in the way of a later move.
-        assert await _move(source, {"to": _TO, "message": "again"}) == {"done": True}
+        await _moved(source, "--to", _TO, "--message", "again")
         await _assert_arrived(target, workspace)
 
 
@@ -283,12 +301,13 @@ async def test_a_killed_target_takes_the_agent_when_the_move_is_run_again(
         moving = await _move_until_placing(source, target)
 
         await target.kill()
-        ended = _OBJECT.validate_python(await moving)
-        assert ended["unfinished"] == _TO, ended
+        status, said = await moving
+        assert status != 0, said
+        _ = await _row(source, lambda row: (row["node"], row.get("moving_to")) == (_FROM, _TO))
         _release(target)
         await target.start()
 
-        assert await _move(source, {"to": _TO}) == {"done": True}
+        await _moved(source, "--to", _TO)
         _ = await _row(source, lambda row: row["node"] == _TO)
         await _assert_arrived(target, workspace)
 
@@ -308,7 +327,7 @@ async def test_an_agent_moved_in_the_middle_of_a_turn_goes_on_working(
             ),
         )
 
-        assert await _move(source, {"to": _TO, "message": "more room"}) == {"done": True}
+        await _moved(source, "--to", _TO, "--message", "more room")
 
         _ = await _row(source, lambda row: row["node"] == _TO)
         # Nobody sends anything: the Agent is told it moved and takes a turn over it.

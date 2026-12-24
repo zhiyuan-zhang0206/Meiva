@@ -145,7 +145,6 @@ async def _walk_the_pages(walk: _Walk) -> None:
     message: JsonValue = {"operation_key": user_key(walk.origin), "content": "Hello"}
     _ = await walk("POST", entry.AGENT_INBOX, json=message)
     _ = await walk("POST", entry.AGENT_CANCEL)
-    _ = await walk("POST", entry.AGENT_MOVE, json={"cancel": True})
 
 
 async def _walk_the_schedules(walk: _Walk) -> None:
