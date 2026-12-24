@@ -14,6 +14,8 @@ import type { AppNavigation } from "@/lib/browser/navigation/navigation";
 import { NavigationProvider } from "@/lib/browser/navigation/navigation-provider";
 import { SystemNavigationProvider } from "@/lib/browser/navigation/system-navigation";
 import { ApiError } from "@/lib/transport/api";
+import { cn } from "@/lib/format/utils";
+import { FLEX, FLEX_COL } from "@/lib/layout/layout";
 import type { ThemeRuntime } from "@/lib/layout/theme-runtime";
 import type { Api } from "@/lib/transport/api";
 import { NonceProvider } from "@/lib/auth/nonce-context";
@@ -157,9 +159,16 @@ export function Providers({
           <AuthProvider onSessionEnd={clearSession}>
             <theme.Provider nonce={nonce}>
               <ThemedSlots theme={theme} />
-              <AppUpdateBanner />
-              {banner}
               {children}
+              {/* The window's top row belongs to the page's own bar (the app drags the window
+                  by it), so app notices stack at the foot, clear of the Home Indicator. */}
+              <div
+                data-app-notices
+                className={cn("shrink-0 pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))] empty:hidden", FLEX, FLEX_COL)}
+              >
+                <AppUpdateBanner />
+                {banner}
+              </div>
               <ToastHost />
             </theme.Provider>
           </AuthProvider>

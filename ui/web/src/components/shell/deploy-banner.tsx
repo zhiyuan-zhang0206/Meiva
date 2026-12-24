@@ -2,10 +2,9 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
+import { AppNotice } from "@/components/ui/app-notice";
 import { Button } from "@/components/ui/button";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { cn } from "@/lib/format/utils";
-import { FLEX } from "@/lib/layout/layout";
 import { hasUnsettledSends, useLocalSends } from "@/lib/state/local-sends";
 import { hasStagedUploads, useStagedUploads } from "@/lib/state/staged-uploads";
 import { deployReloadKey, type DeployState } from "@/lib/transport/deploy-state";
@@ -129,10 +128,7 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
 
   if (!refreshAvailable) return null;
   return (
-    <div className={cn(
-      "shrink-0 items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2 text-sm text-foreground",
-      FLEX,
-    )}>
+    <AppNotice>
       <span role="status">
         A new version is available. Refresh to load it.
         {blocked && (
@@ -142,6 +138,6 @@ export function DeployBanner({ state, reload }: DeployBannerProps) {
       <Button size="sm" variant="secondary" disabled={blocked} onClick={reload}>
         Refresh
       </Button>
-    </div>
+    </AppNotice>
   );
 }

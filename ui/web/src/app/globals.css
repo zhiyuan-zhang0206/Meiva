@@ -267,6 +267,11 @@
    (`env(safe-area-inset-bottom, 0px)` is 0px on desktop/Chromium, and
    VisualViewportHeightSync sets `--safe-area-bottom: 0px` while the keyboard is up,
    preserving exact pb-6 / py-1 pixel geometry). */
+/* Under app notices the in-flow bands rest above them, not on the Home Indicator, which the
+   notices clear. A full-screen overlay still covers them and keeps its own inset. */
+body:has([data-app-notices] > *) :is(main, [data-testid="sidebar-footer"]:not(.fixed *)) {
+  --safe-area-bottom: 0px;
+}
 [data-testid="composer-band"] {
   padding-bottom: max(1.5rem, var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
 }

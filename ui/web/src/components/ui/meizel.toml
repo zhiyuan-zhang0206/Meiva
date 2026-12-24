@@ -1,4 +1,4 @@
-exports = ["button.tsx", "context-menu.tsx", "inline-error.tsx", "resizable.tsx", "scroll-area.tsx", "send-button.tsx", "spinner.tsx", "switch.tsx", "table.tsx", "textarea.tsx", "working-ring.tsx"]
+exports = ["app-notice.tsx", "button.tsx", "context-menu.tsx", "inline-error.tsx", "resizable.tsx", "scroll-area.tsx", "send-button.tsx", "spinner.tsx", "switch.tsx", "table.tsx", "textarea.tsx", "working-ring.tsx"]
 
 [uses]
 "scroll-area.test.tsx" = ["scroll-area.tsx"]
