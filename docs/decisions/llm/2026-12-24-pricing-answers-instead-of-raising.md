@@ -27,6 +27,8 @@ further on (context occupancy, the compaction anchor) each took the stored figur
   (`llm_usage_unreadable`) and passes on a count that every SDK converts and no reader accepts. It is so
   far below zero that LangChain's adding of stream chunks cannot make it plausible. Only usage is
   touched, so a malformed reply still fails.
+- The input and the output count must each be given. The provider's total is not judged, because vendors
+  differ in what it includes; one that is no count is left out so that the SDK can convert the rest.
 - A report is read whole or not at all. An unreadable one is booked with no counts, no cost and
   `priced = 0`, and logged once as `llm_usage_unpriced` with the report. It is never booked as $0.
 - An external CLI's row without counts is replaced when its record can be read later. A row with counts
