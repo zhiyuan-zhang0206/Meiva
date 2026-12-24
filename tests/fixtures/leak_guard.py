@@ -41,8 +41,7 @@ Checks (kind: what is compared). Values are never printed.
   sys.path      a NOTE, never a leak: entries added or removed (73 test sites insert on purpose)
 
 Cost: two snapshots a test, so the guard stays in bulk C-level passes (`map` / `compress` / one `==`
-per container) and enters a handful of Python frames; under CI's coverage tracer the frame count,
-not the C work, sets the price.
+per container) and enters a handful of Python frames.
 
 It does not see an existing module attribute re-assigned (a static lint's job: the agent identity
 is one, and `identity_restore` puts it back instead), a container mutated in place, a module object
@@ -123,14 +122,13 @@ def first_party_pattern(root: str) -> re.Pattern[str]:
 class ModuleWatch:
     """Which first-party module dicts gained a name inside one test.
 
-    Locating modules is bulk C-level work, and a test costs a handful of Python calls under a
-    coverage tracer. The fast path is one `sum(map(len, dicts))` per snapshot. Only when the total
-    moved are the modules located; a dict is insertion-ordered, so the names added are the tail
-    past the old length. Modules are located once per name: the first pass judges everything
-    already in `sys.modules` (about eight thousand, almost all installed packages, whose
-    submodules `_inside` skips unread), later passes only the names an import added. A module
-    imported during a test is baselined where first seen, and one a test swapped through
-    `sys.modules` under a known name is not re-read.
+    Locating modules is bulk C-level work, and a test costs a handful of Python calls. The fast path
+    is one `sum(map(len, dicts))` per snapshot. Only when the total moved are the modules located; a
+    dict is insertion-ordered, so the names added are the tail past the old length. Modules are
+    located once per name: the first pass judges everything already in `sys.modules` (about eight
+    thousand, almost all installed packages, whose submodules `_inside` skips unread), later passes
+    only the names an import added. A module imported during a test is baselined where first seen,
+    and one a test swapped through `sys.modules` under a known name is not re-read.
     """
 
     def __init__(self, match: Callable[[str], object]) -> None:

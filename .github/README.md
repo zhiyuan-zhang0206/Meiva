@@ -81,8 +81,7 @@ branch-protection drift loop are detailed in
 
 ## Notes
 
-- **Artifact publishing never gates.** Every `ci.yml` upload continues on error;
-  coverage data retries once and records any missing shard explicitly.
+- **Artifact publishing never gates.** Every `ci.yml` artifact upload continues on error.
 - **CI owns the merge gate.** Structural checks, code-comment migration and
   conditional codegen are described in [Structure and documentation gates](structure-gates.md).
 - PR `classify` chooses the backend and frontend sides; each runs its whole suite

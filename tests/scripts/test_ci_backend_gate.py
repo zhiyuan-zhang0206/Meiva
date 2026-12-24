@@ -122,7 +122,6 @@ def _assert_shard_failure_verdicts(root: Path, script: str) -> None:
             "PLAN_STATUS": str(plan_status),
             "TEST_STATUS": str(first),
             "GROUP": str(group),
-            "COVERAGE_FILE": "coverage-data",
             "GITHUB_OUTPUT": str(directory / "outputs"),
         }
         result = subprocess.run(  # noqa: S603 -- repository shell with test-owned commands

@@ -14,7 +14,7 @@
 
 import path from "node:path";
 
-import { configDefaults, coverageConfigDefaults, defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
@@ -50,28 +50,5 @@ export default defineConfig({
     // fileParallelism true: files run concurrently using available CPUs.
     pool: "forks",
     fileParallelism: true,
-    // coverage: v8 provider, json-summary for CI soft-threshold gate parsing.
-    // text reporter for humans, json-summary for scripts.
-    coverage: {
-      provider: "v8",
-      reporter: ["text", "json-summary"],
-      // Write the summary even when tests fail (default: false — the report is
-      // dropped on failure). CI's coverage gate reads coverage-summary.json
-      // unconditionally; with the report gone, one failing test crashes the
-      // gate step (FileNotFoundError). The gate is meant to evaluate the stable
-      // parallel denominator.
-      reportOnFailure: true,
-      include: ["src/**"],
-      // `src/**` sweeps in the *.meiva.okf.md docs that sit in the `docs/`
-      // layers beside the code they describe. v8 hands each to the
-      // transform pipeline, which throws RolldownError PARSE_ERROR and then
-      // drops the file from coverage anyway — five lines of red-looking log per
-      // frontend CI run, growing with the doc tree. Exclude them up front so
-      // the outcome is the same and the log stays quiet.
-      // Spread the defaults: naming `exclude` replaces them wholesale, which
-      // would otherwise pull test files and type-only modules into the
-      // denominator and move the coverage gate.
-      exclude: [...coverageConfigDefaults.exclude, "src/**/*.md"],
-    },
   },
 });

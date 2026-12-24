@@ -197,7 +197,7 @@ tree and only failures that survive against HEAD's own text count (see
 [the decision](../decisions/engineering/tooling/2026-10-17-branch-diff-scratch-checkout.md)).
 Pull requests run the [whole suite of each side they change](../../.github/ci-workflow.md).
 The required `PR CI result` and GitGuardian checks decide admission. A nightly run of
-`main` adds the whole-tree and coverage checks, and a red result is fixed forward.
+`main` adds the whole-tree checks, and a red result is fixed forward.
 Full suites remain CI-only on shared development hosts.
 
 The generated HTTP OpenAPI schema and TypeScript declarations have no runtime

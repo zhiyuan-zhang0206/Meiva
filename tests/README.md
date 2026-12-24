@@ -10,13 +10,6 @@
 # Run a single module (a package's tests sit inside it)
 .venv/bin/pytest tests/components/agent/ -q
 .venv/bin/pytest base/packages -q
-
-# Run tests + coverage report (packages come from [tool.coverage.run])
-.venv/bin/pytest -q --cov --cov-report=term-missing
-
-# Generate HTML coverage report
-.venv/bin/pytest -q --cov --cov-report=html
-open htmlcov/index.html
 ```
 
 ## Where to Put Tests
@@ -93,7 +86,7 @@ Each test file should cover:
 1. **Happy path** — normal input → normal output
 2. **Boundary conditions** — empty input, single element, very large/small values, None
 3. **Error paths** — at least one test for each `raise` statement
-4. **Branch coverage** — verify that every `if` branch is exercised via coverage report
+4. **Branches** — a test for each side of every `if`
 
 **Not required to test:**
 - `__main__.py` entry points
@@ -124,23 +117,11 @@ from langchain_core.messages import HumanMessage
 state = AgentState(messages=[HumanMessage(content="hello")])
 ```
 
-## Coverage Thresholds
-
-`ci.yml` is the source of truth. The backend has an 85% hard line-coverage
-gate across all shards. The frontend has
-an 81% hard line-coverage gate.
-
-Each release cycle, an owner re-measures while the gate stays green and raises
-the threshold by about one point toward the measured value. Never converge to
-100%: line coverage is not quality, so retain a buffer. Per-module numbers live
-in the CI coverage report and `coverage.xml`, not here.
-
 ## CI Pipeline
 
 ```
 Push/PR → CI
-  ├── backend: pytest + pyright + coverage
-  │   coverage output to CI log + xml (can be integrated with external services)
+  ├── backend: pytest + pyright
   └── frontend: eslint + tsc + vitest
 ```
 

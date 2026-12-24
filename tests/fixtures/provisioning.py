@@ -27,7 +27,6 @@ _VALUE_OPTIONS = frozenset(
         "--rootdir",
         "--basetemp",
         "--confcutdir",
-        "--cov",
         "--junitxml",
     }
 )

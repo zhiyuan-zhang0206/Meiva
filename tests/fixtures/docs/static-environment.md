@@ -35,13 +35,13 @@ active for the entire process.
 Required CI runs this lane inside `backend-static-tests` (5 shards) with four xdist
 workers, using `--dist=loadfile` to keep whole test files on a single worker and
 avoid duplicate module fixture calculations across workers, each retaining the
-process-lifetime isolation guards. JUnit validation, executed counts
-and combined coverage include all workers. Unhandled test-thread exceptions are errors
+process-lifetime isolation guards. JUnit validation and executed counts
+include all workers. Unhandled test-thread exceptions are errors
 in the actual CI command.
 The job installs Python and Node dependencies (with frontend pnpm dependencies for
 TypeScript compiler contracts) without browser setup. The `backend-static` job checks lint and types alongside the separate structure job.
 The required backend aggregator checks both jobs. Native and flaky commands use
-`--omit-static-tests` from the same `meizel` owner; combined counts and coverage include
+`--omit-static-tests` from the same `meizel` owner; combined counts include
 the static artifacts. Local pytest remains native unless explicitly selected.
 
 Isolation plugins: [Test Fixtures — Root Plugins](../../docs/test-fixtures/test-fixtures.md).

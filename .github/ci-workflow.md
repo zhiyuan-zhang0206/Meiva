@@ -7,10 +7,10 @@ A backend change runs the whole backend suite, a frontend change runs the whole
 frontend suite, and documentation-only changes run neither. No test is chosen
 from the diff. The macOS helper and host-mark smoke jobs run when their paths change.
 
-The nightly run of `main` owns whole-tree Ruff and BasedPyright, the coverage
-gates and every smoke job.
+The nightly run of `main` owns whole-tree Ruff and BasedPyright and every
+smoke job.
 
-Backend execution and coverage evidence come from [the CI test gate](test-gate.md).
+Backend execution evidence comes from [the CI test gate](test-gate.md).
 The protected PR result includes the applicable backend and frontend
 verdicts. GitGuardian is the separate required app check.
 

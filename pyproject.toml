@@ -28,7 +28,6 @@ dev = [
     # the ignore list; RUF036 fixed in-tree; markdown code-block formatting
     # stays out of the format scope for now — see [tool.ruff.format].exclude.
     "ruff>=0.16.7,<0.17",
-    "pytest-cov>=7.0",
     "pytest-split",
     "beautifulsoup4>=4.12.3",  # HTML parsing for scripts/model_registry/update_model_pricing.py
     "lxml>=6.0",  # the "lxml" tree builder that update_model_pricing.py asks BeautifulSoup for by name
@@ -294,69 +293,6 @@ asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     "ignore:You should not use the .timeout. argument with the TestClient:DeprecationWarning",
 ]
-
-[tool.coverage.run]
-relative_files = true
-# CI enables coverage with --cov and reads the source packages from here.
-# agent/meiva/gateway/base/ui is the historical set; cli joined later.
-# ops/services/meiva_builtins are measured into the same coverage data, but gated
-# separately by scripts/ci/coverage_gates.py's per-risk-domain minimum line
-# floors instead of the 85% combined gate — their standalone coverage (ops 48%
-# via tests/ops; services and meiva_builtins lower) would take the combined
-# line-rate below threshold even though their test suites DO run in every CI
-# shard. They stay high-incident domains (deploy/backup/watchdog/ops), so the
-# floors are the gate, not the exclusion.
-# Skill reference/scripts dirs are omitted from measurement: they are
-# standalone scripts the test suite mostly never imports (installed skill
-# copies), so measuring them would drag the meiva_builtins floor toward dead
-# lines instead of executable ones.
-source = [
-    # meizel:roles BEGIN names application frontend
-    "meiva_meta_harness",
-    "meiva_harness",
-    "meiva",
-    "meiva_builtins",
-    "base",
-    "ui",
-    # meizel:roles END
-]
-# Package `__init__.py` files are measured: a module that becomes a package
-# keeps its code in the package door (`x.py` -> `x/__init__.py`), and omitting
-# doors would drop that code from its domain's floor. An empty or re-export-only
-# door costs nothing — its lines run on import.
-omit = [
-    "*/__main__.py",
-    "*/tests/*",
-    "meiva_builtins/skills/*/*/scripts/*",
-    "meiva_builtins/skills/*/*/references/*",
-]
-
-[tool.coverage.paths]
-source = [
-    ".",
-    "/__w/Meiva/Meiva",
-    "/home/runner/work/Meiva/Meiva",
-]
-
-[tool.coverage.report]
-# fail_under is intentionally NOT set here: the hard gate lives in ci.yml's
-# coverage-gate steps (BACKEND_COVERAGE_THRESHOLD=85 / FRONTEND_COVERAGE_THRESHOLD=81),
-# whose env fallbacks equal the env values. Local runs use this file's
-# measurement set ([tool.coverage.run].source) without a blocking floor
-# (audit round-2 tests-ci P2 — the old comment described a pre-gate era).
-# fail_under = 60
-exclude_also = [
-    "def __repr__",
-    "if TYPE_CHECKING:",
-    "raise NotImplementedError",
-    "@(abc\\.)?abstractmethod",
-]
-show_missing = true
-skip_covered = false
-
-[tool.coverage.html]
-directory = "htmlcov"
-
 
 [tool.pyright]
 # "strict" mode: catches real bugs (un-unwrapped Optional, parameter type mismatch, missing

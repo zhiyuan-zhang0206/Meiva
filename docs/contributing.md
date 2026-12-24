@@ -61,7 +61,7 @@ to join: the pre-merge Trunk queue was retired on 2026-11-01
 because running the full matrix in a serialized queue and again after merge
 duplicated execution. The [CI workflow](../.github/ci-workflow.md)
 describes the pre-merge gate. GitHub requires `PR CI result` and GitGuardian on
-`main`. No CI run follows the merge: the nightly run on `main` adds the whole-tree and coverage
+`main`. No CI run follows the merge: the nightly run on `main` adds the whole-tree
 checks, and failures are fixed forward.
 The evidence
 in the description is still the record of *why* the change is right; passing checks do not

@@ -53,13 +53,6 @@ logs/
 
 # Docker volumes live in Docker, not in the repo
 
-# coverage
-htmlcov/
-.coverage
-coverage.xml
-
-coverage/
-
 # Node (for skills that bundle JS helpers)
 node_modules/
 /ui/web/.builds/
