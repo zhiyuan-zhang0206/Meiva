@@ -87,6 +87,7 @@ def host_delivery(
     sdk: HostSDKServer | None,
     watch: ConversationStreams,
     usage: HostUsageServices,
+    turn_start: Callable[[UUID], None] | None = None,
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate]:
     del home
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
@@ -162,6 +163,7 @@ def host_delivery(
         hosted_context=hosted_context,
         active_handoff=harness.active_handoff,
         opening_notes=opening_notes,
+        turn_start=turn_start,
         previous_turn=previous,
         publish_item=_publish_item,
         publish_delta=_publish_delta,

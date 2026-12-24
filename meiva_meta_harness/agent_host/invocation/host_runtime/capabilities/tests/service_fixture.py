@@ -60,6 +60,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
     InterruptResult,
 )
@@ -79,7 +82,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
 )
-from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
@@ -299,14 +301,26 @@ class RecordedCalls:
         return self.spawn_agent, self.spawn_alias
 
 
-def _born(agent: UUID, parent: UUID, label: str | None) -> AgentConfig:
+def _born(agent: UUID, parent: UUID | None, label: str | None, *, workspace: Path) -> AgentConfig:
     return AgentConfig(
         agent=agent,
-        workspace=Path("/workspaces") / str(agent),
+        workspace=workspace,
         activate=True,
         parent=parent,
         label=label,
     )
+
+
+def _registered(tmp_path: Path) -> dict[UUID, AgentConfig]:
+    """The Agents this test Host holds: ROOT with no parent, CHILD under ROOT, GRANDCHILD."""
+    return {
+        entry.agent: entry
+        for entry in (
+            _born(ROOT, None, None, workspace=tmp_path / "workspaces" / str(ROOT)),
+            _born(CHILD, ROOT, "lead", workspace=tmp_path / "workspaces" / str(CHILD)),
+            _born(GRANDCHILD, CHILD, None, workspace=tmp_path / "workspaces" / str(GRANDCHILD)),
+        )
+    }
 
 
 def _default_external_child() -> UUID:
@@ -489,7 +503,9 @@ def capability_host(
     for agent in (ROOT, CHILD):
         (agents_dir / str(agent)).mkdir(parents=True, exist_ok=True)
         writes.activate(agent)
-    record_hosted(db, ROOT, CHILD)
+    registry = HostRegistry(tmp_path, darwin=False, now=lambda: NOW)
+    for entry in _registered(tmp_path).values():
+        registry.register(entry)
     peer = RecordedPeer() if peer is None else peer
 
     async def latest_reply(agent: UUID) -> str | None:
@@ -553,10 +569,7 @@ def capability_host(
         default_timezone="Asia/Shanghai",
         routing=CapabilityRouting(agents.resolve, ALIASES.get),
         memory=MemoryAccess(None) if memory is None else memory,
-        entries={
-            CHILD: _born(CHILD, ROOT, "lead"),
-            GRANDCHILD: _born(GRANDCHILD, CHILD, None),
-        },
+        entries=_registered(tmp_path),
         provider_roster={ROOT: Harness.MEIVA, CHILD: Harness.CLAUDE_CODE},
         roster_facts=lambda agents: {agent: RosterFacts(None, True, None) for agent in agents},
         peer=access,

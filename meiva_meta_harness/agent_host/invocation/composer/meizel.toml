@@ -1,4 +1,4 @@
-exports = ["input_context.py", "recall.py", "tests"]
+exports = ["inherited_blocks.py", "input_context.py", "memory_notes.py", "recall.py", "tests"]
 
 [uses]
 "input_context.py" = ["recall.py", "recall_record.py", "standing.py"]

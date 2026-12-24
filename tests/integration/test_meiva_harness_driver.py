@@ -39,7 +39,7 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import dump_event
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import NoteTag
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.ancestor_wire import AncestorLayer
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -80,7 +80,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness i
     meiva_harness_configs,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
+from meiva_meta_harness.agent_host.invocation.hosted_memory import (
+    AncestorChain,
+    HostedMemory,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_model_calls
@@ -718,23 +721,22 @@ async def test_hosted_context_with_ancestors_remains_in_checkpoint(tmp_path: Pat
     )
     writes = _host(home)
     config = _config(home)
-    standing = HostedMemory(
-        "mini",
-        home / "shared-memory",
-        lambda: (
+
+    async def ancestors() -> AncestorChain:
+        return AncestorChain(
             (
-                BornAncestor(
+                AncestorLayer(
                     uuid=UUID("01900000-0000-7000-8000-000000000009"),
                     alias=None,
                     label="Parent",
                     host="mini",
-                    depth=1,
+                    inherit_path=str(ancestor_workspace / "memory" / "INHERIT.md"),
+                    inherit_body="ancestor inheritance fixture",
                 ),
-                ancestor_workspace,
-            ),
-        ),
-        no_hits,
-    )
+            )
+        )
+
+    standing = HostedMemory("mini", home / "shared-memory", ancestors, no_hits)
     batch = _offer(writes, "Hello with standing context", hosted=standing)
     factory = MeivaHarnessSessions(
         lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())

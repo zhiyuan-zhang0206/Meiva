@@ -7,6 +7,7 @@ from uuid import UUID
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -19,6 +20,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     inbox_operation_id,
     request_digest,
 )
+from meiva_meta_harness.domain.inbox.quiet_notice import is_quiet_notice
 from meiva_meta_harness.domain.timeline.mapping import inbox_item_write
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
@@ -85,6 +87,7 @@ def insert_inbound(
             pass
         case _:
             raise RuntimeError("host inbox insert did not return its row")
+    quiet = is_quiet_notice(request.kind, request.payload_json)
     _ = TimelineStoreV4().append_item(
         conn,
         inbox_item_write(
@@ -96,6 +99,7 @@ def insert_inbound(
             payload_json=request.payload_json,
             delivery=request.delivery,
             received_at=received_at,
+            status=TimelineItemStatus.COMPLETED if quiet else TimelineItemStatus.PENDING,
             sender_alias=sender_alias,
         ),
     )

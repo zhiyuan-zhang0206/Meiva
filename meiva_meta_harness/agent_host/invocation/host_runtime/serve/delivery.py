@@ -69,6 +69,7 @@ class DeliveryService(SessionEvents):
         hosted_context: Callable[[UUID], HostedMemory | None] | None = None,
         active_handoff: Callable[[UUID], tuple[int | None, bool]] | None = None,
         opening_notes: Callable[[HarnessTurn], tuple[object, ...]] | None = None,
+        turn_start: Callable[[UUID], None] | None = None,
         previous_turn: Callable[[UUID], Awaitable[PreviousTurn | None]] | None = None,
         publish_item: Callable[[UUID, TimelineItemV4], None] | None = None,
         publish_delta: Callable[[UUID, str, str, str], None] | None = None,
@@ -95,6 +96,7 @@ class DeliveryService(SessionEvents):
         self._writes = writes
         self._sender_lookup, self._hosted_context = sender_lookup, hosted_context
         self._active_handoff, self._opening_notes = active_handoff, opening_notes
+        self._turn_start = turn_start
         self._previous_turn = previous_turn
         self._admit, self._pending_restart = admit, pending_restart
         self._block_new_claims = block_new_claims
@@ -546,28 +548,33 @@ class DeliveryService(SessionEvents):
         # A Host stop may have begun meanwhile; no session opens after that.
         return not (state.exited or state.close or self._blocked())
 
-    async def _advance_idle(
-        self,
-        agent: UUID,
-        state: AgentLane,
-        facts: tuple[HostInboundFact, ...],
-        *,
-        restart: bool,
-    ) -> bool:
+    async def _advance_idle(self, agent: UUID, state: AgentLane, *, restart: bool) -> bool:
         if restart and state.projection is not None and not state.projection.done():
             return False
-        if not restart and not facts and not state.controls:
+        if not restart and not state.waking() and not state.controls:
             await self._retire_expired_session(agent, state)
             return False
         if not await self._admitted(agent, state, restart=restart):
             return False
-        facts = state.eligible()
+        facts = state.waking()
         if facts and state.active is None and not state.held:
-            await self._send(agent, state, facts)
+            await self._send_turn(agent, state)
         elif not facts and state.can_compact:
             await self._compact(agent, state)
             return True
         return False
+
+    # meiva:note
+    # Offer the lane its turn when some input opens one. The inheritance service is told of the
+    # turn start before the turn goes out; what it asks for in the background arrives later as an
+    # inbox notice, so a Host that does not answer never holds up this turn.
+    async def _send_turn(self, agent: UUID, state: AgentLane) -> None:
+        facts = state.waking()
+        if not facts:
+            return
+        if self._turn_start is not None:
+            self._turn_start(agent)
+        await self._send(agent, state, facts)
 
     async def _decide(self, agent: UUID, state: AgentLane) -> None:
         """Read the record again for the inputs it could not decide about. Whatever goes wrong
@@ -595,7 +602,7 @@ class DeliveryService(SessionEvents):
         facts = state.eligible()
         restart = self._pending_restart is not None and self._pending_restart(agent)
         if state.active is None:
-            return await self._advance_idle(agent, state, facts, restart=restart)
+            return await self._advance_idle(agent, state, restart=restart)
         if facts and state.flush and not restart:
             await self._send(agent, state, facts)
         return False

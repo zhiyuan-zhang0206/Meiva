@@ -209,7 +209,7 @@ class LocalRoutes(UserRouteActions):
     on_user_send: Callable[[UUID], None] | None = None
     commands: HostCommands | None = None
     labels: UserLabels = field(default_factory=UserLabels)
-    nest: Callable[[UUID, UUID | None], None] | None = None
+    nest: Callable[[UUID, UUID | None], Awaitable[None]] | None = None
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays({}))
     runtime: RouteHandler | None = None
     read_attached_in_conn: Callable[[UUID, Connection, Runner], AttachedRunStatus | None] | None = (

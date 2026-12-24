@@ -197,8 +197,10 @@ itself, so writes on two Hosts can close a cycle; every nesting on a cycle is
 ignored until one of them is taken off.
 
 A nesting changes where the Agent is in the tree, whose busy state and counts it
-is part of, and `ancestor` / `descendant` in that sense. It does not change memory
-inheritance (the birth chain), who the Agent sends messages to or who it reports to.
+is part of, and `ancestor` / `descendant` in that sense. It also changes what the
+Agent inherits and who it reports to: the parent above it now is its new parent
+for memory inheritance (`memory/INHERIT.md`) and for reporting. The birth record
+stays as history.
 
 ### Domain truth vs. UI visibility projection
 

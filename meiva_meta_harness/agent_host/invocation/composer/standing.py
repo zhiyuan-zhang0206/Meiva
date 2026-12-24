@@ -9,7 +9,6 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -22,16 +21,21 @@ from base.agents.prompt.note_text import (
 from base.agents.prompt.profile import INPUT_PROFILES, display_path
 from base.agents.to_user.limits import to_user_limits_from_agent
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.host.env.agent_slices import AgentSlices
 from base.lm.system_note import context_window_note
 from meiva.support.notes.external_notes import project_skills_text
 from meiva.support.to_user.document import read_document
 
 from ..host_local import HarnessTurn
+from ..hosted_memory import AncestorChain
 from ..provider.prompt_settings import AgentProfile
 from .guidelines import startup_guidelines
-from .memory_notes import inherited_text, personal_index_text, shared_index_text
+from .memory_notes import (
+    inherited_text,
+    personal_index_text,
+    shared_index_text,
+    unreadable_inherited_text,
+)
 from .skills import indexed_skills, preloaded_skills_text
 
 _SHARING_FILES = (
@@ -57,18 +61,22 @@ async def window_note(
     inputs: TimestampPolicy,
 ) -> str:
     """The standing context as one note; `revision` counts the compactions before this window."""
-    ancestors = () if turn.hosted_context is None else turn.hosted_context.ancestors()
+    chain = (
+        AncestorChain() if turn.hosted_context is None else await turn.hosted_context.ancestors()
+    )
     agent = partial(_agent_text, turn, config, node)
     zone = timezone_text(inputs.timezone, now.astimezone(ZoneInfo(inputs.timezone)))
-    sections = await asyncio.to_thread(_sections, turn, config, ancestors, agent, zone)
+    sections = await asyncio.to_thread(_sections, turn, config, chain, agent, zone)
     lead = (_AFTER_COMPACTION,) if revision else ()
-    return context_window_note("\n\n".join((*lead, *sections)))
+    unreadable = unreadable_inherited_text(chain) if turn.hosted_context is not None else None
+    banner = () if unreadable is None else (f"# Inherited memory unavailable\n\n{unreadable}",)
+    return context_window_note("\n\n".join((*lead, *banner, *sections)))
 
 
 def _sections(
     turn: HarnessTurn,
     config: AgentProfile,
-    ancestors: tuple[tuple[BornAncestor, Path | None], ...],
+    chain: AncestorChain,
     agent_text: Callable[[], str],
     zone: str,
 ) -> list[str]:
@@ -96,7 +104,7 @@ def _sections(
         ),
         (
             "Inherited memory",
-            None if memory is None else inherited_text(memory, ancestors, slices, shown=shown),
+            None if memory is None else inherited_text(chain.layers, slices, shown=shown),
         ),
         (
             "Preloaded skills",

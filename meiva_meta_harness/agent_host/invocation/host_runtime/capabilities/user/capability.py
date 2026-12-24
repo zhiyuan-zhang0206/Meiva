@@ -105,7 +105,7 @@ class UserAccess:
     writes: HostLocalWrites | None = None
     require_agent: Callable[[UUID], UUID] | None = None
     labels: UserLabels | None = None
-    nest: Callable[[UUID, UUID | None], None] | None = None
+    nest: Callable[[UUID, UUID | None], Awaitable[None]] | None = None
     roster: UserRosterSource | None = None
     peer_roster: (
         Callable[
@@ -279,7 +279,7 @@ class UserCapability:
         # reading the links is what has to deal with one.
         if request.nested_under == agent:
             raise ValueError("an Agent cannot be nested under itself")
-        await asyncio.to_thread(nest, agent, request.nested_under)
+        await nest(agent, request.nested_under)
         logger.info(
             "[{label}] {body}",
             label="user",

@@ -123,8 +123,10 @@ state to the rows.
   with. It touches the schedule engine's types, so it is not part of the
   strict decisions.
 - `reads.py` (strict) shapes the memory hits a search answers with and walks the
-  birth chain from the recorded birth parents. A cycle, or a chain deeper than
-  `BORN_CHAIN_MAX_DEPTH`, raises.
+  consecutive ancestors on this Host from the effective parents (the recorded
+  birth parent, or the parent a nesting puts in force). A chain ends at the first
+  ancestor on another Host (returned as `next`) or at `ANCESTOR_LEVELS_MAX`; a
+  cycle ends the walk with no `next`.
 - `memory.py` is the two-stage `memory-search` client and vault reader. Stage 1
   issues `POST /v1/search_text` (applying `exclude` and navigation
   basename filtering), verifies each hit's vault-relative path and SHA-256 `content_hash` against the local vault,
@@ -197,9 +199,12 @@ state to the rows.
 - `memory_read` reads one canonical vault-relative note and refuses absolute
   paths, `~`, backslashes, `..` traversal, symlinks and non-files.
 - `exclude` drops pool paths before the hits are counted against `k`.
-- The birth chain lists the ancestors that have an alias in this host's alias table,
-  nearest first. `machine` is this host's node for an ancestor this host runs,
-  and `None` for any other ancestor.
+- `ancestor_layers` answers the consecutive ancestors on this Host, starting at the
+  asked Agent, nearest first, at most the asked `levels`: each layer's UUID, alias,
+  label, Host node, `memory/INHERIT.md` path and body (clipped one character over
+  the asked cap so a caller can tell truncation), and `next`, the first ancestor
+  above them on another Host. A Host answers only for Agents it holds; an Agent
+  not on this Host returns no layers.
 - Peer operations are addressed and identified by UUID/alias/label only; a peer
   row carries no agent kind or harness. MCP `get_status`, `get_last_message`,
   `send_message`, `spawn_agent`, `interrupt_agent` and `list_machines` take

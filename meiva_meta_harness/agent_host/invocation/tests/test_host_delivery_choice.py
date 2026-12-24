@@ -52,6 +52,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.inbox.quiet_notice import QUIET_NOTICE_PAYLOAD
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
@@ -584,3 +585,87 @@ async def test_an_own_turn_that_compacted_leaves_no_gap(tmp_path: Path, read_ear
         assert "Standing context from Meiva Meta-Harness (MMH):" in host.record_text()
         assert _own_turns(host.writes) == [()]
         assert _gap_notes(host.writes) == []
+
+
+def _quiet_notice(writes: HostLocalWrites, key: str) -> int:
+    return writes.store_notice(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("system"),
+            OperationKey(key),
+            InboxKind.SYSTEM_NOTICE,
+            f"quiet fixture notice {key}",
+            payload_json=QUIET_NOTICE_PAYLOAD,
+        )
+    ).receipt.inbox_id
+
+
+def _timeline_row(writes: HostLocalWrites, inbox_id: int) -> tuple[object, ...] | None:
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
+        row = conn.execute(
+            "SELECT seq, status FROM timeline_items WHERE inbox_id = ?", (inbox_id,)
+        ).fetchone()
+    return None if row is None else tuple(row)
+
+
+async def test_a_quiet_notice_opens_no_turn_but_joins_the_next_one_after_a_restart(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    async with _process(rig) as first:
+        notice_id = _quiet_notice(first.writes, "quiet-notice")
+        await asyncio.sleep(0.2)
+        assert _launches(rig.config) == []
+        assert first.delivery.running_turn_id(AGENT) is None
+        # A quiet notice waits for no turn: its timeline row is completed from the start.
+        shown = _timeline_row(first.writes, notice_id)
+        assert shown is not None and shown[1] == "completed"
+
+    # A Host restart wakes every lane; the stored notice still opens no turn of its own.
+    async with _process(rig) as second:
+        await asyncio.sleep(0.2)
+        assert _launches(rig.config) == []
+        with AGENT_DB.read(
+            second.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_delivery_batches(conn) == {}
+
+        normal = second.accept("Hello after quiet notice")
+        await _wait_batch(second.writes, (notice_id, normal))
+        turn = await _wait_turn(second.writes, normal)
+        assert turn.status is ProjectedTurnStatus.COMPLETED
+        with AGENT_DB.read(
+            second.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_projected_turn_inputs(conn, turn.turn_key) == (notice_id, normal)
+        record = second.record_text()
+        assert record.index("quiet fixture notice quiet-notice") < record.index(
+            "Hello after quiet notice"
+        )
+        # The turn that read it neither moved the row nor changed its status.
+        assert _timeline_row(second.writes, notice_id) == shown
+
+
+async def test_a_quiet_notice_does_not_hold_up_compaction(tmp_path: Path) -> None:
+    async with _hosted(tmp_path) as host:
+        notice_id = _quiet_notice(host.writes, "quiet-compact")
+        await asyncio.sleep(0.2)
+        assert _launches(host.config) == []
+
+        await host.delivery.queue_compact(AGENT, "compact-quiet")
+        await _wait_until(lambda: _compact_items(host.writes) == 1, "compaction did not run")
+        assert host.delivery.running_turn_id(AGENT) is None
+        row = _timeline_row(host.writes, notice_id)
+        assert row is not None and row[1] == "completed"
+        with AGENT_DB.read(
+            host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM host_projected_turns").fetchone() == (0,)
+
+
+def _compact_items(writes: HostLocalWrites) -> int:
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM timeline_items WHERE source_key LIKE 'host-compact:%'"
+        ).fetchone()
+    return 0 if row is None else int(row[0])

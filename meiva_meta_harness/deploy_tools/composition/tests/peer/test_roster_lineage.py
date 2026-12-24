@@ -50,7 +50,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     roster_parent_links,
     visible_roster,
 )
-from meiva_meta_harness.deploy_tools.composition.host_process import agent_nester
+from meiva_meta_harness.deploy_tools.composition.nesting import agent_nester
 from meiva_meta_harness.deploy_tools.composition.tests.agent_list_fixture import read_list
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
@@ -229,10 +229,15 @@ def _host(
         local_children=activity.children,
         workers=workers,
     )
+    writer = agent_nester(registry, writes, workers)
+
+    async def write_nest(agent: UUID, nested_under: UUID | None) -> None:
+        writer(agent, nested_under)
+
     access = UserAccess(
         writes=writes,
         require_agent=lambda agent: agent,
-        nest=agent_nester(registry, writes, workers),
+        nest=write_nest,
     )
     return _Host(api, registry, UserCapability(access))
 

@@ -1,16 +1,18 @@
-"""`HostCapabilityService` against a real host.db: schedules, external labels, memory, birth chain."""
+"""`HostCapabilityService` against a real host.db: schedules, external labels, memory, ancestors."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
 
 from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.ancestor_wire import AncestorLayer, AncestorQuery, AncestorReply
 from meiva_meta_harness.agent_host.invocation.host_local import inbound_schedule_id
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
     ScheduleProcessCaller,
@@ -19,14 +21,19 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decision
     ScheduleSpec,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service import MemoryAccess
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
 )
 
 from .service_fixture import (
+    ALIASES,
     CHILD,
     GRANDCHILD,
     REMOTE,
+    REMOTE_CHILD,
     ROOT,
     CapabilityHost,
     RecordedDirectory,
@@ -190,12 +197,102 @@ async def test_a_schedule_send_refuses_unknown_targets_and_a_missing_sink(tmp_pa
         await unavailable.service.send_from_schedule(305, "tick", "one", _MACHINE)
 
 
-def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHost) -> None:
-    assert host.service.born_chain(GRANDCHILD) == (
-        BornAncestor(uuid=CHILD, alias=306, label="lead", host="mini", depth=1),
-        BornAncestor(uuid=ROOT, alias=305, label=None, host="mini", depth=2),
+def _write_inherit(workspace: Path, body: str) -> Path:
+    path = workspace / "memory" / "INHERIT.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text(f"---\nname: rules\n---\n\n{body}\n", encoding="utf-8")
+    return path
+
+
+def _workspace(tmp_path: Path, agent: UUID) -> Path:
+    return tmp_path / "workspaces" / str(agent)
+
+
+def _query(agent: UUID, *, levels: int = 9, max_body_chars: int = 4000) -> AncestorQuery:
+    return AncestorQuery(
+        agent=agent, levels=levels, max_body_chars=max_body_chars, sender_host="air"
     )
-    assert host.service.born_chain(ROOT) == ()
+
+
+async def test_ancestor_layers_answer_the_local_chain_with_the_inherit_bodies(
+    host: CapabilityHost, tmp_path: Path
+) -> None:
+    root_path = _write_inherit(_workspace(tmp_path, ROOT), "root rules")
+    child_path = _write_inherit(_workspace(tmp_path, CHILD), "child rules")
+    grandchild_path = _workspace(tmp_path, GRANDCHILD) / "memory" / "INHERIT.md"
+
+    reply = await host.service.ancestor_layers(_query(GRANDCHILD))
+    assert reply == AncestorReply(
+        node="mini",
+        layers=(
+            AncestorLayer(
+                uuid=GRANDCHILD,
+                alias=ALIASES[GRANDCHILD],
+                label=None,
+                host="mini",
+                inherit_path=str(grandchild_path),
+                inherit_body=None,
+            ),
+            AncestorLayer(
+                uuid=CHILD,
+                alias=ALIASES[CHILD],
+                label=None,
+                host="mini",
+                inherit_path=str(child_path),
+                inherit_body="child rules",
+            ),
+            AncestorLayer(
+                uuid=ROOT,
+                alias=ALIASES[ROOT],
+                label=None,
+                host="mini",
+                inherit_path=str(root_path),
+                inherit_body="root rules",
+            ),
+        ),
+        next=None,
+    )
+
+
+async def test_a_capped_query_stops_at_the_levels_it_asked_for(
+    host: CapabilityHost, tmp_path: Path
+) -> None:
+    reply = await host.service.ancestor_layers(_query(GRANDCHILD, levels=2))
+    assert [layer.uuid for layer in reply.layers] == [GRANDCHILD, CHILD]
+    assert reply.next is None
+
+
+async def test_an_agent_not_on_this_host_has_no_layers(host: CapabilityHost) -> None:
+    assert await host.service.ancestor_layers(_query(REMOTE_CHILD)) == AncestorReply(
+        node="mini", layers=(), next=None
+    )
+
+
+async def test_a_parent_on_another_host_is_named_as_next(
+    host: CapabilityHost, tmp_path: Path
+) -> None:
+    registry = HostRegistry(tmp_path, darwin=False, now=lambda: datetime.now(UTC))
+    _ = registry.set_nested_under(CHILD, REMOTE_CHILD)
+    reply = await host.service.ancestor_layers(_query(GRANDCHILD))
+    assert [layer.uuid for layer in reply.layers] == [GRANDCHILD, CHILD]
+    assert reply.next == REMOTE_CHILD
+
+
+async def test_a_body_is_clipped_one_character_over_the_cap(
+    host: CapabilityHost, tmp_path: Path
+) -> None:
+    _ = _write_inherit(_workspace(tmp_path, CHILD), "x" * 100)
+    reply = await host.service.ancestor_layers(_query(GRANDCHILD, max_body_chars=40))
+    assert reply.layers[1].inherit_body == "x" * 41
+
+
+async def test_a_nesting_written_a_moment_ago_counts_without_a_restart(
+    host: CapabilityHost, tmp_path: Path
+) -> None:
+    registry = HostRegistry(tmp_path, darwin=False, now=lambda: datetime.now(UTC))
+    _ = registry.set_nested_under(CHILD, ROOT)
+    reply = await host.service.ancestor_layers(_query(CHILD))
+    assert [layer.uuid for layer in reply.layers] == [CHILD, ROOT]
 
 
 async def test_memory_search_excludes_paths_and_skips_when_unconfigured(

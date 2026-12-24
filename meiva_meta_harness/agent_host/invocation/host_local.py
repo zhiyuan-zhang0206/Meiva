@@ -441,6 +441,28 @@ class HostLocalWrites:
         )
         return result
 
+    # meiva:note
+    # Store a system notice in an Agent's inbox and wake its lane: the lane decides from the row
+    # itself whether the notice opens a turn, so a quiet notice is shown at once and waits for a
+    # turn that other input opens, also after a Host restart. A running turn takes it at its next
+    # tool-call boundary. An external session's client is not told, so it is not woken either.
+    def store_notice(self, request: InboundRequest) -> DeliveryResult:
+        if request.kind is not InboxKind.SYSTEM_NOTICE:
+            raise ValueError("only a system notice goes through store_notice")
+        database = self._agent_database(request.agent)
+        with self.node.commit_gate:
+            _ = self.require_active(request.agent)
+            self.require_not_moving(request.agent)
+            with AGENT_DB.write(
+                database, darwin=self.node.darwin, timeout_s=self.node.timeout_s
+            ) as conn:
+                result = self.stage_inbound(conn, request, target=request.agent)
+        if result.inserted:
+            if self.notify_delivery is not None:
+                self.notify_delivery(request.agent, result.receipt.inbox_id)
+            self.waker.wake(request.agent)
+        return result
+
     def announce_inbound(self, agent: UUID, *, inserted: bool, inbox_id: int) -> None:
         if inserted and self.hint_client is not None:
             self.hint_client(agent)
