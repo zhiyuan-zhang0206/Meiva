@@ -347,7 +347,7 @@ class HostDrivers:
         for the next try."""
         analyses = RecordAnalysisBatch(self.readings.load)
         try:
-            _ = await asyncio.to_thread(
+            await asyncio.to_thread(
                 catch_up_timeline,
                 self.writes,
                 agent,

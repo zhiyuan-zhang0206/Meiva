@@ -193,7 +193,8 @@ def _commit_projection(
         members = resolve_members(conn, observation)
         if _already_projected(conn, observation, members):
             return None
-        _check_committed_inputs(observation, delivered_members(conn, observation))
+        if observation.status is ProjectedTurnStatus.COMPLETED:
+            _check_committed_inputs(observation, delivered_members(conn, observation))
     evidence = plan_turn_evidence(
         observed_turn(observation),
         lambda: (
@@ -222,13 +223,13 @@ def catch_up_timeline(
     agent: UUID,
     now: datetime,
     evidence_of: Callable[[ProjectedTurn, Callable[[], tuple[str, ...]]], TurnEvidencePlan],
-) -> bool:
-    """Show what the timeline could not show before; whether there was anything to show.
+) -> None:
+    """Show what the timeline could not show before.
 
     What is still refused stays in the backlog, so this can run any number of times."""
     with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
         if hosted.runner is not Runner.HOST:
-            return False
+            return
         items = has_missing_items(conn) or bool(settled_inputs_shown_as_waiting(conn))
         found = (read_projected_turn(conn, key) for key in missing_turns(conn))
         turns = tuple(turn for turn in found if turn is not None)
@@ -242,7 +243,6 @@ def catch_up_timeline(
         with writes.local_turn_transaction(agent, write=True) as (conn, _):
             _ = show_turn(conn, turn, evidence, now=now)
             _correct_reply(conn, writes, agent, turn, evidence)
-    return items or bool(turns)
 
 
 def _input_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...]:

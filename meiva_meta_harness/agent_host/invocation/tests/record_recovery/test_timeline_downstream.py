@@ -354,14 +354,19 @@ async def test_a_stop_is_told_when_the_last_tool_call_cannot_be_read(tmp_path: P
     assert "tool call could not be read" in note
 
 
-async def test_a_failed_catch_up_does_not_end_the_session(tmp_path: Path) -> None:
+async def test_steps_that_cannot_be_closed_do_not_end_the_session(tmp_path: Path) -> None:
     """The end of a turn closes the steps it left open; that is shown, not decided, there."""
     lane = _Lane(tmp_path.resolve())
     _refuse(lane.writes, "NEW.status = 'interrupted'", on="UPDATE")
+
+    def ended() -> bool:
+        projection = lane.service._lane(AGENT).projection
+        return projection is not None and projection.done()
+
     await lane.run(
         ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
         TurnFaulted(turn_id=_TURN, error="ended"),
-        until=lambda: not lane.service.busy(AGENT) and "tool_call" in _kinds(lane.writes),
+        until=ended,
     )
 
 

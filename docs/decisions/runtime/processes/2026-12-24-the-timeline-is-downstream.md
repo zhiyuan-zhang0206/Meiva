@@ -58,6 +58,8 @@ settlement. Accepting an input still writes its timeline row in the same transac
 - A completed turn whose steps or reply cannot be read is settled now. Before, it left a gap and its
   inputs counted as uncertain. The Agent is no longer told to check work that did complete.
 - A turn whose record is deleted before it is shown keeps its note, and each catch-up tries it again.
+- A reply that is shown late stands above what the user has read since, so it does not make the chat
+  unread again. The note about it is what the user sees first.
 - The steps of an interrupted turn come only from its live rows. When the whole database cannot be
   written at that moment, not only the timeline, such a step is lost.
 - An attached session still replays its events in order through the Bridge, which waits for an event
