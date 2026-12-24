@@ -28,16 +28,33 @@ from base.host.env.lifecycle import stop
 from base.host.env.process_lifecycle import ProcessKind, spawn_plan
 from base.host.env.processes import ProcessHomes, process_environment
 from base.native_process.ownership import OwnedProcess
+from meiva_meta_harness.domain.inbox.host_write import MessageRefusedError
 
 from .builtins import BUILTIN_PREFIX
-from .plan import FireDecision, RunObservation, RunState, decide_fire, settle_run
-from .run_files import claimed_process, clear_claim, write_claim
+from .plan import (
+    FireDecision,
+    FireFailure,
+    RunObservation,
+    RunState,
+    after_failure,
+    decide_fire,
+    settle_run,
+)
+from .run_files import (
+    claimed_process,
+    clear_claim,
+    mark_owner_told,
+    read_history,
+    write_claim,
+)
 from .run_records import AgentRuns, MachineRuns, RunRecords
 from .store import (
+    RUNS_KEPT,
     NewSchedule,
     RunRow,
     ScheduleRow,
     advance_schedule,
+    creator_uuid_of,
     delete_schedule,
     due_schedules,
     format_instant,
@@ -86,10 +103,14 @@ class ScheduleDatabases(Protocol):
     def active_agents(self) -> Iterable[UUID]: ...
 
 
+_REFUSALS: Final = (MessageRefusedError, PermissionError, ValueError)
+
+
 # meiva:note
 # Where a fire's message goes. An AgentSchedule sends as its owner, a NodeSchedule as
-# `machine-schedule:<node>`; each raises when the target's inbox did not take it. Both are
-# idempotent by `key`, so a fire repeated after a crash before its cursor advanced delivers once.
+# `machine-schedule:<node>`; each raises when the target's inbox did not take it, with one
+# of `_REFUSALS` when sending the same message again cannot help. Both are idempotent by `key`, so
+# a fire that is tried again, or repeated after a crash, delivers once.
 class MessageSink(Protocol):
     def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None: ...
 
@@ -140,13 +161,26 @@ def _log_tail(path: Path) -> str:
     return "\n".join(lines[-_FAILURE_TAIL_LINES:])
 
 
-def _failure_notice(schedule_id: int, name: str, error: str) -> str:
-    log = f"{AGENT_WORK_DIRECTORY}/{schedule_id}/{LOG_FILE}"
-    return (
-        f"The script of your schedule {schedule_id} ({name}) failed: {error}\n\n"
-        f"Its output is in {log} in your workspace. The schedule keeps its times. You are not "
-        "told of further failures until a run succeeds."
-    )
+def _failure_notice(row: ScheduleRow, error: str) -> str:
+    name = f"schedule {row.id} ({row.name})"
+    if row.action == "message":
+        what = f"Your {name} did not deliver its message to agent {row.target_agent_uuid}: {error}"
+    else:
+        log = f"{AGENT_WORK_DIRECTORY}/{row.id}/{LOG_FILE} in your workspace"
+        what = f"The script of your {name} failed: {error}\n\nIts output is in {log}."
+    if row.trigger.kind == "at":
+        after = "It was due once and is now stopped. Start it again to repeat it at once."
+    else:
+        after = (
+            "The schedule keeps its times. You are not told of further failures until it succeeds."
+        )
+    return f"{what}\n\n{after}"
+
+
+# The slot a due schedule fires for. A one-shot keeps `run_at` while `next_fire_at` moves from
+# try to try, so every try has the same operation key.
+def _slot(row: ScheduleRow, due: datetime) -> datetime:
+    return due if row.trigger.run_at is None else row.trigger.run_at
 
 
 def operation_key(scope: ScheduleScope, schedule_id: int, nominal: datetime) -> str:
@@ -159,9 +193,10 @@ def operation_key(scope: ScheduleScope, schedule_id: int, nominal: datetime) -> 
 # (one slot per schedule, catching up without replay), observes running scripts, and returns how
 # long to sleep. Create/stop/start/delete/run-now from the CLI, web or SDK call it, so its index
 # of earliest fires stays exact, and each such change calls `wake` so a sleeping tick loop runs
-# again at once. A script run never outlives the host: `recover` (at start) and `stop` end every
-# running run `interrupted`. A failing script of an agent wakes its owner once: the next notice
-# comes only after a run succeeded.
+# again at once. A one-shot is over only once it fired: a failed fire is tried again within its
+# window (`plan.after_failure`). A script run never outlives the host: `recover` (at start) and
+# `stop` end every running run `interrupted`. A schedule that starts to fail wakes its owner once:
+# the next notice comes only after a success.
 @dataclass
 class HostScheduleEngine:
     databases: ScheduleDatabases
@@ -289,33 +324,53 @@ class HostScheduleEngine:
             self._paused[scope] = f"{type(exc).__name__}: {exc}"
 
     def _fire(self, scope: ScheduleScope, row: ScheduleRow, now: datetime) -> None:
-        nominal = row.next_fire_at
-        if nominal is None:
+        if row.next_fire_at is None:
             return
+        slot = ScheduleRun(scope, row.id, _slot(row, row.next_fire_at))
         running = self._is_running(scope, row.id)
-        decision = decide_fire(next_fire_at=nominal, running=running, now=now)
+        decision = decide_fire(next_fire_at=row.next_fire_at, running=running, now=now)
         if decision is FireDecision.NOT_DUE:
             return
-        error: str | None = None
-        if decision is FireDecision.SKIP_OVERRUN:
-            error = "overrun: the previous run was still running"
+        failure = self._attempt(slot, row, decision, now)
+        upcoming, error = advance(row.trigger, nominal=slot.nominal, now=now), None
+        if failure is None:
+            if row.action == "message":
+                self._forget_told(scope, row.id)
         else:
-            try:
-                self._deliver(scope, row, nominal, now)
-            except Exception as exc:
-                error = f"{type(exc).__name__}: {exc}"
-                _log.warning("Schedule %s of %s refused: %s", row.id, scope or "node", error)
-                if row.action == "script":
-                    self._tell_owner(ScheduleRun(scope, row.id, nominal), row.name, error)
+            error = failure.error
+            after = after_failure(failure, run_at=row.trigger.run_at, next_slot=upcoming, now=now)
+            upcoming = after.next_fire_at
+            if after.retry and upcoming is not None:
+                error = f"{error} (tried again at {format_instant(upcoming)})"
+            _log.warning("Schedule %s of %s did not fire: %s", row.id, scope or "node", error)
+            if after.tell_owner:
+                self._tell_owner(slot, row, error)
         with self._transaction(scope) as conn:
             advance_schedule(
                 conn,
                 row.id,
-                next_fire_at=advance(row.trigger, nominal=nominal, now=now),
+                next_fire_at=upcoming,
                 fired_at=now if error is None else None,
                 error=error,
                 now=now,
             )
+
+    def _attempt(
+        self, slot: ScheduleRun, row: ScheduleRow, decision: FireDecision, now: datetime
+    ) -> FireFailure | None:
+        try:
+            if row.action == "script" and self._was_started(slot):
+                return None  # its run began and only the cursor was not stored
+            if decision is FireDecision.SKIP_OVERRUN:
+                return FireFailure("overrun: the previous run was still running", overrun=True)
+            self._deliver(slot.owner, row, slot.nominal, now)
+        except Exception as exc:
+            return FireFailure(f"{type(exc).__name__}: {exc}", refused=isinstance(exc, _REFUSALS))
+        return None
+
+    def _was_started(self, slot: ScheduleRun) -> bool:
+        runs = self._records(slot.owner).recent(slot.schedule_id, limit=RUNS_KEPT)
+        return any(run.nominal_fire_at == slot.nominal for run in runs)
 
     def _deliver(
         self, scope: ScheduleScope, row: ScheduleRow, nominal: datetime, now: datetime
@@ -398,9 +453,10 @@ class HostScheduleEngine:
                 birth = OwnedProcess.capture(psutil.Process(process.pid))
                 write_claim(workdir, self.launch.node, birth)
             record = RunRow(row.id, slot.nominal, RunState.RUNNING, process.pid, now, None, None)
-            self._records(slot.owner).start(record)
             if self.register_process is not None:
                 self.register_process(process.pid, slot)
+            # Last, since a recorded run means that its slot has fired.
+            self._records(slot.owner).start(record)
         except BaseException:
             _ = stop(ProcessKind.SCHEDULE, process, timers=self.timers)
             raise
@@ -442,6 +498,8 @@ class HostScheduleEngine:
     # Every settled run writes its schedule's row, a success too: the write is what the listings of
     # an `agent.db` notice, since an agent's run itself is recorded in a file.
     def _settle(self, slot: ScheduleRun, error: str | None, now: datetime) -> None:
+        if error is None:
+            self._forget_told(slot.owner, slot.schedule_id)
         try:
             with self._transaction(slot.owner) as conn:
                 set_last_error(conn, slot.schedule_id, error=error, now=now)
@@ -449,33 +507,44 @@ class HostScheduleEngine:
         except Exception as exc:
             _log.warning("The outcome of %s is not stored: %s", slot, exc)
             return
-        if error is None:
-            self._told.discard((slot.owner, slot.schedule_id))
-        elif row is not None:
-            self._tell_owner(slot, row.name, error)
+        if error is not None and row is not None:
+            self._tell_owner(slot, row, error)
 
     # meiva:note
-    # Wake the owner of a script that starts to fail: it did not start, ran past its time or
-    # exited with an error. Later failures stay silent until a run succeeds, which clears the mark
-    # in `runs.json`. A notice its owner's inbox did not take is sent again at the next failure.
-    def _tell_owner(self, slot: ScheduleRun, name: str, error: str) -> None:
-        owner = slot.owner
-        if owner is None or (owner, slot.schedule_id) in self._told:
+    # Wake the owner of a schedule that starts to fail: its message was not delivered, or its script
+    # did not start, ran past its time or exited with an error. A schedule of the machine belongs to
+    # the `/mcp` caller that created it; one the release or a user created has no one to wake. Later
+    # failures stay silent until a success, which clears the mark in `runs.json`. A notice its
+    # owner's inbox did not take is sent again at the next failure.
+    def _tell_owner(self, slot: ScheduleRun, row: ScheduleRow, error: str) -> None:
+        scope, schedule = slot.owner, (slot.owner, slot.schedule_id)
+        creator = creator_uuid_of(row)
+        if schedule in self._told or (scope is None and creator is None):
             return
+        key = f"{operation_key(scope, slot.schedule_id, slot.nominal)}:failed"
         try:
-            runs = self._agent_runs(owner)
-            if runs.owner_told(slot.schedule_id):
+            directory = self._directory(scope, slot.schedule_id)
+            if read_history(directory).owner_told:
                 return
-            key = f"{operation_key(owner, slot.schedule_id, slot.nominal)}:failed"
-            self.sink.from_agent(owner, owner, key, _failure_notice(slot.schedule_id, name, error))
+            if scope is not None:
+                self.sink.from_agent(scope, scope, key, _failure_notice(row, error))
+            elif creator is not None:
+                self.sink.from_node(UUID(creator), key, _failure_notice(row, error))
         except Exception as exc:
             _log.warning("The owner of %s was not told that it fails: %s", slot, exc)
             return
-        self._told.add((owner, slot.schedule_id))
+        self._told.add(schedule)
+        self._mark_told(scope, slot.schedule_id, told=True)
+
+    def _forget_told(self, scope: ScheduleScope, schedule_id: int) -> None:
+        self._told.discard((scope, schedule_id))
+        self._mark_told(scope, schedule_id, told=False)
+
+    def _mark_told(self, scope: ScheduleScope, schedule_id: int, *, told: bool) -> None:
         try:
-            runs.tell_owner(slot.schedule_id)
-        except OSError as exc:
-            _log.warning("The notice about %s is not recorded: %s", slot, exc)
+            mark_owner_told(self._directory(scope, schedule_id), told=told)
+        except (LookupError, OSError) as exc:
+            _log.warning("Whether the owner of schedule %s was told is lost: %s", schedule_id, exc)
 
     # meiva:note
     # A failed run's error carries the end of what the script printed (its traceback goes to
@@ -555,13 +624,20 @@ class HostScheduleEngine:
                 raise ScheduleNotFoundError(f"Unknown schedule_id: {schedule_id}")
             now = self.now()
             upcoming = first_fire(row.trigger, now=now) if enabled else None
-            if enabled and row.trigger.kind == "at" and upcoming is not None and upcoming < now:
+            run_at = None
+            if upcoming is not None and upcoming < now:
                 upcoming = now
-            set_schedule_enabled(conn, schedule_id, next_fire_at=upcoming, now=now)
+                # A stopped one-shot is due anew. One still being tried keeps its slot, so that
+                # starting it only hurries the next try.
+                run_at = None if row.enabled else now
+            set_schedule_enabled(conn, schedule_id, next_fire_at=upcoming, now=now, run_at=run_at)
             self._due[scope] = next_due(conn)
             updated = read_schedule(conn, schedule_id)
         if updated is None:
             raise RuntimeError("updated schedule is unreadable")
+        if enabled:
+            # Started by its owner or the user: its next failure is news again.
+            self._forget_told(scope, schedule_id)
         self.wake()
         return updated
 

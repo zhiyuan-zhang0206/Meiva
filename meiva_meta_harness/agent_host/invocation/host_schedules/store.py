@@ -155,6 +155,12 @@ def _row(values: Sequence[object]) -> ScheduleRow:
     )
 
 
+def creator_uuid_of(row: ScheduleRow) -> str | None:
+    """The UUID of the Agent or `/mcp` caller that created the schedule; else None."""
+    kind, _, uuid = (row.created_by or "").partition(":")
+    return uuid if kind in {"agent", "external"} and uuid else None
+
+
 # meiva:note
 # One fetched row as its column values; anything but a tuple is a fault of the query.
 _ROW: Final = TypeAdapter(tuple[object, ...])
@@ -243,7 +249,7 @@ def insert_schedule(
 
 # meiva:note
 # After a slot was handled (fired, refused or skipped): the next fire, or None to stop the
-# schedule (an `at` that fired). `error` replaces `last_error`; None clears it.
+# schedule (an `at` that fired or was given up). An `at` that is tried again keeps `run_at`. `error` replaces `last_error`; None clears it.
 def advance_schedule(
     conn: sqlite3.Connection,
     schedule_id: int,
@@ -276,14 +282,22 @@ def set_last_error(
     )
 
 
+# `run_at`, when given, is the new instant of an `at` schedule.
 def set_schedule_enabled(
-    conn: sqlite3.Connection, schedule_id: int, *, next_fire_at: datetime | None, now: datetime
+    conn: sqlite3.Connection,
+    schedule_id: int,
+    *,
+    next_fire_at: datetime | None,
+    now: datetime,
+    run_at: datetime | None = None,
 ) -> None:
     _ = conn.execute(
-        "UPDATE schedules SET enabled = ?, next_fire_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE schedules SET enabled = ?, next_fire_at = ?, run_at = coalesce(?, run_at), "
+        "updated_at = ? WHERE id = ?",
         (
             int(next_fire_at is not None),
             None if next_fire_at is None else format_instant(next_fire_at),
+            None if run_at is None else format_instant(run_at),
             format_instant(now),
             schedule_id,
         ),

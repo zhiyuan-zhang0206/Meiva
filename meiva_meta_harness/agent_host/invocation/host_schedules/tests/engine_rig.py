@@ -18,6 +18,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
     HostScheduleEngine,
     ScriptLaunch,
 )
+from meiva_meta_harness.domain.inbox.host_write import MessageNotDeliveredError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -59,17 +60,24 @@ class Databases:
 @dataclass
 class Sink:
     sent: list[tuple[str, UUID, str, str]] = field(default_factory=list)
-    refuse: bool = False
+    # What a send to an agent raises; an agent not named here gets its messages.
+    failing: dict[UUID, Exception] = field(default_factory=dict)
+    # The receipt is lost: the inbox took the message and the sender is told it failed.
+    lose_receipt: bool = False
+
+    def _take(self, sender: str, target: UUID, key: str, content: str) -> None:
+        if target in self.failing:
+            raise self.failing[target]
+        if all((sent[0], sent[2]) != (sender, key) for sent in self.sent):
+            self.sent.append((sender, target, key, content))
+        if self.lose_receipt:
+            raise MessageNotDeliveredError("No receipt from machine air")
 
     def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None:
-        if self.refuse:
-            raise ValueError("target is not active")
-        self.sent.append((str(owner), target, key, content))
+        self._take(str(owner), target, key, content)
 
     def from_node(self, target: UUID, key: str, content: str) -> None:
-        if self.refuse:
-            raise ValueError("target is not active")
-        self.sent.append(("node", target, key, content))
+        self._take("node", target, key, content)
 
 
 @dataclass

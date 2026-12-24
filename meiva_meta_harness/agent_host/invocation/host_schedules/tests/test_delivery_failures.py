@@ -1,0 +1,236 @@
+"""A fire that fails: a one-shot is tried again until it is delivered, and its owner hears of it."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from meiva_meta_harness.agent_host.invocation.host_schedules.engine import operation_key
+from meiva_meta_harness.agent_host.invocation.host_schedules.plan import (
+    RETRY_WINDOW,
+    ScheduleTrigger,
+)
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import NewSchedule
+from meiva_meta_harness.domain.inbox.host_write import (
+    MessageNotDeliveredError,
+    MessageRefusedError,
+)
+
+from .engine_rig import OWNER, T0, Rig, make_rig
+
+_TARGET = UUID("0190a000-0000-7000-8000-00000000f002")
+_CALLER = UUID("0190a000-0000-7000-8000-00000000f003")
+_AT = ScheduleTrigger(kind="at", timezone="UTC", run_at=T0)
+_EVERY = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=3600)
+_AWAY = MessageNotDeliveredError("Not delivered: machine air cannot be reached.")
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Rig:
+    return make_rig(tmp_path)
+
+
+def _message(trigger: ScheduleTrigger = _AT) -> NewSchedule:
+    return NewSchedule(
+        name="ping",
+        description=None,
+        trigger=trigger,
+        action="message",
+        timeout_seconds=60,
+        next_fire_at=T0,
+        created_by=f"agent:{OWNER}",
+        target_agent_uuid=str(_TARGET),
+        message="wake up",
+    )
+
+
+def _script(text: str) -> NewSchedule:
+    return replace(
+        _message(), action="script", target_agent_uuid=None, message=None, script_text=text
+    )
+
+
+def _next_try(rig: Rig, schedule_id: int) -> datetime:
+    """Move the clock to the next fire, tick, and return when that was."""
+    upcoming = rig.engine.read(OWNER, schedule_id).next_fire_at
+    assert upcoming is not None
+    rig.clock.at = max(upcoming, rig.clock.at)
+    _ = rig.engine.tick()
+    return rig.clock.at
+
+
+def test_a_one_shot_is_delivered_once_its_target_is_back(rig: Rig) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+
+    waiting = rig.engine.read(OWNER, row.id)
+    assert waiting.enabled and waiting.next_fire_at == T0 + timedelta(seconds=30)
+    assert waiting.last_fired_at is None
+    assert "cannot be reached" in (waiting.last_error or "")
+    assert "tried again at 2026-12-18T10:00:30Z" in (waiting.last_error or "")
+
+    rig.sink.failing.clear()
+    _ = _next_try(rig, row.id)
+    assert rig.sink.sent == [(str(OWNER), _TARGET, operation_key(OWNER, row.id, T0), "wake up")]
+    done = rig.engine.read(OWNER, row.id)
+    assert not done.enabled and done.last_error is None and done.last_fired_at == rig.clock.at
+
+
+def test_a_restarted_host_goes_on_trying(rig: Rig, tmp_path: Path) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    row = rig.engine.create(OWNER, _message())
+    for _ in range(4):
+        _ = _next_try(rig, row.id)
+    upcoming = rig.engine.read(OWNER, row.id).next_fire_at
+
+    again = make_rig(tmp_path)
+    again.clock.at = rig.clock.at
+    _ = again.engine.tick()
+    assert again.sink.sent == []
+    assert again.engine.read(OWNER, row.id).next_fire_at == upcoming
+    _ = _next_try(again, row.id)
+    assert [key for _, _, key, _ in again.sink.sent] == [operation_key(OWNER, row.id, T0)]
+
+
+def test_a_lost_receipt_does_not_deliver_twice(rig: Rig) -> None:
+    rig.sink.lose_receipt = True
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    rig.sink.lose_receipt = False
+    _ = _next_try(rig, row.id)
+    assert len(rig.sink.sent) == 1
+    assert not rig.engine.read(OWNER, row.id).enabled
+
+
+def _notices(rig: Rig) -> list[str]:
+    return [content for _, _, key, content in rig.sink.sent if key.endswith(":failed")]
+
+
+def test_a_one_shot_is_given_up_after_its_window_and_the_owner_is_told(rig: Rig) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    row = rig.engine.create(OWNER, _message())
+    tries = 0
+    while rig.engine.read(OWNER, row.id).enabled:
+        assert _notices(rig) == []
+        _ = _next_try(rig, row.id)
+        tries += 1
+    assert RETRY_WINDOW <= rig.clock.at - T0 < RETRY_WINDOW + timedelta(minutes=30)
+    assert tries < 60
+    [notice] = _notices(rig)
+    assert "ping" in notice and str(_TARGET) in notice and "cannot be reached" in notice
+    assert "now stopped" in notice
+    assert "cannot be reached" in (rig.engine.read(OWNER, row.id).last_error or "")
+
+
+@pytest.mark.parametrize(
+    "refusal", [MessageRefusedError("Not delivered: refused"), ValueError("the message is empty")]
+)
+def test_a_refused_one_shot_is_not_tried_again(rig: Rig, refusal: Exception) -> None:
+    rig.sink.failing[_TARGET] = refusal
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    assert not rig.engine.read(OWNER, row.id).enabled
+    assert len(_notices(rig)) == 1
+
+
+def test_a_one_shot_missed_for_longer_than_its_window_is_still_tried_once(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, _message())
+    rig.clock.at = T0 + RETRY_WINDOW * 3
+    _ = rig.engine.tick()
+    assert [target for _, target, _, _ in rig.sink.sent] == [_TARGET]
+    assert not rig.engine.read(OWNER, row.id).enabled
+
+
+def test_starting_a_stopped_one_shot_sends_it_anew_with_a_new_window(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    rig.clock.at = T0 + RETRY_WINDOW * 2
+    rig.sink.failing[_TARGET] = _AWAY
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=True)
+    _ = rig.engine.tick()
+    assert rig.engine.read(OWNER, row.id).enabled
+    rig.sink.failing.clear()
+    _ = _next_try(rig, row.id)
+    assert [key for _, _, key, _ in rig.sink.sent] == [
+        operation_key(OWNER, row.id, T0),
+        operation_key(OWNER, row.id, T0 + RETRY_WINDOW * 2),
+    ]
+
+
+def test_starting_a_one_shot_that_is_being_tried_keeps_its_key(rig: Rig) -> None:
+    rig.sink.lose_receipt = True
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    rig.sink.lose_receipt = False
+    rig.clock.at = T0 + timedelta(seconds=5)
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=True)
+    _ = rig.engine.tick()
+    assert len(rig.sink.sent) == 1
+    assert not rig.engine.read(OWNER, row.id).enabled
+
+
+def test_a_one_shot_script_waits_for_a_run_started_by_hand(rig: Rig) -> None:
+    rig.clock.at = T0 - timedelta(minutes=1)
+    slow = replace(_script("import time; time.sleep(60)"), timeout_seconds=3600)
+    row = rig.engine.create(OWNER, slow)
+    _ = rig.engine.run_now(OWNER, row.id)
+    rig.clock.at = T0
+    _ = rig.engine.tick()
+    waiting = rig.engine.read(OWNER, row.id)
+    assert waiting.enabled and (waiting.last_error or "").startswith("overrun")
+    rig.engine.release(OWNER)
+    rig.clock.at = T0 + timedelta(minutes=6)
+    _ = rig.engine.tick()
+    assert T0 in [run.nominal_fire_at for run in rig.engine.runs(OWNER, row.id, limit=9)]
+    rig.engine.stop()
+
+
+def test_a_script_whose_cursor_was_not_stored_does_not_run_twice(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, _script("pass"))
+    _ = rig.engine.tick()
+    rig.engine.stop()
+    with rig.databases.agent_transaction(OWNER, write=True) as conn:
+        _ = conn.execute(
+            "UPDATE schedules SET enabled = 1, next_fire_at = run_at WHERE id = ?", (row.id,)
+        )
+    rig.clock.at = T0 + timedelta(minutes=6)
+    _ = rig.engine.tick()
+    assert len(rig.engine.runs(OWNER, row.id, limit=9)) == 1
+    assert not rig.engine.read(OWNER, row.id).enabled
+
+
+def test_a_recurring_message_that_starts_to_fail_wakes_its_owner_once(
+    rig: Rig, tmp_path: Path
+) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    row = rig.engine.create(OWNER, _message(_EVERY))
+    _ = _next_try(rig, row.id)
+    [notice] = _notices(rig)
+    assert "keeps its times" in notice
+    assert rig.engine.read(OWNER, row.id).next_fire_at == T0 + timedelta(hours=1)
+
+    again = make_rig(tmp_path)
+    again.clock.at = rig.clock.at
+    again.sink.failing[_TARGET] = _AWAY
+    _ = _next_try(again, row.id)
+    assert _notices(again) == []
+
+    again.sink.failing.clear()
+    _ = _next_try(again, row.id)
+    again.sink.failing[_TARGET] = _AWAY
+    _ = _next_try(again, row.id)
+    assert len(_notices(again)) == 1
+
+
+@pytest.mark.parametrize("creator", [f"external:{_CALLER}", "release", None])
+def test_a_machine_schedule_wakes_the_caller_that_created_it(rig: Rig, creator: str | None) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    _ = rig.engine.create(None, replace(_message(_EVERY), created_by=creator))
+    _ = rig.engine.tick()
+    told = [target for _, target, _, _ in rig.sink.sent]
+    assert told == ([_CALLER] if creator == f"external:{_CALLER}" else [])

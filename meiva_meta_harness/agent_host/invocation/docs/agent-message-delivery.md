@@ -15,14 +15,16 @@ in the target's `InboundRequest`, the single place that applies the default.
 
 `AgentMessageDelivery.send_from_node` sends a node's own message: a message schedule or a
 schedule script's `send_message`, keyed by the schedule slot and carrying
-`machine-schedule:<node>`. A node schedule that fails records the error in that schedule's
-`last_error`; the next trigger sends as usual and the failed message is not sent again.
+`machine-schedule:<node>`. A message schedule that fails records the error in its `last_error`.
+A recurring one sends as usual at its next trigger and does not send the failed message again. A
+one-shot is sent again under the same operation key until it is delivered, refused or given up
+([decision](../../../../docs/decisions/agents/scheduling/2026-12-24-one-shot-fires-until-delivered.md)).
 The script of an Agent's own schedule sends as that Agent, through `send` with kind `schedule`.
 
 A target this node hosts and runs as active is written in process. For any other target the
 sender asks the peer directory (`AgentLocator`), which asks every peer whether it has the Agent,
 then sends one peer request and waits for its receipt within the
-peer exchange's time limit. Nothing is retried.
+peer exchange's time limit. The send itself retries nothing.
 
 A failed send raises `MessageNotDeliveredError`:
 
@@ -34,6 +36,9 @@ A failed send raises `MessageNotDeliveredError`:
 - the request left and no receipt came back. The message may have been delivered. Sending it
   again with the same operation key is safe, because the receiver deduplicates by sending
   principal and operation key and returns the stored receipt.
+
+A refusal of the message itself (any refusing status but `503`) raises the subclass
+`MessageRefusedError`: sending it again fails the same way.
 
 The same key with different content, payload or effective delivery raises
 `OperationKeyConflictError`.

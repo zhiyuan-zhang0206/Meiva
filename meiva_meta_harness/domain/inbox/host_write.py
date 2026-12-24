@@ -30,6 +30,7 @@ __all__ = [
     "InboundRequest",
     "Insert",
     "MessageNotDeliveredError",
+    "MessageRefusedError",
     "NotCurrentHostError",
     "OperationKey",
     "OperationKeyConflictError",
@@ -174,6 +175,10 @@ class OperationKeyConflictError(ValueError): ...
 
 class MessageNotDeliveredError(RuntimeError):
     """A send did not return a receipt; the message says whether it can have been delivered."""
+
+
+class MessageRefusedError(MessageNotDeliveredError):
+    """The target's Host refused the message itself, so sending it again fails the same way."""
 
 
 @dataclass(frozen=True, slots=True)

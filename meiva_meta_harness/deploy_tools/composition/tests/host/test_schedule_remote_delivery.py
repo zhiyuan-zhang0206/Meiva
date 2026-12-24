@@ -1,15 +1,16 @@
 """Schedule messages take the agent message path to an agent another host runs."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
 import httpx
+import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.daemon.http_transport import DaemonServer, start_daemon_http
@@ -19,6 +20,7 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
 )
+from meiva_meta_harness.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
@@ -43,6 +45,7 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
+from meiva_meta_harness.host.net.peer_exchange import PeerRefusedError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -93,7 +96,9 @@ def _cluster(tmp_path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery
     return mini, air
 
 
-def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
+def _engine(
+    delivery: AgentMessageDelivery, work: Path, now: Callable[[], datetime] = lambda: _NOW
+) -> HostScheduleEngine:
     writes = delivery.writes
     engine = HostScheduleEngine(
         HostScheduleDatabases(writes, lambda: (OTHER_AGENT,)),
@@ -107,7 +112,7 @@ def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
             sdk_socket=work / "schedule.sock",
             agent_workspace=lambda agent: work / "workspaces" / str(agent),
         ),
-        lambda: _NOW,
+        now,
         timers=SYSTEM_TIMERS,
     )
     engine.recover()
@@ -209,7 +214,7 @@ async def test_an_agent_schedule_wakes_a_remote_agent(tmp_path: Path) -> None:
     assert engine.read(OTHER_AGENT, row.id).last_error is None
 
 
-async def test_a_fire_to_an_unreachable_machine_is_recorded_and_not_sent_later(
+async def test_a_recurring_fire_to_an_unreachable_machine_is_recorded_and_not_sent_later(
     tmp_path: Path,
 ) -> None:
     mini, air = _cluster(tmp_path)
@@ -222,3 +227,43 @@ async def test_a_fire_to_an_unreachable_machine_is_recorded_and_not_sent_later(
     assert failed.last_error is not None and "machine air" in failed.last_error
     assert failed.next_fire_at is not None and failed.next_fire_at > _NOW
     assert _inbox(air, AGENT) == []
+
+
+async def test_a_one_shot_to_an_unreachable_machine_arrives_once_it_is_back(tmp_path: Path) -> None:
+    mini, air = _cluster(tmp_path)
+    once = ScheduleTrigger(kind="at", timezone="UTC", run_at=_NOW)
+    new = replace(_message(AGENT, "remind", f"agent:{OTHER_AGENT}"), trigger=once)
+    cut_off = _engine(mini, tmp_path)  # no connection to any peer
+    row = cut_off.create(OTHER_AGENT, new)
+    _ = await asyncio.to_thread(cut_off.tick)
+    waiting = cut_off.read(OTHER_AGENT, row.id)
+    assert waiting.enabled and "machine air" in (waiting.last_error or "")
+
+    async with _peer(air) as exchange:
+        back = _engine(
+            replace(mini, exchange=exchange), tmp_path, lambda: _NOW + timedelta(seconds=30)
+        )
+        _ = await asyncio.to_thread(back.tick)
+
+    assert _inbox(air, AGENT) == [(f"agent:{OTHER_AGENT}", "remind")]
+    assert not back.read(OTHER_AGENT, row.id).enabled
+
+
+@pytest.mark.parametrize(("status", "tried_again"), [(503, True), (422, False), (403, False)])
+async def test_a_peer_refusal_ends_a_one_shot_unless_the_host_is_unavailable(
+    tmp_path: Path, status: int, tried_again: bool
+) -> None:
+    mini, _air = _cluster(tmp_path)
+
+    async def refuse(_packet: AgentMessagePacket) -> AgentMessagePacket:
+        raise PeerRefusedError(status)
+
+    engine = _engine(replace(mini, exchange=refuse), tmp_path)
+    once = ScheduleTrigger(kind="at", timezone="UTC", run_at=_NOW)
+    new = replace(_message(AGENT, "remind", f"agent:{OTHER_AGENT}"), trigger=once)
+    row = engine.create(OTHER_AGENT, new)
+    _ = await asyncio.to_thread(engine.tick)
+
+    assert engine.read(OTHER_AGENT, row.id).enabled is tried_again
+    told = [content for _, content in _inbox(mini, OTHER_AGENT)]
+    assert len(told) == (0 if tried_again else 1)

@@ -80,15 +80,13 @@ class AgentRuns:
         runs = (run, *history.runs)[:RUNS_KEPT]
         write_history(directory, history.model_copy(update={"runs": runs}))
 
-    # A success also takes back that the owner was told of a failure.
     def finish(self, run: RunRow) -> None:
         directory = self._directory(run.schedule_id)
         history = read_history(directory)
         runs = tuple(
             run if known.nominal_fire_at == run.nominal_fire_at else known for known in history.runs
         )
-        told = history.owner_told and run.state is not RunState.SUCCEEDED
-        write_history(directory, history.model_copy(update={"runs": runs, "owner_told": told}))
+        write_history(directory, history.model_copy(update={"runs": runs}))
 
     def running(self) -> tuple[RunRow, ...]:
         return tuple(
@@ -101,11 +99,3 @@ class AgentRuns:
 
     def recent(self, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
         return read_history(self._directory(schedule_id)).runs[:limit]
-
-    def owner_told(self, schedule_id: int) -> bool:
-        return read_history(self._directory(schedule_id)).owner_told
-
-    def tell_owner(self, schedule_id: int) -> None:
-        directory = self._directory(schedule_id)
-        history = read_history(directory)
-        write_history(directory, history.model_copy(update={"owner_told": True}))
