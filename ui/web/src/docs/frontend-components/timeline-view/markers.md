@@ -39,7 +39,7 @@ renders a `System notice` (`Info`) card whose expanded body strips `status:`;
 any other source renders a plain `Note` (`Info`) card with its payload.
 
 The Host writes a turn status note when a turn does not complete
-(`meiva_meta_harness/agent_host/invocation/settlement/projection_store.py`). Its
+(`meiva_meta_harness/agent_host/invocation/settlement/turn_rows.py`). Its
 `source` is classified before the payload: `status:interrupted` renders the
 `Interrupted` (`Hand`) lifecycle card, and `status:failed` renders the `Error`
 card. A `status:failed` note says why the user got no answer and what to do about it, so

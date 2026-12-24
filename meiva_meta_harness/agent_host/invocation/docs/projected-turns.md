@@ -54,7 +54,35 @@ turn can acquire links when the harness absorbs an offered batch.
 key before an input is offered. The record projector resolves these keys and the
 original inbox operation IDs through one membership resolver.
 `host_projected_turn_inputs` allows one turn per inbox ID and one current ordinal
-per turn. A projection transaction records inputs and a public reply together.
+per turn. A projection transaction records the turn and its inputs, and then shows them.
+
+## The timeline is downstream
+
+`host_projected_turns`, `host_projected_turn_inputs`, `host_open_turn` and `host_stopped_input` say
+what happened. `timeline_items` only shows it, and no turn, settlement or harness switch depends on
+what it holds or on whether it can be written
+([decision](../../../../docs/decisions/runtime/processes/2026-12-24-the-timeline-is-downstream.md)).
+
+- **Settlement.** Every write that shows something goes through `show` or `show_item` in
+  [`timeline_backlog.py`](../settlement/timeline_backlog.py). It runs in a savepoint of the
+  transaction that settles. When it fails, only the rows are undone, with their `seq` and `rev`.
+  An error that ends the whole transaction, such as a full disk, still fails the settlement.
+- **What is missing.** `host_timeline_backlog` names it in the same transaction: a turn, or a whole
+  item that is recorded nowhere else, such as a note or a live step. A turn whose record cannot be
+  read is settled and named there too. The log has the error, and a note on the timeline says that
+  part of the turn is missing and why.
+- **Catching up.** The Host tries again when it starts, after each turn and when a session ends. It
+  reads a missing turn again from the record of the harness that ran it, which need not be the
+  current one, and writes its rows where the note about it is. Writing the same rows again changes
+  no `rev`. Clients get the rows as any other change after their last `rev`.
+- **Live steps.** [`LiveTimeline`](../host_runtime/serve/live_timeline.py) shows a running turn. None
+  of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
+  itself records the open turn.
+- **Reading back.** A handoff and the start of a session quote the recent conversation. A row that
+  cannot be read is left out and logged, and the handoff says how many are.
+
+An input that is accepted and its row on the timeline are still one transaction, so whatever the
+Host accepted is visible.
 
 A closed projected turn owns its inputs. A later record read can split one delivered
 batch across several record turns, for example when the harness records a steered

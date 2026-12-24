@@ -71,7 +71,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     write_projected_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import is_settled
-from meiva_meta_harness.agent_host.invocation.tests.claude_record_fixture import (
+from meiva_meta_harness.agent_host.invocation.tests.record_recovery.claude_record_fixture import (
     SESSION,
     QueuedLane,
     accept_batch,

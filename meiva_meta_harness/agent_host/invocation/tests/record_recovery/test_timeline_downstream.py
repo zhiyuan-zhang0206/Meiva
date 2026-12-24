@@ -60,7 +60,14 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import is_settled
-from meiva_meta_harness.agent_host.invocation.tests.claude_record_fixture import (
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
+    GapSession,
+    OrderDriver,
+    accept,
+    delivery_writes,
+    wait_for,
+)
+from meiva_meta_harness.agent_host.invocation.tests.record_recovery.claude_record_fixture import (
     SESSION,
     QueuedLane,
     accept_batch,
@@ -73,13 +80,6 @@ from meiva_meta_harness.agent_host.invocation.tests.claude_record_fixture import
     recover,
     said,
     write_turn,
-)
-from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
-    GapSession,
-    OrderDriver,
-    accept,
-    delivery_writes,
-    wait_for,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4

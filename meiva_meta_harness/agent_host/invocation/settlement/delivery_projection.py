@@ -301,10 +301,12 @@ def _missing_note(turn: ProjectedTurn, missing: NotShown | None) -> TimelineItem
     """Say that a turn is not shown in full, and later that it is."""
     ended = "" if turn.ended_at is None else f" that ended at {turn.ended_at}"
     if missing is None:
-        status = TimelineItemStatus.COMPLETED
+        status, source = TimelineItemStatus.COMPLETED, "turn_shown"
         text = f"Part of the turn{ended} was missing here for a while. It is shown now."
     else:
-        status = TimelineItemStatus.INTERRUPTED
+        # The user may miss a reply, so this stands in the conversation as other failures do. The
+        # status stays open, because `failed` could not become `completed` later.
+        status, source = TimelineItemStatus.INTERRUPTED, "status:failed"
         text = (
             f"Part of the turn{ended} is missing here, so a reply may not be shown. The turn "
             "itself is recorded. The host tries to show it again after the next turn and when it "
@@ -315,7 +317,8 @@ def _missing_note(turn: ProjectedTurn, missing: NotShown | None) -> TimelineItem
         kind=TimelineItemKind.SYSTEM_NOTE,
         status=status,
         note_type="platform_notice",
-        source=f"status:{status.value}",
+        source=source,
+        show_timestamp=True,
         payload=text,
         created_at=turn.ended_at,
     )
