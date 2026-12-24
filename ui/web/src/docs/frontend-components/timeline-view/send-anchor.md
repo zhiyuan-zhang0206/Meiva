@@ -45,9 +45,9 @@ dock, so every pixel of that rise reaches the timeline as `bottomOverlayHeight`.
   larger slack under an open dock lets them scroll the tail clear by hand. A
   reader in that extra range when the dock closes stops at the natural end, as
   with [a closing phone keyboard](sticky-scroll.md#one-anchor-one-writer).
-- **Same frame.** `home-view.tsx` measures the dock in a ResizeObserver and
-  flushes the new height there, before paint, so the messages and the dock move
-  in one frame.
+- **Same frame.** `home-view.tsx` measures the dock when the browser reports its
+  new size and flushes the height to the timeline there, before paint, so the
+  messages and the dock move in one frame.
 - **Opacity and arrow.** The dock column is opaque (`bg-background`) so scrolled
   rows stay masked underneath while desktop gutters and the right-edge
   scrollbar remain unobstructed. `composer-dock-slot` sits at `z-30` above an

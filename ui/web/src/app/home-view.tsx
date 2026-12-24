@@ -347,16 +347,19 @@ function HomeContent({
     if (!slot || !dock) return;
     const sync = () => setBottomOverlayHeight(overlayHeight(dock, slot));
     sync();
-    if (typeof ResizeObserver === "undefined") return;
     // meiva:note
-    // The observer runs after layout and before paint. Flushing the render there moves the messages
-    // in the frame that shows the dock's new height; a render left for later comes a frame behind.
+    // A size change is reported after layout and before paint. Flushing the render there moves the
+    // messages in the frame that shows the dock's new height; a render left for later comes a frame
+    // behind.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
-    const observer = new ResizeObserver(() => flushSync(sync));
-    observer.observe(slot);
-    observer.observe(dock);
-    return () => observer.disconnect();
-  }, []);
+    const changed = () => flushSync(sync);
+    const stopSlot = browser.size.observe(slot, changed);
+    const stopDock = browser.size.observe(dock, changed);
+    return () => {
+      stopSlot();
+      stopDock();
+    };
+  }, [browser]);
 
   const unavailableHosts = liveRoster?.unavailableHosts ?? [];
   const notice = liveRoster?.failure ? (

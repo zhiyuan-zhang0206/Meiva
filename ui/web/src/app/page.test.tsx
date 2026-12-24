@@ -133,29 +133,18 @@ describe("HomePage top-level render", () => {
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("disabled");
   });
   // meiva:note
-  // The observer reports a new dock height after layout and before paint. A render left for later
-  // would paint one frame with the dock at its new height and the messages still at the old one.
+  // A size change is reported after layout and before paint. A render left for later would paint one
+  // frame with the dock at its new height and the messages still at the old one.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
   it("hands the timeline a new dock height in the same frame, as the dock grows and shrinks", () => {
-    const observed = new Map<Element, () => void>();
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(private readonly deliver: () => void) {}
-      observe(node: Element) { observed.set(node, this.deliver); }
-      unobserve() { /* nothing is delivered on its own */ }
-      disconnect() { /* nothing is delivered on its own */ }
-    });
-    try {
-      wrap(<HomePage selectedAddress={305} continuation={makeContinuation()} />);
-      const dock = screen.getByTestId("composer-bottom-dock");
-      let height = 0;
-      Object.defineProperty(dock, "offsetHeight", { configurable: true, get: () => height });
-      for (height of [260, 44]) {
-        // Not in `act`, which would flush a render that a browser leaves for after the paint.
-        observed.get(dock)?.();
-        expect(screen.getByTestId("timeline").getAttribute("data-bottom-overlay")).toBe(String(height));
-      }
-    } finally {
-      vi.unstubAllGlobals();
+    const { browser } = wrap(<HomePage selectedAddress={305} continuation={makeContinuation()} />);
+    const dock = screen.getByTestId("composer-bottom-dock");
+    let height = 0;
+    Object.defineProperty(dock, "offsetHeight", { configurable: true, get: () => height });
+    for (height of [260, 44]) {
+      // Not in `act`, which would flush a render that a browser leaves for after the paint.
+      browser.sizeWatches.find(({ target }) => target === dock)?.fire();
+      expect(screen.getByTestId("timeline").getAttribute("data-bottom-overlay")).toBe(String(height));
     }
   });
   it("ignores a continuation for another address than the selected one", () => {
