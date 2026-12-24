@@ -11,6 +11,7 @@ from fastapi import Response
 from starlette.types import Message
 
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app, with_release_header
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 
 _BEARER = "test-browser-deploy-bearer"
 _COMMIT = "a" * 40
@@ -32,6 +33,7 @@ async def test_api_responses_identify_the_serving_release(tmp_path: Path) -> Non
             mint_session=lambda: "unused",
             session_db_path=tmp_path / "sessions.sqlite3",
             commit_sha=_COMMIT,
+            admit=signed_in_web(),
         ),
         f"rel-{_COMMIT}",
     )
@@ -86,6 +88,7 @@ async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending(tmp_path: 
             commit_sha=_COMMIT,
             updating=updating,
             open_conversation=open_conversation,
+            admit=signed_in_web(),
         ),
         f"rel-{_COMMIT}",
     )

@@ -9,6 +9,7 @@ from fastapi import Response
 
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.contracts.routes import BROWSER_API_ROUTES
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 
 _BEARER = "node-fixture-browser-bearer-route-inventory"
 _AGENT = "0190a000-0000-7000-8000-00000000f00d"
@@ -36,6 +37,7 @@ def _app(session_db: Path, calls: list[str] | None = None):
         wall_clock=lambda: 0.0,
         mint_session=lambda: "unused",
         session_db_path=session_db,
+        admit=signed_in_web(),
     )
 
 

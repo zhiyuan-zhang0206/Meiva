@@ -75,6 +75,7 @@ from meiva_meta_harness.browser_http.notification_wire import (
     unread_tag,
 )
 from meiva_meta_harness.browser_http.server import local_route_caller
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
@@ -295,6 +296,7 @@ def _browser_app(world: _World, *, notifications: bool = True):
         mint_session=lambda: "s" * 43,
         session_db_path=world.root / "sessions.sqlite3",
         browser_origins=(_ORIGIN,),
+        admit=signed_in_web((_ORIGIN,)),
     )
 
 

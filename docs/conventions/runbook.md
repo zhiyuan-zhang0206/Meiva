@@ -123,7 +123,7 @@ deriving its CSP origin.
 #### Optional HTTPS browser entries
 
 See [single-origin browser entry](../../scripts/host_ops/docs/single-origin.md)
-for the public entry and `--browser-origin <origin>` (one or several in the
+for public names and `--browser-origin <origin>` (one or several in the
 Agent Host launch arguments).
 
 ### Backup and recovery posture
@@ -357,9 +357,10 @@ cancel, compact or restart receipts may remain held and require inspection.
 
 ## Private-network deployment (phone / multi-device access)
 
-Each host serves its API on `:8280` (the Agent Host browser port) and its web
-console from the Next.js app, which binds loopback `:8290` only. Any device on the tailnet (another
-host, a phone) reaches the host at its tailnet address. The access model below is the
+Each host serves its API on loopback `:8280` (the Agent Host browser port) and its web
+console from the Next.js app on loopback `:8290`. Another host reaches it at its peer
+listener (`peer` in `host.json`); a browser elsewhere comes through a configured HTTPS
+name that leads to the web server. The access model below is the
 authoritative description of ports and trust boundary.
 
 ### Access model — tailnet reachability + authenticated peers
@@ -370,21 +371,18 @@ Meiva: a public HTTPS entry, when configured, is external
 infrastructure (for example a tunnel or reverse proxy, with network tools kept
 out of the repository). Reachability is not trust: peers authenticate with the
 shared cluster bearer token, and every user route requires a bearer token or a
-session, except on the local entry of the host itself
-([reachability and credentials](data/reachability-and-credentials.md)). The user
-opens the UI / API at a host's tailnet DNS name (prefer it over a raw `100.x` IP:
-IPv6-only carrier networks NAT64-synthesize IPv4 literals and the request never
-enters the tunnel):
+session, except from the host itself
+([reachability and credentials](data/reachability-and-credentials.md)). From another
+device the user opens:
 
-- `https://<name>` — the host's HTTPS entry, which forwards to the public port
-  (`deploy.public_port`). The local entry on `8280` refuses whatever was not sent
-  to this computer's own address.
+- `https://<name>` — the web page, through a proxy that forwards to the web server.
+  The Host refuses a name that is neither its own local address nor configured.
 
 The tailnet's WireGuard encryption carries every cross-host path, so there is no
 separate transport-encryption declaration. Cookie-authenticated state changes
 reject a present, non-allowlisted `Origin`. The Host admits its own local addresses;
-`--browser-origin` in the Agent Host launch arguments admits an HTTPS origin on the
-public entry.
+`--browser-origin` in the Agent Host launch arguments admits an HTTPS origin, which
+signs in.
 
 ## Credential rotation
 

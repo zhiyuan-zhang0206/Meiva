@@ -820,15 +820,20 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
 async def test_browser_session_survives_host_restart_and_logout_is_durable(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    gateway_port, public_port, host_port = (unused_tcp_port_factory() for _ in range(3))
-    # Only the public entry asks a browser to sign in.
+    gateway_port, host_port = (unused_tcp_port_factory() for _ in range(2))
+    # Only a page at a public name has to sign in.
     origin = "https://public.example.test"
     config = configure_node(tmp_path, host_port)
-    public = (public_port, origin)
-    start = partial(start_host, tmp_path, config, browser_port=gateway_port, public=public)
-    headers = {"X-Meiva-Browser-Origin": origin, "Origin": origin, "X-Forwarded-Proto": "https"}
+    options = ("--browser-origin", origin)
+    start = partial(start_host, tmp_path, config, browser_port=gateway_port, options=options)
+    headers = {
+        "Host": "public.example.test",
+        "X-Meiva-Browser-Origin": origin,
+        "Origin": origin,
+        "X-Forwarded-Proto": "https",
+    }
     auth = "/api/auth"
-    base = f"http://127.0.0.1:{public_port}"
+    base = f"http://127.0.0.1:{gateway_port}"
     async with httpx.AsyncClient(base_url=base, headers=headers, trust_env=False) as browser:
         async with serve_fixture(tmp_path, "host.log", start):
             _ = await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 
-# Anyone who reaches the public entry can register a client, so the ones nobody approved yet are
+# Anyone who reaches the MCP issuer's name can register a client, so the ones nobody approved yet are
 # bounded. A person connects a few clients, and a failed attempt leaves one more behind; a hundred
 # is far above that and still a small table.
 MAX_UNAPPROVED_CLIENTS = 100

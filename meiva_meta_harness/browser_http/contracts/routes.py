@@ -139,8 +139,7 @@ BROWSER_ROUTES = (
     ("POST", OAUTH_EXCHANGE),
 )
 
-# Routes for programs on this computer only, each with a token of its own. A public entry does not
-# mount them.
+# Routes for programs on this computer only, each with a token of its own.
 LOCAL_ONLY_ROUTES = frozenset(
     {
         MCP_LOCAL,

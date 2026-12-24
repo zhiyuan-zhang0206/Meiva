@@ -8,6 +8,7 @@ import pytest
 from fastapi import Response
 
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 
 _BEARER = "node-fixture-browser-bearer-live-roster"
 _UUID = "0190a000-0000-7000-8000-00000000f00d"
@@ -37,6 +38,7 @@ async def _roster(query: str, session_db: Path) -> tuple[int, list[str | None]]:
         mint_session=lambda: "unused",
         session_db_path=session_db,
         open_roster=open_roster,
+        admit=signed_in_web(),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"

@@ -374,8 +374,6 @@ def _host_launch(context: UnitSpecContext) -> UnitLaunch:
         "--browser-session-db",
         str(deploy.host.browser_session_db.resolve()),
     ]
-    if deploy.public_port is not None:
-        args += ["--public-port", str(deploy.public_port)]
     # The web server is the page's address: the Host accepts it by name, on this computer only.
     origins = (*local_browser_origins(deploy.web_port), *deploy.host.browser_origins)
     for origin in dict.fromkeys(origins):

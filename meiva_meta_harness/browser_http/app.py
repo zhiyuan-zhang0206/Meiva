@@ -60,8 +60,10 @@ from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalA
 from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery
 from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentChunk
+from meiva_meta_harness.host.net.browser_origins import Door
 
 from .chat_view import node_chat_view_router
+from .doors import Admit, Doors
 from .file_media import OpenFileStream, stream_file
 from .live_chat import (
     OpenConversationStream,
@@ -71,7 +73,7 @@ from .live_chat import (
 )
 from .notifications import node_notifications_router
 from .schedules import node_schedules_router
-from .session import LocalEntryOnly, NodeSessions
+from .session import NodeSessions
 from .status import live_node_status_router
 
 type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
@@ -361,6 +363,54 @@ async def _browser_http_error(request: Request, error: Exception) -> Response:
     )
 
 
+def _host_routes(
+    authenticate: Callable[[Request], None],
+    authorized: Callable[[Request], bool],
+    call_host: CallHost,
+    updating: asyncio.Event,
+    open_roster: OpenRosterStream | None,
+) -> APIRouter:
+    router = APIRouter(dependencies=[Depends(authenticate)])
+
+    @router.get(COMMANDS)
+    async def host_commands() -> Response:
+        return await call_host("commands", {})
+
+    @router.get(CHAT_LIVE_AGENTS_STREAM)
+    async def live_agents_stream(request: Request, focus: LiveRosterFocus = None) -> Response:
+        return await stream_roster(request, open_roster, focus, authorized, updating)
+
+    @router.post(ATTENTION_FOCUS)
+    async def attention_focus(submission: AttentionFocusIn) -> Response:
+        reply = await call_host("attention-focus", submission.model_dump(mode="json"))
+        if reply.status_code not in {200, 202}:
+            raise HTTPException(
+                503,
+                "Local Agent Host attention tracking is unavailable",
+                headers={"Cache-Control": "no-store"},
+            )
+        return Response(
+            reply.body,
+            status_code=202,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    return router
+
+
+def _health_router(commit_sha: str | None) -> APIRouter:
+    router = APIRouter()
+
+    @router.get(HEALTHZ)
+    async def healthz() -> dict[str, object]:
+        if commit_sha is not None:
+            return {"ok": True, "sha": commit_sha}
+        return {"ok": True}
+
+    return router
+
+
 def with_release_header(app: ASGIApp, release: str) -> ASGIApp:
     # Wrap the entire app so even FastAPI's outer error handler gets the serving release.
     async def serve(scope: Scope, receive: Receive, send: Send) -> None:
@@ -384,18 +434,19 @@ def build_browser_fastapi_app(
     monotonic: Callable[[], float],
     wall_clock: Callable[[], float],
     mint_session: Callable[[], str],
+    admit: Admit,
     browser_origins: tuple[str, ...] = (),
     session_db_path: Path,
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
+    mcp_router: APIRouter | None = None,
     commit_sha: str | None = None,
     updating: asyncio.Event | None = None,
     open_conversation: OpenConversationStream | None = None,
     open_roster: OpenRosterStream | None = None,
     open_file: OpenFileStream | None = None,
-    local_entry: bool = False,
 ) -> FastAPI:
-    """One browser entry: the local one, or (the default) one that always requires a login."""
+    """The Host's HTTP app. `admit` says who a request is from; `extra_routers` are local only."""
     sessions = NodeSessions(
         gateway_token_digest,
         browser_origins,
@@ -403,7 +454,6 @@ def build_browser_fastapi_app(
         mint_session,
         session_db_path=session_db_path,
         wall_clock=wall_clock,
-        local_entry=local_entry,
     )
     app = FastAPI(
         lifespan=lifespan,
@@ -411,57 +461,35 @@ def build_browser_fastapi_app(
         redoc_url=None,
         openapi_url=None,
     )
-    if local_entry:
-        app.add_middleware(LocalEntryOnly, origins=browser_origins)
-    app.include_router(sessions.router())
+    doors = Doors(app, admit)
+    web = Door.PUBLIC_WEB
+    doors.mount(sessions.router(), web)
     updating = updating if updating is not None else asyncio.Event()
     # Before the Agent routes: `files/media` would otherwise match `files/{mode}`.
-    app.include_router(_file_media_router(sessions.authenticate_media, open_file, updating))
-    app.include_router(
+    doors.mount(_file_media_router(sessions.authenticate_media, open_file, updating), web)
+    doors.mount(
         _agent_routes(
             sessions,
             call_host,
             updating,
             open_conversation,
-        )
+        ),
+        web,
     )
-    app.include_router(node_chat_view_router(sessions, call_host))
-    app.include_router(node_notifications_router(sessions.authenticate, call_host))
-    app.include_router(live_node_status_router(sessions.authenticate, call_host))
-    app.include_router(node_schedules_router(sessions.authenticate, call_host))
+    doors.mount(node_chat_view_router(sessions, call_host), web)
+    doors.mount(node_notifications_router(sessions.authenticate, call_host), web)
+    doors.mount(live_node_status_router(sessions.authenticate, call_host), web)
+    doors.mount(node_schedules_router(sessions.authenticate, call_host), web)
+    doors.mount(
+        _host_routes(sessions.authenticate, sessions.authorized, call_host, updating, open_roster),
+        web,
+    )
     for extra in extra_routers:
-        app.include_router(extra)
+        doors.mount(extra)
+    if mcp_router is not None:
+        doors.mount(mcp_router, Door.CLOUD_MCP)
 
-    @app.get(COMMANDS, dependencies=[Depends(sessions.authenticate)])
-    async def host_commands() -> Response:
-        return await call_host("commands", {})
-
-    @app.get(CHAT_LIVE_AGENTS_STREAM, dependencies=[Depends(sessions.authenticate)])
-    async def live_agents_stream(request: Request, focus: LiveRosterFocus = None) -> Response:
-        return await stream_roster(request, open_roster, focus, sessions.authorized, updating)
-
-    @app.post(ATTENTION_FOCUS, dependencies=[Depends(sessions.authenticate)])
-    async def attention_focus(submission: AttentionFocusIn) -> Response:
-        reply = await call_host("attention-focus", submission.model_dump(mode="json"))
-        if reply.status_code not in {200, 202}:
-            raise HTTPException(
-                503,
-                "Local Agent Host attention tracking is unavailable",
-                headers={"Cache-Control": "no-store"},
-            )
-        return Response(
-            reply.body,
-            status_code=202,
-            media_type="application/json",
-            headers={"Cache-Control": "no-store"},
-        )
-
-    @app.get(HEALTHZ)
-    async def healthz() -> dict[str, object]:
-        if commit_sha is not None:
-            return {"ok": True, "sha": commit_sha}
-        return {"ok": True}
-
+    doors.mount(_health_router(commit_sha))
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(StarletteHTTPException, _browser_http_error)
     return app

@@ -7,7 +7,6 @@ class HostArguments(argparse.Namespace):
     config: Path
     browser_host: str
     browser_port: int | None
-    public_port: int | None
     browser_origin: list[str]
     browser_session_db: Path | None
     browser_tls_cert_file: Path | None
@@ -27,12 +26,6 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument("--browser-host", default="127.0.0.1")
     _ = parser.add_argument("--browser-port", type=int, default=None)
-    _ = parser.add_argument(
-        "--public-port",
-        type=int,
-        default=None,
-        help="Loopback port for a tunnel or front proxy; every request on it needs a login",
-    )
     _ = parser.add_argument("--browser-origin", action="append", default=[])
     _ = parser.add_argument("--browser-session-db", type=Path, default=None)
     _ = parser.add_argument("--browser-tls-cert-file", type=Path, default=None)

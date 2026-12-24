@@ -12,7 +12,10 @@ from starlette.types import ASGIApp
 from base.host.net.auth import new_session_id
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app, with_release_header
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
+from meiva_meta_harness.browser_http.doors import Doors
 from meiva_meta_harness.browser_http.session import NodeSessions
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
+from meiva_meta_harness.host.net.browser_origins import Door
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
 
 _FIRST = "http://127.0.0.1:3000"
@@ -39,7 +42,8 @@ def _gateway(clock: list[float], db_path: Path, wall: list[float] | None = None)
         wall_clock=lambda: (clock if wall is None else wall)[0],
     )
     app = FastAPI()
-    app.include_router(sessions.router())
+    doors = Doors(app, signed_in_web((_FIRST, _SECOND, _HTTPS)))
+    doors.mount(sessions.router(), Door.PUBLIC_WEB)
     gated = APIRouter(prefix="/api", dependencies=[Depends(sessions.authenticate)])
 
     @gated.get("/protected")
@@ -47,7 +51,7 @@ def _gateway(clock: list[float], db_path: Path, wall: list[float] | None = None)
     async def reachable() -> dict[str, bool]:
         return {"ok": True}
 
-    app.include_router(gated)
+    doors.mount(gated, Door.PUBLIC_WEB)
     return app
 
 
@@ -245,6 +249,7 @@ async def test_session_cookie_survives_app_restart_and_fails_on_token_rotation(
                 browser_origins=(_FIRST,),
                 session_db_path=db_path,
                 commit_sha=commit_sha,
+                admit=signed_in_web((_FIRST,)),
             ),
             f"rel-{commit_sha}",
         )
@@ -295,12 +300,15 @@ async def _media_browser(tmp_path: Path, *origins: str) -> AsyncGenerator[httpx.
         wall_clock=lambda: 0.0,
     )
     app = FastAPI()
-    app.include_router(sessions.router())
+    doors = Doors(app, signed_in_web(origins))
+    doors.mount(sessions.router(), Door.PUBLIC_WEB)
+    files = APIRouter()
 
-    @app.get("/api/media", dependencies=[Depends(sessions.authenticate_media)])
+    @files.get("/api/media", dependencies=[Depends(sessions.authenticate_media)])
     async def media() -> dict[str, bool]:
         return {"ok": True}
 
+    doors.mount(files, Door.PUBLIC_WEB)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url=origins[0]) as browser:
         yield browser

@@ -12,6 +12,7 @@ from fastapi import Response
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.create_agent import CreateAgentResult
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
+from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 
 _BEARER = "create-agent-fixture-bearer-token-123456"
 _AGENT = UUID("0190a000-0000-7000-8000-000000000777")
@@ -44,6 +45,7 @@ async def test_browser_create_agent_routes_validate_and_require_auth(tmp_path: P
         wall_clock=lambda: 0.0,
         mint_session=lambda: "s" * 40,
         session_db_path=tmp_path / "sessions.sqlite3",
+        admit=signed_in_web(),
     )
     headers = {"Authorization": f"Bearer {_BEARER}"}
     async with httpx.AsyncClient(

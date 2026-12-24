@@ -26,7 +26,7 @@ def _node() -> Path:
 
 @asynccontextmanager
 async def serve_web(gateway_port: int, port: int) -> AsyncGenerator[None]:
-    """Build the web server for the local entry on `gateway_port` and run it on `port`.
+    """Build the web server for the Host on `gateway_port` and run it on `port`.
 
     The build writes the address it sends `/api` to into its output, so no build can be shared.
     """
