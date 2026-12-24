@@ -49,8 +49,7 @@ components' tests use real files and patch none of these calls. A converted call
 policy with the one `AtomicWriter` its test builds.
 
 `meiva_meta_harness/host/system/process_supervisor.py` is the port for publishing a unit definition and
-controlling the service it describes: install/replace, start, stop, restart, reload, status/pid
-and remove. A component that performs one of those operations takes a required
+controlling the service it describes: start, stop, reload, status/pid and remove. A component that performs one of those operations takes a required
 `supervisor: ProcessSupervisor`. `host_deploy` names three deployment implementations, and
 `select_deployment` (`meiva_meta_harness/host_deploy/updater.py`) picks one from explicit
 platform and mode inputs; an unknown platform raises `ValueError`:
@@ -65,8 +64,8 @@ platform and mode inputs; an unknown platform raises `ValueError`:
   (`"immutable Docker OCI image releases are not implemented yet"`) until the release build and
   activation call sites support it.
 
-`install` only writes a unit definition; `reload` is what makes the service run it. It boots the
-loaded job out, waits for the old process to exit and then bootstraps the file, so replacing a
+`reload` writes a unit definition and makes the service run it. It boots the loaded job out, waits
+for the old process to exit, writes the file and then bootstraps it, so replacing a
 running `meiva-root` or Bridge does not race the job that is still shutting down.
 
 Selecting a reserved implementation never falls back to launchd: `SystemdSupervisor` fails at
@@ -81,7 +80,7 @@ explicit exceptions.
 
 `host_deploy`'s unit-spec table (`meiva_meta_harness/host_deploy/plist.py:UNIT_SPECS`)
 renders the host, web and configured sidecar specs from the typed `deploy` owner and
-installs each through `ProcessSupervisor.install`. Every unit's complete argv and closed
+installs each through `ProcessSupervisor.reload`. Every unit's complete argv and closed
 environment come from `LocalDeployConfig` and `base/host/env/processes.py`, and its launchd
 keys come from `base/host/env/process_lifecycle.py:unit_lifecycle`. The browser and
 computer-mcp specs carry `--machine-name`; the memory-indexer and memory-search specs carry

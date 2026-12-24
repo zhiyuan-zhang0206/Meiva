@@ -155,9 +155,7 @@ def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_
 ) -> None:
     layout, plist, supervisor, result = _activate(tmp_path, healthy=True)
     assert result.status == "active"
-    # The host is reloaded from its plist file, never restarted by a signal with cached arguments.
     assert _reloads(supervisor, _HOST) == [plist]
-    assert not [call for call in supervisor.calls if call.action == "restart"]
     rendered = _OBJ.validate_python(plistlib.loads(plist.read_bytes()))
     assert rendered["Label"] == _HOST
     assert (layout.bin_dir / "node_entry.py").read_text() == LAUNCHERS["node_entry.py"]

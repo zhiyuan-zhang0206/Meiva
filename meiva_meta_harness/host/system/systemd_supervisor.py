@@ -36,16 +36,6 @@ class SystemdSupervisor:
         del service
         raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
 
-    def restart(
-        self,
-        service: ServiceRef,
-        *,
-        timeout_s: float,
-        unit_path: Path | None = None,
-    ) -> None:
-        del service, timeout_s, unit_path
-        raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
-
     def reload(self, unit: UnitSpec) -> int | None:
         del unit
         raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
