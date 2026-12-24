@@ -19,12 +19,11 @@ codebase** — the framework, the SDK, the kernel — autonomously.
 The reason this is tractable for Meiva specifically is the CodeAct architecture.
 Because the agent already acts by composing Python over the `meiva.*` namespace,
 and because the prod-upgrade path is already first-class
-(the fleet update script → cluster-wide PR-merged rollout; the one-time SDK
-call `meiva.self.update()` was removed 2026-08), "modify yourself" is not
+(`meiva update` rolls a merged commit out to the Hosts), "modify yourself" is not
 a new mechanism — it is the agent driving the loop it already has:
 
-> read the codebase → write a change → open a PR → CI → merge → fleet update
-> → the whole cluster restarts on the new code.
+> read the codebase → write a change → open a PR → CI → merge → `meiva update`
+> → the Hosts restart on the new code.
 
 Today a human drives that loop. The north star is the agent driving it, end to
 end, against a goal — with the same fail-fast, PR-gated discipline a human

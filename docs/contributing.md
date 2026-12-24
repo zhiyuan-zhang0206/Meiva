@@ -222,7 +222,7 @@ violations pass, anything new fails, and the debt may only shrink
   [readers](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/checker/ambient-readers.md)).
 - `meizel.policy.toml` lists every allowance a manifest cannot grant itself (`[external]` sites,
   `[dynamic-attrs]` sites, `[loads]` sites, default-argument injections) and every exemption of the lint rules in
-  `meizel/` (ambient state, clock lattice, single authorities, setenv in tests, per-agent settings,
+  `scripts/rules/` (ambient state, clock lattice, single authorities, setenv in tests, per-agent settings,
   `TYPE_CHECKING`) and the names through which the repository's own state is reached
   (`[ambient]`, `[ambient-readers]`). Rule code holds no exemption of its own. Do not edit the
   file unless the task names the entry. An added entry is a line the reviewer reads in the diff;

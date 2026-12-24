@@ -24,7 +24,7 @@ first and ask "what changed that made it worth doing".
   `meiva-guide/models` skill's selection guidance put the model choice
   in the hands of whoever is deciding the sub-task, once, at spawn, not a framework router with none
   of that context. **This is not a rejection of multi-model support**: the registry
-  (`base/api_contracts/harness/model/model_catalog.py`) backs 9 providers side by side, each with its own per-model tuning
+  (`base/api_contracts/harness/model/model_catalog.py`) backs several providers side by side, each with its own per-model tuning
   (`docs/decisions/runtime/config/2026-07-25-per-model-config-registry.md`) — "single model" language elsewhere
   describes today's default *operating* configuration (one user, one provider live per
   deployment), not a registry limit. What is rejected here is a dispatcher choosing FOR the agent
@@ -44,22 +44,19 @@ first and ask "what changed that made it worth doing".
 - **Sync `meiva.agents.spawn` API**: only async fire-and-forget is provided — trigger:
   the actual use case "spawn and immediately wait for a single sub-agent's result" pattern repeatedly surfaces and
   explicit wait inbound is too tedious to write
-- **Cascade cancel/terminate**: killing the parent does **not** automatically kill children; the admin UI
-  provides an explicit "kill subtree" — trigger: orphan accumulation becomes a problem
-- **Supervisor as a separate process**: lifecycle lives in the agent host's lifecycle
-  endpoints, no separate process — trigger: the host's lifecycle workload grows
-  large enough to affect UI HTTP response latency
+- **Cascade cancel/terminate**: stopping or terminating an agent acts on that agent alone, never on its
+  descendants — trigger: orphan accumulation becomes a problem
 - **Sandbox**: V1 runs bare on local; future firecracker / gvisor / seccomp — trigger:
   agent starts modifying its own code (V2), or the agent runs untrusted third-party input
 - **Per-agent code-execution sandboxing as the general security boundary**:
-  `execute_code` runs the agent's generated Python in the agent process on the
+  `execute_code` runs the agent's generated Python in a child process on the
   host — no seccomp, no gVisor, no per-call sandbox around any single agent's
   turn. Nothing scans the external content an agent
   reads either (see [no content scan](../decisions/data/security/2026-11-12-no-content-scan.md)). Isolation is
   a deployment decision — a dedicated OS user, machine, or VM per cluster — not
   a runtime property Meiva enforces around the code it executes. This is
-  deliberate, not debt, for the same reason auth is not (see "Auth /
-  multi-user" below): the actor a sandbox would defend against is the same
+  deliberate, not debt, for the same reason auth is not (see "Multi-user
+  authorization" below): the actor a sandbox would defend against is the same
   actor holding `execute_code`, so a boundary drawn *inside* the process only
   ever constrains a weaker copy of an actor already on the strong side of it.
   Trigger: this does **not** wait on the disposable-container work
@@ -69,9 +66,8 @@ first and ask "what changed that made it worth doing".
   `execute_code` calls. Add one only if a use case appears where a single
   cluster must run agents against each other at different trust levels.
 - **Terminal UI (TUI)**: the product surface is the Next.js fleet console
-  ([`ui/web/docs/web.md`](../../ui/web/docs/web.md)) plus chat
-  channels (e.g. X, wired through an MCP server) for talking to
-  individual agents — not a terminal. Meiva is an always-on, multi-agent fleet:
+  ([`ui/web/docs/web.md`](../../ui/web/docs/web.md)) and the
+  desktop and Android app — not a terminal. Meiva is an always-on, multi-agent fleet:
   supervision means seeing which agents exist, their health, the spawn/
   message graph between them across possibly many
   concurrent agents — state that does not compress into a terminal's
@@ -101,39 +97,22 @@ first and ask "what changed that made it worth doing".
   Users rarely use rollback in practice (see "Cross-agent atomic rollback" above).
 - **Agent containerization**: V1 runs bare on host — trigger: deploying to a non-dev machine, or introducing
   a sandbox layer (linked to the "Sandbox" item)
-- **Agent cold-start parallelization beyond the MCP layer (fork-from-warm / zygote)**: an agent boots by a
-  fresh `python -m agent` exec (a noticeable single-threaded cold import, dominated by the pydantic
-  core-schema build) as a detached Meiva Harness session. The MCP daemon's *second* cold start is now
-  overlapped with the rest of boot; past that, a resident pre-warmed template process that `fork()`s
-  per spawn to skip the import tax is **not done** — trigger: an actual workload appears where per-agent
-  boot latency accumulates into a *caller's* wait. Reason it doesn't today: spawn/resurrect is a
-  fire-and-forget DB insert — the caller (e.g. an agent fanning out 100 `send_message`s) never waits on
-  bring-up, and the agent host brings agents up asynchronously and independently, so one agent's boot
-  never sums into the caller's latency. Against that flat cost curve zygote's price is steep: a forked child
-  still has to be tracked and reaped exactly like the current detached spawn (pid record + init reparenting),
-  so all it buys back is the import cost the async, independent bring-up already keeps off the caller's
-  latency path — while adding fork-state-sharing complexity (macOS has no COW zygote for a running
-  interpreter). The cost structure does not support it.
-- **Multi-user authorization**: host authentication is cluster-wide, not an
-  identity or permissions system. A cluster secret authenticates SDK callers
-  directly and browser users through an HttpOnly session cookie; an exact CORS
-  allowlist and cookie-mutation `Origin` check constrain that ambient browser
-  credential. Every cluster has a secret; a box that declares no reachable
-  address (`MEIVA_MACHINE_HOST`) binds loopback only. This does not attempt to restrain an agent inside
-  the boundary: the agent itself holds `execute_code` (= arbitrary bash + the
-  full SDK), so any per-agent token available to its process could be read or
-  bypassed. **Trigger** for distinct identities and permissions: onboarding
-  multiple users with different authority, or adding a sandbox that creates a
-  real capability boundary around agent code.
-- **Agent permission verification / host-daemon routing of SDK calls**: at current SDK shape, a lineage
-  check (e.g. which peers an agent may act on) to prevent agent misoperation is sufficient; the real security boundary
-  only makes sense with a sandbox. Changing SDK calls from "agent code directly SQL" to "agent code
-  → HTTP → host daemon → SQL" adds latency + complexity but **does not** add defensive power — agent code
-  is in the same process as the main agent process (in-process worker thread), can directly modify
-  `meiva.self.AGENT_ID`, can read process env, any token / identity can be bypassed. Trigger:
-  sandbox lands (firecracker / gvisor / container / different UID), token-based auth
-  + host-daemon routing landing together with sandbox is the real boundary. Before then, rely only on SDK shape +
-  controlled-task assumptions
+- **Agent cold start from a warm template process (fork-from-warm / zygote)**: each Meiva Harness session starts a new
+  `meiva-harness` process, whose cost is mostly importing Python. A resident process that forks per session to skip that
+  is **not done** — trigger: a workload where start-up latency adds up in a *caller's* wait. It does not today: `spawn`
+  returns once the Host has recorded the agent, and the Host starts sessions independently of each other. The price would
+  be fork-shared state, and macOS has no copy-on-write zygote for a running interpreter.
+- **Multi-user authorization**: authentication says that a request comes from the user or from one of their Hosts. It is
+  not an identity or permission system: one token file per Host serves the CLI, the SDK and peers, and a browser
+  exchanges it for an HttpOnly session cookie
+  ([reachability and credentials](data/reachability-and-credentials.md)). None of this restrains an agent, which holds
+  `execute_code` (= a shell and the full SDK) and can read whatever its OS user can. **Trigger** for distinct identities
+  and permissions: users with different authority, or a sandbox that creates a real boundary around agent code.
+- **Per-agent permission checks on SDK calls**: an agent's SDK calls go through its Host's socket, and the Host knows
+  which agent is calling. That attributes a call and catches mistakes. It is not a defense against the agent: its code
+  runs as the same OS user as the Host and can read the Host's token and files. More checks at that door add complexity
+  and no protection. Trigger: a sandbox (firecracker / gvisor / container / different UID). The checks and the sandbox
+  only work together.
 - **Monitor mechanism dashboard / metrics pipeline / anomaly detection**:
   monitoring window decisions use polling loop + threshold rules; do not introduce Prometheus / Grafana / statsd /
   ML anomaly detection. Trigger: system grows large enough that polling via
@@ -159,13 +138,6 @@ first and ask "what changed that made it worth doing".
   reach-in or a bypassed single authority fails whichever directory it crosses, so widening an
   interface has to happen visibly, in the authority's contract.
 
-- **Bespoke spawn-wrapping endpoint per "AI does X for you" affordance**: a dedicated route whose
-  only job is to assemble a prompt and forward it to spawn — `/api/presets/draft` was this, folded
-  away (2026-07-30) in favor of composing the prompt client-side. The affordance is already
-  expressible with existing primitives: `POST /api/keyed/v1/agents` plus the frontend composing a short
-  first-message prompt and navigating to the new agent's chat; the domain knowledge of *how* to do
-  the task lives in a skill the prompt points at, not in a server-side prompt template. Trigger: a
-  case needs machinery a plain composed prompt can't express — e.g. the `packages` / `schedules` /
-  `guide` draft endpoints deliberately restrict which fields a caller may pass (no URL/spec fields)
-  to keep candidate-judgment inside the agent's own conversation; that is a different design point
-  from plain prompt-templating and is evaluated on its own merits, not exempted by this non-goal.
+- **A dedicated endpoint per "AI does X for you" feature**: a route whose only job is to assemble a prompt and spawn an
+  agent with it. The frontend can create an agent with a short first message and open its chat, and *how* to do the task
+  lives in the skill that the message points at. Trigger: a case that needs something a plain message cannot express.

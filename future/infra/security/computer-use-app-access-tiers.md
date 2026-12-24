@@ -15,10 +15,6 @@ and the system capture badge on the operated window
 ([observation frames](../../../meiva_meta_harness/docs/services/agent_runner_side/computer-mcp/observation-frames.md)).
 The same node records that the whitelist, quota and denied-app gates were
 removed on 2026-08-10, leaving "permission division" as a peer convention.
-The comment on `frontmostApp` in
-[`helper/main.swift`](../../../meiva_meta_harness/desktop/permissions_helper/helper/main.swift)
-still describes a denied-app keyword gate that no longer exists in the Python
-daemon (`meiva_meta_harness/desktop/computer/`), so it is stale rather than a second layer.
 
 What is missing is a way to say, per application, "the agent may look", "the
 agent may click and scroll" or "the agent may type and press shortcuts". Today
@@ -75,11 +71,11 @@ system settings and trading or payment apps, for every agent on the machine.
 1. Reversal: the 2026-08-10 removal chose peer convention over code-enforced
    governance, and no decision record in `docs/decisions/` gives the reasoning.
    Is this a reversal of that choice, and what did the removed gates cost?
-2. Who authorizes: the machine's user at the desktop, the operator through a CLI
-   or config, or the agent's owner through the gateway? A prompt on a desktop
+2. Who authorizes: the machine's user at the desktop, the user through a CLI
+   or config, or the user through the web UI? A prompt on a desktop
    nobody is watching never answers.
 3. Persistence: per session, per lease, time-boxed, or stored (config file,
-   database)? Where does the store live, and is it per machine or cluster-wide?
+   database)? Where does the store live, and does one Host's grant reach another?
 4. Granularity: per agent or per machine? Agents share one screen under the
    lease, so a per-agent grant can be wider than what the machine owner meant.
 5. Category map: who owns it, is it user-editable (the Claude desktop app fixes

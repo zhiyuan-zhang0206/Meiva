@@ -1,36 +1,24 @@
-# Import an existing agent's history into Meiva (onboarding demo)
+# Import an existing agent's history into Meiva
 
-Roadmap item, unbuilt. Gated on going public — it only pays off when there are new
-users to onboard.
+Not built. It waited for the repository to be public, and it now is.
 
 ## Why
 
-A new user arriving from Claude Code / Codex already has months of accumulated
-context: transcripts, `CLAUDE.md` / `AGENTS.md` conventions, per-project preferences,
-hard-won operational facts. Today Meiva starts them at zero and asks them to re-teach
-all of it by hand — the worst possible first hour, and the point where most people
-decide the migration isn't worth it.
-
-A one-command import turns "set up a new agent" into "bring your agent over", which
-is both a materially lower barrier and the most convincing thing a first-run demo can
-show: *the system already knows your setup.*
+A user who comes from Claude Code or Codex already has months of context: transcripts, `CLAUDE.md` and `AGENTS.md`
+conventions, preferences per project, facts learned the hard way. The
+[migration guides](../../meiva_builtins/skills/platform/meiva-guide/onboarding/migrate-from) carry over settings. The
+history itself stays behind, and the user teaches it again by hand in the first hour.
 
 ## Shape
 
-A **demo script**, not framework code — it should be an Meiva agent doing a task with
-the SDK it already has, so the whole thing reads as an example of what Meiva is.
+A demo script, not framework code: a Meiva agent doing a task with the SDK it has.
 
-- Point it at the local history directory (`~/.claude/`, `~/.codex/`, …).
-- It reads, distills, and writes into the memory pool: durable user preferences, per-
-  project conventions, recurring commands/quirks. Distillation, not bulk copy — the
-  memory pool must not become a transcript archive.
-- It reports what it wrote so the user can review and correct before trusting it.
+- Point it at the local history (`~/.claude/`, `~/.codex/`).
+- It reads, distills and writes to memory: durable preferences, conventions per project, recurring commands and their
+  quirks. It does not copy in bulk; memory must not become a transcript archive.
+- It reports what it wrote, so that the user corrects it before trusting it.
 
-## Scope boundary
+## Scope
 
-Not a general-purpose sync, not a live bridge, not a supported import format with a
-compatibility contract. One direction, run once, at onboarding.
-
-Prior art: a one-off migration of this shape done by hand is the same
-operation without the packaging. Whatever it teaches about *what is worth
-keeping* is the input to this script.
+One direction, run once, at onboarding. It is not a sync, a live bridge, or an import format with a compatibility
+contract.

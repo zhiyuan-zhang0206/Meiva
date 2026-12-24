@@ -1,29 +1,24 @@
 # Open-source / scale-out prerequisites
 
-A holding bucket for items that are **not** built today purely because Meiva is
-single-user / single-host, and that become **required** the moment the project
-is open-sourced and grown for adoption. The distinction matters: these are not
-architectural noes (they don't violate the small-core / fail-fast charter) —
-they are positioning-gated, and the positioning flips at the open-source
-milestone. Listed here so they are never mistaken for the permanent deliberate-no
-list.
+Items that are **not** built because each Meiva deployment serves one user, and that become **required** when the
+project is grown for adoption. They are not architectural noes: they do not go against the small core or the
+fail-fast rules. They are listed so they are not mistaken for the permanent deliberate-no list.
 
-Nothing here is worked on until the open-source decision is made. This file is
-the memo to future-us about what that decision pulls in — the *feature* gaps, not
-the mechanical publish steps.
+The repository has been public since 2026-12-23. That was the first half of the gate. The second is a decision to grow the
+project, and nothing here is scheduled until then.
 
 ## IM ingress channels (20+)
 
 Today: Meiva has no IM support. Telegram and Feishu were retired on 2026-11-06 and
-Weixin, the last adapter, with the whole IM bridge on 2026-11-08. Web
-notices and conversations are the only surfaces.
+Weixin, the last adapter, with the whole IM bridge on 2026-11-08. The web UI, the
+app and its notifications are the only surfaces.
 
-At open-source time: native ingress for the IM apps users actually live in —
+For adoption: native ingress for the IM apps users actually live in —
 Slack, Discord, WhatsApp, Signal, WeChat/Weixin, and the
 long tail — is table stakes for adoption. Competitors (OpenClaw ~20, Hermes
 22-23) treat channel count as a headline feature precisely because it is a direct
-driver of "I can use this where I already am" → GitHub stars. Each channel is a
-gateway adapter; the shape is well-understood, the work is breadth not depth.
+driver of "I can use this where I already am" → GitHub stars. Each channel is an
+adapter on a Host; the shape is well-understood, the work is breadth not depth.
 
 Why deferred, not rejected: a single-user fleet has exactly one user reachable
 on one channel, so the count is pure cost now. A public project inverts that.
@@ -34,10 +29,10 @@ Today: single model *live per deployment*, fail-fast — if the provider is
 down, the agent's view errors and a human swaps config. This is correct for
 single-user (the operator is present to swap). "Single model" here describes
 the default *operating* choice, not a capability ceiling — the registry
-(`base/api_contracts/harness/model/model_catalog.py`) already backs 9 providers side by side, and any
+(`base/api_contracts/harness/model/model_catalog.py`) already backs several providers side by side, and any
 agent can be spawned on any of them today via `config_overlay`.
 
-At open-source time: a public deployment cannot hard-fail when one upstream
+For adoption: a public deployment cannot hard-fail when one upstream
 provider has an outage or rate-limits. An ordered fallback chain
 (DeepSeek -> Kimi / Qwen / Anthropic) becomes a real availability requirement.
 

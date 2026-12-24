@@ -4,8 +4,7 @@ The shared layer in `base/lm/harness/session/transcript/`, the `claude/transcrip
 parsers, and the `antigravity/transcript/window.py` reader project a CLI's own conversation record
 into timeline item drafts. The timeline vocabulary comes from the record ([the decision](../../../../docs/decisions/agents/graph/2026-11-13-timeline-read-from-the-record.md),
 which keeps the vocabulary and the projection of
-[the transcript decision](../../../../docs/decisions/agents/graph/2026-11-12-transcript-is-the-timeline-source.md); see
-[the plan](../../../../future/agent/transcript-timeline-source.md)).
+[the transcript decision](../../../../docs/decisions/agents/graph/2026-11-12-transcript-is-the-timeline-source.md)).
 
 ## From record rows to items
 
