@@ -171,7 +171,6 @@ def classify_and_log_provider_error(
 # - terminal reason missing from `response_metadata` — validator cannot determine whether
 #   the model stopped normally and must not fall through as idle.
 # - terminal reason claims a tool call while `final_msg.tool_calls` is empty.
-# - no usage report on an otherwise normal terminal frame.
 #
 # Subclasses `FatalLLMStreamError` so the node's retry policy never re-streams it; the turn
 # fails and the host settles it through its failure path.

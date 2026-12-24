@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 
 from base.lm.usage.reading import UsageReading
 from base.paths import meiva_home
-from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message
+from meiva_harness.agent.graph.llm_stream.chunk import fold_chunks, validate_stop_reason
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.usage_reading import reading_kwargs
 
@@ -21,7 +21,9 @@ _USAGE = UsageReading(19065, 560)
 
 
 def _fold(chunks: list[AIMessageChunk]) -> AIMessage:
-    return assemble_final_message(chunks, catalog=build_model_catalog(home=meiva_home()))
+    reply = fold_chunks(chunks)
+    validate_stop_reason(reply, catalog=build_model_catalog(home=meiva_home()))
+    return reply
 
 
 def test_text_and_tool_call_in_one_turn_keep_both() -> None:

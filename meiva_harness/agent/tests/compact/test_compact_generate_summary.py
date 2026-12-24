@@ -21,6 +21,7 @@ from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.hooks.compact import COMPACTION_INSTRUCTION, generate_summary
 from meiva_harness.agent.llm import execute_code
+from meiva_harness.agent.llm.errors import LLMStreamCorruptedError, LLMStreamTruncatedError
 from meiva_harness.agent.tests.test_compact import make_fake_llm, pinned_slices
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -84,6 +85,36 @@ async def test_generate_summary_survives_usage_that_cannot_be_priced(
     assert summary == "a complete summary"
     [row] = loguru_records.extras(event="llm_usage")
     assert (row["unpriced"], row["unpriced_cause"]) == (1, "bad_usage")
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "refusal"),
+    [("max_tokens", LLMStreamTruncatedError), ("tool_use", LLMStreamCorruptedError)],
+    ids=["truncated", "corrupt"],
+)
+async def test_a_refused_summary_was_paid_for_and_is_booked_once(
+    stop_reason: str,
+    refusal: type[Exception],
+    model_catalog: ModelCatalog,
+    loguru_records: LogRecords,
+) -> None:
+    response = AIMessage(
+        content="half a summ",
+        response_metadata={"model_provider": "anthropic", "stop_reason": stop_reason},
+        additional_kwargs=reading_kwargs(UsageReading(1_000, 100)),
+    )
+    with pytest.raises(refusal):
+        await generate_summary(
+            [HumanMessage(content="conversation")],
+            make_fake_llm(response=response),
+            pinned_slices({"llm_model": "deepseek-flash"}),
+            agent_id=agent_uuid(211),
+            catalog=model_catalog,
+            now=_now,
+            inputs=TimestampPolicy.off(),
+        )
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["source"], row["in_total"], row["out_total"]) == ("compaction", 1_000, 100)
 
 
 async def test_generate_summary_reuses_conversation_prefix_for_cache():

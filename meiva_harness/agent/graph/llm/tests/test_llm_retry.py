@@ -11,11 +11,13 @@ import httpx2
 import openai
 import pytest
 from langchain_core.exceptions import ModelConnectionError
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.runnables import RunnableConfig
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from meiva_harness.agent.graph.hooks.compact import CompactionFailedError
@@ -31,12 +33,15 @@ from meiva_harness.agent.graph.llm.tests.llm_support import (
 from meiva_harness.agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
+    LLMStreamCorruptedError,
     LLMStreamStallTimeoutError,
     LLMStreamTruncatedError,
 )
+from meiva_harness.agent.llm.failure_text import model_failure_text
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -164,6 +169,28 @@ async def test_the_node_does_not_repeat_unknown_or_protocol_failures(
 
     assert raised.value is error
     assert model.scripts == [unreached]
+
+
+async def test_an_unparseable_tool_call_costs_one_model_call_and_tells_the_user(
+    model_catalog: ModelCatalog,
+) -> None:
+    broken = AIMessageChunk(
+        content="",
+        tool_call_chunks=[tool_call_chunk(name="execute_code", args="not json", id="c", index=0)],
+        response_metadata={"model_provider": "openai", "status": "completed"},
+        additional_kwargs=reading_kwargs(UsageReading(100, 10)),
+    )
+    unreached = [end_turn_chunk("must not execute")]
+    model = ScriptedModel(scripts=[[broken], unreached])
+
+    with pytest.raises(LLMStreamCorruptedError) as raised:
+        await _node_run(model, model_catalog=model_catalog)
+
+    assert model.scripts == [unreached]
+    text = model_failure_text(raised.value, model=_MODEL, catalog=model_catalog)
+    assert text is not None
+    assert "gave no complete answer" in text
+    assert "Send a message to try again" in text
 
 
 async def test_the_node_gives_up_at_the_models_attempt_cap(model_catalog: ModelCatalog) -> None:

@@ -1,11 +1,15 @@
 # meiva:note
-# Chunk assembly and final-message validation for a streamed model call. `assemble_final_message` folds the streamed `AIMessageChunk` list into one `AIMessage` via chunk addition, then runs the fail-fast validators: `sanitize_thinking_blocks` (DeepSeek thinking-delta drift repair) and `validate_stop_reason` (missing, truncated or unexpected terminal reason). A leaf of the llm node and of the compaction summary call; nothing here imports back into either.
+# Chunk assembly and final-message validation for a streamed model call, the two steps around booking it (`stream.py:settle_stream`). `fold_chunks` folds the streamed `AIMessageChunk` list into one `AIMessage` via chunk addition, reads the tool calls from their raw arguments and repairs DeepSeek's thinking-delta drift (`sanitize_thinking_blocks`); `validate_stop_reason` fails fast on a missing, truncated or unexpected terminal reason and on a tool call that did not arrive whole. A leaf of the llm node and of the compaction summary call; nothing here imports back into either.
 from __future__ import annotations
 
+import json
 from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AIMessageChunk, message_chunk_to_message
+from langchain_core.messages.tool import invalid_tool_call, tool_call
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.usage.reading import UsageReading
 from base.log import logger
 from meiva_harness.agent.llm.errors import (
@@ -15,7 +19,7 @@ from meiva_harness.agent.llm.errors import (
 )
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.reasoning import content_blocks
-from meiva_harness.lm.usage_reading import usage_of, usage_record
+from meiva_harness.lm.usage_reading import usage_of
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
@@ -79,6 +83,13 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
             stop_reason=raw,
             output_tokens=output_tokens,
         )
+    if final_msg.invalid_tool_calls:
+        # The Responses API ends such a reply with the reason of a plain answer.
+        names = [call["name"] for call in final_msg.invalid_tool_calls]
+        raise LLMStreamCorruptedError(
+            f"the model called {names!r} with arguments that are not a JSON object; the call cannot "
+            "run, and leaving it out would end the turn as if nothing had been asked."
+        )
     if raw in _TOOL_CLAIMED_REASONS and not final_msg.tool_calls:
         raise LLMStreamCorruptedError(
             f"terminal reason={raw!r} claims a tool call but final_msg.tool_calls is empty — "
@@ -87,27 +98,38 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
 
 
 # meiva:note
+# The arguments of a tool call that arrived whole, else None. LangChain closes the brackets and
+# strings a cut stream left open, and the result would run as half a program, so the text itself
+# must be a JSON object. Models put raw line breaks into strings; those are whole.
+def _whole_arguments(text: str | None) -> dict[str, object] | None:
+    try:
+        args = object_of(json.loads, text or "{}", strict=False)
+    except json.JSONDecodeError:
+        return None
+    return args if is_object_dict(args) else None
+
+
+# meiva:note
 # Fold streamed chunks into one `AIMessage` (`message_chunk_to_message` narrows chat-model
-# chunks whose langchain stubs remain untyped), repair missing `thinking` keys in place
-# (DeepSeek drift), validate the terminal stop reason first so an SSE stream cut off
-# before its terminal frame reports missing-terminal-reason diagnostics, and then reject a
-# missing usage report on an otherwise normal terminal frame as `LLMStreamCorruptedError`.
-# meiva:link meiva_harness/agent/graph/llm/docs/failures-and-retry.md
-def assemble_final_message(chunks: list[AIMessageChunk], *, catalog: ModelCatalog) -> AIMessage:
+# chunks whose langchain stubs remain untyped) and repair missing `thinking` keys in place
+# (DeepSeek drift). Every protocol's tool calls are read here from their raw arguments. The result
+# is not validated yet.
+def fold_chunks(chunks: list[AIMessageChunk]) -> AIMessage:
     accumulated = chunks[0]
     for c in chunks[1:]:
         accumulated = accumulated + c
     final_msg = message_chunk_to_message(accumulated)
     assert isinstance(final_msg, AIMessage)  # noqa: S101
+    final_msg.tool_calls, final_msg.invalid_tool_calls = [], []
+    for call in accumulated.tool_call_chunks:
+        args = _whole_arguments(call["args"])
+        if args is None:
+            final_msg.invalid_tool_calls.append(
+                invalid_tool_call(name=call["name"], args=call["args"], id=call["id"], error=None)
+            )
+        else:
+            final_msg.tool_calls.append(
+                tool_call(name=call["name"] or "", args=args, id=call["id"])
+            )
     sanitize_thinking_blocks(final_msg)
-    validate_stop_reason(final_msg, catalog=catalog)
-    if usage_record(final_msg) is None:
-        ak_keys = list(final_msg.additional_kwargs.keys())  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
-        rm_keys = list((final_msg.response_metadata or {}).keys())  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
-        content_len = len(final_msg.content) if isinstance(final_msg.content, str) else -1  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
-        tool_calls_len = len(final_msg.tool_calls)  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
-        raise LLMStreamCorruptedError(
-            f"final_msg has no usage report — abnormal state (additional_kwargs={ak_keys}, "
-            f"response_metadata={rm_keys}, content_len={content_len}, tool_calls={tool_calls_len})"
-        )
     return final_msg

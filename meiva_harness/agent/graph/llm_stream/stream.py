@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices
-from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message
+from base.lm.pricing import Unpriced
+from meiva_harness.agent.graph.llm_stream.chunk import fold_chunks, validate_stop_reason
 from meiva_harness.agent.graph.llm_stream.deadlines import (
     StreamBounds,
     next_chunk_wait,
@@ -22,9 +23,11 @@ from meiva_harness.agent.llm import execute_code
 from meiva_harness.agent.llm.errors import LLMStreamStallTimeoutError
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.errors import normalize_provider_transport_error
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 __all__ = [
     "consume_stream_with_stall_timeout",
+    "settle_stream",
     "stream_bounds",
     "stream_message",
 ]
@@ -140,7 +143,50 @@ def _total_stall(bounds: StreamBounds, chunk_idx: int) -> LLMStreamStallTimeoutE
 
 
 # meiva:note
-# One streamed call whose chunks are folded into the complete `AIMessage` and validated like a turn's. A call outside the turn loop (the compaction summary) has no live fan-out: it streams for the same stall rules, so a model that keeps emitting is not cut by a wall-clock total. An empty stream returns an empty message.
+# A booking that has begun is finished before a cancelled turn ends. A second cancel is a forced
+# exit and does not wait for it: accounting never holds up a stop.
+async def _booked(booking: Coroutine[object, object, None]) -> None:
+    task = asyncio.create_task(booking)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait({task})
+        raise
+
+
+# meiva:note
+# The one way out of a streamed call. `streaming` fills `chunks`. A stream that ends is folded,
+# booked and only then validated: the provider charged for the call whatever the reply is worth, so
+# a cut or corrupt reply is booked before it is refused. A stream that fails or is cancelled after
+# its first chunk was most likely charged for too, and is booked once as unpriced (`interrupted`);
+# its partial reply is dropped. The terminal reason alone tells a whole reply from one cut off, so a
+# whole reply without a usage report is kept and booked unpriced. None is a stream without a chunk.
+# meiva:link meiva_harness/agent/graph/llm/docs/failures-and-retry.md
+async def settle_stream(
+    streaming: Awaitable[object],
+    chunks: list[AIMessageChunk],
+    *,
+    book: Callable[[AIMessage], Coroutine[object, object, None]],
+    catalog: ModelCatalog,
+) -> AIMessage | None:
+    try:
+        await streaming
+        reply = fold_chunks(chunks) if chunks else None
+    except BaseException as exc:
+        if chunks:
+            cause = f"{type(exc).__name__} after {len(chunks)} chunks"
+            unpriced = reading_kwargs(Unpriced("interrupted", cause))
+            await _booked(book(AIMessage(content="", additional_kwargs=unpriced)))
+        raise
+    if reply is None:
+        return None
+    await _booked(book(reply))
+    validate_stop_reason(reply, catalog=catalog)
+    return reply
+
+
+# meiva:note
+# One streamed call whose chunks are settled like a turn's (`settle_stream`). A call outside the turn loop (the compaction summary) has no live fan-out: it streams for the same stall rules, so a model that keeps emitting is not cut by a wall-clock total. An empty stream is booked and returned as an empty message.
 # meiva:link meiva_harness/agent/graph/llm/docs/llm.md
 async def stream_message(
     llm: BaseChatModel,
@@ -148,15 +194,18 @@ async def stream_message(
     *,
     agent: AgentSlices,
     catalog: ModelCatalog,
+    book: Callable[[AIMessage], Coroutine[object, object, None]],
 ) -> AIMessage:
     runnable = llm.bind_tools([execute_code])
     chunks: list[AIMessageChunk] = []
-    await consume_stream_with_stall_timeout(
+    streaming = consume_stream_with_stall_timeout(
         runnable.astream(messages).__aiter__(),
         chunks=chunks,
         on_chunk=lambda _chunk, _now: None,
         bounds=stream_bounds(agent, catalog),
     )
-    if not chunks:
-        return AIMessage(content="")
-    return assemble_final_message(chunks, catalog=catalog)
+    reply = await settle_stream(streaming, chunks, book=book, catalog=catalog)
+    if reply is None:
+        reply = AIMessage(content="")
+        await book(reply)
+    return reply

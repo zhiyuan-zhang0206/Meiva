@@ -67,3 +67,6 @@ further on (context occupancy, the compaction anchor) each took the stored figur
   budget needs that reading, so accepting such a reply is a separate decision.
 - A local decision service still has to send its `usage` object, because the object also says whether the
   service truncated the input.
+
+Superseded in part: a streamed reply without usage is now kept, see
+[A whole reply is kept without usage](2026-12-24-a-whole-reply-is-kept-without-usage.md).
