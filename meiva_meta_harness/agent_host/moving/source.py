@@ -226,6 +226,7 @@ class SourceHost:
         refusal = await asyncio.to_thread(self._refusal, entry, target_node, sessions)
         if refusal is not None:
             raise MoveRefusedError(refusal)
+        self._require_settled(agent)
         # Before anything of the Agent is stopped: the move ends its shells and says which ran.
         try:
             self.shells.require_open()
@@ -263,6 +264,7 @@ class SourceHost:
         try:
             closed = await workers.release(agent)
             _require_closed(closed=closed)
+            self._require_settled(agent)
             stopped = await asyncio.to_thread(self.shells.stop_all, agent)
             await asyncio.to_thread(writes.pause, agent)
             notice = moved_notice(
@@ -297,6 +299,12 @@ class SourceHost:
             await asyncio.to_thread(HarnessProcessRecord(self.workers.writes).reap, agent)
         if run and not self.workers.stop.is_set():
             self.workers.resume(agent)
+
+    def _require_settled(self, agent: UUID) -> None:
+        if self.workers.harness.store.open_change(agent) is not None:
+            raise MoveRefusedError(
+                "new settings are saved for it and apply when its turn ends; move it after that"
+            )
 
     def _refusal(
         self, entry: AgentConfig, target: str, sessions: frozenset[tuple[str, str]]
@@ -361,7 +369,6 @@ class SourceHost:
                     transfer_id=move.transfer_id,
                     entry=AgentConfig.model_validate(data),
                     runtime=await asyncio.to_thread(self.workers.harness.store.row, agent),
-                    runtime_change=self.workers.harness.store.pending(agent),
                     next_shell=await asyncio.to_thread(self.shells.next_session_index, agent),
                     alias=self.aliases.alias(agent),
                 )

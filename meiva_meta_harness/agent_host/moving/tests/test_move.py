@@ -6,7 +6,7 @@ import asyncio
 import os
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,6 +22,10 @@ from base.host.env.processes import ProcessHomes
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    RuntimePin,
+    UserConfigure,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
@@ -420,6 +424,51 @@ async def test_refusals_change_nothing(tmp_path: Path) -> None:
         other = beta.meiva_home
         assert AGENT in alpha.workers.active and alpha.registry.entry(AGENT) is not None
         assert not (other / "spawned-workspaces").exists()
+
+
+class _AsksMeanwhile(Direct):
+    """New settings are asked for while the target is asked whether it takes the Agent."""
+
+    def __init__(self, target: TargetHost, ask: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(target)
+        self._ask = ask
+
+    async def check(self, request: CheckRequest) -> CheckReply:
+        await self._ask()
+        return await super().check(request)
+
+
+@pytest.mark.parametrize("meanwhile", [False, True])
+async def test_an_agent_whose_new_settings_wait_does_not_move(
+    tmp_path: Path, meanwhile: bool
+) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        workers = alpha.workers
+        _ = alpha.accept("fixture interruptible wait")
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None
+        await wait_for(
+            lambda: "fixture interruptible wait" in alpha.records(entry.workspace),
+            "the turn did not start",
+        )
+
+        async def ask() -> None:
+            request = UserConfigure(agent=AGENT, override=RuntimePin(model="later"))
+            await workers.harness.configure(AGENT, request, workers.roster)
+            assert workers.harness.store.waiting(AGENT) is not None
+
+        lane = workers.lanes[AGENT]
+        if not meanwhile:
+            await ask()
+        target = _AsksMeanwhile(beta.target, ask) if meanwhile else Direct(beta.target)
+        with pytest.raises(MoveRefusedError, match="new settings are saved for it"):
+            await alpha.source.move(AGENT, "beta", "why", target, lambda _: None)
+
+        row = alpha.registry.entry(AGENT)
+        assert row is not None and row.moving is None and AGENT in workers.active
+        assert beta.registry.entry(AGENT) is None
+        # What is known before the move starts does not even stop the turn.
+        assert (workers.lanes[AGENT] is lane) is not meanwhile
 
 
 def _cli_pid(machine: Machine) -> int:

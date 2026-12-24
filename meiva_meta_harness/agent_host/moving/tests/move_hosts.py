@@ -192,6 +192,7 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
         previous_turn=previous_turn,
         admit=driver.ready,
     )
+    harnesses.store.running = delivery.busy
     # Nothing a move does reads the Host process.
     workers = BirthWorkers(
         tasks,

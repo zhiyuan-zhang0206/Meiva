@@ -76,6 +76,7 @@ class DeliveryService(SessionEvents):
         timeline_changed: Callable[[UUID], None] | None = None,
         admit: Callable[[UUID], Awaitable[bool]] | None = None,
         pending_change: Callable[[UUID], bool] | None = None,
+        holds_turn: Callable[[UUID], bool] | None = None,
         hands_over: Callable[[UUID], bool] | None = None,
         block_new_claims: Callable[[], bool] | None = None,
         on_turn_finished: Callable[[], None] | None = None,
@@ -99,7 +100,9 @@ class DeliveryService(SessionEvents):
         self._active_handoff, self._opening_notes = active_handoff, opening_notes
         self._turn_start = turn_start
         self._previous_turn = previous_turn
-        self._admit, self._pending_change, self._hands_over = admit, pending_change, hands_over
+        # `pending_change`: admission has something to do. `holds_turn`: no turn may start before it.
+        self._admit, self._pending_change = admit, pending_change
+        self._holds_turn, self._hands_over = holds_turn, hands_over
         self._block_new_claims = block_new_claims
         self._agent_lock, self._policy = agent_lock, policy
         self._deploying, self._kill_after_s = deploying, kill_after_s
@@ -217,7 +220,7 @@ class DeliveryService(SessionEvents):
                 state.session is session
                 and state.active is target
                 and not (state.interrupt_target or state.close or state.exited)
-                and not (target is None and self._change_waits(agent))
+                and not (target is None and self._holds_turn and self._holds_turn(agent))
             )
 
         if not takes_input() or self._blocked():

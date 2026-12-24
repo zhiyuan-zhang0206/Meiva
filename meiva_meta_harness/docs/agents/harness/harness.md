@@ -207,6 +207,7 @@ turn ends, before it takes the next input. It survives a Host restart.
   shows, says why. The notice opens a turn only after a self-restart, whose Agent has stopped
   working. A catalogue that cannot be read refuses nothing: the switch was checked when it was asked
   for, and a harness that then does not start is reported like any other.
+- Until its change is over an Agent does not move to another Host; the move is refused and says so.
 - If the change cannot be stored, the next turn waits and the Host tries again;
   `pending_runtime.problem` and the Host log say why.
 - A Host on a release without waiting changes does not read that file and runs the Agents on their

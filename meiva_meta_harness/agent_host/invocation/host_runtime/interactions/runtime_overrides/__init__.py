@@ -1,14 +1,13 @@
 import asyncio
 import random
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractContextManager, suppress
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
-from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
@@ -16,7 +15,6 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.host.agent_roster import RosterPendingRuntime
 from base.clock import Clock
-from base.host.boundary.untyped import object_of
 from base.lm.harness.protocol import HarnessSession
 from base.log import logger
 from meiva.support.host_sdk import RestartSelf
@@ -26,10 +24,8 @@ from meiva_meta_harness.agent_host.invocation.composer.recall import InputRecall
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
-    HostLocalWrites,
     PreviousTurn,
     SenderLookup,
-    TurnResultLike,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
@@ -37,9 +33,6 @@ from meiva_meta_harness.agent_host.invocation.provider.context_window import Con
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
-from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    latest_projected_turn,
-)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
@@ -47,8 +40,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.quiet_notice import QUIET_NOTICE_PAYLOAD
-from meiva_meta_harness.storage.schemas.runtime_changes import RUNTIME_CHANGES_DB
-from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
 from ....external.host_projection import ExternalRecordSource
 from ....external.host_projection_reads import (
@@ -64,21 +55,15 @@ from ...capabilities.user.contracts import (
     UserConfigure,
 )
 from ...capabilities.user.contracts import user_json as json_response
-from ...config import AgentConfig, NodeConfig, StrictJSON
+from ...config import AgentConfig
 from ...provider_settings import CatalogueUnreadError, CheckModel
 from .handoff import compose_handoff as compose_handoff
 from .handoff import pin_for, switch_handoff
 from .handoff import prepare_handoff as prepare_handoff
 from .handoff import record_handoff as record_handoff
-
-
-@dataclass(frozen=True, slots=True)
-class _Saved:
-    pin: StoredRuntimePin | None
-    switched: bool
-    change: PendingRuntime | None = None
-    # The Agent was configured after `change` was saved, by a Host that does not read changes.
-    superseded: bool = False
+from .store import RuntimeConflictError as RuntimeConflictError
+from .store import RuntimeStore as RuntimeStore
+from .store import SavedRuntime, entry_on
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,282 +71,7 @@ class _Basis:
     """What a request was read on top of. Every change of it makes another one."""
 
     harness: Harness
-    saved: _Saved | None
-
-
-# A self-restart that waited when its Host was still on a release that kept it next to the pin.
-class _QueuedRestart(StrictJSON):
-    target: RuntimePin
-    transition: HarnessTransition
-
-
-class _QueuedRuntime(StrictJSON):
-    pin: StoredRuntimePin | None
-    restart: _QueuedRestart
-
-    def change(self) -> PendingRuntime:
-        transition = self.restart.transition
-        return PendingRuntime(
-            revision=transition.decided_at.isoformat(),
-            target=self.restart.target,
-            transition=transition,
-        )
-
-
-_STORED_PIN: TypeAdapter[StoredRuntimePin | _QueuedRuntime] = TypeAdapter(
-    StoredRuntimePin | _QueuedRuntime
-)
-
-
-class RuntimeConflictError(ValueError): ...
-
-
-def _stored(pin: StoredRuntimePin | None) -> str | None:
-    return None if pin is None else pin.model_dump_json()
-
-
-def _entry(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
-    if harness is base.harness:
-        return base
-    if config.executable_for(harness) is None:
-        raise ValueError("Harness switching requires a configured executable for the target")
-    return AgentConfig.model_validate(
-        {
-            **base.model_dump(),
-            "harness": harness,
-            "meiva_harness": None,
-            "reasoning_effort": None,
-        }
-    )
-
-
-class RuntimeStore:
-    def __init__(
-        self,
-        writes: HostLocalWrites,
-        config: NodeConfig,
-        entries: Mapping[UUID, AgentConfig],
-    ) -> None:
-        """`entries` are the registry's, as they are at each reading."""
-        self.writes = writes
-        self.config = config
-        self.entries = entries
-        node = writes.node
-        self.database = node.host_db.with_name("runtime-overrides.sqlite3")
-        self.changes = node.host_db.with_name("runtime-changes.sqlite3")
-        with node.commit_gate:
-            RUNTIME_OVERRIDES_DB.ensure(self.database, darwin=node.darwin, timeout_s=node.timeout_s)
-            RUNTIME_CHANGES_DB.ensure(self.changes, darwin=node.darwin, timeout_s=node.timeout_s)
-        self.saved: dict[UUID, _Saved] = {}
-        self.running: Callable[[UUID], bool] | None = None
-
-    def load(self) -> None:
-        node = self.writes.node
-        with (
-            node.commit_gate,
-            RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=node.timeout_s) as conn,
-        ):
-            cursor = conn.execute("SELECT agent, pin, switched FROM host_runtime_overrides")
-            rows = TypeAdapter(list[tuple[str, str | None, int]]).validate_python(
-                object_of(cursor.fetchall), strict=True
-            )
-        with (
-            node.commit_gate,
-            RUNTIME_CHANGES_DB.read(self.changes, timeout_s=node.timeout_s) as conn,
-        ):
-            cursor = conn.execute("SELECT agent, change, replaces FROM host_runtime_changes")
-            changes = TypeAdapter(list[tuple[str, str, str | None]]).validate_python(
-                object_of(cursor.fetchall), strict=True
-            )
-        for agent, pin, switched in rows:
-            stored = None if pin is None else _STORED_PIN.validate_json(pin)
-            if isinstance(stored, _QueuedRuntime):
-                change = stored.change()
-                self._write_change(UUID(agent), change, replaces=stored.pin)
-                self._write_pin(UUID(agent), stored.pin, switched=bool(switched))
-                self.saved[UUID(agent)] = _Saved(stored.pin, bool(switched), change)
-            else:
-                self.saved[UUID(agent)] = _Saved(stored, bool(switched))
-        for agent, text, replaces in changes:
-            self._take_up(UUID(agent), text, replaces)
-
-    # meiva:note
-    # A change was asked for on top of certain settings. They are others when the change was applied
-    # and the Host ended before it was deleted, or when the Host was on an older release meanwhile and
-    # the Agent was configured there. That was the later word, so `admit` gives this one up.
-    def _take_up(self, agent: UUID, text: str, replaces: str | None) -> None:
-        saved = self.saved.get(agent, _Saved(None, switched=False))
-        if saved.change is not None:
-            return
-        try:
-            change = PendingRuntime.model_validate_json(text)
-            pin = None if replaces is None else StoredRuntimePin.model_validate_json(replaces)
-        except ValidationError:
-            # A later release wrote it. The Host and the Agent do without it.
-            logger.error("The waiting change of Agent {} cannot be read by this release", agent)
-            return
-        self.saved[agent] = replace(saved, change=change, superseded=saved.pin != pin)
-
-    def row(self, agent: UUID) -> tuple[str | None, bool] | None:
-        """This Agent's saved runtime as stored, for the Host it moves to."""
-        node = self.writes.node
-        with (
-            node.commit_gate,
-            RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=node.timeout_s) as conn,
-        ):
-            cursor = conn.execute(
-                "SELECT pin, switched FROM host_runtime_overrides WHERE agent = ?", (str(agent),)
-            )
-            rows = TypeAdapter(list[tuple[str | None, int]]).validate_python(
-                object_of(cursor.fetchall), strict=True
-            )
-        return None if not rows else (rows[0][0], bool(rows[0][1]))
-
-    def adopt(
-        self, agent: UUID, row: tuple[str | None, bool] | None, change: PendingRuntime | None
-    ) -> None:
-        """Take over the saved runtime an Agent had on the Host it moved from."""
-        text, switched = row or (None, False)
-        pin = None if text is None else StoredRuntimePin.model_validate_json(text)
-        self._write_change(agent, change, replaces=pin)
-        self._write_pin(agent, pin, switched=switched)
-        self.saved[agent] = _Saved(pin, switched, change)
-
-    def forget(self, agent: UUID) -> None:
-        self._write_change(agent, None)
-        self._write_pin(agent, None, switched=False)
-        _ = self.saved.pop(agent, None)
-
-    def switched_agents(self) -> frozenset[UUID]:
-        return frozenset(agent for agent, saved in self.saved.items() if saved.switched)
-
-    def resume_entry(self, entry: AgentConfig) -> AgentConfig:
-        """The entry on the harness its next session opens on, which its last turn may not be."""
-        saved = self.saved.get(entry.agent)
-        if saved is None or not saved.switched or saved.pin is None or saved.pin.harness is None:
-            return entry
-        if self.config.executable_for(saved.pin.harness) is None:
-            # `effective` refuses this Agent alone when its runtime is prepared.
-            return entry
-        return _entry(self.config, entry, saved.pin.harness)
-
-    def previous_in(self, agent: UUID, harness: Harness) -> TurnResultLike | None:
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            previous = latest_projected_turn(conn, harness=harness.value)
-        return None if previous is None else previous.result
-
-    def effective(self, agent: UUID, pin: StoredRuntimePin | None) -> AgentConfig:
-        base = self.entries[agent]
-        if pin is None:
-            return base
-        harness = pin.harness or base.harness
-        updates = {"model": pin.model, "reasoning_effort": pin.reasoning_effort}
-        if is_built_in(harness):
-            return AgentConfig.model_validate(
-                {
-                    **base.model_dump(),
-                    **updates,
-                    "harness": harness,
-                }
-            )
-        entry = _entry(self.config, base, harness)
-        return AgentConfig.model_validate({**entry.model_dump(), **updates})
-
-    def _write(self) -> AbstractContextManager[Connection]:
-        node = self.writes.node
-        return RUNTIME_OVERRIDES_DB.write(
-            self.database, darwin=node.darwin, timeout_s=node.timeout_s
-        )
-
-    def busy(self, agent: UUID) -> bool:
-        return self.running is not None and self.running(agent)
-
-    def require_hosted(self, agent: UUID) -> None:
-        with self.writes.local_turn_transaction(agent, write=False) as (_conn, hosted):
-            if hosted.runner is not Runner.HOST:
-                raise RuntimeConflictError("The current session is owned by the attached client")
-
-    def check_idle(self, agent: UUID) -> None:
-        if self.busy(agent):
-            raise RuntimeConflictError("Agent has a running or unresolved turn")
-        self.require_hosted(agent)
-
-    def pin(self, agent: UUID) -> StoredRuntimePin | None:
-        saved = self.saved.get(agent)
-        return None if saved is None else saved.pin
-
-    def pending(self, agent: UUID) -> PendingRuntime | None:
-        saved = self.saved.get(agent)
-        return None if saved is None else saved.change
-
-    def superseded(self, agent: UUID) -> bool:
-        saved = self.saved.get(agent)
-        return saved is not None and saved.superseded
-
-    def require_latest(self, agent: UUID) -> None:
-        if self.superseded(agent):
-            raise ValueError("You were configured again after they were saved.")
-
-    def queue(self, agent: UUID, change: PendingRuntime) -> None:
-        """Keep a change until the turn ends, in place of one that waits already."""
-        self.writes.require_not_moving(agent)
-        saved = self.saved.get(agent, _Saved(None, switched=False))
-        self._write_change(agent, change, replaces=saved.pin)
-        self.saved[agent] = replace(saved, change=change, superseded=False)
-
-    def drop(self, agent: UUID) -> None:
-        """Let go of the change that waits."""
-        self._write_change(agent, None)
-        self.saved[agent] = replace(self.saved[agent], change=None, superseded=False)
-
-    def save(self, agent: UUID, pin: StoredRuntimePin | None, *, switched: bool) -> None:
-        """Set what an Agent runs on. No change waits after that."""
-        self.writes.require_not_moving(agent)
-        previous = self.saved.get(agent)
-        switched = switched or (previous is not None and previous.switched)
-        # The pin first: a change that is left over after a crash does not fit it any more.
-        self._write_pin(agent, pin, switched=switched)
-        if previous is not None and previous.change is not None:
-            self._write_change(agent, None)
-        self.saved[agent] = _Saved(pin, switched)
-
-    def _write_change(
-        self,
-        agent: UUID,
-        change: PendingRuntime | None,
-        *,
-        replaces: StoredRuntimePin | None = None,
-    ) -> None:
-        node = self.writes.node
-        with (
-            node.commit_gate,
-            RUNTIME_CHANGES_DB.write(
-                self.changes, darwin=node.darwin, timeout_s=node.timeout_s
-            ) as conn,
-        ):
-            if change is None:
-                _ = conn.execute("DELETE FROM host_runtime_changes WHERE agent = ?", (str(agent),))
-            else:
-                _ = conn.execute(
-                    "INSERT OR REPLACE INTO host_runtime_changes (agent, change, replaces) "
-                    "VALUES (?, ?, ?)",
-                    (str(agent), change.model_dump_json(), _stored(replaces)),
-                )
-
-    def _write_pin(self, agent: UUID, pin: StoredRuntimePin | None, *, switched: bool) -> None:
-        with self.writes.node.commit_gate, self._write() as conn:
-            if pin is None and not switched:
-                _ = conn.execute(
-                    "DELETE FROM host_runtime_overrides WHERE agent = ?", (str(agent),)
-                )
-            else:
-                _ = conn.execute(
-                    """
-                    INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, ?, ?)
-                    ON CONFLICT(agent) DO UPDATE SET pin = excluded.pin, switched = excluded.switched
-                """,
-                    (str(agent), _stored(pin), int(switched)),
-                )
+    saved: SavedRuntime | None
 
 
 class RuntimeHarnesses:
@@ -405,18 +115,21 @@ class RuntimeHarnesses:
                 if (model := _model(profile)) is not None
             }.items(),
         )
-        for agent in settings:
-            pin = self.store.pin(agent)
-            if pin is not None and is_built_in(pin.harness) and pin.model is not None:
-                self.models[agent] = LiveHostModel(
-                    model=pin.model, reasoning_effort=pin.reasoning_effort
-                )
         # What waits for the end of a turn, as the status reads show it.
         self.waiting: WatchedDict[UUID, RosterPendingRuntime] = WatchedDict(
             store.writes.changes.mark
         )
         for agent in store.saved.keys() & store.entries.keys():
+            self._show_built_in(agent)
             self._show_waiting(agent)
+
+    def _show_built_in(self, agent: UUID) -> None:
+        """The model of an Agent that was put on the built-in harness, which has no CLI profile."""
+        pin = self.store.pin(agent)
+        if pin is not None and is_built_in(pin.harness) and pin.model is not None:
+            self.models[agent] = LiveHostModel(
+                model=pin.model, reasoning_effort=pin.reasoning_effort
+            )
 
     def prepare_birth(self, entry: AgentConfig) -> HostHarnessConfig | None:
         """Build a born Agent's launch settings before it activates: an external CLI profile,
@@ -436,11 +149,7 @@ class RuntimeHarnesses:
             self.settings[agent] = settings
         if (model := _model(entry if settings is None else settings)) is not None:
             self.models[agent] = model
-        pin = self.store.pin(agent)
-        if pin is not None and is_built_in(pin.harness) and pin.model is not None:
-            self.models[agent] = LiveHostModel(
-                model=pin.model, reasoning_effort=pin.reasoning_effort
-            )
+        self._show_built_in(agent)
         self._show_waiting(agent)
 
     def live_model(self, entry: AgentConfig) -> LiveHostModel | None:
@@ -484,7 +193,7 @@ class RuntimeHarnesses:
         if self.store.saved.get(agent) is None:
             return profile
         base = self.store.entries[agent]
-        return self.make_settings(_entry(self.store.config, base, Harness(harness)))
+        return self.make_settings(entry_on(self.store.config, base, Harness(harness)))
 
     def _projection_source(self, agent: UUID, harness: str) -> ExternalRecordSource | None:
         profile = self.record_profile(agent, harness)
@@ -526,7 +235,7 @@ class RuntimeHarnesses:
 
     def next_harness(self, agent: UUID, current: Harness) -> Harness:
         """The harness of the Agent's next turn."""
-        change = None if self.store.superseded(agent) else self.store.pending(agent)
+        change = self.store.waiting(agent)
         return current if change is None else self._target(agent, change)
 
     def _target(self, agent: UUID, change: PendingRuntime) -> Harness:
@@ -547,7 +256,7 @@ class RuntimeHarnesses:
         handing_over: bool,
     ) -> PendingRuntime:
         override = request.override
-        waiting = None if self.store.superseded(agent) else self.store.pending(agent)
+        waiting = self.store.waiting(agent)
         following = self.next_harness(agent, current)
         if override is not None:
             override = override.model_copy(update={"harness": override.harness or following})
@@ -560,11 +269,16 @@ class RuntimeHarnesses:
                 raise ValueError("A restart letter requires a harness switch")
             return change
         if waiting is not None and waiting.transition is not None and target == following:
+            message, transition = waiting.message, waiting.transition
+            if request.message is not None:
+                # The letter that a release before has written already is not this one.
+                message = request.message
+                transition = transition.model_copy(update={"inbox_id": None})
             return PendingRuntime(
                 revision=change.revision,
                 target=override,
-                transition=waiting.transition,
-                message=waiting.message if request.message is None else request.message,
+                transition=transition,
+                message=message,
                 handing_over=handing_over or waiting.handing_over,
             )
         transition = HarnessTransition(
@@ -577,7 +291,7 @@ class RuntimeHarnesses:
         return change.model_copy(update={"transition": transition, "message": request.message})
 
     def _show_waiting(self, agent: UUID, problem: str | None = None) -> None:
-        change = self.store.pending(agent)
+        change = self.store.waiting(agent)
         if change is None:
             _ = self.waiting.pop(agent, None)
             return
@@ -631,7 +345,13 @@ class RuntimeHarnesses:
     ) -> None:
         while True:
             basis = self._basis(agent)
-            if await commit(await self._checked(agent, request, basis.harness), basis):
+            try:
+                checked = await self._checked(agent, request, basis.harness)
+            except ValueError:
+                if self._basis(agent) != basis:
+                    continue
+                raise
+            if await commit(checked, basis):
                 return
 
     async def _queue(
@@ -679,62 +399,65 @@ class RuntimeHarnesses:
         await self._request(agent, change, commit)
 
     def hands_over(self, agent: UUID) -> bool:
-        change = self.store.pending(agent)
+        change = self.store.waiting(agent)
         return change is not None and change.handing_over
 
     # meiva:note
-    # Apply the change that waits, between two turns. False: it could not be stored or the session
-    # not be closed, so the turn waits and the lane tries again. A change that is refused now is over:
-    # the Agent works on with what it has and is told why. Nothing waits after True.
+    # Bring the change that is not over to its end, between two turns. False: it could not be stored or
+    # the session not be closed, so the turn waits and the lane tries again. A change that is refused
+    # now stays refused: the Agent works on with what it has, also while it cannot be told yet.
     async def admit(self, agent: UUID, roster: dict[UUID, Harness]) -> bool:
-        if self.store.pending(agent) is None:
+        if self.store.open_change(agent) is None:
             return True
         async with self._change_lock(agent):
-            change = self.store.pending(agent)
-            if change is None:
-                return True
-            try:
-                self.store.require_latest(agent)
-                if change.transition is not None and change.target is not None:
-                    # The harness it leaves works; the other one may have stopped working since.
-                    # It was offered when the change was saved: only a refusal takes that back.
-                    with suppress(CatalogueUnreadError):
-                        _ = await self._offered(agent, change.target, change.transition.to_harness)
+            change = self.store.waiting(agent)
+            if change is not None:
                 try:
-                    await self._apply(agent, change, roster)
-                except (RuntimeConflictError, NotCurrentHostError) as error:
+                    await self._make(agent, change, roster)
+                except (RuntimeConflictError, NotCurrentHostError, OSError, SQLiteError) as error:
                     self._report(agent, error)
                     return False
-            except (OSError, SQLiteError) as error:
-                self._report(agent, error)
-                return False
-            except ValueError as error:
-                return await self._give_up(agent, change, error)
+            await self._tell_refusal(agent)
         return True
 
-    async def _give_up(self, agent: UUID, change: PendingRuntime, refusal: ValueError) -> bool:
-        """End a change that is refused, and tell the Agent, whose timeline shows it too."""
-        logger.warning("Agent {} keeps its settings: {}", agent, refusal)
+    async def _make(self, agent: UUID, change: PendingRuntime, roster: dict[UUID, Harness]) -> None:
+        """Apply a change, or refuse it. What it raises may pass by itself."""
+        try:
+            if change.transition is not None and change.target is not None:
+                # The harness it leaves works; the other one may have stopped working since.
+                # It was offered when the change was saved: only a refusal takes that back.
+                with suppress(CatalogueUnreadError):
+                    _ = await self._offered(agent, change.target, change.transition.to_harness)
+            await self._apply(agent, change, roster)
+        except RuntimeConflictError:
+            raise
+        except ValueError as refusal:
+            logger.warning("Agent {} keeps its settings: {}", agent, refusal)
+            await asyncio.to_thread(self.store.refuse, agent, str(refusal))
+            self._show_waiting(agent)
+
+    async def _tell_refusal(self, agent: UUID) -> None:
+        """Tell the Agent of a change that was refused; its timeline shows it too."""
+        opened = self.store.open_change(agent)
+        if opened is None or opened.refused is None:
+            return
         notice = InboundRequest(
             agent=agent,
             principal=OriginPrincipal("system"),
-            operation_key=OperationKey(f"runtime-change:{change.revision}"),
+            operation_key=OperationKey(f"runtime-change:{opened.change.revision}"),
             kind=InboxKind.SYSTEM_NOTICE,
             content=(
                 "The settings that were saved for your next turn could not be applied, so you go on "
-                f"with those you have. {refusal}"
+                f"with those you have. {opened.refused}"
             ),
             # An Agent that ended its turn for its successor has to go on by itself.
-            payload_json=None if change.handing_over else QUIET_NOTICE_PAYLOAD,
+            payload_json=None if opened.change.handing_over else QUIET_NOTICE_PAYLOAD,
         )
         try:
             _ = await asyncio.to_thread(self.store.writes.store_notice, notice)
-            await asyncio.to_thread(self.store.drop, agent)
+            await asyncio.to_thread(self.store.settle, agent)
         except (NotCurrentHostError, OSError, SQLiteError) as error:
-            self._report(agent, error)
-            return False
-        self._show_waiting(agent)
-        return True
+            logger.warning("The refused change of Agent {} is not over yet: {}", agent, error)
 
     def _report(self, agent: UUID, error: Exception) -> None:
         problem = str(error) or type(error).__name__
@@ -753,7 +476,7 @@ class RuntimeHarnesses:
     ) -> None:
         transition = None if pin is None else pin.transition
         request = None
-        if switched and transition is not None:
+        if switched and transition is not None and transition.inbox_id is None:
             request = await prepare_handoff(
                 self.projection, agent, transition, change.message, change.revision
             )

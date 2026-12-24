@@ -349,7 +349,7 @@ async def test_a_queued_restart_whose_caller_went_away_wakes_the_agent(tmp_path:
 
     await _abandon(harnesses.restart(AGENT, request), gate)
 
-    assert harnesses.store.pending(AGENT) is not None
+    assert harnesses.store.waiting(AGENT) is not None
     assert told == [AGENT]
 
 

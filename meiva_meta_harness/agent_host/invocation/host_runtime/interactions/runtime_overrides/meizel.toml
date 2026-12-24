@@ -1,2 +1,2 @@
 [uses]
-"__init__.py" = ["handoff.py"]
+"__init__.py" = ["handoff.py", "store.py"]
