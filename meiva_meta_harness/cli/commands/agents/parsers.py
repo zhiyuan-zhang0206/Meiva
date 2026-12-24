@@ -32,7 +32,7 @@ def _integer_or_uuid(value: str) -> int | UUID:
     return agent
 
 
-_NODE_COMMANDS = {"ls", "send", "label", "timeline", "questions", "answer"}
+_NODE_COMMANDS = {"ls", "send", "label", "nest", "timeline", "questions", "answer"}
 # The `meiva agents` verbs that speak to the local Agent Host through its `--host-config`.
 _HOST_COMMANDS = {"configure", "transfer"}
 
@@ -144,6 +144,27 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     parser.set_defaults(func=_h_node)
 
 
+def _add_nest_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = sub.add_parser(
+        "nest",
+        help="put an agent under another in the agent tree, or take the nesting off",
+    )
+    parser.add_argument("agent_id", type=_integer_or_uuid, help="agent alias or UUID")
+    choice = parser.add_mutually_exclusive_group(required=True)
+    _ = choice.add_argument(
+        "--under",
+        type=_integer_or_uuid,
+        metavar="AGENT",
+        help="the agent to put it under: alias or UUID",
+    )
+    _ = choice.add_argument(
+        "--unnest",
+        action="store_true",
+        help="take the nesting off: back to where the agent was born",
+    )
+    parser.set_defaults(func=_h_node)
+
+
 def _add_label_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = sub.add_parser(
         "label",
@@ -191,8 +212,8 @@ def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPars
 def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_p = sub.add_parser(
         "agents",
-        help="read and message agents: ls / timeline / send / label / questions / answer / "
-        "configure",
+        help="read and message agents: ls / timeline / send / label / nest / questions / "
+        "answer / configure",
         allow_abbrev=False,
     )
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
@@ -201,6 +222,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_timeline_parser(agents_sub)
     _add_send_parser(agents_sub)
     _add_label_parser(agents_sub)
+    _add_nest_parser(agents_sub)
     _add_questions_parsers(agents_sub)
 
     from meiva_meta_harness.cli.commands.agents.host_parsers import add_host_parsers

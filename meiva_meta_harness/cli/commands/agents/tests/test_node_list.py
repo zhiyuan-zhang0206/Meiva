@@ -9,10 +9,12 @@ from base.api_contracts.host.agent_roster import AgentRoster, RosterAgent
 from meiva_meta_harness.cli.commands.agents.node_client import (
     LabelOptions,
     ListOptions,
+    NestOptions,
     TimelineOptions,
     print_agents,
     print_timeline,
     set_label,
+    set_nest,
 )
 
 _CODEX_WORKER = "0198c1a0-0000-7000-8000-000000000002"
@@ -138,3 +140,64 @@ def test_ls_reports_and_skips_a_bad_row_between_valid_rows(
         f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-\t-",
     ]
     assert "skipped roster row 2" in err and "display_to_user" in err
+
+
+def test_nest_resolves_aliases_and_posts_the_new_parent(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    seen: list[tuple[str, str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=_ROSTER)
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(
+            200,
+            json={
+                "agent": _CODEX_WORKER,
+                "nested_under": _NATIVE,
+                "applied": {"node": "air", "seq": 3},
+            },
+        )
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    set_nest(client, NestOptions(agent_id=9126, under=7))
+    assert seen == [("POST", f"/api/agents/{_CODEX_WORKER}/nest", {"nested_under": _NATIVE})]
+    assert capsys.readouterr().out == f"{_CODEX_WORKER}\t{_NATIVE}\n"
+
+
+def test_unnest_posts_a_null_parent(capsys: pytest.CaptureFixture[str]) -> None:
+    seen: list[tuple[str, str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=_ROSTER)
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"agent": _CODEX_WORKER, "nested_under": None})
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    set_nest(client, NestOptions(agent_id=9126, under=None))
+    assert seen == [("POST", f"/api/agents/{_CODEX_WORKER}/nest", {"nested_under": None})]
+    assert capsys.readouterr().out == f"{_CODEX_WORKER}\t-\n"
+
+
+def test_nest_refuses_an_unknown_alias() -> None:
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_ROSTER)
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    with pytest.raises(ValueError, match="no agent has alias 404"):
+        set_nest(client, NestOptions(agent_id=7, under=404))
+
+
+def test_nest_reports_the_host_refusal() -> None:
+    refused = httpx.Response(400, json={"error": "an Agent cannot be nested under itself"})
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=_ROSTER)
+        return refused
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    with pytest.raises(ValueError, match="nest refused: an Agent cannot be nested under itself"):
+        set_nest(client, NestOptions(agent_id=7, under=7))
