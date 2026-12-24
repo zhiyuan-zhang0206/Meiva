@@ -1,6 +1,6 @@
 """The one front door: who each request is from, and which routes that opens."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from fastapi import APIRouter, FastAPI
 from fastapi.responses import PlainTextResponse
@@ -30,10 +30,15 @@ class _Gate:
     """Refuses an address this Host does not answer to, and hides every route not opened to it."""
 
     def __init__(
-        self, app: ASGIApp, admit: Admit, opened: Mapping[Door, Iterable[BaseRoute]]
+        self,
+        app: ASGIApp,
+        admit: Admit,
+        routes: Sequence[BaseRoute],
+        opened: Mapping[int, frozenset[Door]],
     ) -> None:
         self._app = app
         self._admit = admit
+        self._routes = routes
         self._opened = opened
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -58,11 +63,11 @@ class _Gate:
     def _opens(self, admission: Admission, scope: Scope) -> bool:
         if Door.LOCAL in admission.doors:
             return True
-        return any(
-            route.matches(scope)[0] is Match.FULL
-            for door in admission.doors
-            for route in self._opened[door]
-        )
+        # The first full match is the route the app runs, so only its mount counts.
+        for route in self._routes:
+            if route.matches(scope)[0] is Match.FULL:
+                return not admission.doors.isdisjoint(self._opened.get(id(route), ()))
+        return False
 
 
 class Doors:
@@ -70,12 +75,14 @@ class Doors:
 
     def __init__(self, app: FastAPI, admit: Admit) -> None:
         self._app = app
-        self._opened: dict[Door, list[BaseRoute]] = {door: [] for door in Door}
-        # What each mount declared, for the route inventory test.
+        # What each mounted entry of the app's own route table is open to, by its identity.
+        self._opened: dict[int, frozenset[Door]] = {}
+        # For the route inventory test.
         app.state.opened = self._opened
-        app.add_middleware(_Gate, admit=admit, opened=self._opened)
+        app.add_middleware(_Gate, admit=admit, routes=app.router.routes, opened=self._opened)
 
     def mount(self, router: APIRouter, *doors: Door) -> None:
+        before = len(self._app.router.routes)
         self._app.include_router(router)
-        for door in doors:
-            self._opened[door].extend(router.routes)
+        for route in self._app.router.routes[before:]:
+            self._opened[id(route)] = frozenset(doors)

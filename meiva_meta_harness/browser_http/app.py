@@ -399,6 +399,18 @@ def _host_routes(
     return router
 
 
+def _health_router(commit_sha: str | None) -> APIRouter:
+    router = APIRouter()
+
+    @router.get(HEALTHZ)
+    async def healthz() -> dict[str, object]:
+        if commit_sha is not None:
+            return {"ok": True, "sha": commit_sha}
+        return {"ok": True}
+
+    return router
+
+
 def with_release_header(app: ASGIApp, release: str) -> ASGIApp:
     # Wrap the entire app so even FastAPI's outer error handler gets the serving release.
     async def serve(scope: Scope, receive: Receive, send: Send) -> None:
@@ -477,12 +489,7 @@ def build_browser_fastapi_app(
     if mcp_router is not None:
         doors.mount(mcp_router, Door.CLOUD_MCP)
 
-    @app.get(HEALTHZ)
-    async def healthz() -> dict[str, object]:
-        if commit_sha is not None:
-            return {"ok": True, "sha": commit_sha}
-        return {"ok": True}
-
+    doors.mount(_health_router(commit_sha))
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(StarletteHTTPException, _browser_http_error)
     return app

@@ -271,7 +271,8 @@ async def test_the_mcp_name_opens_external_mcp_only(tmp_path: Path) -> None:
         for path in (routes.MCP_LOCAL, routes.BRIDGE_PULL):
             assert await _status(host.client, "POST", path, asked) == 404
         assert await _status(host.client, "GET", routes.AGENTS, asked) == 404
-        assert await _status(host.client, "POST", routes.MCP, asked) == 401
+        for method in ("GET", "POST", "DELETE"):
+            assert await _status(host.client, method, routes.MCP, asked) == 401, method
         mcp = {route for route in _EXTERNAL_MCP if route[1] == routes.MCP}
         signed = {**asked, **_bearer(HOST_TOKEN)}
         assert _not_served(await _statuses(host.client, mcp, signed)) == {}
@@ -291,6 +292,24 @@ async def test_the_public_name_serves_who_signed_in(tmp_path: Path) -> None:
         assert (await client.post(routes.AUTH_LOGOUT, headers=signed_in)).status_code == 200
         statuses = await _statuses(client, behind, signed_in)
         assert _outside(statuses, frozenset({401})) == {}
+
+
+async def _assert_forged_name_replaced(web: httpx.AsyncClient, web_port: int) -> None:
+    """A public client of the web server cannot pass itself off as this computer."""
+    web_origin = f"http://127.0.0.1:{web_port}"
+    forged = {"X-Forwarded-Host": f"127.0.0.1:{web_port}"}
+    # With what the sign-in routes answer: a local mark there is refused, the public page is not signed in.
+    for sent, sign_in in (
+        (forged, 403),
+        ({**forged, **_page(web_origin)}, 403),
+        ({**forged, **_tunnel(_page(_PUBLIC_ORIGIN))}, 200),
+    ):
+        statuses = await _statuses(web, {*_API} - {*_SIGN_IN}, _tunnel(sent))
+        assert _outside(statuses, _REFUSED) == {}, sent
+        check = await web.get(routes.AUTH_CHECK, headers=_tunnel(sent))
+        logout = await web.post(routes.AUTH_LOGOUT, headers=_tunnel(sent))
+        assert (check.status_code, logout.status_code) == (sign_in, sign_in), sent
+        assert sign_in != 200 or check.json() == {"authenticated": False}, sent
 
 
 async def test_through_the_web_server(tmp_path: Path) -> None:
@@ -316,10 +335,7 @@ async def test_through_the_web_server(tmp_path: Path) -> None:
         # The web server passes on the name the browser used, so the public one signs in.
         public = _tunnel(_page(_PUBLIC_ORIGIN))
         assert await _status(web, "GET", routes.AGENTS, public) == 401
-        forged = {"X-Forwarded-Host": f"127.0.0.1:{web_port}"}
-        for sent in (forged, {**forged, **_page(web_origin)}, {**forged, **public}):
-            statuses = await _statuses(web, {*_API} - {*_SIGN_IN}, _tunnel(sent))
-            assert _outside(statuses, _REFUSED) == {}, sent
+        await _assert_forged_name_replaced(web, web_port)
         login = await web.post(routes.AUTH_LOGIN, headers={**public, **_bearer(HOST_TOKEN)})
         assert login.status_code == 200
         signed_in = {**public, "Cookie": login.headers["set-cookie"].split(";", 1)[0]}

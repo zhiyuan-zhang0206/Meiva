@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 from threading import Lock
+from typing import cast
 from uuid import UUID
 
 import httpx
@@ -816,10 +817,14 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     mounted = [(method, route.path) for route in contexts for method in route.methods or ()]
     assert sorted(mounted) == sorted(BROWSER_ROUTES)
 
+    declared = cast("dict[int, frozenset[Door]]", app.state.opened)
+
     def opened(door: Door) -> set[tuple[str, str]]:
         return {
             (method, route.path or "")
-            for route in iter_route_contexts(app.state.opened[door])
+            for route in iter_route_contexts(
+                [r for r in app.router.routes if door in declared.get(id(r), ())]
+            )
             for method in route.methods or ()
         }
 

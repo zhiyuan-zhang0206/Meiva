@@ -13,14 +13,16 @@ peers talk to each other directly.
 
 ## Endpoint advertisement
 
-Every host serves one inbound base URL, its `/api` on port 8280, and peers dial it
-at the host's tailnet address. Prefer the tailnet DNS name (MagicDNS) over a raw
+Peers dial a Host's peer listener, not its API port. `peer.host` and `peer.port` in
+`host.json` say where the listener binds, and `peer.endpoints` holds the base URL of
+every other Host (port 18282 in the examples here). The listener binds the Host's
+tailnet address inside `peer.protected_peer_network`. Prefer the tailnet DNS name (MagicDNS) over a raw
 `100.x` address: IPv6-only carrier networks NAT64-synthesize IPv4 literals and the
 request never enters the tunnel.
 
 | Host role | Advertised url | Dialers |
 |---|---|---|
-| any host | `http://<host-tailnet-name>:8280` | peer hosts (delivery, handoff, directory reconcile) |
+| any host | `http://<host-tailnet-name>:18282` | peer hosts (delivery, handoff, directory reconcile) |
 
 Two rules:
 
@@ -199,7 +201,7 @@ keys are read through the [host credentials reader](../../../meiva/support/crede
 - Local user callers present `Authorization: Bearer <token>`; the receiver
   compares in constant time and fails closed on a blank configured token.
 - After a firewall, Tailscale or address change, check that each host
-  can reach each other host's `:8280` over the tailnet, not only over loopback.
+  can reach each other host's peer listener over the tailnet, not only over loopback.
 
 ## New host checklist
 
@@ -207,5 +209,5 @@ keys are read through the [host credentials reader](../../../meiva/support/crede
 |---|---|---|---|
 | unified token file (`meiva.token`) | created at host setup | any local process able to read the file acts as the user and cluster peer | file mode is `0600`; always `MEIVA_TOKEN_FILE_NAME` (`meiva_meta_harness/host/host_bootstrap.py`) in `~/.meiva/host/`; identical on every host in the Fleet |
 | launchd plists and deploy staging | written by the deployer | a plist keeps its job's `EnvironmentVariables`, so any credential mistakenly placed there can be read by local processes; the process owner never copies credential names into a child, and the final migration removes credential-named plist lines | the deployer writes every plist it stages or installs as mode `0600` (a new file renamed over the old one); copies an earlier deployer left under `~/.meiva/host/state/deploy-staging/` and `state/backups/` keep their old mode until removed |
-| Tailscale ACL | the tailnet default admits every device | any tailnet device can reach `:8280` | restrict `:8280` to the cluster's hosts, then verify each pair |
+| Tailscale ACL | the tailnet default admits every device | any tailnet device can reach the peer listener (`peer.port`) | restrict it to the cluster's hosts, then verify each pair |
 | host credentials file (`host.json` `credentials_file`) | none (no credentials) | any local process that can read the file holds every credential line in it | path relative to the host home; mode `0600`, owned by the host user; raw `NAME=value` lines from the allowlist (see the accepted syntax above); host boot refuses a missing named file, a symlink, a BOM, quotes or inline comments, a bad owner or mode, an unknown name or a duplicate. |
