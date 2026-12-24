@@ -215,6 +215,8 @@ class HostScheduleEngine:
         with self._lock:
             _ = self._due.pop(agent, None)
             self._interrupt([slot for slot in self._runs if slot.owner == agent], "agent moved")
+            # Its directory says whether it was told; it may succeed elsewhere and come back.
+            self._told = {told for told in self._told if told[0] != agent}
 
     # A run never outlives the host: it ends `interrupted` whatever it was doing, so there is no
     # grace period to wait out.

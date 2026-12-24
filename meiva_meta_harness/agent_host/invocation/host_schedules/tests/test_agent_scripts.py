@@ -225,6 +225,25 @@ def test_releasing_an_agent_ends_its_run_and_fires_nothing_more(rig: Rig) -> Non
     assert len(rig.engine.runs(OWNER, row.id, limit=9)) == 1
 
 
+def test_an_agent_that_succeeded_elsewhere_is_told_of_a_new_failure_when_back(
+    rig: Rig, tmp_path: Path
+) -> None:
+    row = rig.engine.create(OWNER, _script(_BAD))
+    _ = _settle(rig, row.id)
+    assert len(rig.sink.sent) == 1
+    rig.engine.release(OWNER)
+
+    elsewhere = make_rig(tmp_path)
+    _rewrite(elsewhere, row.id, _OK)
+    assert _next_round(elsewhere, row.id).state is RunState.SUCCEEDED
+    elsewhere.engine.release(OWNER)
+
+    _rewrite(rig, row.id, _BAD)
+    rig.clock.at = elsewhere.clock.at
+    assert _next_round(rig, row.id).state is RunState.FAILED
+    assert len(rig.sink.sent) == 2
+
+
 @pytest.fixture
 def leftover() -> Generator[subprocess.Popen[bytes]]:
     process = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
