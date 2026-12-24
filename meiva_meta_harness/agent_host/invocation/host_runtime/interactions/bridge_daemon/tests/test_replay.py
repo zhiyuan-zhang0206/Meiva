@@ -300,7 +300,9 @@ _RECORD = (
 _PARTS = ("asked", "thought", "call", "reply")
 
 
-@pytest.mark.parametrize("outcomes", product(("shown", "noted", "nothing"), repeat=len(_PARTS)))
+@pytest.mark.parametrize(
+    "outcomes", tuple(product(("shown", "noted", "nothing"), repeat=len(_PARTS)))
+)
 def test_a_replay_restores_the_record_whatever_was_refused(
     tmp_path: Path, outcomes: tuple[str, ...]
 ) -> None:
@@ -327,6 +329,30 @@ def test_a_replay_restores_the_record_whatever_was_refused(
     once = _records(writes)
     _ = _apply(writes, *_RECORD)
     assert _records(writes) == once
+
+
+def test_a_replayed_item_goes_before_the_input_that_was_joined_after_it(tmp_path: Path) -> None:
+    """The row of that input is older than its turn, and only its source names the Bridge."""
+    writes = _writes(tmp_path)
+    receipt = writes.accept(
+        InboundRequest(AGENT, OriginPrincipal("user"), OperationKey("op"), InboxKind.USER, "asked")
+    ).receipt
+    record = [
+        _item("before", "assistant_message", turn="t0"),
+        _item("reply", "assistant_message"),
+        _item("asked", "user_message", turn="t2").model_copy(
+            update={"input_key": receipt.inbox_operation_id}
+        ),
+        _item("later", "assistant_message", turn="t2"),
+    ]
+    _refuse(writes, "timeline_items", "NEW.item_id GLOB '*:t1:reply*'")
+    _ = _apply(writes, *record)
+    assert [payload for payload, _status in _shown(writes)] == ["before", "asked", "later"]
+
+    _accept_writes(writes)
+    _ = _apply(writes, *record)
+    shown = [payload for payload, _status in _shown(writes)]
+    assert shown == ["before", "reply", "asked", "later"]
 
 
 def test_a_turn_that_is_first_read_after_later_ones_goes_before_them(tmp_path: Path) -> None:

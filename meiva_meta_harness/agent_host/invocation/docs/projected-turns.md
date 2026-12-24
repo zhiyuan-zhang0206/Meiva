@@ -120,10 +120,15 @@ answer through the session reader.
 
 A turn can also be read first after a later turn already was, for example when an upgrade
 teaches the reader a kind of turn that it skipped before. Such a turn is history: its new rows go
-directly before the first row of the turns that ended after it, and the user's read position moves
-down with the rows it covers. The turn therefore makes no chat unread, notifies nobody, shows no
+directly before the first row of the turns that came after it, also of one that runs now
+(`first_row_of`), and the user's read position moves down with the rows it covers. The turn therefore makes no chat unread, notifies nobody, shows no
 hidden Agent, and does not ask the Agent to resend a reply. When no later turn was read, the turn
 is the newest one and its reply is new. Making room for such a turn rewrites each later row once.
+
+A row that is still open does not move, because whoever watches it appends to the `rev` they have.
+When the next turn already streams, the projection therefore writes only the rows that the turn has
+from when it ran. The turn stays unpublished, and the catch-up between two turns adds the others. A
+note says so only when the reply is one of them.
 
 ## Entry points
 

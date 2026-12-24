@@ -66,6 +66,14 @@ def mask_keys(text: str | None) -> str | None:
     return None if text is None else _KEY.sub("***", text)
 
 
+@dataclass(frozen=True, slots=True)
+class ProviderTurn:
+    """A turn as its harness names it, with its session: one harness counts its turns anew in each."""
+
+    session_id: str | None
+    provider_turn_id: str
+
+
 def result_turn_key(result: ProjectedTurnResult) -> str:
     if result.harness == "meiva":
         return f"meiva:{result.session_id}:{result.provider_turn_id}:{result.checkpoint_id}"
