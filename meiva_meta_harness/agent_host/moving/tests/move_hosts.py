@@ -136,6 +136,7 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
     clock = system_clock()
     registry = HostRegistry(home, darwin=False, now=clock.now)
     registry.seed(source_sha256="fixture")
+    registry.load()
     config = HostConfig(node=name, cluster=CLUSTER, port=1, claude=stub)
 
     def settings(entry: AgentConfig) -> HostHarnessConfig:
@@ -157,7 +158,7 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
             input_context=input_context(writes, clock),
         )
 
-    store = RuntimeStore(writes, config)
+    store = RuntimeStore(writes, config, registry.agents)
     harnesses = RuntimeHarnesses(store, adapter({}), {}, settings, adapter, clock)
     meiva = MeivaHarnessSessions(
         lambda _: None, writes, clock=clock, input_context=input_context(writes, clock)
@@ -202,8 +203,6 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
         inbox,
         harnesses,
         delivery,
-        {},
-        {},
         {},
         set(),
     )

@@ -67,9 +67,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness i
     meiva_harness_configs,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
-    WorkerIdentity,
-)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
@@ -461,8 +458,6 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
     fleet = fixture_fleet(request.home / "state")
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     roster: dict[UUID, Harness] = {parent.agent: parent.harness}
-    worker_identities: dict[UUID, WorkerIdentity] = {}
-    workspaces: dict[UUID, Path] = {parent.agent: parent.workspace}
     active: set[UUID] = set(provisioned.local_agents)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -488,7 +483,12 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         )
 
     harness = RuntimeHarnesses(
-        RuntimeStore(writes, state.config), adapter({}), {}, external_settings, adapter, clock
+        RuntimeStore(writes, state.config, state.registry.agents),
+        adapter({}),
+        {},
+        external_settings,
+        adapter,
+        clock,
     )
     delivery = _IdleDelivery()
     routes = LocalRoutes(
@@ -497,7 +497,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         roster,
         OriginPrincipal("user:fixture"),
         alias_for=fleet.alias,
-        workspaces=workspaces,
+        workspaces=state.registry.workspaces,
         linked_files=linked_file_policy(
             state.config, request.home, request.home, request.config, darwin=False
         ),
@@ -515,8 +515,6 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
             harness=harness,
             delivery_service=cast(DeliveryService, delivery),
             roster=roster,
-            workers=worker_identities,
-            workspaces=workspaces,
             bridge_agents=set(),
         )
         service = ManagedBirthService(
@@ -535,9 +533,11 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         )
         assert _BIRTH_AGENT in active
         assert _BIRTH_AGENT in roster
-        assert worker_identities[_BIRTH_AGENT].parent == parent.agent
+        assert state.registry.agents[_BIRTH_AGENT].parent == parent.agent
         assert _BIRTH_AGENT in harness.settings
-        await _assert_child_workspace_reads(routes, _BIRTH_AGENT, workspaces[_BIRTH_AGENT])
+        await _assert_child_workspace_reads(
+            routes, _BIRTH_AGENT, state.registry.workspaces[_BIRTH_AGENT]
+        )
         stop.set()
 
 
@@ -574,7 +574,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     harness = RuntimeHarnesses(
-        RuntimeStore(writes, state.config),
+        RuntimeStore(writes, state.config, state.registry.agents),
         HostHarnessAdapter({}, writes, clock=clock, input_context=input_context(writes, clock)),
         {},
         _no_external_settings,
@@ -603,8 +603,6 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
             harness=harness,
             delivery_service=cast(DeliveryService, delivery),
             roster=roster,
-            workers={},
-            workspaces={parent.agent: parent.workspace},
             bridge_agents=set(),
         )
         service = ManagedBirthService(

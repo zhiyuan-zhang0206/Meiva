@@ -154,7 +154,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
-    WorkerIdentity,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
@@ -167,7 +166,6 @@ from meiva_meta_harness.browser_http.server import BrowserListenerConfig, maybe_
 from meiva_meta_harness.deploy_tools.composition.roster_streams import (
     changes_publisher,
     compose_roster_streams,
-    initial_workspaces,
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.fleet.activity import activity_peer_route, pull_activity
@@ -379,6 +377,7 @@ async def serve_host(
         await _run_live_services(
             home,
             process,
+            local.registry,
             local.managed,
             provisioned,
             local.fleet,
@@ -404,11 +403,12 @@ async def serve_host(
         )
 
 
-def _bridge_model_persister(
+def bridge_model_persister(
     registry: HostRegistry,
     models: dict[UUID, LiveHostModel],
-    workers: dict[UUID, WorkerIdentity],
 ) -> Callable[[UUID, str | None, str | None], bool]:
+    """Records the model a Bridge session says it runs on, and says whether that is new."""
+
     def persist(agent: UUID, model: str | None, reasoning_effort: str | None) -> bool:
         if model is None and reasoning_effort is None:
             return False
@@ -428,9 +428,6 @@ def _bridge_model_persister(
             if current != live:
                 models[agent] = live
                 mem_changed = True
-            if (worker := workers.get(agent)) is not None and worker.model != next_model:
-                workers[agent] = replace(worker, model=next_model)
-                mem_changed = True
         return persisted or mem_changed
 
     return persist
@@ -438,6 +435,7 @@ def _bridge_model_persister(
 
 async def _schedule_engine(
     process: HostProcess,
+    registry: HostRegistry,
     writes: HostLocalWrites,
     workers: BirthWorkers,
     delivery: AgentMessageDelivery,
@@ -450,7 +448,7 @@ async def _schedule_engine(
         script_launch(
             process.schedules,
             sdk_socket=sdk.path,
-            agent_workspace=workers.workspaces.__getitem__,
+            agent_workspace=registry.workspaces.__getitem__,
             builtins=await _reconcile_builtins(process, writes),
         ),
         process.clock.now,
@@ -464,6 +462,7 @@ async def _schedule_engine(
 async def _run_live_services(
     home: Path,
     process: HostProcess,
+    registry: HostRegistry,
     managed: ManagedBirthState | None,
     provisioned: ProvisionedHost,
     fleet: FleetAliasStore,
@@ -488,8 +487,7 @@ async def _run_live_services(
     inherited_link: InheritedMemoryLink,
 ) -> None:
     config = process.config
-    entries = harness.store.entries
-    worker_identities = user_worker_identities(config, provider_roster, writes.changes.mark)
+    worker_identities = user_worker_identities(registry, provider_roster, harness.running_model)
     async with asyncio.TaskGroup() as tasks, AsyncExitStack() as listeners:
         workers = BirthWorkers(
             tasks,
@@ -502,8 +500,6 @@ async def _run_live_services(
             harness,
             delivery_service,
             provider_roster,
-            worker_identities,
-            initial_workspaces(writes.changes.mark, config.agents, provisioned),
             clients.signals.bridge_agents,
         )
         alias_sync, birth_service = await start_births(
@@ -518,7 +514,7 @@ async def _run_live_services(
         schedule_work = _combined_schedule_work(
             delivery_service, clients, lambda: process.clock.now().timestamp()
         )
-        displays = _attached_displays(birth_displays(entries), clients)
+        displays = _attached_displays(birth_displays(registry.agents), clients)
         liveness_link = AgentLivenessLink()
         user_activity = UserActivity(
             writes,
@@ -529,13 +525,13 @@ async def _run_live_services(
             worker_identities,
             shells.active_counts,
             shells.active_rows,
-            birth_labels=birth_labels(entries),
+            birth_labels=birth_labels(registry.agents),
             birth_displays=displays,
             context_usage=harness.initial.context_usage_store.get,
             read_attached_in_conn=clients.status.read_in_conn,
             has_bridge_binding=lambda agent: clients.identity.active_binding(agent) is not None,
             running_turn_id=delivery_service.running_turn_id,
-            has_workspace=lambda agent: agent in workers.workspaces,
+            has_workspace=lambda agent: agent in registry.workspaces,
             last_contact=partial(read_last_contact, writes.node.host_db),
         )
         peer, agent_calls = _register_agent_calls(
@@ -562,7 +558,6 @@ async def _run_live_services(
             delivery_service,
             inbox,
             provider_roster,
-            worker_identities,
             lifecycle,
             writes.node.known_hosts,
             birth_service,
@@ -571,7 +566,7 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
-        engine = await _schedule_engine(process, writes, workers, delivery, sdk)
+        engine = await _schedule_engine(process, registry, writes, workers, delivery, sdk)
         mcp_bridge, mcp_router, local_mcp_router = build_external_mcp_router(
             local_node=config.node,
             darwin=process.darwin,
@@ -582,14 +577,10 @@ async def _run_live_services(
             hub=clients.signals.hub,
             bridge_identity=clients.identity,
             bridge_prices=usage.usage_ledger.prices,
-            on_bridge_model=_bridge_model_persister(
-                HostRegistry(home, darwin=process.darwin, now=process.clock.now),
-                harness.models,
-                worker_identities,
-            ),
+            on_bridge_model=bridge_model_persister(registry, harness.models),
             writes=writes,
             provider_roster=provider_roster,
-            entries=entries,
+            entries=registry.agents,
             fleet=fleet,
             claim_alias=alias_sync.claim_alias,
             delivery=delivery_service,
@@ -624,7 +615,7 @@ async def _run_live_services(
             read_liveness=liveness_link,
             send_schedule_message=HostScheduleSink(delivery, asyncio.get_running_loop()).from_node,
             lifecycle=lifecycle,
-            workspaces=workers.workspaces,
+            workspaces=registry.workspaces,
             chrome_home=process.homes.meiva_home,
         )
         inherited, ancestor_peer = compose_inherited_memory(
@@ -658,14 +649,13 @@ async def _run_live_services(
             delivery_service,
             provider_roster,
             user,
-            inactive_agents=frozenset(entry.agent for entry in config.agents if not entry.activate),
             alias_for=fleet.alias,
             projection=harness.projection,
             numbered_agent=fleet.agent,
             lookup_alias=mcp_bridge.resolve_alias,
             sender_lookup=sender_lookup,
             watch=watch,
-            workspaces=workers.workspaces,
+            workspaces=registry.workspaces,
             linked_files=process.linked_files,
             questions=HostQuestions(writes, process.clock.now),
             steps=HostSteps(writes, process.clock.now),
@@ -674,15 +664,9 @@ async def _run_live_services(
             on_user_send=usage.activity.attention.record_user_send,
             commands=HostCommands(home=process.homes.meiva_home),
             labels=UserLabels(mcp_bridge.labels.birth),
-            nest=nested_agent_writer(
-                HostRegistry(home, darwin=process.darwin, now=process.clock.now),
-                writes,
-                worker_identities,
-                inherited,
-                delivery_service.notify_timeline,
-            ),
+            nest=nested_agent_writer(registry, writes, inherited, delivery_service.notify_timeline),
             birth_displays=displays,
-            runtime=runtime_route(harness, provider_roster, worker_identities),
+            runtime=runtime_route(harness, provider_roster),
             read_attached_in_conn=clients.status.read_in_conn,
             user_access=mcp_bridge.user,
             attention_focus=usage.activity.attention.record_focus,
@@ -718,7 +702,9 @@ async def _run_live_services(
             peer,
             create_agent_service,
         )
-        moves = await compose_moves(workers, shells, mcp_bridge.resolve_alias, peer, fleet)
+        moves = await compose_moves(
+            workers, registry, shells, mcp_bridge.resolve_alias, peer, fleet
+        )
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, local_api, quiesce, delivery_service
         )
@@ -738,11 +724,11 @@ async def _run_live_services(
             watch,
             local_routes.agent_by_alias,
             local_routes.read_run,
-            LocalFileWatch(workers.workspaces, process.linked_files).follow,
+            LocalFileWatch(registry.workspaces, process.linked_files).follow,
         )
         conversation = _relay_conversation(op_relay, local_conversation)
         files = FileEndpoint(
-            LocalFileStreams(writes, workers.workspaces, process.linked_files),
+            LocalFileStreams(writes, registry.workspaces, process.linked_files),
             local_routes.agent_by_alias,
             op_relay,
         )

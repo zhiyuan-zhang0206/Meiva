@@ -108,6 +108,7 @@ class PreparedClients:
 @dataclass(frozen=True, slots=True)
 class PreparedHost:
     process: HostProcess
+    registry: HostRegistry
     managed: ManagedBirthState | None
     provisioned: ProvisionedHost
     fleet: FleetAliasStore
@@ -134,12 +135,6 @@ async def prepare_host(
 ) -> PreparedHost:
     """Open the local database and provision local agent owners before transport binding."""
     home = instance.home
-    managed = await asyncio.to_thread(
-        prepare_managed_birth,
-        process.config,
-        registry=HostRegistry(home, darwin=process.darwin, now=process.clock.now),
-        meiva_home=process.homes.meiva_home,
-    )
     config = process.config
     active: set[UUID] = set()
     loop = asyncio.get_running_loop()
@@ -168,7 +163,17 @@ async def prepare_host(
     await asyncio.to_thread(
         ensure_existing_agent_dbs, writes, tuple(entry.agent for entry in config.agents)
     )
-    runtime = await asyncio.to_thread(RuntimeStore, writes, config)
+    registry = HostRegistry(
+        home, darwin=process.darwin, now=process.clock.now, changed=writes.changes.mark
+    )
+    await asyncio.to_thread(registry.load)
+    managed = await asyncio.to_thread(
+        prepare_managed_birth,
+        config,
+        registry=registry,
+        meiva_home=process.homes.meiva_home,
+    )
+    runtime = await asyncio.to_thread(RuntimeStore, writes, config, registry.agents)
     resume_config = await asyncio.to_thread(runtime.load)
     balance_db = await asyncio.to_thread(
         prepare_host_balances,
@@ -222,6 +227,7 @@ async def prepare_host(
 
     return PreparedHost(
         process,
+        registry,
         managed,
         provisioned,
         fleet,
