@@ -64,3 +64,5 @@ would have separated the two.
 - The conversation Recall judges comes from the MMH timeline, so it is the same for every harness.
 
 Followed by: [Meiva Harness gets its standing context from the Meta-Harness](2026-12-23-meiva-harness-gets-its-context-from-mmh.md).
+
+Partly superseded by: [Workspace files and working rules belong to every harness](2026-12-24-workspace-files-belong-to-every-harness.md).

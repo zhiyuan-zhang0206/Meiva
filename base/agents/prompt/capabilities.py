@@ -151,10 +151,6 @@ _MATCH_EVERY_TASK = (
 )
 
 
-def capability_index_is_empty(view: SkillView, servers: Sequence[McpServer]) -> bool:
-    return not _skill_index_lines(view) and not _mcp_index_lines(servers, view.disabled)
-
-
 def capabilities_section(view: SkillView, servers: Sequence[McpServer]) -> str:
     skill_lines = _skill_index_lines(view)
     mcp_lines = _mcp_index_lines(servers, view.disabled)

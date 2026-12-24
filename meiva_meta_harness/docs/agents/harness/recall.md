@@ -11,7 +11,7 @@ decides how the text reaches its harness. Reasons:
 
 `standing.py:window_note` renders one `<system_note>` with a heading per section, in this order: working
 rules (`guidelines.py`, one `prompt_*_enabled` switch per section), sharing files, timezone, shared
-memory index, Agent id and workspace, personal memory index, inherited memory, preloaded skills, project
+memory index, Agent id and workspace, workspace files, personal memory index, inherited memory, preloaded skills, project
 skills.
 
 The paths of memory and of the workspace go through `base/agents/prompt/profile.py:display_path`. It
@@ -19,13 +19,17 @@ writes `~` for the user's home directory, or the full path for a harness whose f
 (`InputProfile.file_tool_expands_home`; Antigravity).
 
 Its first line spells out Meiva Meta-Harness (MMH). A window that follows a compaction gets the same
-sections and one sentence that says why.
+sections, one sentence that says why, and the request to compare `to_user.md` with the work first.
 Recall depends on the input, so each of its notes stays a `<system_note>` of its own. Antigravity has no
 system prompt for the SDK guidance and gets it as a note after the standing context.
 
 - **Memory indexes** (`memory_notes.py`): the whole `MEMORY.md` of shared and of personal memory;
   `memory_index_inject_enabled` and `memory_per_agent_inject_enabled` switch them. A personal index
   over `memory_per_agent_index_max_lines` is still sent whole, with a reminder to trim it.
+- **Workspace files**: how to keep `to_user.md` and `to_do_better.md`, and what `to_user.md` says now, or
+  that it is missing or unreadable. The guidance (`base/agents/prompt/note_text.py`) is also in the
+  instructions of the local MCP server, the only text a bridged session gets. A client may cut those at
+  2048 characters. [Why](../../../../docs/decisions/agents/context/recall/2026-12-24-workspace-files-belong-to-every-harness.md).
 - **[Inherited memory](../../../../meiva_builtins/features/memory/docs/memory-inheritance.md)**: the
   `INHERIT.md` of the Agent's ancestors.
 - **Project skills**: those of the workspace's repository. Meiva Harness lists installed skills in its

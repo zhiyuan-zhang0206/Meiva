@@ -35,7 +35,7 @@ Meiva's **graph-edge hook system**—a single hook container node (`before_turn`
 - Workspace cwd validation (`ValidateCwdAfterInitHook`) runs directly inside `init_context_node` before the standing message head is laid down.
 - A hook returning `None` means "no modification"—it produces no state update
 - Built-in `before_turn` hooks (repair / compact reminder / capability-index drift) — the unconditional built-ins and their registration order: [Built-in before_llm Hooks](../../graph/hooks/docs/builtin-before-llm.md).
-- Feature hooks are also `Hook` subclasses (e.g., `meiva_harness/features/self_evolution/agent_runtime.py`, `meiva_harness/features/code/agent_runtime.py`), written in the same style as built-in hooks—feature authors don't need to care about built-in vs feature distinction.
+- Feature hooks are also `Hook` subclasses (e.g., `meiva_harness/features/code/agent_runtime.py`), written in the same style as built-in hooks—feature authors don't need to care about built-in vs feature distinction.
 
 `tests/fakes.py` gives fake cursors `fetchone=None` and `fetchall=[]` to mean no
 pending interruption. A truthy default mock can falsely trigger cancellation

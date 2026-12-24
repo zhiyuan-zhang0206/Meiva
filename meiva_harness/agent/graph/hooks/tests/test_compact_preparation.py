@@ -70,7 +70,7 @@ async def test_contributors_run_once_in_order_and_rearm_in_the_next_window() -> 
     [note] = messages
     assert isinstance(note, HumanMessage)
     assert isinstance(note.content, str)
-    assert "to_user.md" in note.content
+    assert "to_user.md" in note.content and "to_do_better.md" in note.content
     assert "[fleet]\nPersist" in note.content
     assert note.content.index("[fleet]") < note.content.index("[evolution]")
     assert note.content.count("[fleet]") == 1

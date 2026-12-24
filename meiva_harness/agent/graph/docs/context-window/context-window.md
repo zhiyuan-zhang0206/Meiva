@@ -18,8 +18,8 @@ Agent context window management — how message history is compressed as it appr
 
 At the soft threshold, the framework asks the agent to wind down now, persist
 new durable information and call `meiva.self.compact(summary)` before further
-substantive work. Core guidance includes updating the `to_user.md`
-document when workspace guidance is enabled. Enabled features may add short,
+substantive work. It names `to_user.md` and `to_do_better.md` when workspace guidance is enabled; what
+belongs in them is in the standing context. Enabled features may add short,
 side-effect-free `compact_reminder_sections` through their runtime faces;
 core joins them into the same note, with feature attribution. Peer inbounds
 do not defer the reminder: the hook runner's message reducer composes it with

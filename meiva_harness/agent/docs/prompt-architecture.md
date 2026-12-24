@@ -20,7 +20,7 @@ This doc answers (2) as a standing principle and records (1) as an inventory.
 
 ## Two owners
 
-The general working rules (Keep It Simple, memory, replying to the user, tone, output shape, action
+The general working rules (Keep It Simple, memory, replying to the user, tone, reply length, action
 caution, temporal awareness, future signals) hold whichever harness runs an Agent. The Meta-Harness
 writes them (`meiva_meta_harness/agent_host/invocation/composer/guidelines.py`) and
 delivers them to all four harnesses with the
@@ -127,27 +127,25 @@ Capabilities rather than standing as its own section.
   listing only, which is why the header says so and points at `meiva.help(meiva.skills)`.
   The section tells the agent to match every task against the index before
   rebuilding something it already has. It does not ask for a skill-selection
-  report in the final answer. The delegation check still makes consultation
-  mandatory as its first step and drops that step when this section renders
-  nothing.
+  report in the final answer.
 - **Core communication policy** — `meiva_meta_harness/agent_host/invocation/composer/guidelines.py` writes the visibility
-  syntax, the shared user-attention policy and the language rule. The attention section contains the
-  `fast_acknowledgement` guidance (cluster default `False`, per-agent `config_overlay` override) and the
-  default to queue deliveries. Load `reduce-context-switch-for-human` for detailed procedures.
+  syntax and the shared user-attention policy: what woke the Agent decides, and after any wake but a
+  human's only three kinds of message are shown. `fast_acknowledgement` (cluster default `False`,
+  per-agent `config_overlay` override) adds a short confirmation. Load `reduce-context-switch-for-human` for detailed procedures.
 
 - **Memory behavior** — the `_MEMORY_DISCIPLINE` rule, on by default via `prompt_memory_behavior_enabled`:
   the *when / what to remember* layer over the `meiva.memory` pool, including that a stale or wrong note
   is corrected before the agent continues its task. The *how* (read/write/search/commit) stays in the
   `meiva.memory` SDK docstrings. Left out when both memory indexes are switched off.
-- **Core output shape** — `guidelines.py:_OUTPUT_CONCISENESS`,
-  off by default (shared floor) via model tuning (`prompt_output_conciseness_enabled`): reply matched to the task, answer-first, reference
-  paths/lines instead of pasting output back. General-agent behavior.
+- **Core reply length** — `guidelines.py:_REPLY_LENGTH`,
+  on by default (`prompt_output_conciseness_enabled`): the answer first, a few sentences, and the
+  process, evidence and lists in a linked file.
 - **Core UI delivery** — `meiva_harness/input_composer/prompt/system_prompt.py:ui_delivery_section`,
   off by default (shared floor) via model tuning (`prompt_ui_delivery_enabled`): content for the user goes through the UI,
   never as a bare path to a Markdown file; files keep their role as persistence
   and cross-agent handoff. Deliberately example-free — a semantic rule, not an
   API list (signatures drift; the SDK overview / expanded reference carry the
-  concrete entry points). Complements output shape (how the *text* is written)
+  concrete entry points). Complements reply length (how the *text* is written)
   with *where the deliverable lands*.
 - **Core future signals** — `guidelines.py:_INVEST_IN_THE_FUTURE`,
   on by default via the `prompt_invest_future_enabled` model-tuning floor: the framework's one cross-domain
@@ -166,8 +164,8 @@ Capabilities rather than standing as its own section.
     debugging mindset, opt-in by adding `meiva_code_workflow` to
     `system_prompt_extra` on the agent slices.
     Coding-specific, so it is owned by the feature rather than the core prompt.
-- **Efficient long-running operation** — core `_long_running_operation_section`
-  covers idle wakes, scheduled scripts, background commands and durable progress.
+- **Working across turns** — `guidelines.py:_WORKING_ACROSS_TURNS`: when to go on and when to end the
+  turn, looking for an existing owner first, and scripts for mechanical checks.
 - **Agent-to-agent communication** — Fleet's `fleet_self_section` covers peer
   messaging, one reporter per milestone and delegated handoff.
 
@@ -375,7 +373,7 @@ Dimensions the upstream prompts cover that Meiva's is silent on, classified.
 |-----------|----------|--------|
 | Progress narration / interleaved updates | Meiva core (always-on milestone policy) | ✅ `guidelines.py` |
 | Tone / candor toward the user (honesty over flattery, directness, no condescension) | Meiva core (Gemini model or Codex harness) | ✅ `guidelines.py` |
-| Output conciseness + final-answer shape (don't dump files, reference paths) | Meiva core | ✅ `guidelines.py` |
+| Reply length + final-answer shape (answer first, detail in files) | Meiva core | ✅ `guidelines.py` |
 | Verify-before-claiming-done (run the narrow test, then widen) | `meiva_code` | ✅ `coding_tools_section` preamble |
 | Editing discipline (minimal focused diffs, comment-only-when-why, don't revert working-tree changes) | — | ❌ dropped — the model already self-applies these, and Meiva rarely edits a human-authored working tree; not worth prompt weight |
 | Caution before irreversible / outward-facing actions; external-send = publishing | Meiva core | ✅ `guidelines.py` (the two combined) |
@@ -404,22 +402,14 @@ Dimensions the upstream prompts cover that Meiva's is silent on, classified.
 Every behavioral section above is a `bool` config toggle (the `prompt_*_enabled`
 settings), so each can be switched off on its own.
 
-### Shared user context
+### The files an Agent keeps in its workspace
 
-The workspace guidance explains that `to_user.md` is continuously displayed beside messages.
-Markdown links may refer to relative, absolute or home-relative files on the agent's machine;
-Meiva serves those references without a publication step. Legacy HTML context must be
-rewritten into Markdown. Only Markdown, images and videos render; HTML files must
-not be used for user interaction or reports. Normal Markdown links (`[label](path-or-url)`)
-are directly clickable in every user-visible surface, including conversation messages
-and `to_user.md`.
-It imposes no document schema. The agent-ID context note includes the current file
-contents when a context is created or compacted.
-Invalid or unreadable documents produce a repair note rather than preventing the
-agent from starting. The workspace-section switch gates both guidance and loading.
+`base/agents/prompt/note_text.py:workspace_files_text` says what `to_user.md` and `to_do_better.md` are
+for. The Meta-Harness puts it in the standing context of every harness, with what `to_user.md` says
+now, and in the instructions of the MCP server a bridged session connects to. After a compaction the
+first line asks the Agent to compare the document with its work.
 
-A soft limit nudges maintenance without a schema: the prompt states
-`to_user_soft_limit_words` (1500 by default, counted CJK-aware) and points at carrying detail in
-linked files: links and images in the panel render for the user like a normal Markdown
-editor, so a report or an image can live in its own file. Nothing is blocked,
-rewritten or truncated.
+A document that is missing, empty or unreadable is reported as such and stops nothing. The document has
+no schema. Its soft limit is `to_user_soft_limit_words` (1500 by default, counted CJK-aware); nothing is
+blocked, rewritten or truncated. `workspace_in_system_prompt` switches the text and the content together.
+Only Markdown, images and videos render, and links may be relative, absolute or home-relative.

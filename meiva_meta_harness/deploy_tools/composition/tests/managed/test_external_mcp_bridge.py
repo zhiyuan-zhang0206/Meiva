@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
 from pydantic import TypeAdapter
 
+from base.agents.prompt.note_text import workspace_files_text
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_BINDINGS,
@@ -977,6 +978,11 @@ async def _exercise_local_sessions(
     listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     # The gateway bearer the client carries by default is not a local session's token.
     assert (await client.post("/mcp/local", json=listing)).status_code == 401
+    ask = {**listing, "method": "initialize"}
+    hello = await client.post("/mcp/local", headers=_LOCAL_AUTH, json=ask)
+    told = str(_OBJ.validate_python(hello.json()["result"])["instructions"])
+    # Claude Code cuts longer instructions.
+    assert workspace_files_text(soft_limit_words=1500) in told and len(told) <= 2048
     first, second = await _claim_two_sessions(client, registered)
     writes = bridge.writes
     scope = await _exchange_one_message(client, bridge, first, second)
