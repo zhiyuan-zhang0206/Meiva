@@ -295,6 +295,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of node schedules API across agent_host, host_db, and browser_http",
     ),
+    "tests/integration/browser_http/test_node_script_schedule_create.py": (
+        "integration",
+        "real-process proof that only the CLI registers a machine script, across the CLI, agent_host, peers, /mcp and browser_http",
+    ),
     "tests/integration/browser_http/test_node_status.py": (
         "integration",
         "real-process proof of node status and usage API across agent_host, host_db, and browser_http",

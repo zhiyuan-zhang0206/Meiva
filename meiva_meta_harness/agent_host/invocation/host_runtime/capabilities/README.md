@@ -122,6 +122,9 @@ state to the rows.
   trigger validation, first fire) and the wire dict a stored row is answered
   with. It touches the schedule engine's types, so it is not part of the
   strict decisions.
+- `script_schedules.py` answers `meiva schedules create`, the only way to register a script of the
+  machine itself. The Host mounts it on its control listener alone (loopback, local token). It is
+  not in the operation table, so no socket, `/mcp`, web or peer route reaches it.
 - `reads.py` (strict) shapes the memory hits a search answers with and walks the
   birth chain from the recorded birth parents. A cycle, or a chain deeper than
   `BORN_CHAIN_MAX_DEPTH`, raises.

@@ -29,7 +29,8 @@ groups are enumerated in [CLI User Surfaces](user-surfaces/user-surfaces.md).
 
 `meiva schedules` is a thin client of the host API's `/api/schedules` surface
 (`ls`, `get`, `start`, `stop`, `run-now`, `delete`, `runs`, `logs`), connected the
-same way as `meiva agents`.
+same way as `meiva agents`. `meiva schedules create` instead speaks to the local Agent Host's
+own loopback listener, the only entrance that registers a script on a machine.
 
 Package acquisition is separate and has no cluster effects:
 [Locked Python Installation](python-install.md).

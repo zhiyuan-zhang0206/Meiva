@@ -39,6 +39,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule
     run_schedule_engine,
     script_launch,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.script_schedules import (
+    CREATE_SCRIPT_ROUTE,
+    script_creator,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.capability import (
     UserAccess,
     UserLabels,
@@ -233,7 +237,7 @@ async def _reconcile_builtins(
         reconcile_builtins_at_start,
         writes,
         builtins,
-        timezone=process.system_timezone if isinstance(process.system_timezone, str) else None,
+        timezone=process.timezone_name,
         now=process.clock.now(),
     )
     return builtins
@@ -621,7 +625,7 @@ async def _run_live_services(
             claim_alias=alias_sync.claim_alias,
             delivery=delivery_service,
             schedule_engine=engine,
-            default_timezone=_timezone_name(process),
+            default_timezone=process.timezone_name,
             birth_service=birth_service,
             projection=harness.projection,
             loop=asyncio.get_running_loop(),
@@ -744,8 +748,14 @@ async def _run_live_services(
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
             # The move command answers as a stream, so it is not one of the bytes routes.
-            extra_routes={**extra_routes, **moves.local_route()},
-            body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
+            extra_routes={
+                **extra_routes,
+                **moves.local_route(),
+                CREATE_SCRIPT_ROUTE: script_creator(engine, sched_service, process.timezone_name),
+            },
+            body_limits=dict.fromkeys(
+                (("POST", RUNTIME_CONFIGURE_PATH), CREATE_SCRIPT_ROUTE), RESTART_REQUEST_LIMIT
+            ),
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         local_conversation = LocalConversation(
@@ -954,10 +964,6 @@ def _relay_conversation(
     op_relay: UserRelay | None, local_conversation: LocalConversation
 ) -> ConversationEndpoint | None:
     return None if op_relay is None else ConversationEndpoint(op_relay, local_conversation)
-
-
-def _timezone_name(process: HostProcess) -> str | None:
-    return process.system_timezone if isinstance(process.system_timezone, str) else None
 
 
 def _updating_browser(process: HostProcess, quiesce: QuiesceGate) -> BrowserListenerConfig | None:

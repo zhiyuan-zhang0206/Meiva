@@ -3,7 +3,8 @@
 # (meiva_meta_harness/browser_http/schedules.py). Every schedule is addressed by the key the
 # listing prints, the Node's own `schedule_key`; the shared contract owns its format and parse
 # (`HostScheduleTarget.from_key`), and the gateway forwards each verb to the host that owns it.
-# Creating or editing a schedule is the host's declarative definition, not a verb here.
+# Only `create` does not go through the gateway: it leaves a script, which is arbitrary code, on this
+# machine, so it speaks to the local Agent Host's own loopback listener.
 
 from __future__ import annotations
 
@@ -11,12 +12,16 @@ import argparse
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from base.host.boundary.options import options
+from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import (
+    HOST_SCHEDULES_CREATE_PATH,
+)
 from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleEntry,
     HostSchedulesSnapshot,
@@ -24,7 +29,11 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     ScheduleLogsView,
     ScheduleRunView,
 )
-from meiva_meta_harness.cli.commands.agents.node_client import GATEWAY_TIMEOUT_S, open_node_gateway
+from meiva_meta_harness.cli.commands.agents.node_client import (
+    GATEWAY_TIMEOUT_S,
+    open_host_control,
+    open_node_gateway,
+)
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
 _ERROR_CELL = 160
@@ -173,6 +182,43 @@ class _LogsOptions:
     lines: int
 
 
+@dataclass(frozen=True)
+class _CreateOptions:
+    script: Path
+    name: str
+    description: str | None
+    every: int | None
+    cron: str | None
+    at: str | None
+    timezone: str | None
+    timeout: int | None
+    host_config: Path
+
+
+def _create_request(opts: _CreateOptions) -> dict[str, object]:
+    fields: dict[str, object | None] = {
+        "name": opts.name,
+        "script": opts.script.expanduser().read_text(encoding="utf-8"),
+        "trigger_kind": "at"
+        if opts.at is not None
+        else "cron"
+        if opts.cron is not None
+        else "every",
+        "interval_seconds": opts.every,
+        "cron_expr": opts.cron,
+        "run_at": opts.at,
+        "timezone": opts.timezone,
+        "timeout_seconds": opts.timeout,
+        "description": opts.description,
+    }
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+def _create(client: httpx.Client, request: dict[str, object]) -> None:
+    resp = _checked(client.post(HOST_SCHEDULES_CREATE_PATH, json=request))
+    print_schedule(HostScheduleEntry.model_validate_json(resp.content))
+
+
 def _command(args: argparse.Namespace, verb: _Verb) -> Callable[[httpx.Client], None]:
     match verb:
         case "ls":
@@ -200,15 +246,35 @@ def h_schedules(args: argparse.Namespace) -> int:
     return run_schedules(args, open_node_gateway)
 
 
+def h_create(args: argparse.Namespace) -> int:
+    opts = options(args, _CreateOptions)
+
+    def create() -> None:
+        request = _create_request(opts)
+        with open_host_control(opts.host_config) as client:
+            _create(client, request)
+
+    return _reported(create)
+
+
 # meiva:note
 # Run one parsed `meiva schedules` verb against the gateway `gateway` opens from the connection the
 # entry bound (the discovered local token).
 def run_schedules(args: argparse.Namespace, gateway: NodeGateway) -> int:
     connection = options(args, _Connection)
-    try:
+
+    def call() -> None:
         command = _command(args, connection.schedules_cmd)
         with gateway(connection.node_connection) as client:
             command(client)
+
+    return _reported(call)
+
+
+def _reported(call: Callable[[], None]) -> int:
+    """The exit status of `call`, with the reason of a failure on stderr."""
+    try:
+        call()
     except ValidationError:
         print(
             "meiva schedules: invalid schedule key, host configuration or response",

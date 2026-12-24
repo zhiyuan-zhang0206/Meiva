@@ -42,9 +42,11 @@ beside the log. Its one engine, triggers, catch-up and overrun rules stay as the
 - **Moves.** The host ends the agent's running scripts before it freezes the agent. The schedule
   and its directory move with the workspace and go on at the target. Hiding an agent changes
   nothing.
-- **Who can create one.** Only an agent's own process on the host, through the SDK. A script is
+- **Who can create one.** An agent's schedule: only its own process on the host, through the SDK. A script is
   arbitrary code, so the `/mcp` contract has no `script` field and refuses unknown ones, and the
-  web has no route that creates a schedule. `/mcp` is not shown script text either.
+  web has no route that creates a schedule. `/mcp` is not shown script text either. A script of
+  the machine itself is registered with `meiva schedules create`, through the Agent Host's control
+  listener: loopback, with the local token, and served neither to the web nor to other hosts.
 
 Of the old parameters, these stay out:
 

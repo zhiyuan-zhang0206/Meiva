@@ -13,6 +13,7 @@ exports = ["node_fixture.py", "node_user_fixture.py"]
 "test_node_user_relay_process.py" = ["node_fixture.py", "node_user_fixture.py"]
 "test_node_user_schedules_process.py" = ["node_fixture.py", "node_user_fixture.py"]
 "test_node_schedules.py" = ["node_fixture.py"]
+"test_node_script_schedule_create.py" = ["node_fixture.py"]
 "test_node_status.py" = ["node_fixture.py"]
 "test_node_work_steps_process.py" = ["node_fixture.py", "node_user_fixture.py"]
 

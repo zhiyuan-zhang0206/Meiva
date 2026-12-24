@@ -125,3 +125,7 @@ meiva agents send 42 "Check in" --source user --client-message-id check-in-01
   `/api/schedules`, connected the same way as `meiva agents`. Every verb but `ls` takes the
   `host:scope:scope_agent:id` key that `ls` prints; `delete` removes the schedule. `ls` reports
   on stderr each unreachable host and each scope it could not list, with the reason.
+- `meiva schedules create SCRIPT --name NAME (--every SECONDS | --cron EXPR | --at TIME)`: run a
+  Python script on this machine on a schedule. The host keeps a copy of the text. The script runs
+  as `machine-schedule:<host>`, and a script is arbitrary code, so no web page, `/mcp` client or
+  other host can create one.
