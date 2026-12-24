@@ -28,7 +28,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 
 from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.content import ContentBlock, content_blocks, message_content
-from meiva_harness.lm.usage_reading import usage_of
+from meiva_harness.lm.usage_reading import usage_of, usage_record
 
 # meiva:note
 # `response_metadata` key on an AI reply whose provider dropped earlier thinking from the request it
@@ -91,7 +91,7 @@ def reasoning_tokens(message: AIMessage) -> int:
     usage = usage_of(message)
     if isinstance(usage, UsageReading) and usage.tokens_reasoning:
         return usage.tokens_reasoning
-    if not message.usage_metadata:
+    if usage_record(message) is None:
         return 0
     chars = count_thinking_chars(message_content(message))
     return max(1, chars // 3) if chars else 0

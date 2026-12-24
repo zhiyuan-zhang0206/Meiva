@@ -1,41 +1,183 @@
-"""Keep a provider's usage report apart from the reply it arrives with.
+"""Take what a provider bills out of its wire frames, so that no SDK ever parses it.
 
-Every SDK decodes usage in the same step as the reply, so a count of the wrong type raises out of
-the conversion and takes a finished answer with it. The functions here sit on the step where an SDK
-hands over decoded JSON. Usage that is malformed, lacks its input or output count or contradicts
-itself is logged as the provider sent it and replaced by `_UNREADABLE`, which every SDK converts and
-no reader accepts as a count (`token_count`). The reply is then complete and its call is unpriced
-(`bad_usage`). Nothing else in the payload is touched: a malformed reply still fails.
+An SDK decodes usage in the same step as the reply, and a report it cannot convert costs the whole
+reply. Each `*_client_for` here derives a client for one call that shares the connections of the
+model's own. Where it hands over decoded JSON, it takes the usage and the service receipt out of each
+frame, passes on the rest untouched, and gives the parts to that call's `UsageReport`. The report
+joins them as each protocol means them and reads them once (`read_usage`).
+
+| Protocol | Usage arrives | How the parts join |
+| --- | --- | --- |
+| Chat Completions | on the last chunk; Moonshot: on its choice | the last one counts |
+| Responses | on the response, in the terminal event | the last one counts |
+| Anthropic | on `message_start`, then on `message_delta` | a field of a later one replaces the earlier |
+| Gemini | on every chunk, cumulative | the last one counts |
+
+A reading needs an input and an output count that are given and valid. These fields may be absent:
+
+| Field | Meaning when absent | Evidence |
+| --- | --- | --- |
+| Any total | nothing: it is never read, vendors differ in what it includes | |
+| Chat Completions `prompt_tokens_details`, `completion_tokens_details` and their counts | not metered | `openai/types/completion_usage.py`: `Optional` |
+| Responses `input_tokens_details`, `output_tokens_details` and their counts | not metered | required in `openai/types/responses/response_usage.py`; DeepSeek's endpoint is not known to send all of them |
+| Anthropic cache counts, `cache_creation`, `output_tokens_details` | none | `anthropic/types/usage.py`: `Optional` |
+| Anthropic `input_tokens` on `message_delta` | as on `message_start` | `anthropic/types/message_delta_usage.py`: `Optional`, cumulative |
+| Gemini `thoughtsTokenCount` or `candidatesTokenCount`, not both | none of that kind | `google/genai/types.py`: "if applicable"; a reply can be all thought or have none |
+| Gemini `cachedContentTokenCount`, `toolUsePromptTokenCount` | none | `google/genai/types.py`: `Optional` |
+
+`output_tokens` on Anthropic's `message_start` counts a reply that has only begun, so it is left out:
+without the final count there is no reading.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from typing import Protocol, TypeGuard, runtime_checkable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import Protocol, Self, TypeGuard
 
-from base.host.boundary.json_values import is_object_dict, is_object_list, token_count
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.log import logger
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import ReportedCounts, added, read_usage
+from meiva_harness.lm.usage_reading import reading_kwargs
 
-# meiva:note
-# LangChain adds up the usage of a stream's chunks. This is far below any real count, so a sum that
-# includes it stays negative and cannot turn back into a plausible number.
-_UNREADABLE = -(2**53)
+type _Frame = dict[str, object]
+type _Counts = Callable[[Mapping[str, object]], ReportedCounts]
 
-_UNREADABLE_USAGE: dict[str, object] = {
-    "prompt_tokens": _UNREADABLE,
-    "completion_tokens": _UNREADABLE,
-    "input_tokens": _UNREADABLE,
-    "output_tokens": _UNREADABLE,
-}
-# meiva:note
-# langchain-google-genai drops usage whose counts do not add up to more than zero, so the total
-# outweighs the prompt count.
-_UNREADABLE_GEMINI_USAGE: dict[str, object] = {
-    "promptTokenCount": _UNREADABLE,
-    "totalTokenCount": 1 - _UNREADABLE,
-}
+
+def _part(usage: Mapping[str, object], group: str, name: str) -> object:
+    """`usage[group][name]`, or None when either is absent. A malformed group is returned itself, so
+    that it fails the check of the count."""
+    details = usage.get(group)
+    return details.get(name) if is_object_dict(details) else details
+
+
+def _chat_counts(usage: Mapping[str, object]) -> ReportedCounts:
+    cached = _part(usage, "prompt_tokens_details", "cached_tokens")
+    return ReportedCounts(
+        tokens_in=usage.get("prompt_tokens"),
+        tokens_out=usage.get("completion_tokens"),
+        tokens_reasoning=_part(usage, "completion_tokens_details", "reasoning_tokens"),
+        # Moonshot gives it beside the other counts.
+        cache_read=usage.get("cached_tokens") if cached is None else cached,
+        cache_write=_part(usage, "prompt_tokens_details", "cache_write_tokens"),
+    )
+
+
+def _responses_counts(usage: Mapping[str, object]) -> ReportedCounts:
+    return ReportedCounts(
+        tokens_in=usage.get("input_tokens"),
+        tokens_out=usage.get("output_tokens"),
+        tokens_reasoning=_part(usage, "output_tokens_details", "reasoning_tokens"),
+        cache_read=_part(usage, "input_tokens_details", "cached_tokens"),
+        cache_write=_part(usage, "input_tokens_details", "cache_write_tokens"),
+    )
+
+
+def _anthropic_counts(usage: Mapping[str, object]) -> ReportedCounts:
+    # meiva:note
+    # `input_tokens` leaves out what was read from and written to the cache.
+    read = usage.get("cache_read_input_tokens")
+    written = usage.get("cache_creation_input_tokens")
+    short = _part(usage, "cache_creation", "ephemeral_5m_input_tokens")
+    long = _part(usage, "cache_creation", "ephemeral_1h_input_tokens")
+    timed = added(0, short, long)
+    return ReportedCounts(
+        tokens_in=added(usage.get("input_tokens"), read, timed or written),
+        tokens_out=usage.get("output_tokens"),
+        tokens_reasoning=_part(usage, "output_tokens_details", "thinking_tokens"),
+        cache_read=read,
+        cache_write_5m=short,
+        cache_write_1h=long,
+        cache_write=written,
+    )
+
+
+def _gemini_counts(usage: Mapping[str, object]) -> ReportedCounts:
+    answer, thoughts = usage.get("candidatesTokenCount"), usage.get("thoughtsTokenCount")
+    cached = usage.get("cachedContentTokenCount")
+    return ReportedCounts(
+        tokens_in=added(usage.get("promptTokenCount"), usage.get("toolUsePromptTokenCount")),
+        tokens_out=None if answer is None and thoughts is None else added(0, answer, thoughts),
+        tokens_reasoning=thoughts,
+        cache_read=0 if cached is None else cached,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Billing:
+    """What one frame says about billing. `amends`: its fields replace those of earlier frames one by
+    one; otherwise it replaces them as a whole."""
+
+    usage: object
+    counts: _Counts
+    service: object = None
+    amends: bool = False
+
+
+class UsageReport:
+    """The usage report of one model call, put together from its frames."""
+
+    def __init__(self) -> None:
+        self._last: _Billing | None = None
+        self._service: str | None = None
+
+    def add(self, part: _Billing) -> None:
+        if isinstance(part.service, str):
+            self._service = part.service
+        usage, last = part.usage, self._last
+        if usage is None:
+            return
+        if part.amends and is_object_dict(usage) and last and is_object_dict(last.usage):
+            usage = last.usage | {key: value for key, value in usage.items() if value is not None}
+        self._last = _Billing(usage, part.counts)
+
+    def kwargs(self) -> dict[str, object]:
+        """The `additional_kwargs` that keep the reading on the reply; none without a report."""
+        if self._last is None:
+            return {}
+        usage = self._last.usage
+        reading = (
+            read_usage(usage, self._last.counts(usage))
+            if is_object_dict(usage)
+            else Unpriced("bad_usage", f"the usage report is not an object: {usage!r}")
+        )
+        return reading_kwargs(reading, service=self._service)
+
+
+def _without(frame: _Frame, *keys: str) -> _Frame:
+    return {key: value for key, value in frame.items() if key not in keys}
+
+
+def _take_openai(frame: _Frame, report: UsageReport) -> _Frame:
+    response = frame.get("response")
+    if is_object_dict(response):
+        rest = _take_openai({**response, "object": "response"}, report)
+        return {**frame, "response": rest}
+    counts = _responses_counts if frame.get("object") == "response" else _chat_counts
+    report.add(_Billing(frame.get("usage"), counts, service=frame.get("service_tier")))
+    rest = _without(frame, "usage", "service_tier")
+    choices = rest.get("choices")
+    if is_object_list(choices):
+        rest["choices"] = [
+            _take_openai(choice, report) if is_object_dict(choice) else choice for choice in choices
+        ]
+    return rest
+
+
+def _take_anthropic(frame: _Frame, report: UsageReport) -> _Frame:
+    message = frame.get("message")
+    if is_object_dict(message):
+        begun = message.get("usage")
+        if is_object_dict(begun):
+            message = {**message, "usage": _without(begun, "output_tokens")}
+        return {**frame, "message": _take_anthropic(message, report)}
+    usage = frame.get("usage")
+    speed = usage.get("speed") if is_object_dict(usage) else None
+    report.add(_Billing(usage, _anthropic_counts, service=speed, amends=True))
+    return _without(frame, "usage")
+
 
 _DECODE = "_process_response_data"
 
@@ -44,182 +186,88 @@ class _Decode(Protocol):
     def __call__(self, *, data: object, cast_to: object, response: object) -> object: ...
 
 
-class _HasBody(Protocol):
-    body: str | None
-
-
 def _is_decode(fn: object) -> TypeGuard[_Decode]:
     return callable(fn)
 
 
-def _counts_readable(usage: dict[str, object]) -> bool:
-    for key, value in usage.items():
-        if value is None:
-            continue
-        if key.endswith(("_tokens", "okenCount")):
-            if token_count(value) is None:
-                return False
-        elif key.endswith("_details") or key == "cache_creation":
-            if not is_object_dict(value) or not _counts_readable(value):
-                return False
-        elif key.endswith("TokensDetails") and not (
-            is_object_list(value)
-            and all(is_object_dict(item) and _counts_readable(item) for item in value)
-        ):
-            return False
-    return True
+class _SdkClient(Protocol):
+    """What the clients of the OpenAI and Anthropic SDKs share."""
+
+    def with_options(self) -> Self: ...
 
 
-def _first(usage: dict[str, object], *keys: str) -> int | None:
-    return next((count for key in keys if (count := token_count(usage.get(key))) is not None), None)
-
-
-def _readable(usage: object) -> bool:
-    # meiva:note
-    # What the SDKs hide has to be seen here: they read an absent input or output count as zero,
-    # and langchain-anthropic drops the total of cache writes when their lifetimes are given.
-    if not is_object_dict(usage) or not _counts_readable(usage):
-        return False
-    into = _first(usage, "input_tokens", "prompt_tokens")
-    out = _first(usage, "output_tokens", "completion_tokens")
-    if into is None or out is None:
-        return False
-    lifetimes = usage.get("cache_creation")
-    timed = sum(
-        token_count(count) or 0
-        for count in (lifetimes.values() if is_object_dict(lifetimes) else ())
-    )
-    return not timed or _first(usage, "cache_creation_input_tokens") in (None, 0, timed)
-
-
-def _readable_gemini(usage: object, *, finished: bool) -> bool:
-    # meiva:note
-    # Counts grow over a stream, and an early chunk can come before any output is counted.
-    if not is_object_dict(usage) or not _counts_readable(usage):
-        return False
-    out = _first(usage, "candidatesTokenCount", "thoughtsTokenCount")
-    return _first(usage, "promptTokenCount") is not None and (out is not None or not finished)
-
-
-def _without_bad_total(usage: object, key: str) -> object:
-    # meiva:note
-    # Nothing here uses a total, and vendors differ in what it includes. It must only not break the
-    # conversion, so one that is no count is left out.
-    if not is_object_dict(usage) or token_count(usage.get(key)) is not None:
-        return usage
-    return {name: value for name, value in usage.items() if name != key}
-
-
-def _finished(payload: dict[str, object]) -> bool:
-    candidates = payload.get("candidates")
-    return is_object_list(candidates) and any(
-        is_object_dict(candidate) and candidate.get("finishReason") for candidate in candidates
-    )
-
-
-def _warn(usage: object) -> None:
-    logger.warning(
-        "[llm usage] the provider's usage cannot be read as token counts: {usage!r}",
-        event="llm_usage_unreadable",
-        usage=usage,
-    )
-
-
-def mark_unreadable_usage(payload: object) -> object:
-    """`payload`, one decoded OpenAI or Anthropic response or stream event, with its usage either
-    readable or marked. Usage sits on the payload, on the `response` or `message` an event wraps, or
-    on a choice (Moonshot)."""
-    if not is_object_dict(payload):
-        return payload
-    marked = dict(payload)
-    if marked.get("usage") is not None:
-        usage = _without_bad_total(marked["usage"], "total_tokens")
-        if not _readable(usage):
-            _warn(marked["usage"])
-            usage = _UNREADABLE_USAGE
-        marked["usage"] = usage
-    for key in ("response", "message"):
-        if is_object_dict(marked.get(key)):
-            marked[key] = mark_unreadable_usage(marked[key])
-    choices = marked.get("choices")
-    if is_object_list(choices):
-        marked["choices"] = [mark_unreadable_usage(choice) for choice in choices]
-    return marked
-
-
-def _mark_gemini_body(response: _HasBody) -> _HasBody:
-    payload = object_of(json.loads, response.body) if response.body else None
-    if is_object_dict(payload):
-        reported = payload.get("usageMetadata")
-        usage = _without_bad_total(reported, "totalTokenCount")
-        if usage is not None and not _readable_gemini(usage, finished=_finished(payload)):
-            _warn(reported)
-            usage = _UNREADABLE_GEMINI_USAGE
-        if usage is not reported:
-            response.body = json.dumps({**payload, "usageMetadata": usage})
-    return response
-
-
-def keep_usage_apart[ClientT](client: ClientT) -> ClientT:
-    """Mark unreadable usage in everything this OpenAI or Anthropic SDK client decodes."""
-    decode = object_of(getattr, client, _DECODE)
+def _client_for[ClientT: _SdkClient](
+    client: ClientT, report: UsageReport, take: Callable[[_Frame, UsageReport], _Frame]
+) -> ClientT:
+    derived = client.with_options()
+    decode = object_of(getattr, derived, _DECODE)
     if not _is_decode(decode):
         raise TypeError(f"{type(client).__name__}.{_DECODE} is not callable")
 
-    def decode_marked(*, data: object, cast_to: object, response: object) -> object:
-        return decode(data=mark_unreadable_usage(data), cast_to=cast_to, response=response)
+    def decode_rest(*, data: object, cast_to: object, response: object) -> object:
+        rest = take(data, report) if is_object_dict(data) else data
+        return decode(data=rest, cast_to=cast_to, response=response)
 
-    setattr(client, _DECODE, decode_marked)
-    return client
-
-
-class _OpenAIModel(Protocol):
-    root_client: object
-    root_async_client: object
+    setattr(derived, _DECODE, decode_rest)
+    return derived
 
 
-def openai_usage_apart[ModelT: _OpenAIModel](model: ModelT) -> ModelT:
-    """Apply `keep_usage_apart` to both clients of a LangChain OpenAI-protocol model."""
-    for client in (model.root_client, model.root_async_client):
-        if client is not None:
-            keep_usage_apart(client)
-    return model
+def openai_client_for[ClientT: _SdkClient](client: ClientT, report: UsageReport) -> ClientT:
+    return _client_for(client, report, _take_openai)
 
 
-@runtime_checkable
+def anthropic_client_for[ClientT: _SdkClient](client: ClientT, report: UsageReport) -> ClientT:
+    return _client_for(client, report, _take_anthropic)
+
+
+class _HasBody(Protocol):
+    body: str | None
+
+
 class _GeminiApi(Protocol):
-    request: Callable[..., _HasBody]
-    async_request: Callable[..., Awaitable[_HasBody]]
-    request_streamed: Callable[..., Iterator[_HasBody]]
-    async_request_streamed: Callable[..., Awaitable[AsyncIterator[_HasBody]]]
+    """What the SDK's `Models` and `AsyncModels` use of an API client."""
+
+    vertexai: bool | None
+
+    @property
+    def _verify_response(self) -> Callable[..., None]: ...
+    @property
+    def request(self) -> Callable[..., _HasBody]: ...
+    @property
+    def async_request(self) -> Callable[..., Awaitable[_HasBody]]: ...
+    @property
+    def request_streamed(self) -> Callable[..., Iterator[_HasBody]]: ...
+    @property
+    def async_request_streamed(self) -> Callable[..., Awaitable[AsyncIterator[_HasBody]]]: ...
 
 
-def gemini_usage_apart(api: object) -> None:
-    """Mark unreadable usage in every response body this Gemini API client returns, before the SDK
-    validates the whole response at once."""
-    if not isinstance(api, _GeminiApi):
-        raise TypeError(f"{type(api).__name__} is not a Gemini API client")
-    request, async_request = api.request, api.async_request
-    request_streamed, async_request_streamed = api.request_streamed, api.async_request_streamed
+class ReportingGeminiApi:
+    """`api` for one call: its responses come without usage, which goes to `report`."""
 
-    def marked(*args: object, **kwargs: object) -> _HasBody:
-        return _mark_gemini_body(request(*args, **kwargs))
+    def __init__(self, api: _GeminiApi, report: UsageReport) -> None:
+        self._api = api
+        self._report = report
+        self.vertexai = api.vertexai
+        self._verify_response = api._verify_response
 
-    async def async_marked(*args: object, **kwargs: object) -> _HasBody:
-        return _mark_gemini_body(await async_request(*args, **kwargs))
+    def _take(self, response: _HasBody) -> _HasBody:
+        payload = object_of(json.loads, response.body) if response.body else None
+        if is_object_dict(payload):
+            self._report.add(_Billing(payload.get("usageMetadata"), _gemini_counts))
+            response.body = json.dumps(_without(payload, "usageMetadata"))
+        return response
 
-    def marked_stream(*args: object, **kwargs: object) -> Iterator[_HasBody]:
-        for response in request_streamed(*args, **kwargs):
-            yield _mark_gemini_body(response)
+    def request(self, *args: object, **kwargs: object) -> _HasBody:
+        return self._take(self._api.request(*args, **kwargs))
 
-    async def async_marked_stream(*args: object, **kwargs: object) -> AsyncIterator[_HasBody]:
-        stream = await async_request_streamed(*args, **kwargs)
+    async def async_request(self, *args: object, **kwargs: object) -> _HasBody:
+        return self._take(await self._api.async_request(*args, **kwargs))
 
-        async def bodies() -> AsyncIterator[_HasBody]:
-            async for response in stream:
-                yield _mark_gemini_body(response)
+    def request_streamed(self, *args: object, **kwargs: object) -> Iterator[_HasBody]:
+        return map(self._take, self._api.request_streamed(*args, **kwargs))
 
-        return bodies()
-
-    api.request, api.async_request = marked, async_marked
-    api.request_streamed, api.async_request_streamed = marked_stream, async_marked_stream
+    async def async_request_streamed(
+        self, *args: object, **kwargs: object
+    ) -> AsyncIterator[_HasBody]:
+        stream = await self._api.async_request_streamed(*args, **kwargs)
+        return (self._take(response) async for response in stream)

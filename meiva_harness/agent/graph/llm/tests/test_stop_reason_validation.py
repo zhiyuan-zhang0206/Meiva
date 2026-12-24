@@ -4,14 +4,16 @@ import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.messages.tool import tool_call_chunk
 
+from base.lm.usage.reading import UsageReading
 from base.paths import meiva_home
-from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
+from meiva_harness.agent.graph.llm_stream.chunk import fold_chunks, validate_stop_reason
 from meiva_harness.agent.llm.errors import (
     LLMStreamCorruptedError,
     LLMStreamTruncatedError,
     LLMStreamUnexpectedStopReasonError,
 )
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 def test_validate_raises_on_max_tokens() -> None:
@@ -61,7 +63,7 @@ def test_a_tool_call_that_cannot_be_parsed_is_corrupt_whatever_the_reason(beside
         response_metadata={"model_provider": "openai", "status": "completed"},
     )
     with pytest.raises(LLMStreamCorruptedError, match="execute_code"):
-        assemble_final_message([chunk], catalog=build_model_catalog(home=meiva_home()))
+        validate_stop_reason(fold_chunks([chunk]), catalog=build_model_catalog(home=meiva_home()))
 
 
 def test_validate_passes_on_tool_use_with_tool_calls() -> None:
@@ -86,21 +88,16 @@ def test_gemini_max_tokens_truncated() -> None:
     msg = AIMessage(
         content="",
         response_metadata={"model_provider": "google_genai", "finish_reason": "MAX_TOKENS"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
     with pytest.raises(LLMStreamTruncatedError):
         validate_stop_reason(msg, catalog=build_model_catalog(home=meiva_home()))
 
 
-def test_a_whole_reply_without_usage_is_kept_and_a_cut_one_is_not() -> None:
+def test_the_terminal_reason_alone_tells_a_whole_reply_from_a_cut_one() -> None:
     catalog = build_model_catalog(home=meiva_home())
     whole = {"model_provider": "openai", "finish_reason": "stop"}
-    reply = assemble_final_message(
-        [AIMessageChunk(content="hello", response_metadata=whole)], catalog=catalog
-    )
-    assert (reply.text, reply.usage_metadata) == ("hello", None)
+    validate_stop_reason(AIMessage(content="hello", response_metadata=whole), catalog=catalog)
+    cut = AIMessage(content="hel", response_metadata={"model_provider": "openai"})
     with pytest.raises(LLMStreamCorruptedError, match="terminal reason missing"):
-        assemble_final_message(
-            [AIMessageChunk(content="hel", response_metadata={"model_provider": "openai"})],
-            catalog=catalog,
-        )
+        validate_stop_reason(cut, catalog=catalog)

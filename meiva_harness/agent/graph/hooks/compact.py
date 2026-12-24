@@ -178,24 +178,26 @@ async def generate_summary(
         )
     )
     compaction_input = [*system_head, *content_msgs, instruction]
-    response = await stream_message(llm, compaction_input, agent=slices, catalog=catalog)
     model = slices.brain.llm_model
-    if isinstance(model, str) and model:
+
+    # meiva:note
+    # The compaction call is an agent's own spend, and the row carries that agent: this
+    # process serves several agents, so the ambient identity is None here and a row that
+    # falls back to it is `unattributed`.
+    async def book(reply: AIMessage) -> None:
         from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
 
-        # meiva:note
-        # The compaction call is an agent's own spend, and the row carries that agent: this
-        # process serves several agents, so the ambient identity is None here and a row that
-        # falls back to it is `unattributed`.
         await asyncio.to_thread(
             log_usage_from_message,
-            response,
+            reply,
             model=model,
             usage_kind="agent",
             options=UsageOptions(for_agent_id=agent_id, source="compaction", stamp_message=True),
             catalog=catalog,
             now=now(),
         )
+
+    response = await stream_message(llm, compaction_input, agent=slices, catalog=catalog, book=book)
     summary = response.text
     closing = closing_request_of(response, instruction)
     if not summary.strip():

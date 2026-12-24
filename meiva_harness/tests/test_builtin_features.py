@@ -23,9 +23,11 @@ from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.untyped import object_mapping
+from base.lm.usage.reading import UsageReading
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
+from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.process import run_harness
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
@@ -62,7 +64,7 @@ def _reply() -> AIMessageChunk:
     return AIMessageChunk(
         content=f"{DISPLAY_TO_USER}\nDone",
         response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
 
 
@@ -74,7 +76,7 @@ def _reads_then_replies(path: Path) -> ScriptedHarnessModel:
             {"name": "execute_code", "args": {"code": code}, "id": "read", "type": "tool_call"}
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
     return ScriptedHarnessModel(responses=[call, _reply()])
 

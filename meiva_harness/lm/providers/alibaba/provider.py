@@ -58,7 +58,6 @@ def build(ctx: BuildContext) -> BaseChatModel:
     Thinking on/off rides top-level `enable_thinking` via extra_body; there is
     no graded effort field on this endpoint (`qwen_extra_body`)."""
     from meiva_harness.lm.compat.openai_reasoning import ReasoningContentChatModel
-    from meiva_harness.lm.compat.provider_sdks.usage_frames import openai_usage_apart
 
     # Alibaba Cloud Model Studio (DashScope) serves Qwen on an OpenAI-compatible
     # endpoint with standard `Authorization: Bearer` auth. The host is the provider's
@@ -86,13 +85,13 @@ def build(ctx: BuildContext) -> BaseChatModel:
     # stream_usage sends `stream_options.include_usage`, without which the
     # stream carries no final usage frame — and DashScope reports its implicit
     # context-cache hits in that frame's `prompt_tokens_details.cached_tokens`,
-    # which langchain-openai maps onto usage_metadata's `cache_read` and the
+    # which the usage reading keeps as `cache_read` and the
     # cost ledger prices at the plugin's cache_read rate. Verified live
     # 2026-08-20 on both registered models: the streamed terminal frame does
     # carry the details object (cold call cached_tokens 0; warm repeat of a
     # ~2.7k-token prefix 2048 on max, 1664 on 27b), so the ledger reads a real
     # number rather than silently billing every turn as a full cache miss.
-    model = ReasoningContentChatModel(
+    return ReasoningContentChatModel(
         model=ctx.model,  # type: ignore[call-arg]
         api_key=api_key,  # type: ignore[arg-type]
         base_url=DASHSCOPE_BASE_URL,
@@ -101,7 +100,6 @@ def build(ctx: BuildContext) -> BaseChatModel:
         timeout=ctx.timeout,
         extra_body=extra_body or None,
     )
-    return openai_usage_apart(model)
 
 
 PROVIDER = ProviderContribution(

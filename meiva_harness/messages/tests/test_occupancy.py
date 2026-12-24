@@ -1,6 +1,9 @@
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import UsageReading
+from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.messages.occupancy import context_occupancy, last_input_tokens
 from meiva_harness.messages.token_estimate import estimate_message_tokens
 
@@ -8,9 +11,8 @@ from meiva_harness.messages.token_estimate import estimate_message_tokens
 def _reply(tokens_in: int | None) -> AIMessage:
     if tokens_in is None:
         return AIMessage(content="reply")
-    out = 9 if tokens_in else 0
-    usage = {"input_tokens": tokens_in, "output_tokens": out, "total_tokens": tokens_in + out}
-    return AIMessage.model_validate({"content": "reply", "usage_metadata": usage})
+    reading = UsageReading(tokens_in, 9) if tokens_in > 0 else Unpriced("bad_usage", "negative")
+    return AIMessage(content="reply", additional_kwargs=reading_kwargs(reading))
 
 
 _RESULT = HumanMessage(content="\u4e2d" * 1_000)
@@ -21,7 +23,7 @@ def test_the_newest_reading_is_the_occupancy() -> None:
     assert last_input_tokens(messages) == context_occupancy(messages) == 250
 
 
-@pytest.mark.parametrize("missing", [None, 0, -9])
+@pytest.mark.parametrize("missing", [None, -9])
 def test_a_reply_without_a_reading_adds_what_came_since_the_last_one(missing: int | None) -> None:
     messages: list[BaseMessage] = [_reply(100), _RESULT]
     for _ in range(3):

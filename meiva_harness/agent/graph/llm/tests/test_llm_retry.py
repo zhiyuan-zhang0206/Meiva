@@ -17,6 +17,7 @@ from langchain_core.runnables import RunnableConfig
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from meiva_harness.agent.graph.hooks.compact import CompactionFailedError
@@ -40,6 +41,7 @@ from meiva_harness.agent.llm.failure_text import model_failure_text
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -176,7 +178,7 @@ async def test_an_unparseable_tool_call_costs_one_model_call_and_tells_the_user(
         content="",
         tool_call_chunks=[tool_call_chunk(name="execute_code", args="not json", id="c", index=0)],
         response_metadata={"model_provider": "openai", "status": "completed"},
-        usage_metadata={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+        additional_kwargs=reading_kwargs(UsageReading(100, 10)),
     )
     unreached = [end_turn_chunk("must not execute")]
     model = ScriptedModel(scripts=[[broken], unreached])

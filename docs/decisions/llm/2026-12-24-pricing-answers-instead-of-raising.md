@@ -22,13 +22,16 @@ further on (context occupancy, the compaction anchor) each took the stored figur
   reply (`usage_of()`) and a CLI's record row both go through it. Prices, the ledger, context occupancy
   and the compaction anchor take the reading and check nothing themselves; without one, occupancy goes
   back to an earlier reading or an estimate.
-- **Usage is kept apart from the reply where the SDK decodes it.** `usage_frames.py` replaces that one
-  method on each SDK client (OpenAI, Anthropic, Gemini). It logs an unreadable report as it was sent
-  (`llm_usage_unreadable`) and passes on a count that every SDK converts and no reader accepts. It is so
-  far below zero that LangChain's adding of stream chunks cannot make it plausible. Only usage is
-  touched, so a malformed reply still fails.
-- The input and the output count must each be given. The provider's total is not judged, because vendors
-  differ in what it includes; one that is no count is left out so that the SDK can convert the rest.
+- **No SDK sees usage.** Each call runs on a client derived for it, which shares the model's connections.
+  Where that client hands over decoded JSON, `usage_frames.py` takes out the usage and the service receipt and
+  passes on the rest. It joins the parts as the protocol means them (Anthropic's start and delta, the last
+  report of the others), reads them once, and `BilledChat` keeps the reading on the reply. LangChain's
+  `usage_metadata` stays empty and nothing reads it. A malformed reply still fails.
+- The input and the output count must each be given. The provider's total is not read, because vendors differ
+  in what it includes. What else a protocol may leave out is listed in `usage_frames.py` with its evidence.
+- The occupancy is the newest reading, plus an estimate of what was added since when later replies have none.
+  A window without any reading is estimated whole, with the estimator the timeline uses. It replaces chars/4,
+  which saw a quarter to a third of a Chinese history and would have let it pass the 40% compaction threshold.
 - A report is read whole or not at all. An unreadable one is booked with no counts, no cost and
   `priced = 0`, and logged once as `llm_usage_unpriced` with the report. It is never booked as $0.
 - An external CLI's row without counts is replaced when its record can be read later. A row with counts
@@ -42,17 +45,20 @@ further on (context occupancy, the compaction anchor) each took the stored figur
 
 - **Catch exceptions around each accounting call.** Every new caller has to remember it, a real defect in the
   accounting code is hidden with the bad figures, and the call vanishes from the ledger.
-- **Subclass each LangChain model to convert usage.** The Responses API and Gemini conversions are module
-  functions, so this would copy their streaming loops.
-- **Drop the unreadable report.** Gemini counts are cumulative over a stream; dropping the last one would
-  price the call at an earlier, lower count.
+- **Check the report and pass a marker to the SDK when it is bad.** Tried first. Each SDK and LangChain
+  converts more than the counts (a null cache lifetime, a list as service tier), and Gemini's cumulative
+  subtraction can cancel a marker. Every such detail needed its own patch.
+- **Collect usage in a context variable.** It is module state that every call would share; a client per call
+  names its collector.
+- **Change the shared SDK clients in place.** Calls that run side by side would mix their usage.
 - **Keep the counts that could be read.** Then every reader has to ask which ones those are.
 - **Return `None` for no price.** It drops the reason, and `None` already read as zero in one caller.
 - **Clamp the figures until they fit.** That invents a cost nobody reported.
 
 ## Consequences
 
-- A chat call without usage metadata that reaches accounting is now booked as unpriced; before, it left no trace.
+- A chat call without a usage report that reaches accounting is now booked as unpriced; before, it left no trace.
+- Replies stored before this change have no reading. Until the next reply the occupancy is the estimate.
 - The ledger stores that a call is unpriced, not why. The reason is in the process log.
 - A streamed reply without any usage is still refused as a corrupt stream before accounting: the context
   budget needs that reading, so accepting such a reply is a separate decision.

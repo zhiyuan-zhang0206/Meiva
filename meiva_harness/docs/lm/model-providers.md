@@ -58,11 +58,11 @@ The built-in set, all always installed:
 | Package (`meiva_harness/lm/providers/`) | Prefix | Client binding | Stop vocabulary owner |
 |---|---|---|---|
 | `alibaba` | `qwen3.8-` | `ReasoningContentChatModel` | `openai` (`openai`) |
-| `anthropic` | `claude-` | `ThinkingTokensChatAnthropic` | `anthropic` (`anthropic`) |
+| `anthropic` | `claude-` | `HistorySafeChatAnthropic` | `anthropic` (`anthropic`) |
 | `deepseek` | `deepseek-` | `DeepSeekChatModel` | `anthropic` (`anthropic`); schema output uses `openai` (`openai`) |
-| `google` | `gemini-` | `ChatGoogleGenerativeAI` | `google` (`google_genai`) |
-| `moonshot` | `kimi-` | `ChatMoonshot` | `moonshot` (`moonshot`) |
-| `openai` | `gpt-` | `ChatOpenAI` Responses API | `openai` (`openai`) |
+| `google` | `gemini-` | `GeminiChat` | `google` (`google_genai`) |
+| `moonshot` | `kimi-` | `MoonshotChat` | `moonshot` (`moonshot`) |
+| `openai` | `gpt-` | `OpenAIChat` Responses API | `openai` (`openai`) |
 | `xiaomi` | `mimo-` | `ReasoningContentChatModel` | `openai` (`openai`) |
 | `zhipu` | `glm-` | `ReasoningContentChatModel` | `openai` (`openai`) |
 

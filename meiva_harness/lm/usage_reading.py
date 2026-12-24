@@ -1,43 +1,49 @@
-"""The checked token counts of a stored reply: the one way to read `usage_metadata`."""
+"""The token counts of a model reply: where they are kept on the message, and the one way to read them.
 
-from collections.abc import Mapping
+The chat models of this repository take a provider's usage report out of the wire frames before the
+SDK sees them (`compat/provider_sdks/usage_frames.py`), read it once and keep the result on the
+reply. LangChain's `usage_metadata` stays empty; nothing reads it.
+"""
+
+from dataclasses import asdict
 
 from langchain_core.messages import AIMessage
+from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
 from base.lm.pricing import Unpriced
-from base.lm.usage.reading import ReportedCounts, UsageReading, added, read_usage
+from base.lm.usage.reading import UsageReading
+from meiva_harness.lm.content import message_addl_kwargs
+
+USAGE_READING_KEY = "meiva_usage_reading"
+
+_READING = TypeAdapter(UsageReading)
+_UNPRICED = TypeAdapter(Unpriced)
 
 
-def _tiered(details: Mapping[str, object], kind: str) -> object:
-    # meiva:note
-    # OpenAI puts the service tier before the key ("priority_cache_read"). None when the provider
-    # does not report the kind at all.
-    values = [value for key, value in details.items() if key == kind or key.endswith(f"_{kind}")]
-    if not values:
-        return None
-    # A malformed value must reach the check, so it is not dropped here.
-    total = added(0, *values)
-    return values if total is None else total
+def reading_kwargs(
+    reading: UsageReading | Unpriced, *, service: str | None = None
+) -> dict[str, object]:
+    """The `additional_kwargs` of a reply with this reading. `service` is the provider's receipt for
+    the service that ran the call, where it gives one."""
+    kind = "unpriced" if isinstance(reading, Unpriced) else "counts"
+    return {USAGE_READING_KEY: {kind: asdict(reading), "service": service}}
+
+
+def usage_record(message: AIMessage) -> dict[str, object] | None:
+    record = message_addl_kwargs(message).get(USAGE_READING_KEY)
+    return record if is_object_dict(record) else None
 
 
 def usage_of(message: AIMessage) -> UsageReading | Unpriced:
-    usage: Mapping[str, object] = {**(message.usage_metadata or {})}
-    if not usage:
+    record = usage_record(message)
+    if record is None:
         return Unpriced("no_usage", "the provider reported no usage")
-    into, out = (
-        details if is_object_dict(details := usage.get(key)) else {}
-        for key in ("input_token_details", "output_token_details")
-    )
-    return read_usage(
-        usage,
-        ReportedCounts(
-            tokens_in=usage.get("input_tokens"),
-            tokens_out=usage.get("output_tokens"),
-            tokens_reasoning=_tiered(out, "reasoning") or out.get("reasoning_tokens"),
-            cache_read=_tiered(into, "cache_read"),
-            cache_write_5m=into.get("ephemeral_5m_input_tokens"),
-            cache_write_1h=into.get("ephemeral_1h_input_tokens"),
-            cache_write=_tiered(into, "cache_creation"),
-        ),
-    )
+    if "counts" in record:
+        return _READING.validate_python(record["counts"])
+    return _UNPRICED.validate_python(record["unpriced"])
+
+
+def service_of(message: AIMessage) -> str | None:
+    service = (usage_record(message) or {}).get("service")
+    return service if isinstance(service, str) else None

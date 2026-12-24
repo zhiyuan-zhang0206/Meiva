@@ -50,7 +50,6 @@ def build(ctx: BuildContext) -> BaseChatModel:
     Auth uses the `api-key` header; deep thinking on/off rides top-level
     `thinking` in the POST body via `mimo_extra_body`."""
     from meiva_harness.lm.compat.openai_reasoning import ReasoningContentChatModel
-    from meiva_harness.lm.compat.provider_sdks.usage_frames import openai_usage_apart
 
     # Xiaomi MiMo API is OpenAI-compatible (https://api.xiaomimimo.com/v1).
     # Auth uses the `api-key` header (not the standard `Authorization: Bearer`).
@@ -75,7 +74,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
         reasoning_effort=ctx.resolved_effort,
         effort_levels=(ctx.effort_levels if ctx.effort_levels is not None else _MIMO_EFFORT_LEVELS),
     )
-    model = ReasoningContentChatModel(
+    return ReasoningContentChatModel(
         model=ctx.model,  # type: ignore[call-arg]
         api_key=api_key,  # type: ignore[arg-type]
         base_url="https://api.xiaomimimo.com/v1",
@@ -85,7 +84,6 @@ def build(ctx: BuildContext) -> BaseChatModel:
         timeout=ctx.timeout,
         extra_body=extra_body or None,
     )
-    return openai_usage_apart(model)
 
 
 PROVIDER = ProviderContribution(

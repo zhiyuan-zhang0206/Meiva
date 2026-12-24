@@ -110,7 +110,7 @@ class ProviderBinding:
     # Absent means the core attachment defaults; older plugins and consumers
     # degrade without a provider-specific override.
     attach: AttachPolicy | None = None
-    served_speed: Callable[[Mapping[str, object]], InferenceSpeed | None] | None = None
+    served_speed: Callable[[str | None], InferenceSpeed | None] | None = None
     """Parse the actual service receipt of a Fast call; None for a missing or
     unsupported receipt, which leaves the call unpriced. Providers without Fast IDs need none."""
 

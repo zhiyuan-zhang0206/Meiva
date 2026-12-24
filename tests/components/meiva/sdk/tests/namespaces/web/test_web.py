@@ -14,13 +14,14 @@ from typing import Any, cast
 
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.messages.ai import UsageMetadata
 from pydantic import SecretStr
 
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.clock.tests.seeded_rng import seeded_rng
+from base.lm.usage.reading import UsageReading
 from base.lm.usage.recording import CallRecorder
 from meiva.web import FetchError
+from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.sdk.targets import TargetFailure
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import (
     Received,
@@ -79,10 +80,10 @@ def test_each_fetched_page_reports_the_call_that_read_it(web_harness: WebHarness
         catalog=web_harness.catalog.recording(CallRecorder(calls.append, seeded_rng()))
     )
     web_harness.loopback.answer(_page(content="ok"))
-    usage = UsageMetadata(input_tokens=40, output_tokens=3, total_tokens=43)
+    kept = reading_kwargs(UsageReading(40, 3))
 
     def answer(_messages: list[BaseMessage]) -> AIMessage:
-        return AIMessage(content="ANSWER", usage_metadata=usage)
+        return AIMessage(content="ANSWER", additional_kwargs=dict(kept))
 
     _ = web_harness.script(answer)
 

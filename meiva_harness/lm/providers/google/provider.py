@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from google.genai.types import MediaResolution
     from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    from meiva_harness.lm.providers.google.chat import GeminiChat
 
 from loguru import logger
 from pydantic import SecretStr
@@ -86,10 +87,8 @@ def build(ctx: BuildContext) -> BaseChatModel:
     return build_gemini(ctx, api_key=ctx.keys.require("GEMINI_API_KEY"))
 
 
-def build_gemini(ctx: BuildContext, *, api_key: str) -> ChatGoogleGenerativeAI:
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
-    from meiva_harness.lm.compat.provider_sdks.usage_frames import gemini_usage_apart
+def build_gemini(ctx: BuildContext, *, api_key: str) -> GeminiChat:
+    from meiva_harness.lm.providers.google.chat import GeminiChat
 
     thinking_disabled = ctx.thinking is not None and ctx.thinking.get("type") == "disabled"
     thinking_level = _thinking_level(ctx, thinking_disabled=thinking_disabled)
@@ -103,7 +102,7 @@ def build_gemini(ctx: BuildContext, *, api_key: str) -> ChatGoogleGenerativeAI:
     # `media_resolution` and `base_url` are passed as `None` when unset because that is the field
     # default, which keeps the call free of a `**kwargs` bag whose `Any` values would turn every
     # constructor argument into an untyped one.
-    model = ChatGoogleGenerativeAI(
+    return GeminiChat(
         model=ctx.model,
         google_api_key=SecretStr(api_key),
         include_thoughts=include_thoughts,
@@ -114,10 +113,6 @@ def build_gemini(ctx: BuildContext, *, api_key: str) -> ChatGoogleGenerativeAI:
         media_resolution=_media_resolution(ctx.media_resolution),
         base_url=ctx.base_url,
     )
-    if model.client is None:
-        raise RuntimeError("ChatGoogleGenerativeAI built no API client")
-    gemini_usage_apart(model.client._api_client)
-    return model
 
 
 PROVIDER = ProviderContribution(

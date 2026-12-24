@@ -93,6 +93,8 @@ class GeminiServer:
     url: str = ""
     status: int = 200
     reply: dict[str, object] = field(default_factory=dict)
+    # The chunks of a streamed reply; without them it is `reply` alone.
+    chunks: list[dict[str, object]] = field(default_factory=list)
     received: list[Received] = field(default_factory=list)
 
     def answer(self, response: types.GenerateContentResponse) -> None:
@@ -148,7 +150,8 @@ def gemini_server() -> Iterator[GeminiServer]:
             data = json.dumps(reply).encode()
             streaming = status == 200 and "streamGenerateContent" in self.path
             if streaming:
-                data = b"data: " + data + b"\r\n\r\n"
+                chunks = server_state.chunks or [reply]
+                data = b"".join(b"data: %s\r\n\r\n" % json.dumps(c).encode() for c in chunks)
             self.send_response(status)
             self.send_header(
                 "Content-Type", "text/event-stream" if streaming else "application/json"

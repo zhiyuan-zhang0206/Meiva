@@ -1,7 +1,8 @@
 # meiva:note
-# Chunk assembly and final-message validation for a streamed model call. `assemble_final_message` folds the streamed `AIMessageChunk` list into one `AIMessage` via chunk addition, then runs the fail-fast validators: `sanitize_thinking_blocks` (DeepSeek thinking-delta drift repair) and `validate_stop_reason` (missing, truncated or unexpected terminal reason). A leaf of the llm node and of the compaction summary call; nothing here imports back into either.
+# Chunk assembly, booking order and final-message validation for a streamed model call. `settle_reply` folds the streamed `AIMessageChunk` list into one `AIMessage` via chunk addition (`fold_chunks`, with the DeepSeek thinking-delta drift repair of `sanitize_thinking_blocks`), has the caller book it, then runs the fail-fast `validate_stop_reason` (missing, truncated or unexpected terminal reason). A leaf of the llm node and of the compaction summary call; nothing here imports back into either.
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AIMessageChunk, message_chunk_to_message
@@ -95,17 +96,31 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
 
 # meiva:note
 # Fold streamed chunks into one `AIMessage` (`message_chunk_to_message` narrows chat-model
-# chunks whose langchain stubs remain untyped), repair missing `thinking` keys in place
-# (DeepSeek drift), and validate the terminal stop reason: it alone tells a whole reply from a
-# stream cut off before its terminal frame. A whole reply without `usage_metadata` is kept; its
-# call is booked unpriced and the context occupancy is estimated.
-# meiva:link meiva_harness/agent/graph/llm/docs/failures-and-retry.md
-def assemble_final_message(chunks: list[AIMessageChunk], *, catalog: ModelCatalog) -> AIMessage:
+# chunks whose langchain stubs remain untyped) and repair missing `thinking` keys in place
+# (DeepSeek drift). The result is not validated yet.
+def fold_chunks(chunks: list[AIMessageChunk]) -> AIMessage:
     accumulated = chunks[0]
     for c in chunks[1:]:
         accumulated = accumulated + c
     final_msg = message_chunk_to_message(accumulated)
     assert isinstance(final_msg, AIMessage)  # noqa: S101
     sanitize_thinking_blocks(final_msg)
+    return final_msg
+
+
+# meiva:note
+# The one way a finished stream becomes a reply: fold it, book the call, then validate it. The
+# provider charged for the call whatever the reply is worth, so a cut or corrupt reply is booked
+# before it is refused. The terminal reason alone tells a whole reply from a stream cut off before
+# its terminal frame; a whole reply without a usage report is kept and booked unpriced.
+# meiva:link meiva_harness/agent/graph/llm/docs/failures-and-retry.md
+async def settle_reply(
+    chunks: list[AIMessageChunk],
+    *,
+    book: Callable[[AIMessage], Awaitable[None]],
+    catalog: ModelCatalog,
+) -> AIMessage:
+    final_msg = fold_chunks(chunks)
+    await book(final_msg)
     validate_stop_reason(final_msg, catalog=catalog)
     return final_msg

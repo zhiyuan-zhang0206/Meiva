@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices
-from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message
+from meiva_harness.agent.graph.llm_stream.chunk import settle_reply
 from meiva_harness.agent.graph.llm_stream.deadlines import (
     StreamBounds,
     next_chunk_wait,
@@ -140,7 +140,7 @@ def _total_stall(bounds: StreamBounds, chunk_idx: int) -> LLMStreamStallTimeoutE
 
 
 # meiva:note
-# One streamed call whose chunks are folded into the complete `AIMessage` and validated like a turn's. A call outside the turn loop (the compaction summary) has no live fan-out: it streams for the same stall rules, so a model that keeps emitting is not cut by a wall-clock total. An empty stream returns an empty message.
+# One streamed call whose chunks are settled like a turn's: folded into the complete `AIMessage`, booked by `book`, then validated. A call outside the turn loop (the compaction summary) has no live fan-out: it streams for the same stall rules, so a model that keeps emitting is not cut by a wall-clock total. An empty stream is booked and returned as an empty message.
 # meiva:link meiva_harness/agent/graph/llm/docs/llm.md
 async def stream_message(
     llm: BaseChatModel,
@@ -148,6 +148,7 @@ async def stream_message(
     *,
     agent: AgentSlices,
     catalog: ModelCatalog,
+    book: Callable[[AIMessage], Awaitable[None]],
 ) -> AIMessage:
     runnable = llm.bind_tools([execute_code])
     chunks: list[AIMessageChunk] = []
@@ -158,5 +159,7 @@ async def stream_message(
         bounds=stream_bounds(agent, catalog),
     )
     if not chunks:
-        return AIMessage(content="")
-    return assemble_final_message(chunks, catalog=catalog)
+        empty = AIMessage(content="")
+        await book(empty)
+        return empty
+    return await settle_reply(chunks, book=book, catalog=catalog)

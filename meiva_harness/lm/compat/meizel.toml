@@ -2,8 +2,10 @@ exports = ["anthropic_thinking.py", "openai_reasoning.py", "provider_sdks", "sto
 
 [uses]
 "anthropic_thinking.py" = ["provider_sdks"]
+"openai_reasoning.py" = ["provider_sdks"]
 "tests" = ["anthropic_thinking.py", "openai_reasoning.py"]
 
 [purity]
 "." = "strict"
-"anthropic_thinking.py" = { mode = "off", why = "it builds the live Anthropic clients and has `usage_frames.py` replace their decode method, which logs" }
+"anthropic_thinking.py" = { mode = "off", why = "it derives the live Anthropic clients of one call" }
+"openai_reasoning.py" = { mode = "off", why = "it subclasses `openai_chat.py`, which makes provider calls" }
