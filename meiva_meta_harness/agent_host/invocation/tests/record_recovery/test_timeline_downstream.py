@@ -95,6 +95,7 @@ from meiva_meta_harness.agent_host.invocation.tests.record_recovery.claude_recor
     record_path,
     record_time,
     recover,
+    running_driver,
     said,
     write_turn,
 )
@@ -642,14 +643,16 @@ async def test_a_request_to_resend_a_reply_that_is_refused_is_made_later(tmp_pat
     def requests() -> int:
         return [row.source for row in _rows(writes)].count("reply_visibility")
 
-    _ = await recover(writes, config)
+    driver = running_driver(writes, config)
+    _ = await driver.startup(AGENT)
+    _ = await driver.catch_up(AGENT, _nobody_publishes)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert is_settled(conn, inbox_id)
     assert requests() == 0
 
     _accept_writes(writes)
     for _time in range(2):
-        _ = await recover(writes, config)
+        _ = await driver.catch_up(AGENT, _nobody_publishes)
         assert requests() == 1
 
 

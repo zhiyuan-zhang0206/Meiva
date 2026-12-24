@@ -32,3 +32,5 @@ readers that decode them stay.
 A stored registry row that still carries `"user_delivery_mode": "prefix"` is read
 without it. A row with any other value fails to load until an operator removes the
 key.
+
+Amended by: [Ask once when the user saw nothing](2026-12-24-ask-once-when-the-user-saw-nothing.md)

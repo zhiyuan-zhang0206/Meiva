@@ -136,8 +136,8 @@ def test_ls_reports_and_skips_a_bad_row_between_valid_rows(
     print_agents(client, ListOptions(query="", limit=None))
     out, err = capsys.readouterr()
     assert out.splitlines()[1:] == [
-        f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer\t-",
-        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-\t-",
+        f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer\t-\t-",
+        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-\t-\t-",
     ]
     assert "skipped roster row 2" in err and "display_to_user" in err
 
@@ -201,3 +201,29 @@ def test_nest_reports_the_host_refusal() -> None:
     client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
     with pytest.raises(ValueError, match="nest refused: an Agent cannot be nested under itself"):
         set_nest(client, NestOptions(agent_id=7, under=7))
+
+
+_WAITING = {"harness": "codex", "model": "gpt-6.2-sol", "reasoning_effort": "low"}
+
+
+@pytest.mark.parametrize(
+    ("waiting", "text"),
+    [
+        (_WAITING, "codex gpt-6.2-sol low"),
+        ({**_WAITING, "problem": "no\nlogin"}, "codex gpt-6.2-sol low (no login)"),
+    ],
+)
+def test_ls_shows_the_settings_that_wait_for_the_end_of_the_turn(
+    capsys: pytest.CaptureFixture[str], waiting: dict[str, str], text: str
+) -> None:
+    row = {**_ROSTER["agents"][0], "pending_runtime": waiting}
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"unavailable_hosts": [], "agents": [row]})
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    print_agents(client, ListOptions(query="", limit=None))
+    out, err = capsys.readouterr()
+    header, shown = out.splitlines()
+    assert header.split("\t")[-1] == "after_turn" and shown.split("\t")[-1] == text
+    assert err == ""

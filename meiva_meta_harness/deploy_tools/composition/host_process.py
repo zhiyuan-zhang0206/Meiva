@@ -631,6 +631,7 @@ async def _run_live_services(
             questions=HostQuestions(writes, process.clock.now),
             steps=HostSteps(writes, process.clock.now),
             models=registry.view(harness.live_model),
+            waiting=harness.waiting,
             usage_activity=usage.query_activity,
             on_user_send=usage.activity.attention.record_user_send,
             commands=HostCommands(home=process.homes.meiva_home),

@@ -76,7 +76,8 @@ Its UUID, workspace, current steps, and open questions follow it.
   the next inbox item.
 - **As the user**, use
   `meiva agents configure <agent_id> --harness codex --model gpt-6.3-astra --message "$letter"`.
-  The user command requires an idle agent. Use `--clear` to restore the birth profile.
+  During a turn the change is saved and applies when the turn ends; the last one counts.
+  Use `--clear` to restore the birth profile.
 
 Write the letter like a compact summary. Include the goal, current state, decisions and
 why, completed work, next steps, and files and IDs that matter. Include what is waiting,
@@ -178,7 +179,8 @@ without per-agent overrides continue to follow host configuration.
 
 To change an agent's model, harness or reasoning effort after spawn, run
 `meiva agents configure <id> --model <model> [--harness <harness>] [--reasoning-effort <effort>]`;
-it applies to subsequent turns.
+it applies to subsequent turns. During a turn it is saved, and `meiva agents ls` shows it as
+`after_turn` until the turn ends.
 
 To move an agent to another machine, run
 `meiva agents transfer <id> --to <machine> --message <reason>`. The agent keeps its history

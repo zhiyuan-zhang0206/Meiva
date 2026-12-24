@@ -53,6 +53,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.quiet_notice import QUIET_NOTICE_PAYLOAD
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
@@ -426,6 +427,10 @@ async def test_compact_drains_earlier_chat_only(tmp_path: Path) -> None:
             assert conn.execute(
                 "SELECT COUNT(*) FROM timeline_items WHERE source_key LIKE 'host-compact:%'"
             ).fetchone() == (1,)
+            # A compaction is no message, so nobody waits for a reply to it.
+            assert {
+                fact.kind for fact in read_inbound_facts(conn, AGENT, after_id=0, limit=10)
+            } == {InboxKind.USER}
 
 
 async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) -> None:

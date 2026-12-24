@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from typing import Final
 
+from base.agents.prompt.note_text import workspace_files_text
 from base.api_contracts.host.self_capability import (
     INBOX_MESSAGE_RECEIVED_EVENT_NAME,
     InboxMessageEvent,
     InboxMessageEventTarget,
 )
 from base.api_contracts.host.shared_chrome import shared_chrome_rule
+from base.host.env.agent_slices import AgentSlices
 
 # A bridged session runs in a client that brings browser tools of its own.
 BRIDGED_CHROME_RULE: Final[str] = (
@@ -30,8 +32,11 @@ LOCAL_BRIDGE_INSTRUCTIONS: Final[str] = (
     "with your harness, this session's own ID and a short label: it creates your Agent and binds "
     "it to this session, and repeating it returns the same Agent. Pass the returned agent_uuid as "
     "`caller` on every call that acts as you. "
-    "The returned workspace is your dedicated Meiva workspace for Shared Context (to_user.md), "
-    "uploads/ and the Files panel, separate from the repository this session works in. "
+    "The returned workspace is your own folder in Meiva with uploads/ and the Files panel, separate "
+    "from the repository this session works in. "
+    "\n\n"
+    f"{workspace_files_text(soft_limit_words=AgentSlices.resolve().prompt.to_user_soft_limit_words)}"
+    "\n\n"
     f"{BRIDGED_CHROME_RULE} "
     "Messages: the machine's Bridge puts them into this session and acknowledges them; answer "
     "what they ask, and do not poll get_inbox. "

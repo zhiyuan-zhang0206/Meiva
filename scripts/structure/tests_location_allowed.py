@@ -63,10 +63,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "exercises MMH memory setup and Git ownership with the built-in memory pool scripts",
     ),
-    "tests/components/meiva/builtins/self_evolution/tests/test_meiva_self_evolution_plugin.py": (
-        "integration",
-        "binds SDK context and built-in records to the MH compaction hook",
-    ),
     "tests/components/meiva/sdk/support/sessions/pty/tests/test_client_connect_wait.py": (
         "integration",
         "exercises the SDK socket client with the MMH socket fixture",

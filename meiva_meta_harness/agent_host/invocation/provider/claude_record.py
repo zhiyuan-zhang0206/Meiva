@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base64 import b64decode
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -7,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.harness.values import TimelineItem
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness import TurnOrigin
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
@@ -326,6 +327,38 @@ def read_claude_turn_reply_with_work(
         ),
         input_keys=turn.inputs,
     )
+
+
+def count_rewritten_notes(context: ClaudeRecordContext, provider_turn_id: str) -> int:
+    """How many texts of the turn the API replaced with a summary in a `thinking` block.
+
+    Only the block's signature names them (`narration`), and its format is not documented. So this
+    is a figure for the log, and nothing may depend on it."""
+    view = _claude_turn_view(context, claude_turn_for_identity(context, provider_turn_id))
+    return sum(
+        _is_rewritten_note(block)
+        for row in context.rows.read(view.span)
+        if row.fields.get("type") == "assistant" and row.fields.get("isSidechain") is False
+        for block in _content_blocks(row.fields.get("message"))
+    )
+
+
+def _content_blocks(message: object) -> Sequence[object]:
+    content = message.get("content") if is_object_dict(message) else None
+    return content if is_object_list(content) else ()
+
+
+def _is_rewritten_note(block: object) -> bool:
+    if not is_object_dict(block) or block.get("type") != "thinking":
+        return False
+    signature = block.get("signature")
+    if not isinstance(signature, str):
+        return False
+    try:
+        # Lenient decoding: the padding may be missing, and other characters are skipped.
+        return b"narration" in b64decode(signature + "==")
+    except ValueError:
+        return False  # Not the format known here, so nothing to count.
 
 
 def _claude_observation(

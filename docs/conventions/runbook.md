@@ -377,7 +377,34 @@ step 2.
 
 A schema-changing release needs the
 matching database copy taken before the update; see
-[disaster recovery](data/disaster-recovery.md). If stage runs out of space, free space outside the
+[disaster recovery](data/disaster-recovery.md).
+
+`state/runtime-overrides.sqlite3` needs no copy. A release that knows only version 1 of it refuses to
+start; while the Host is stopped, take it back. That gives up the setting changes that wait for the end
+of a turn, and the older release tells nobody, so list them first:
+
+```bash
+cd <host_home>/state
+sqlite3 -bail -json runtime-overrides.sqlite3 "ATTACH 'host.db' AS h;" "
+SELECT f.alias AS number, c.agent,
+  CASE WHEN NOT json_valid(c.change) THEN 'cannot be read'
+       ELSE coalesce(c.change ->> '$.target', 'its birth settings') END AS changes_to,
+  iif(json_valid(c.change), c.change ->> '$.message', NULL) AS letter,
+  c.refused
+FROM host_runtime_changes c LEFT JOIN h.fleet_aliases f ON f.agent_uuid = c.agent
+ORDER BY f.alias;"
+```
+
+No output means that none waits. One with a reason in `refused` would not have been applied either. Then:
+
+```bash
+sqlite3 -bail runtime-overrides.sqlite3 \
+  "BEGIN IMMEDIATE; DROP TABLE host_runtime_changes; PRAGMA user_version = 1; COMMIT;"
+```
+
+What the Agents run on and their messages stay. The next update migrates the file again.
+
+If stage runs out of space, free space outside the
 release tree and try again.
 
 Merging a PR does not deploy it.

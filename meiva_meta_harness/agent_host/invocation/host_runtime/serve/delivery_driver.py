@@ -123,6 +123,8 @@ class HostDrivers:
     # has that configuration; changing it reopens admission.
     # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
     config_halts: dict[UUID, MeivaHarnessConfig | HostHarnessConfig] = field(default_factory=dict)
+    # When this Host process began.
+    began: datetime = field(init=False)
     _verified: set[tuple[UUID, Harness]] = field(default_factory=set)
     processes: HarnessProcessRecord = field(init=False)
     # Lanes that wait for a harness to end can hold every shared worker thread, and only the kill
@@ -138,6 +140,7 @@ class HostDrivers:
 
     def __post_init__(self) -> None:
         self.processes = HarnessProcessRecord(self.writes)
+        self.began = self.harness.clock.now()
 
     async def ready(self, agent: UUID) -> bool:
         active = self.harness.active_harness(agent)
@@ -352,7 +355,12 @@ class HostDrivers:
             analyses = RecordAnalysisBatch(self.readings.load)
             evidence_of = partial(self._evidence_of, agent, analyses)
             return await catch_up_timeline(
-                self.writes, self.harness.clock, agent, evidence_of, publishing
+                self.writes,
+                self.harness.clock,
+                agent,
+                evidence_of,
+                publishing,
+                self.began,
             )
 
     def _evidence_of(

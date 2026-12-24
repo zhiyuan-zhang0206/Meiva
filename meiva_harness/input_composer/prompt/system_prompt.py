@@ -1,13 +1,12 @@
 # meiva:note
-# The configured expansion list is deduplicated. Wildcards recursively discover public namespaces while excluding disabled entries and capability surfaces; explicitly naming a capability member is refused to avoid injecting whole skill bodies or tool schemas and falsely attributing them as loaded. Media filtering is per rendering call, and installed extensions are visible before rendering captures the SDK overview. The system prompt can be rebuilt when an empty context window is initialized. Delegation checks give the exact `meiva.help(meiva.skills.meiva_workflow)` invocation syntax for non-trivial work.
+# The configured expansion list is deduplicated. Wildcards recursively discover public namespaces while excluding disabled entries and capability surfaces; explicitly naming a capability member is refused to avoid injecting whole skill bodies or tool schemas and falsely attributing them as loaded. Media filtering is per rendering call, and installed extensions are visible before rendering captures the SDK overview. The system prompt can be rebuilt when an empty context window is initialized.
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from base.agents.prompt.capabilities import capabilities_section, capability_index_is_empty
-from base.agents.to_user.models import DOCUMENT_FILENAME
+from base.agents.prompt.capabilities import capabilities_section
 from base.host.env.agent_slices import AgentSlices
 from meiva.support.context.extensions import ExtensionRegistry, activation
 from meiva_harness.lm.catalog import ModelCatalog
@@ -75,94 +74,21 @@ def ui_delivery_section(inputs: SectionInputs) -> str:
     )
 
 
-_STEP_SKILL_INDEX = (
-    "Check `# Capabilities` for relevant skills and use `meiva-workflow` to choose an approach "
-    "for substantial work."
-)
-
-_STEP_RESPONSIBILITY = (
-    "Is someone else already responsible? Search with `meiva.agents.list_agents(query=...)` "
-    "and check existing responsibility before taking over shared work. "
-    "Coordinate with the existing owner to avoid duplicate work. If you were assigned a specific "
-    "task, finish it without expanding into adjacent domains."
-)
-
-_STEP_TOOLS = (
-    "Check each peer's capabilities and authority, and use `meiva.agents.spawn(machine=...)` "
-    "when work needs direct access to another machine's resources."
-)
-
-_STEP_PARALLEL = (
-    "Proactively parallelize independent work. Do not let a separate piece of "
-    "work queue behind your current one: spawn a fresh agent with a written "
-    "brief when it does not. Reuse an existing idle peer when it already holds "
-    "the context."
-)
-
-
-def delegation_check_section(inputs: SectionInputs) -> str:
-
-    if not _resolved("prompt_delegation_check_enabled", inputs):
-        return ""
-    steps: list[str] = []
-    if not capability_index_is_empty(inputs.live.view, inputs.live.mcp_servers):
-        steps.append(_STEP_SKILL_INDEX)
-    steps.append(_STEP_RESPONSIBILITY)
-    steps.append(_STEP_TOOLS)
-    steps.append(_STEP_PARALLEL)
-    body = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, start=1))
-    return (
-        "# Before you act — check\n\n"
-        "Before taking on work, check capabilities and existing responsibilities. "
-        "Respect existing authorization and budget boundaries.\n\n"
-        f"{body}"
-    )
-
-
 def agent_workspace_pointer(slices: AgentSlices, *, agent_id: UUID | None) -> str:
 
     if agent_id is None or not slices.read("agent", "workspace_in_system_prompt"):
         return ""
     return (
         "# Workspace\n\n"
-        "Your workspace is your per-agent folder — it is named with your agent "
-        "id, and your exact path is stated in your agent-ID note. It is your "
-        "own stable folder for files you download or produce (reports, "
-        "statements, artifacts). It survives restarts and nothing cleans it up "
-        "behind you; relative paths in file and shell operations resolve here "
-        "by default. Using it is optional: work that has a natural home — a "
-        "repo checkout, a location the user names — belongs there, not in the "
-        "workspace. Other agents have their own; share a file by sending its "
-        "absolute path."
+        "Relative paths in file and shell operations resolve in your workspace by default."
         + workspace_section_hint(slices.history_dump)
-        + f"\n\nYour workspace file `{DOCUMENT_FILENAME}` is displayed next to your messages in Meiva. "
-        "Use it as an editable overview. Unread and unanswered user deliveries are stored separately and remain outstanding when this file changes. The user may return hours later "
-        "and may not read every message; keep this document current, especially while "
-        "waiting for a reply. File edits appear automatically; there is no publish step. "
-        "Its current contents are included again after compaction. Choose the document's "
-        "structure freely using Markdown. Markdown links are clickable in your conversation "
-        "and this document, and linked images and videos render directly. Relative paths resolve "
-        "from this document's directory. Absolute paths and ~/ paths refer to files on your machine. "
-        "Keep linked files available. Follow your delivery protocol when you need a reply. "
-        "Keep the panel within its soft limit "
-        f"({slices.prompt.to_user_soft_limit_words} words, counted CJK-aware). "
-        "Use the panel as the user's entry point and link to detailed reports or artifacts."
     )
 
 
-def _long_running_operation_section(_inputs: SectionInputs) -> str:
+def _long_commands_section(_inputs: SectionInputs) -> str:
     return (
-        "# Efficient long-running operation\n\n"
-        "- An agent moves between `working` and `idle`. Sidebar visibility is independent.\n"
-        "- Keep working while a step is actionable. End the turn when awaiting a peer "
-        "message, user decision, background command or schedule. Deliver the result and end "
-        "the turn when done. Do or delegate authorized next steps this turn, and pause unfinished "
-        "work only when it depends on an external result, naming the event that will wake you.\n"
-        "- Run mechanical or periodic checks as a Python `script` in `meiva.schedules`. "
-        "Call `meiva.agents.send_message` only when the result needs judgment or action. "
-        "Run one-off long commands through `meiva.shell.run_background` or `meiva.shell.sessions`.\n"
-        "- Record progress and waiting conditions in personal memory "
-        "when they must survive a turn or compaction."
+        "# Long commands\n\n"
+        "Run one-off long commands through `meiva.shell.run_background` or `meiva.shell.sessions`."
     )
 
 
@@ -180,8 +106,7 @@ RANK_SDK_EXPAND = 10
 RANK_PREFER_SDK = 15
 RANK_CODEACT = 20
 RANK_UI_DELIVERY = 55
-RANK_DELEGATION_CHECK = 65
-RANK_LONG_RUNNING = 70
+RANK_LONG_COMMANDS = 70
 RANK_WORKSPACE = 90
 RANK_CAPABILITIES = 200
 
@@ -191,8 +116,7 @@ FRAMEWORK_SECTIONS: tuple[FrameworkSection, ...] = (
     FrameworkSection(_prefer_sdk_section, RANK_PREFER_SDK),
     FrameworkSection(codeact_section, RANK_CODEACT),
     FrameworkSection(ui_delivery_section, RANK_UI_DELIVERY),
-    FrameworkSection(delegation_check_section, RANK_DELEGATION_CHECK),
-    FrameworkSection(_long_running_operation_section, RANK_LONG_RUNNING),
+    FrameworkSection(_long_commands_section, RANK_LONG_COMMANDS),
     FrameworkSection(_capabilities_section, RANK_CAPABILITIES),
 )
 

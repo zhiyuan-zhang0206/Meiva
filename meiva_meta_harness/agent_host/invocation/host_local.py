@@ -39,6 +39,7 @@ from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.roster_changes import Changes, WatchedSet
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox import sqlite_store
+from meiva_meta_harness.domain.inbox.awaited_reply import AWAITS_REPLY
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     AgentMovingError,
@@ -225,7 +226,7 @@ def validate_client_input(request: InboundRequest) -> None:
     if (
         request.kind not in DELIVERABLE_INBOX_KINDS
         or not is_object_dict(payload)
-        or payload.keys() - {"quote", "attachments"}
+        or payload.keys() - {"quote", "attachments", AWAITS_REPLY}
     ):
         raise ValueError("An attached Antigravity session accepts text chat only")
     _ = inbound_attachments(request.payload_json)

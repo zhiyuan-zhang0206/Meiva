@@ -281,7 +281,12 @@ async def _completed_quote_pair(client: httpx.AsyncClient) -> tuple[str, str]:
         _TIMELINE,
         lambda r: (
             r.is_success
-            and _has_item(timeline_items(r), "private fixture reply", user_facing=False)
+            # The Host asks for a visible reply; the pair is complete once that turn is over.
+            and any(
+                _vis(item)[0] == "Visibility corrected."
+                and str(item["turn_id"]).startswith("claude_code:")
+                for item in timeline_items(r)
+            )
         ),
     )
     items = timeline_items(response)
@@ -379,13 +384,11 @@ def _switch_to_codex(target: Path, host: Path) -> None:
     with AGENT_DB.read(database, timeout_s=3) as conn:
         key = object_of(
             conn.execute(
-                "SELECT inbox_operation_id FROM host_inbox WHERE content = 'render private fixture'"
+                "SELECT inbox_operation_id FROM host_inbox ORDER BY id DESC LIMIT 1"
             ).fetchone
         )
         newest = object_of(
-            conn.execute(
-                "SELECT id FROM host_inbox WHERE content = 'render private fixture'"
-            ).fetchone
+            conn.execute("SELECT id FROM host_inbox ORDER BY id DESC LIMIT 1").fetchone
         )
     assert isinstance(key, tuple) and isinstance(newest, tuple)
     (operation,) = TypeAdapter(tuple[str]).validate_python(key)
@@ -539,7 +542,3 @@ def _has_public_reply(items: list[dict[str, JsonValue]], text: str) -> bool:
         item["kind"] == "assistant_message" and _vis(item)[1] is True and _vis(item)[0] == text
         for item in items
     )
-
-
-def _has_item(items: list[dict[str, JsonValue]], payload: str, *, user_facing: bool) -> bool:
-    return any(_vis(item)[0] == payload and _vis(item)[1] is user_facing for item in items)

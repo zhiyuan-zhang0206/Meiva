@@ -2,6 +2,7 @@
 "test_host_turn_startup_recovery.py" = ["claude_record_fixture.py"]
 "test_next_turn_streams.py" = ["claude_record_fixture.py"]
 "test_open_turn_identity.py" = ["claude_record_fixture.py"]
+"test_reply_reaches_user.py" = ["claude_record_fixture.py"]
 "test_random_histories.py" = ["claude_record_fixture.py"]
 "test_rows_follow_the_record.py" = ["claude_record_fixture.py"]
 "test_timeline_downstream.py" = ["claude_record_fixture.py"]

@@ -162,7 +162,7 @@ born and again whenever the host provisions it.
 
 `HarnessRestartCatalogue.check_model` decides whether a machine can run a harness, model and
 effort. The New Agent form, `meiva.agents.spawn`, `meiva agents configure` and `self.restart` all
-call it before anything is written. It reads the harness's own model list on the machine the Agent
+call it before anything is written, also while the Agent is in a turn. It reads the harness's own model list on the machine the Agent
 runs on and keeps the reading for a minute. A list that cannot be read refuses, with the reason.
 A refusal names the models or efforts available, and another harness on that machine when it
 offers the model. A missing effort means the model's own default.
@@ -181,15 +181,38 @@ The Host isolates the outgoing provider writer, commits the new runtime and
 records the handoff in the existing timeline.
 
 Use `meiva agents configure 101 --harness codex --model gpt-6.3-astra` to
-switch an idle Agent. Pass `--message` to leave a catch-up letter for the
+switch an Agent. Pass `--message` to leave a catch-up letter for the
 successor. `--clear` restores the birth configuration.
 
 An Agent with the Host SDK enabled can request its own switch with
 `meiva.self.restart(message=letter, config_overlay={"harness": "codex",
 "llm_model": "gpt-6.3-astra", "reasoning_effort": "high"})`. The Host validates
 the target's launch and model, stores the request and applies it after the
-outgoing turn ends. The pending restart and the active pin refer to the
-handoff inbox receipt.
+outgoing turn ends. New messages wait for the successor from then on.
+
+### A change during a turn
+
+A change asked for while a turn runs, by the user or by the Agent itself, never touches that
+turn. The Host checks it at once, stores it next to the present settings and applies it when the
+turn ends, before it takes the next input. It survives a Host restart.
+
+- There is one waiting change per Agent, and the last request wins. A request that names no harness
+  is about the harness of the next turn: new settings for a waiting switch keep that switch and its
+  letter. A request for the harness that runs now drops the switch.
+- The reply of `configure` carries it as `pending_runtime`, and so do the roster row and the
+  `after_turn` column of `meiva agents ls`.
+- The handoff note is written when the switch happens, so it describes the finished turn.
+- If the change is refused when the turn has ended, for example because the other CLI was logged out,
+  it is over: the Agent works on with its present settings and a system notice, which the timeline
+  shows, says why. The notice opens a turn only after a self-restart, whose Agent has stopped
+  working. A catalogue that cannot be read refuses nothing: the switch was checked when it was asked
+  for, and a harness that then does not start is reported like any other.
+- Until its change is over an Agent does not move to another Host; the move is refused and says so.
+- If the change cannot be stored, the next turn waits and the Host tries again;
+  `pending_runtime.problem` and the Host log say why.
+- A release without waiting changes cannot open the database they are in. Going back to one gives up
+  the changes that wait and keeps the present settings
+  ([runbook](../../../../docs/conventions/runbook.md), Manual recovery).
 
 [Subscription balances](../../../agent_host/invocation/docs/subscription-balances.md)
 are available to operators in Host status. Provider turn failures appear in

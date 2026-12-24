@@ -19,34 +19,24 @@ from base.api_contracts.harness.arp.events import InputInContext, TurnFaulted
 from base.clock.tests.fakes import system_clock
 from meiva.support.host_sdk import RestartSelf
 from meiva_meta_harness.agent_host.invocation.completion import to_its_end
-from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
-from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
-    HarnessRestartTarget,
-    PendingHarnessRestart,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     RuntimeHarnesses,
-    RuntimeStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart import (
-    HarnessRestarts,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import (
     LaneRecords,
     StoppedTurn,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import fixture_host
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.runtime_fixture import (
+    claude_agent,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     ScriptedDriver,
     ScriptedSession,
     inbound_request,
 )
-from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn, read_open_turn
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -311,61 +301,23 @@ class _CommitGate:
 
     def _saved(self) -> bool:
         with RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=5) as conn:
-            return conn.execute("SELECT 1 FROM host_runtime_overrides").fetchone() is not None
+            saved = conn.execute(
+                "SELECT agent FROM host_runtime_overrides UNION SELECT agent FROM host_runtime_changes"
+            )
+            return saved.fetchone() is not None
 
 
 def _claude_agent(tmp_path: Path, gate: _Gate) -> RuntimeHarnesses:
-    clock, writes = system_clock(), fixture_host(tmp_path)
+    writes = fixture_host(tmp_path)
     database = writes.node.host_db.with_name("runtime-overrides.sqlite3")
     writes = replace(writes, node=replace(writes.node, commit_gate=_CommitGate(gate, database)))
-    executable = tmp_path / "never-launched"
-    entry = AgentConfig(
-        agent=AGENT,
-        workspace=tmp_path,
-        activate=True,
-        harness=Harness.CLAUDE_CODE,
-    )
-    config = HostConfig(
-        node=writes.node.local_node,
-        cluster=writes.node.cluster_id,
-        agents=[entry],
-        claude=executable,
-        codex=executable,
-        port=1,
-    )
-
-    def settings(entry: AgentConfig) -> HostHarnessConfig:
-        return HostHarnessConfig(
-            entry.harness,
-            tmp_path,
-            {"HOME": str(tmp_path)},
-            executable,
-            tmp_path,
-            meiva_home=tmp_path,
-            settings=prompt_settings(),
-            model=entry.model,
-        )
-
-    def adapter(profiles: dict[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
-        return HostHarnessAdapter(
-            profiles, writes, clock=clock, input_context=input_context(writes, clock)
-        )
-
-    profiles = {AGENT: settings(entry)}
-    return RuntimeHarnesses(
-        RuntimeStore(writes, config, {entry.agent: entry}),
-        adapter(profiles),
-        profiles,
-        settings,
-        lambda changed: adapter(dict(changed)),
-        clock,
-    )
+    return claude_agent(tmp_path, writes)
 
 
 async def test_a_switch_whose_caller_went_away_is_published(tmp_path: Path) -> None:
     gate, told = _Gate(), list[UUID]()
     harnesses = _claude_agent(tmp_path, gate)
-    harnesses.notify_handoff = told.append
+    harnesses.notify = told.append
     roster = {AGENT: Harness.CLAUDE_CODE}
     request = f'{{"agent": "{AGENT}", "override": {{"harness": "codex", "model": "m"}}}}'
 
@@ -381,21 +333,7 @@ async def test_a_queued_restart_whose_caller_went_away_wakes_the_agent(tmp_path:
     gate, told = _Gate(), list[UUID]()
     harnesses = _claude_agent(tmp_path, gate)
 
-    async def check(_agent: UUID, target: HarnessRestartTarget) -> HarnessRestartTarget:
-        return target
-
-    async def switch(_agent: UUID, _restart: PendingHarnessRestart) -> bool:
-        raise AssertionError("The Agent has not reached the end of its turn")
-
-    restarts = HarnessRestarts(
-        check=check,
-        switch=switch,
-        pending=harnesses.store.pending,
-        queue_restart=harnesses.queue_restart,
-        current=harnesses.active_harness,
-        notify=told.append,
-        clock=system_clock().now,
-    )
+    harnesses.notify = told.append
     request = RestartSelf.model_validate(
         {
             "message": "Continue with the task",
@@ -403,9 +341,9 @@ async def test_a_queued_restart_whose_caller_went_away_wakes_the_agent(tmp_path:
         }
     )
 
-    await _abandon(restarts.request_restart(AGENT, request), gate)
+    await _abandon(harnesses.restart(AGENT, request), gate)
 
-    assert harnesses.store.pending(AGENT) is not None
+    assert harnesses.store.waiting(AGENT) is not None
     assert told == [AGENT]
 
 

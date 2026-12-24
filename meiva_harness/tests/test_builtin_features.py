@@ -141,9 +141,6 @@ async def test_the_exec_child_state_reaches_the_graph(tmp_path: Path) -> None:
     assert "TOTAL = True" in tool_result.text
     assert _index_of(turn.second, _PROJECT_RULE) == turn.second.index(tool_result) + 1
     assert _channels(turn.spec)["meiva_code__injected_paths"] == {str(turn.project / "AGENTS.md")}
-
-
-async def test_the_lesson_file_is_seeded_in_the_workspace_the_host_named(tmp_path: Path) -> None:
-    turn = await _project_turn(tmp_path)
-    assert (turn.spec.workspace / "to_do_better.md").is_file()
-    assert not (turn.spec.meiva_home / "workspaces").exists()
+    assert not (turn.spec.meiva_home / "workspaces").exists(), (
+        "the workspace is the one the host named"
+    )

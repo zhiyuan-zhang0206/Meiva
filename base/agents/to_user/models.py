@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 DOCUMENT_FILENAME = "to_user.md"
+# Beside it, for the Agent alone: what went wrong and what to do differently.
+LESSONS_FILENAME = "to_do_better.md"
 
 type WorkspaceDocumentKind = Literal["to-user"]
 

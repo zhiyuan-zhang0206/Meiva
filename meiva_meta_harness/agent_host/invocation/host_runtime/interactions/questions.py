@@ -10,12 +10,14 @@ from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch, AskRe
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.open_question import PendingQuestion
 from base.api_contracts.harness.values import (
+    QuestionAnswer,
     answer_reply,
     parse_numbered_answer,
     validate_answer,
 )
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.domain.inbox.awaited_reply import WORDLESS_ANSWER_PAYLOAD
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -67,15 +69,18 @@ def _record(conn: Connection, action: str, key: OperationKey, digest: str, resul
     )
 
 
-def _resolve(question: PendingQuestion, result: QuestionResult) -> tuple[str, str, str | None]:
+def _resolve(
+    question: PendingQuestion, result: QuestionResult
+) -> tuple[str, QuestionAnswer | None]:
+    """What the Agent reads, and the answer; None when the user skipped the question."""
     if result.answer is None and result.reply is None:
-        return "Skipped by the user.", "skipped", None
+        return "Skipped by the user.", None
     answer = (
         validate_answer(question.question, result.answer)
         if result.answer is not None
         else parse_numbered_answer(question.question, result.reply or "")
     )
-    return answer_reply(question.question, answer), "answered", answer.model_dump_json()
+    return answer_reply(question.question, answer), answer
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,11 +171,17 @@ class HostQuestions:
                 if [item.id for item in open_questions] != [item.id for item in ordered]:
                     return open_questions
                 blocks: list[str] = []
+                wrote = False
                 for question, result in zip(open_questions, ordered, strict=True):
-                    reply, resolution, answer = _resolve(question, result)
+                    reply, answer = _resolve(question, result)
+                    if answer is None:
+                        stored = ("skipped", None)
+                    else:
+                        stored = ("answered", answer.model_dump_json())
+                        wrote = wrote or bool(answer.text or answer.comment)
                     _ = conn.execute(
                         "UPDATE host_questions SET resolution=?, answer=? WHERE id=?",
-                        (resolution, answer, question.id),
+                        (*stored, question.id),
                     )
                     blocks.append(f'Re: question #{question.id} "{question.title}"\n\n{reply}')
                 request = InboundRequest(
@@ -179,6 +190,7 @@ class HostQuestions:
                     key,
                     InboxKind.QUESTION_ANSWER,
                     "\n\n".join(blocks),
+                    payload_json=None if wrote else WORDLESS_ANSWER_PAYLOAD,
                 )
                 accepted = self.writes.stage_inbound(conn, request, target=agent)
                 if not accepted.inserted:

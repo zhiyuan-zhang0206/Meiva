@@ -514,27 +514,40 @@ async def test_cloud_oauth_question_replay_and_local_webhook(tmp_path: Path) -> 
         _ = await bridge.delivery.request_cancel(AGENT, turn_id="cloud-turn")
 
 
-async def test_bridge_question_answer_hints_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("question", "result", "reply"),
+    [
+        ({"type": "text"}, {"reply": "yes"}, "Answer: yes"),
+        (
+            {"type": "single_select", "options": [{"id": "a", "label": "Yes"}]},
+            {"answer": {"option_ids": ["a"]}},
+            "Options:\n1. Yes\n\nSelected: 1",
+        ),
+    ],
+)
+async def test_bridge_question_answer_hints_once(
+    tmp_path: Path, question: dict[str, object], result: dict[str, object], reply: str
+) -> None:
     now = datetime(2026, 12, 19, tzinfo=UTC)
     bridge, _app = make_bridge(tmp_path, node="mini", now=now, attached=True)
     stream = bridge_hint_key(AGENT)
     queue = bridge.hub.subscribe_stream(stream)
     questions = HostQuestions(bridge.writes, bridge.clock)
     ask = AskBatch.model_validate(
-        {"questions": [{"title": "Is the fixture ready?", "question": {"type": "text"}}]}
+        {"questions": [{"title": "Is the fixture ready?", "question": question}]}
     )
     (qid,) = questions.ask(AGENT, ask, OperationKey("ask-once"), lambda _conn: None).ids
     answer = AnswerQuestions.model_validate(
-        {"expected_ids": [qid], "results": [{"id": qid, "reply": "yes"}]}
+        {"expected_ids": [qid], "results": [{"id": qid, **result}]}
     )
     for inserted in (True, False):
-        result = questions.answer(
+        resolved = questions.answer(
             AGENT,
             answer,
             OperationKey("answer-once"),
             OriginPrincipal("user"),
         )
-        assert isinstance(result, ResolvedQuestions) and result.inserted is inserted
+        assert isinstance(resolved, ResolvedQuestions) and resolved.inserted is inserted
         if inserted:
             assert await asyncio.wait_for(queue.get(), 2) is None
     await asyncio.sleep(0)
@@ -551,6 +564,6 @@ async def test_bridge_question_answer_hints_once(tmp_path: Path) -> None:
     assert item.content == (
         "<system_note>\n"
         "Reply from the human:\n\n"
-        'Re: question #1 "Is the fixture ready?"\n\nAnswer: yes'
+        f'Re: question #1 "Is the fixture ready?"\n\n{reply}'
         "\n</system_note>"
     )

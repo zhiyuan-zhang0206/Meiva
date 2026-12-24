@@ -213,7 +213,7 @@ async def _running(
         mint_selection=lambda: f"selection-{next(selections)}",
         policy=ResidentPolicy(interrupt_seconds=0.2),
         kill_after_s=kill_after_s,
-        pending_restart=lambda _agent: restarting(),
+        pending_change=lambda _agent: restarting(),
         admit=admitted,
     )
     stop = stop or asyncio.Event()

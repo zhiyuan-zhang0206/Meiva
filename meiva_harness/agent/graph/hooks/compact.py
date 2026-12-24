@@ -16,7 +16,7 @@ from langgraph.runtime import Runtime
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.question_render import reminder_text
-from base.agents.to_user.models import DOCUMENT_FILENAME
+from base.agents.to_user.models import DOCUMENT_FILENAME, LESSONS_FILENAME
 from base.api_contracts.harness.values import OpenQuestion
 from base.host.env.agent_slices import AgentSlices
 from base.lm.prompt_tags import HARNESS_NOTICE_TAG
@@ -469,11 +469,8 @@ def _reminder_content(
     parts = [COMPACT_REMINDER_NOTE]
     if agent.read("agent", "workspace_in_system_prompt"):
         parts.append(
-            f"Update your workspace's `{DOCUMENT_FILENAME}` shared with the user if it is stale: "
-            "preserve current results, decisions, open questions and next steps; "
-            "remove outdated status, within the panel's soft word limit — links and images "
-            "render for the user, so detail can live in linked files. Edit in place, "
-            "without a separate notification."
+            f"Bring `{DOCUMENT_FILENAME}` and `{LESSONS_FILENAME}` up to date, as your standing "
+            "context says."
         )
     questions = reminder_text(open_questions)
     if questions:

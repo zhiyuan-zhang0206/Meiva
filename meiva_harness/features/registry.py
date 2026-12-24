@@ -15,7 +15,6 @@ from meiva.support.context.extensions import ExtensionRegistry
 
 from .code import agent_runtime as code_runtime
 from .fleet import agent_runtime as fleet_runtime
-from .self_evolution import agent_runtime as self_evolution_runtime
 
 
 def builtin_registry() -> ExtensionRegistry:
@@ -23,6 +22,5 @@ def builtin_registry() -> ExtensionRegistry:
         features=(
             ("meiva_code", code_runtime.contribute()),
             ("meiva_fleet", fleet_runtime.contribute()),
-            ("meiva_self_evolution", self_evolution_runtime.contribute()),
         )
     )

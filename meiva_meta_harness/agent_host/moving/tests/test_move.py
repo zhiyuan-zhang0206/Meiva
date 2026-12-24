@@ -6,10 +6,11 @@ import asyncio
 import os
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import override
 from uuid import UUID
 
 import psutil
@@ -17,13 +18,22 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from meiva.support.host_sdk import AllocateShellSession
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    RuntimePin,
+    UserConfigure,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
+    HostShells,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
@@ -38,6 +48,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.engine import RunsNotEndedError
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import RunState, ScheduleTrigger
+from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -57,9 +68,10 @@ from meiva_meta_harness.agent_host.moving.target import TargetHost
 from meiva_meta_harness.agent_host.transfer.manifest import Destination, Root
 from meiva_meta_harness.agent_host.transfer.pack import PackItem, pack
 from meiva_meta_harness.agent_host.transfer.tree import walk
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.inbox.host_write import AgentMovingError, NotCurrentHostError
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
 from .move_hosts import Direct, Machine, two_hosts
 
@@ -417,9 +429,137 @@ async def test_refusals_change_nothing(tmp_path: Path) -> None:
             await alpha.source.move(AGENT, "alpha", "why", Direct(beta.target), lambda _: None)
         with pytest.raises(MoveRefusedError, match="message"):
             await alpha.source.move(AGENT, "beta", " ", Direct(beta.target), lambda _: None)
+        store = alpha.workers.harness.store
+        with RUNTIME_OVERRIDES_DB.write(store.database, darwin=False, timeout_s=2) as conn:
+            _ = conn.execute(
+                "INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, 'no pin', 0)",
+                (str(AGENT),),
+            )
+        store.load()
+        with pytest.raises(MoveRefusedError, match="its saved settings cannot be read"):
+            await alpha.source.move(AGENT, "beta", "why", Direct(beta.target), lambda _: None)
         other = beta.meiva_home
         assert AGENT in alpha.workers.active and alpha.registry.entry(AGENT) is not None
         assert not (other / "spawned-workspaces").exists()
+
+
+class _AsksMeanwhile(Direct):
+    """New settings are asked for while the target is asked whether it takes the Agent."""
+
+    def __init__(self, target: TargetHost, ask: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(target)
+        self._ask = ask
+
+    async def check(self, request: CheckRequest) -> CheckReply:
+        await self._ask()
+        return await super().check(request)
+
+
+@pytest.mark.parametrize("meanwhile", [False, True])
+async def test_an_agent_whose_new_settings_wait_does_not_move(
+    tmp_path: Path, meanwhile: bool
+) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        workers = alpha.workers
+        _ = alpha.accept("fixture interruptible wait")
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None
+        await wait_for(
+            lambda: "fixture interruptible wait" in alpha.records(entry.workspace),
+            "the turn did not start",
+        )
+
+        async def ask() -> None:
+            request = UserConfigure(agent=AGENT, override=RuntimePin(model="later"))
+            await workers.harness.configure(AGENT, request, workers.roster)
+            assert workers.harness.store.waiting(AGENT) is not None
+
+        lane = workers.lanes[AGENT]
+        if not meanwhile:
+            await ask()
+        target = _AsksMeanwhile(beta.target, ask) if meanwhile else Direct(beta.target)
+        with pytest.raises(MoveRefusedError, match="new settings are saved for it"):
+            await alpha.source.move(AGENT, "beta", "why", target, lambda _: None)
+
+        row = alpha.registry.entry(AGENT)
+        assert row is not None and row.moving is None and AGENT in workers.active
+        assert beta.registry.entry(AGENT) is None
+        # What is known before the move starts does not even stop the turn.
+        assert (workers.lanes[AGENT] is lane) is not meanwhile
+
+
+class _TakesFiles(Direct):
+    """Does `then` once the files arrived: the Agent's writes have stopped, its row is not sent."""
+
+    def __init__(self, target: TargetHost, then: Callable[[], None]) -> None:
+        super().__init__(target)
+        self._then = then
+
+    @override
+    async def receive(self, transfer_id: str, bundle: Iterator[bytes]) -> None:
+        await super().receive(transfer_id, bundle)
+        await asyncio.to_thread(self._then)
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+async def test_new_settings_that_were_saved_are_not_lost_by_a_move(
+    tmp_path: Path, frozen: bool
+) -> None:
+    """They are asked for in a turn, and written only when the move has passed its first checks."""
+    async with two_hosts(tmp_path) as (alpha, beta):
+        workers, harness, loop = alpha.workers, alpha.workers.harness, asyncio.get_running_loop()
+        _ = alpha.accept("fixture interruptible wait")
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None
+        await wait_for(
+            lambda: "fixture interruptible wait" in alpha.records(entry.workspace),
+            "the turn did not start",
+        )
+        judging, go_on = asyncio.Event(), threading.Event()
+        make_settings = harness.make_settings
+
+        def slow(settings: AgentConfig) -> HostHarnessConfig:
+            _ = loop.call_soon_threadsafe(judging.set)
+            assert go_on.wait(10)
+            return make_settings(settings)
+
+        harness.make_settings = slow
+        request = UserConfigure(agent=AGENT, override=RuntimePin(model="later"))
+        asked = asyncio.create_task(harness.configure(AGENT, request, workers.roster))
+        _ = await judging.wait()
+
+        def write_now() -> None:
+            go_on.set()
+            _ = asyncio.run_coroutine_threadsafe(asyncio.wait((asked,)), loop).result(10)
+
+        source, target = alpha.source, Direct(beta.target)
+        if frozen:
+            target = _TakesFiles(beta.target, write_now)
+        else:
+            # The Agent's shell ends right before its writes stop, and the time of that is written.
+            _ = alpha.shells.allocate(AGENT, AllocateShellSession(cwd="/work", ttl_seconds=60))
+
+            def ended_at() -> datetime:
+                write_now()
+                return system_clock().now()
+
+            shells = HostShells(alpha.writes, alpha.home, ended_at)
+            shells.open()
+            source = replace(source, shells=shells)
+        move = source.move(AGENT, "beta", "why", target, lambda _: None)
+        if frozen:
+            await move
+            with pytest.raises(AgentMovingError):
+                await asked
+            assert beta.registry.entry(AGENT) is not None
+        else:
+            with pytest.raises(MoveRefusedError, match="new settings are saved for it"):
+                await move
+            await asked
+            shown = harness.waiting[AGENT]
+            assert shown.model == "later" and shown.problem is None
+            assert AGENT in workers.active
+            assert beta.registry.entry(AGENT) is None
 
 
 def _cli_pid(machine: Machine) -> int:
