@@ -96,7 +96,13 @@ def test_expand_known_command_with_arg():
 
 
 def _fake_skill(name: str, namespace: tuple[str, ...] = ()) -> Skill:
-    return {"name": name, "description": f"{name} skill", "path": "/x", "namespace": namespace}
+    return {
+        "name": name,
+        "description": f"{name} skill",
+        "path": "/x",
+        "shown_path": "/x",
+        "namespace": namespace,
+    }
 
 
 def _skill_catalog(*skills: Skill) -> list[composer_commands.Command]:
@@ -169,6 +175,7 @@ def test_catalog_reads_command_files_afresh(tmp_path: Path):
         "name": "local",
         "description": "Local skill",
         "path": str(tmp_path),
+        "shown_path": str(tmp_path),
         "namespace": (),
     }
     catalog = CommandCatalog.system(skills=lambda: [skill], home=meiva_home(), read_field=_on)
@@ -214,13 +221,14 @@ def test_expand_for_external_reads_skill_md_and_strips_frontmatter(
         "name": "demo-skill",
         "description": "Demo skill",
         "path": str(skill_dir),
+        "shown_path": "~/.meiva/skills/demo-skill",
         "namespace": (),
     }
     catalog = CommandCatalog(skills=lambda: [skill], environment=command_inputs)
 
     expanded_skill = catalog.expand_for_external("/demo-skill focus on tests")
     assert (
-        f"/demo-skill invokes the demo-skill skill (skill directory: {skill_dir}):"
+        "/demo-skill invokes the demo-skill skill (skill directory: ~/.meiva/skills/demo-skill):"
         in expanded_skill
     )
     assert "# Demo\n\nFollow these steps." in expanded_skill
@@ -242,7 +250,7 @@ def test_expand_for_external_reads_skill_md_and_strips_frontmatter(
     # Chaining file command + skill works
     chained = catalog.expand_for_external("/recap week /demo-skill check")
     assert "Command /recap:\nSummarize the thread.\nAdditional message: week" in chained
-    assert f"skill directory: {skill_dir}" in chained
+    assert "skill directory: ~/.meiva/skills/demo-skill" in chained
     assert "Additional message: check" in chained
 
 

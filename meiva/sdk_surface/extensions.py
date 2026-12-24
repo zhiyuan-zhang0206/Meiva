@@ -16,12 +16,6 @@ from .pure.plans.installation.lifecycle_plan import carried_clock
 
 
 # meiva:note
-# Keyword arguments accepted by `load_extensions` on top of `InstallOptions`.
-class LoadExtensionsOptions(InstallOptions, total=False):
-    resolve_properties: bool
-
-
-# meiva:note
 # Install the SDK surface: uninstall the previous round's, then install `surface` over the
 # framework namespaces (the one place `meiva` is written: `meiva.sdk_surface.install`). Called at
 # host boot, by an exec child and by the agent-side tooling.
@@ -30,16 +24,11 @@ class LoadExtensionsOptions(InstallOptions, total=False):
 # ``provider_keys`` and ``authority``; a load supplies none of them for an inventory-only use, and
 # accessing those SDK capabilities then still requires a bound owner. A load that replaces an
 # installation carries that installation's clock over unless the caller names its own.
-# ``resolve_properties`` is False for a
-# process that must not evaluate a dynamic namespace's property surface while wrapping it.
-def load_extensions(
-    surface: SdkSurface = NO_SURFACE, **options: Unpack[LoadExtensionsOptions]
-) -> None:
+def load_extensions(surface: SdkSurface = NO_SURFACE, **options: Unpack[InstallOptions]) -> None:
     clock = carried_clock(installed(), options.get("clock"))
     sdk_install.uninstall()
     sdk_install.install(
         surface,
-        resolve_properties=options.get("resolve_properties", True),
         catalog=options.get("catalog"),
         model_endpoint=options.get("model_endpoint"),
         provider_keys=options.get("provider_keys"),

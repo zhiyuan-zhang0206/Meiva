@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from base.packages.skills.names import SkillIdentity, SkillIdentityMismatch, match_key
@@ -32,42 +32,25 @@ def _is_staging_residue(rel: tuple[str, ...]) -> bool:
 # caller scanned). Mounts within one layer share `_claimed`: of two folders that claim one name
 # the first is mounted and the other is skipped with a warning; `new_layer` starts a layer whose
 # mounts override the earlier ones (a provider root). A SKILL.md whose content is already mounted is left out (`_seen_hashes`).
+# `show` writes a folder as the text an agent is shown.
 # meiva:link meiva/skills/README.md
 class SkillIndexBuilder:
-    def __init__(self, base_ns: tuple[str, ...] = ()) -> None:
+    def __init__(self, show: Callable[[Path], str]) -> None:
         self.tree: Tree = {}
-        self._base_ns = base_ns
+        self._show = show
         self._claimed: dict[tuple[str, ...], str] = {}
         self._seen_hashes: set[str] = set()
         self._root = Path()
-        self._prefix: tuple[str, ...] = ()
 
     def new_layer(self) -> None:
         self._claimed = {}
 
     def mount(self, root: Path, entries: Sequence[SkillFile]) -> None:
         """Mount every folder under `root` at its path below `root`."""
-        self._mount(root, (), entries)
-
-    def mount_skill(self, folder: Path, entries: Sequence[SkillFile]) -> None:
-        """Mount `folder` itself as one skill at the tree root, named by its own SKILL.md: a
-        built-in skill whose source folder name need not be its skill name. A folder without a
-        usable SKILL.md of its own is skipped with a warning, like any malformed skill."""
-        own = next((e for e in entries if not e.rel), None)
-        if own is None or own.name is None:
-            _log.warning("skipping built-in skill folder %s: no usable SKILL.md", folder)
-            return
-        self._mount(folder, (own.name,), entries)
-
-    def _mount(self, root: Path, prefix: tuple[str, ...], entries: Sequence[SkillFile]) -> None:
-        self._root, self._prefix = root, prefix
+        self._root = root
         for entry in entries:
             self._mount_folder_skill(entry)
             self._mount_folder_index(entry)
-
-    def _folder(self, rel: tuple[str, ...]) -> Path:
-        """The folder a mounted path `rel` (prefix included) came from."""
-        return self._root.joinpath(*rel[len(self._prefix) :])
 
     def _mount_folder_skill(self, entry: SkillFile) -> None:
         skill_md = entry.skill_md
@@ -75,7 +58,7 @@ class SkillIndexBuilder:
             return
         if _is_staging_residue(entry.rel):
             return
-        rel = self._prefix + entry.rel
+        rel = entry.rel
         if entry.content_hash in self._seen_hashes:
             return
         if entry.error is not None:
@@ -96,6 +79,7 @@ class SkillIndexBuilder:
             "name": name,
             "description": description,
             "path": str(entry.folder),
+            "shown_path": self._show(entry.folder),
             "namespace": (),
         }
         key = match_key(name)
@@ -108,7 +92,7 @@ class SkillIndexBuilder:
             return
         if entry.content_hash is not None:
             self._seen_hashes.add(entry.content_hash)
-        ns = self._base_ns + rel[:-1] if rel else self._base_ns
+        ns = rel[:-1]
         skill["namespace"] = ns
         parent = descend(self.tree, ns)
         self._stamp_folders(rel, include_self=False)
@@ -123,37 +107,32 @@ class SkillIndexBuilder:
         index_md = entry.index_md
         if index_md is None:
             return
-        rel = self._prefix + entry.rel
+        rel = entry.rel
         if not rel or _is_staging_residue(entry.rel):
             return
         if entry.index_text is None:
             return
-        descend(self.tree, self._base_ns + rel).doc = entry.index_text
+        descend(self.tree, rel).doc = entry.index_text
         self._stamp_folders(rel, include_self=True)
 
     # meiva:note
     # Record on each namespace node along `rel` the folder it came from (first mount wins).
     def _stamp_folders(self, rel: tuple[str, ...], *, include_self: bool) -> None:
         node: Tree | NS = self.tree
-        for seg in self._base_ns:
-            base = node[match_key(seg)]
-            if not isinstance(base, NS):
-                return
-            node = base
         stop = len(rel) if include_self else len(rel) - 1
         for depth in range(stop):
             child = node[match_key(rel[depth])]
             if not isinstance(child, NS):
                 return
-            if child.path is None:
-                child.path = str(self._folder(rel[: depth + 1]))
+            if child.shown_path is None:
+                child.shown_path = self._show(self._root.joinpath(*rel[: depth + 1]))
             node = child
 
     def _claim_paths(self, rel: tuple[str, ...], key: str, src: str) -> None:
-        attr_path = tuple(match_key(seg) for seg in self._base_ns)
+        attr_path: tuple[str, ...] = ()
         for depth in range(len(rel) - 1):
             attr_path += (match_key(rel[depth]),)
-            claim(self._claimed, attr_path, str(self._folder(rel[: depth + 1])))
+            claim(self._claimed, attr_path, str(self._root.joinpath(*rel[: depth + 1])))
         claim(self._claimed, (*attr_path, key), src)
 
     def _maybe_promote(self, parent: NS, key: str, skill: Skill, ns: tuple[str, ...]) -> None:
@@ -162,5 +141,6 @@ class SkillIndexBuilder:
                 "name": skill["name"],
                 "description": skill["description"],
                 "path": skill["path"],
+                "shown_path": skill["shown_path"],
                 "namespace": ns[:-1],
             }

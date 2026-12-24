@@ -9,9 +9,9 @@ install carries machinery specific to whatever other tool it was written for
 tool's native features) that does not hold in Meiva, so we copy, strip, rewire
 to `meiva.*` idioms, and own the sync cost.
 
-Anything landed here loads straight from the code tree
-(`meiva/support/packages/skills/skill_tree.py:builtin_skill_dirs`) and bypasses the install-time supply-chain
-scanner — so a vendored pack must be **read in full before it is committed**,
+Anything landed here is copied into every home by its Host
+(`meiva/support/packages/skills/builtin_copies.py:builtin_skill_dirs`) without anyone running
+`meiva skill scan` on it — so a vendored pack must be **read in full before it is committed**,
 not merely copied.
 
 ## The license bar (2026-08-14)

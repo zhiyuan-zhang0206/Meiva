@@ -30,7 +30,9 @@ __all__ = [
 
 class Skill(TypedDict):
     """Metadata for one skill. `name` is the bare identifier from frontmatter
-    (canonically dash-separated). `description` / `path` as usual. `namespace`
+    (canonically dash-separated). `description` as usual. `path` is the skill's
+    absolute directory, for code that opens it; `shown_path` is the same directory as
+    text for an agent (`base/agents/prompt/profile.py:display_path`). `namespace`
     is the tuple of folder segments above the skill (raw folder names; `()` = a
     bare top-level skill). Both fields keep the RAW spelling found on disk —
     `identifier(skill)` renders the canonical dash display id and
@@ -39,6 +41,7 @@ class Skill(TypedDict):
     name: str
     description: str
     path: str
+    shown_path: str
     namespace: tuple[str, ...]
 
 
@@ -106,9 +109,9 @@ class NS(dict[str, "Node"]):
     skill: Skill | None = None
     doc: str | None = None
     # meiva:note
-    # The folder this namespace was scanned from (None for a node built by hand), so a namespace
-    # with no SKILL.md of its own still tells the agent where to look.
-    path: str | None = None
+    # The folder this namespace was scanned from (None for a node built by hand) as text for an
+    # agent, so a namespace with no SKILL.md of its own still tells the agent where to look.
+    shown_path: str | None = None
 
 
 type Node = Leaf | NS

@@ -25,4 +25,4 @@ The installed Agent Host (`MEIVA_HOME` is `~/.meiva`) converges every built-in s
 - `meiva_meta_harness/browser_http/external_mcp/` — the `/mcp` protocol, tool schemas, OAuth, and event hub
 - `meiva_meta_harness/agent_host/invocation/host_runtime/` — the host-local agent host and its SQLite `host_db`
 - `meiva_meta_harness/domain/birth/harness.py` — harness availability probe and status model
-- `meiva_meta_harness/agent_host/invocation/external/harness_skills.py` — the host's built-in skill convergence into harness homes
+- `meiva_meta_harness/agent_host/invocation/external/harness_skills.py` — the host's built-in skill convergence into its own home and the harness homes

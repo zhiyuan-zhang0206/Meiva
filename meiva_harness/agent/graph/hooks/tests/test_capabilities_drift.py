@@ -22,7 +22,6 @@ from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
-from base import paths
 from base.agents.prompt.skill_selection import indexed_skill_identifiers
 from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
@@ -31,19 +30,16 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.support.context import MeivaContext
+from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.graph.hooks.capabilities import newly_installed_skills
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from meiva_harness.agent.state import AgentState, CapabilitiesState
 from meiva_harness.input_composer.prompt.live import skill_view
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_harness.lm.tests.packages.builtin_skills import builtin_identifiers
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 ENVIRON = dict(os.environ)
-# The code tree's built-in skills sit in every live catalog; the assertions below name only the
-# skills each test installs.
-BUILTINS = builtin_identifiers()
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "1042"}}
 
@@ -68,15 +64,14 @@ def _runtime(
         catalog=catalog or build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
         environ=ENVIRON,
+        user_home=meiva_home(),
     )
     return Runtime(context=as_meiva_harness_host(ctx, meiva_home()) if hosted else ctx)
 
 
 @pytest.fixture
 def skills_dir(unit_home: Path) -> Path:
-    d = paths.skills_dir(unit_home)
-    d.mkdir()
-    return d
+    return start_without_builtins(unit_home)
 
 
 def _install(root: Path, name: str, desc: str) -> None:
@@ -120,7 +115,7 @@ async def test_hook_names_the_new_skill_in_the_index_line_shape(skills_dir: Path
     the same `- \\`meiva.skills.<path>\\` — description` line the index does."""
     _install(skills_dir, "alpha", "Alpha desc")
     snapshot = indexed_skill_identifiers(
-        skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON)
+        skill_view(_slices().prompt, home=meiva_home(), user_home=meiva_home())
     )
     _install(skills_dir, "beta", "Beta desc")
 
@@ -136,7 +131,7 @@ async def test_hook_names_the_new_skill_in_the_index_line_shape(skills_dir: Path
 async def test_hook_advances_the_snapshot_so_one_install_is_named_once(skills_dir: Path) -> None:
     _install(skills_dir, "alpha", "Alpha desc")
     snapshot = indexed_skill_identifiers(
-        skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON)
+        skill_view(_slices().prompt, home=meiva_home(), user_home=meiva_home())
     )
     _install(skills_dir, "beta", "Beta desc")
 
@@ -144,7 +139,7 @@ async def test_hook_advances_the_snapshot_so_one_install_is_named_once(skills_di
     assert update is not None
     advanced = _snapshot(update).indexed
     assert advanced is not None
-    assert advanced - BUILTINS == {"alpha", "beta"}
+    assert advanced == {"alpha", "beta"}
 
     assert await _run_hook(advanced) is None
 
@@ -160,7 +155,7 @@ async def test_no_snapshot_adopts_the_live_catalog_without_announcing_it(skills_
 
     assert update is not None
     assert "messages" not in update
-    assert _snapshot(update).indexed == {"alpha", "beta"} | BUILTINS
+    assert _snapshot(update).indexed == {"alpha", "beta"}
 
 
 # ── the two turns that write nothing ──
@@ -178,7 +173,7 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir:
     """
     _install(skills_dir, "alpha", "Alpha desc")
     snapshot = indexed_skill_identifiers(
-        skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON)
+        skill_view(_slices().prompt, home=meiva_home(), user_home=meiva_home())
     )
     _install(skills_dir, "beta", "Beta desc")
     over_the_ceiling: list[AnyMessage] = [

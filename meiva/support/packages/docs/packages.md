@@ -12,8 +12,8 @@ missing file is the default, an invalid one raises) and no process writes it.
 layers) and the per-host enable overlay.
 
 `composer_commands.py` owns the composer `/name` commands: where their files live, the
-merged and sorted catalog, and how a message expands. the skill scan reads the
-code tree's built-in skills, the user skills (`~/.meiva/skills/`) and any
+merged and sorted catalog, and how a message expands. The skill scan reads
+`~/.meiva/skills/` (the built-in skills the Host copied there and the user's own) and any
 project-local provider roots through `skills/skill_tree.py` (which hands each root's entries to `skills/tree_builder.py`), while every command-discovery
 function takes the `Skill` list (`skills/tree.py`) as an argument and `CommandCatalog` binds
 one source of it (`meiva.skills.names`

@@ -28,6 +28,7 @@ from base.paths import meiva_home, resolve_meiva_home
 from base.tests.langgraph_views import command_update, update_messages
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity
+from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph._init_context import init_context_node
@@ -88,6 +89,7 @@ def _runtime(
         del ending
         return pending.popleft() if pending else []
 
+    _ = start_without_builtins(resolve_meiva_home())
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         environ=os.environ,

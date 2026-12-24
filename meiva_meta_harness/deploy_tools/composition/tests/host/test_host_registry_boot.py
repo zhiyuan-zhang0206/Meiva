@@ -18,7 +18,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeStatus,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
-from meiva_meta_harness.agent_host.invocation.external.harness_skills import MANIFEST_NAME
+from meiva.support.packages.skills import MANIFEST_NAME
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -359,3 +359,5 @@ async def test_a_host_outside_the_default_home_changes_no_user_skill(
 
     after = _user_cli_files(account)
     assert [path for path in before | after if before.get(path) != after.get(path)] == []
+    # Its own home is its to write: the built-in skills are there for its Agents.
+    assert (home / "skills" / "meiva-guide" / "SKILL.md").is_file()

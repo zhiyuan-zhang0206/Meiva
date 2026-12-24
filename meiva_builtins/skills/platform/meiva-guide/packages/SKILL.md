@@ -30,19 +30,24 @@ deeper detail.
 
 ## The load dir
 
-`$MEIVA_HOME/skills/` holds the skills you add. **Every top-level directory in
-it loads**; a dot-prefixed directory never loads.
+`$MEIVA_HOME/skills/` holds every skill: the built-in ones, which the Host copies
+there when it starts, and the ones you add. **Every top-level directory in it
+loads**; a dot-prefixed directory never loads. `.meiva-skills.json` in it names the
+built-in folders; every other folder is yours, and the Host never changes it.
 
 - **Add** a skill: copy its directory in. Run `meiva skill scan <dir>` first —
   it prints the supply-chain report and exits 2 on a critical finding (a
   critical finding also keeps the skill out of the tree at scan time).
-- **Disable or remove** a skill: move or delete its directory.
-- **Edit** a skill: edit its `SKILL.md`; the next invocation reads the new body.
-- **Built-in skills** (`meiva_builtins/skills/` and the feature skills) load
-  straight from the running release's code tree; nothing is copied into the
-  load dir. Change one in the code tree (L4). A directory in the load dir that
-  takes a built-in's name is skipped: every skill scan logs a warning naming both
-  folders until you rename or delete the copy.
+- **Disable or remove** a skill you added: move or delete its directory.
+- **Edit** a skill you added: edit its `SKILL.md`; the next invocation reads the new body.
+- **Do not edit or delete a built-in skill here.** Each Host start makes the
+  built-in folders match the running release: a deleted one comes back, and an
+  edited one is replaced after the edited copy is saved to
+  `$MEIVA_HOME/backups/skills/<name>-<time>/`. Change a built-in in the code tree
+  (L4), or copy it to a new name and edit the copy (its `name` must match).
+- **Do not reuse a built-in's name.** A folder of yours with exactly that name
+  loads instead of the built-in, and each Host start logs a warning. One that
+  differs only in dashes and underscores is skipped, and each scan logs a warning.
 
 A skill that lives in a git repo of your own is updated by pulling the repo and
 copying the skill directory over the load-dir copy again.

@@ -1,6 +1,6 @@
 # Project-local skills
 
-Beyond the built-in skills and the `~/.meiva/skills/` user skills ([Skill sources](skill-sources.md)), **project-local skills** mount at scan time via provider roots (`skill_sources` declared by the `meiva_code` feature's SDK surface): the working repo's `.claude/skills` (Claude Code compatibility), `.agents/skills` (the open Agent Skills standard directory) and `.meiva/skills` (Meiva's own, scanned last so it wins), resolved from `meiva.cwd` — see `meiva/support/packages/skills/project_roots.py:project_skill_roots`.
+Beyond the built-in and user skills in `~/.meiva/skills/` ([Skill sources](skill-sources.md)), **project-local skills** mount at scan time via provider roots (`skill_sources` declared by the `meiva_code` feature's SDK surface): the working repo's `.claude/skills` (Claude Code compatibility), `.agents/skills` (the open Agent Skills standard directory) and `.meiva/skills` (Meiva's own, scanned last so it wins), resolved from `meiva.cwd` — see `meiva/support/packages/skills/project_roots.py:project_skill_roots`.
 
 The standard directory is the open surface: a repo keeps its skills under `.agents/skills/` and links `.meiva/skills` / `.claude/skills` back to it, so Meiva, Claude Code and any Agent-Skills-standard client load the same set. The same content reached through several paths is deduped by content hash (`meiva/skills/__init__.py:_scan_tree`).
 
@@ -14,7 +14,7 @@ directories of the external harnesses it runs. That copy goes to external client
 and is not a Meiva runtime skill source. See
 [External harness skills](external-agent-user-bridge.md).
 The four general skills mirrored alongside them — `meiva-serious-engineering`,
-`meiva-serious-research`, and `meiva-corp` — are instead built-ins loaded from `meiva_builtins/skills/`;
+`meiva-serious-research`, and `meiva-corp` — are instead built-ins, whose source is `meiva_builtins/skills/`;
 the mirror preserves the open-standard path while content-hash dedup keeps the
 same skill from loading twice in a checkout.
 

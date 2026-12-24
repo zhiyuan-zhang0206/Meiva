@@ -93,7 +93,7 @@ class _NewlyInstalledSkillsHook(Hook):
             skill_view(
                 runtime.context.require_agent().prompt,
                 home=runtime.context.require_meiva_home(),
-                environ=runtime.context.require_environ(),
+                user_home=runtime.context.require_user_home(),
             ),
         )
         if known is None:

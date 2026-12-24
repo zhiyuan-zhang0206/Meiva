@@ -1,18 +1,20 @@
-exports = ["index.py", "scan.py"]
+exports = ["index.py", "scan.py", "tests"]
 
 [uses]
-"__init__.py" = ["index_plan.py", "package_scan.py", "project_roots.py", "skill_tree.py"]
+"__init__.py" = ["builtin_copies.py", "index_plan.py", "package_scan.py", "project_roots.py", "skill_tree.py"]
+"builtin_copies.py" = ["index_plan.py"]
 "index.py" = ["index_plan.py"]
 "index_plan.py" = ["scan.py"]
 "package_scan.py" = ["package_scan_plan.py", "scan.py"]
 "package_scan_plan.py" = ["index_plan.py", "scan.py"]
 "project_roots.py" = ["project_root_plan.py"]
-"skill_tree.py" = ["index.py", "tree_builder.py"]
-"tests" = ["index.py", "index_plan.py", "package_scan.py", "package_scan_plan.py", "project_roots.py", "scan.py"]
+"skill_tree.py" = ["builtin_copies.py", "index.py", "tree_builder.py"]
+"tests" = ["__init__.py", "builtin_copies.py", "index.py", "index_plan.py", "package_scan.py", "package_scan_plan.py", "project_roots.py", "scan.py"]
 "tree_builder.py" = ["index_plan.py"]
 
 [purity]
 "__init__.py" = { mode = "off", why = "the package door: it re-exports the pure plans and the shells of the skill index, the package scan, the project skill roots and the skill tree mount, so a caller outside imports one name from one place" }
+"builtin_copies.py" = { mode = "off", why = "the shell that converges the built-in skill copies in a skills directory: every step compares, copies, renames or records files under one file lock, and the ownership rule it applies is one comparison of the manifest with what is on disk" }
 "index.py" = { mode = "off", why = "the shell that scans the skill roots: it lists every folder under a root, stats and reads each SKILL.md and INDEX.md, keeps the process cache and re-stats the tree to tell whether a cached index is still fresh; what a SKILL.md yields, how a folder's stats and texts assemble into an entry and whether a stat still matches is decided in index_plan.py" }
 "index_plan.py" = "strict"
 "package_scan.py" = { mode = "off", why = "the shell of the install-time package scan: it walks a package tree, lstats each entry and reads each file within the size limit, and hands the bytes to scan.scan_file; which entries are package files and the order of the findings are decided in package_scan_plan.py, whether a file is read and what it yields in scan.py" }

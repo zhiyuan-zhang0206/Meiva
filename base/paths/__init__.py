@@ -148,8 +148,8 @@ def memory_dir(*, home: Path) -> Path:
 
 
 def skills_dir(home: Path) -> Path:
-    """User-added skills (`<home>/skills`). Built-in skills load from the code tree
-    (`meiva.support.packages.skills.builtin_skill_dirs`), never from here. Pure: a writer creates it."""
+    """The skills this home loads (`<home>/skills`): the built-in skills its Host copies in
+    (`meiva/support/packages/skills/builtin_copies.py`) and the user's own. Pure: a writer creates it."""
     return home / "skills"
 
 

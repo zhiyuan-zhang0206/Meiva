@@ -218,8 +218,8 @@ class CommandCatalog:
             return content
         skills = self.skills()
         commands = discover_commands(skills, environment=self.environment)
-        skill_paths = {match_key(identifier(sk)): Path(sk["path"]) for sk in skills}
-        return expand_external_command(content, commands, skill_paths=skill_paths)
+        by_name = {match_key(identifier(sk)): sk for sk in skills}
+        return expand_external_command(content, commands, skills=by_name)
 
 
 # meiva:link meiva/support/packages/docs/composer-commands.md
@@ -233,14 +233,15 @@ def _read_skill_body(skill_dir: Path) -> str:
 
 
 # meiva:link meiva/support/packages/docs/composer-commands.md
-def _expand_one_external(inv: Invocation, skill_paths: Mapping[str, Path]) -> str:
+def _expand_one_external(inv: Invocation, skills: Mapping[str, Skill]) -> str:
     name = inv.typed_name
     if inv.command["skill_target"]:
-        skill_dir = skill_paths.get(match_key(inv.command["name"]))
-        if skill_dir is not None and (skill_dir / "SKILL.md").is_file():
-            skill_body = _read_skill_body(skill_dir)
+        skill = skills.get(match_key(inv.command["name"]))
+        if skill is not None and (Path(skill["path"]) / "SKILL.md").is_file():
+            skill_body = _read_skill_body(Path(skill["path"]))
             out = (
-                f"/{name} invokes the {name} skill (skill directory: {skill_dir}):\n\n{skill_body}"
+                f"/{name} invokes the {name} skill (skill directory: {skill['shown_path']}):"
+                f"\n\n{skill_body}"
             )
         else:
             out = f"/{name} invokes the {name} skill."
@@ -259,11 +260,11 @@ def expand_external_command(
     content: str,
     commands: Sequence[Command],
     *,
-    skill_paths: Mapping[str, Path] = {},
+    skills: Mapping[str, Skill] = {},
 ) -> str:
     if not content.startswith("/"):
         return content
     chain = split_commands(content, commands)
     if chain is None:
         return content
-    return "\n\n".join(_expand_one_external(inv, skill_paths) for inv in chain)
+    return "\n\n".join(_expand_one_external(inv, skills) for inv in chain)

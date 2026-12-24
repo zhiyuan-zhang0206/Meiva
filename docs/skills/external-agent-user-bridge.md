@@ -25,7 +25,10 @@ copies the installed Host wrote. The installed Host writes:
 
 The source is the host's own code tree: every `meiva_builtins/skills/<group>/<name>/` and every
 skill under `meiva_builtins/features/<feature>/skills/`, named by its `SKILL.md` frontmatter
-`name`. It is the same set Meiva Harness agents load.
+`name`. It is the same set the Host copies into its own `$MEIVA_HOME/skills/`
+([Skill sources](skill-sources.md)), with the same code
+(`meiva/support/packages/skills/builtin_copies.py`). The ownership rules below are for the external
+directories; the Meiva home also backs up an edited copy and takes over no folder it did not write.
 
 ## Ownership
 

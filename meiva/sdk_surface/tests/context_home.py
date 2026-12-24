@@ -24,7 +24,9 @@ def context_over_unit_home(unit_home: Path) -> Iterator[Path]:
     previous = process_context.bound_context()
     context = MeivaContext() if previous is None else previous
     environ = context.environ if context.environ is not None else dict(os.environ)
-    process_context.bind_context(replace(context, meiva_home=unit_home, environ=environ))
+    process_context.bind_context(
+        replace(context, meiva_home=unit_home, user_home=Path.home(), environ=environ)
+    )
     try:
         yield unit_home
     finally:

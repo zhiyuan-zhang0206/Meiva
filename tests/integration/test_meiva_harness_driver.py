@@ -45,6 +45,7 @@ from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.protocol import HarnessSession
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
+from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
@@ -127,6 +128,7 @@ def _clock() -> Clock:
 
 
 def _host(home: Path) -> HostLocalWrites:
+    _ = start_without_builtins(home)
     agents = home / "state" / "agents"
     (agents / str(AGENT)).mkdir(parents=True)
     (home / "run").mkdir(exist_ok=True)

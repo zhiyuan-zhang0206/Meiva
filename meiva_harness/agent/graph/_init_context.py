@@ -102,7 +102,7 @@ async def init_context_node(
             skill_view(
                 runtime.context.require_agent().prompt,
                 home=runtime.context.require_meiva_home(),
-                environ=runtime.context.require_environ(),
+                user_home=runtime.context.require_user_home(),
             )
         )
 
@@ -125,7 +125,7 @@ async def init_context_node(
                     if runtime.context.identity is not None
                     else None,
                     home=runtime.context.require_meiva_home(),
-                    environ=runtime.context.require_environ(),
+                    user_home=runtime.context.require_user_home(),
                 )
             ),
             *notes,

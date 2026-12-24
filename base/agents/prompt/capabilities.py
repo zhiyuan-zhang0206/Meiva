@@ -36,7 +36,7 @@ def _one_line(description: str, *, max_chars: int = _DESC_MAX_CHARS) -> str:
 
 def _index_line(skill: Skill) -> str:
     return index_entry(
-        target(skill), _one_line(skill["description"]), skill_md=skill_md_path(skill["path"])
+        target(skill), _one_line(skill["description"]), skill_md=skill_md_path(skill["shown_path"])
     )
 
 
@@ -52,7 +52,7 @@ def recall_candidates(view: SkillView) -> list[RecallCandidate]:
                 ident,
                 _one_line(skill["description"], max_chars=_RECALL_DESC_MAX_CHARS),
                 target(skill),
-                skill_md_path(skill["path"]),
+                skill_md_path(skill["shown_path"]),
             )
         )
     return candidates

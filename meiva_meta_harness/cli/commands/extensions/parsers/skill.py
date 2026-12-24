@@ -43,7 +43,7 @@ def _h_skill_scan(args: argparse.Namespace) -> int:
 def add_skill_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     skill_p = sub.add_parser(
         "skill",
-        help="scan skill directories (user skills live in $MEIVA_HOME/skills/)",
+        help="scan skill directories (add your own skills to $MEIVA_HOME/skills/)",
     )
     skill_sub = skill_p.add_subparsers(dest="skill_cmd", required=True)
 

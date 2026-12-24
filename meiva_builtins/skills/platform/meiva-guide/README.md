@@ -1,7 +1,7 @@
 # Meiva Guide
 
 `meiva_builtins/skills/platform/meiva-guide/` is the canonical guide package.
-Meiva loads it straight from the code tree; the open-standard mirror is
+The Host copies it to `~/.meiva/skills/meiva-guide/`, where Meiva loads it; the open-standard mirror is
 `.agents/skills/meiva-guide`. Host-global convergence projects the complete
 package into the skill homes of the supported external clients present on the host.
 

@@ -13,10 +13,12 @@ import io
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 from base.agents.prompt.capabilities import McpServer
+from base.agents.prompt.profile import display_path
 from base.agents.prompt.sdk_scope import (
     CAPABILITY_SURFACES,
     ExpandSkip,
@@ -26,6 +28,7 @@ from base.agents.prompt.sdk_scope import (
     fence_sdk_stub,
 )
 from base.agents.prompt.skill_selection import SkillView, resolve_prompt_skills
+from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices, Prompt
 from base.packages.skills.tree import Skill
@@ -73,14 +76,14 @@ def warn_unresolved(config_field: str, names: Sequence[str]) -> None:
         )
 
 
-def read_skills(
-    disabled: Sequence[str], *, home: Path, environ: Mapping[str, str]
-) -> tuple[Skill, ...]:
+def read_skills(disabled: Sequence[str], *, home: Path, user_home: Path) -> tuple[Skill, ...]:
     if disabled_by_sdk_config("skills", disabled):
         return ()
     from meiva.skills import names_under
 
-    return tuple(names_under(home, environ=environ))
+    return tuple(
+        names_under(home, show=partial(display_path, home=user_home, harness=Harness.MEIVA))
+    )
 
 
 def read_view(
@@ -89,24 +92,24 @@ def read_view(
     configured_disable: Sequence[str],
     *,
     home: Path,
-    environ: Mapping[str, str],
+    user_home: Path,
 ) -> SkillView:
     disabled = effective_sdk_disable(configured_disable)
     return SkillView(
         inject,
         expand,
         disabled,
-        read_skills(disabled, home=home, environ=environ) if inject or expand else (),
+        read_skills(disabled, home=home, user_home=user_home) if inject or expand else (),
     )
 
 
-def skill_view(prompt: Prompt, *, home: Path, environ: Mapping[str, str]) -> SkillView:
+def skill_view(prompt: Prompt, *, home: Path, user_home: Path) -> SkillView:
     view = read_view(
         prompt.skills_to_inject_into_system_prompt,
         prompt.skills_to_expand_at_start,
         prompt.sdk_disable,
         home=home,
-        environ=environ,
+        user_home=user_home,
     )
     warn_unresolved(
         "skills_to_inject_into_system_prompt", resolve_prompt_skills(view.inject, view).unresolved
@@ -147,8 +150,8 @@ def read_compact_doc() -> str | None:
     return compact.__doc__
 
 
-def read_live_sdk(prompt: Prompt, *, home: Path, environ: Mapping[str, str]) -> LiveSdk:
-    view = skill_view(prompt, home=home, environ=environ)
+def read_live_sdk(prompt: Prompt, *, home: Path, user_home: Path) -> LiveSdk:
+    view = skill_view(prompt, home=home, user_home=user_home)
     return LiveSdk(view, read_mcp_servers(view.disabled, home=home))
 
 

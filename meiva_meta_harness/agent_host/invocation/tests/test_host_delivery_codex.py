@@ -340,7 +340,8 @@ def _likes_review(question: str) -> float:
 
 async def test_codex_offers_a_skill_once_per_context_window(tmp_path: Path) -> None:
     root = tmp_path.resolve()
-    write_skill(root / "meiva-home", "review")
+    for name in ("review", "deploy"):
+        write_skill(root / "meiva-home", name)
     wake, stop = asyncio.Event(), asyncio.Event()
     writes = delivery_writes(root, wake)
     server = _RolloutAppServer(root / ".codex", _THREAD)

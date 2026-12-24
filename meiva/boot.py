@@ -22,8 +22,6 @@ from typing import assert_never
 
 from base.api_contracts.agent_contract import (
     DEFAULT_HARNESS,
-    HarnessAdapterKind,
-    harness_adapter_facts,
 )
 from base.api_contracts.machine_identity import MachineFacts, MachineIdentityReader
 from base.clock import SYSTEM_TIMERS, Clock
@@ -227,10 +225,6 @@ def ensure_sdk_surface_installed(
     else:
         context = process_context.bound_context()
     env = os.environ
-    external = (
-        context is not None
-        and harness_adapter_facts(context.harness).kind is HarnessAdapterKind.EXTERNAL_CLI
-    )
     home = paths.meiva_home()
     clock_bound_here = bind_sdk_clock()
     state = _slot_facts()
@@ -255,7 +249,6 @@ def ensure_sdk_surface_installed(
     try:
         inputs = _load_inputs(
             sdk=sdk,
-            resolve_properties=not external,
             disabled=disabled,
             launched=launched,
             host_identity=host_identity,
@@ -313,7 +306,6 @@ def process_disable_entries() -> tuple[str, ...]:
 @dataclass(frozen=True, slots=True)
 class LoadInputs:
     sdk: SdkSurface
-    resolve_properties: bool
     disabled: tuple[str, ...]
     authority: FieldReader
     host_identity: MachineIdentityReader
@@ -343,7 +335,6 @@ def default_fields() -> LaunchedFields:
 def _load_inputs(
     *,
     sdk: SdkSurface,
-    resolve_properties: bool,
     disabled: tuple[str, ...],
     launched: LaunchedFields | None,
     host_identity: MachineIdentityReader | None,
@@ -374,7 +365,6 @@ def _load_inputs(
     credential_source = _sdk_credentials(context, credentials)
     return LoadInputs(
         sdk=sdk,
-        resolve_properties=resolve_properties,
         disabled=disabled,
         authority=authority,
         host_identity=host_identity,
@@ -420,7 +410,6 @@ def load_surface(inputs: LoadInputs) -> None:
     try:
         _ = load_extensions(
             inputs.sdk,
-            resolve_properties=inputs.resolve_properties,
             catalog=None if inputs.context is None else inputs.context.catalog,
             model_endpoint=inputs.model_endpoint,
             credentials=inputs.credentials,

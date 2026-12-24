@@ -22,4 +22,9 @@ def skill_view(
     expand: Sequence[str] = (),
     disabled: Sequence[str] = (),
 ) -> SkillView:
-    return SkillView(tuple(inject), tuple(expand), tuple(disabled), tuple(skills_in([root])))
+    return SkillView(
+        tuple(inject),
+        tuple(expand),
+        tuple(disabled),
+        tuple(skills_in([root], show=str)),
+    )

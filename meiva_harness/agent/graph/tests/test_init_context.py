@@ -37,6 +37,7 @@ from meiva.support.context.extensions import (
     PromptSection,
 )
 from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
+from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients
@@ -76,6 +77,7 @@ def _runtime(
     catalog: ModelCatalog | None = None,
 ) -> Runtime[MeivaContext]:
     """Without a Meiva Harness host the node takes the container path."""
+    _ = start_without_builtins(resolve_meiva_home())
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         environ=os.environ,

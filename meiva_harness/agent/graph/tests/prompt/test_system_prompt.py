@@ -18,7 +18,9 @@ from base.agents.prompt.sdk_scope import CAPABILITY_SURFACES
 from base.agents.prompt.skill_selection import SkillView
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
-from base.paths import meiva_home, skills_dir
+from base.paths import meiva_home
+from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
+from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.graph.tests.prompt.skill_support import write_skill
 from meiva_harness.input_composer.prompt.live import (
     LiveSdk,
@@ -96,7 +98,11 @@ def test_capability_surface_expands_when_named_explicitly(model_catalog: ModelCa
     is index-style, so it costs a duplicate index and nothing worse: no SKILL.md
     body reaches the prompt and no attribution is recorded."""
     write_skill(
-        skills_dir(meiva_home()), "alpha", "alpha", "Alpha desc", body="# Body\n\nSECRET_MARKER\n"
+        start_without_builtins(meiva_home()),
+        "alpha",
+        "alpha",
+        "Alpha desc",
+        body="# Body\n\nSECRET_MARKER\n",
     )
     assert "skills" in _expand(["*", "skills"])
 

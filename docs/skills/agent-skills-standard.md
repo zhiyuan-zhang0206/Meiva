@@ -18,7 +18,7 @@ Two Meiva-side notes for authors:
 - Meiva's own repo-shipped skills are additionally held to an 80-unit `description` ceiling by `scripts/content_lint/lint_skill_descriptions.py`. That is a house prompt-budget rule at merge time, not a load-time constraint on installed skills (the standard's cap is 1024 characters).
 
 ## Install Layouts
-A third-party skill installs by copying its directory (bare skill: `SKILL.md` at the root) into `$MEIVA_HOME/skills/<name>/`; every top-level directory there loads. Run `meiva skill scan <dir>` first: critical supply-chain findings exit non-zero. A skill named like a built-in is refused (built-ins load from the code tree; see [Skill sources](skill-sources.md)).
+A third-party skill installs by copying its directory (bare skill: `SKILL.md` at the root) into `$MEIVA_HOME/skills/<name>/`; every top-level directory there loads. Run `meiva skill scan <dir>` first: critical supply-chain findings exit non-zero. Do not give it a built-in's name; what happens then is in [Skill sources](skill-sources.md).
 
 ## Key Dependencies
 - [Skill System](skills.md) — the skill system this compatibility claim is about
