@@ -1,11 +1,10 @@
-"""User interface namespace — show messages, ask questions and show steps."""
+"""User questioning and steps namespace — ask questions and show steps."""
 
 from __future__ import annotations
 
 __all_for_meiva__ = [
     "ask",
     "close_question",
-    "display_to_user",
     "set_steps",
 ]
 
@@ -42,30 +41,6 @@ def ask(questions: list[dict[str, object]], *, operation_key: str | None = None)
         else operation_key
     )
     return host.ask(body, operation_key=str(uuid4()) if key is None else key)
-
-
-def display_to_user(content: str, *, operation_key: str | None = None) -> None:
-    """Show the user a Markdown message now, word for word, without ending your turn.
-
-    Use it for an answer or a result the user should have while you go on working.
-    Text you write between tool calls may reach the user only as a rewritten summary
-    in Details, or not at all. The message stands in the conversation like a reply:
-    do not repeat it in your closing message. Pass the same operation_key when
-    retrying the same message across calls. When omitted, the runtime supplies one.
-    """
-    from base.agents.messages.reply_intent import visible_inline_content
-
-    visible = visible_inline_content(content)
-    if visible is None:
-        raise ValueError("display_to_user needs content that the user can see")
-    host = attachment_transport.require_host_client("meiva.ui.display_to_user")
-    context = process_context.bound_context()
-    key = (
-        context.sdk_operation_uid()
-        if operation_key is None and context is not None
-        else operation_key
-    )
-    host.display_to_user(visible, operation_key=str(uuid4()) if key is None else key)
 
 
 def close_question(question_id: int) -> None:

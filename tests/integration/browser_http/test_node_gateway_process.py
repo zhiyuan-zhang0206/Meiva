@@ -11,6 +11,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.agents.messages.reply_intent import REPLY_INVISIBLE_RESEND, REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.host.status import LiveHostUsage
 from meiva.support.host_sdk import HostSDKClient, HostSDKError
@@ -240,25 +241,23 @@ def _assert_utc(item: _Item) -> None:
     assert datetime.fromisoformat(stamp).tzinfo == UTC
 
 
-def _visibility_corrections(response: httpx.Response) -> list[_Item]:
+def _visibility_corrections(response: httpx.Response, text: str) -> list[_Item]:
     assert response.status_code == 200, response.text
     items = _PAGE.validate_json(response.content)["items"]
     return [
-        item
-        for item in items
-        if item["payload"].startswith("Your final reply to the user's message had")
+        item for item in items if item["source"] == "reply_visibility" and item["payload"] == text
     ]
 
 
-async def _assert_one_visibility_correction(client: httpx.AsyncClient) -> None:
+async def _assert_one_visibility_correction(client: httpx.AsyncClient, text: str) -> None:
     response = await get_when(
         client,
         f"{_AGENT_ROUTE}/timeline",
         lambda reply: any(
-            entry["status"] == "completed" for entry in _visibility_corrections(reply)
+            entry["status"] == "completed" for entry in _visibility_corrections(reply, text)
         ),
     )
-    assert len(_visibility_corrections(response)) == 1
+    assert len(_visibility_corrections(response, text)) == 1
 
 
 def _assert_cold_prefix_items(items: list[dict[str, JsonValue]]) -> None:
@@ -302,19 +301,20 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
             shown = await _submit(web, "prefix-public", "render public fixture")
             public = await _completed(web, shown["inbox_id"], "public fixture reply")
             _assert_utc(public)
-            for key, content in (
-                ("prefix-hidden", "render private fixture"),
-                ("prefix-unmarked", "render unmarked fixture"),
+            for key, content, request in (
+                ("prefix-hidden", "render private fixture", REPLY_INVISIBLE_RESEND),
+                ("prefix-unmarked", "render unmarked fixture", REPLY_VISIBILITY_RESEND),
             ):
                 item = await _submit(web, key, content)
                 entry = await _completed(web, item["inbox_id"], None)
                 _assert_utc(entry)
-            await _assert_one_visibility_correction(web)
+                await _assert_one_visibility_correction(web, request)
         async with serve_fixture(home, "host-cold.log", host):
             _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
             assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
-            assert len(_visibility_corrections(timeline)) == 1
+            for request in (REPLY_INVISIBLE_RESEND, REPLY_VISIBILITY_RESEND):
+                assert len(_visibility_corrections(timeline, request)) == 1
             items = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["items"])
             _assert_cold_prefix_items(items)
 

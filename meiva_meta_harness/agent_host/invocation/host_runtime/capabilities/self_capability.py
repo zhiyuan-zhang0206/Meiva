@@ -18,7 +18,6 @@ from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
-from base.agents.messages.reply_intent import visible_inline_content
 from base.api_contracts.conversation.ask import AskBatch, AskResult
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.api_contracts.harness.arp.jsonl import CallUsage
@@ -51,6 +50,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_model_calls
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.to_user.delivery.inline import visible_inline_content
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
 from .callers import ExternalCaller
@@ -237,51 +237,35 @@ class SelfCapability:
     async def display_to_user(
         self, query: DisplayToUserQuery, caller: ExternalCaller
     ) -> DisplayToUserResult:
-        agent = UUID(self._caller(caller))
-        return await self._publish(
-            agent,
-            query.content,
-            query.operation_key or spawn_op_key(self._allocate_uuid, "mcp-display"),
-            await self._authorization(caller, agent),
-            inbox_id=query.inbox_id,
-            suggestions=tuple(query.suggestions or ()),
-        )
-
-    async def publish_to_user(self, agent: UUID, content: str, operation_key: str) -> None:
-        _ = await self._publish(agent, content, operation_key, _identified_at_entry)
-
-    async def _publish(
-        self,
-        agent: UUID,
-        content: str,
-        key: str,
-        claim: Callable[[Connection], None],
-        *,
-        inbox_id: int | None = None,
-        suggestions: tuple[str, ...] = (),
-    ) -> DisplayToUserResult:
-        visible = visible_inline_content(content)
+        caller_uuid = self._caller(caller)
+        agent = UUID(caller_uuid)
+        claim = await self._authorization(caller, agent)
+        visible = visible_inline_content(query.content)
         if visible is None:
             raise ValueError("The publication requires visible content")
+        key = query.operation_key or spawn_op_key(self._allocate_uuid, "mcp-display")
 
         def commit() -> dict[str, object]:
             with self._access.writes.local_turn_transaction(agent, write=True) as (conn, _):
                 claim(conn)
-                if inbox_id is not None and read_inbound_fact(conn, agent, inbox_id) is None:
+                if (
+                    query.inbox_id is not None
+                    and read_inbound_fact(conn, agent, query.inbox_id) is None
+                ):
                     raise ValueError("Publication inbox reference is unavailable")
                 item = append_inline_publication(
                     conn,
                     key,
                     visible,
                     created_at=self._clock(),
-                    suggestions=suggestions,
+                    suggestions=tuple(query.suggestions or ()),
                 )
             return {
                 "id": item.id,
                 "display_id": item.id,
-                "agent_uuid": str(agent),
+                "agent_uuid": caller_uuid,
                 "agent_alias": self._alias_for(agent),
-                "inbox_id": inbox_id,
+                "inbox_id": query.inbox_id,
                 "content": item.content,
                 "suggestions": list(item.suggestions),
                 "operation_key": key,
@@ -291,7 +275,7 @@ class SelfCapability:
 
         wire = await asyncio.to_thread(commit)
         if self._access.publish_reply is not None:
-            await self._access.publish_reply(str(agent), wire)
+            await self._access.publish_reply(caller_uuid, wire)
         self._notify(agent)
         return DisplayToUserResult.model_validate(wire)
 

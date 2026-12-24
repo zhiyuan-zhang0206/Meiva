@@ -2,21 +2,16 @@
 
 ## What it is
 
-`meiva.ui` lets agents show the user a message during a turn, ask questions and show steps. Each
+`meiva.ui` lets agents ask users questions and show steps. Each
 operation resolves the caller through the SDK context entry before sending a
 write. In a bridge-launched external shell, the first UI call attaches the
 shell's registered identity just as an agents or tasks call does; a failed
 admission remains an error.
 
-## Messages
-
-A reply belongs in the last message of a turn. `display_to_user(content)` is for what the user
-should read while the turn goes on: Claude rewrites longer text between tool calls into a
-summary, so only a tool call carries the exact words. The message is one row of the conversation,
-as a reply is, and a repeated `operation_key` adds none. The Meiva MCP server's `display_to_user`
-tool for a personal or external agent is the same operation; see
-[External MCP](../../.agents/skills/meiva-guide/external-agents/references/external-mcp.md) and
-[the decision](../../docs/decisions/engineering/notifications/2026-12-24-a-tool-carries-replies-during-a-turn.md).
+The SDK has no publish entry. An agent's ordinary reply reaches the user
+according to its delivery mode (below). A personal or external agent posts to
+the user through the Meiva MCP server's `display_to_user` tool; see
+[External MCP](../../.agents/skills/meiva-guide/external-agents/references/external-mcp.md).
 
 ## Questions
 

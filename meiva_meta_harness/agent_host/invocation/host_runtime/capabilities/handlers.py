@@ -82,8 +82,6 @@ from meiva.support.host_sdk import (
     CallerIdentity,
     CloseUserQuestion,
     CompleteBackgroundShell,
-    DisplayedToUser,
-    DisplayToUser,
     HostSDKRefusal,
     HostSDKResult,
     IdentifyCaller,
@@ -428,13 +426,6 @@ async def ask_user_sdk(
         return HostSDKRefusal(reason="unauthorized")
     ids = await service.ask_user(caller.agent, request.body, request.operation_key)
     return QuestionsAsked(ids=ids)
-
-
-async def display_to_user_sdk(
-    service: HostCapabilityService, caller: AgentCaller, request: DisplayToUser
-) -> HostSDKResult | HostSDKRefusal:
-    await service.publish_to_user(caller.agent, request.content, request.operation_key)
-    return DisplayedToUser()
 
 
 async def close_user_question_sdk(

@@ -33,4 +33,4 @@ A stored registry row that still carries `"user_delivery_mode": "prefix"` is rea
 without it. A row with any other value fails to load until an operator removes the
 key.
 
-Amended by: [A tool carries replies during a turn](2026-12-24-a-tool-carries-replies-during-a-turn.md)
+Amended by: [Ask once when the user saw nothing](2026-12-24-ask-once-when-the-user-saw-nothing.md)

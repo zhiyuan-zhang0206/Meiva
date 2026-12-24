@@ -27,8 +27,6 @@ from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.host_sdk import (
     AskUser,
     CloseUserQuestion,
-    DisplayedToUser,
-    DisplayToUser,
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
@@ -52,8 +50,6 @@ def restore_context() -> Iterator[None]:
 def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     if isinstance(request, AskUser):
         return QuestionsAsked(ids=[11, 12])
-    if isinstance(request, DisplayToUser):
-        return DisplayedToUser()
     if isinstance(request, CloseUserQuestion):
         return QuestionClosed()
     raise AssertionError(f"unexpected host request: {request!r}")
@@ -93,23 +89,6 @@ def test_ui_ask_retry_reuses_the_runtime_operation_key_and_close_reaches_the_hos
         with pytest.raises(ValueError):
             ui.ask([{"title": "x", "unknown": True}])
         assert len(stub.requests) == count
-
-
-@pytest.mark.usefixtures("restore_context")
-def test_ui_display_to_user_sends_the_words_unchanged_and_refuses_what_nobody_would_see() -> None:
-    with host_sdk_stub(_answer) as stub:
-        process_context.bind_context(
-            MeivaContext(
-                identity=AgentIdentity(agent_id=agent_uuid(41), owns_loop=True),
-                environ=stub.environ,
-            )
-        )
-        ui.display_to_user("**Done**\n\n- one", operation_key="k")
-        assert stub.requests == [DisplayToUser(content="**Done**\n\n- one", operation_key="k")]
-        for hidden in ("  ", "MEIVA_HIDE_FROM_USER\nnotes"):
-            with pytest.raises(ValueError, match="content that the user can see"):
-                ui.display_to_user(hidden)
-        assert len(stub.requests) == 1
 
 
 @pytest.mark.usefixtures("restore_context")

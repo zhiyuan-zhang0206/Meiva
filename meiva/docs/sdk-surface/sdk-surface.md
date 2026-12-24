@@ -55,7 +55,7 @@ inside an agent turn, and hosts keep explicit caller contexts.
 
 ### Self & User
 - [self](../../self/README.md) — Agent self (**core** meiva.self): AGENT_ID / MACHINE_SPEC / attach / compact / restart / terminate
-- [meiva.ui — User Interface](../ui.md) — User interface: display_to_user / ask / close_question / set_steps
+- [meiva.ui — User Interface](../ui.md) — User interface: ask / close_question / set_steps
 - [meiva.memory — Long-term Memory Pool](../../../meiva_builtins/features/memory/docs/memory-api.md) — Long-term memory pool: semantic search
 - [Skill System](../../skills/README.md) — Skill registry: meiva.help(meiva.skills.<name>)
 

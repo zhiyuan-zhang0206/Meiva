@@ -36,6 +36,7 @@ from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     ClaudeRecordContext,
+    count_rewritten_notes,
     read_claude_turn_reply,
     read_claude_turn_reply_with_work,
 )
@@ -99,8 +100,8 @@ class ReplyFault(StrEnum):
 
     # The closing text has no valid visibility marker.
     UNMARKED = "unmarked"
-    # Neither the reply nor a step is for the user. A message or question that the Agent sent
-    # with the SDK is not in the record.
+    # Neither the reply nor a step is for the user. A question that the Agent asked is not in the
+    # record.
     INVISIBLE = "invisible"
 
 
@@ -111,6 +112,8 @@ class TurnEvidencePlan:
     reply_mode: ReplyMode
     reply_text: str | None = None
     fault: ReplyFault | None = None
+    # Texts between tool calls that Claude returned only as a summary, counted when there is a fault.
+    rewritten_notes: int = 0
     # The record does not tell now what there is to show.
     missing: bool = False
 
@@ -172,14 +175,14 @@ def external_evidence(
         raise ValueError("Projected turn no longer contains the observed input")
     reply, work = replay
     reply_mode, stored_reply = _select_stored_reply(raw, reply)
-    return TurnEvidencePlan(
-        work,
-        reply is not None,
-        reply_mode,
-        stored_reply,
-        # A turn that the provider ended with an error could not reply.
-        None if result.provider_status is not None else _reply_fault(raw, reply, work),
+    # A turn that the provider ended with an error could not reply.
+    fault = None if result.provider_status is not None else _reply_fault(raw, reply, work)
+    notes = (
+        count_rewritten_notes(analysis, result.provider_turn_id)
+        if fault is not None and isinstance(analysis, ClaudeRecordContext)
+        else 0
     )
+    return TurnEvidencePlan(work, reply is not None, reply_mode, stored_reply, fault, notes)
 
 
 def _reply_fault(

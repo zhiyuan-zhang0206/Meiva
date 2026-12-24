@@ -247,8 +247,8 @@ state to the rows.
   binding. The user provisions each cloud conversation's identity, and
   returning conversations reuse their UUID. Over the socket,
   `identity` honors `self.AGENT_ID` and `self.ALIAS` (both); `ask_user`,
-  `close_user_question`, `display_to_user` and `set_steps` honor `ui.ask`,
-  `ui.close_question`, `ui.display_to_user` and `ui.set_steps`. All five require an agent principal (a schedule process
+  `close_user_question` and `set_steps` honor `ui.ask`, `ui.close_question`
+  and `ui.set_steps`. All four require an agent principal (a schedule process
   is refused).
   No MCP self-tool accepts unknown
   fields or wrong types; their `inputSchema` and `outputSchema` come from the

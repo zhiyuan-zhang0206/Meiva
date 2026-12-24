@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from base64 import b64encode
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -36,7 +37,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_batch,
 )
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
 from .claude_record_fixture import (
     AGENT,
@@ -55,6 +55,7 @@ from .claude_record_fixture import (
 )
 
 _SUMMARY = "Told the user that the export works."
+_SIGNATURE = b64encode(b"\x12\x09narration\x18\x01").decode()
 
 
 def _write_narrated_turn(
@@ -64,7 +65,7 @@ def _write_narrated_turn(
     `thinking` block. A short `note` stays text."""
     first = key_uuid(key)
     said_block: dict[str, object] = (
-        {"type": "thinking", "thinking": _SUMMARY, "signature": "opaque"}
+        {"type": "thinking", "thinking": _SUMMARY, "signature": _SIGNATURE}
         if note is None
         else {"type": "text", "text": note}
     )
@@ -118,7 +119,9 @@ async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_pat
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone, see above.")
     events: list[object] = []
     sink = logger.add(
-        lambda message: events.append(message.record["extra"].get("fault")),
+        lambda message: events.append(
+            (message.record["extra"].get("fault"), message.record["extra"].get("rewritten_notes"))
+        ),
         filter=lambda record: record["extra"].get("event") == "reply_not_shown",
     )
     try:
@@ -127,7 +130,7 @@ async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_pat
             assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
     finally:
         logger.remove(sink)
-    assert events == ["invisible"]
+    assert events == [("invisible", 1)]
     # The rewritten summary is no reply.
     assert not any(_SUMMARY in text for text in said(writes))
 
@@ -154,11 +157,6 @@ async def test_the_turn_that_answers_the_request_is_not_asked_again(tmp_path: Pa
     assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
 
 
-def _publish(writes: HostLocalWrites) -> None:
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = append_inline_publication(conn, "sdk-1", "The answer", created_at=system_clock().now())
-
-
 def _ask(writes: HostLocalWrites) -> None:
     def authorize(_conn: Connection) -> None: ...
 
@@ -167,24 +165,20 @@ def _ask(writes: HostLocalWrites) -> None:
     )
 
 
-@pytest.mark.parametrize("reach", [_publish, _ask])
-async def test_a_message_or_question_sent_during_the_turn_is_an_answer(
-    tmp_path: Path, reach: Callable[[HostLocalWrites], None]
-) -> None:
+async def test_a_question_asked_during_the_turn_is_an_answer(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
     _, key = accept_batch(writes, from_user("Q"))
-    reach(writes)
+    _ask(writes)
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone.")
     _ = await recover(writes, config)
     assert _requests(writes) == []
-    assert said(writes).count("The answer") == (1 if reach is _publish else 0)
 
 
-async def test_a_message_of_an_earlier_turn_answers_nothing(tmp_path: Path) -> None:
+async def test_a_question_of_an_earlier_turn_answers_nothing(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
-    _publish(writes)
+    _ask(writes)
     _, key = accept_batch(writes, from_user("Q"))
     later = system_clock().now() + timedelta(minutes=1)
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone.", at=later)

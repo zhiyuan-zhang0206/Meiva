@@ -58,17 +58,6 @@ def invalid_reply_text(text: str) -> bool:
     return bool(text.strip()) and parse_reply_visibility(text) is None
 
 
-def visible_inline_content(content: str) -> str | None:
-    """Resolve an explicit display body, including an optional reply visibility marker."""
-    if not content.strip():
-        return None
-    visibility = parse_reply_visibility(content)
-    if visibility is None:
-        return content
-    body, visible = visibility
-    return body if visible else None
-
-
 def _resolve_prefix_reply(text: str) -> tuple[str, bool] | None:
     parsed = parse_reply_visibility(text)
     if parsed is not None:

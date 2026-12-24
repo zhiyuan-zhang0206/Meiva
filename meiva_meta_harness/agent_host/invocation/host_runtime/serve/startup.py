@@ -74,7 +74,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.questions import last_asked_at
 
 _REPLAY_CHUNK_SIZE = 32
@@ -158,7 +157,13 @@ def _already_projected(
 
 
 def _correct_reply(
-    writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, fault: ReplyFault, *, shown: bool
+    writes: HostLocalWrites,
+    agent: UUID,
+    turn: ProjectedTurn,
+    fault: ReplyFault,
+    *,
+    rewritten_notes: int,
+    shown: bool,
 ) -> None:
     """Ask the Agent once to send the user a reply that did not reach them.
 
@@ -175,12 +180,13 @@ def _correct_reply(
         return
     if asked:
         logger.warning(
-            "Turn {turn} left the user without a reply ({fault})",
+            "Turn {turn} left the user without a reply ({fault}, {rewritten_notes} rewritten notes)",
             event="reply_not_shown",
             agent_id=str(agent),
             harness=turn.result.harness,
             turn=turn.turn_key,
             fault=fault.value,
+            rewritten_notes=rewritten_notes,
         )
 
 
@@ -201,7 +207,7 @@ def _stage_correction(
         for inbound in inputs
         if inbound is not None and sender_class(inbound_source(inbound)) == "user"
     ]
-    if not waiting or (fault is ReplyFault.INVISIBLE and _reached_user(conn, turn)):
+    if not waiting or (fault is ReplyFault.INVISIBLE and _asked_user(conn, turn)):
         return False
     request = InboundRequest(
         agent=agent,
@@ -213,17 +219,15 @@ def _stage_correction(
     return writes.stage_inbound(conn, request, target=agent).inserted
 
 
-def _reached_user(conn: Connection, turn: ProjectedTurn) -> bool:
-    """Whether the Agent sent the user a message or a question since the turn began.
+def _asked_user(conn: Connection, turn: ProjectedTurn) -> bool:
+    """Whether the Agent asked the user something since the turn began.
 
-    No turn follows this one, so whatever is that recent belongs to it."""
+    No turn follows this one, so a question that recent belongs to it."""
     began = turn.started_at or turn.ended_at
     if began is None:
         raise ValueError(f"Turn {turn.turn_key} has no time")
-    message = TimelineStoreV4().latest_assistant_message(conn, user_facing_only=True)
-    shown = None if message is None else message.created_at
-    times = (None if shown is None else datetime.fromisoformat(shown), last_asked_at(conn))
-    return any(at is not None and at >= datetime.fromisoformat(began) for at in times)
+    asked = last_asked_at(conn)
+    return asked is not None and asked >= datetime.fromisoformat(began)
 
 
 def _commit_projection(
@@ -261,7 +265,14 @@ def _commit_projection(
         shown = write_projection(conn, observation, evidence, now=now)
     if evidence.fault is not None:
         turn = observed_turn(observation)
-        _correct_reply(writes, agent, turn, evidence.fault, shown=not isinstance(shown, NotShown))
+        _correct_reply(
+            writes,
+            agent,
+            turn,
+            evidence.fault,
+            rewritten_notes=evidence.rewritten_notes,
+            shown=not isinstance(shown, NotShown),
+        )
     return ProjectedCommit(observation, members)
 
 
@@ -304,7 +315,14 @@ def _publish_late(
             return True
         shown = show_turn(conn, current, evidence, now=now)
     if evidence.fault is not None:
-        _correct_reply(writes, agent, turn, evidence.fault, shown=not isinstance(shown, NotShown))
+        _correct_reply(
+            writes,
+            agent,
+            turn,
+            evidence.fault,
+            rewritten_notes=evidence.rewritten_notes,
+            shown=not isinstance(shown, NotShown),
+        )
     return True
 
 

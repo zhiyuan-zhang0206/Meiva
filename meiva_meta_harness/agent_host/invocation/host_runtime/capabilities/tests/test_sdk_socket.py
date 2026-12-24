@@ -33,8 +33,6 @@ from meiva.support.host_sdk import (
     HOST_SDK_REQUEST,
     AskUser,
     CloseUserQuestion,
-    DisplayedToUser,
-    DisplayToUser,
     HostSDKClient,
     HostSDKError,
     HostSDKRefusal,
@@ -57,8 +55,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
     MemoryAccess,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
-from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
 from .service_fixture import (
     ALIASES,
@@ -438,21 +434,6 @@ async def test_a_call_reported_twice_is_booked_once_for_the_caller(tmp_path: Pat
     assert booked == [("understand-1", "deepseek-flash", 30, 0.5)]
 
 
-async def test_a_message_shown_during_a_turn_is_one_reply_in_the_chat(tmp_path: Path) -> None:
-    host = capability_host(tmp_path)
-    caller = AgentCaller(ROOT, workspace=tmp_path, alias_for=ALIASES.get)
-    request = DisplayToUser(content="**Answer**\n\nword for word", operation_key="display-1")
-    # The client repeats a request whose answer was lost.
-    for _ in range(2):
-        assert await sdk_routes.dispatch(host.service, caller, request) == DisplayedToUser()
-    with host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):
-        rows = TimelineStoreV4().read_page(conn, limit=10).items
-    assert [(row.kind.value, row.payload) for row in rows] == [
-        ("assistant_message", "**Answer**\n\nword for word")
-    ]
-    assert evaluate_assistant_visibility(rows[0]).user_facing
-
-
 async def test_self_rows_answer_an_agent_and_refuse_schedule_processes(
     tmp_path: Path,
 ) -> None:
@@ -469,7 +450,6 @@ async def test_self_rows_answer_an_agent_and_refuse_schedule_processes(
         IdentifyCaller(),
         AskUser(body=ask, operation_key="ask-1"),
         CloseUserQuestion(id=1),
-        DisplayToUser(content="hi", operation_key="display-1"),
         SetSteps(goal="g", steps=steps.steps),
         RecordModelCall(call=_CALL),
     ):

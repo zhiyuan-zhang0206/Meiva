@@ -82,8 +82,6 @@ from meiva.support.host_sdk import (
     CallerIdentity,
     CloseUserQuestion,
     CompleteBackgroundShell,
-    DisplayedToUser,
-    DisplayToUser,
     IdentifyCaller,
     InterruptAgent,
     ListShellSessions,
@@ -132,7 +130,6 @@ from .handlers import (
     directory_mcp,
     directory_sdk,
     display_to_user_mcp,
-    display_to_user_sdk,
     get_inbox_mcp,
     get_last_message_mcp,
     get_last_message_sdk,
@@ -445,13 +442,12 @@ DISPLAY_TO_USER = OperationBinding(
     key="display_to_user",
     family="self",
     description=(
-        "Durable presentation from the calling agent to the human user inside the Meiva UI "
+        "Durable presentation from the calling external agent to the human user inside the Meiva UI "
         "(tracked in DB with unread state). Strictly independent of send_message (which is "
         "agent-to-agent). Use this to deliver updates or final answers to the human user, "
         "optionally with composer suggestions, an inbox_id being answered, or an idempotency "
         "operation_key."
     ),
-    sdk=sdk_binding(DisplayToUser, result=DisplayedToUser, call=display_to_user_sdk),
     mcp=mcp_binding(
         DisplayToUserQuery, DisplayToUserResult, display_to_user_mcp, caller="required"
     ),
