@@ -49,9 +49,9 @@ The timeline shows what an Agent did. Four paths also made it a condition for th
    names its turn and its session and has its place, so not an input that still waits. A live row
    names both, so the Host finds the rows of the turns that came later, also of the one that runs
    now. One known time of each of two turns orders them, and the order in which the Host recorded
-   them does so only without that. The note about a missing part stands for it: it belongs to the same turn
-   and is placed by the same rule, and the part takes its place. An input that a turn took goes with
-   that turn. One that was settled without a turn stays where it is.
+   them does so only without that. The note about a missing part stands for it: it belongs to the
+   same turn and is placed by the same rule, and the part takes its place. An input that a turn took
+   goes with that turn. One that was settled without a turn stays where it is.
 9. **An item of the Bridge names the one before it in the record,** because it arrives alone. The rows
    that follow are those of the same or a later turn that stand after that item. The time of an item
    decides nothing: two can have the same one, or none.
@@ -117,4 +117,8 @@ settlement. Accepting an input still writes its timeline row in the same transac
 - A restarted Bridge reads all of a Codex session that the Host has, in pages of 25 turns.
 - An Agent that goes from one turn to the next without a pause catches up when its queue is empty.
   Until then, a step that was not shown while its turn ran can be missing, and only the log says so.
+- A turn that has ended but is not recorded yet is neither open nor recorded, so the Host does not
+  know it as a later one. When two turns end shortly after each other, and the first lacks a step that
+  was not shown while it ran, that step can go after the rows of the second. Only the order on the
+  timeline is wrong then. To prevent it, the settlement would have to follow what the timeline needs.
 - After a return to an older release, turns that are not published stay so until the next update.
