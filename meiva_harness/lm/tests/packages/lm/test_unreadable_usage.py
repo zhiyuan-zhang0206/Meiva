@@ -167,7 +167,7 @@ _CASES: list[tuple[tuple[str, ...], Callable[[Usage, bool], object], Usage, list
             {"prompt_tokens": 100, "completion_tokens": 10, "prompt_tokens_details": "none"},
             {"prompt_tokens": -100, "completion_tokens": 10},
             {"prompt_tokens": "100", "completion_tokens": 10},
-            {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 500},
+            {"prompt_tokens": 100, "total_tokens": 110},
         ],
     ),
     (
@@ -179,7 +179,7 @@ _CASES: list[tuple[tuple[str, ...], Callable[[Usage, bool], object], Usage, list
             {"total_tokens": 130},
             {"input_tokens": 100, "output_tokens": 10, "input_tokens_details": "none"},
             {"input_tokens": -100, "output_tokens": 10},
-            {"input_tokens": 100, "output_tokens": 10, "total_tokens": 500},
+            {"input_tokens": 100, "total_tokens": 110},
         ],
     ),
     (
@@ -248,7 +248,7 @@ async def test_the_reply_outlives_a_usage_report_that_cannot_be_read(
         {"promptTokenCount": "many", "candidatesTokenCount": 10},
         {"promptTokenCount": 100, "candidatesTokenCount": 10, "promptTokensDetails": "none"},
         {"promptTokenCount": -100, "candidatesTokenCount": 10},
-        {"promptTokenCount": 100, "candidatesTokenCount": 10, "totalTokenCount": 500},
+        {"promptTokenCount": 100, "totalTokenCount": 110},
     ],
 )
 async def test_a_gemini_reply_outlives_a_usage_report_that_cannot_be_read(
@@ -277,3 +277,25 @@ async def test_a_gemini_reply_outlives_a_usage_report_that_cannot_be_read(
     assert _booked(reply, model, model_catalog).cost_usd is None
     [warning] = loguru_records.extras(event="llm_usage_unreadable", level="WARNING")
     assert warning["usage"] == usage
+
+
+@pytest.mark.parametrize("total", [500, -1, "many"])
+@pytest.mark.parametrize("stream", [True, False])
+async def test_a_total_takes_no_part_in_the_reading(
+    stream: bool, total: object, model_catalog: ModelCatalog, gemini_server: GeminiServer
+) -> None:
+    for models, answer, readable, _ in _CASES:
+        assert isinstance(readable, Mapping)
+        body = answer({**readable, "total_tokens": total}, stream)
+        reply = await _reply(
+            _answering(models[0], model_catalog, body, stream=stream), stream=stream
+        )
+        reading = usage_of(reply)
+        assert isinstance(reading, UsageReading)
+        assert (reply.text, reading.tokens_in, reading.tokens_out) == ("kept", 100, 10)
+
+    candidate = {"content": {"role": "model", "parts": [{"text": "kept"}]}, "finishReason": "STOP"}
+    counts = {"promptTokenCount": 100, "candidatesTokenCount": 10, "totalTokenCount": total}
+    gemini_server.reply = {"candidates": [candidate], "usageMetadata": counts}
+    llm = _build("gemini-3.8-flash", model_catalog, stream=stream, url=gemini_server.url)
+    assert usage_of(await _reply(llm, stream=stream)) == UsageReading(100, 10, cache_read=0)
