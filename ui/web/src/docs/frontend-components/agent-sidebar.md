@@ -112,10 +112,11 @@ row permanently).
 A hidden conversation is in neither the tree nor the search. The user's own Hide
 or Unhide decides; until there is one, an Agent born hidden (`display_to_user`
 false at its birth, as a legacy directory import's smoke tests and probes were)
-starts hidden. A hidden Agent has nothing unread and no open question: a new
-message for the user, a new question or **Mark unread** shows it, and it stays
-shown after the user reads or answers. **Hide** marks everything read, and is
-refused while a question is open; the toast says so.
+starts hidden. A hidden Agent has nothing unread: a new message for the user, a
+new question or **Mark unread** shows it, and it stays shown after the user reads
+or answers. **Hide** always succeeds and marks everything read. An open question
+stays open and its asker keeps waiting; it does not show the Agent again, and it
+is left out of notifications while the Agent is hidden.
 
 An Agent born hidden that another Agent created has no row until it is shown: it
 counts among its parent's hidden workers. Once shown it has its own row and leaves

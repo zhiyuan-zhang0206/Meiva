@@ -4,9 +4,10 @@ from sqlite3 import Connection
 
 
 # meiva:note
-# A hidden Agent has nothing unread and no open question. Whatever creates either records the Agent
-# as shown in the same transaction, and hiding marks everything read, so every reader of the choice
-# agrees without looking at unread state or questions.
+# A hidden Agent has nothing unread. Whatever creates an unread message or a new question records
+# the Agent as shown in the same transaction, and hiding marks everything read, so every reader of
+# the choice agrees without looking at unread state or questions. An open question left from before
+# the hide stays open and does not show the Agent again.
 def write_user_choice(conn: Connection, *, shown: bool) -> None:
     _ = conn.execute(
         "INSERT INTO user_chat_visibility (singleton, hidden) VALUES (1, ?) "

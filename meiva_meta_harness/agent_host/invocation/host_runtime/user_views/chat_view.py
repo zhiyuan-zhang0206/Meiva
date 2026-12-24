@@ -32,10 +32,6 @@ class ChatViewSubmission(StrictJSON):
     command: ChatViewWrite
 
 
-class OpenQuestionError(ValueError):
-    """The user tried to hide an Agent that waits for their answer."""
-
-
 # meiva:note
 # Whether the user sees an Agent is defined here and nowhere else. The stored choice decides;
 # until there is one, an Agent born hidden (a probe, a smoke test) is hidden. The user's hide or
@@ -78,8 +74,6 @@ def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
 
 def _mark_all_read(conn: Connection) -> None:
     """Leave nothing unread, so that hiding the Agent keeps it hidden."""
-    if has_open_question(conn):
-        raise OpenQuestionError("Answer or skip the open question before hiding the Agent")
     if head := timeline_head_seq(conn):
         apply_read_state(conn, AdvanceSeen(head), timeline_head_seq=timeline_head_seq)
     if (revision := read_state(conn).manual_unread_revision) is not None:
