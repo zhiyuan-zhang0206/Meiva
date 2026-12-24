@@ -24,6 +24,7 @@ import { Fragment, memo, useMemo, useRef } from "react";
 import { MessageAttachment, Thumbnail } from "@/components/content/attachments";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { PythonCode } from "@/components/content/python-code";
+import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import type { BackendTimelineItem, TimelineUploadFile } from "@/lib/contracts/types";
 import type { ImageDimensions } from "@/lib/timeline/image-dimensions-cache";
@@ -293,8 +294,11 @@ export const ItemView = memo(function ItemView({
           <div ref={bodyRef} data-quote-body className={cn("text-[14px] leading-[1.65]", OVERFLOW_HIDDEN)}>
             <ChatMarkdown
               content={markdownPayload}
-              onOpenFile={openReplyFile ?
-                (href, lineRange) => openReplyFile(href, lineRange, replySource) : undefined}
+              onOpenFile={openReplyFile ? (href, lineRange) => {
+                // A file named in the conversation is there to be read: it gets the panel's full width.
+                useWorkspaceFileStore.getState().setTreeOpen(false);
+                openReplyFile(href, lineRange, replySource);
+              } : undefined}
               userImages={liveChat ? {
                 scope: `${current?.agent}:${current?.inspector?.node}`,
                 workspace: openReplyFile ? current?.workspace : undefined,

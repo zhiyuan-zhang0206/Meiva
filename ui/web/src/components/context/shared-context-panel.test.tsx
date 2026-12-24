@@ -1,11 +1,11 @@
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, type RenderOptions, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { AgentUuid } from "@/lib/contracts/types";
-import { WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
+import type { AgentUuid, BackendTimelineItem } from "@/lib/contracts/types";
+import { LiveChatViewProvider, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { ApiError } from "@/lib/transport/api";
 import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
 
@@ -18,6 +18,7 @@ notifyManager.setScheduler((cb) => {
 // is mounted reads `shared-inspector`, the panel's own wrapper, so nothing replaces the
 // inspector module.
 import { CurrentSharedContextPanel } from "./shared-context-panel";
+import { ItemView } from "@/components/timeline/item";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 
 let qc: QueryClient;
@@ -41,7 +42,7 @@ const emptyDocument: NonNullable<LiveContinuationView["readDocument"]> = () =>
   Promise.resolve({ content: null, modified_at: null });
 
 beforeEach(() => {
-  useWorkspaceFileStore.setState({ maximized: false });
+  useWorkspaceFileStore.setState({ maximized: false, treeOpen: false });
   window.history.replaceState(null, "", "/");
   qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 });
@@ -155,7 +156,6 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   expect(screen.getAllByRole("tab", { name: "a.md" })).toHaveLength(2);
 
   act(() => useWorkspaceFileStore.getState().setMaximized(true));
-  fireEvent.click(screen.getByTestId("file-tree-toggle"));
   expect(screen.getByRole("tree")).toBeTruthy();
   expect(screen.getByTestId("path-bar")).toBeTruthy();
   expect(screen.getByRole("button", { name: "a.md" })).toBeTruthy();
@@ -351,19 +351,32 @@ it("keeps Files return state isolated per agent across agent switches", async ()
   expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
 });
 
-it("folds the tree away for each file put on show until the toggle opens it", async () => {
-  renderPanel(<StatefulTabsPanel agent={AGENT} />);
+it("keeps the tree beside files picked in the panel and folds it away for a file named in the conversation", async () => {
+  const openWorkspaceFile = vi.fn();
+  const { workspace } = createFileTabWorkspace(AGENT);
+  const current = { agent: AGENT, workspace, openWorkspaceFile } as unknown as LiveContinuationView;
+  renderPanel(
+    <>
+      <LiveChatViewProvider value={{ continuation: current } as ComponentProps<typeof LiveChatViewProvider>["value"]}>
+        <ItemView item={{ item_id: "1.0", kind: "assistant_message", payload: "[Read report](./report.md)" } as BackendTimelineItem} />
+      </LiveChatViewProvider>
+      <StatefulTabsPanel agent={AGENT} />
+    </>,
+  );
   const folded = () => screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden");
   fireEvent.click(screen.getByRole("tab", { name: "Files" }));
   fireEvent.click(await screen.findByRole("button", { name: "image.png" }));
-  expect(folded()).toBe(true);
-  fireEvent.click(screen.getByTestId("file-tree-toggle"));
   expect(folded()).toBe(false);
-  fireEvent.click(await screen.findByRole("button", { name: "other.png" }));
-  expect(folded()).toBe(true);
-  // Coming back to a file does not bring back the tree opened for it.
-  fireEvent.click(screen.getByTestId("file-tree-toggle"));
+  fireEvent.click(screen.getByRole("button", { name: "other.png" }));
+  expect(folded()).toBe(false);
+  fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));
   fireEvent.click(screen.getByRole("tab", { name: "image.png" }));
+  expect(folded()).toBe(false);
+
+  fireEvent.click(await screen.findByRole("link", { name: "Read report" }));
+  expect(openWorkspaceFile).toHaveBeenCalledOnce();
+  expect(folded()).toBe(true);
+  fireEvent.click(screen.getByRole("tab", { name: "other.png" }));
   expect(folded()).toBe(true);
 });
 
