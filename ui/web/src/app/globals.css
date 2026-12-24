@@ -578,13 +578,11 @@ body:has([data-app-notices] > *) :is(main, [data-testid="sidebar-footer"]:not(.f
   --agent-row-background: color-mix(in srgb, white 85%, var(--sidebar));
   background-color: var(--agent-row-background);
   color: #6E727A;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.045);
 }
 
 .dark .agent-row-pill:not(.agent-row-pill-active):hover {
   --agent-row-background: color-mix(in srgb, white 6%, var(--sidebar));
   color: #9498A0;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
 }
 
 .agent-row-pill-editing:not(.agent-row-pill-active) {

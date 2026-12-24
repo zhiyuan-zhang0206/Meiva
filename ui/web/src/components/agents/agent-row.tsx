@@ -100,10 +100,10 @@ function AgentRowWorkingSlot({ working, barRoom }: { working: boolean; barRoom: 
 const ATTENTION_CLASS = "pointer-events-none absolute top-1/2 -translate-y-1/2";
 
 // Drawn to sit beside the bar: the same round ends, on the same axis (both centers are 9.25px from
-// the row item's right edge), and 13px high because a round top level with the bar's looks taller.
+// the row item's right edge), and lower than the bar because the shape carries more ink.
 function QuestionGlyph() {
   return (
-    <svg aria-hidden width="7.8" height="13" viewBox="0 0 7.8 13" fill="none" className="block">
+    <svg aria-hidden width="6" height="10" viewBox="0 0 7.8 13" fill="none" className="block">
       <path d="M1 3.9a2.9 2.9 0 0 1 5.8 0c0 2.75-2.9 2.75-2.9 4v.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
       <circle cx="3.9" cy="11.8" r="1.2" fill="currentColor" />
     </svg>
@@ -120,7 +120,7 @@ export function AttentionMark({ question, label }: { question: boolean; label: s
       data-testid={question ? "attention-question" : "attention-bar"}
       className={cn(
         ATTENTION_CLASS,
-        question ? "right-[5.35px] text-meiva-sunset-orange" : "right-[8px] h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange",
+        question ? "right-[6.25px] text-meiva-sunset-orange" : "right-[8px] h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange",
       )}
     >
       {question ? <QuestionGlyph /> : null}
