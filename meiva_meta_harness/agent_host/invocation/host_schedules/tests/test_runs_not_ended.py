@@ -358,6 +358,25 @@ def test_a_damaged_claim_holds_its_schedule_until_it_is_removed(home: _Home) -> 
     assert rig.engine.trouble() is None
 
 
+def test_a_run_by_hand_does_not_replace_a_claim_found_only_then(home: _Home) -> None:
+    """The Agent became active after the start, so the request is the first to look through it."""
+    home.control.on = False
+    before = home.host(OWNER)
+    row = before.engine.create(OWNER, _script(_HANGS))
+    _ticked(before)
+    [run] = _runs(before, OWNER, row.id)
+    claim = home.directory(OWNER, row.id) / CLAIM_FILE
+    _ = claim.write_text("{")
+
+    rig = home.host()
+    rig.databases.agents = (OWNER,)
+    rig.clock.at = T0 + timedelta(seconds=1)
+    with pytest.raises(ValueError, match="already running"):
+        _ = rig.engine.run_now(OWNER, row.id)
+    assert claim.read_text() == "{"
+    assert _runs(rig, OWNER, row.id) == (run,) and psutil.pid_exists(run.pgid)
+
+
 def test_an_agent_that_was_not_active_at_the_start_is_looked_through_before_it_leaves(
     home: _Home,
 ) -> None:

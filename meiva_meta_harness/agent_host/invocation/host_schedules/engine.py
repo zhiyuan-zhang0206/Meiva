@@ -947,10 +947,11 @@ class HostScheduleEngine:
     def run_now(self, scope: ScheduleScope, schedule_id: int) -> ScheduleRow:
         with self._lock:
             row = self.read(scope, schedule_id)
-            if self._is_running(scope, schedule_id):
-                raise ValueError(f"schedule {schedule_id} is already running")
+            # First: it may find that a run of an earlier host goes on.
             if row.action == "script":
                 self._require_recovered(scope)
+            if self._is_running(scope, schedule_id):
+                raise ValueError(f"schedule {schedule_id} is already running")
             now = self.now()
             self._deliver(scope, row, now, now)
             self.wake()
