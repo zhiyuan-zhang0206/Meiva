@@ -458,7 +458,7 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect(screen.getByTestId("composer-dock").dataset.composerDock).toBe("closed");
     fireEvent.click(screen.getByTestId("dock-tab-pending"));
     expect(screen.getByTestId("dock-panel-pending").textContent).toContain("Queued while working");
-    expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
+    expect([...container.querySelectorAll<HTMLElement>("[data-item-id]:not([data-turn-id])")].map((el) => el.dataset.itemId)).toEqual([
       "inbox:1",
     ]);
 
@@ -471,7 +471,7 @@ describe("useLiveConversation v4 single-track flow", () => {
       });
     });
     await waitFor(() => expect(screen.queryByTestId("dock-tab-pending")).toBeNull());
-    expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
+    expect([...container.querySelectorAll<HTMLElement>("[data-item-id]:not([data-turn-id])")].map((el) => el.dataset.itemId)).toEqual([
       "inbox:1",
       "inbox:55",
     ]);

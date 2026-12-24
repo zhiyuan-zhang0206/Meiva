@@ -3,7 +3,6 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import {
   classifyItem,
-  inboundKind,
   isSilentTimelineItem,
   summarizeTurn,
   type MarkdownMetadataClassifier,
@@ -28,19 +27,13 @@ export type RankedTimelineGroup =
       readonly members: readonly RankedTimelineItem[];
       readonly hasDetails: boolean;
       readonly summary: TurnSummary;
+      // The first of the inputs directly above the work, which names its row before it has steps.
       readonly prompt: RankedTimelineItem | null;
     };
 
 /** The React identity of a row: a sent message keeps it from the click through every stage. */
 export function renderKeyOf(item: BackendTimelineItem): string {
   return item.kind === "user_message" && item.browser_send_id ? item.browser_send_id : item.item_id;
-}
-
-export function isHumanMessageGroup(
-  group: RankedTimelineGroup | undefined,
-): group is Extract<RankedTimelineGroup, { kind: "single" }> {
-  return group?.kind === "single" && group.member.item.kind === "user_message" &&
-    inboundKind(group.member.item.source) === "human";
 }
 
 function isWorkPlaceholder(item: BackendTimelineItem): boolean {
@@ -62,7 +55,7 @@ function isWorkPlaceholder(item: BackendTimelineItem): boolean {
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/continuous-segments.md
 export function groupTimelineSegments(
   items: readonly BackendTimelineItem[],
-  showPendingWork = true,
+  working = true,
   isMetadataOnly?: MarkdownMetadataClassifier,
 ): RankedTimelineGroup[] {
   const ranked: RankedTimelineItem[] = items.map((item, index) => ({
@@ -84,7 +77,7 @@ export function groupTimelineSegments(
     const hasDetails = run.some(({ item }) => !isWorkPlaceholder(item));
     const details = run.map((member) => member.item);
     const hasLiveItem = run.some(({ item }) => item.status === "streaming" || item.status === "pending");
-    const showPending = answer === undefined && (hasLiveItem || (pending && (run.length > 0 || promptMember !== null)));
+    const showPending = answer === undefined && (hasLiveItem || pending);
     if (!hasDetails && !showPending) {
       run = [];
       return answer !== undefined ? (promptMember ?? undefined) : undefined;
@@ -116,16 +109,12 @@ export function groupTimelineSegments(
       afterReply = true;
       continue;
     }
-    if (run.length > 0 || (item.kind === "user_message" && prompt !== null)) flush();
+    if (run.length > 0) flush();
     groups.push({ kind: "single", member });
     afterReply = false;
-    if (item.kind === "user_message" && item.source === "user" && Boolean(item.browser_send_id)) {
-      prompt = member;
-      workIndex = groups.length;
-    } else if (prompt !== null) {
-      workIndex = groups.length;
-    }
+    prompt ??= member;
+    workIndex = groups.length;
   }
-  flush(undefined, showPendingWork && !afterReply);
+  flush(undefined, working && !afterReply);
   return groups;
 }

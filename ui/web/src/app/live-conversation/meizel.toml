@@ -15,6 +15,7 @@ exports = ["index.tsx"]
 "view.tsx" = ["questions-steps.ts", "timeline", "use-live-stream.ts"]
 "use-live-stream.test.ts" = ["use-live-stream.ts"]
 "use-live-stream.ts" = []
+"working-row.test.tsx" = ["view.tsx"]
 "workspace-tabs.test.ts" = ["workspace-tabs.ts"]
 
 [purity]

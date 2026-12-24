@@ -7,10 +7,10 @@ import { messageCardConfig } from "../card";
 import { useSenderRoster } from "../sender-roster";
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
 import { classifyItem, type MarkdownMetadataClassifier } from "../model/runs";
-import { groupTimelineSegments, isHumanMessageGroup, renderKeyOf, type RankedTimelineGroup } from "../model/segments";
+import { groupTimelineSegments, renderKeyOf, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
 import { TimelineRow, cardConfigFor } from "../row";
-import { PendingLiveActivityWindow, TurnBlock } from "../run-block";
+import { TurnBlock } from "../run-block";
 
 export interface GroupEntry {
   group: RankedTimelineGroup;
@@ -99,6 +99,9 @@ function computeTurnKeySnapshot(
       const promptKey = memberTurnIdentity(group.prompt);
       resolvedVirtual = `${threadKey ?? ""}:work:${promptKey}`;
       resolvedOverride = `work:${promptKey}`;
+    } else if (group.members.length === 0) {
+      resolvedVirtual = `${threadKey ?? ""}:work`;
+      resolvedOverride = "work";
     } else if (resolvedVirtual === undefined || resolvedOverride === undefined) {
       const first = group.members[0];
       const firstIdentity = memberTurnIdentity(first);
@@ -138,18 +141,32 @@ function computeTurnKeySnapshot(
   };
 }
 
+const itemTimeMs = (item: BackendTimelineItem): number | null =>
+  parseServerTimestampMs(item.ended_at) ?? parseServerTimestampMs(item.started_at);
+
+// meiva:note
+// When the turn took up the work at the end of the list: as it began, or, when it had already
+// read or done something before, as it read the first message directly above the work. Work
+// that follows a reply has no message above and starts with its own first timed step.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-function trailingMessagesSinceMs(groups: readonly RankedTimelineGroup[]): number | null {
-  const last = groups.at(-1);
-  let index = last?.kind === "turn" && !last.hasDetails ? groups.length - 2 : groups.length - 1;
-  let since: number | null = null;
-  while (index >= 0) {
-    const group = groups[index];
-    if (!isHumanMessageGroup(group)) break;
-    since = parseServerTimestampMs(group.member.item.started_at) ?? since;
-    index -= 1;
+function workStartMs(
+  items: readonly BackendTimelineItem[],
+  { prompt, members, summary }: Extract<RankedTimelineGroup, { kind: "turn" }>,
+  turnStartMs: number | null,
+): number | null {
+  if (turnStartMs === null || (prompt === null && summary.startedAtMs !== null)) return null;
+  const above = (prompt ?? members.at(0))?.index ?? items.length;
+  for (let i = above - 1; i >= 0; i -= 1) {
+    const beforeMs = itemTimeMs(items[i]);
+    if (beforeMs === null) continue;
+    if (beforeMs <= turnStartMs) break;
+    for (const item of items.slice(above)) {
+      const readMs = itemTimeMs(item);
+      if (readMs !== null) return Math.max(beforeMs, readMs);
+    }
+    return beforeMs;
   }
-  return since;
+  return turnStartMs;
 }
 
 export function useTimelineGroupWindow({
@@ -157,7 +174,6 @@ export function useTimelineGroupWindow({
   threadKey,
   turnOverrides,
   turnActive,
-  attachedRunning = false,
   viewportRef,
   contentRef,
   isFollowing,
@@ -168,7 +184,6 @@ export function useTimelineGroupWindow({
   threadKey: string | undefined;
   turnOverrides: ReadonlyMap<string, boolean>;
   turnActive: boolean;
-  attachedRunning?: boolean;
   viewportRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   isFollowing: () => boolean;
@@ -178,8 +193,8 @@ export function useTimelineGroupWindow({
   const { activationRows, turnRows, measureRows } = useTimelineWindowLimits();
 
   const groups = useMemo(
-    () => groupTimelineSegments(items, turnActive && !attachedRunning, isMetadataOnly),
-    [items, turnActive, attachedRunning, isMetadataOnly],
+    () => groupTimelineSegments(items, turnActive, isMetadataOnly),
+    [items, turnActive, isMetadataOnly],
   );
 
   const [turnKeySnapshot, setTurnKeySnapshot] = useState<TurnKeySnapshot>(() =>
@@ -191,7 +206,6 @@ export function useTimelineGroupWindow({
     setTurnKeySnapshot(activeTurnKeys);
   }
 
-  const running = turnActive || attachedRunning;
   const activeGroup = groups.length - 1;
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
@@ -199,10 +213,10 @@ export function useTimelineGroupWindow({
     // meiva:note
     // A turn's details open only by a manual toggle, which holds when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-    const isLiveTurn = group.kind === "turn" && running && index === activeGroup;
+    const isLiveTurn = group.kind === "turn" && turnActive && index === activeGroup;
     const runExpanded = group.kind === "turn" && group.hasDetails && turnOverrides.get(groupKey) === true;
     return { group, groupKey, virtualKey, isLiveTurn, runExpanded };
-  }), [groups, activeTurnKeys, turnOverrides, running, activeGroup]);
+  }), [groups, activeTurnKeys, turnOverrides, turnActive, activeGroup]);
 
   const renderedRows = groupEntries.reduce(
     (total, { group, runExpanded }) =>
@@ -239,19 +253,17 @@ export function useTimelineGroupWindow({
     tail: isFollowing(),
   });
 
-  return { groups, groupEntries, virtualEnabled, virtualRange, rowRange, turnRows };
+  return { groupEntries, virtualEnabled, virtualRange, rowRange, turnRows };
 }
 
 export function TimelineGroupList({
   items,
   turnActive,
-  attachedRunning,
   loading = false,
   activeTurnStartedAt = null,
   overrides,
   toggleExpanded,
   toggleTurn,
-  groups,
   groupEntries,
   virtualEnabled,
   virtualRange,
@@ -259,13 +271,11 @@ export function TimelineGroupList({
 }: {
   items: readonly BackendTimelineItem[];
   turnActive: boolean;
-  attachedRunning: boolean;
   loading?: boolean;
   activeTurnStartedAt?: string | null;
   overrides: ReadonlyMap<string, boolean>;
   toggleExpanded: (id: string, currentlyExpanded: boolean) => void;
   toggleTurn: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
-  groups: RankedTimelineGroup[];
   groupEntries: GroupEntry[];
   virtualEnabled: boolean;
   virtualRange: { start: number; end: number; before: number; after: number };
@@ -310,38 +320,14 @@ export function TimelineGroupList({
     );
   };
 
-  // meiva:note
-  // Initial source reads and reader paging already present a ring. Only a qualified
-  // source without a competing reader ring can present the first-step wait inline.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
-  const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
-  const hasLiveTurn = groupEntries.some(({ isLiveTurn }) => isLiveTurn);
-  const showPendingActivityWindow =
-    !loading && !hasLiveTurn && (
-      attachedRunning
-        ? lastGroup?.kind !== "turn"
-        : (turnActive && (lastGroup === null || isHumanMessageGroup(lastGroup)))
-    );
-  const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
-  const lastItemTimeMs = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const timestamp = parseServerTimestampMs(items[i].ended_at) ?? parseServerTimestampMs(items[i].started_at);
-      if (timestamp !== null) return timestamp;
-    }
-    return null;
-  }, [items]);
-  const lastKnownMs = trailingMessagesSinceMs(groups) ?? lastItemTimeMs;
-  const emptyBlockStartMs =
-    activeTurnStartedAtMs === null
-      ? lastKnownMs
-      : Math.max(activeTurnStartedAtMs, lastKnownMs ?? activeTurnStartedAtMs);
+  const turnStartMs = parseServerTimestampMs(activeTurnStartedAt);
 
   return (
     <>
       {virtualEnabled && virtualRange.before > 0 ? (
         <div data-timeline-spacer="before" style={{ height: virtualRange.before }} aria-hidden="true" />
       ) : null}
-      <LiveClockGate value={turnActive || hasLiveTurn}>
+      <LiveClockGate value={turnActive}>
         {groupEntries.slice(virtualRange.start, virtualRange.end).map(({ group, groupKey, virtualKey, isLiveTurn, runExpanded }, offset) => {
           const renderedGroup = (() => {
             if (group.kind === "single") {
@@ -349,10 +335,14 @@ export function TimelineGroupList({
               return renderRow(item, rank);
             }
 
+            // meiva:note
+            // Initial source reads and reader paging already present a ring, so a row that has
+            // only the working ring to show waits for them.
+            // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
+            if (loading && !group.hasDetails) return null;
             const first = group.members.at(0);
             const anchor = first ?? group.prompt;
-            if (!anchor) return null;
-            const turnId = first ? first.item.item_id : `_work.${anchor.item.item_id}`;
+            const turnId = first ? first.item.item_id : `_work.${anchor?.item.item_id ?? "start"}`;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -365,9 +355,9 @@ export function TimelineGroupList({
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                activeTurnStartedAtMs={isLiveTurn && !attachedRunning ? emptyBlockStartMs : null}
+                activeTurnStartedAtMs={isLiveTurn ? workStartMs(items, group, turnStartMs) : null}
                 liveWindow={isLiveTurn}
-                displayRank={anchor.rank}
+                displayRank={anchor?.rank ?? 0}
               >
                 {runExpanded && rows.before > 0 ? <div data-timeline-spacer="turn-before" style={{ height: rows.before }} aria-hidden="true" /> : null}
                 {runExpanded ? (
@@ -390,11 +380,6 @@ export function TimelineGroupList({
             </div>
           );
         })}
-        {showPendingActivityWindow ? (
-          <div className="py-1">
-            <PendingLiveActivityWindow startedAtMs={attachedRunning ? null : emptyBlockStartMs} />
-          </div>
-        ) : null}
       </LiveClockGate>
       {virtualEnabled && virtualRange.after > 0 ? (
         <div data-timeline-spacer="after" style={{ height: virtualRange.after }} aria-hidden="true" />

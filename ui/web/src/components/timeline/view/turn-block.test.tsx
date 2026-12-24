@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
 
-import { PendingLiveActivityWindow, TurnBlock } from "../run-block";
+import { TurnBlock } from "../run-block";
 import { ServerClockOffset } from "../model/reasoning-clock";
 import { summarizeTurn, type TurnSummary } from "../model/runs";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
@@ -244,13 +244,16 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
     expect(screen.getByText("Worked for 80m")).toBeTruthy();
   });
 
-  it("counts smoothly from PendingLiveActivityWindow through TurnBlock and settles without jumping", () => {
+  it("counts smoothly from the wait through the first step and settles without jumping", () => {
     vi.useFakeTimers();
     const startMs = Date.parse("2026-12-04T05:00:00.000Z");
     const iso = (offsetMs: number) => new Date(startMs + offsetMs).toISOString();
     vi.setSystemTime(startMs + 5_000);
 
-    const { rerender } = render(<PendingLiveActivityWindow startedAtMs={startMs} />);
+    const { rerender } = render(
+      <TurnBlock id="1.0" memberIds={[]} summary={summarizeTurn([])} hasDetails={false} expanded={false}
+        onToggle={vi.fn()} turnActive activeTurnStartedAtMs={startMs} />,
+    );
     expect(screen.getByText("Working for 5s")).toBeTruthy();
 
     act(() => {

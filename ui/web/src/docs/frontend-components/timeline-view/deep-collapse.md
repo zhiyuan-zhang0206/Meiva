@@ -28,12 +28,24 @@ thinking, tool calls and notes carry none.
 
 ## Turn timer and single-line collapsed strip
 
-The collapsed turn strip shows a single status line. Expanded turns show the counts of turns, messages and other items on a separate line beneath the status, followed by SDK-call chips and the detail rows where present. While `turnActive` is true, the trailing `TurnBlock` is the live window (`data-live-activity-window="true"`, using the timeline as its scrollport). Before the first work item arrives, an active qualified source shows an unboxed inline `PendingLiveActivityWindow` (`Working for Xs` header row without a disclosure chevron) when the timeline is empty or ends on a human prompt. Its suppression during source and reader loading is owned by [the loading ring](loading-ring.md).
+The collapsed turn strip shows a single status line. Expanded turns show the counts of turns, messages and other items on a separate line beneath the status, followed by SDK-call chips and the detail rows where present. While `turnActive` is true, the trailing `TurnBlock` is the live window (`data-live-activity-window="true"`, using the timeline as its scrollport). Before the first work item arrives the same `TurnBlock` stands there with its header alone, without a disclosure chevron. Its suppression during source and reader loading is owned by [the loading ring](loading-ring.md).
 
-Live Working only ever sits at the bottom of the timeline. A work block that a
-later human message follows is settled, and the live row (the `TurnBlock`, the
-prompt's pending slot, or `PendingLiveActivityWindow`) renders below the last
-message.
+### One Working row
+
+At most one Working row stands in the timeline, and always at its end. It is there
+while the agent is active (a turn runs, or a message waits for one) and the timeline
+does not end on a reply. This holds for every harness, and for a turn the Host runs as
+for one of an attached session. A work block that a later human message follows is
+settled, and the row renders below the last message.
+
+The row is one `TurnBlock` from the send to the reply: `groupTimelineSegments` names
+the slot after the first of the messages directly above it, so it stays the same
+element when the Host takes the message, when the turn opens, when a second message
+follows, and when the first step arrives.
+
+No Working row stands under a reply, neither while it streams nor once it is complete.
+The next step brings the row back. A completed reply is often the end of the turn, and
+a row there would flash until the run state says so.
 
 The disclosure requires a visible detail row. Empty reasoning starts and code
 starts without a tool name or content supply timing or a pending status.
@@ -49,17 +61,18 @@ from the agent's running status.
 The work-block timer follows server-timestamp definition A (`docs/decisions/2026-12-04-runtime-protocol-time-and-turns.md`):
 
 - **Server clock.** Runtime events carry their observed `started_at` and `ended_at` in UTC with millisecond precision. Historical rows with unknown timing have null timestamps. Live drafts carry a start and gain an end when done. The runtime pool uses the first valid `server_now` to compute a browser offset.
-- **Working.** The trailing block measures from its first timed item. An empty live block uses the later of the active turn start and the last known timestamp, or whichever of the two is available. When the timeline ends on human messages, the last known timestamp is that of the first message in the trailing run of human messages, so a message sent right after another one does not restart the clock.
-- **Host Chat.** The zero-step window and subsequent work block share the persisted turn start. A settled block needs both persisted endpoints. The latest scoped timeline page samples the Host clock so a relay host does not set the time base.
+- **Working.** The start of the work becomes known in stages, each nearer to the work and so later: the oldest unread message (when it left the page, then when the Host received it), the start of the running turn (`turn_started_at`), the first timed item. The row counts from the earliest start it has had while live, so the seconds never go back when one stage replaces another, nor when an attached session's recorded start replaces the time the Host first saw it at work. They hold through a correction of the browser's clock offset. A running turn whose start is not known yet adds no start: a row that was counting goes on, and a new one says "Working". Work below a message that the turn read after an earlier message or step counts from when that message was read. Work that follows a reply has no message above it and counts from its own first timed step.
+- **Opening a running conversation.** The row counts from the start of the turn, or from the message the turn read later, also when steps are already there. A reload or a switch therefore shows the time already spent. The wait before the turn opened is then not included.
+- **Host Chat.** A settled block needs both persisted endpoints. The latest scoped timeline page samples the Host clock so a relay host does not set the time base.
 - **Worked.** The block measures from its first known start to the latest known end or start. Standing context — the system prompt, an untimestamped note, and a `harness_switch` marker — never sets either end: a switch is stamped when it committed, which can be many hours before the new harness's first turn, so a block that holds one starts at its first turn. A block can span multiple turns, including waits between them, when no primary message splits it.
 - **Per-item durations.** Thinking, code and execution use the item's own start and end. A tool call's chip reads "Writing tool call for Xs" while live and "Wrote tool call for Xs" when done, for an external harness's tool and a native CodeAct block alike; a native block with neither calls nor timing reads "Tool call". The output has its own row, directly after its call's: it opens when the call is written, reads "Running for Xs" while the tool runs and "Ran in Xs" when it returns. Calls that run at the same time therefore read call, output, call, output, both while they run and after a reload. A live item measures from its start to the adjusted browser clock. Durations are clamped to zero for clock skew.
 
-The active header reads "Working for Xs" (or "Working" if no server start timestamp is present) and settles to "Worked" / "Worked for Xs". Positive spans below one second display as "1s" ("Working for 1s" / "Worked for 1s"); detail chips retain sub-second precision.
+The active header reads "Working" for the first second, or for as long as no start is known, then "Working for Xs". It settles to "Worked" / "Worked for Xs", which measures the steps alone and can therefore be shorter than the last "Working for Xs". A settled span below one second displays as "Worked for 1s"; detail chips retain sub-second precision.
 
-Both `PendingLiveActivityWindow` and an active (`turnActive`) `TurnBlock` lead
-their title with the working ring in place of the `Layers` icon (see
+An active (`turnActive`) `TurnBlock` leads
+its title with the working ring in place of the `Layers` icon (see
 [the loading ring](loading-ring.md)); the ring turns in phase with every other
-working ring on the page, stays in phase across the handoff, and gives way to the
+working ring on the page, stays in phase when the first step arrives, and gives way to the
 `Layers` icon once the turn completes. The title text, disclosure chevron and
 expanded summary stay static.
 
@@ -70,10 +83,10 @@ expanded summary stay static.
 
 ### Work around a browser send
 
-Once a browser-sent human message lands in the authoritative timeline, its work
-slot is keyed to that human row and sits after the latest human row of its
-stretch. Before details arrive the slot displays one noninteractive Working row
-anchored on `active_turn_started_at`.
+A human message opens the work slot of [the Working row](#one-working-row) from the
+moment it is drawn. The slot is keyed to the first human row of its
+stretch and sits after the latest one. Before details arrive it displays the
+noninteractive Working row.
 
 A reply mounts once its repaired Markdown holds a character that draws as text.
 An empty start, whitespace, a pending visibility prefix, or bare syntax such as

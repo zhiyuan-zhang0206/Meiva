@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
 
-import { PendingLiveActivityWindow, TurnBlock } from "./run-block";
+import { TurnBlock } from "./run-block";
 import { ServerClockOffset } from "./model/reasoning-clock";
 import type { TurnSummary } from "./model/runs";
 
@@ -85,19 +85,7 @@ describe("TurnBlock server-timestamp duration (definition A)", () => {
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 7s");
   });
 
-  it("counts PendingLiveActivityWindow purely from server active_turn_started_at without local mount fallback", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(START_MS + 5_000);
-    const { rerender } = render(<PendingLiveActivityWindow startedAtMs={START_MS} />);
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 5s");
-    act(() => { vi.advanceTimersByTime(2_000); });
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 7s");
-
-    rerender(<PendingLiveActivityWindow startedAtMs={null} />);
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
-  });
-
-  it("floors a sub-second live Host block to one second", () => {
+  it("says Working for the first second, then counts", () => {
     vi.useFakeTimers();
     vi.setSystemTime(START_MS + 400);
     render(
@@ -110,7 +98,36 @@ describe("TurnBlock server-timestamp duration (definition A)", () => {
         summary={{ ...baseSummary, endedAtMs: null }}
       />,
     );
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working");
+    act(() => { vi.advanceTimersByTime(600); });
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 1s");
+  });
+
+  it("keeps the earliest start of a row while it is live, and starts over once it settled", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START_MS + 5_000);
+    const block = (turnActive: boolean, turnStartMs: number | null, firstStepMs: number | null) => (
+      <TurnBlock
+        id="row" memberIds={[]} hasDetails={firstStepMs !== null} expanded={false} onToggle={vi.fn()} liveWindow={turnActive}
+        turnActive={turnActive} activeTurnStartedAtMs={turnStartMs}
+        summary={{ ...baseSummary, startedAtMs: firstStepMs, endedAtMs: null }}
+      />
+    );
+    const label = () => document.querySelector("[data-turn-header]")?.textContent;
+    const { rerender } = render(block(true, START_MS, null));
+    expect(label()).toBe("Working for 5s");
+    rerender(block(true, null, null));
+    expect(label()).toBe("Working for 5s");
+    rerender(block(true, START_MS + 3_000, null));
+    expect(label()).toBe("Working for 5s");
+    rerender(block(true, START_MS + 3_000, START_MS + 4_000));
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(label()).toBe("Working for 6s");
+    rerender(block(true, null, START_MS - 2_000));
+    expect(label()).toBe("Working for 8s");
+    rerender(block(false, null, START_MS - 2_000));
+    rerender(block(true, START_MS + 4_000, null));
+    expect(label()).toBe("Working for 2s");
   });
 
   it.each([400, 6_000])("formats settled block duration %ims", (durationMs) => {

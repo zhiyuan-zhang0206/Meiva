@@ -7,8 +7,8 @@ export interface PlacedMessages {
   readonly items: BackendTimelineItem[];
   /** The user's messages that wait behind a turn in progress. */
   readonly waiting: PendingChatMessage[];
-  /** Whether the host holds, or is being handed, a message that no turn has read. */
-  readonly unread: boolean;
+  /** When the oldest message that no turn has read reached the host or left for it; null without one. */
+  readonly unreadSince: string | null;
 }
 
 function localItem(send: LocalSend): BackendTimelineItem {
@@ -114,5 +114,6 @@ export function placeMessages(
     }
     list.splice(at, 0, asSent(message));
   }
-  return { items: list, waiting, unread: unread.some((message) => !held.has(message)) };
+  const oldest = unread.find((message) => !held.has(message));
+  return { items: list, waiting, unreadSince: oldest?.started_at ?? oldest?.created_at ?? null };
 }

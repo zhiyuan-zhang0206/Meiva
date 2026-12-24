@@ -47,7 +47,7 @@ interface Props {
   viewportObserverFactory?: (callback: ResizeObserverCallback) => ResizeObserver;
 
   turnActive?: boolean;
-  attachedRunning?: boolean;
+  // Since when the agent has been at it: the start of its turn, or of the wait for one.
   activeTurnStartedAt?: string | null;
   serverClockOffsetMs?: number;
 
@@ -87,7 +87,6 @@ export const TimelineView = memo(function TimelineView({
   reloadRestore = DEFAULT_RELOAD_RESTORE,
   viewportObserverFactory,
   turnActive = false,
-  attachedRunning = false,
   activeTurnStartedAt = null,
   serverClockOffsetMs = 0,
   hasMoreOlder = false,
@@ -222,12 +221,11 @@ export const TimelineView = memo(function TimelineView({
   });
 
   const isFollowing = useCallback(() => !dragging && controls.current()?.kind === "tail", [controls, dragging]);
-  const { groups, groupEntries, virtualEnabled, virtualRange, rowRange } = useTimelineGroupWindow({
+  const { groupEntries, virtualEnabled, virtualRange, rowRange } = useTimelineGroupWindow({
     items,
     threadKey,
     turnOverrides,
     turnActive,
-    attachedRunning,
     viewportRef,
     contentRef,
     isFollowing,
@@ -401,13 +399,11 @@ export const TimelineView = memo(function TimelineView({
               <TimelineGroupList
                 items={items}
                 turnActive={turnActive}
-                attachedRunning={attachedRunning}
                 loading={showRing || readerLoadingOlder}
                 activeTurnStartedAt={activeTurnStartedAt}
                 overrides={overrides}
                 toggleExpanded={toggleExpanded}
                 toggleTurn={handleToggleTurn}
-                groups={groups}
                 groupEntries={groupEntries}
                 virtualEnabled={virtualEnabled}
                 virtualRange={virtualRange}
