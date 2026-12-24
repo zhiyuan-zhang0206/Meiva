@@ -201,3 +201,43 @@ def test_reported_background_work_is_stored_with_the_status(tmp_path: Path) -> N
     assert stored() == ["dev server"]
     session.push(BridgeStatus(status="unavailable", background_items=[work]))
     assert stored() == []
+
+
+def test_a_turn_of_the_next_session_is_not_the_open_one_of_the_same_name(tmp_path: Path) -> None:
+    session = _Session(tmp_path, "antigravity")
+    session.push(_item("agy:0", 1))
+    session.binding = session.binding.model_copy(update={"native_session_id": "session-2"})
+    session.push(_item("agy:0", 20))
+    with session.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        current = read_open_turn(conn)
+    assert current is not None
+    assert (current.session_id, current.started_at) == ("session-2", _at(20))
+
+
+def test_an_end_counts_while_the_last_session_left_a_turn_of_the_same_name(tmp_path: Path) -> None:
+    session = _Session(tmp_path, "antigravity")
+    session.push(_item("agy:0", 1))
+    session.binding = session.binding.model_copy(update={"native_session_id": "session-2"})
+    session.push(BridgeStatus(status="idle"))
+    assert session.turns() == [], "nothing says how the turn of the last session ended"
+    session.push(_completed("agy:0"))
+    with session.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        current = read_open_turn(conn)
+    assert current is not None and current.session_id == "session-1"
+    assert [turn[0] for turn in session.turns() if isinstance(turn, tuple)] == [
+        "antigravity:session-2:agy:0"
+    ]
+
+
+def test_an_older_turn_is_over_while_the_last_session_left_one_of_its_name(tmp_path: Path) -> None:
+    session = _Session(tmp_path, "antigravity")
+    session.push(_item("agy:0", 1))
+    session.binding = session.binding.model_copy(update={"native_session_id": "session-2"})
+    session.push(BridgeArp(event=TurnStarted("agy:1", TurnOrigin.HARNESS, (), 1)))
+    session.push(_item("agy:1", 30), _completed("agy:1"))
+    session.binding = session.binding.model_copy(update={"native_session_id": "session-1"})
+    session.push(_item("agy:2", 40))
+    session.binding = session.binding.model_copy(update={"native_session_id": "session-2"})
+    session.push(_item("agy:2", 20))
+    assert session.open_turn_id() == "agy:2"
+    assert ("antigravity:session-2:agy:2", "completed", _at(20), _at(20)) in session.turns()

@@ -38,8 +38,10 @@ already is the provider's record.
 ## The turn in progress
 
 `host_open_turn` holds at most one row, written by the managed delivery lane and by the Bridge
-replay, and removed when the closed turn is written or the managed harness reports the end. It dates an Agent and counts in the activity
-chart. It never shows an Agent as running: that comes from the live harness lane or the Bridge
+replay, and removed when the closed turn is written or the managed harness reports the end. Either
+one names the turn with its session, as a harness can count its turns anew in each. No time decides:
+the next turn can open before the record of the last one is read. The row dates an Agent and counts
+in the activity chart. It never shows an Agent as running: that comes from the live harness lane or the Bridge
 status.
 
 ## Durable storage

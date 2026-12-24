@@ -1,7 +1,8 @@
 """Turns that queue, stream and are read late in any mix end in the order in which they ran.
 
-Two known cases are left out, as the decision on the timeline says: a turn is projected before the
-next one has ended, and no two turns share a name or a moment.
+Each session counts its turns anew, and a turn can begin in the moment in which the last one ended.
+One known case is left out, as the decision on the timeline says: a turn is projected before the next
+one has ended.
 """
 
 from dataclasses import dataclass, field
@@ -52,15 +53,13 @@ _KNOWN_TIMES = ((True, True), (True, False), (False, True))
 class _Turn:
     number: int
     session: str
+    name: str
+    ended: int
     steps: tuple[str, ...]
     takes_input: bool
     known_times: tuple[bool, bool]
     inbox_id: int | None = None
     key: str | None = None
-
-    @property
-    def name(self) -> str:
-        return f"turn-{self.number}"
 
     @property
     def shown(self) -> list[str]:
@@ -88,23 +87,27 @@ class _Turn:
             origin="harness" if self.key is None else "input",
             input_keys=() if self.key is None else (self.key,),
             started_at=self.at(0) if starts else None,
-            ended_at=self.at(5) if ends else None,
+            ended_at=self.at(self.ended) if ends else None,
         )
 
 
 def _turns(random: Random) -> list[_Turn]:
-    session, turns = 0, list[_Turn]()
+    session, place, turns = 0, 0, list[_Turn]()
     for number in range(random.randint(2, 5)):
-        session += random.random() < 0.3
+        if random.random() < 0.3:
+            session, place = session + 1, 0
         turns.append(
             _Turn(
                 number,
                 f"session-{session}",
+                f"turn-{place}",
+                random.choice((5, 10)),
                 tuple(f"step {number}.{step}" for step in range(random.randint(1, 3))),
                 takes_input=random.random() < 0.7,
                 known_times=random.choice(_KNOWN_TIMES),
             )
         )
+        place += 1
     return turns
 
 
@@ -158,7 +161,7 @@ class _History:
             if self.random.random() < 0.5:
                 await self.show_live(turn, step)
         self.read_records(1)
-        await self.lane.end_turn(AGENT, turn.name)
+        await self.lane.end_turn(AGENT, opened.provider_turn)
         self.unread.append(turn)
 
     async def show_live(self, turn: _Turn, step: str) -> None:
@@ -174,10 +177,11 @@ class _History:
 
     def catch_up(self, turns: list[_Turn]) -> list[str]:
         """Show what is missing, as between two turns; what the timeline then says."""
-        evidence = {turn.name: turn.evidence() for turn in turns}
+        evidence = {(turn.session, turn.name): turn.evidence() for turn in turns}
         with self.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
             for turn in unpublished_turns(conn):
-                _ = show_turn(conn, turn, evidence[turn.result.provider_turn_id], now=_ENDED)
+                name = (turn.result.session_id, turn.result.provider_turn_id)
+                _ = show_turn(conn, turn, evidence[name], now=_ENDED)
             assert not unpublished_turns(conn)
             rows = TimelineStoreV4().read_page(conn, limit=100).items
         return [row.payload for row in rows if row.source != "now_shown"]
