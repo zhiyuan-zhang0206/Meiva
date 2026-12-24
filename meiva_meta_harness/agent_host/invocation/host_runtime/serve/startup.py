@@ -40,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     meiva_evidence,
     observed_turn,
     plan_turn_evidence,
+    settled_turn,
     show_turn,
     write_projection,
 )
@@ -143,7 +144,8 @@ def _already_projected(
     if previous is None:
         return bool(inbox_ids) and all(_closed_owner(conn, inbox_id) for inbox_id in inbox_ids)
     if previous.status is ProjectedTurnStatus.INTERRUPTED:
-        return previous == observed_turn(observation) and inbox_ids == read_projected_turn_inputs(
+        settled = settled_turn(conn, observation, inbox_ids)
+        return previous == settled and inbox_ids == read_projected_turn_inputs(
             conn, previous.turn_key
         )
     if observation.status is not ProjectedTurnStatus.INTERRUPTED and (

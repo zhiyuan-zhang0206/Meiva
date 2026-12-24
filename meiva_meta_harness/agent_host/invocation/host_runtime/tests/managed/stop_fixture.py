@@ -37,6 +37,10 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    NO_EVIDENCE,
+    write_projection,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
@@ -49,6 +53,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     stop_open_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
     write_projected_turn,
 )
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
@@ -120,6 +125,19 @@ class RecordedSession(ScriptedSession):
         await super().close(reason=reason)
 
 
+def failed_turn(harness: ProjectedHarness, key: str, *, name: str = "record") -> TurnObservation:
+    """A record that holds an error where the turn ended, whatever ended it."""
+    return TurnObservation(
+        ProjectedTurnResult(harness=harness, session_id="session", provider_turn_id=name),
+        ProjectedTurnStatus.FAILED,
+        (key,),
+        started_at=AT,
+        ended_at=AT,
+        failure_reason=ProjectedTurnFailure.PROVIDER_FAILED,
+        failure_detail="context canceled",
+    )
+
+
 class RecordedDriver(ScriptedDriver):
     """Projects the record of a finished turn, as the real driver does."""
 
@@ -131,6 +149,8 @@ class RecordedDriver(ScriptedDriver):
         self.batches: list[tuple[int, ...]] = []
         self.on_settled: Callable[[], Awaitable[None]] | None = None
         self.recorded = True
+        # The record says that the turn failed.
+        self.fails = False
 
     @override
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
@@ -152,7 +172,13 @@ class RecordedDriver(ScriptedDriver):
         if not self._ended.over or not ids or not self.recorded:
             return RecordDrain(frozenset())
         with self._writes.local_turn_transaction(agent, write=True) as (conn, _):
-            close_turn(conn, self._ended.recorded_by, ids, completed=self._completed)
+            if self.fails:
+                [batch] = submitted
+                record_delivery_batch(conn, batch.key, ids, agent=agent, created_at=AT)
+                failed = failed_turn(self._ended.recorded_by, batch.key)
+                _ = write_projection(conn, failed, NO_EVIDENCE, now=datetime.fromisoformat(AT))
+            else:
+                close_turn(conn, self._ended.recorded_by, ids, completed=self._completed)
         return RecordDrain(frozenset(ids))
 
     @override
@@ -232,6 +258,17 @@ async def waiting_inputs(writes: HostLocalWrites) -> list[int]:
     """The inputs that the next turn takes."""
     new = await LaneRecords(writes, system_clock().now).new_inputs(AGENT, 0)
     return [fact.receipt.inbox_id for fact in new.open]
+
+
+def ended_as(writes: HostLocalWrites, inbox_id: int) -> tuple[ProjectedTurnStatus, str]:
+    """How the turn of this input ended, and what the timeline says of it."""
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+        assert turn is not None
+        row = TimelineStoreV4().get_item(conn, f"turn:{turn.turn_key}:status")
+    assert row is not None and row.payload is not None
+    assert row.status.value == turn.status.value
+    return turn.status, row.payload
 
 
 def offer_input(writes: HostLocalWrites, *inbox_ids: int) -> str:

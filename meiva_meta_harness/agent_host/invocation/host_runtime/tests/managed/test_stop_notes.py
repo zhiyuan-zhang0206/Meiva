@@ -1,6 +1,7 @@
 """What each Host stop leaves for the Agent whose turn it cut short."""
 
 import asyncio
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -21,6 +22,11 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     RecordScan,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    NO_EVIDENCE,
+    write_projection,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     OpenTurn,
     StopCause,
@@ -48,9 +54,12 @@ from .stop_fixture import (
     SessionEnd,
     ask_to_stop,
     close_turn,
+    ended_as,
+    failed_turn,
     killed_during_a_turn,
     killed_record,
     not_rerun,
+    offer_input,
     open_turn,
     start_next_host,
     stop_during_a_turn,
@@ -90,6 +99,39 @@ async def test_a_turn_that_completes_while_the_host_stops_leaves_no_note(tmp_pat
     await stop_during_a_turn(writes, driver)
     assert stop_notes(writes) == []
     assert open_turn(writes) is None
+
+
+@pytest.mark.parametrize("end", ["on interrupt", "never"])
+async def test_a_turn_that_ran_at_the_stop_was_interrupted_whatever_error_it_recorded(
+    tmp_path: Path, end: SessionEnd
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "long work")
+    driver = RecordedDriver(writes, RecordedSession("antigravity", end))
+    driver.fails = True
+    await stop_during_a_turn(writes, driver)
+    [note] = stop_notes(writes)
+    assert f"inbox #{inbox_id}" in note
+    assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.INTERRUPTED, "Turn interrupted.")
+
+
+async def test_a_turn_that_failed_before_the_stop_is_not_resumed(tmp_path: Path) -> None:
+    """The Host has seen it fail, and reads its record only when it stops."""
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "work that fails")
+    session = RecordedSession("antigravity", "never")
+    driver = RecordedDriver(writes, session)
+    driver.fails = True
+
+    async def fail(service: DeliveryService) -> None:
+        session.stream.put_nowait(TurnFaulted("input", "Quota reached"))
+        async with asyncio.timeout(5):
+            while service.running_turn_id(AGENT) is not None:
+                await asyncio.sleep(0.01)
+
+    await stop_during_a_turn(writes, driver, before_stop=fail)
+    assert stop_notes(writes) == []
+    assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.FAILED, "context canceled")
 
 
 async def test_a_turn_the_user_stopped_is_not_resumed(tmp_path: Path) -> None:
@@ -345,6 +387,48 @@ async def test_the_next_host_tells_an_agent_its_turn_was_killed(
 
     await start_next_host(writes, tmp_path, harness, killed_record(harness, inbox_id))
     assert len(stop_notes(writes)) == 1, "another start owes nothing more"
+
+
+@pytest.mark.parametrize("stop", [None, TurnStop(StopCause.DEPLOY, AT)])
+async def test_a_stopped_turn_stays_interrupted_when_its_record_is_read_again(
+    tmp_path: Path, stop: TurnStop | None
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = killed_during_a_turn(writes, "antigravity", stop=stop)
+    key = combined_input_key(AGENT, [inbox_id])
+    record = RecordScan((failed_turn("antigravity", key),))
+    for _ in range(2):
+        await start_next_host(writes, tmp_path, "antigravity", record)
+        [note] = stop_notes(writes)
+        assert f"inbox #{inbox_id}" in note
+        assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.INTERRUPTED, "Turn interrupted.")
+
+
+async def test_only_the_turn_that_ran_when_the_host_died_was_interrupted(tmp_path: Path) -> None:
+    """The record holds an earlier turn too, which failed and was not read yet."""
+    writes = fixture_host(tmp_path)
+    earlier = submit_chat(writes, "work that fails")
+    first = failed_turn("antigravity", offer_input(writes, earlier), name="earlier")
+    inbox_id = killed_during_a_turn(writes, "antigravity")
+    last = failed_turn("antigravity", combined_input_key(AGENT, [inbox_id]))
+    await start_next_host(writes, tmp_path, "antigravity", RecordScan((first, last)))
+    [note] = stop_notes(writes)
+    assert f"inbox #{inbox_id}." in note
+    assert ended_as(writes, earlier)[0] is ProjectedTurnStatus.FAILED
+    assert ended_as(writes, inbox_id)[0] is ProjectedTurnStatus.INTERRUPTED
+
+
+async def test_a_turn_recorded_as_failed_before_the_host_died_is_not_resumed(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = killed_during_a_turn(writes, "antigravity")
+    failed = failed_turn("antigravity", combined_input_key(AGENT, [inbox_id]))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = write_projection(conn, failed, NO_EVIDENCE, now=datetime.fromisoformat(AT))
+    await start_next_host(writes, tmp_path, "antigravity", RecordScan((failed,)))
+    assert stop_notes(writes) == []
+    assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.FAILED, "context canceled")
 
 
 async def test_the_note_quotes_the_result_a_tool_call_left(tmp_path: Path) -> None:

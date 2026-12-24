@@ -62,9 +62,10 @@ Before the interrupt the host marks the turn in progress
 A turn cut short after it had read its input leaves the Agent one System Note
 (`invocation/settlement/stop_note.py`). The note gives the cause (restart, deploy, or an end without
 a clean stop), the time, every input it cut off, the last recorded tool call and the background work the stop
-ended. The input is not replayed. The next host delivers the note, first in one batch with the
-messages that arrived meanwhile. A turn that completed and a turn the user stopped leave no note,
-even when the stop came while the Host was already closing the session.
+ended. The input is not replayed. Whether the turn was cut short is the Host's own knowledge that it
+still ran, not what the harness recorded: some write an error for it. The next host delivers the note,
+first in one batch with the messages that arrived meanwhile. A turn that completed and a turn the user
+stopped leave no note, even when the stop came while the Host was already closing the session.
 The inputs of a turn the user stopped are recorded in `host_stopped_input` and are not offered again,
 even when the turn left no record. Inputs whose outcome is uncertain are recorded there too
 ([decision](../../decisions/runtime/processes/2026-12-23-a-gap-holds-only-the-inputs-it-names.md)).
