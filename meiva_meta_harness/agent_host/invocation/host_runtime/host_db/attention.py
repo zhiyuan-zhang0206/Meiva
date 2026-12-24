@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
@@ -117,7 +117,11 @@ def summarize_host_attention(
 _ATTENTION_TIMEOUT_S = 0.25
 
 
-@dataclass(frozen=True, slots=True)
+class SendNotCountedError(RuntimeError):
+    """The user's last send was delivered and is missing from the attention summary."""
+
+
+@dataclass(slots=True)
 class HostAttentionService:
     turn_db: Path
     host_db: Path
@@ -126,16 +130,19 @@ class HostAttentionService:
     clock: Callable[[], datetime]
     mint_span_id: Callable[[], str] | None = None
     default_timezone: str | tzinfo | None = None
+    _not_counted: str | None = field(default=None, init=False)
+    """Why the last send was not recorded; None once one is."""
 
     def check(self) -> None:
-        """Create or upgrade the send store, or find that it takes a send and can be read; raises
-        while it does not, and the sends of that time are not counted. The user's own record is
-        kept for good."""
+        """Create or upgrade the send store, or find that it opens for writing and that the last
+        send was recorded; raises when not. The user's own record is kept for good."""
         USER_SENDS_DB.ensure(self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S)
         with USER_SENDS_DB.write(
             self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S
         ) as conn:
             _ = conn.execute("SELECT agent_uuid, sent_at FROM user_sends LIMIT 1").fetchall()
+        if self._not_counted is not None:
+            raise SendNotCountedError(f"the last send was not recorded: {self._not_counted}")
 
     def record_user_send(self, agent_uuid: UUID, at: datetime | None = None) -> None:
         sent_at = self.clock() if at is None else at
@@ -148,7 +155,10 @@ class HostAttentionService:
                     (str(agent_uuid), format_utc_us(sent_at)),
                 )
         except (OSError, SQLiteError, WriteConnectionRejectedError, SchemaVersionError) as error:
+            self._not_counted = f"{type(error).__name__}: {error}"
             logger.warning("Unable to record user send for attention summary: {}", error)
+        else:
+            self._not_counted = None
 
     def _store_focus(self, request: AttentionFocusIn) -> None:
         if self.mint_span_id is None:

@@ -280,9 +280,10 @@ first.
 
 #### What an update checks, and what a failure leaves
 
-Stage runs while the Host keeps serving. It refuses a release that `current` or
-`previous` selects, clears leftover `deploy-staging` entries (keeping the uploaded
-archive), and requires `deploy.min_free_mb` of free disk. It then builds the
+Stage runs while the Host keeps serving. A build that fails, that of Web
+or the Bridges included, ends the update here, with nothing stopped or switched. Stage
+refuses a release that `current` or `previous` selects, clears leftover `deploy-staging`
+entries (keeping the uploaded archive), and requires `deploy.min_free_mb` of free disk. It then builds the
 release, checks that the Host bootstrap and Agent registry can be read, and runs
 the staged release's `host preflight` to derive and validate the Host plist.
 Agent provider settings are checked by the Host runtime. An external Agent with
@@ -295,7 +296,8 @@ Activation drains running turns, switches `current` and reloads the installed
 release LaunchAgents (Agent Host, Web and repo-backed sidecars) on every release,
 including a release with no service source changes. Open tool connections can be
 interrupted and PTY sessions end on update. The update fails only when the Host's
-core does not serve the expected commit on its control port. Everything beside the
+core does not serve the expected commit on its control port, or when the Agents here have
+databases and the release opens none of them. Everything beside the
 core is checked too, and what does not work is listed as **degraded** while the update
 succeeds: side services of the Host, Agents it left out, Web, sidecars and bridges
 ([why](../decisions/runtime/processes/startup/2026-12-24-only-the-core-can-fail-a-host.md)).

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.health import HostHealth
+from base.api_contracts.host.health import HOST_NAME, HostHealth
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import RELEASE_RECORD
 from meiva_meta_harness.host.net.peer_exchange import HostQuiesceReply
@@ -24,6 +24,7 @@ from meiva_meta_harness.host_deploy.config import (
 from meiva_meta_harness.host_deploy.contracts import (
     ActivateSpec,
     DeployResult,
+    HealthProbe,
     HostLayout,
     SubprocessRunner,
 )
@@ -166,6 +167,11 @@ def _activate_env(tmp_path: Path) -> HostLayout:
     return layout
 
 
+def _serving(layout: HostLayout) -> HealthProbe:
+    health = HostHealth(name=HOST_NAME, home=str(layout.host_home), sha="n" * 40)
+    return lambda _url, _timeout: health
+
+
 def _probe_commands(layout: HostLayout, *, stale_web: bool = False) -> SubprocessRunner:
     def run(
         args: Sequence[str],
@@ -207,7 +213,7 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
         sleep=lambda _s: None,
         supervisor=supervisor,
         run_subprocess=_probe_commands(layout),
-        probe_health=lambda _u, _t: HostHealth(sha="n" * 40),
+        probe_health=_serving(layout),
         probe_url=lambda _u, _t: True,
         prune=spying,
     )
@@ -243,7 +249,7 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
         sleep=lambda _s: None,
         supervisor=FakeProcessSupervisor(),
         run_subprocess=_probe_commands(layout),
-        probe_health=lambda _u, _t: HostHealth(sha="n" * 40),
+        probe_health=_serving(layout),
         probe_url=lambda _u, _t: True,
         prune=explode,
     )
@@ -295,7 +301,7 @@ def _activate(
         sleep=lambda _s: None,
         supervisor=supervisor,
         run_subprocess=_probe_commands(layout, stale_web=stale_web),
-        probe_health=lambda _u, _t: HostHealth(sha="n" * 40),
+        probe_health=_serving(layout),
         probe_url=lambda _u, _t: probe_url_ok or layout.current_link.resolve().name == "rel-prev",
         http_post=post,
     )
@@ -335,7 +341,7 @@ def test_update_renders_and_installs_sidecar_specs_before_restart(
         sleep=lambda _s: None,
         supervisor=supervisor,
         run_subprocess=_probe_commands(layout),
-        probe_health=lambda _u, _t: HostHealth(sha="n" * 40),
+        probe_health=_serving(layout),
         probe_url=lambda _u, _t: True,
         http_post=lambda _u, _b, _t, _s: (200, _quiesce_reply()),
     )
@@ -370,7 +376,7 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
         sleep=lambda _s: None,
         supervisor=supervisor,
         run_subprocess=_probe_commands(layout),
-        probe_health=lambda _u, _t: HostHealth(sha="n" * 40),
+        probe_health=_serving(layout),
         probe_url=lambda _u, _t: True,
         http_post=lambda _u, _b, _t, _s: (200, _quiesce_reply()),
     )

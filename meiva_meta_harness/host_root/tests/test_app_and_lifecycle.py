@@ -11,11 +11,17 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import override
+from uuid import UUID
 
 import httpx
 import pytest
 
-from base.api_contracts.host.health import HostHealth, SideServiceHealth
+from base.api_contracts.host.health import (
+    HOST_NAME,
+    HostHealth,
+    SideServiceHealth,
+    UnstartedAgent,
+)
 from base.api_contracts.host.root import (
     ROOT_ACTIVATE_PATH,
     ROOT_RELEASE_ID_HEADER,
@@ -216,7 +222,7 @@ class _Harness:
         self.activate_specs: list[ActivateSpec] = []
         self.quiesce_calls: list[tuple[str, Mapping[str, object]]] = []
         self.activate_ok = True
-        self.host_health = HostHealth(sha=_NEW_SHA)
+        self.host_health = self.serving(_NEW_SHA)
         self.web_serves = True
         self.stage_block: threading.Event | None = None
         self.stage_entered: threading.Event | None = None
@@ -252,6 +258,9 @@ class _Harness:
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         pytest.fail(f"unexpected subprocess {operation} in {cwd}: {args}")
+
+    def serving(self, sha: str) -> HostHealth:
+        return HostHealth(name=HOST_NAME, home=str(self.host_home), sha=sha)
 
     def _probe_health(self, _url: str, _timeout: float) -> HostHealth | None:
         running = (
@@ -538,10 +547,8 @@ async def test_full_maintenance_lifecycle_stop_stage_activate_start(tmp_path: Pa
 def _degrade(harness: _Harness) -> tuple[str, ...]:
     """Break the web and one side service of the Host; what a check then has to list."""
     harness.web_serves = False
-    harness.host_health = HostHealth(
-        sha=_NEW_SHA,
-        side_services=(SideServiceHealth(name="browser", state="degraded", reason="port in use"),),
-    )
+    browser = SideServiceHealth(name="browser", state="degraded", reason="port in use")
+    harness.host_health = harness.host_health.model_copy(update={"side_services": (browser,)})
     return ("browser: port in use",)
 
 
@@ -572,7 +579,7 @@ def test_a_start_fails_when_the_host_itself_does_not_serve(tmp_path: Path) -> No
 def test_a_start_fails_when_the_host_ends_after_its_first_answer(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
     _ = stop_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
-    answers = iter([HostHealth(sha=_NEW_SHA)])
+    answers = iter([harness.host_health])
 
     def once(_url: str, _timeout: float) -> HostHealth | None:
         return next(answers, None)
@@ -649,12 +656,36 @@ def test_an_activation_fails_when_another_release_serves_after_its_bridges(tmp_p
     harness = _Harness(tmp_path)
     _stage_release(harness)
     _stage_bridge_python(harness)
-    harness.host_health = HostHealth(sha=_OLD_SHA)
+    harness.host_health = harness.serving(_OLD_SHA)
     reply = activate_release(
         harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
     )
     assert reply.ok is False
     assert reply.error == f"the Host serves commit {_OLD_SHA}, not {_NEW_SHA}"
+
+
+def test_an_activation_fails_when_no_agents_database_opens_after_its_bridges(
+    tmp_path: Path,
+) -> None:
+    """The Host restarted while the Bridges moved, and then opened no database."""
+    harness = _Harness(tmp_path)
+    _stage_release(harness)
+    _stage_bridge_python(harness)
+    left_out = UnstartedAgent(agent=UUID(int=7), reason="its database did not open")
+    harness.host_health = harness.host_health.model_copy(
+        update={"unstarted_agents": (left_out,), "no_agent_database_opens": True}
+    )
+    reply = activate_release(
+        harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
+    )
+    assert reply.ok is False and reply.error is not None
+    assert "opens the database of no Agent here" in reply.error
+    assert f"agent {left_out.agent}: its database did not open" in reply.error
+
+    # A start asks only for the core.
+    started = start_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    assert started.ok is True
+    assert f"agent {left_out.agent}: its database did not open" in started.degraded
 
 
 def test_a_bridge_that_cannot_be_moved_leaves_the_activation_active(tmp_path: Path) -> None:

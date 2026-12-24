@@ -15,7 +15,9 @@ import pytest
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.host.health import SideServiceHealth
 from base.clock.tests.fakes import clock_at
+from base.daemon.side_services import SideServices
 from base.db.sqlite.schema import SchemaVersionError
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
@@ -914,6 +916,42 @@ def test_recorded_user_sends_are_kept_across_host_starts(tmp_path: Path) -> None
 
     found = attention.read(long_ago - timedelta(hours=1), long_ago + timedelta(hours=1))
     assert found is not None and [send.at for send in found[1]] == [long_ago]
+
+
+async def _attention_is(side: SideServices, state: str) -> SideServiceHealth:
+    async with asyncio.timeout(10):
+        while True:
+            (found,) = side.health()
+            if found.state == state:
+                return found
+            await asyncio.sleep(0.01)
+
+
+async def test_a_send_that_is_not_recorded_shows_until_one_is(tmp_path: Path) -> None:
+    """The store opens and can be read; only the write of a send fails."""
+    turn_db = tmp_path / "home" / "turn-activity.sqlite3"
+    host_db = ensure_host_db(tmp_path / "home" / "state")
+    attention = HostAttentionService(turn_db, host_db, "mini", False, lambda: _NOW)
+    async with asyncio.TaskGroup() as tasks:
+        side = SideServices(tasks, asyncio.Event(), 0.01, longest_retry_s=0.01, check_s=0.01)
+        await side.keep_open("attention", attention.check)
+        _ = await _attention_is(side, "up")
+        with closing(sqlite3.connect(turn_db)) as conn:
+            _ = conn.execute(
+                "CREATE TRIGGER refuse BEFORE INSERT ON user_sends "
+                "BEGIN SELECT RAISE(ABORT, 'no room for a send'); END"
+            )
+        await asyncio.to_thread(attention.record_user_send, _AGENT)
+        found = await _attention_is(side, "degraded")
+        assert found.reason is not None and "no room for a send" in found.reason
+
+        with closing(sqlite3.connect(turn_db)) as conn:
+            _ = conn.execute("DROP TRIGGER refuse")
+        await asyncio.sleep(0.1)
+        assert (await _attention_is(side, "degraded")).reason == found.reason
+        await asyncio.to_thread(attention.record_user_send, _AGENT)
+        _ = await _attention_is(side, "up")
+        side.stop.set()
 
 
 def test_a_send_store_that_does_not_open_costs_only_the_attention_summary(tmp_path: Path) -> None:

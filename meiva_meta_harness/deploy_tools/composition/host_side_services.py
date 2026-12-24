@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from base.api_contracts.host.health import HostHealth, UnstartedAgent
+from base.api_contracts.host.health import BesideCoreHealth, UnstartedAgent
 from base.daemon.side_services import SideService, SideServices, always
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
@@ -75,7 +75,7 @@ def side_health(
     side: SideServices, writes: HostLocalWrites, *, no_agent_database_opens: bool
 ) -> dict[str, object]:
     """What `/healthz` says of everything but the core; none of it makes the Host unhealthy."""
-    health = HostHealth(
+    health = BesideCoreHealth(
         side_services=side.health(),
         unstarted_agents=tuple(
             UnstartedAgent(agent=agent, reason=why.reason)
@@ -83,7 +83,7 @@ def side_health(
         ),
         no_agent_database_opens=no_agent_database_opens,
     )
-    return health.model_dump(mode="json", exclude={"sha"})
+    return health.model_dump(mode="json")
 
 
 class _ServeBrowser(Protocol):

@@ -9,6 +9,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import LiveHostModel
+from base.api_contracts.host.health import HOST_NAME
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.daemon.side_services import SideServices
@@ -779,7 +780,7 @@ async def _run_live_services(
                 alias_sync,
             )
         server = await start_health_server(
-            "agent_host",
+            HOST_NAME,
             config.port,
             home=home,
             image=process.image,

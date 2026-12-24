@@ -12,7 +12,13 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.health import HostHealth, SideServiceHealth, UnstartedAgent
+from base.api_contracts.host.health import (
+    HOST_NAME,
+    BesideCoreHealth,
+    HostHealth,
+    SideServiceHealth,
+    UnstartedAgent,
+)
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host.system.process_supervisor import (
@@ -60,7 +66,7 @@ def _activate(
     tmp_path: Path,
     *,
     healthy: bool,
-    health: HostHealth | None = None,
+    beside: BesideCoreHealth | None = None,
     ends: bool = False,
     supervised: type[FakeProcessSupervisor] = FakeProcessSupervisor,
     pruned: list[str] | None = None,
@@ -130,7 +136,9 @@ def _activate(
         answers[0] += 1
         if ends and answers[0] > 1:
             return None
-        return health or HostHealth(sha=_NEW if healthy else _OLD)
+        sha = _NEW if healthy else _OLD
+        said = {} if beside is None else beside.model_dump()
+        return HostHealth.model_validate({"name": HOST_NAME, "home": str(home), "sha": sha, **said})
 
     def prune(_keep: int, prune_layout: HostLayout) -> dict[str, list[str]]:
         if pruned is not None:
@@ -209,8 +217,7 @@ def test_what_the_host_reports_beside_its_core_is_listed_on_an_active_update(
     tmp_path: Path,
 ) -> None:
     agent = UUID(int=7)
-    health = HostHealth(
-        sha=_NEW,
+    beside = BesideCoreHealth(
         side_services=(
             SideServiceHealth(name="shells", state="up"),
             SideServiceHealth(name="browser", state="degraded", reason="port in use"),
@@ -218,7 +225,7 @@ def test_what_the_host_reports_beside_its_core_is_listed_on_an_active_update(
         ),
         unstarted_agents=(UnstartedAgent(agent=agent, reason="its database is newer"),),
     )
-    layout, _, _, result = _activate(tmp_path, healthy=True, health=health)
+    layout, _, _, result = _activate(tmp_path, healthy=True, beside=beside)
     expected = (
         "browser: port in use",
         "balances: still starting",
@@ -239,12 +246,11 @@ def test_a_host_that_ends_after_its_first_answer_fails_the_update(tmp_path: Path
 
 def test_a_release_that_opens_no_agents_database_fails_the_update(tmp_path: Path) -> None:
     agent = UUID("0190a000-0000-7000-8000-00000000f001")
-    health = HostHealth(
-        sha=_NEW,
+    beside = BesideCoreHealth(
         unstarted_agents=(UnstartedAgent(agent=agent, reason="its database did not open"),),
         no_agent_database_opens=True,
     )
-    _, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, health=health)
+    _, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, beside=beside)
     assert result.status == "failed"
     assert "opens the database of no Agent here" in result.message
     assert f"agent {agent}: its database did not open" in result.message

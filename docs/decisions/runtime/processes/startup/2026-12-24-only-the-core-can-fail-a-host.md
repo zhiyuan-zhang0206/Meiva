@@ -35,7 +35,9 @@ their errors, a schedule run that could not be recovered killed the task group.
    `side_services` and `unstarted_agents`. An update, a start and `fleet status` fail only for the core.
    They list the rest line by line, together with Web, sidecars and bridges. The core is looked at once
    more at the end: a Host that is not installed, that ended meanwhile or that serves another commit is
-   a failure, never a degraded service.
+   a failure, never a degraded service. The Host is known by the `name` and `home` it answers with;
+   anything else that holds its port is not it. An update asks the same of the Host after its restarts
+   and at its very end (`host_deploy/host_check.py`).
 6. **The schedule engine is called from worker threads only.** A fire holds its lock while the event loop
    delivers the message, so waiting for the lock on that loop would stop the Host. The lock refuses it.
 

@@ -50,6 +50,7 @@ from .fs_ops import (
     write_bytes_atomic,
     write_deploy_status,
 )
+from .host_check import host_health, require_updated
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,
@@ -264,13 +265,11 @@ class _Activation:
             raise RuntimeError("host did not enter quiesce")
 
     def host_health(self) -> HostHealth | None:
-        """One probe of the Host's control port; None unless it serves the new commit."""
-        health = self.probe_health(f"http://127.0.0.1:{self.spec.port}/healthz", 2.0)
-        return health if health is not None and health.sha == self.spec.commit_sha else None
+        return host_health(self.probe_health, port=self.spec.port, home=self.layout.host_home)
 
     def wait_host_healthy(self) -> None:
         deadline = self.monotonic() + self.spec.health_timeout_s
-        while self.host_health() is None:
+        while (health := self.host_health()) is None or health.sha != self.spec.commit_sha:
             if self.monotonic() >= deadline:
                 raise RuntimeError("host health probe failed")
             self.sleep(0.25)
@@ -327,14 +326,7 @@ class _Activation:
                 self.restarted.append(kind)
                 self.beside.expect(kind, partial(self._down, kind, label, release))
         degraded = self.beside.settle(self.spec.web_health_timeout_s)
-        health = self.host_health()
-        if health is None:
-            raise RuntimeError("the Host stopped serving after it had started")
-        if health.no_agent_database_opens:
-            raise RuntimeError(
-                "this release opens the database of no Agent here: "
-                + "; ".join(health.agents_left_out())
-            )
+        health = require_updated(self.host_health(), self.spec.commit_sha)
         return (*degraded, *health.agents_left_out())
 
     def stop_admitting(self) -> None:

@@ -53,6 +53,11 @@ from meiva_meta_harness.host_deploy import (
     run_transient_update,
     validate_release_id,
 )
+from meiva_meta_harness.host_deploy.host_check import (
+    host_health,
+    require_serving,
+    require_updated,
+)
 
 from .bridges import (
     BridgeUnit,
@@ -135,25 +140,12 @@ def _link_name(link: Path) -> str | None:
 
 
 def _host_health(config: RootConfig, effects: RootEffects) -> HostHealth | None:
-    return effects.probe_health(f"http://127.0.0.1:{config.local_port}/healthz", 2.0)
+    return host_health(effects.probe_health, port=config.local_port, home=config.host_home)
 
 
 def _host_services_down(config: RootConfig, effects: RootEffects) -> tuple[str, ...]:
     health = _host_health(config, effects)
     return ("host: it does not answer",) if health is None else health.services_down()
-
-
-def _require_host(
-    config: RootConfig, effects: RootEffects, *, commit_sha: str | None = None
-) -> HostHealth:
-    """The Host at the end of an operation, serving `commit_sha` when that is given. One that ended
-    meanwhile fails the operation: the core is never merely degraded."""
-    health = _host_health(config, effects)
-    if health is None:
-        raise RuntimeError("the Host stopped serving after it had started")
-    if commit_sha is not None and health.sha != commit_sha:
-        raise RuntimeError(f"the Host serves commit {health.sha}, not {commit_sha}")
-    return health
 
 
 def _require_installed_host(services: Mapping[str, str], config: RootConfig) -> None:
@@ -391,7 +383,8 @@ def start_services(
                     else partial(_not_running, name, ref, effects),
                 )
         waited = beside.settle(req.web_health_timeout_s)
-        degraded = (*found.unreadable, *waited, *_require_host(config, effects).agents_left_out())
+        serving = require_serving(_host_health(config, effects))
+        degraded = (*found.unreadable, *waited, *serving.agents_left_out())
     except Exception as exc:
         return RootLifecycleReply(
             node=config.node,
@@ -564,7 +557,7 @@ def activate_release(
                     previous_release=_link_name(layout.previous_link),
                 )
             degraded = (*degraded, *beside.settle(req.web_health_timeout_s))
-            _ = _require_host(config, effects, commit_sha=commit_sha)
+            _ = require_updated(_host_health(config, effects), commit_sha)
         _maybe_remove_staging(layout, release_id)
     except Exception as exc:
         return RootActivateReply(
