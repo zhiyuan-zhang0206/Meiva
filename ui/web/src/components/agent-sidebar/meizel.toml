@@ -1,4 +1,4 @@
-exports = ["icon-button.tsx", "live-tree.tsx"]
+exports = ["icon-button.tsx", "live-tree.tsx", "sidebar-open-button.tsx"]
 
 [uses]
 "agent-sidebar.test.tsx" = ["index.tsx", "sidebar-test-mock.tsx"]
@@ -10,3 +10,5 @@ exports = ["icon-button.tsx", "live-tree.tsx"]
 "search-overlay.tsx" = ["live-tree.tsx"]
 "sidebar-status-cards.test.tsx" = ["index.tsx", "sidebar-test-mock.tsx"]
 "descendant-parity.test.tsx" = ["live-tree.tsx"]
+"sidebar-open-button.tsx" = ["icon-button.tsx"]
+"sidebar-open-button.test.tsx" = ["live-tree.tsx", "sidebar-open-button.tsx"]

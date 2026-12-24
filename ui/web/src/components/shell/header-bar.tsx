@@ -9,7 +9,7 @@ import { EyeOff, Menu, PanelLeft } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
-import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
+import { SidebarOpenButton } from "@/components/agent-sidebar/sidebar-open-button";
 import { cn } from "@/lib/format/utils";
 import {
   BAR_DIVIDER_CLASS,
@@ -64,7 +64,7 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, on
         // as part of the timeline. The label keeps a matching inset so
         // the two never collide at narrow desktop widths.
         // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-        <SidebarIconButton
+        <SidebarOpenButton
           data-window-sidebar-restore=""
           onClick={onToggleSidebar}
           className="hidden md:inline-flex absolute left-2 top-1/2 -translate-y-1/2"
@@ -73,7 +73,7 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, on
           testid="sidebar-toggle"
         >
           <PanelLeft aria-hidden className={ICON_SIZE_CLASS} />
-        </SidebarIconButton>
+        </SidebarOpenButton>
       ) : null}
       {pinnedRight ? (
         // meiva:note
@@ -91,13 +91,13 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, on
         className={cn("mx-auto h-full w-full items-center justify-between gap-2", FLEX)}
       >
         <div className={cn("items-center gap-2", FLEX, MIN_W_0, FLEX_1, sidebarCollapsed && "md:pl-8")}>
-          <SidebarIconButton
+          <SidebarOpenButton
             onClick={onOpenSidebar}
             className="md:hidden relative -ml-1"
             label={"Open sidebar"}
           >
             <Menu className={ICON_SIZE_CLASS} />
-          </SidebarIconButton>
+          </SidebarOpenButton>
           <span className="truncate">{label}</span>
           {onUnhide && (
             <button

@@ -87,7 +87,13 @@ The left and right sidebar chrome share `SidebarIconButton` and
 `ICON_SIZE_CLASS`. The icon buttons have a 28 px hit area and a 16 px glyph
 on every bar.
 
-The phone's menu button opens the sidebar drawer and carries no count.
+Every control that opens a closed sidebar — the pinned restore button, the
+panel bar's copy of it and the phone's menu button — is `SidebarOpenButton`. It
+carries, white on orange, the number of rows the open sidebar marks: an open
+question or an unread conversation (one set by hand included), one count per row.
+It reads the rows the sidebar draws and the row's own test (`attentionStatus`), so
+a hidden Agent is not counted and a child under a parent is. Nothing shows at
+zero; the button's accessible name says the number.
 
 ## Column frame
 

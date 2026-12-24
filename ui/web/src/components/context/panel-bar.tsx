@@ -5,6 +5,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
+import { SidebarOpenButton } from "@/components/agent-sidebar/sidebar-open-button";
 import { cn } from "@/lib/format/utils";
 import { COLUMN_TITLE_BAR_CLASS, FLEX, ICON_SIZE_CLASS, MIN_W_0 } from "@/lib/layout/layout";
 import { FILES_SHARED_CONTEXT, HIDE_SHARED_CONTEXT } from "@/lib/shared-copy";
@@ -136,9 +137,9 @@ export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse
       className={cn("shrink-0 items-center gap-1 px-2", COLUMN_TITLE_BAR_CLASS, FLEX)}
     >
       {onOpenSidebar ? (
-        <SidebarIconButton label="Show sidebar" onClick={onOpenSidebar} testid="sidebar-toggle">
+        <SidebarOpenButton label="Show sidebar" onClick={onOpenSidebar} testid="sidebar-toggle">
           <PanelLeft aria-hidden className={ICON_SIZE_CLASS} />
-        </SidebarIconButton>
+        </SidebarOpenButton>
       ) : null}
       {inspecting ? (
         <span className="px-1 text-[11px] text-muted-foreground">Inspector</span>
