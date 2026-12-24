@@ -22,6 +22,7 @@ from langchain_core.outputs import LLMResult
 from base.telemetry import process_now
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
+from meiva_harness.lm.usage_reading import usage_record
 
 __all__ = ["DIRECT_USAGE_KIND", "LlmUsageMeter", "install_usage_meter", "unmeter"]
 
@@ -80,7 +81,7 @@ class LlmUsageMeter(BaseCallbackHandler):
             ]
             if messages:
                 log_usage_from_message(
-                    next((m for m in messages if m.usage_metadata), messages[0]),
+                    next((m for m in messages if usage_record(m)), messages[0]),
                     self._model,
                     catalog=self._catalog,
                     usage_kind=DIRECT_USAGE_KIND,

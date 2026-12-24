@@ -1,7 +1,13 @@
-exports = ["anthropic_sdk.py", "genai_sdk.py", "openai_sdk.py", "usage_frames.py"]
+exports = ["anthropic_sdk.py", "billed_chat.py", "genai_sdk.py", "openai_chat.py", "openai_sdk.py", "usage_frames.py"]
+
+[uses]
+"billed_chat.py" = ["usage_frames.py"]
+"openai_chat.py" = ["billed_chat.py", "usage_frames.py"]
 
 [purity]
 "anthropic_sdk.py" = "strict"
 "genai_sdk.py" = { mode = "off", why = "importing `google.genai` loads a client library; this module exists to be the one place that does it" }
 "openai_sdk.py" = { mode = "off", why = "importing `openai` loads a client library; this module exists to be the one place that does it" }
-"usage_frames.py" = { mode = "off", why = "it replaces the decode methods of live SDK clients, synchronous and asynchronous, and logs each usage report it cannot pass on" }
+"usage_frames.py" = { mode = "off", why = "it derives live SDK clients, synchronous and asynchronous, whose decode step hands over usage" }
+"billed_chat.py" = { mode = "off", why = "it makes provider calls, synchronous and asynchronous" }
+"openai_chat.py" = { mode = "off", why = "it makes provider calls through a client derived for each" }

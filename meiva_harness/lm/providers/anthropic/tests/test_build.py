@@ -8,7 +8,7 @@ from PIL import Image
 from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_env import PromptCacheTtl
-from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
+from meiva_harness.lm.compat.anthropic_thinking import HistorySafeChatAnthropic
 from meiva_harness.lm.provider_api import BuildContext, ProviderKeys, ThinkingConfig
 from meiva_harness.lm.providers.anthropic.provider import PROVIDER, build
 
@@ -39,9 +39,9 @@ def _context(
     )
 
 
-def _built(context: BuildContext) -> ThinkingTokensChatAnthropic:
+def _built(context: BuildContext) -> HistorySafeChatAnthropic:
     llm = build(context)
-    assert isinstance(llm, ThinkingTokensChatAnthropic)
+    assert isinstance(llm, HistorySafeChatAnthropic)
     return llm
 
 

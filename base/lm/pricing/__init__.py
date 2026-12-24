@@ -29,7 +29,7 @@
 #
 # DeepSeek's reasoning tokens count into output — billed at the merged
 # output rate; no separation between reasoning vs answer
-# (usage_metadata reports separately but the underlying rate is the
+# (the usage reading has them separately but the underlying rate is the
 # same).
 #
 # ## Qwen: flat tiers only, and never derive a USD rate

@@ -10,15 +10,15 @@ are captured from real provider astream output:
 
 from __future__ import annotations
 
-from typing import cast
-
 import pytest
-from langchain_core.messages import AIMessage, UsageMetadata
+from langchain_core.messages import AIMessage
 
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.reasoning import (
     reasoning_tokens,
     to_canonical_reasoning,
 )
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 def test_openai_reasoning_block_folds_to_thinking():
@@ -76,22 +76,20 @@ def test_input_not_mutated():
 
 
 @pytest.mark.parametrize(
-    ("details", "content", "expected"),
+    ("counted", "content", "expected"),
     [
-        ({"reasoning": 42}, "", 42),
-        ({"reasoning_tokens": 43}, "", 43),
+        (42, "", 42),
         # Without a count, a third of the visible characters.
-        ({}, [{"type": "thinking", "thinking": "This is a thought."}], 18 // 3),
-        ({}, [{"type": "reasoning", "summary": [{"text": "Chain of thought."}]}], 17 // 3),
+        (0, [{"type": "thinking", "thinking": "This is a thought."}], 18 // 3),
+        (0, [{"type": "reasoning", "summary": [{"text": "Chain of thought."}]}], 17 // 3),
     ],
 )
 def test_reasoning_tokens_are_the_reported_count_or_an_estimate(
-    details: dict[str, int], content: str | list[str | dict[str, object]], expected: int
+    counted: int, content: str | list[str | dict[str, object]], expected: int
 ) -> None:
-    usage = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}
     message = AIMessage(
         content=content,
-        usage_metadata=cast(UsageMetadata, {**usage, "output_token_details": details}),
+        additional_kwargs=reading_kwargs(UsageReading(100, 50, counted)),
     )
     assert reasoning_tokens(message) == expected
 

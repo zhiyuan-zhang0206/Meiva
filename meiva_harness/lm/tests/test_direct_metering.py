@@ -18,26 +18,28 @@ from langchain_core.messages import (
     AIMessageChunk,
     BaseMessage,
     HumanMessage,
-    UsageMetadata,
 )
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from loguru import logger
 
 from base.host.env.tests.configuration import model_overrides
+from base.lm.pricing import Unpriced
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.telemetry import process_state
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.usage import log_usage_from_message, metering
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 _MODEL = "deepseek-flash"
-_USAGE: UsageMetadata = {"input_tokens": 1_000, "output_tokens": 100, "total_tokens": 1_100}
+_USAGE = UsageReading(1_000, 100)
 _OVERRIDE_PATH = "tests._direct_metering_chat_model:build"
 
 
 def _fresh(answer: AIMessage) -> AIMessage:
-    return AIMessage(content=answer.content, usage_metadata=answer.usage_metadata)
+    return AIMessage(content=answer.content, additional_kwargs=dict(answer.additional_kwargs))
 
 
 class _DirectChatModel(BaseChatModel):
@@ -65,7 +67,9 @@ class _DirectChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> Any:
         if self.streamed:
-            yield ChatGenerationChunk(message=AIMessageChunk(content="ok", usage_metadata=_USAGE))
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(content="ok", additional_kwargs=reading_kwargs(_USAGE))
+            )
 
 
 def _install_override_module(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
@@ -82,7 +86,9 @@ def _build(
     streamed: bool = False,
 ) -> tuple[BaseChatModel, _DirectChatModel]:
     module = _install_override_module(monkeypatch)
-    raw = _DirectChatModel(answer=AIMessage(content="ok", usage_metadata=_USAGE), streamed=streamed)
+    raw = _DirectChatModel(
+        answer=AIMessage(content="ok", additional_kwargs=reading_kwargs(_USAGE)), streamed=streamed
+    )
 
     def _override_build(_model: str, *, agent_id: int | None) -> _DirectChatModel:
         return raw
@@ -202,21 +208,21 @@ def test_a_streamed_call_is_metered_once(
 
 
 @pytest.mark.parametrize(
-    ("usage", "cause"),
+    ("kept", "cause"),
     [
-        (None, "no_usage"),
-        ({**_USAGE, "input_token_details": {"cache_read": 1_001}}, "bad_usage"),
+        ({}, "no_usage"),
+        (reading_kwargs(Unpriced("bad_usage", "contradictory token counts")), "bad_usage"),
     ],
 )
 def test_a_direct_call_that_cannot_be_priced_answers_and_is_booked_unpriced(
-    usage: UsageMetadata | None,
+    kept: dict[str, object],
     cause: str,
     monkeypatch: pytest.MonkeyPatch,
     loguru_records: LogRecords,
     model_catalog: ModelCatalog,
 ) -> None:
     llm, raw = _build(monkeypatch, model_catalog)
-    raw.answer = AIMessage(content="ok", usage_metadata=usage)
+    raw.answer = AIMessage(content="ok", additional_kwargs=kept)
 
     assert llm.invoke([HumanMessage("hello")]).content == "ok"
 

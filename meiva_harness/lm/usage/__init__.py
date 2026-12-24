@@ -22,7 +22,7 @@ from base.telemetry import ambient_agent_id
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import InferenceSpeed
 from meiva_harness.lm.content import message_addl_kwargs
-from meiva_harness.lm.usage_reading import usage_of
+from meiva_harness.lm.usage_reading import service_of, usage_of, usage_record
 
 
 def usage_model(msg: AIMessage, requested_model: str, *, catalog: ModelCatalog) -> str | Unpriced:
@@ -38,11 +38,11 @@ def usage_model(msg: AIMessage, requested_model: str, *, catalog: ModelCatalog) 
     binding = next(
         b for prefix, b in catalog.bindings.items() if requested_model.startswith(prefix)
     )
-    speed = None if binding.served_speed is None else binding.served_speed(msg.response_metadata)
+    speed = None if binding.served_speed is None else binding.served_speed(service_of(msg))
     if speed is None:
         return Unpriced(
             "unknown_service",
-            f"no receipt of the service that ran the Fast call: {msg.response_metadata!r}",
+            f"no receipt of the service that ran the Fast call: {service_of(msg)!r}",
         )
     return requested_model if speed == InferenceSpeed.FAST else spec.fast_of
 
@@ -107,7 +107,7 @@ def log_usage_from_message(
             usage=usage_of(msg),
             cache_ttl=_default_cache_write_ttl(model, catalog=catalog),
             unknown_service=served if isinstance(served, Unpriced) else None,
-            raw_usage=msg.usage_metadata,
+            report=usage_record(msg),
             reasoning=reasoning_tokens(msg),
             usage_kind=usage_kind,
             options=options,
@@ -171,7 +171,7 @@ class _UsageEvent:
     usage: UsageReading | Unpriced
     cache_ttl: Literal["5m", "30m"]
     unknown_service: Unpriced | None
-    raw_usage: object
+    report: object
     reasoning: int
     usage_kind: str
     options: UsageOptions
@@ -214,7 +214,7 @@ def _log_usage(event: _UsageEvent) -> dict[str, object]:
     if recorder is not None:
         recorder.record(_call_usage(event, usage, priced, recorder.new_call_id()))
     if isinstance(priced, Unpriced):
-        warn_unpriced(event.model, priced, usage=event.raw_usage, agent_id=options.for_agent_id)
+        warn_unpriced(event.model, priced, usage=event.report, agent_id=options.for_agent_id)
     _emit_usage_observation(event, record, cache_text, reason_pct)
     return record
 

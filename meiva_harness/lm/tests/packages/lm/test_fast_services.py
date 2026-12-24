@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, UsageMetadata
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 
 from base.host.env.tests.configuration import model_overrides
@@ -14,10 +14,10 @@ from base.lm.provider_keys import ProviderKeys
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
+from meiva_harness.lm.compat.anthropic_thinking import HistorySafeChatAnthropic
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.usage import log_usage_from_message, usage_model
-from meiva_harness.lm.usage_reading import usage_of
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 def _section(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
@@ -62,7 +62,7 @@ def test_anthropic_wire_model_speed_and_beta(
         llm_override="",
         overrides=model_overrides(),
     )
-    assert isinstance(model, ThinkingTokensChatAnthropic)
+    assert isinstance(model, HistorySafeChatAnthropic)
     # Exercise the SDK's actual wire conversion despite its incomplete typing.
     payload = model._get_request_payload([HumanMessage(content="Hello")])  # pyright: ignore[reportUnknownMemberType]
     assert payload["model"] == "claude-opus-5-5"
@@ -83,8 +83,7 @@ def test_openai_actual_service_controls_usage_and_price(
 ) -> None:
     message = AIMessage(
         content="answer",
-        response_metadata={"service_tier": tier, "model_name": "gpt-6.1-sol"},
-        usage_metadata={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+        additional_kwargs=reading_kwargs(UsageReading(100, 10), service=tier),
     )
     assert usage_model(message, "gpt-6.1-sol-fast", catalog=model_catalog) == expected
     log_usage_from_message(
@@ -105,20 +104,3 @@ def test_a_fast_call_without_a_receipt_is_unpriced(*, model_catalog: ModelCatalo
     )
     assert isinstance(served, Unpriced)
     assert served.cause == "unknown_service"
-
-
-def test_priority_token_details_keep_cache_discount_and_reasoning() -> None:
-    message = AIMessage(
-        content="answer",
-        usage_metadata=cast(
-            UsageMetadata,
-            {
-                "input_tokens": 100,
-                "output_tokens": 40,
-                "total_tokens": 140,
-                "input_token_details": {"priority_cache_read": 80},
-                "output_token_details": {"priority_reasoning": 30},
-            },
-        ),
-    )
-    assert usage_of(message) == UsageReading(100, 40, 30, cache_read=80)

@@ -14,6 +14,8 @@ from langchain_core.messages import (
 )
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
@@ -22,6 +24,7 @@ from meiva_harness.agent.llm import execute_code
 from meiva_harness.agent.tests.test_compact import make_fake_llm, pinned_slices
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -39,12 +42,7 @@ async def test_generate_summary_reports_the_compaction_call_as_agent_usage(
 ) -> None:
     response = AIMessage(
         content="a complete summary",
-        usage_metadata={
-            "input_tokens": 1_000,
-            "output_tokens": 100,
-            "total_tokens": 1_100,
-            "input_token_details": {"cache_read": 800},
-        },
+        additional_kwargs=reading_kwargs(UsageReading(1_000, 100, cache_read=800)),
     )
     llm = make_fake_llm(response=response)
     slices = pinned_slices({"llm_model": "deepseek-flash"})
@@ -72,12 +70,7 @@ async def test_generate_summary_survives_usage_that_cannot_be_priced(
 ) -> None:
     response = AIMessage(
         content="a complete summary",
-        usage_metadata={
-            "input_tokens": 100,
-            "output_tokens": 10,
-            "total_tokens": 110,
-            "input_token_details": {"cache_read": 101},
-        },
+        additional_kwargs=reading_kwargs(Unpriced("bad_usage", "contradictory token counts")),
     )
     summary = await generate_summary(
         [HumanMessage(content="conversation")],

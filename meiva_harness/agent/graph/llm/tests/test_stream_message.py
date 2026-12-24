@@ -8,10 +8,12 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
 from meiva_harness.agent.graph.llm_stream.stream import stream_message
 from meiva_harness.agent.llm.errors import LLMStreamStallTimeoutError, LLMStreamTruncatedError
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.usage_reading import reading_kwargs, usage_of
 
 _STAGE_SECONDS = 0.3
 _GAP_SECONDS = 0.1
@@ -39,7 +41,7 @@ async def test_a_summary_that_keeps_arriving_outlasts_the_stage_bounds(
     )
 
     assert message.text == "".join(f"{i} " for i in range(20)) + "done"
-    assert message.usage_metadata is not None
+    assert usage_of(message) == UsageReading(1, 1)
 
 
 async def test_a_summary_that_stops_midway_fails_as_a_stall(model_catalog: ModelCatalog) -> None:
@@ -61,7 +63,7 @@ async def test_a_summary_cut_off_by_the_output_limit_is_a_failure(
     cut_off = AIMessageChunk(
         content="half a summ",
         response_metadata={"model_provider": "anthropic", "stop_reason": "max_tokens"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 4, "total_tokens": 5},
+        additional_kwargs=reading_kwargs(UsageReading(1, 4)),
     )
     model = ScriptedModel(scripts=[[cut_off]])
 

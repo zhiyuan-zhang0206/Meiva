@@ -94,8 +94,6 @@ carries the stamp, so the same response cannot be booked twice.
   OpenAI `fast` / legacy `priority` and Claude `fast` keep the Fast ID; OpenAI `default` / Claude
   `standard` select the base ID. A missing or unknown receipt leaves the call unpriced
   instead of inventing a premium charge. `model` records the served ID and `requested_model` the selected one.
-- Cache and reasoning counts include LangChain's tier-prefixed detail keys, such as
-  `priority_cache_read` and `priority_reasoning`.
 - An unpriced call's log line carries `unpriced=1` and `unpriced_cause`, and one
   `llm_usage_unpriced` warning gives the model, the cause, the detail and the reported usage. The
   Inspector counts it as unpriced. See

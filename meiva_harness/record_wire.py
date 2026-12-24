@@ -35,8 +35,8 @@ from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
 from meiva_harness.history.live_items import record_items
-from meiva_harness.lm.attach.context_budget import latest_input_tokens
 from meiva_harness.lm.content import message_addl_kwargs
+from meiva_harness.messages.occupancy import last_input_tokens
 from meiva_harness.storage.call_journal import CALL_JOURNAL_FILENAME, journaled_calls
 from meiva_harness.storage.record import (
     HARNESS_DB_FILENAME,
@@ -83,7 +83,7 @@ def read_committed_turn(
         interrupted=interrupted,
     )
     ended = datetime.fromisoformat(checkpoint.checkpoint["ts"])
-    used = latest_input_tokens(messages)
+    used = last_input_tokens(messages)
     return CommittedTurn(
         ref=TurnRef(session_id=session_id, turn_id=str(seal.turn), checkpoint_id=checkpoint_id),
         status="interrupted" if interrupted else "completed",

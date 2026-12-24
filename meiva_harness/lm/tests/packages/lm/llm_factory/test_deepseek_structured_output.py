@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.pricing import Unpriced
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
@@ -119,9 +120,7 @@ async def test_native_schema_output_uses_responses_and_preserves_model_settings_
     assert result["parsing_error"] is None
     raw = result["raw"]
     assert isinstance(raw, AIMessage)
-    assert raw.usage_metadata is not None
-    assert raw.usage_metadata.get("input_token_details", {}).get("cache_read") == 4
-    assert raw.usage_metadata.get("output_token_details", {}).get("reasoning") == 2
+    assert usage_of(raw) == UsageReading(10, 8, 2, cache_read=4)
     assert isinstance(model, ChatAnthropic)
     assert model.default_request_timeout == 20
     assert model.anthropic_api_url == "https://api.deepseek.com/anthropic"

@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.outputs import ChatResult
 from pydantic import SkipValidation
 
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources
@@ -25,6 +26,7 @@ from meiva_harness.agent.graph.tests.test_llm_helpers import (
 )
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.errors import is_retryable_provider_error
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -144,7 +146,7 @@ async def test_llm_usage_event_carries_latency_ms(
     `_stream_llm` stamps `handler.llm_latency_ms` after the call
     completes, and `_finalize_turn_observability` forwards it to
     `log_llm_usage(latency_ms=...)` — the ops monitor panel's latency/TPS
-    source. A real stream (one chunk with usage_metadata) must produce an
+    source. A real stream (one chunk with a usage reading) must produce an
     llm_usage record with a positive latency_ms in its payload extras.
     """
 
@@ -154,7 +156,7 @@ async def test_llm_usage_event_carries_latency_ms(
                 AIMessageChunk(
                     content="hi",
                     response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-                    usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+                    additional_kwargs=reading_kwargs(UsageReading(10, 5)),
                 ),
             ]
         ]

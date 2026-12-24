@@ -4,31 +4,11 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage
 
-# meiva:note
-# The pinned SDK leaves this private helper's dict parameter unparameterized.
-from langchain_openai.chat_models.base import (
-    _create_usage_metadata_responses,  # pyright: ignore[reportUnknownVariableType]
-)
-
 from base.lm.pricing import CacheTokens, Unpriced, quote
 from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
-from meiva_harness.lm.usage_reading import usage_of
-
-
-def test_openai_sdk_cache_creation_is_a_default_30_minute_write() -> None:
-    usage = _create_usage_metadata_responses(
-        {
-            "input_tokens": 1_000,
-            "output_tokens": 50,
-            "input_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 700},
-        },
-        service_tier="default",
-    )
-    reading = usage_of(AIMessage(content="", usage_metadata=usage))
-    assert isinstance(reading, UsageReading)
-    assert reading.cache_tokens("30m") == CacheTokens(read=200, write_30m=700)
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 def test_openai_usage_snapshot_prices_writes_at_the_served_speed(
@@ -37,14 +17,8 @@ def test_openai_usage_snapshot_prices_writes_at_the_served_speed(
 ) -> None:
     message = AIMessage(
         content="answer",
-        response_metadata={"service_tier": "priority"},
-        usage_metadata=_create_usage_metadata_responses(
-            {
-                "input_tokens": 39_205,
-                "output_tokens": 205,
-                "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 39_202},
-            },
-            service_tier="priority",
+        additional_kwargs=reading_kwargs(
+            UsageReading(39_205, 205, cache_read=0, cache_write=39_202), service="priority"
         ),
     )
     log_usage_from_message(

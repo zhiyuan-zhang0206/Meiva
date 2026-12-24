@@ -2,8 +2,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from anthropic.types import Usage
-from langchain_anthropic.chat_models import _create_usage_metadata
 from langchain_core.messages import AIMessage
 
 from base.lm import pricing
@@ -11,7 +9,7 @@ from base.lm.pricing import CacheTokens, CostQuote, Unpriced, quote
 from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
-from meiva_harness.lm.usage_reading import usage_of
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 @pytest.fixture
@@ -19,25 +17,10 @@ def prices(model_catalog: ModelCatalog) -> pricing.PriceBook:
     return model_catalog.prices
 
 
-def test_mixed_ttl_usage_from_pinned_sdk_prices_each_input_token_once(
+def test_writes_of_mixed_lifetime_price_each_input_token_once(
     prices: pricing.PriceBook,
 ) -> None:
-    usage = Usage.model_validate(
-        {
-            "input_tokens": 100,
-            "output_tokens": 50,
-            "cache_read_input_tokens": 200,
-            "cache_creation_input_tokens": 700,
-            "cache_creation": {"ephemeral_5m_input_tokens": 300, "ephemeral_1h_input_tokens": 400},
-        }
-    )
-    metadata = _create_usage_metadata(usage)
-    assert metadata["input_tokens"] == 1_000
-    reading = usage_of(AIMessage(content="", usage_metadata=metadata))
-    assert isinstance(reading, UsageReading)
-    assert reading == UsageReading(
-        1_000, 50, cache_read=200, cache_write_5m=300, cache_write_1h=400
-    )
+    reading = UsageReading(1_000, 50, cache_read=200, cache_write_5m=300, cache_write_1h=400)
     priced = quote(
         "claude-opus-5-5",
         1_000,
@@ -72,18 +55,10 @@ def test_usage_snapshot_prices_cache_writes_at_actual_served_speed(
 ) -> None:
     message = AIMessage(
         content="answer",
-        response_metadata={"speed": "fast"},
-        usage_metadata={
-            "input_tokens": 1_000,
-            "output_tokens": 50,
-            "total_tokens": 1_050,
-            "input_token_details": {
-                "cache_read": 200,
-                "cache_creation": 700,
-                "ephemeral_5m_input_tokens": 300,
-                "ephemeral_1h_input_tokens": 400,
-            },
-        },
+        additional_kwargs=reading_kwargs(
+            UsageReading(1_000, 50, cache_read=200, cache_write_5m=300, cache_write_1h=400),
+            service="fast",
+        ),
     )
     log_usage_from_message(
         message,

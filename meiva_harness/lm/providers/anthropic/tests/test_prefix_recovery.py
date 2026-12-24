@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger
-from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
+from meiva_harness.lm.compat.anthropic_thinking import HistorySafeChatAnthropic
 from meiva_harness.lm.provider_api import BuildContext, ProviderKeys, ThinkingConfig
 from meiva_harness.lm.providers.anthropic.provider import PROVIDER, build
 
@@ -133,7 +133,7 @@ def warnings() -> Iterator[list[str]]:
 
 def _llm(
     api: _Api, model: str = "claude-opus-5-6", thinking: ThinkingConfig | None = None
-) -> ThinkingTokensChatAnthropic:
+) -> HistorySafeChatAnthropic:
     llm = build(
         BuildContext(
             model=model,
@@ -146,13 +146,11 @@ def _llm(
             keys=ProviderKeys({"ANTHROPIC_API_KEY": "test-not-a-real-key"}),
         )
     )
-    assert isinstance(llm, ThinkingTokensChatAnthropic)
+    assert isinstance(llm, HistorySafeChatAnthropic)
     return llm.model_copy(update={"anthropic_api_url": api.url, "max_retries": 0})
 
 
-async def _call(
-    llm: ThinkingTokensChatAnthropic, how: str, history: list[BaseMessage]
-) -> AIMessage:
+async def _call(llm: HistorySafeChatAnthropic, how: str, history: list[BaseMessage]) -> AIMessage:
     if how == "invoke":
         return llm.invoke(history)
     if how == "ainvoke":

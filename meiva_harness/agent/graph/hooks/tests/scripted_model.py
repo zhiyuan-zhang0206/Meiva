@@ -15,6 +15,9 @@ from collections.abc import AsyncIterator, Sequence
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 
+from base.lm.usage.reading import UsageReading
+from meiva_harness.lm.usage_reading import reading_kwargs
+
 _CHECKPOINT_MARK = "Context compaction checkpoint"
 
 
@@ -42,8 +45,7 @@ def closing_chunk(reply: AIMessage) -> AIMessageChunk:
             "stop_reason": "tool_use" if calls else "end_turn",
             **reply.response_metadata,
         },
-        usage_metadata=reply.usage_metadata
-        or {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=dict(reply.additional_kwargs) or reading_kwargs(UsageReading(1, 1)),
     )
 
 

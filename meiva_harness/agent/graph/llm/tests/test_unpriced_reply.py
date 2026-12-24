@@ -1,13 +1,14 @@
 """A reply whose usage cannot be priced is still the turn's reply."""
 
 import random
-from typing import cast
 
 import pytest
-from langchain_core.messages import AIMessageChunk, HumanMessage, UsageMetadata
+from langchain_core.messages import AIMessageChunk, HumanMessage
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import (
@@ -17,22 +18,19 @@ from meiva_harness.agent.graph.llm.tests.llm_support import (
 )
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.catalog import ModelCatalog
-
-_COUNTS = {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}
+from meiva_harness.lm.usage_reading import reading_kwargs, usage_record
 
 
 @pytest.mark.parametrize(
-    ("model", "details", "cause"),
+    ("model", "reading", "cause"),
     [
-        ("claude-opus-5-5", {"cache_read": 101}, "bad_usage"),
-        ("claude-opus-5-5", {"cache_creation": 50, "ephemeral_5m_input_tokens": 30}, "bad_usage"),
-        ("claude-opus-5-5", {"cache_creation": -1}, "bad_usage"),
-        ("claude-opus-5-5-fast", {}, "unknown_service"),
+        ("claude-opus-5-5", Unpriced("bad_usage", "contradictory token counts"), "bad_usage"),
+        ("claude-opus-5-5-fast", UsageReading(100, 10), "unknown_service"),
     ],
 )
 async def test_a_reply_with_unpriceable_usage_is_kept(
     model: str,
-    details: dict[str, int],
+    reading: UsageReading | Unpriced,
     cause: str,
     model_catalog: ModelCatalog,
     loguru_records: LogRecords,
@@ -40,7 +38,7 @@ async def test_a_reply_with_unpriceable_usage_is_kept(
     chunk = AIMessageChunk(
         content="the paid answer",
         response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-        usage_metadata=cast(UsageMetadata, {**_COUNTS, "input_token_details": details}),
+        additional_kwargs=reading_kwargs(reading),
     )
     result = await llm_node(
         AgentState(messages=[HumanMessage(content="hi")], halted=False),
@@ -61,4 +59,4 @@ async def test_a_reply_with_unpriceable_usage_is_kept(
     assert "cost_usd" not in stamped
     [warning] = loguru_records.extras(event="llm_usage_unpriced", level="WARNING")
     assert warning["cause"] == cause
-    assert warning["usage"] == chunk.usage_metadata
+    assert warning["usage"] == usage_record(chunk)

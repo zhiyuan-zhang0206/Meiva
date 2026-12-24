@@ -23,6 +23,7 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import AgentIdentity, MeivaContext
@@ -41,6 +42,7 @@ from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 def pinned_slices(
@@ -148,11 +150,7 @@ async def test_auto_compact_triggers_on_real_input_tokens_not_chars():
             HumanMessage(content="hi"),
             AIMessage(
                 content="ok",
-                usage_metadata={
-                    "input_tokens": 300_000,
-                    "output_tokens": 5,
-                    "total_tokens": 300_005,
-                },
+                additional_kwargs=reading_kwargs(UsageReading(300_000, 5)),
             ),
             HumanMessage(content="more"),
         ],
@@ -174,7 +172,7 @@ async def test_auto_compact_skips_when_input_tokens_below_ceiling_despite_chars(
             *(HumanMessage(content="x" * 100_000) for _ in range(20)),
             AIMessage(
                 content="ok",
-                usage_metadata={"input_tokens": 50_000, "output_tokens": 5, "total_tokens": 50_005},
+                additional_kwargs=reading_kwargs(UsageReading(50_000, 5)),
             ),
         ],
         halted=False,
