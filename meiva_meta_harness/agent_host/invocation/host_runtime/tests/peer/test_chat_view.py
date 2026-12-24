@@ -11,7 +11,6 @@ from base.api_contracts.conversation.live_chat import (
     SetChatVisibility,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
-    OpenQuestionError,
     read_chat_view,
     write_chat_view,
 )
@@ -224,15 +223,3 @@ def test_marking_a_hidden_agent_unread_shows_it_and_clearing_keeps_it_shown() ->
         born_displayed=False,
     )
     assert (cleared.hidden, cleared.unread) == (False, False)
-
-
-def test_an_agent_with_an_open_question_cannot_be_hidden() -> None:
-    conn = _conn()
-    _ = _publish(conn, "news")
-    _ = conn.execute("INSERT INTO host_questions(item) VALUES('{}')")
-
-    with pytest.raises(OpenQuestionError):
-        _ = _hide(conn, hidden=True, born_displayed=True)
-
-    view = _view(conn, born_displayed=True)
-    assert (view.hidden, view.unread) == (False, True)

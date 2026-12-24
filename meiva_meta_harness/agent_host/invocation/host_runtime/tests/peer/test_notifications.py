@@ -479,6 +479,40 @@ def test_an_open_question_outlasts_reading_until_answered_or_closed(tmp_path: Pa
     assert _attention(world, AGENT) == (False, False)
 
 
+async def test_hiding_leaves_an_open_question_open_until_a_new_one_shows_the_agent(
+    tmp_path: Path,
+) -> None:
+    world = _World(tmp_path, {AGENT: _AgentSpec()})
+    questions = HostQuestions(world.writes, fixed_now)
+
+    def ask(title: str, key: str) -> int:
+        body = AskBatch.model_validate(
+            {"questions": [{"title": title, "question": {"type": "text"}}]}
+        )
+        return questions.ask(AGENT, body, OperationKey(key), lambda _conn: None).ids[0]
+
+    def hidden() -> bool:
+        with world.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return read_chat_view(conn, born_displayed=True).hidden
+
+    first = ask("Deploy now?", "ask-1")
+    _publish_inline(world, AGENT, "waiting for you", "reply-1")
+
+    _chat_view(world, AGENT, SetChatVisibility(action="set_chat_visibility", hidden=True))
+    assert (hidden(), _attention(world, AGENT)) == (True, (False, True))
+    assert [question.id for question in questions.read(AGENT)] == [first]
+    assert (await _snapshot(world)).notifications == ()
+    # The asker repeating its call is not a new question.
+    assert ask("Deploy now?", "ask-1") == first
+    assert hidden() is True
+
+    second = ask("Label release", "ask-2")
+    assert hidden() is False
+    assert [item.tag for item in (await _snapshot(world)).notifications] == sorted(
+        question_tag(AGENT, identifier) for identifier in (first, second)
+    )
+
+
 async def test_eligibility_uses_live_visibility_birth_and_active_sets(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

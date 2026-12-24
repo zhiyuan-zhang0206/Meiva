@@ -49,7 +49,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     ChatViewSubmission,
-    OpenQuestionError,
     write_chat_view,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
@@ -164,13 +163,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, BrowserError], ...] = (
         OperationKeyConflictError,
         409,
         BrowserError(error="operation key identifies another message"),
-    ),
-    (
-        OpenQuestionError,
-        409,
-        BrowserError(
-            error="answer or skip the open question before hiding the agent", code="open_question"
-        ),
     ),
     (EmptyMessageError, 422, BrowserError(error=str(EmptyMessageError()))),
     (ValueError, 400, BrowserError(error="invalid request values")),
