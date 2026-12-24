@@ -333,7 +333,7 @@ def _rename_table(rig: Rig, name: str, to: str) -> None:
 
 
 @pytest.mark.parametrize("machine", [False, True])
-@pytest.mark.parametrize("field", ["birth", "machine", "missing", "damaged"])
+@pytest.mark.parametrize("field", ["birth", "machine", "missing"])
 def test_recover_spares_a_process_the_claim_does_not_prove(
     rig: Rig, leftover: subprocess.Popen[bytes], machine: bool, field: str
 ) -> None:
@@ -349,10 +349,8 @@ def test_recover_spares_a_process_the_claim_does_not_prove(
             write_claim(directory, "mini", earlier)
         case "machine":
             write_claim(directory, "air", identity)
-        case "missing":
-            (directory / CLAIM_FILE).unlink()
         case _:
-            _ = (directory / CLAIM_FILE).write_text("{")
+            (directory / CLAIM_FILE).unlink()
     rig.engine.recover()
     assert leftover.poll() is None
     [run] = rig.engine.runs(None if machine else OWNER, 1, limit=9)

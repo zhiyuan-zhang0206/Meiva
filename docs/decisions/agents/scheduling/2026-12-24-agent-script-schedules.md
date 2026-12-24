@@ -26,10 +26,12 @@ beside the log. Its one engine, triggers, catch-up and overrun rules stay as the
 - **Run records.** The engine has one interface for them, `RunRecords`. The machine's runs stay
   rows of `schedule_runs` in `host.db`. An agent's are `runs.json` in the schedule's directory:
   `schedule_runs` has no owner column, and the file moves with the agent. An agent can write that
-  file, so a missing or damaged one reads as no history and the schedule goes on.
+  file, so a missing or damaged one reads as no history and the schedule goes on. One that cannot be
+  read at the moment is neither: the agent's scripts wait until it can.
 - **Which process a run is.** Each run writes `run-claim.json`: the machine, the pid and the
   process's birth. A restarted host ends a left-over process only if all three match. A pid alone
-  may belong to another program after a reboot. This holds for the machine's runs too.
+  may belong to another program after a reboot. This holds for the machine's runs too. A claim that
+  is damaged holds its schedule until someone removes the file, and `schedules` says so.
 - **Identity.** A script runs with its owner's authority. Its `send_message` is a schedule message
   from the owner under the key `schedule:<owner>:<id>:<slot>:<random>`, so the receiver is told
   which agent's schedule sent it. Other SDK calls are calls of the owner. The host still accepts

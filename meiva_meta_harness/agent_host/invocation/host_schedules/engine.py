@@ -9,7 +9,6 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
@@ -49,17 +48,12 @@ from .plan import (
 from .run_files import (
     clear_claim,
     read_told,
+    schedule_directories,
     write_claim,
     write_told,
 )
 from .run_records import AgentRuns, MachineRuns, RunRecords
-from .script_process import (
-    ScriptProcess,
-    ScriptRun,
-    interrupted,
-    stop_claimed,
-    stop_script,
-)
+from .script_process import ScriptRun, ScriptStop
 from .store import (
     RUNS_KEPT,
     NewSchedule,
@@ -174,6 +168,14 @@ class RunsNotEndedError(RuntimeError):
     """A script run that was started here may still go on, so what asked for its end must wait."""
 
 
+def _interrupted(reason: str) -> RunVerdict:
+    return RunVerdict(kill=True, state=RunState.INTERRUPTED, error=reason)
+
+
+def _going_on(slot: ScheduleRun, run: ScriptRun) -> str:
+    return f"a run of schedule {slot.schedule_id} of {slot.owner or 'this node'}: {run.going_on}"
+
+
 def _log_tail(path: Path) -> str:
     try:
         with path.open("rb") as stream:
@@ -275,7 +277,7 @@ class HostScheduleEngine:
     # Why the runs an earlier host left in a scope are not looked through yet. Such a scope starts no
     # script: the earlier run of the same schedule may still be alive.
     _unrecovered: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
-    _recovered: bool = field(default=False, init=False)
+    _recovered: set[ScheduleScope] = field(default_factory=set[ScheduleScope], init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
 
     # ---- lifecycle -------------------------------------------------------------------------
@@ -285,34 +287,37 @@ class HostScheduleEngine:
         that cannot be read now is left for the next rescan or its next script, whichever comes
         first, and holds up no other scope."""
         with self._lock:
-            self._recovered = True
-            scopes = (None, *self.databases.active_agents())
-            self._unrecovered = dict.fromkeys(scopes, "not looked at yet")
-            self._rescan_at = None
-            self._recover_rest()
+            self._recovered.clear()
+            self._recover_active()
 
-    def _recover_rest(self) -> None:
-        for scope in tuple(self._unrecovered):
-            try:
-                self._recover_scope(scope)
-            except Exception as exc:
-                self._unrecovered[scope] = f"{type(exc).__name__}: {exc}"
-                _log.warning("Script runs of %s are not recovered: %s", scope or "this node", exc)
-            else:
-                del self._unrecovered[scope]
+    def _recover_active(self) -> None:
+        for scope in (None, *self.databases.active_agents()):
+            _ = self._recover(scope)
 
+    # Look through the runs an earlier host left in a scope, once; or say why that was not possible.
+    def _recover(self, scope: ScheduleScope) -> str | None:
+        if scope in self._recovered:
+            return None
+        try:
+            self._recover_scope(scope)
+        except Exception as exc:
+            reason = self._unrecovered[scope] = f"{type(exc).__name__}: {exc}"
+            _log.warning("Script runs of %s are not recovered: %s", scope or "this node", exc)
+            return reason
+        self._recovered.add(scope)
+        _ = self._unrecovered.pop(scope, None)
+        return None
+
+    # Asked for every scope by itself: an Agent may have become active, or leave, without ever having
+    # been among the active ones when this host started.
     def _require_recovered(self, scope: ScheduleScope) -> None:
-        if not self._recovered:
-            self.recover()
-        if scope in self._unrecovered:
-            self._recover_rest()
-        if (reason := self._unrecovered.get(scope)) is not None:
+        if (reason := self._recover(scope)) is not None:
             raise RunsNotEndedError(
                 f"the script runs of an earlier host are not ended yet: {reason}"
             )
 
     # meiva:note
-    # What does not end is kept like a run of this host that does not. The claims go first: they are
+    # What may go on is kept like a run of this host that does not end. The claims go first: they are
     # enough to stop a process also when the records cannot be read.
     def _recover_scope(self, scope: ScheduleScope) -> None:
         try:
@@ -320,16 +325,29 @@ class HostScheduleEngine:
         except LookupError:
             # An Agent without a workspace here, such as a cloud session, never ran a script here.
             return
-        # Only a run that did not end is known here before its scope is recovered.
-        known = partial(self._is_running, scope)
-        alive = stop_claimed(records.root, self.launch.node, skip=known, stop=self._ends)
-        left = [run for run in records.running() if not known(run.schedule_id)]
-        for schedule_id, pid in alive.items():
+        going_on: dict[int, tuple[Path, str]] = {}
+        for schedule_id, directory in schedule_directories(records.root).items():
+            if self._is_running(scope, schedule_id):
+                continue
+            why = self._stop_process(directory, None, wait=True)
+            if why is None:
+                clear_claim(directory)
+            else:
+                going_on[schedule_id] = directory, why
+        left = [
+            run
+            for run in records.running()
+            if not self._is_running(scope, run.schedule_id)
+            # Its end is known and only waits to be written.
+            and ScheduleRun(scope, run.schedule_id, run.nominal_fire_at) not in self._unrecorded
+        ]
+        for schedule_id, (directory, why) in going_on.items():
             now = self.now()
-            unknown = RunRow(schedule_id, now, RunState.RUNNING, pid, now, None, None)
+            unknown = RunRow(schedule_id, now, RunState.RUNNING, _NO_PROCESS, now, None, None)
             record = next((run for run in left if run.schedule_id == schedule_id), unknown)
             slot = ScheduleRun(scope, schedule_id, record.nominal_fire_at)
-            self._keep(slot, interrupted(replace(record, pgid=pid), pid, "host restarted"))
+            verdict = _interrupted("host restarted")
+            self._keep(slot, ScriptRun(record, directory, None, now, verdict), why)
         for run in left:
             if ScheduleRun(scope, run.schedule_id, run.nominal_fire_at) in self._runs:
                 continue
@@ -359,37 +377,39 @@ class HostScheduleEngine:
                     + ". Move it again once the process has ended; a restart of this machine ends it"
                 )
             _ = self._due.pop(agent, None)
+            self._recovered.discard(agent)
             # Its directory says what it was told; it may succeed elsewhere and come back.
             self._told = {key: out for key, out in self._told.items() if key[0] != agent}
             for slot in [slot for slot in self._unrecorded if slot.owner == agent]:
                 del self._unrecorded[slot]
 
     # A run never outlives the host: it ends `interrupted` whatever it was doing, so there is no
-    # grace period to wait out. Returns the runs that did not end; they keep claim and record.
+    # grace period to wait out. Returns the runs that may go on; they keep claim and record.
     def _interrupt(self, slots: Iterable[ScheduleRun], reason: str) -> list[ScheduleRun]:
         alive: list[ScheduleRun] = []
         for slot in slots:
             run = self._runs[slot]
             # One with a verdict was stopped already, and once more just now.
-            if run.verdict is None and self._ends(run.process):
-                del self._runs[slot]
-                _ = self._end_interrupted(slot.owner, run.record, reason)
-                continue
             if run.verdict is None:
-                self._keep(slot, interrupted(run.record, run.process, reason))
+                why = self._stop_process(run.directory, run.child, wait=True)
+                if why is None:
+                    del self._runs[slot]
+                    _ = self._end_interrupted(slot.owner, run.record, reason)
+                    continue
+                self._keep(slot, replace(run, verdict=_interrupted(reason)), why)
             alive.append(slot)
         return alive
 
-    def _ends(self, process: ScriptProcess, *, again: bool = False) -> bool:
-        return stop_script(process, self.timers, self.process_control, again=again)
+    @property
+    def _stop_process(self) -> ScriptStop:
+        return ScriptStop(self.launch.node, self.timers, self.process_control)
 
-    def _keep(self, slot: ScheduleRun, run: ScriptRun) -> None:
-        self._runs[slot] = run
+    def _keep(self, slot: ScheduleRun, run: ScriptRun, why: str) -> None:
+        self._runs[slot] = replace(run, going_on=why)
         _log.warning("%s; it is stopped again until it ends", self._not_ending(slot))
 
     def _not_ending(self, slot: ScheduleRun) -> str:
-        pid = self._runs[slot].record.pgid
-        return f"process {pid} of schedule {slot.schedule_id} of {slot.owner or 'this node'} does not end"
+        return _going_on(slot, self._runs[slot])
 
     # meiva:note
     # A recurring schedule runs again at its next slot. A one-shot does not, so it ends as a failure
@@ -412,8 +432,6 @@ class HostScheduleEngine:
 
     def tick(self) -> float:
         with self._lock:
-            if not self._recovered:
-                self.recover()
             now = self.now()
             if self._rescan_at is None or now >= self._rescan_at:
                 self._rescan(now)
@@ -450,7 +468,7 @@ class HostScheduleEngine:
         self.wake()
 
     def _rescan(self, now: datetime) -> None:
-        self._recover_rest()
+        self._recover_active()
         self._hold.clear()
         self._paused.clear()
         due: dict[ScheduleScope, datetime | None] = {}
@@ -532,15 +550,15 @@ class HostScheduleEngine:
         self, slot: ScheduleRun, row: ScheduleRow, decision: FireDecision, now: datetime
     ) -> FireFailure | None:
         if row.action == "script":
-            # Before the slot's record is read: only a recovered scope knows which runs are over.
             try:
-                self._require_recovered(slot.owner)
+                known = self._earlier_run(slot)
             except RunsNotEndedError as exc:
                 return FireFailure(str(exc), held=True)
+            if isinstance(known, RunRow):
+                return self._after_recorded(slot, known)
+            if known is not None:
+                return FireFailure(known, skipped=True, held=True)
         try:
-            started = self._recorded_run(slot) if row.action == "script" else None
-            if started is not None:
-                return self._after_recorded(slot, started)
             if decision is FireDecision.SKIP_OVERRUN:
                 return FireFailure("overrun: the previous run was still running", skipped=True)
             self._deliver(slot.owner, row, slot.nominal, now)
@@ -548,9 +566,27 @@ class HostScheduleEngine:
             return FireFailure(f"{type(exc).__name__}: {exc}", final=isinstance(exc, _FINAL))
         return None
 
-    def _recorded_run(self, slot: ScheduleRun) -> RunRow | None:
-        runs = self._records(slot.owner).recent(slot.schedule_id, limit=RUNS_KEPT)
-        return next((run for run in runs if run.nominal_fire_at == slot.nominal), None)
+    # What keeps a script from starting in this slot: the slot's own run, or why an earlier run of
+    # the schedule may go on. Only a scope that was looked through can tell. One whose records cannot
+    # be read has to be looked through again.
+    def _earlier_run(self, slot: ScheduleRun) -> RunRow | str | None:
+        self._require_recovered(slot.owner)
+        try:
+            runs = self._records(slot.owner).recent(slot.schedule_id, limit=RUNS_KEPT)
+        except LookupError:
+            # An Agent without a workspace here: the start says so.
+            return None
+        except OSError:
+            self._recovered.discard(slot.owner)
+            self._require_recovered(slot.owner)
+            raise RunsNotEndedError("the script runs could not be read just now") from None
+        for run in runs:
+            if run.nominal_fire_at == slot.nominal:
+                return run
+        for other, run in self._runs.items():
+            if other[:2] == slot[:2] and run.verdict is not None:
+                return _going_on(other, run)
+        return None
 
     # meiva:note
     # A run is recorded before its process starts, so a slot with a record may have run and never
@@ -640,7 +676,7 @@ class HostScheduleEngine:
         with (workdir / LOG_FILE).open("wb") as log:
             records.start(record)
             try:
-                process = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name
+                child = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name
                     [str(self.launch.interpreter), *isolated, "-B", SCRIPT_FILE],
                     cwd=workdir,
                     env=environment,
@@ -652,27 +688,29 @@ class HostScheduleEngine:
             except Exception:
                 records.withdraw(record)
                 raise
-        record = replace(record, pgid=process.pid)
+        record = replace(record, pgid=child.pid)
+        run = ScriptRun(record, workdir, child, now + timedelta(seconds=row.timeout_seconds))
         try:
             # A process that is already gone needs no claim.
             with suppress(psutil.NoSuchProcess):
-                birth = OwnedProcess.capture(psutil.Process(process.pid))
+                birth = OwnedProcess.capture(psutil.Process(child.pid))
                 write_claim(workdir, self.launch.node, birth)
             records.launched(record)
             if self.register_process is not None:
-                self.register_process(process.pid, slot)
+                self.register_process(child.pid, slot)
         except Exception as exc:
             error = f"stopped after its start, it may have run: {type(exc).__name__}: {exc}"
-            if self._ends(process):
+            why = self._stop_process(workdir, child, wait=True)
+            if why is None:
                 _ = self._finish(slot.owner, self._ended(record, RunState.FAILED, error))
             else:
                 verdict = RunVerdict(kill=True, state=RunState.FAILED, error=error)
-                self._keep(slot, ScriptRun(record, process, now, verdict))
+                self._keep(slot, replace(run, verdict=verdict), why)
             raise ScriptAbandonedError(error) from exc
         except BaseException:
-            _ = self._ends(process)
+            _ = self._stop_process(workdir, child, wait=True)
             raise
-        self._runs[slot] = ScriptRun(record, process, now + timedelta(seconds=row.timeout_seconds))
+        self._runs[slot] = run
 
     def _ended(self, run: RunRow, state: RunState, error: str | None) -> RunRow:
         return replace(run, state=state, error=error, finished_at=self.now())
@@ -704,10 +742,12 @@ class HostScheduleEngine:
             if verdict is None:
                 continue
             # The leader is gone or past its deadline: nothing of the run outlives it.
-            if self._ends(run.process, again=stopped_before and not leaving):
+            wait = leaving or not stopped_before
+            why = self._stop_process(run.directory, run.child, wait=wait)
+            if why is None:
                 self._close(slot, run.record, verdict, now, tell=not leaving)
-            elif not stopped_before:
-                self._keep(slot, replace(run, verdict=verdict))
+            elif why != run.going_on:
+                self._keep(slot, replace(run, verdict=verdict), why)
 
     # Nothing of the run is left: record how it ended.
     def _close(

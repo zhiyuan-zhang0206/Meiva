@@ -66,6 +66,14 @@ constraints: the system timezone is the authority and a schedule carries its own
   run, the kill is repeated every second, and `schedules` is degraded and names the process. A
   restarted host finds the claim and goes on in the same way. An Agent with such a run is not moved,
   because the other host would start a second run beside it.
+- **Only a checked claim says that a process of an earlier host is gone.** One function answers it
+  (`running_process`): there, gone, or not to be told. Recovery, the repeated kill and a move ask
+  nothing else, and it is asked again before each signal, since the pid may be another program's by
+  then. What cannot be told counts as there: a claim that cannot be read, is damaged or cannot be
+  compared stays, holds its schedule and is looked at again. The same holds for a run history that
+  cannot be read; its scope starts no script, and a one-shot stays due. Only a file that does not
+  exist says that there was nothing. A move looks through the Agent's own directory, whether or not
+  the Agent was active when the host started.
 - **Schedule processes.** They reach `HostCapabilityService` over the one host SDK socket as
   `machine-schedule:<node>`.
   - They may message any agent.
