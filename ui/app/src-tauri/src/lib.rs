@@ -98,13 +98,19 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("the app context must be valid")
-        .run(|_app, event| {
+        .run(|_app, event| match event {
             // Tray residency: the last window closing is not a reason to exit.
             // Only the tray's Quit (app.exit) ends the process.
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                if code.is_none() {
-                    api.prevent_exit();
-                }
-            }
+            tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } => api.prevent_exit(),
+            // A click on the Dock icon, or `open` on the running app, asks for
+            // the window that closing only hid.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => desktop::show_main_window(_app),
+            _ => {}
         });
 }
