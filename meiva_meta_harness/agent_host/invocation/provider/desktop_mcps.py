@@ -100,9 +100,13 @@ def desktop_mcp_servers(
     agent_id: UUID,
     socket_path: Path | None,
     environ: Mapping[str, str],
+    browser: bool,
+    computer: bool,
 ) -> tuple[StdioMcpServer, ...]:
     """The desktop tools a harness CLI mounts: the one list every provider format starts from.
 
+    `browser` and `computer` say which services this node runs, not which are up: a session that
+    opens before its service still mounts the bridge, which connects when a tool is used.
     `env` holds only socket paths and the Agent id, so a provider may put it on a command line.
     """
     if python is None or not python.is_absolute():
@@ -112,8 +116,15 @@ def desktop_mcp_servers(
     if host_sock := host_sdk_socket_from(environ):
         shared_facts[HOST_SDK_SOCKET_ENV] = host_sock
     candidates = (
-        ("chrome", "browser", CHROME_MCP_SOCKET_ENV, _resolve_chrome_socket(run_dir, environ)),
         (
+            browser,
+            "chrome",
+            "browser",
+            CHROME_MCP_SOCKET_ENV,
+            _resolve_chrome_socket(run_dir, environ),
+        ),
+        (
+            computer,
             "computer-use",
             "computer",
             COMPUTER_MCP_SOCKET_ENV,
@@ -127,8 +138,8 @@ def desktop_mcp_servers(
             args=("-m", f"meiva_meta_harness.desktop.{package}.mcp_wrapper"),
             env=tuple({**shared_facts, socket_env: str(sock)}.items()),
         )
-        for name, package, socket_env, sock in candidates
-        if sock is not None and is_active_socket(sock)
+        for configured, name, package, socket_env, sock in candidates
+        if configured and sock is not None
     )
 
 

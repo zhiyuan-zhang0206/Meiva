@@ -23,6 +23,15 @@ is told not to use its built-in browser. Claude Code starts with `--no-chrome`, 
 Claude in Chrome on the user's daily browser. Each mounted bridge carries its Agent id, so those
 pages are tab-grouped and expire like any other.
 
+The node's `host.json` `deploy.sidecars` decides what is mounted (`browser` for `chrome`,
+`computer-mcp` for `computer-use`), and the opening text follows the same decision. Whether the
+service is up at that moment does not matter. A CLI lists the tools early, and the bridge waits for
+the service while it does:
+
+- Claude Code holds its first model request until the list arrives, at most 30 seconds. A service
+  that takes longer leaves that session without `chrome`.
+- Codex does not wait. Tools that arrive within about a minute appear in a later turn.
+
 ## Two and a Half Layers
 ```
 agent's shared MCP daemon (meiva_meta_harness.entrypoints.mcp_server)

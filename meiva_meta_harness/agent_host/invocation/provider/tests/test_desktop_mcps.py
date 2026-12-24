@@ -41,7 +41,12 @@ _AGENT = UUID("01900000-0000-7000-8000-000000000042")
 
 def _scopes(host_sock: Path, environ: dict[str, str]) -> tuple[StdioMcpToolScope, ...]:
     servers = desktop_mcps.desktop_mcp_servers(
-        python=Path(sys.executable), agent_id=_AGENT, socket_path=host_sock, environ=environ
+        python=Path(sys.executable),
+        agent_id=_AGENT,
+        socket_path=host_sock,
+        environ=environ,
+        browser=True,
+        computer=True,
     )
     return desktop_mcps.desktop_mcp_scopes(servers, environ=environ)
 
@@ -117,15 +122,12 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         comp_sock.unlink(missing_ok=True)
 
 
-def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_host() -> None:
+def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> None:
     with tempfile.TemporaryDirectory(prefix="mh-dm-", dir="/tmp") as td:
         run_dir = Path(td)
         host_sock = run_dir / "host-sdk.sock"
         chrome_sock = run_dir / "chrome-mcp.9222.sock"
         computer_sock = run_dir / "computer-mcp.sock"
-
-        empty = _scopes(host_sock, {"HOME": td, HOST_SDK_SOCKET_ENV: str(host_sock)})
-        assert empty == ()
 
         s_chrome = _bind_unix_socket(chrome_sock)
         s_comp = _bind_unix_socket(computer_sock)
@@ -137,6 +139,8 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_host() -> 
                 agent_id=_AGENT,
                 socket_path=host_sock,
                 environ=environ,
+                browser=True,
+                computer=True,
             )
             assert dict(servers[0].env) == {
                 "MEIVA_AGENT_ID": str(_AGENT),
@@ -163,14 +167,12 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_host() -> 
 
 
 def test_claude_mounts_both_desktop_tools_and_codex_only_chrome() -> None:
+    """The node's configured services decide, also before any of them has opened its socket."""
     with tempfile.TemporaryDirectory(prefix="mh-dm-", dir="/tmp") as td:
         root = Path(td).resolve()
-        sockets = [
-            _bind_unix_socket(root / name) for name in ("chrome-mcp.9222.sock", "computer-mcp.sock")
-        ]
         executable = Path(sys.executable)
 
-        def config(harness: Harness) -> HostHarnessConfig:
+        def config(harness: Harness, *, services: bool) -> HostHarnessConfig:
             return HostHarnessConfig(
                 harness,
                 root,
@@ -182,18 +184,22 @@ def test_claude_mounts_both_desktop_tools_and_codex_only_chrome() -> None:
                 ),
                 meiva_home=root / "meiva-home",
                 settings=prompt_settings(),
+                shared_browser=services,
+                computer_service=services,
             )
 
-        try:
-            claude = open_host_claude_session(
-                config(Harness.CLAUDE_CODE), system_clock(), fresh=str(_AGENT)
+        claude, bare = (
+            open_host_claude_session(
+                config(Harness.CLAUDE_CODE, services=services), system_clock(), fresh=str(_AGENT)
             )
-            argv = build_cli_args(claude.config, cli_path="claude")
-            codex = open_host_codex_session(config(Harness.CODEX), system_clock())
-        finally:
-            for sock in sockets:
-                sock.close()
+            for services in (True, False)
+        )
+        codex = open_host_codex_session(config(Harness.CODEX, services=True), system_clock())
 
+    argv = build_cli_args(claude.config, cli_path="claude")
     claude_servers = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
     assert sorted(claude_servers) == ["chrome", "computer-use"]
     assert [server.name for server in codex.config.mcp_servers] == ["chrome"]
+    assert "Shared Chrome" in (claude.config.system_prompt_append or "")
+    assert bare.config.mcp_servers == ()
+    assert "Shared Chrome" not in (bare.config.system_prompt_append or "")

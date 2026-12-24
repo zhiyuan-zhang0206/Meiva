@@ -75,6 +75,8 @@ def _desktop_servers(
         agent_id=config.tools.agent_id,
         socket_path=config.tools.socket_path,
         environ=environ,
+        browser=config.shared_browser,
+        computer=config.computer_service,
     )
 
 
@@ -89,6 +91,7 @@ def provider_instructions(
     tools: HostToolLaunch | None,
     *,
     display_to_user: bool = True,
+    browser: bool = False,
     browser_rule_suffix: str = "",
 ) -> str | None:
     parts: list[str] = []
@@ -128,14 +131,16 @@ def provider_instructions(
         )
         if show_steps:
             parts.append(USER_MESSAGE_STEPS_REMINDER)
-    if tools is not None:
+    if tools is not None and browser:
         parts.append(f"Shared Chrome\n{shared_chrome_rule('chrome')}{browser_rule_suffix}")
     return "\n\n".join(parts) or None
 
 
-def agy_sdk_note(tools: HostToolLaunch | None, *, display_to_user: bool = True) -> str | None:
+def agy_sdk_note(
+    tools: HostToolLaunch | None, *, display_to_user: bool = True, browser: bool = False
+) -> str | None:
     """How an Antigravity Agent reaches the SDK: the CLI has no system prompt to put it in."""
-    instructions = provider_instructions(tools, display_to_user=display_to_user)
+    instructions = provider_instructions(tools, display_to_user=display_to_user, browser=browser)
     if instructions is None:
         return None
     return wrap_system_note(f"SDK guidance from MMH:\n\n{instructions}")
@@ -156,7 +161,7 @@ def open_host_claude_session(
         new_session_id=fresh,
         mcp_servers=_desktop_servers(config, environ),
         system_prompt_append=provider_instructions(
-            config.tools, display_to_user=config.display_to_user
+            config.tools, display_to_user=config.display_to_user, browser=config.shared_browser
         ),
     )
     if config.model is not None:
@@ -178,6 +183,7 @@ def open_host_codex_session(config: HostHarnessConfig, clock: SessionClock) -> C
         developer_instructions=provider_instructions(
             config.tools,
             display_to_user=config.display_to_user,
+            browser=config.shared_browser,
             browser_rule_suffix=_CODEX_BROWSER_RULE,
         ),
         cwd=config.workspace,
