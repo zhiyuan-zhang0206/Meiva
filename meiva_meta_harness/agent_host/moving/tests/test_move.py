@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import threading
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -14,7 +16,12 @@ import psutil
 import pytest
 from pydantic import TypeAdapter
 
+from base.clock import SYSTEM_TIMERS
 from base.host.boundary.untyped import object_of
+from base.host.env.processes import ProcessHomes
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
+    HostScheduleDatabases,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
@@ -23,6 +30,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
     ShownLabels,
     write_label,
 )
+from meiva_meta_harness.agent_host.invocation.host_schedules import (
+    HostScheduleEngine,
+    NewSchedule,
+    ScriptLaunch,
+)
+from meiva_meta_harness.agent_host.invocation.host_schedules.plan import RunState, ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -112,6 +125,83 @@ async def test_the_agent_leaves_one_host_and_resumes_its_session_on_the_other(
         assert binding["cwd"] == str(new.workspace)
         await _answered(beta, "after the move")
         assert "after the move" in beta.records(new.workspace)
+
+
+class _NoMessage:
+    def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None:
+        raise AssertionError(f"{owner} is told {content!r}")
+
+    def from_node(self, target: UUID, key: str, content: str) -> None:
+        raise AssertionError(f"{target} is told {content!r}")
+
+
+def _schedules(machine: Machine, now: datetime) -> HostScheduleEngine:
+    workers = machine.workers
+    engine = HostScheduleEngine(
+        HostScheduleDatabases(machine.writes, lambda: tuple(workers.active)),
+        _NoMessage(),
+        ScriptLaunch(
+            interpreter=Path(sys.executable),
+            environ={"PATH": os.defpath},
+            work_root=machine.home / "state" / "node-schedules",
+            homes=ProcessHomes(machine.user_home, machine.home, machine.meiva_home),
+            node=machine.name,
+            sdk_socket=machine.home / "sdk.sock",
+            agent_workspace=workers.workspaces.__getitem__,
+        ),
+        lambda: now,
+        timers=SYSTEM_TIMERS,
+    )
+    engine.recover()
+    workers.release_schedules = engine.release
+    return engine
+
+
+async def test_a_script_schedule_goes_on_where_its_agent_moved(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    script = """
+import time
+from pathlib import Path
+
+state = Path("state.txt")
+rounds = int(state.read_text()) if state.exists() else 0
+state.write_text(str(rounds + 1))
+time.sleep(0 if rounds else 60)
+"""
+    async with two_hosts(tmp_path) as (alpha, beta):
+        here, there = _schedules(alpha, now), _schedules(beta, now + timedelta(minutes=5))
+        row = here.create(
+            AGENT,
+            NewSchedule(
+                name="poll",
+                description=None,
+                trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300),
+                action="script",
+                timeout_seconds=600,
+                next_fire_at=now,
+                created_by=f"agent:{AGENT}",
+                script_text=script,
+            ),
+        )
+        _ = await asyncio.to_thread(here.tick)
+        [run] = here.runs(AGENT, row.id, limit=9)
+        state = alpha.workers.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"
+        await wait_for(state.is_file, "the script did not start")
+
+        await alpha.source.move(AGENT, "beta", "more room", Direct(beta.target), lambda _line: None)
+
+        assert not psutil.pid_exists(run.pgid)
+        _ = await asyncio.to_thread(there.tick)
+
+        def settled() -> bool:
+            _ = there.tick()
+            return there.runs(AGENT, row.id, limit=1)[0].state is RunState.SUCCEEDED
+
+        await wait_for(settled, "the script did not run on beta")
+        states = [each.state for each in there.runs(AGENT, row.id, limit=9)]
+        assert states == [RunState.SUCCEEDED, RunState.INTERRUPTED]
+        moved = beta.workers.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"
+        assert moved.read_text() == "2"
 
 
 class _NestedWhileAsked(Direct):

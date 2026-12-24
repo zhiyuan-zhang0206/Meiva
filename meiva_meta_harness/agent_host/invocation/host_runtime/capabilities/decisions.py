@@ -12,7 +12,7 @@ from uuid import UUID
 
 from base.api_contracts.host.host_capability_wire import CreateSchedule
 from base.api_contracts.host.schedule_capability import (
-    CapabilityScheduleRow,
+    AgentScheduleRow,
     Schedule,
     ScheduleTriggerKind,
 )
@@ -26,7 +26,8 @@ from base.api_contracts.host.schedule_capability import (
 class ScheduleSpec:
     name: str
     trigger_kind: ScheduleTriggerKind
-    message: str
+    message: str | None = None
+    script: str | None = None
     target: int | str | UUID | None = None
     run_at: str | None = None
     cron_expr: str | None = None
@@ -42,6 +43,7 @@ def schedule_spec(request: CreateSchedule) -> ScheduleSpec:
         name=request.name,
         trigger_kind=request.trigger_kind,
         message=request.message,
+        script=request.script,
         target=request.target,
         run_at=None if request.run_at is None else request.run_at.isoformat(),
         cron_expr=request.cron_expr,
@@ -66,7 +68,7 @@ def schedule_target(spec: ScheduleSpec, creator: UUID | None) -> int | str | UUI
 
 def sdk_schedule_row(row: Mapping[str, object]) -> Schedule:
     """Project a host capability row into the SDK's typed schedule."""
-    host = CapabilityScheduleRow.model_validate(row)
+    host = AgentScheduleRow.model_validate(row)
     fields = host.model_dump(
         exclude={
             "creator_alias",

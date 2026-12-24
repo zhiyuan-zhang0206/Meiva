@@ -464,6 +464,31 @@ def _bridge_model_persister(
     return persist
 
 
+async def _schedule_engine(
+    process: HostProcess,
+    writes: HostLocalWrites,
+    workers: BirthWorkers,
+    delivery: AgentMessageDelivery,
+    sdk: HostSDKServer,
+) -> HostScheduleEngine:
+    """The engine of this Host's schedules, told when an Agent leaves."""
+    engine = HostScheduleEngine(
+        HostScheduleDatabases(writes, lambda: tuple(workers.active)),
+        HostScheduleSink(delivery, asyncio.get_running_loop()),
+        script_launch(
+            process.schedules,
+            sdk_socket=sdk.path,
+            agent_workspace=workers.workspaces.__getitem__,
+            builtins=await _reconcile_builtins(process, writes),
+        ),
+        process.clock.now,
+        timers=process.clock.timers,
+        register_process=sdk.register_schedule_process,
+    )
+    workers.release_schedules = engine.release
+    return engine
+
+
 async def _run_live_services(
     home: Path,
     process: HostProcess,
@@ -573,18 +598,7 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
-        engine = HostScheduleEngine(
-            HostScheduleDatabases(writes, lambda: tuple(active)),
-            HostScheduleSink(delivery, asyncio.get_running_loop()),
-            script_launch(
-                process.schedules,
-                sdk_socket=sdk.path,
-                builtins=await _reconcile_builtins(process, writes),
-            ),
-            process.clock.now,
-            timers=process.clock.timers,
-            register_process=sdk.register_schedule_process,
-        )
+        engine = await _schedule_engine(process, writes, workers, delivery, sdk)
         mcp_bridge, mcp_router, local_mcp_router = build_external_mcp_router(
             local_node=config.node,
             darwin=process.darwin,
@@ -705,7 +719,6 @@ async def _run_live_services(
             writes,
             config.node,
             engine,
-            home,
             process.clock.now,
             agents=lambda: tuple(provider_roster),
             agent_alias=fleet.alias,

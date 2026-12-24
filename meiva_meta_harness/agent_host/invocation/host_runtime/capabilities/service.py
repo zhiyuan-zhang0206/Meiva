@@ -82,7 +82,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 
 from ..config import AgentConfig
 from ..user_views.agent_label import ReadRosterFacts
-from .callers import AgentCaller, CapabilityRouting, ExternalCaller
+from .callers import AgentCaller, CapabilityRouting, ExternalCaller, ScheduleProcessCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import collect_agents_page
 from .lifecycle_capability import LifecycleAccess, LifecycleCapability, LifecycleOperations
@@ -105,7 +105,7 @@ from .peer import (
     read_peer_message as read_cluster_last_message,
 )
 from .reads import ancestor_path
-from .schedule_rows import new_message_schedule, schedule_wire
+from .schedule_rows import new_schedule, schedule_wire
 from .self_capability import SelfAccess, SelfCapability
 from .user.capability import (
     UserAccess,
@@ -271,13 +271,20 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         )
 
     # meiva:note
-    # An agent's schedule is stored in its own `agent.db` and delivers a message from the agent.
+    # An agent's schedule is stored in its own `agent.db`. It delivers a message from the agent, or
+    # runs a script as the agent, which only an SDK caller on this host can ask for.
     # A caller with no `agent.db` (an `/mcp` identity) creates a host schedule, which delivers as
     # `machine-schedule:<node>` through the node outbox to a local or remote agent.
     async def create_schedule(
         self, spec: ScheduleSpec, *, creator: UUID | None, external: str | None = None
     ) -> dict[str, object]:
-        target = await self.resolve_agent(schedule_target(spec, creator))
+        if spec.script is not None and creator is None:
+            raise ValueError("only an agent of this host creates a script schedule")
+        target = (
+            await self.resolve_agent(schedule_target(spec, creator))
+            if spec.script is None
+            else None
+        )
 
         def run() -> dict[str, object]:
             created_by = (
@@ -287,7 +294,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
                 if external is None
                 else f"external:{external}"
             )
-            new = new_message_schedule(
+            new = new_schedule(
                 spec,
                 target=target,
                 created_by=created_by,
@@ -662,13 +669,22 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
 
     # meiva:note
     # A schedule process sends as `machine-schedule:<node>` through the host's schedule sink,
-    # keyed by the operation key its client chose, so a repeated send delivers once.
+    # keyed by the operation key its client chose, so a repeated send delivers once. The script of
+    # an agent's schedule sends as its owner, under a key that names the schedule.
     async def send_from_schedule(
-        self, target: int | UUID, content: str, operation_key: str
+        self,
+        target: int | UUID,
+        content: str,
+        operation_key: str,
+        caller: ScheduleProcessCaller,
     ) -> None:
         resolved = await self.resolve_agent(target)
 
         def run() -> None:
+            if caller.owner is not None:
+                key = f"{caller.run_key}:{operation_key}"
+                self._engine.sink.from_agent(caller.owner, resolved, key, content)
+                return
             send = self._send_schedule_message
             if send is None:
                 raise NotCurrentHostError("This host cannot deliver schedule messages")

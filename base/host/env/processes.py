@@ -380,6 +380,9 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
                 LaunchFact(HOST_NAME_ENV),
                 LaunchFact("TZ"),
                 LaunchFact(HOST_SCHEDULE_SDK_SOCKET_ENV, _PATH_FACT),
+                # An Agent's script also acts as its owner.
+                LaunchFact(HOST_SDK_SOCKET_ENV, _PATH_FACT, required=False),
+                LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
                 LaunchFact(SCHEDULE_ID_ENV, _INTEGER_FACT),
                 LaunchFact(SCHEDULED_FOR_ENV),
             ),

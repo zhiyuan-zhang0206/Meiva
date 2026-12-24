@@ -137,7 +137,7 @@ Materialization changes the script directory, not the installed module
 roots (`schedules/tests/test_scripts_entry.py` runs every template from a copy). Tests
 live in `schedules/tests/`.
 
-A node schedule runs a `.py` template as `python schedule.py` in
+A node schedule runs a `.py` template as `python run.py` in
 `state/node-schedules/<id>/` with a clean `sys.argv` — just its own path, exactly what
 `python <script>` would give it — so a template's CLI takes its own flags only (keep them usable
 for manual runs). The engine sets `MEIVA_SCHEDULE_ID` and the slot it fires for
@@ -159,9 +159,10 @@ Each command has its own tree timeout and stays in the schedule's process group.
   is created, and the engine exports the slot it fires for as `MEIVA_SCHEDULED_FOR`.
 - **Each slot has one run and one process.** A slot due while the previous run is still running
   is skipped. The process reads no stdin, writes `latest.log`, and owns a process group.
-  The host kills that group immediately at timeout or shutdown. On restart it kills any group
-  recorded by an interrupted run in `host.db` before firing new slots. A failure records `last_error` (the exit status and the end of the log) and one
-  failed run; a recurring schedule fires once for the latest missed slot and never replays the
-  others.
+  The host kills that group immediately at timeout or shutdown. On restart, before firing new
+  slots, it kills a group a killed host left if `run-claim.json` proves the process is still that
+  run (same machine, pid and birth). A failure records `last_error` (the exit status and the
+  end of the log) and one failed run; a recurring schedule fires once for the latest missed slot
+  and never replays the others.
 - **A template change reaches a host at its next start**: the reconcile resyncs the row and the
   next run reads the new script. `meiva schedules ls` shows what a host runs.

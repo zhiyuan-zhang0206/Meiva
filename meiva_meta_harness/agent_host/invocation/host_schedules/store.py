@@ -15,8 +15,9 @@ from .plan import RunState, ScheduleTrigger
 # meiva:note
 # The HostScheduleEngine tables (docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md).
 # One `schedules` shape lives in two databases: an AgentSchedule in its owner's `agent.db`
-# (message only) and a NodeSchedule in `host.db` (message or script). Script runs exist only in
-# `host.db`, where `state/host.db`'s schema owner creates it. The host is the only writer of both.
+# and a NodeSchedule in `host.db`. The script runs of the node's schedules are rows of `host.db`,
+# where `state/host.db`'s schema owner creates it; those of an agent's are a file in the
+# schedule's directory (`run_files.py`). The host is the only writer of both databases.
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
 
 # The runs kept per schedule; older ones are pruned when a run starts.
@@ -267,7 +268,7 @@ def advance_schedule(
 
 
 def set_last_error(
-    conn: sqlite3.Connection, schedule_id: int, *, error: str, now: datetime
+    conn: sqlite3.Connection, schedule_id: int, *, error: str | None, now: datetime
 ) -> None:
     _ = conn.execute(
         "UPDATE schedules SET last_error = ?, updated_at = ? WHERE id = ?",

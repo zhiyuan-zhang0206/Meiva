@@ -39,7 +39,7 @@ from .contracts import (
     read_tail_lines,
     run_view_of,
 )
-from .engine import LOG_FILE, HostScheduleEngine, ScheduleScope
+from .engine import HostScheduleEngine, ScheduleScope
 from .store import ScheduleRow
 
 
@@ -89,7 +89,6 @@ class HostSchedulesService:
     clock: Callable[[], datetime]
     engine: HostScheduleEngine
     agent_state_dir: Path
-    work_root: Path
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
     peer: SchedulePeers | None = None
@@ -333,16 +332,12 @@ class HostSchedulesService:
         self, scope: ScheduleScope, schedule_id: int, limit: int
     ) -> tuple[ScheduleRunView, ...]:
         _ = self.engine.read(scope, schedule_id)
-        if scope is not None:
-            return ()
-        return tuple(run_view_of(run) for run in self.engine.runs(schedule_id, limit=limit))
+        return tuple(run_view_of(run) for run in self.engine.runs(scope, schedule_id, limit=limit))
 
     def _logs(self, scope: ScheduleScope, schedule_id: int, lines: int) -> ScheduleLogsView:
         _ = self.engine.read(scope, schedule_id)
-        if scope is not None:
-            return ScheduleLogsView(source="none", lines=[])
         try:
-            tail = read_tail_lines(self.work_root / str(schedule_id) / LOG_FILE, lines=lines)
+            tail = read_tail_lines(self.engine.log_file(scope, schedule_id), lines=lines)
         except FileNotFoundError:
             return ScheduleLogsView(source="none", lines=[])
         return ScheduleLogsView(source="latest", lines=tail)

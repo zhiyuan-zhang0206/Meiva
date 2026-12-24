@@ -1,0 +1,111 @@
+"""A schedule engine over real databases in a temporary home, with a recorded sink and a set clock."""
+
+from __future__ import annotations
+
+import sqlite3
+import sys
+from collections.abc import Generator, Iterable
+from contextlib import AbstractContextManager, closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID
+
+from base.clock import SYSTEM_TIMERS
+from base.db.sqlite.schema import ensure_database
+from base.host.env.processes import ProcessHomes
+from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
+    HostScheduleEngine,
+    ScriptLaunch,
+)
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from meiva_meta_harness.storage.schemas.host import HOST_DB
+
+OWNER = UUID("01936f7e-0000-7000-8000-000000000001")
+T0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+
+
+@dataclass
+class Databases:
+    root: Path
+    frozen: set[UUID] = field(default_factory=set)
+
+    def _path(self, agent: UUID | None) -> Path:
+        return self.root / ("host.db" if agent is None else f"{agent}.db")
+
+    @contextmanager
+    def _open(self, path: Path) -> Generator[sqlite3.Connection]:
+        with closing(sqlite3.connect(path, autocommit=True)) as conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            _ = conn.execute("COMMIT")
+
+    def host_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
+        del write
+        return self._open(self._path(None))
+
+    def agent_transaction(
+        self, agent: UUID, *, write: bool
+    ) -> AbstractContextManager[sqlite3.Connection]:
+        del write
+        if agent in self.frozen:
+            raise RuntimeError(f"agent {agent} is frozen for transfer")
+        return self._open(self._path(agent))
+
+    def active_agents(self) -> Iterable[UUID]:
+        return (OWNER,)
+
+
+@dataclass
+class Sink:
+    sent: list[tuple[str, UUID, str, str]] = field(default_factory=list)
+    refuse: bool = False
+
+    def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None:
+        if self.refuse:
+            raise ValueError("target is not active")
+        self.sent.append((str(owner), target, key, content))
+
+    def from_node(self, target: UUID, key: str, content: str) -> None:
+        if self.refuse:
+            raise ValueError("target is not active")
+        self.sent.append(("node", target, key, content))
+
+
+@dataclass
+class Clock:
+    at: datetime = T0
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+@dataclass
+class Rig:
+    engine: HostScheduleEngine
+    databases: Databases
+    sink: Sink
+    clock: Clock
+
+
+def make_rig(tmp_path: Path) -> Rig:
+    databases = Databases(tmp_path)
+    ensure_database(tmp_path / "host.db", HOST_DB, darwin=False, timeout_s=0)
+    AGENT_DB.ensure(tmp_path / f"{OWNER}.db", darwin=False, timeout_s=0)
+    sink = Sink()
+    clock = Clock()
+    release = tmp_path / "release.py"
+    _ = release.write_text("print('hello from the release')\n", encoding="utf-8")
+    launch = ScriptLaunch(
+        interpreter=Path(sys.executable),
+        environ={"PATH": "/usr/bin:/bin"},
+        homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
+        node="mini",
+        sdk_socket=tmp_path / "schedule.sock",
+        work_root=tmp_path / "node-schedules",
+        builtins={"hello": release},
+        agent_workspace=lambda agent: tmp_path / "workspaces" / str(agent),
+    )
+    engine = HostScheduleEngine(databases, sink, launch, clock, SYSTEM_TIMERS)
+    engine.recover()
+    return Rig(engine, databases, sink, clock)

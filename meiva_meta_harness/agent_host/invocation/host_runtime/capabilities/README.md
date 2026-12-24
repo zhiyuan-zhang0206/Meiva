@@ -118,7 +118,7 @@ state to the rows.
 - `decisions.py` (strict) decides which agent a new schedule targets, that it
   runs on this host, and how a stored schedule row reads as a
   `meiva.schedules.Schedule`.
-- `schedule_rows.py` builds the row a message schedule is stored as (zone,
+- `schedule_rows.py` builds the row a new schedule is stored as (zone,
   trigger validation, first fire) and the wire dict a stored row is answered
   with. It touches the schedule engine's types, so it is not part of the
   strict decisions.
@@ -180,6 +180,8 @@ state to the rows.
   schedule is a node schedule in `host.db`; an optional verified `caller` records
   the external creator. The engine fires both, to a local or a remote target. A
   target that is an external agent is refused when the schedule is created.
+- Only the socket takes a `script`: a script is arbitrary code, so `/mcp` has no such field and
+  no user route creates a schedule. An agent's row carries its script text to its owner alone.
 - A caller lists, reads and manages only its own scope: the calling agent's
   schedules over the socket, the node's over `/mcp`. A schedule runs on the host
   that creates it. Without a `timezone` a schedule takes the host's system zone,
@@ -269,15 +271,17 @@ state to the rows.
   schedules are rows of the same table. Agent rows expose only UUID, alias and
   label; no harness kind is exposed to peers.
 - A running schedule process sends a message to any cluster agent by UUID or alias,
-  as `machine-schedule:<node>`. Only the process the engine lists as the run's
+  as `machine-schedule:<node>`, or as the owner when the schedule is an agent's; the key then
+  names the schedule. Only the process the engine lists as the run's
   current slot is admitted; an ordinary agent socket caller is refused, and the
   operation is not exposed over /mcp. An unknown target is `unknown_alias`. The
   client puts a random operation key on each send and repeats it when the reply
   is lost, so the message is delivered once. Delivery goes through the host
-  schedule sink; send is unavailable without a sink. A schedule process's SDK
-  calls fail by name for agent-only and schedule read operations
+  schedule sink; send is unavailable without a sink. A machine
+  schedule's SDK calls fail by name for agent-only and schedule read operations
   (`meiva.agents.list_agents`, `meiva.schedules.list`/`get`) instead of dialing
-  the schedule socket.
+  the schedule socket. The script of an agent's schedule calls them as its owner, while its run
+  lasts and the owner is on this host.
 
 ## Tests
 

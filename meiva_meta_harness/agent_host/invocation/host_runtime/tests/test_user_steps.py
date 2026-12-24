@@ -106,6 +106,7 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
             homes=ProcessHomes(schedules, schedules, schedules),
             node="mini",
             sdk_socket=schedules / "schedule.sock",
+            agent_workspace=lambda agent: schedules / "workspaces" / str(agent),
         ),
         lambda: _SCHEDULE_NOW,
         timers=SYSTEM_TIMERS,
@@ -129,7 +130,6 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
         clock=lambda: _SCHEDULE_NOW,
         engine=engine,
         agent_state_dir=schedules,
-        work_root=schedules / "work",
         agents=lambda: (),
         agent_alias=lambda _agent: None,
     )

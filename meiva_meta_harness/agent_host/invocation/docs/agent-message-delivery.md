@@ -17,6 +17,7 @@ in the target's `InboundRequest`, the single place that applies the default.
 schedule script's `send_message`, keyed by the schedule slot and carrying
 `machine-schedule:<node>`. A node schedule that fails records the error in that schedule's
 `last_error`; the next trigger sends as usual and the failed message is not sent again.
+The script of an Agent's own schedule sends as that Agent, through `send` with kind `schedule`.
 
 A target this node hosts and runs as active is written in process. For any other target the
 sender asks the peer directory (`AgentLocator`), which asks every peer whether it has the Agent,

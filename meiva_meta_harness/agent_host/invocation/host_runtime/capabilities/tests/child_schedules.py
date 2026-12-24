@@ -10,6 +10,10 @@ from meiva import schedules
 
 made = schedules.every(60, name="check-ci", message="Check CI and report.")
 ran = schedules.run_now(made.id)
+poll = schedules.every(300, name="poll", script="print(1)")
+assert (poll.script, poll.message, poll.target_agent_uuid) == ("print(1)", None, None)
+assert schedules.get(poll.id) == poll == schedules.list()[-1]
+assert schedules.cancel(poll.id).status == "cancelled"
 try:
     schedules.cancel(4242)
 except LookupError as exc:

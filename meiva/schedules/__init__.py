@@ -1,4 +1,4 @@
-"""Machine schedules that deliver a message to an agent on a trigger."""
+"""Schedules that run a script or deliver a message to an agent on a trigger."""
 
 from __future__ import annotations
 
@@ -35,7 +35,8 @@ def _create(
     *,
     name: str,
     trigger_kind: ScheduleTriggerKind,
-    message: str,
+    script: str | None,
+    message: str | None,
     target_agent_id: int | UUID | str | None,
     run_at: datetime | None,
     cron_expr: str | None,
@@ -45,9 +46,14 @@ def _create(
     description: str | None,
     enabled: bool,
 ) -> Schedule:
+    if (script is None) == (message is None):
+        raise ValueError("exactly one of script or message is required")
+    if script is not None and target_agent_id is not None:
+        raise ValueError("target_agent_id is for a message; a script names its own targets")
     request = CreateSchedule(
         name=name,
         trigger_kind=trigger_kind,
+        script=script,
         message=message,
         target=None if target_agent_id is None else peer_target(target_agent_id, "target_agent_id"),
         run_at=run_at,
@@ -66,7 +72,8 @@ def at(
     run_at: datetime,
     *,
     name: str,
-    message: str,
+    script: str | None = None,
+    message: str | None = None,
     target_agent_id: int | UUID | str | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
@@ -75,14 +82,16 @@ def at(
 ) -> Schedule:
     """Create a one-shot schedule; a missed instant fires once after machine recovery.
 
-    At `run_at` the machine delivers `message` to `target_agent_id`, an Agent's UUID or
-    alias, which defaults to you. You own the schedule.
+    Pass exactly one of `script` and `message`. At `run_at` the machine runs `script`, or
+    delivers `message` to `target_agent_id`, an Agent's UUID or alias, which defaults to you.
+    `script` is as in `every`. You own the schedule.
     """
     if run_at.utcoffset() is None:
         raise ValueError("run_at must be timezone-aware")
     return _create(
         name=name,
         trigger_kind="at",
+        script=script,
         message=message,
         target_agent_id=target_agent_id,
         run_at=run_at,
@@ -99,7 +108,8 @@ def cron(
     expression: str,
     *,
     name: str,
-    message: str,
+    script: str | None = None,
+    message: str | None = None,
     target_agent_id: int | UUID | str | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
@@ -108,13 +118,15 @@ def cron(
 ) -> Schedule:
     """Create a cron schedule whose fires never overlap or replay old missed slots.
 
-    Each fire delivers `message` to `target_agent_id`, an Agent's UUID or alias, which
-    defaults to you. `expression` is read in `timezone`, an IANA name that defaults to your machine's
+    Pass exactly one of `script` and `message`. Each fire runs `script`, or delivers `message`
+    to `target_agent_id`, an Agent's UUID or alias, which defaults to you. `script` is as in
+    `every`. `expression` is read in `timezone`, an IANA name that defaults to your machine's
     system timezone. You own the schedule.
     """
     return _create(
         name=name,
         trigger_kind="cron",
+        script=script,
         message=message,
         target_agent_id=target_agent_id,
         run_at=None,
@@ -131,7 +143,8 @@ def every(
     interval_seconds: int,
     *,
     name: str,
-    message: str,
+    script: str | None = None,
+    message: str | None = None,
     target_agent_id: int | UUID | str | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
@@ -140,14 +153,20 @@ def every(
 ) -> Schedule:
     """Create a fixed-interval schedule, with at least 30 seconds between fires.
 
-    Each fire delivers `message` to `target_agent_id`, an Agent's UUID or alias, which
-    defaults to you. You own the schedule.
+    Pass exactly one of `script` and `message`. Each fire delivers `message` to
+    `target_agent_id`, an Agent's UUID or alias, which defaults to you, or runs `script`: plain
+    Python that starts no turn and costs no tokens unless it calls
+    `meiva.agents.send_message(agent_id, text)`. It runs as you, in `schedules/<id>/` of your
+    workspace, where its files stay between fires, `latest.log` has its last output and
+    `timeout_seconds` ends it. When it starts to fail you get one message, and no more until a
+    run succeeds. You own the schedule.
     """
     if interval_seconds < 30:
         raise ValueError("interval_seconds must be at least 30")
     return _create(
         name=name,
         trigger_kind="every",
+        script=script,
         message=message,
         target_agent_id=target_agent_id,
         run_at=None,
@@ -196,5 +215,5 @@ def disable(schedule_id: int) -> Schedule:
 
 
 def run_now(schedule_id: int) -> Schedule:
-    """Deliver the schedule's message now, without changing its next fire."""
+    """Run the script or deliver the message now, without changing the next fire."""
     return _action(schedule_id, "run_now")

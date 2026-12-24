@@ -1,8 +1,9 @@
 # meiva-guide.schedules — Declarative Scheduled Work
 
-The [skill](SKILL.md) translates timing requirements into agent wake messages
+The [skill](SKILL.md) translates timing requirements into scripts and agent wake messages
 using `meiva.schedules` and `meiva schedules`. The host that runs the agent
-owns firing and delivery; each woken turn does one bounded round and returns.
+owns firing, delivery and script runs; each script run or woken turn does one bounded round.
+A script wakes an agent only when it sends a message.
 
 Choose `at` for one instant, `cron` for a wall-clock cadence, and `every` for
 periodic condition checks. A schedule belongs to the agent that creates it and

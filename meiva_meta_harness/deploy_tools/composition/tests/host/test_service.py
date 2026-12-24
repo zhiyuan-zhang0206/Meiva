@@ -100,6 +100,7 @@ def service(tmp_path: Path) -> HostSchedulesService:
             homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
             node="mini",
             sdk_socket=tmp_path / "schedule.sock",
+            agent_workspace=lambda agent: tmp_path / "workspaces" / str(agent),
         ),
         lambda: _NOW,
         timers=SYSTEM_TIMERS,
@@ -123,7 +124,6 @@ def service(tmp_path: Path) -> HostSchedulesService:
         clock=lambda: _NOW,
         engine=engine,
         agent_state_dir=tmp_path,
-        work_root=tmp_path / "work",
         agents=lambda: (),
         agent_alias=lambda _agent: None,
     )
