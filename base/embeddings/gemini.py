@@ -12,16 +12,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from dataclasses import dataclass
 
 import httpx
 import numpy as np
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.harness.model.embedding_space import GEMINI_DIM as DIM
 from base.api_contracts.harness.model.embedding_space import GEMINI_FINGERPRINT, GEMINI_NAME
 from base.api_contracts.harness.model.embedding_space import GEMINI_MODEL_ID as MODEL_ID
 from base.embeddings.vectors import EmbeddingAPIError, row_vectors
+from base.host.boundary.json_values import is_object_dict, token_count
 from base.host.boundary.untyped import object_of
 
 # Gemini Developer API (mldev). The google-genai SDK targets exactly this
@@ -63,12 +64,14 @@ class _EmbedResponse(BaseModel):
     embeddings: list[_Embedding] | None = None
 
 
-class _Usage(BaseModel):
-    prompt_tokens: int | None = Field(default=None, alias="promptTokenCount")
+@dataclass(frozen=True, slots=True)
+class Embedded:
+    """The vectors of one call, and the tokens it was billed for: None when `usage`, the
+    provider's own figures, does not say. The vectors are paid for and stand without it."""
 
-
-class _BillingView(BaseModel):
-    usage: _Usage | None = Field(default=None, alias="usageMetadata")
+    vectors: np.ndarray
+    tokens: int | None
+    usage: object
 
 
 def vectors_from_body(body: object, texts: list[str]) -> np.ndarray:
@@ -83,12 +86,14 @@ def vectors_from_body(body: object, texts: list[str]) -> np.ndarray:
     return vectors
 
 
-def billing_tokens(body: object) -> int:
-    try:
-        usage = _BillingView.model_validate(body).usage
-    except ValidationError as exc:
-        raise EmbeddingAPIError(f"malformed embed response: {exc!r}") from exc
-    return (usage.prompt_tokens if usage is not None else None) or 0
+def _embedded(body: object, texts: list[str]) -> Embedded:
+    vectors = vectors_from_body(body, texts)
+    usage = body.get("usageMetadata") if is_object_dict(body) else None
+    return Embedded(
+        vectors,
+        token_count(usage.get("promptTokenCount")) if is_object_dict(usage) else None,
+        usage,
+    )
 
 
 async def post_attempt_once(
@@ -97,7 +102,6 @@ async def post_attempt_once(
     timeout_s: float,
     headers: dict[str, str],
     payload: dict[str, object],
-    on_success: Callable[[object], None] | None = None,
 ) -> object:
     """Run one HTTP attempt under the shared cancellation deadline."""
     received = False
@@ -114,8 +118,6 @@ async def post_attempt_once(
                     )
                 body = object_of(json.loads, await response.aread())
                 received = True
-                if on_success is not None:
-                    on_success(body)
                 return body
     except (TimeoutError, httpx.HTTPError) as exc:
         if received:
@@ -136,21 +138,18 @@ async def embed_async(
     api_key: str | None,
     endpoint: str = ENDPOINT,
     transport: httpx.AsyncBaseTransport | None = None,
-    on_success: Callable[[object], None] | None = None,
-) -> np.ndarray:
-    """Single async `batchEmbedContents` call; returns (N, DIM) float32."""
+) -> Embedded:
+    """Single async `batchEmbedContents` call; its vectors are (N, DIM) float32."""
     if not texts:
-        return np.empty((0, DIM), dtype=np.float32)
+        return Embedded(np.empty((0, DIM), dtype=np.float32), 0, None)
     headers = {"x-goog-api-key": api_key_or_raise(api_key)}
     payload = build_payload(texts, task_type)
     try:
         async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
-            body = await post_attempt_once(
-                client, endpoint, timeout_s, headers, payload, on_success
-            )
+            body = await post_attempt_once(client, endpoint, timeout_s, headers, payload)
     except httpx.HTTPError as exc:
         raise EmbeddingAPIError(f"Gemini embed failed: {exc!r}") from exc
-    return vectors_from_body(body, texts)
+    return _embedded(body, texts)
 
 
 class GeminiQueryEmbedder:
@@ -176,7 +175,7 @@ class GeminiQueryEmbedder:
 
     async def embed_query_async(self, text: str) -> np.ndarray:
         """Embed one search query and return a finite non-zero (DIM,) float32 vector."""
-        vectors = await embed_async(
+        embedded = await embed_async(
             [text],
             task_type="RETRIEVAL_QUERY",
             timeout_s=self._timeout_s,
@@ -184,6 +183,7 @@ class GeminiQueryEmbedder:
             endpoint=self._endpoint,
             transport=self._transport,
         )
+        vectors = embedded.vectors
         if not np.all(np.isfinite(vectors)):
             raise EmbeddingAPIError("Gemini query embedding must be finite")
         vector = row_vectors(vectors)[0]

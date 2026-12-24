@@ -55,6 +55,7 @@ from base.api_contracts.harness.arp.jsonl import (
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
+from base.db.sqlite.schema import SchemaVersionError
 from base.host.env.agent_slices import AgentSlices
 from base.lm.system_note import has_standing_context
 from base.lm.usage.recording import CallRecorder
@@ -243,7 +244,7 @@ class _SessionCalls:
             call = call.model_copy(update={"inbox_id": command.first.inbox_id})
         try:
             self._journal.record(call, None if command is None else command.turn_id)
-        except (OSError, SQLiteError):
+        except (OSError, SQLiteError, SchemaVersionError):
             logger.opt(exception=True).error("Model call {} was not journaled", call.call_id)
         self._output.send(ModelCallFinished(call))
 
@@ -325,7 +326,11 @@ def _prepare(
     for directory in reversed(database.parents[:4]):
         _ = ensure_private_dir(directory)
     MEIVA_HARNESS_DB.ensure(database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S)
-    journal.ensure()
+    try:
+        journal.ensure()
+    except (OSError, SQLiteError, SchemaVersionError):
+        # Calls still reach the Host as events; each one the journal cannot take is logged.
+        logger.opt(exception=True).error("The call journal cannot be opened: {}", journal.database)
     return _Resources(spec, executable, clock, rng, llm, slices, catalog, context_wait_s, calls)
 
 

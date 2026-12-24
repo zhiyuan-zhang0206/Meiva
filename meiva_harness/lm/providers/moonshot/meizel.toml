@@ -1,4 +1,5 @@
 exports = ["provider.py"]
 
 [uses]
+"provider.py" = ["chat.py"]
 "tests" = ["provider.py"]

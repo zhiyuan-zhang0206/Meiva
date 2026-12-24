@@ -17,6 +17,9 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from pydantic import ConfigDict, Field, SkipValidation
 
+from base.lm.usage.reading import UsageReading
+from meiva_harness.lm.usage_reading import reading_kwargs
+
 
 class ScriptedChatModel(BaseChatModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -78,8 +81,8 @@ class ScriptedChatModel(BaseChatModel):
                     "stop_reason": "tool_use" if calls else "end_turn",
                     **reply.response_metadata,
                 },
-                usage_metadata=reply.usage_metadata
-                or {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                additional_kwargs=dict(reply.additional_kwargs)
+                or reading_kwargs(UsageReading(1, 1)),
             )
         )
 

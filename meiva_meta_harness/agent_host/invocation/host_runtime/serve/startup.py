@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -13,7 +14,9 @@ from uuid import UUID
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.harness.arp.jsonl import CommittedTurn
 from base.clock import Clock
+from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     inbound_source,
@@ -21,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
     ProjectedTurnStatus,
     ProjectionGap,
     TurnObservation,
@@ -33,22 +37,36 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     TurnEvidencePlan,
+    external_evidence,
     observed_turn,
     plan_turn_evidence,
+    show_turn,
     write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     delivered_members,
     resolve_members,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    later_turn_place,
+    has_later_turn,
+    mark_published,
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
     record_input_keys,
-    record_projection_gap,
+    unpublished_turns,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
+    settled_inputs_shown_as_waiting,
+    show_settled_inputs,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
+    NotShown,
+    close_open_rows,
+    has_open_row,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import record_projection_gap
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -65,7 +83,6 @@ type ProfileFor = Callable[[UUID, str], RecordProfile | None]
 class ProjectedCommit:
     observation: TurnObservation
     inbox_ids: tuple[int, ...]
-    invalid_visibility: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,37 +98,19 @@ def startup_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...] | None
         return record_input_keys(conn)
 
 
-def _evidence_plan(
-    profile: RecordProfile,
-    observation: TurnObservation,
-    inbox_ids: tuple[int, ...],
-    analyses: RecordAnalysisBatch,
-    input_keys: Callable[[], tuple[str, ...]],
-) -> TurnEvidencePlan:
-    if observation.status is not ProjectedTurnStatus.COMPLETED:
-        return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix")
-    if profile.harness == "meiva":
-        return _meiva_evidence_plan(observation, inbox_ids)
-    return plan_turn_evidence(
-        profile,
-        observation,
-        analyses=analyses,
-        input_keys=input_keys,
-    )
-
-
-def _meiva_evidence_plan(
-    observation: TurnObservation, inbox_ids: tuple[int, ...]
-) -> TurnEvidencePlan:
-    committed = observation.committed
+def meiva_evidence(committed: CommittedTurn | None) -> TurnEvidencePlan:
     if committed is None:
-        raise ValueError("Meiva Harness projection requires committed wire evidence")
-    if any(
+        raise ValueError("The Meiva Harness record does not hold this turn")
+    work = tuple(item for item in committed.items if item.kind != "user_message")
+    return TurnEvidencePlan(work, committed.reply is not None, "naive", committed.reply)
+
+
+def _check_committed_inputs(observation: TurnObservation, inbox_ids: tuple[int, ...]) -> None:
+    committed = observation.committed
+    if committed is not None and any(
         item.inbox_id is not None and item.inbox_id not in inbox_ids for item in committed.inputs
     ):
         raise ValueError("Meiva Harness committed inbox differs from the host delivery")
-    work = tuple(item for item in committed.items if item.kind != "user_message")
-    return TurnEvidencePlan(work, committed.reply is not None, "naive", committed.reply)
 
 
 def _observation_gap(observation: TurnObservation, detail: str, now: datetime) -> ProjectionGap:
@@ -158,10 +157,31 @@ def _already_projected(
     return True
 
 
-def _stage_reply_correction(
-    conn: Connection, writes: HostLocalWrites, agent: UUID, inbox_id: int
+def _correct_reply(
+    writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, *, shown: bool
 ) -> None:
-    inbound = read_inbound_fact(conn, agent, inbox_id)
+    """Ask the Agent once to resend a reply without a valid visibility marker.
+
+    The turn is settled already, so a request that cannot be written waits for the next catch-up.
+    With it, a turn whose rows are `shown` has nothing left to publish."""
+    try:
+        with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+            require_host_runner(hosted)
+            _stage_correction(conn, writes, agent, turn)
+            if shown:
+                _ = mark_published(conn, turn)
+    except Exception:
+        logger.opt(exception=True).error("Turn {} was not asked to resend its reply", turn.turn_key)
+
+
+def _stage_correction(
+    conn: Connection, writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn
+) -> None:
+    inbox_ids = read_projected_turn_inputs(conn, turn.turn_key)
+    # Nobody waits for the reply of a turn that a later one already followed.
+    if not inbox_ids or has_later_turn(conn, turn):
+        return
+    inbound = read_inbound_fact(conn, agent, inbox_ids[-1])
     if inbound is None or sender_class(inbound_source(inbound)) != "user":
         return
     _ = writes.stage_inbound(
@@ -189,36 +209,107 @@ def _commit_projection(
         members = resolve_members(conn, observation)
         if _already_projected(conn, observation, members):
             return None
-        delivered = delivered_members(conn, observation)
-    plan = _evidence_plan(
-        profile,
-        observation,
-        delivered,
-        analyses,
-        partial(_input_keys, writes, agent),
+        if observation.status is ProjectedTurnStatus.COMPLETED:
+            _check_committed_inputs(observation, delivered_members(conn, observation))
+    evidence = plan_turn_evidence(
+        observed_turn(observation),
+        lambda: (
+            meiva_evidence(observation.committed)
+            if profile.harness == "meiva"
+            else external_evidence(
+                profile,
+                observed_turn(observation),
+                observation.input_keys[0] if observation.input_keys else None,
+                analyses=analyses,
+                input_keys=partial(_input_keys, writes, agent),
+            )
+        ),
     )
-    if plan.evidence_error is not None:
-        raise ValueError(plan.evidence_error)
     with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
         if _already_projected(conn, observation, members):
             return None
         require_host_runner(hosted)
-        place = later_turn_place(conn, observation.turn_key, observation.ended_at)
-        _ = write_projection(
-            conn,
-            observation,
-            profile=profile,
-            now=now,
-            work_steps=plan.work_steps,
-            has_reply=plan.has_reply,
-            reply_mode=plan.reply_mode,
-            reply_text=plan.reply_text,
-            before_seq=place,
-        )
-        # Nobody waits for the reply of a turn that a later one already followed.
-        if plan.invalid_visibility and members and place is None:
-            _stage_reply_correction(conn, writes, agent, members[-1])
-    return ProjectedCommit(observation, members, plan.invalid_visibility)
+        shown = write_projection(conn, observation, evidence, now=now)
+    if evidence.invalid_visibility:
+        turn = observed_turn(observation)
+        _correct_reply(writes, agent, turn, shown=not isinstance(shown, NotShown))
+    return ProjectedCommit(observation, members)
+
+
+@contextmanager
+def _between_turns(
+    writes: HostLocalWrites, agent: UUID, publishing: Callable[[], bool]
+) -> Generator[Connection | None]:
+    """A write transaction for rows of the past, or None while a turn runs.
+
+    The row of a turn that begins meanwhile is only written after this transaction."""
+    with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
+        between = hosted.runner is Runner.HOST and not publishing() and read_open_turn(conn) is None
+        yield conn if between else None
+
+
+def _unshown(writes: HostLocalWrites, agent: UUID) -> tuple[bool, tuple[ProjectedTurn, ...]]:
+    """Whether a row shows as open or waiting what may be over, and the turns with something to
+    publish."""
+    with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
+        if hosted.runner is not Runner.HOST:
+            return False, ()
+        unfinished = has_open_row(conn) or bool(settled_inputs_shown_as_waiting(conn))
+        return unfinished, unpublished_turns(conn)
+
+
+def _publish_late(
+    writes: HostLocalWrites,
+    agent: UUID,
+    now: datetime,
+    turn: ProjectedTurn,
+    evidence: TurnEvidencePlan,
+    publishing: Callable[[], bool],
+) -> bool:
+    """Show one turn from evidence read before; False when a turn runs meanwhile."""
+    with _between_turns(writes, agent, publishing) as conn:
+        if conn is None:
+            return False
+        current = read_projected_turn(conn, turn.turn_key)
+        if current is None or current.published or current != turn:
+            return True
+        shown = show_turn(conn, current, evidence, now=now)
+    if evidence.invalid_visibility:
+        _correct_reply(writes, agent, turn, shown=not isinstance(shown, NotShown))
+    return True
+
+
+async def catch_up_timeline(
+    writes: HostLocalWrites,
+    clock: Clock,
+    agent: UUID,
+    evidence_of: Callable[[ProjectedTurn, Callable[[], tuple[str, ...]]], TurnEvidencePlan],
+    publishing: Callable[[], bool],
+) -> bool:
+    """Publish what the recorded turns still lack; whether there was anything.
+
+    Reading a record can be slow, so it holds no transaction. Only the short write needs the time
+    between two turns: when the next one has begun, the rest waits until that ends. What is refused
+    again stays recorded as lacking, so this can run any number of times."""
+    unfinished, turns = await asyncio.to_thread(_unshown, writes, agent)
+    now = clock.now()
+
+    def finish_rows() -> None:
+        with _between_turns(writes, agent, publishing) as conn:
+            if conn is not None:
+                close_open_rows(conn)
+                show_settled_inputs(conn, now)
+
+    if unfinished:
+        await asyncio.to_thread(finish_rows)
+    for turn in turns:
+        read = partial(evidence_of, turn, partial(_input_keys, writes, agent))
+        evidence = await asyncio.to_thread(plan_turn_evidence, turn, read)
+        if not await asyncio.to_thread(
+            _publish_late, writes, agent, now, turn, evidence, publishing
+        ):
+            break
+    return unfinished or bool(turns)
 
 
 def _input_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...]:

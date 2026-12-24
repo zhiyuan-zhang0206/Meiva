@@ -45,6 +45,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import HistoryDump
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity, fixture_workspace
 from meiva_harness.agent.graph.hooks.compact import (
@@ -59,6 +60,7 @@ from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.agent.tests.test_compact import owning_inbox
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -124,7 +126,7 @@ def _sample_messages() -> list[AnyMessage]:
         AIMessage(
             content="",
             tool_calls=[{"name": "execute_code", "args": {"code": "x"}, "id": "c1"}],
-            usage_metadata={"input_tokens": 5, "output_tokens": 1, "total_tokens": 6},
+            additional_kwargs=reading_kwargs(UsageReading(5, 1)),
         ),
         ToolMessage(
             content="ran ok",

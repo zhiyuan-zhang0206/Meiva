@@ -2,6 +2,7 @@ exports = ["call.py", "catalog.py", "http.py", "provider.py", "providers", "test
 
 [purity]
 "__init__.py" = "strict"
+"billed.py" = "strict"
 "catalog.py" = "strict"
 "http.py" = { mode = "off", why = "one authenticated JSON POST against the provider: it builds an httpx client around the transport the caller injected, sends the body, and hands the response to the pure rules in decision_types.py; which status is a failure and what its message says, when a body is not JSON, and when a decoded body is not an object are decided in decision_types.require_success, decision_types.require_json_object, decision_types.not_json_failure and decision_types.transport_failure" }
 "provider.py" = "strict"
@@ -10,5 +11,5 @@ exports = ["call.py", "catalog.py", "http.py", "provider.py", "providers", "test
 [uses]
 "call.py" = ["catalog.py", "usage.py"]
 "catalog.py" = ["provider.py"]
-"providers" = ["call.py", "catalog.py", "http.py", "provider.py", "systemone.py", "tests"]
+"providers" = ["billed.py", "call.py", "catalog.py", "http.py", "provider.py", "systemone.py", "tests"]
 "tests" = ["call.py", "catalog.py", "provider.py", "systemone.py"]

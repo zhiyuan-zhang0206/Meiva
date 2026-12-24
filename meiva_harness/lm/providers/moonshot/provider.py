@@ -37,7 +37,7 @@ _KIMI_EFFORT_LEVELS = ("low", "high", "max")
 # default `max`) rides top-level `reasoning_effort` via `extra_body`.
 # meiva:link meiva_harness/docs/lm/lm/lm.md
 def build(ctx: BuildContext) -> BaseChatModel:
-    from langchain_moonshot import ChatMoonshot
+    from meiva_harness.lm.providers.moonshot.chat import MoonshotChat
 
     api_key = ctx.keys.require("MOONSHOT_API_KEY")
     if ctx.thinking is not None and ctx.thinking.get("type") == "disabled":
@@ -55,7 +55,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
         if ctx.resolved_effort
         else None
     )
-    return ChatMoonshot(
+    return MoonshotChat(
         model=ctx.model,  # type: ignore[call-arg]
         api_key=api_key,  # type: ignore[arg-type]
         stream_usage=True,

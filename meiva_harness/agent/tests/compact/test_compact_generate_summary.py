@@ -14,14 +14,18 @@ from langchain_core.messages import (
 )
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.hooks.compact import COMPACTION_INSTRUCTION, generate_summary
 from meiva_harness.agent.llm import execute_code
+from meiva_harness.agent.llm.errors import LLMStreamCorruptedError, LLMStreamTruncatedError
 from meiva_harness.agent.tests.test_compact import make_fake_llm, pinned_slices
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -39,12 +43,7 @@ async def test_generate_summary_reports_the_compaction_call_as_agent_usage(
 ) -> None:
     response = AIMessage(
         content="a complete summary",
-        usage_metadata={
-            "input_tokens": 1_000,
-            "output_tokens": 100,
-            "total_tokens": 1_100,
-            "input_token_details": {"cache_read": 800},
-        },
+        additional_kwargs=reading_kwargs(UsageReading(1_000, 100, cache_read=800)),
     )
     llm = make_fake_llm(response=response)
     slices = pinned_slices({"llm_model": "deepseek-flash"})
@@ -65,6 +64,57 @@ async def test_generate_summary_reports_the_compaction_call_as_agent_usage(
     [extra] = loguru_records.extras(event="llm_usage")
     assert (extra["model"], extra["usage_kind"]) == ("deepseek-flash", "agent")
     assert (extra["in_total"], extra["out_total"], extra["cache_read"]) == (1_000, 100, 800)
+
+
+async def test_generate_summary_survives_usage_that_cannot_be_priced(
+    model_catalog: ModelCatalog, loguru_records: LogRecords
+) -> None:
+    response = AIMessage(
+        content="a complete summary",
+        additional_kwargs=reading_kwargs(Unpriced("bad_usage", "contradictory token counts")),
+    )
+    summary = await generate_summary(
+        [HumanMessage(content="conversation")],
+        make_fake_llm(response=response),
+        pinned_slices({"llm_model": "deepseek-flash"}),
+        agent_id=agent_uuid(211),
+        catalog=model_catalog,
+        now=_now,
+        inputs=TimestampPolicy.off(),
+    )
+    assert summary == "a complete summary"
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["unpriced"], row["unpriced_cause"]) == (1, "bad_usage")
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "refusal"),
+    [("max_tokens", LLMStreamTruncatedError), ("tool_use", LLMStreamCorruptedError)],
+    ids=["truncated", "corrupt"],
+)
+async def test_a_refused_summary_was_paid_for_and_is_booked_once(
+    stop_reason: str,
+    refusal: type[Exception],
+    model_catalog: ModelCatalog,
+    loguru_records: LogRecords,
+) -> None:
+    response = AIMessage(
+        content="half a summ",
+        response_metadata={"model_provider": "anthropic", "stop_reason": stop_reason},
+        additional_kwargs=reading_kwargs(UsageReading(1_000, 100)),
+    )
+    with pytest.raises(refusal):
+        await generate_summary(
+            [HumanMessage(content="conversation")],
+            make_fake_llm(response=response),
+            pinned_slices({"llm_model": "deepseek-flash"}),
+            agent_id=agent_uuid(211),
+            catalog=model_catalog,
+            now=_now,
+            inputs=TimestampPolicy.off(),
+        )
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["source"], row["in_total"], row["out_total"]) == ("compaction", 1_000, 100)
 
 
 async def test_generate_summary_reuses_conversation_prefix_for_cache():

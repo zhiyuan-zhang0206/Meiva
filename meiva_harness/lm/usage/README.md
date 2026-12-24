@@ -86,16 +86,17 @@ carries the stamp, so the same response cannot be booked twice.
   measured miss; absence is N/A, never an inferred miss.
 - Cache-write counts (`cache_write_5m`, `cache_write_1h`, `cache_write_30m`) are included in `in_total`,
   so they are deducted from ordinary input and priced once.
-- Calls without provider usage metadata are not accounted.
+- What a provider reports about a call never raises. A call it reported nothing about, or whose counts
+  are missing, malformed or contradict each other, is booked with no counts and no cost. `usage_of()` is
+  the one reader of a reply's usage, for prices and for context occupancy alike
+  ([decision](../../../docs/decisions/llm/2026-12-24-pricing-answers-instead-of-raising.md)).
 - For a requested Fast ID, `usage_model()` reads the provider's actual service receipt before pricing:
   OpenAI `fast` / legacy `priority` and Claude `fast` keep the Fast ID; OpenAI `default` / Claude
-  `standard` select the base ID. Missing or unknown receipts raise instead of inventing a premium
-  charge. `model` records the served ID and `requested_model` the selected one.
-- Cache and reasoning counts include LangChain's tier-prefixed detail keys, such as
-  `priority_cache_read` and `priority_reasoning`.
-- `complete=False` in the log line marks a call whose provider did not report both token counts.
-- A call the catalog cannot price is booked with its tokens and no cost, and logs one
-  `llm_usage_unpriced` event with the model, cause and fix. See
+  `standard` select the base ID. A missing or unknown receipt leaves the call unpriced
+  instead of inventing a premium charge. `model` records the served ID and `requested_model` the selected one.
+- An unpriced call's log line carries `unpriced=1` and `unpriced_cause`, and one
+  `llm_usage_unpriced` warning gives the model, the cause, the detail and the reported usage. The
+  Inspector counts it as unpriced. See
   [Cache-write pricing](../../../base/lm/pricing/docs/cache-writes.md).
 
 Key deps: [Language Model Provider Layer](../../docs/lm/lm/lm.md) and

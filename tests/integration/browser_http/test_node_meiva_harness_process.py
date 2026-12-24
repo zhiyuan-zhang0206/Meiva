@@ -108,7 +108,10 @@ class _OpenPage:
 
     def _apply(self, frame: dict[str, JsonValue]) -> None:
         if frame["type"] == "run_state":
-            self.runs.append((frame["run_status"], frame["active_turn_id"] is not None))
+            # A second frame of the same run says when its turn began, once that is known.
+            run = (frame["run_status"], frame["active_turn_id"] is not None)
+            if self.runs[-1:] != [run]:
+                self.runs.append(run)
         elif frame["type"] == "item_upsert":
             row = _OBJECT.validate_python(frame["item"])
             self.rows[str(row["item_id"])] = row

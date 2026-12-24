@@ -217,6 +217,7 @@ def test_native_projection_waits_for_complete_rows_and_rereads_a_replaced_record
     assert isinstance(replacement, BridgeProjection)
     assert replacement.provider_item_id == item.provider_item_id
     assert replacement.item.payload == "A different reply"
+    assert (item.follows, replacement.follows) == (None, None)
 
 
 def _subagent_record_rows(child_id: str) -> list[dict[str, object]]:
@@ -332,6 +333,16 @@ def test_native_projection_includes_subagent_calls_and_outputs(tmp_path: Path) -
     assert child_id in outputs[0].payload
     assert f'Message sent to "{child_id}".' in outputs[1].payload
     assert '"state":"running"' in outputs[2].payload
+
+
+def test_each_native_item_names_the_one_before_it(tmp_path: Path) -> None:
+    record = tmp_path / "record.jsonl"
+    rows = _subagent_record_rows("00000000-0000-4000-8000-00000000f013")
+    _ = record.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    payloads = read_record(AntigravityRecord(record, session_id=_BINDING.native_session_id))
+    items = [payload for payload in payloads if isinstance(payload, BridgeProjection)]
+    assert len(items) > 2
+    assert [item.follows for item in items] == [None, *(item.ref for item in items[:-1])]
 
 
 def test_native_projection_tags_typed_system_notes(tmp_path: Path) -> None:

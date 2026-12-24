@@ -12,13 +12,10 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnFaulted, TurnStarted
-from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.system_note import CONTEXT_WINDOW_KEY_PREFIX
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
-from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn, TurnStop
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
@@ -28,6 +25,7 @@ from meiva_meta_harness.domain.inbox.quiet_notice import is_quiet_notice
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
 from .lane_records import StoppedTurn
+from .live_timeline import TurnView
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +56,13 @@ class SessionDriver(Protocol):
 
     async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
         """Read the record again for inputs that it could not decide about. No session is open."""
+        ...
+
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        """Show what the timeline of `agent` lacks; whether it lacked anything.
+
+        It changes no row while a turn runs or `publishing` says that the lane still adds to one.
+        Nothing may wait for this."""
         ...
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession: ...
@@ -106,13 +111,10 @@ class LiveTurn:
     started: datetime
     keys: set[str] = field(default_factory=set)
     members: dict[int, HostInboundFact] = field(default_factory=dict)
-    work: dict[str, TimelineItem] = field(default_factory=dict)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     # Set once the user stops the turn; done when a crash can no longer resume it.
     stop_saved: asyncio.Future[bool] | None = None
-    steps: ProviderWorkSteps | None = None
-    drafts: ProviderReplyDrafts | None = None
-    stream_revs: dict[str, str] = field(default_factory=dict)
+    view: TurnView | None = None
 
     @property
     def cancelled(self) -> bool:
@@ -215,6 +217,10 @@ class AgentLane:
     session: HarnessSession | None = None
     reader: asyncio.Task[None] | None = None
     projection: asyncio.Task[None] | None = None
+    # Shows what the timeline lacks while no turn runs. `unshown` says that there may be something:
+    # turns or inputs were settled since the last look.
+    catch_up: asyncio.Task[None] | None = None
+    unshown: bool = False
     terminals: deque[Terminal] = field(default_factory=deque)
     lost: set[str] = field(default_factory=set)
     tail_dirty: bool = False
@@ -254,6 +260,13 @@ class AgentLane:
     @property
     def busy(self) -> bool:
         return self.active is not None or self.opening is not None or self.compacting
+
+    @property
+    def publishing(self) -> bool:
+        """Whether an open row on the timeline can still grow: its turn runs, or has ended and its
+        record is not projected yet. An open row without this was left over."""
+        projecting = self.projection is not None and not self.projection.done()
+        return self.active is not None or bool(self.terminals) or projecting
 
     def turn_to_stop(self, selection: str | None) -> StoppedTurn | None:
         """What a stop of `selection` stops; None when that turn is over."""

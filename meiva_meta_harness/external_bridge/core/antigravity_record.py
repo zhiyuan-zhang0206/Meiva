@@ -15,6 +15,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import (
     MAX_BRIDGE_BACKGROUND_ITEMS,
     BridgeBackgroundItem,
+    BridgeItemRef,
     BridgePayload,
     BridgeProjection,
 )
@@ -256,6 +257,7 @@ def _work_timing(draft: TimelineDraft, source_row: FileRow | None) -> tuple[str 
 def _item(
     draft: TimelineDraft,
     *,
+    follows: BridgeItemRef | None,
     subagent_sender: str | None = None,
     source_row: FileRow | None = None,
     media_root: Path | None = None,
@@ -273,6 +275,7 @@ def _item(
     return BridgeProjection(
         provider_turn_id=draft.turn or "native-initial",
         provider_item_id=item_id,
+        follows=follows,
         input_key=input_key if draft.kind is DraftKind.USER_MESSAGE else None,
         item=TimelineItem(
             item_id=item_id,
@@ -565,6 +568,7 @@ class AntigravityRecord:
     background: BackgroundState = field(default_factory=_new_background_state, init=False)
     _command_starts: dict[str, float] = field(default_factory=dict, init=False)
     _last_row_ts: float = field(default=0.0, init=False)
+    _last_item: BridgeItemRef | None = field(default=None, init=False)
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
     _held_inputs: InputHoldBuffer = field(default_factory=InputHoldBuffer, init=False)
@@ -594,6 +598,7 @@ class AntigravityRecord:
         self.background = _new_background_state()
         self._command_starts.clear()
         self._last_row_ts = 0.0
+        self._last_item = None
         self.last_model = None
         self.last_effort = None
         self._held_inputs.clear()
@@ -673,16 +678,19 @@ class AntigravityRecord:
     def _render_ready(
         self, ready: Sequence[ReadyDraft], *, media_root: Path | None
     ) -> list[BridgeProjection]:
-        return [
-            _item(
+        rendered: list[BridgeProjection] = []
+        for entry in ready:
+            item = _item(
                 entry.draft,
+                follows=self._last_item,
                 subagent_sender=entry.subagent_sender,
                 source_row=entry.source_row,
                 media_root=media_root,
                 input_key=entry.desktop_key,
             )
-            for entry in ready
-        ]
+            self._last_item = item.ref
+            rendered.append(item)
+        return rendered
 
     def read(
         self, *, inputs: KnownInputs, live_planner_step: int | None = None

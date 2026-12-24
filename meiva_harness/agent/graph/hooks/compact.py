@@ -42,10 +42,11 @@ from meiva_harness.agent.preparation.prompt.compaction import compact_contract
 from meiva_harness.agent.preparation.question_context import read_agent_open_questions
 from meiva_harness.agent.state import AgentState, CompactState, ContextReset
 from meiva_harness.input_composer.prompt.live import read_compact_doc
-from meiva_harness.lm.attach.context_budget import context_occupancy, resolve_context_budget
+from meiva_harness.lm.attach.context_budget import resolve_context_budget
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
 from meiva_harness.lm.errors import ErrorClass, classify_error, is_retryable_provider_error
 from meiva_harness.messages.kwargs import MeivaMsgType, read_meiva_kwargs
+from meiva_harness.messages.occupancy import context_occupancy
 
 COMPACTION_INSTRUCTION = """Context compaction checkpoint: the conversation above is about to be
 replaced by the summary you write now. Produce it now as plain text — do not
@@ -177,24 +178,26 @@ async def generate_summary(
         )
     )
     compaction_input = [*system_head, *content_msgs, instruction]
-    response = await stream_message(llm, compaction_input, agent=slices, catalog=catalog)
     model = slices.brain.llm_model
-    if isinstance(model, str) and model:
+
+    # meiva:note
+    # The compaction call is an agent's own spend, and the row carries that agent: this
+    # process serves several agents, so the ambient identity is None here and a row that
+    # falls back to it is `unattributed`.
+    async def book(reply: AIMessage) -> None:
         from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
 
-        # meiva:note
-        # The compaction call is an agent's own spend, and the row carries that agent: this
-        # process serves several agents, so the ambient identity is None here and a row that
-        # falls back to it is `unattributed`.
         await asyncio.to_thread(
             log_usage_from_message,
-            response,
+            reply,
             model=model,
             usage_kind="agent",
             options=UsageOptions(for_agent_id=agent_id, source="compaction", stamp_message=True),
             catalog=catalog,
             now=now(),
         )
+
+    response = await stream_message(llm, compaction_input, agent=slices, catalog=catalog, book=book)
     summary = response.text
     closing = closing_request_of(response, instruction)
     if not summary.strip():

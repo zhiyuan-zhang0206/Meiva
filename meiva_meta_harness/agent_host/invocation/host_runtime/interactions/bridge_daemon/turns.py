@@ -71,6 +71,13 @@ def _result(turn: OpenTurn, session_id: str) -> ProjectedTurnResult:
     )
 
 
+def projected_turn_key(binding: BridgeBinding, provider_turn_id: str) -> str:
+    """The key under which the turn is recorded once it is closed."""
+    return result_turn_key(
+        _result(_bridge_turn(binding, provider_turn_id), binding.native_session_id)
+    )
+
+
 def _close(conn: Connection, turn: OpenTurn, status: ProjectedTurnStatus) -> None:
     """Write `turn` as closed. A close already recorded stands, except an interruption."""
     if turn.session_id is None:
@@ -97,13 +104,12 @@ def _close(conn: Connection, turn: OpenTurn, status: ProjectedTurnStatus) -> Non
             ended_at=times[1],
             origin="harness",
         ),
-        status_note=False,
     )
 
 
 def _observe(conn: Connection, binding: BridgeBinding, turn: OpenTurn) -> None:
     """The session is working on `turn`, or its record shows more of it."""
-    key = result_turn_key(_result(turn, binding.native_session_id))
+    key = projected_turn_key(binding, turn.provider_turn_id)
     if read_projected_turn(conn, key) is not None:
         widen_projected_turn(conn, key, turn.started_at, turn.active_at)
         return

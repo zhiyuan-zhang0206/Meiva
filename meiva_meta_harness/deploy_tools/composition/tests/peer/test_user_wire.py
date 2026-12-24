@@ -33,6 +33,7 @@ from base.api_contracts.harness.values import QuestionType, TextQuestion
 from base.daemon.health import RouteHandler
 from base.lm.harness import ContextUsage
 from base.lm.pricing.archive import load_price_book
+from base.lm.usage.reading import UsageReading
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -60,7 +61,8 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
     record_hosted,
     set_runner,
 )
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_usage_row
+from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordedCall
+from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_recorded_call
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse
@@ -147,36 +149,28 @@ def _build_remote_host_relay(
         _ = upsert_usage_rows(
             conn,
             [
-                price_usage_row(
-                    call_id="mini-30m",
-                    turn_inbox_id=1,
-                    occurred_at=_NOW - timedelta(minutes=30),
-                    source="claude_code",
-                    raw_model="claude-sonnet-5-5",
-                    calls=1,
-                    tokens_in=10_000,
-                    tokens_out=1_000,
-                    tokens_reasoning=0,
-                    cache_read=5_000,
-                    cache_write_5m=0,
-                    cache_write_1h=0,
-                    cache_write_30m=0,
+                price_recorded_call(
+                    RecordedCall(
+                        "claude_code",
+                        "mini-30m",
+                        _NOW - timedelta(minutes=30),
+                        "claude-sonnet-5-5",
+                        UsageReading(10_000, 1_000, 0, 5_000),
+                    ),
+                    fallback_model=None,
+                    now=_NOW,
                     prices=prices,
                 ),
-                price_usage_row(
-                    call_id="mini-5h",
-                    turn_inbox_id=2,
-                    occurred_at=_NOW - timedelta(hours=5),
-                    source="codex",
-                    raw_model="gpt-6-sol",
-                    calls=1,
-                    tokens_in=4_000,
-                    tokens_out=500,
-                    tokens_reasoning=0,
-                    cache_read=2_000,
-                    cache_write_5m=0,
-                    cache_write_1h=0,
-                    cache_write_30m=0,
+                price_recorded_call(
+                    RecordedCall(
+                        "codex",
+                        "mini-5h",
+                        _NOW - timedelta(hours=5),
+                        "gpt-6-sol",
+                        UsageReading(4_000, 500, 0, 2_000),
+                    ),
+                    fallback_model=None,
+                    now=_NOW,
                     prices=prices,
                 ),
             ],

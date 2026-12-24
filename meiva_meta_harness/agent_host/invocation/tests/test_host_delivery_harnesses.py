@@ -53,6 +53,7 @@ from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostTool
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    NO_EVIDENCE,
     RecordProfile,
     write_projection,
 )
@@ -294,8 +295,7 @@ async def test_a_failed_input_stays_with_its_turn_when_the_record_folds_it_into_
         operations = {inbox: key for key, inbox in read_inbox_operation_ids(conn).items()}
         keys = (operations[failed], operations[answered])
         fault = observe_faulted_turn(harness, "session", "turn-1", keys[:1], "Quota reached.", now)
-        profile = RecordProfile(harness)
-        _ = write_projection(conn, fault, profile=profile, now=now)
+        _ = write_projection(conn, fault, NO_EVIDENCE, now=now)
         folded = TurnObservation(
             ProjectedTurnResult(
                 harness=harness,
@@ -309,7 +309,7 @@ async def test_a_failed_input_stays_with_its_turn_when_the_record_folds_it_into_
         )
         # A later scan reads the same record turn again.
         for _ in range(2):
-            _ = write_projection(conn, folded, profile=profile, now=now)
+            _ = write_projection(conn, folded, NO_EVIDENCE, now=now)
         assert read_projected_turn_inputs(conn, fault.turn_key) == (failed,)
         assert read_projected_turn_inputs(conn, folded.turn_key) == (answered,)
         assert resolve_members(conn, fault) == (failed,)

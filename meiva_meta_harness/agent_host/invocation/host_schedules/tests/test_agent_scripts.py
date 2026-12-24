@@ -161,9 +161,9 @@ def test_a_script_that_cannot_start_wakes_the_owner_once(rig: Rig) -> None:
 
 def test_a_notice_that_was_not_taken_is_sent_at_the_next_failure(rig: Rig) -> None:
     row = rig.engine.create(OWNER, _script(_BAD))
-    rig.sink.refuse = True
+    rig.sink.failing[OWNER] = OSError("the inbox is locked")
     _ = _settle(rig, row.id)
-    rig.sink.refuse = False
+    rig.sink.failing.clear()
     _ = _next_round(rig, row.id)
     assert len(rig.sink.sent) == 1
 

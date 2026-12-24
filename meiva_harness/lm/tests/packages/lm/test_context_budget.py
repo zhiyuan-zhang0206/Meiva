@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from meiva_harness.lm.attach.context_budget import (
     UnknownModelWindowError,
-    latest_input_tokens,
     resolve_context_budget,
 )
 from meiva_harness.lm.catalog import ModelCatalog
@@ -59,19 +57,3 @@ def test_unknown_model_raises(*, model_catalog: ModelCatalog) -> None:
             "no-such-model",
             catalog=model_catalog,
         )
-
-
-def test_latest_input_tokens_reads_most_recent_usage() -> None:
-    messages = [
-        SystemMessage(content="sys"),
-        AIMessage(
-            content="a",
-            usage_metadata={"input_tokens": 100, "output_tokens": 5, "total_tokens": 105},
-        ),
-        HumanMessage(content="hi"),
-        AIMessage(
-            content="b",
-            usage_metadata={"input_tokens": 250, "output_tokens": 9, "total_tokens": 259},
-        ),
-    ]
-    assert latest_input_tokens(messages) == 250

@@ -31,6 +31,7 @@ from langgraph.runtime import Runtime
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity
@@ -39,6 +40,7 @@ from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -91,7 +93,7 @@ async def test_generate_summary_remembers_the_call_that_produced_it() -> None:
     slices = fixture_slices(None, default_reader=defaults())
     response = AIMessage(
         content="a synthetic summary",
-        usage_metadata={"input_tokens": 4321, "output_tokens": 9, "total_tokens": 4330},
+        additional_kwargs=reading_kwargs(UsageReading(4321, 9)),
         response_metadata={"model_name": "m1"},
     )
     summary = await generate_summary(

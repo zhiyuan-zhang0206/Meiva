@@ -215,13 +215,19 @@ async def test_invalid_responses_preserve_billed_usage(
     assert usage["cost_usd"] == 0
 
 
-@pytest.mark.parametrize("usage", [{}, {"input_tokens": True}])
-async def test_missing_usage_is_never_invented(usage: object, loguru_records: LogRecords) -> None:
+@pytest.mark.parametrize("usage", [{}, {"input_tokens": True}, {"input_tokens": -1}])
+async def test_unreadable_usage_keeps_the_answer_and_is_booked_unpriced(
+    usage: object, loguru_records: LogRecords
+) -> None:
     response = body()
     response["usage"] = usage
-    with pytest.raises(DecisionResponseError, match=r"usage\.input_tokens"):
-        await call(httpx.MockTransport(lambda _: httpx.Response(200, json=response)))
-    assert not loguru_records.extras(event="llm_usage")
+    decisions = await call(httpx.MockTransport(lambda _: httpx.Response(200, json=response)))
+    assert set(decisions) == set(QUESTIONS)
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["unpriced"], row["unpriced_cause"]) == (1, "bad_usage")
+    assert "cost_usd" not in row
+    [warning] = loguru_records.extras(event="llm_usage_unpriced", level="WARNING")
+    assert repr(usage) in str(warning["detail"])
 
 
 @pytest.mark.parametrize("mode", ["unsupported", "choice_cap"])

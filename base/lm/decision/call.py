@@ -31,6 +31,7 @@ from base.lm.decision_types import (
     estimate_tokens,
     question_text,
 )
+from base.lm.pricing import Unpriced
 from base.lm.provider_keys import MissingProviderKeyError, ProviderKeys
 
 from .catalog import DecisionCatalog
@@ -80,7 +81,7 @@ async def decide(
 
     started = time.monotonic()
 
-    async def log_usage(input_tokens: int) -> None:
+    async def log_usage(input_tokens: int | Unpriced) -> None:
         await asyncio.to_thread(
             log_decision_usage,
             model,

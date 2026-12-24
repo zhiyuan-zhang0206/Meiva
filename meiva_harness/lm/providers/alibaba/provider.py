@@ -85,7 +85,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     # stream_usage sends `stream_options.include_usage`, without which the
     # stream carries no final usage frame — and DashScope reports its implicit
     # context-cache hits in that frame's `prompt_tokens_details.cached_tokens`,
-    # which langchain-openai maps onto usage_metadata's `cache_read` and the
+    # which the usage reading keeps as `cache_read` and the
     # cost ledger prices at the plugin's cache_read rate. Verified live
     # 2026-08-20 on both registered models: the streamed terminal frame does
     # carry the details object (cold call cached_tokens 0; warm repeat of a

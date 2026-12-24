@@ -45,6 +45,7 @@ class MeivaUsage(TypedDict, total=False):
     price_write_1h: float
     price_write_30m: float
     unpriced: int
+    unpriced_cause: str
 
 
 class MeivaMessageKwargs(TypedDict, total=False):

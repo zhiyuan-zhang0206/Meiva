@@ -33,8 +33,8 @@ from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph._shared import require_meiva_harness
 from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm
-from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message
 from meiva_harness.agent.graph.llm_stream.chunk import validate_stop_reason as validate_stop_reason
+from meiva_harness.agent.graph.llm_stream.stream import settle_stream
 from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.graph.tool_calls import code_from_args
 from meiva_harness.agent.llm.errors import (
@@ -87,9 +87,9 @@ def _raise_retry_budget_exhausted(attempt: int, policy: RetryPolicy) -> NoReturn
 async def _finalize_turn_observability(
     agent_id: UUID,
     final_msg: AIMessage,
+    *,
     handler: StreamObserver,
     model: str,
-    *,
     non_human_wake: bool,
     catalog: ModelCatalog,
     now: datetime,
@@ -353,45 +353,45 @@ async def _llm_node_impl(
     if ctx.observe_context is not None:
         ctx.observe_context(messages)
 
-    cancelled_cmd = await race_stream_vs_cancel(
-        ctx,
-        agent_id,
-        stream_llm(
-            llm,
-            messages,
-            chunks=chunks,
-            handler=handler,
-            agent=ctx.require_agent(),
-            catalog=require_model_catalog(ctx.require_catalog()),
-            monotonic=time.monotonic,
-        ),
-        handler,
-    )
-    if cancelled_cmd is not None:
-        return cancelled_cmd
+    catalog = require_model_catalog(ctx.require_catalog())
 
-    if not chunks:
+    async def book(reply: AIMessage) -> None:
+        await _finalize_turn_observability(
+            agent_id,
+            reply,
+            handler=handler,
+            model=ctx.require_agent().brain.llm_model,
+            non_human_wake=state.non_human_wake,
+            catalog=catalog,
+            now=ctx.require_clock().now(),
+        )
+
+    streaming = stream_llm(
+        llm,
+        messages,
+        chunks=chunks,
+        handler=handler,
+        agent=ctx.require_agent(),
+        catalog=catalog,
+        monotonic=time.monotonic,
+    )
+    final_msg = await race_stream_vs_cancel(
+        ctx, agent_id, settle_stream(streaming, chunks, book=book, catalog=catalog)
+    )
+    if isinstance(final_msg, Command):
+        return final_msg
+    if final_msg is None:
         empty_kw = {"meiva_non_human_wake": True} if state.non_human_wake else {}
         return Command[LlmGoto](
             update={"messages": [AIMessage(content="", additional_kwargs=empty_kw)]},
             goto=EXEC,
         )
-    final_msg = assemble_final_message(chunks, catalog=require_model_catalog(ctx.require_catalog()))
     final_msg.id = message_id
 
     text = final_msg.text
     if text:
         logger.info("[text] {body}", event="text", body=text)
     ctx.turn_progress.mark(agent_id)
-    await _finalize_turn_observability(
-        agent_id,
-        final_msg,
-        handler,
-        ctx.require_agent().brain.llm_model,
-        non_human_wake=state.non_human_wake,
-        catalog=require_model_catalog(ctx.require_catalog()),
-        now=ctx.require_clock().now(),
-    )
     if ctx.observe_message is not None:
         ctx.observe_message(message_id, final_msg)
 

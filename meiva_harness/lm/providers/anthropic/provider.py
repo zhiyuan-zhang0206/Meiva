@@ -38,9 +38,9 @@ from meiva_harness.lm.providers.anthropic.models import MODELS
 _CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET = 8192
 
 
-def served_speed(metadata: Mapping[str, object]) -> InferenceSpeed:
-    """Parse the actual speed retained from Anthropic usage by the adapter."""
-    return InferenceSpeed(metadata.get("speed"))
+def served_speed(service: str | None) -> InferenceSpeed | None:
+    """The `speed` Anthropic reports in its usage."""
+    return next((speed for speed in InferenceSpeed if speed == service), None)
 
 
 def claude_extended_thinking_kwarg(
@@ -233,9 +233,6 @@ def build(ctx: BuildContext) -> BaseChatModel:
         wire_thinking = dict(thinking) if thinking is not None else {"type": "adaptive"}
         wire_thinking.setdefault("display", "summarized")
 
-    # ThinkingTokensChatAnthropic subclasses ChatAnthropic to also surface
-    # thinking_tokens in usage_metadata.output_token_details (the base
-    # _create_usage_metadata drops them). Same __init__ signature.
     # cache_control enables Anthropic prompt caching — the system prompt and
     # eligible message blocks get cached server-side for `ctx.cache_ttl`,
     # reducing input token cost and latency on repeated turns.

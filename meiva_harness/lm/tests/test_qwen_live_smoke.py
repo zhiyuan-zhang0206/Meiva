@@ -87,9 +87,11 @@ from langchain_core.messages import (
 
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.content import content_blocks, message_addl_kwargs, message_content
 from meiva_harness.lm.factory import build_chat_model
+from meiva_harness.lm.usage_reading import usage_of
 
 # All three registered Qwen models — the vendor could revise any of them
 # independently, and the two facts below were measured on the first two. For
@@ -117,7 +119,7 @@ def _stream(
     """Stream one turn and accumulate it exactly as `meiva_harness/agent/graph/llm/node.py` does.
 
     Chunk accumulation followed by `message_chunk_to_message` is what preserves
-    usage_metadata on the committed message — reproducing it here is the point,
+    the usage reading on the committed message — reproducing it here is the point,
     since fact 2 is specifically about the streamed terminal frame.
     """
     llm = build_chat_model(
@@ -159,9 +161,14 @@ def _reasoning_text(msg: AIMessage) -> str:
     return "".join(parts)
 
 
+def _reading(msg: AIMessage) -> UsageReading:
+    reading = usage_of(msg)
+    assert isinstance(reading, UsageReading), reading
+    return reading
+
+
 def _reasoning_tokens(msg: AIMessage) -> int:
-    details = (msg.usage_metadata or {}).get("output_token_details") or {}
-    return int(details.get("reasoning", 0))
+    return _reading(msg).tokens_reasoning
 
 
 @pytest.mark.parametrize("model", _MODELS)
@@ -220,7 +227,7 @@ def test_streamed_usage_frame_carries_the_implicit_cache_hit(
         thinking_disabled=True,
         model_catalog=model_catalog,
     )
-    assert (first.usage_metadata or {}).get("input_tokens", 0) > 1024, (
+    assert _reading(first).tokens_in > 1024, (
         f"{model}: prefix did not clear the minimum cacheable length"
     )
 
@@ -230,13 +237,13 @@ def test_streamed_usage_frame_carries_the_implicit_cache_hit(
         thinking_disabled=True,
         model_catalog=model_catalog,
     )
-    details = (second.usage_metadata or {}).get("input_token_details") or {}
-    assert "cache_read" in details, (
+    cache_read = _reading(second).cache_read
+    assert cache_read is not None, (
         f"{model}: the streamed terminal usage frame carried no cache_read — "
         "DashScope's prompt_tokens_details.cached_tokens does not survive the "
         "streaming path, so every turn is billing as a full cache miss"
     )
-    assert int(details["cache_read"]) > 0, (
+    assert cache_read > 0, (
         f"{model}: cache_read present but zero on an identical repeated prefix — "
         "either the implicit cache did not hit (re-run once) or it is not reported"
     )

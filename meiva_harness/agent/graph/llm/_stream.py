@@ -56,7 +56,8 @@ async def stream_llm(
     """Bind tools, stream the complete prefix and stamp latency/decode timing.
 
     Keep the existing SystemMessage byte-stable for provider implicit caching.
-    Empty streams have no decode window.
+    Empty streams have no decode window. A completed stream also closes the observer's last block;
+    a cancelled or failed one is discarded whole.
     """
     call_started = monotonic()
     runnable = llm.bind_tools([execute_code])
@@ -65,3 +66,4 @@ async def stream_llm(
     )
     handler.llm_latency_ms = milliseconds_between(call_started, monotonic())
     handler.llm_decode_ms = decode_window_ms(first_ts, last_ts)
+    handler.finish()

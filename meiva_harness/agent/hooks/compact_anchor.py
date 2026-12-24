@@ -5,9 +5,11 @@ from __future__ import annotations
 from langchain_core.messages import AIMessage, HumanMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.lm.pricing import Unpriced
 from base.lm.prompt_tags import CONTEXT_SUMMARY_TAG
 from meiva_harness.agent.messages import COMPACT_SUMMARY_HEADER
 from meiva_harness.history.closing_request import ClosingRequest
+from meiva_harness.lm.usage_reading import usage_of
 
 
 class SummaryText(str):
@@ -27,16 +29,16 @@ class SummaryText(str):
 
 def closing_request_of(response: AIMessage, instruction: HumanMessage) -> ClosingRequest | None:
     """The compaction call's provider-reported input, as the anchor of the segment it read.
-    None when the provider reported no usage."""
+    None when the provider reported no readable usage."""
     from meiva_harness.messages.token_estimate import estimate_message_tokens
 
-    usage = response.usage_metadata
-    if not usage or not usage.get("input_tokens"):
+    usage = usage_of(response)
+    if isinstance(usage, Unpriced):
         return None
     meta = response.response_metadata
     model = meta.get("model_name") or meta.get("model")
     return ClosingRequest(
-        input_tokens=usage["input_tokens"],
+        input_tokens=usage.tokens_in,
         extra_tokens=round(estimate_message_tokens(instruction)),
         model=model if isinstance(model, str) and model else None,
     )

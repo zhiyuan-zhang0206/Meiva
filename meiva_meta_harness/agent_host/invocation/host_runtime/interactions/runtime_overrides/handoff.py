@@ -1,7 +1,7 @@
 import asyncio
 import json
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
@@ -20,8 +20,9 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemMeta,
 )
 from base.api_contracts.harness.arp.jsonl import OpeningNote
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_of
 from base.lm.system_note import wrap_system_note
+from base.log import logger
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
@@ -47,8 +48,6 @@ from ...capabilities.user.contracts import (
 )
 from ...config import AgentConfig
 from ..questions import HostQuestions
-
-_SCAN_ROWS = 32
 
 
 class _HandoffPayload(TypedDict):
@@ -105,101 +104,98 @@ def _handoff_facts(
     )
 
 
-def _recent_exchanges_sync(reader: ProjectionReader, agent: UUID) -> tuple[HumanExchange, ...]:
+@dataclass(frozen=True, slots=True)
+class _ScannedRow:
+    """A row of the conversation: a message to the Agent, or what the user saw of its answer."""
+
+    seq: int
+    inbox_id: int | None
+    human: str | None
+    reply: str | None
+
+
+def _scanned_row(row: object) -> _ScannedRow:
+    match row:
+        case (
+            int() as seq,
+            str() as kind,
+            (str() | None) as source,
+            str() as payload,
+            str() as body_state,
+            (int() | None) as inbox_id,
+            str() as meta_json,
+        ):
+            pass
+        case _:
+            raise ValueError("Malformed timeline row during handoff scan")
+    if kind == TimelineItemKind.USER_MESSAGE.value:
+        return _ScannedRow(seq, inbox_id, payload, None)
+    if body_state == TimelineBodyState.UNAVAILABLE.value:
+        return _ScannedRow(seq, inbox_id, None, None)
+    meta = TimelineItemMeta.model_validate_json(meta_json)
+    vis = evaluate_assistant_payload_visibility(
+        payload,
+        reply_mode=meta.reply_mode,
+        non_human_wake=bool(meta.non_human_wake),
+        explicit_visibility=bool(meta.explicit_visibility),
+        source=source,
+    )
+    return _ScannedRow(seq, inbox_id, None, vis.display_text if vis.user_facing else None)
+
+
+def _scan(conn: Connection) -> Iterator[object]:
+    """The rows of the conversation with the user, newest first."""
+    yield from conn.execute(
+        """
+        SELECT seq, kind, source, payload, body_state, inbox_id, meta_json
+        FROM timeline_items
+        WHERE ((kind = 'user_message' AND status != 'pending') OR kind = 'assistant_message')
+          AND NOT EXISTS (
+              SELECT 1 FROM host_projected_turns t
+              WHERE t.turn_key = timeline_items.turn_id AND t.origin = 'harness'
+          )
+        ORDER BY seq DESC
+        """
+    )
+
+
+def _recent_exchanges(
+    reader: ProjectionReader, agent: UUID
+) -> tuple[tuple[HumanExchange, ...], int]:
+    """The last exchanges, oldest first, and how many of their rows cannot be read.
+
+    The timeline only shows what happened, so a row that cannot be read does not stop the switch."""
     exchanges: list[HumanExchange] = []
-    pending_reply: str | None = None
-    before_seq: int | None = None
+    unreadable = 0
+    reply: str | None = None
     with reader.writes.local_turn_transaction(agent, write=False) as (conn, _):
-        while len(exchanges) < RECENT_EXCHANGES:
-            if before_seq is None:
-                rows = object_sequence(
-                    conn.execute(
-                        """
-                        SELECT seq, kind, source, payload, body_state, inbox_id, meta_json
-                        FROM timeline_items
-                        WHERE ((kind = 'user_message' AND status != 'pending') OR kind = 'assistant_message')
-                          AND NOT EXISTS (
-                              SELECT 1 FROM host_projected_turns t
-                              WHERE t.turn_key = timeline_items.turn_id AND t.origin = 'harness'
-                          )
-                        ORDER BY seq DESC
-                        LIMIT ?
-                        """,
-                        (_SCAN_ROWS,),
-                    ).fetchall()
-                )
-            else:
-                rows = object_sequence(
-                    conn.execute(
-                        """
-                        SELECT seq, kind, source, payload, body_state, inbox_id, meta_json
-                        FROM timeline_items
-                        WHERE seq < ?
-                          AND ((kind = 'user_message' AND status != 'pending') OR kind = 'assistant_message')
-                          AND NOT EXISTS (
-                              SELECT 1 FROM host_projected_turns t
-                              WHERE t.turn_key = timeline_items.turn_id AND t.origin = 'harness'
-                          )
-                        ORDER BY seq DESC
-                        LIMIT ?
-                        """,
-                        (before_seq, _SCAN_ROWS),
-                    ).fetchall()
-                )
-            if not rows:
+        for raw in _scan(conn):
+            try:
+                row = _scanned_row(raw)
+            except ValueError:
+                logger.opt(exception=True).error("The handoff of agent {} leaves out a row", agent)
+                unreadable += 1
+                continue
+            if row.human is None:
+                reply = row.reply if reply is None else reply
+                continue
+            number = row.seq if row.inbox_id is None else row.inbox_id
+            exchanges.append(HumanExchange(number, row.human, reply))
+            reply = None
+            if len(exchanges) == RECENT_EXCHANGES:
                 break
-            for row in rows:
-                match row:
-                    case (
-                        int() as seq,
-                        str() as kind,
-                        (str() | None) as source,
-                        str() as payload,
-                        str() as body_state,
-                        (int() | None) as inbox_id,
-                        str() as meta_json,
-                    ):
-                        before_seq = seq
-                    case _:
-                        raise ValueError("Malformed timeline row during handoff scan")
-                if (
-                    kind == TimelineItemKind.ASSISTANT_MESSAGE.value
-                    and body_state != TimelineBodyState.UNAVAILABLE.value
-                    and pending_reply is None
-                ):
-                    meta = TimelineItemMeta.model_validate_json(meta_json)
-                    vis = evaluate_assistant_payload_visibility(
-                        payload,
-                        reply_mode=meta.reply_mode,
-                        non_human_wake=bool(meta.non_human_wake),
-                        explicit_visibility=bool(meta.explicit_visibility),
-                        source=source,
-                    )
-                    if vis.user_facing:
-                        pending_reply = vis.display_text
-                    continue
-                if kind == TimelineItemKind.USER_MESSAGE.value:
-                    exchange_id = inbox_id if inbox_id is not None else seq
-                    exchanges.append(HumanExchange(exchange_id, payload, pending_reply))
-                    pending_reply = None
-                    if len(exchanges) == RECENT_EXCHANGES:
-                        break
-            if len(rows) < _SCAN_ROWS:
-                break
-    return tuple(reversed(exchanges))
-
-
-async def _recent_exchanges(reader: ProjectionReader, agent: UUID) -> tuple[HumanExchange, ...]:
-    return await asyncio.to_thread(_recent_exchanges_sync, reader, agent)
+    return tuple(reversed(exchanges)), unreadable
 
 
 async def prepare_handoff(
     reader: ProjectionReader, agent: UUID, transition: HarnessTransition, letter: str | None
 ) -> InboundRequest:
     facts = await asyncio.to_thread(_handoff_facts, reader, agent, transition, letter)
-    exchanges = await _recent_exchanges(reader, agent)
+    exchanges, unreadable = await asyncio.to_thread(_recent_exchanges, reader, agent)
     notes = handoff_notes(
-        replace(facts, exchanges=exchanges), now=reader.now(), inputs=TimestampPolicy.off()
+        replace(facts, exchanges=exchanges, unreadable=unreadable),
+        now=reader.now(),
+        inputs=TimestampPolicy.off(),
     )
     identity = f"{facts.before.value}:{facts.after.value}:{transition.decided_at.isoformat()}:{facts.reason}"
     return InboundRequest(

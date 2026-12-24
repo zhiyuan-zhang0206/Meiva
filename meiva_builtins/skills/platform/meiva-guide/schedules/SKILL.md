@@ -40,7 +40,9 @@ if not seen.exists() or seen.read_text() != latest:
 
 ## Choose a trigger
 
-- `at(aware_datetime, ...)`: one fire.
+- `at(aware_datetime, ...)`: one fire. If it fails, it is tried again for 24 hours after its time,
+  at most 30 minutes apart, and arrives once. Until then `last_error` says why and when the next
+  try is.
 - `cron("0 3 * * *", ...)`: wall-clock cadence; `timezone` (an IANA name) defaults
   to your host's system timezone.
 - `every(60, ...)`: fixed interval of at least 30 seconds.
@@ -106,7 +108,8 @@ meiva.schedules.cancel(poll.id)
 `meiva.schedules.list()` and `get(id)` return the calling agent's own durable schedule
 state. `enable(id)` resumes future fires; `disable(id)` stops them; `cancel(id)` ends
 the schedule; `run_now(id)` runs the script or delivers the message immediately. An unknown id
-raises `LookupError`. Inspect `last_error` and the status before claiming the
+raises `LookupError`. When a schedule of yours starts to fail, or a one-shot is refused or given up,
+you are woken once; `enable(id)` sends a one-shot that is over again at once. Inspect `last_error` and the status before claiming the
 work succeeded; for a script also read `schedules/<id>/latest.log`.
 
 ## CLI

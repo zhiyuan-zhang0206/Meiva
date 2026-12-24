@@ -14,6 +14,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
     MessageNotDeliveredError,
+    MessageRefusedError,
     NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
@@ -179,7 +180,9 @@ class AgentMessageDelivery:
                 raise OperationKeyConflictError(
                     "operation key already identifies a different agent message"
                 ) from error
-            raise MessageNotDeliveredError(
+            # 503 is the one refusal about the Host's or the Agent's state, not about the message.
+            refused = MessageNotDeliveredError if error.status == 503 else MessageRefusedError
+            raise refused(
                 f"Not delivered: Host {home.node} refused the message: {error.reason or error}."
             ) from error
         except (ConnectionError, PeerContractError) as error:

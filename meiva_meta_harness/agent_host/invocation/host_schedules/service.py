@@ -31,7 +31,6 @@ from .contracts import (
     HostScheduleTarget,
     RouteAnswer,
     ScheduleConflictError,
-    creator_uuid_of,
     dump_runs_json,
     entry_of,
     error_reply,
@@ -40,7 +39,7 @@ from .contracts import (
     run_view_of,
 )
 from .engine import HostScheduleEngine, ScheduleScope
-from .store import ScheduleRow
+from .store import ScheduleRow, creator_uuid_of
 
 
 class SchedulePeers(Protocol):

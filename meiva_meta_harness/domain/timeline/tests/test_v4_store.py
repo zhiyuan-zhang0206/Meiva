@@ -504,6 +504,25 @@ def test_recent_conversation_is_the_delivered_dialogue_newest_first() -> None:
     conn.close()
 
 
+def test_a_row_that_cannot_be_read_is_left_out_of_the_conversation() -> None:
+    conn, store = _open_v4_db(), TimelineStoreV4()
+    _ = conn.execute("BEGIN")
+    for name in ("first", "second"):
+        reply = TimelineItemWrite(
+            name, TimelineItemKind.ASSISTANT_MESSAGE, TimelineItemStatus.COMPLETED, name
+        )
+        _ = store.append_item(conn, reply)
+    _ = conn.execute(
+        """UPDATE timeline_items SET meta_json = '{"reply_mode": "unknown"}' """
+        "WHERE item_id = 'second'"
+    )
+    assert [item.payload for item in store.recent_conversation(conn, limit=5)] == ["first"]
+    latest = store.latest_assistant_message(conn, user_facing_only=False)
+    assert latest is not None and latest.payload == "first"
+    _ = conn.execute("COMMIT")
+    conn.close()
+
+
 def test_move_before_shifts_the_rows_in_between_and_what_was_seen() -> None:
     conn, store = _open_v4_db(), TimelineStoreV4()
     conn.execute("BEGIN")

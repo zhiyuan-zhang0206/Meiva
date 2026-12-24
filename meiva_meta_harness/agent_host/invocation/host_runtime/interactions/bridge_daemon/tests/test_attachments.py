@@ -331,6 +331,7 @@ async def test_a_recorded_input_joins_its_row_whatever_its_attachments_look_like
             BridgeProjection(
                 provider_turn_id=f"t{turn}",
                 provider_item_id=f"i{turn}",
+                follows=None,
                 input_key=item.operation_id,
                 item=TimelineItem(
                     item_id=f"i{turn}",
