@@ -27,6 +27,9 @@ further on (context occupancy, the compaction anchor) each took the stored figur
   passes on the rest. It joins the parts as the protocol means them (Anthropic's start and delta, the last
   report of the others), reads them once, and `BilledChat` keeps the reading on the reply. LangChain's
   `usage_metadata` stays empty and nothing reads it. A malformed reply still fails.
+- Only the final report counts, with the service receipt beside it. If more of the reply follows a report, or a
+  Fast call's final receipt is absent or malformed, the call is unpriced: earlier frames are not evidence of
+  what was billed.
 - The input and the output count must each be given. The provider's total is not read, because vendors differ
   in what it includes. What else a protocol may leave out is listed in `usage_frames.py` with its evidence.
 - The occupancy is the newest reading, plus an estimate of what was added since when later replies have none.

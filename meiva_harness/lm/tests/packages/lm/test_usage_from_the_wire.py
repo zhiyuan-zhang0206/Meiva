@@ -438,6 +438,69 @@ async def test_an_anthropic_speed_is_joined_like_the_counts(
     assert billed == served or (served is None and isinstance(billed, Unpriced))
 
 
+def _then(body: object, *events: Mapping[str, object]) -> str:
+    """`body` with `events` after everything it says about usage."""
+    text = str(body)
+    end = text.rfind("event: message_stop")
+    end = text.rfind("data: [DONE]") if end < 0 else end
+    end = len(text) if end < 0 else end
+    return text[:end] + _sse(*events) + text[end:]
+
+
+_MORE_CHAT = {"id": "c1", "created": 1, "model": "m", "object": "chat.completion.chunk"}
+_MORE_RESPONSES = {
+    "type": "response.output_text.delta",
+    "item_id": "i1",
+    "output_index": 0,
+    "content_index": 0,
+    "sequence_number": 3,
+}
+
+
+@pytest.mark.parametrize(
+    ("model", "body", "event", "more"),
+    [
+        (
+            "qwen3.8-max",
+            _chat(_COUNTED, True),
+            {**_MORE_CHAT, "choices": [{"index": 0, "delta": {"content": " on"}}]},
+            True,
+        ),
+        (
+            "qwen3.8-max",
+            _chat(_COUNTED, True),
+            {
+                **_MORE_CHAT,
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}],
+            },
+            False,
+        ),
+        ("gpt-6.1-sol", _responses(_READ, True), {**_MORE_RESPONSES, "delta": " on"}, True),
+        (
+            "claude-opus-5-6",
+            _anthropic(_READ, True),
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": " on"},
+            },
+            True,
+        ),
+    ],
+    ids=["chat", "chat without content", "responses", "anthropic"],
+)
+async def test_a_report_the_reply_went_on_after_is_not_final(
+    model: str,
+    body: object,
+    event: Mapping[str, object],
+    more: bool,
+    model_catalog: ModelCatalog,
+) -> None:
+    llm = _answering(model, model_catalog, _then(body, event), stream=True)
+    reading = usage_of(await _reply(llm, stream=True))
+    assert reading == UsageReading(100, 10) if not more else isinstance(reading, Unpriced)
+
+
 @pytest.mark.parametrize("model", [*_CHAT, *_RESPONSES, *_ANTHROPIC])
 @pytest.mark.parametrize("stream", [True, False])
 def test_a_synchronous_call_is_read_too(
@@ -551,11 +614,12 @@ async def test_a_gemini_report_is_read_as_google_means_it(
     [
         ([{"promptTokenCount": 100}, _GEMINI_COUNTED], UsageReading(100, 10, cache_read=0)),
         ([_GEMINI_COUNTED, "bad", _GEMINI_COUNTED], UsageReading(100, 10, cache_read=0)),
-        ([_GEMINI_COUNTED, None], UsageReading(100, 10, cache_read=0)),
+        ([None, _GEMINI_COUNTED], UsageReading(100, 10, cache_read=0)),
+        ([_GEMINI_COUNTED, None], None),
         ([_GEMINI_COUNTED, "bad"], None),
     ],
 )
-async def test_the_last_report_of_a_gemini_stream_counts(
+async def test_the_last_report_of_a_gemini_stream_counts_when_no_text_follows_it(
     reports: list[object],
     expected: UsageReading | None,
     model_catalog: ModelCatalog,
