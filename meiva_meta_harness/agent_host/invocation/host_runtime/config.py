@@ -173,6 +173,7 @@ class NodeConfig(StrictJSON):
     )
     enable_sdk: bool = False
     harness_skip_permissions: bool = False
+    # How soon a side service that failed is started again; each further failure doubles it.
     poll_s: PositiveSeconds = 1.0
     external_mcp_issuer_url: str | None = None
     external_mcp_allow_fake_ip_webhooks: bool = False

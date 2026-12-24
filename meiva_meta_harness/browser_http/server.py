@@ -4,7 +4,6 @@ import json
 import logging
 import socket
 from collections.abc import Callable, Generator, Mapping
-from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from functools import partial
 from ipaddress import ip_address
@@ -246,11 +245,11 @@ def build_browser_listener_app(
     )
 
 
-async def maybe_start_browser_server(
-    tasks: asyncio.TaskGroup,
-    listeners: AsyncExitStack,
-    browser: BrowserListenerConfig | None,
+async def serve_browser(
+    browser: BrowserListenerConfig,
     routes: Mapping[tuple[str, str], RouteHandler],
+    stop: asyncio.Event,
+    ready: Callable[[], None],
     *,
     mcp_router: APIRouter,
     clock: Clock,
@@ -259,8 +258,8 @@ async def maybe_start_browser_server(
     open_file: OpenFileStream | None = None,
     local_mcp_router: APIRouter | None = None,
 ) -> None:
-    if browser is None:
-        return
+    """Listen for browsers until `stop`, and call `ready` once the port is open. Raises when the
+    port cannot be opened or the server ends by itself; calling it again starts a new one."""
     build = partial(
         build_browser_listener_app,
         browser,
@@ -285,13 +284,19 @@ async def maybe_start_browser_server(
         log_level="warning",
     )
     server = EmbeddedUvicornServer(config)
-    task = tasks.create_task(server.serve(), name=f"agent_host_browser_http:{browser.port}")
-    while not server.started:
+    task = asyncio.create_task(server.serve(), name=f"agent_host_browser_http:{browser.port}")
+    stopping = asyncio.create_task(stop.wait())
+    try:
+        while not server.started and not task.done():
+            await asyncio.sleep(0.01)
+        if not task.done():
+            _log.info("Agent Host browser HTTP ready on %s:%s", browser.host, browser.port)
+            ready()
+            _ = await asyncio.wait((task, stopping), return_when=asyncio.FIRST_COMPLETED)
         if task.done():
             await task
-            raise RuntimeError(
-                f"Browser HTTP listener failed to bind {browser.host}:{browser.port}"
-            )
-        await asyncio.sleep(0.01)
-    _ = listeners.push_async_callback(stop_browser_server, server, task)
-    _log.info("Agent Host browser HTTP ready on %s:%s", browser.host, browser.port)
+            raise RuntimeError(f"the browser listener on {browser.host}:{browser.port} ended")
+    finally:
+        _ = stopping.cancel()
+        if not task.done():
+            await stop_browser_server(server, task)

@@ -1,4 +1,4 @@
-exports = ["agent_roster.py", "ancestor_wire.py", "caller_identity.py", "create_agent.py", "host_capability_wire.py", "peer_capability.py", "root.py", "schedule_capability.py", "self_capability.py", "shared_chrome.py", "status.py"]
+exports = ["agent_roster.py", "ancestor_wire.py", "caller_identity.py", "create_agent.py", "health.py", "host_capability_wire.py", "peer_capability.py", "root.py", "schedule_capability.py", "self_capability.py", "shared_chrome.py", "status.py"]
 
 [uses]
 "host_capability_wire.py" = ["schedule_capability.py"]

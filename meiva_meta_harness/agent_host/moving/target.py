@@ -17,6 +17,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
+    ShellStoreUnavailableError,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
@@ -109,6 +110,11 @@ class TargetHost:
             free_bytes=shutil.disk_usage(self.roots[Root.MEIVA_HOME]).free,
             size_bytes=request.size_bytes,
         )
+        if refusal is None:
+            try:
+                self.shells.require_open()
+            except ShellStoreUnavailableError as error:
+                refusal = f"the target cannot take over its shells: {error}"
         check_model = self.workers.harness.check_model
         if refusal is None and check_model is not None and request.model is not None:
             try:

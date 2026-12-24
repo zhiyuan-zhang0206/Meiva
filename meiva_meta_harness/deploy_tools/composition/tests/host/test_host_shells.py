@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
+from sqlite3 import DatabaseError
 from threading import Lock
 from uuid import UUID
 
@@ -32,7 +33,11 @@ from meiva.support.host_sdk import (
 from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.pty.client import PtyClientConfig
 from meiva.support.sessions.pty.paths import service_socket_path
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    NotStarted,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
@@ -206,7 +211,9 @@ def _read_system_inbox(writes: HostLocalWrites) -> list[tuple[str, str, str]]:
 
 def _make_shells(writes: HostLocalWrites, home: Path, clock: _Clock) -> HostShells:
     counter = count(1)
-    return HostShells(writes, home, clock.now, token_factory=lambda: f"tok-{next(counter)}")
+    shells = HostShells(writes, home, clock.now, token_factory=lambda: f"tok-{next(counter)}")
+    shells.open()
+    return shells
 
 
 def _wire_shell_capabilities(
@@ -563,6 +570,7 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
     other_proof = "wrong"
     tokens = iter([proof])
     shells = HostShells(writes, home, lambda: now[0], token_factory=lambda: next(tokens))
+    shells.open()
 
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
@@ -653,6 +661,95 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
             "delivered": False,
         }
         assert shells.active_rows(AGENT) == ()
+
+
+async def test_a_closed_store_refuses_with_its_reason_and_loses_no_completion(
+    tmp_path: Path,
+) -> None:
+    from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+        capability_bridge,
+    )
+
+    home = tmp_path.resolve()
+    writes = _host(home, _WakeRecorder())
+    clock = _Clock(datetime(2026, 12, 17, tzinfo=UTC))
+    job = _make_shells(writes, home, clock).allocate(
+        AGENT,
+        AllocateShellSession(label="job", cwd=str(home), ttl_seconds=60, is_background=True),
+        workspace=home,
+    )
+    assert job.log_path is not None
+    Path(job.log_path).parent.mkdir(parents=True)
+    # The Host started again, and the store does not open.
+    shells = HostShells(writes, home, clock.now)
+    renamed = shells.db_path.rename(shells.db_path.with_suffix(".away"))
+    _ = shells.db_path.write_bytes(b"this is not a database" * 100)
+    with pytest.raises(DatabaseError):
+        shells.open()
+
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: Harness.CLAUDE_CODE},
+                turns=RecordedTurns(),
+                clock=clock.now,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000994"),
+                lifecycle=LifecycleAccess(shells=shells),
+            )
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_wire_caller(path))
+        _ = lifetime.enter_context(sdk.register_harness_process(AGENT, home, caller.pid))
+        for request in (
+            AllocateShellSession(cwd=str(home), ttl_seconds=60),
+            RenewShellSession(session_id=0, ttl_seconds=60),
+            CompleteBackgroundShell(session_id=0, exit_code=0),
+        ):
+            refused = _reply_object(await _request(caller, _wire(request)))
+            assert (refused["result"], refused["reason"]) == ("refused", "unavailable")
+            assert "file is not a database" in str(refused["detail"])
+
+    # The command ended meanwhile, and its own report was refused.
+    _ = Path(job.log_path).write_text("done\n[exit 0]\n")
+    shells.db_path.unlink()
+    _ = renamed.rename(shells.db_path)
+    shells.open()
+    assert (shells.sweep_once(), shells.sweep_once()) == (1, 0)
+    ((_, _, notice),) = _read_system_inbox(writes)
+    assert "'job' finished with exit code 0" in notice
+
+
+def test_an_agent_that_takes_no_notice_now_holds_up_no_other_agent(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, _WakeRecorder())
+    (home / str(OTHER_AGENT)).mkdir()
+    writes.activate(OTHER_AGENT)
+    record_hosted(writes.node.host_db, OTHER_AGENT)
+    clock = _Clock(datetime(2026, 12, 17, tzinfo=UTC))
+    shells = _make_shells(writes, home, clock)
+    first, second = sorted((AGENT, OTHER_AGENT))
+    assert first == AGENT
+    for agent in (first, second):
+        log = home / f"{agent}.log"
+        _ = log.write_text("[exit 0]\n")
+        _ = shells.allocate(
+            agent,
+            AllocateShellSession(
+                cwd=str(home), ttl_seconds=60, is_background=True, log_path=str(log)
+            ),
+        )
+    writes.unstarted[AGENT] = NotStarted("its database did not open", readable=False)
+
+    assert shells.sweep_once() == 1
+
+    del writes.unstarted[AGENT]
+    assert shells.sweep_once() == 1
+    assert len(_read_system_inbox(writes)) == 1
 
 
 def _emit(payload: dict[str, object]) -> None:

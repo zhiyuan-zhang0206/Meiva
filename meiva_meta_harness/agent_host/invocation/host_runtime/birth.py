@@ -49,6 +49,7 @@ from .config import (
 from .provider_settings import (
     CheckModel,
     build_local_birth_profiles,
+    open_workspace_root,
     resolve_target_machine,
     select_birth_profile,
 )
@@ -245,6 +246,16 @@ class ManagedBirthState:
     def home(self) -> Path:
         return self.registry.home
 
+    def open_root(self, root: Path) -> Path:
+        return open_workspace_root(
+            root, home=self.home, workspaces=tuple(self.registry.workspaces.values())
+        )
+
+    def check(self) -> None:
+        """Raises while no Agent can be born here for want of a directory for its workspace."""
+        for root in {profile.workspace_root for profile in self.profiles}:
+            _ = self.open_root(root)
+
 
 def prepare_managed_birth(
     config: NodeConfig,
@@ -252,15 +263,9 @@ def prepare_managed_birth(
     registry: HostRegistry,
     meiva_home: Path,
 ) -> ManagedBirthState | None:
-    home = registry.home
     if not config.enable_sdk:
         return None
-    profiles = build_local_birth_profiles(
-        config,
-        home=home,
-        meiva_home=meiva_home,
-        workspaces=(entry.workspace for entry in registry.agents.values()),
-    )
+    profiles = build_local_birth_profiles(config, meiva_home=meiva_home)
     if not profiles:
         return None
     return ManagedBirthState(config, profiles, registry)
@@ -381,7 +386,7 @@ class ManagedBirthService:
     ) -> PreparedBirth:
         _ = require_executable(profile.executable)
         agent = parse_agent_uuid(self._allocate())
-        workspace_root = require_external_directory(profile.workspace_root, home=self._state.home)
+        workspace_root = self._state.open_root(profile.workspace_root)
         workspace = _create_workspace(workspace_root, agent, managed=True)
         try:
             entry = _managed_entry(

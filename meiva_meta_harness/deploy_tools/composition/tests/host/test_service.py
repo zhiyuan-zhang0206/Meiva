@@ -16,6 +16,7 @@ from pydantic import TypeAdapter
 from base.clock import SYSTEM_TIMERS
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import (
     HostScheduleEntry,
     HostSchedulePeerEnvelope,
@@ -104,6 +105,7 @@ def service(tmp_path: Path) -> HostSchedulesService:
         ),
         lambda: _NOW,
         timers=SYSTEM_TIMERS,
+        process_control=SYSTEM_PROCESS_CONTROL,
     )
     _ = engine.create(
         None,

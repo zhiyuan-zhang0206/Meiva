@@ -19,6 +19,7 @@ from typing import Final
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.daemon.side_services import SideService
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import (
     BuiltinSchedule,
@@ -43,7 +44,6 @@ _log = logging.getLogger(__name__)
 
 # Where a node schedule's script runs, under the host's state directory.
 WORK_DIRECTORY = "node-schedules"
-_RETRY_S = 5.0
 _MANIFEST: Final = Path("schedules") / "manifest.json"
 _STOP_POLL_S = 1.0
 
@@ -62,9 +62,12 @@ def script_launch(
     *,
     sdk_socket: Path,
     agent_workspace: Callable[[UUID], Path],
-    builtins: Sequence[BuiltinSchedule] = (),
 ) -> ScriptLaunch:
     scripts = launch.source_root / _MANIFEST.parent
+
+    def builtins() -> dict[str, Path]:
+        return {one.name: scripts / one.script for one in release_builtins(launch)}
+
     return ScriptLaunch(
         interpreter=launch.interpreter,
         environ=launch.environ,
@@ -73,7 +76,7 @@ def script_launch(
         sdk_socket=sdk_socket,
         agent_workspace=agent_workspace,
         work_root=launch.homes.host_home / "state" / WORK_DIRECTORY,
-        builtins={builtin.name: scripts / builtin.script for builtin in builtins},
+        builtins=builtins,
     )
 
 
@@ -83,9 +86,26 @@ def release_builtins(launch: ScheduleLaunch) -> tuple[BuiltinSchedule, ...]:
 
 
 # meiva:note
-# At host start, before the engine, `host.db`'s built-in rows are made to match the release
-# (`host_schedules/builtins.py`). A built-in created now takes the host's system zone; on a host
-# whose zone has no IANA name nothing is created, and the log says why.
+# At host start, beside the engine, `host.db`'s built-in rows are made to match the release
+# (`host_schedules/builtins.py`), and the engine then reads them. A built-in created now takes the
+# host's system zone; on a host whose zone has no IANA name nothing is created, and the log says why.
+async def serve_builtin_schedules(
+    launch: ScheduleLaunch,
+    writes: HostLocalWrites,
+    engine: HostScheduleEngine,
+    *,
+    timezone: str | None,
+    now: Callable[[], datetime],
+) -> None:
+    """Match the built-in rows to the release once; raises when that is not possible now."""
+
+    def reconcile() -> None:
+        reconcile_builtins_at_start(writes, release_builtins(launch), timezone=timezone, now=now())
+        engine.reload()
+
+    await asyncio.to_thread(reconcile)
+
+
 def reconcile_builtins_at_start(
     writes: HostLocalWrites,
     builtins: Sequence[BuiltinSchedule],
@@ -183,30 +203,35 @@ class HostScheduleSink:
 
 
 # meiva:note
-# The engine's one task: recover once, then tick and sleep as long as the engine says, or until
-# the host stops or a change (create, start, stop, run-now) wakes it. A tick that cannot reach a
-# database is logged and retried; a script run never outlives the host, so stopping the engine
-# ends every run it still has.
-async def run_schedule_engine(engine: HostScheduleEngine, stop: asyncio.Event) -> None:
+# The engine's one task, a side service: tick, and sleep as long as the engine says or until the
+# host stops or a change (create, start, stop, run-now) wakes it. A tick that fails is raised, and
+# the service starts again; the engine recovers only once and keeps its runs meanwhile. A scope that is
+# held back makes the service degraded while every other scope goes on.
+async def run_schedule_engine(
+    engine: HostScheduleEngine, stop: asyncio.Event, service: SideService
+) -> None:
     loop = asyncio.get_running_loop()
     changed = asyncio.Event()
 
     def wake() -> None:
         _ = loop.call_soon_threadsafe(changed.set)
 
+    def tick() -> tuple[float, str | None]:
+        return engine.tick(), engine.trouble()
+
     engine.wake = wake
-    await asyncio.to_thread(engine.recover)
-    try:
-        while not stop.is_set():
-            changed.clear()
-            try:
-                seconds = await asyncio.to_thread(engine.tick)
-            except (OSError, sqlite3.Error) as exc:
-                _log.warning("Schedule tick failed: %s", exc)
-                seconds = _RETRY_S
-            await _wait_any(stop, changed, timeout=seconds)
-    finally:
-        await asyncio.shield(asyncio.to_thread(engine.stop))
+    while not stop.is_set():
+        changed.clear()
+        seconds, trouble = await asyncio.to_thread(tick)
+        if trouble is None:
+            service.up()
+        else:
+            service.degraded(SchedulesHeldError(trouble))
+        await _wait_any(stop, changed, timeout=seconds)
+
+
+class SchedulesHeldError(RuntimeError):
+    """Some schedules do not fire now, for the reasons it names."""
 
 
 # Sleep until the deadline or a wake, looking at `stop` at least once a second.

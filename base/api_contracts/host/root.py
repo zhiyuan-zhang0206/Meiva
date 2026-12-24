@@ -29,6 +29,15 @@ class _RootWire(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
+# meiva:note
+# `degraded` in a reply names what does not work on a host whose core serves, one line each: a side
+# service of the Host, an Agent it could not start, the web, a sidecar or a bridge. It never makes
+# an operation fail, and whoever asked is shown every line. A reply with nothing to say leaves the
+# field out, so it is the same bytes a client of an earlier release knows.
+def _nothing(lines: tuple[str, ...]) -> bool:
+    return not lines
+
+
 class RootErrorReply(_RootWire):
     """Error envelope returned by `/root/v1/*` on HTTP error responses."""
 
@@ -56,6 +65,7 @@ class RootStatusReply(_RootWire):
     web_healthy: bool
     services: tuple[RootServiceState, ...]
     bridges: tuple[RootServiceState, ...]
+    degraded: tuple[str, ...] = Field(default=(), exclude_if=_nothing)
 
 
 class RootLifecycleRequest(_RootWire):
@@ -74,6 +84,7 @@ class RootLifecycleReply(_RootWire):
     ok: bool
     action: Literal["stop", "start"]
     stopped_or_started: tuple[str, ...]
+    degraded: tuple[str, ...] = Field(default=(), exclude_if=_nothing)
     error: str | None = None
 
 
@@ -115,6 +126,7 @@ class RootActivateReply(_RootWire):
     previous_release: str | None
     restarted_services: tuple[str, ...] = ()
     restarted_bridges: tuple[str, ...] = ()
+    degraded: tuple[str, ...] = Field(default=(), exclude_if=_nothing)
     error: str | None = None
 
 

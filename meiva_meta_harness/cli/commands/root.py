@@ -151,6 +151,8 @@ def cmd_root_status(runtime: CommandRuntime, *, as_json: bool = False) -> int:
             f"bridges={len(live.bridges)}",
             file=runtime.terminal.stdout,
         )
+        for line in live.degraded:
+            print(f"  does not work: {line}", file=runtime.terminal.stdout)
     return 0
 
 

@@ -86,8 +86,12 @@ class BridgeIdentityStore:
         return FileSessionRegistry(harness_sessions_dir(home=self.host_db.parent))
 
     def admits(self, token: str) -> bool:
-        """Whether `token` is this machine's local token."""
-        return compare_digest(token.encode(), self.local_token().encode())
+        """Whether `token` is this machine's local token; none is while its file is unreadable."""
+        try:
+            expected = self.local_token()
+        except (OSError, ValueError):
+            return False
+        return compare_digest(token.encode(), expected.encode())
 
     def require_token(self, token: str) -> None:
         if not self.admits(token):

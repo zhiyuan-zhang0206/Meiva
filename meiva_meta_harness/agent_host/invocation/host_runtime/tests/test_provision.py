@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.agent_contract import Harness
-from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
+from base.db.sqlite.schema import SqliteSchema
 from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -29,6 +29,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
     record_hosted,
     set_runner,
 )
+from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -62,7 +63,7 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
     assert snapshot() == before
 
 
-def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
+def test_an_agent_whose_database_has_no_step_to_this_release_is_left_out_alone(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -77,14 +78,15 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
     v3_schema.ensure(database, darwin=False, timeout_s=0)
     before = database.read_bytes()
 
-    with pytest.raises(SchemaVersionError, match=f"version 3, expected {AGENT_DB_VERSION}"):
-        ensure_existing_agent_dbs(writes, (AGENT,))
+    record_hosted(writes.node.host_db, OTHER_AGENT)
+    # An Agent without a database says nothing about the release.
+    assert ensure_existing_agent_dbs(writes, (AGENT, OTHER_AGENT))
     assert database.read_bytes() == before
-
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
         meiva_harness_executable=home / "bin" / "meiva-agent-runtime",
+        antigravity=Path("/usr/bin/false"),
         agents=[
             AgentConfig(
                 agent=AGENT,
@@ -93,13 +95,28 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
                 harness=Harness.MEIVA,
                 model="claude-haiku-4-5-20251001",
                 meiva_harness=MeivaHarnessProfile(thread_id=42, delivery="prefix"),
-            )
+            ),
+            AgentConfig(
+                agent=OTHER_AGENT,
+                workspace=home / "workspaces" / str(OTHER_AGENT),
+                activate=True,
+                harness=Harness.ANTIGRAVITY,
+            ),
         ],
         port=1,
     )
     registry = seeded_registry(home, *config.agents)
-    with pytest.raises(SchemaVersionError, match=f"version 3, expected {AGENT_DB_VERSION}"):
-        _ = provision(writes, config, registry, home=home, user_home=home)
+    assert provision(writes, config, registry, home=home, user_home=home).local_agents == {
+        OTHER_AGENT
+    }
+    refusal = f"its database did not open: .*version 3, expected {AGENT_DB_VERSION}"
+    with pytest.raises(NotCurrentHostError, match=refusal):
+        writes.activate(AGENT)
+    with (
+        pytest.raises(NotCurrentHostError, match=refusal),
+        writes.local_turn_transaction(AGENT, write=False),
+    ):
+        pytest.fail("the database was opened")
     assert database.read_bytes() == before
 
 
@@ -110,12 +127,12 @@ def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_pa
     unfinished = home / str(OTHER_AGENT) / "agent.db"
     unfinished.parent.mkdir()
     record_hosted(writes.node.host_db, OTHER_AGENT)
-    ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
+    assert not ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
     assert not unfinished.exists()
     unfinished.touch(mode=0o600)
     finished = (home / str(AGENT) / "agent.db").read_bytes()
 
-    ensure_existing_agent_dbs(writes, (OTHER_AGENT,))
+    assert not ensure_existing_agent_dbs(writes, (AGENT, OTHER_AGENT))
 
     assert list(unfinished.parent.iterdir()) == []
     assert (home / str(AGENT) / "agent.db").read_bytes() == finished
@@ -270,7 +287,7 @@ def test_old_harnesses_are_stopped_at_the_same_time() -> None:
     def stop(_agent: UUID) -> None:
         _ = both_stopping.wait()
 
-    assert stop_old_harnesses([AGENT, OTHER_AGENT], stop) == frozenset()
+    assert stop_old_harnesses([AGENT, OTHER_AGENT], stop) == {}
 
 
 def test_only_an_agent_whose_harness_record_is_unusable_stays_inactive() -> None:
@@ -279,4 +296,6 @@ def test_only_an_agent_whose_harness_record_is_unusable_stays_inactive() -> None
             raise ValueError("Invalid process identity")
         raise HarnessStillRunningError((7,))
 
-    assert stop_old_harnesses([AGENT, OTHER_AGENT], stop) == {AGENT}
+    assert stop_old_harnesses([AGENT, OTHER_AGENT], stop) == {
+        AGENT: "its harness process could not be reaped: Invalid process identity"
+    }

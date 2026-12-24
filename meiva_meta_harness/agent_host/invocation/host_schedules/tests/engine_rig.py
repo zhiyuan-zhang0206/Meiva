@@ -11,9 +11,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from base.clock import SYSTEM_TIMERS
+from base.clock import SYSTEM_TIMERS, Timers
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
     HostScheduleEngine,
     ScriptLaunch,
@@ -97,7 +98,13 @@ class Rig:
     clock: Clock
 
 
-def make_rig(tmp_path: Path, agents: tuple[UUID, ...] = (OWNER,)) -> Rig:
+def make_rig(
+    tmp_path: Path,
+    agents: tuple[UUID, ...] = (OWNER,),
+    *,
+    timers: Timers = SYSTEM_TIMERS,
+    control: ProcessControl = SYSTEM_PROCESS_CONTROL,
+) -> Rig:
     databases = Databases(tmp_path, agents=agents)
     ensure_database(tmp_path / "host.db", HOST_DB, darwin=False, timeout_s=0)
     for agent in agents:
@@ -113,9 +120,9 @@ def make_rig(tmp_path: Path, agents: tuple[UUID, ...] = (OWNER,)) -> Rig:
         node="mini",
         sdk_socket=tmp_path / "schedule.sock",
         work_root=tmp_path / "node-schedules",
-        builtins={"hello": release},
+        builtins=lambda: {"hello": release},
         agent_workspace=lambda agent: tmp_path / "workspaces" / str(agent),
     )
-    engine = HostScheduleEngine(databases, sink, launch, clock, SYSTEM_TIMERS)
+    engine = HostScheduleEngine(databases, sink, launch, clock, timers, control)
     engine.recover()
     return Rig(engine, databases, sink, clock)

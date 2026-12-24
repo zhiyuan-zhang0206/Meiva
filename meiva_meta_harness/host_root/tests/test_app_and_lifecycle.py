@@ -7,12 +7,21 @@ import plistlib
 import tarfile
 import threading
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import override
+from uuid import UUID
 
 import httpx
 import pytest
 
+from base.api_contracts.host.health import (
+    HOST_NAME,
+    HostHealth,
+    SideServiceHealth,
+    UnstartedAgent,
+)
 from base.api_contracts.host.root import (
     ROOT_ACTIVATE_PATH,
     ROOT_RELEASE_ID_HEADER,
@@ -22,7 +31,9 @@ from base.api_contracts.host.root import (
     ROOT_STATUS_PATH,
     ROOT_STOP_PATH,
     RootActivateReply,
+    RootActivateRequest,
     RootLifecycleReply,
+    RootLifecycleRequest,
     RootStageReply,
     RootStatusReply,
 )
@@ -34,6 +45,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
     ServiceRef,
     ServiceState,
+    UnitSpec,
 )
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy import (
@@ -54,7 +66,13 @@ from meiva_meta_harness.host_root.bridges import (
     retarget_bridge_plist,
 )
 from meiva_meta_harness.host_root.config import RootConfig
-from meiva_meta_harness.host_root.lifecycle import RootEffects
+from meiva_meta_harness.host_root.lifecycle import (
+    RootEffects,
+    activate_release,
+    get_root_status,
+    start_services,
+    stop_services,
+)
 from meiva_meta_harness.host_root.staging import StageSteps, stage_release
 
 _NOW = datetime(2026, 12, 21, 9, 0, 0, tzinfo=UTC)
@@ -204,6 +222,8 @@ class _Harness:
         self.activate_specs: list[ActivateSpec] = []
         self.quiesce_calls: list[tuple[str, Mapping[str, object]]] = []
         self.activate_ok = True
+        self.host_health = self.serving(_NEW_SHA)
+        self.web_serves = True
         self.stage_block: threading.Event | None = None
         self.stage_entered: threading.Event | None = None
         self.mono = [0.0]
@@ -239,14 +259,18 @@ class _Harness:
     ) -> tuple[int, str]:
         pytest.fail(f"unexpected subprocess {operation} in {cwd}: {args}")
 
-    def _probe_health(self, _url: str, _timeout: float) -> tuple[bool, str | None]:
+    def serving(self, sha: str) -> HostHealth:
+        return HostHealth(name=HOST_NAME, home=str(self.host_home), sha=sha)
+
+    def _probe_health(self, _url: str, _timeout: float) -> HostHealth | None:
         running = (
             self.supervisor.current(ServiceRef(_HOST_LABEL, _UID)).state is ServiceState.RUNNING
         )
-        return (running, _NEW_SHA if running else None)
+        return self.host_health if running else None
 
     def _probe_url(self, _url: str, _timeout: float) -> bool:
-        return self.supervisor.current(ServiceRef(_WEB_LABEL, _UID)).state is ServiceState.RUNNING
+        web = self.supervisor.current(ServiceRef(_WEB_LABEL, _UID)).state
+        return self.web_serves and web is ServiceState.RUNNING
 
     def _http_post(
         self,
@@ -310,7 +334,7 @@ class _Harness:
         config: RootConfig,
         _run: object,
     ) -> tuple[str, ...]:
-        bridges = discover_bridges(config.agents_dir)
+        bridges = discover_bridges(config.agents_dir).units
         if not bridges:
             return ()
         self.events.append(f"stage:bridges:{release_id}")
@@ -520,6 +544,169 @@ async def test_full_maintenance_lifecycle_stop_stage_activate_start(tmp_path: Pa
         await _assert_stop_without_bridges_and_start(client, harness)
 
 
+def _degrade(harness: _Harness) -> tuple[str, ...]:
+    """Break the web and one side service of the Host; what a check then has to list."""
+    harness.web_serves = False
+    browser = SideServiceHealth(name="browser", state="degraded", reason="port in use")
+    harness.host_health = harness.host_health.model_copy(update={"side_services": (browser,)})
+    return ("browser: port in use",)
+
+
+def test_a_start_lists_what_is_down_beside_the_host_and_goes_on(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    _ = stop_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    browser = _degrade(harness)
+    reply = start_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    assert reply.ok is True
+    assert reply.stopped_or_started == (_HOST_LABEL, _SIDE_LABEL, _WEB_LABEL, _BRIDGE_LABEL)
+    port = harness.config.deploy.web_port
+    assert reply.degraded == (*browser, f"web: it does not serve /login on port {port}")
+
+
+def test_a_start_fails_when_the_host_itself_does_not_serve(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    _ = stop_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+
+    def silent(_url: str, _timeout: float) -> HostHealth | None:
+        return None
+
+    effects = replace(harness.effects, probe_health=silent)
+    reply = start_services(harness.config, RootLifecycleRequest(), effects=effects)
+    assert reply.ok is False and reply.error == "host health probe failed after start"
+    assert reply.stopped_or_started == ()
+
+
+def test_a_start_fails_when_the_host_ends_after_its_first_answer(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    _ = stop_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    answers = iter([harness.host_health])
+
+    def once(_url: str, _timeout: float) -> HostHealth | None:
+        return next(answers, None)
+
+    reply = start_services(
+        harness.config,
+        RootLifecycleRequest(web_health_timeout_s=0.25),
+        effects=replace(harness.effects, probe_health=once),
+    )
+    assert reply.ok is False and reply.error == "the Host stopped serving after it had started"
+
+
+def test_a_start_fails_when_no_host_is_installed(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    _ = stop_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    (harness.agents_dir / f"{_HOST_LABEL}.plist").unlink()
+    reply = start_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    assert reply.ok is False and reply.stopped_or_started == ()
+    assert reply.error is not None and "the Host is not installed" in reply.error
+
+
+def test_status_lists_the_hosts_own_reports_and_units_that_are_down(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    browser = _degrade(harness)
+    harness.supervisor.set_status(
+        ServiceRef(_SIDE_LABEL, _UID), ProcessStatus(ServiceState.STOPPED)
+    )
+    status = get_root_status(
+        harness.config, effects=harness.effects, root_pid=777, root_sha=_OLD_SHA
+    )
+    assert status.host_healthy is True and status.web_healthy is False
+    assert status.degraded == ("pty-sessions: it is not running", *browser)
+
+
+def _stage_release(harness: _Harness) -> None:
+    release = harness.layout.releases_dir / "rel-new"
+    release.mkdir(parents=True)
+    _ = (release / RELEASE_RECORD).write_text(
+        ReleaseRecord(
+            commit=_NEW_SHA, code_version=1, committed_at="2026-12-21T09:00:00+00:00"
+        ).to_json(),
+        encoding="utf-8",
+    )
+
+
+def _stage_bridge_python(harness: _Harness) -> None:
+    python = bridge_release_python(harness.meiva_home, "rel-new")
+    python.parent.mkdir(parents=True)
+    _ = python.write_text("#!/bin/sh\n", encoding="utf-8")
+
+
+def test_a_release_is_active_without_the_bridges_it_cannot_move(tmp_path: Path) -> None:
+    """One has no interpreter in this release, the other's plist is damaged."""
+    harness = _Harness(tmp_path)
+    _stage_release(harness)
+    broken = _write_dummy_plist(harness.agents_dir, "meiva.bridge.codex.19", ["/py"])
+    _ = broken.write_text("<plist>", encoding="utf-8")
+    assert harness.bridge_plist is not None
+    before = harness.bridge_plist.read_bytes()
+
+    reply = activate_release(
+        harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
+    )
+
+    assert reply.ok is True and reply.restarted_bridges == ()
+    assert len(harness.activate_specs) == 1
+    (damaged, missing) = reply.degraded
+    assert damaged.startswith("meiva.bridge.codex.19: ")
+    assert missing.startswith(f"{_BRIDGE_LABEL}: Staged bridge venv not found")
+    assert harness.bridge_plist.read_bytes() == before
+
+
+def test_an_activation_fails_when_another_release_serves_after_its_bridges(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    _stage_release(harness)
+    _stage_bridge_python(harness)
+    harness.host_health = harness.serving(_OLD_SHA)
+    reply = activate_release(
+        harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
+    )
+    assert reply.ok is False
+    assert reply.error == f"the Host serves commit {_OLD_SHA}, not {_NEW_SHA}"
+
+
+def test_an_activation_fails_when_no_agents_database_opens_after_its_bridges(
+    tmp_path: Path,
+) -> None:
+    """The Host restarted while the Bridges moved, and then opened no database."""
+    harness = _Harness(tmp_path)
+    _stage_release(harness)
+    _stage_bridge_python(harness)
+    left_out = UnstartedAgent(agent=UUID(int=7), reason="its database did not open")
+    harness.host_health = harness.host_health.model_copy(
+        update={"unstarted_agents": (left_out,), "no_agent_database_opens": True}
+    )
+    reply = activate_release(
+        harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
+    )
+    assert reply.ok is False and reply.error is not None
+    assert "opens the database of no Agent here" in reply.error
+    assert f"agent {left_out.agent}: its database did not open" in reply.error
+
+    # A start asks only for the core.
+    started = start_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    assert started.ok is True
+    assert f"agent {left_out.agent}: its database did not open" in started.degraded
+
+
+def test_a_bridge_that_cannot_be_moved_leaves_the_activation_active(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    _stage_release(harness)
+    _stage_bridge_python(harness)
+
+    class _Refuses(FakeProcessSupervisor):
+        @override
+        def install(self, unit: UnitSpec) -> None:
+            raise OSError("unit file not writable")
+
+    reply = activate_release(
+        harness.config,
+        RootActivateRequest(release_id="rel-new"),
+        effects=replace(harness.effects, supervisor=_Refuses()),
+    )
+    assert reply.ok is True and reply.restarted_bridges == ()
+    assert reply.degraded == (f"{_BRIDGE_LABEL}: unit file not writable",)
+
+
 @pytest.mark.asyncio
 async def test_concurrent_lock_returns_409_while_status_stays_open(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
@@ -647,7 +834,7 @@ def test_stage_requires_disk_headroom_and_keeps_the_uploaded_archive(
 
 
 @pytest.mark.asyncio
-async def test_activate_fails_cleanly_when_bridge_missing_or_host_fails(tmp_path: Path) -> None:
+async def test_a_failed_host_leaves_the_bridges_as_they_were(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
     rel_dir = harness.layout.releases_dir / "rel-new"
     rel_dir.mkdir(parents=True)
@@ -666,16 +853,6 @@ async def test_activate_fails_cleanly_when_bridge_missing_or_host_fails(tmp_path
     )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        # Missing bridge venv fails before host activation runs.
-        res = await client.post(
-            ROOT_ACTIVATE_PATH,
-            headers=_auth_headers(),
-            content='{"release_id":"rel-new","include_bridges":true}',
-        )
-        assert res.status_code == 500
-        assert harness.activate_specs == []
-
-        # Once bridge venv exists, host failure leaves bridge plist untouched.
         py = bridge_release_python(harness.meiva_home, "rel-new")
         py.parent.mkdir(parents=True, exist_ok=True)
         _ = py.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -697,7 +874,7 @@ def test_bridge_helpers_retarget_validate_and_prune(tmp_path: Path) -> None:
     agents = tmp_path / "LaunchAgents"
     agents.mkdir()
     plist = _write_dummy_plist(agents, _BRIDGE_LABEL, ["/old/interpreter", "--unit-arg", "18"])
-    units = discover_bridges(agents)
+    units = discover_bridges(agents).units
     assert len(units) == 1
     new_bytes = retarget_bridge_plist(units[0], python_bin=Path("/new/interpreter"))
     assert plistlib.loads(new_bytes)["ProgramArguments"] == [
@@ -706,8 +883,12 @@ def test_bridge_helpers_retarget_validate_and_prune(tmp_path: Path) -> None:
         "18",
     ]
     _ = plist.write_bytes(plistlib.dumps({"Label": "wrong.label", "ProgramArguments": ["/py"]}))
-    with pytest.raises(ValueError, match="does not match"):
-        _ = discover_bridges(agents)
+    broken = _write_dummy_plist(agents, "meiva.bridge.codex.19", ["/py"])
+    _ = broken.write_text("<plist>", encoding="utf-8")
+    found = discover_bridges(agents)
+    assert found.units == ()
+    assert [line.split(":")[0] for line in found.unreadable] == [_BRIDGE_LABEL, broken.stem]
+    assert "does not match" in found.unreadable[0]
 
     releases = bridge_releases_dir(tmp_path)
     for idx, name in enumerate(("rel-1", "rel-2", "rel-3", "rel-4")):

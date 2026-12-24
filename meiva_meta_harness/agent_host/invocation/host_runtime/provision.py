@@ -8,12 +8,12 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.db.sqlite.schema import discard_uninstalled
+from base.db.sqlite.schema import SchemaVersionError, discard_uninstalled
 from base.host.atomic_io import fsync_parent
 from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, NotStarted
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -34,6 +34,15 @@ class ProvisionedHost:
     cloud_agents: frozenset[UUID] = frozenset()
 
 
+class _RefusedError(RuntimeError):
+    """Why this one Agent stays inactive."""
+
+
+def _leave_out(writes: HostLocalWrites, agent: UUID, why: NotStarted) -> None:
+    writes.unstarted[agent] = why
+    _log.error("Agent %s stays inactive because %s", agent, why.reason)
+
+
 def provision(
     writes: HostLocalWrites,
     config: NodeConfig,
@@ -45,8 +54,9 @@ def provision(
     resume: Callable[[AgentConfig], AgentConfig] = lambda entry: entry,
     switched: frozenset[UUID] = frozenset(),
 ) -> ProvisionedHost:
-    """Get the Agents of the registry ready to run. `resume` gives an entry on the harness its next
-    session opens on."""
+    """Start each Agent of the registry on its own: whatever is wrong with one leaves that one out,
+    with the reason in `writes.unstarted`. `resume` gives an entry on the harness its next session
+    opens on."""
     active: set[UUID] = set()
     agents = tuple(map(resume, registry.agents.values()))
     for entry in _free_agents(writes, agents):
@@ -55,18 +65,25 @@ def provision(
             for other in agents
             if other.agent != entry.agent and other.runner is not Runner.CLOUD
         )
-        if _open_local_placement(
-            writes,
-            entry,
-            config,
-            registry,
-            home=home,
-            user_home=user_home,
-            other_workspaces=other_workspaces,
-            prepare_agent=prepare_agent,
-            switched=entry.agent in switched,
-        ):
-            active.add(entry.agent)
+        try:
+            _open_local_placement(
+                writes,
+                entry,
+                config,
+                registry,
+                home=home,
+                user_home=user_home,
+                other_workspaces=other_workspaces,
+                prepare_agent=prepare_agent,
+                switched=entry.agent in switched,
+            )
+        except _RefusedError as refused:
+            _leave_out(writes, entry.agent, NotStarted(str(refused)))
+            continue
+        except (Exception, SchemaVersionError) as error:
+            _leave_out(writes, entry.agent, NotStarted(f"it could not start: {error}"))
+            continue
+        active.add(entry.agent)
     run_by = {
         runner: frozenset(
             entry.agent for entry in agents if entry.agent in active and entry.runner is runner
@@ -123,20 +140,30 @@ def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
     return directory
 
 
-def ensure_existing_agent_dbs(writes: HostLocalWrites, agents: Iterable[UUID]) -> None:
+def ensure_existing_agent_dbs(writes: HostLocalWrites, agents: Iterable[UUID]) -> bool:
     """Run declared AGENT_DB migrations on each registered Agent's agent.db before reads.
 
     One that a killed Host never finished holds nothing and is deleted, so that everything after
-    this sees either no database or a complete one."""
+    this sees either no database or a complete one. An Agent whose database does not open is left
+    out alone, and its file is touched no more, however many they are. Returns whether there are
+    such databases and none of them opened: whoever installed this release then takes it back."""
+    opened = refused = 0
     for agent in agents:
-        _ensure_existing_agent_db_path(writes, _agent_db_path(writes, agent))
+        try:
+            opened += _ensure_existing_agent_db_path(writes, _agent_db_path(writes, agent))
+        except (Exception, SchemaVersionError) as error:
+            refused += 1
+            why = f"its database did not open: {type(error).__name__}: {error}"
+            _leave_out(writes, agent, NotStarted(why, readable=False))
+    return refused > 0 and opened == 0
 
 
 def _agent_db_path(writes: HostLocalWrites, agent: UUID) -> Path:
     return writes.node.agent_state_dir / str(agent) / "agent.db"
 
 
-def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> None:
+def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> bool:
+    """Whether there is a database, which now has the schema of this release."""
     node = writes.node
     with node.commit_gate:
         if database.resolve() != database:
@@ -147,8 +174,9 @@ def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> N
                 database.parent.name,
             )
         if not database.is_file():
-            return
+            return False
         _ = AGENT_DB.migrate_existing(database, darwin=node.darwin, timeout_s=node.timeout_s)
+        return True
 
 
 def _open_local_placement(
@@ -162,8 +190,9 @@ def _open_local_placement(
     other_workspaces: tuple[Path, ...],
     prepare_agent: Callable[[AgentConfig], None] | None,
     switched: bool,
-) -> bool:
-    """Whether the Agent starts."""
+) -> None:
+    """Start one Agent; raises when it cannot start."""
+    _ = ensure_placement_directory(writes, entry.agent)
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
         if entry.runner is Runner.HOST:
@@ -177,12 +206,7 @@ def _open_local_placement(
                     switched=switched,
                 )
             except ResumeEvidenceError as exc:
-                _log.error(
-                    "Agent %s stays inactive because its runtime resume was refused: %s",
-                    entry.agent,
-                    exc,
-                )
-                return False
+                raise _RefusedError(f"its runtime resume was refused: {exc}") from exc
     if entry.runner is Runner.BRIDGE:
         try:
             verified = ensure_bridge_workspace(
@@ -193,62 +217,52 @@ def _open_local_placement(
             if verified != entry.workspace:
                 registry.set_workspace(entry.agent, verified)
         except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
-            _log.error(
-                "Agent %s stays inactive because its Bridge workspace could not open: %s",
-                entry.agent,
-                exc,
-            )
-            return False
+            raise _RefusedError(f"its Bridge workspace could not open: {exc}") from exc
     elif entry.runner is Runner.HOST and prepare_agent is not None:
         try:
             prepare_agent(entry)
         except (OSError, RuntimeError, ValueError) as exc:
-            _log.error(
-                "Agent %s stays inactive because its provider could not start: %s", entry.agent, exc
-            )
-            return False
+            raise _RefusedError(f"its provider could not start: {exc}") from exc
     if not already_active:
         writes.activate(entry.agent)
-    return True
 
 
 def _free_agents(
     writes: HostLocalWrites, agents: tuple[AgentConfig, ...]
 ) -> tuple[AgentConfig, ...]:
     """The Agents to activate, once no harness process of an earlier Host works for them."""
-    for entry in agents:
-        _ = ensure_placement_directory(writes, entry.agent)
-        if entry.activate:
-            _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
-    wanted = tuple(entry for entry in agents if entry.activate)
+    wanted = tuple(
+        entry for entry in agents if entry.activate and entry.agent not in writes.unstarted
+    )
     refused = stop_old_harnesses(
         [entry.agent for entry in wanted], lambda agent: _reap_harness_process(writes, agent)
     )
+    for agent, reason in refused.items():
+        _leave_out(writes, agent, NotStarted(reason))
     return tuple(entry for entry in wanted if entry.agent not in refused)
 
 
-def stop_old_harnesses(agents: Iterable[UUID], stop: Callable[[UUID], None]) -> frozenset[UUID]:
-    """Stop the recorded harness process of each Agent, all at once. Returns the Agents that must
-    stay inactive because theirs could not be read or stopped."""
+def stop_old_harnesses(agents: Iterable[UUID], stop: Callable[[UUID], None]) -> dict[UUID, str]:
+    """Stop the recorded harness process of each Agent, all at once. Returns why each Agent whose
+    process could not be read or stopped must stay inactive."""
 
-    def refused(agent: UUID) -> bool:
+    def refusal(agent: UUID) -> str | None:
         try:
             stop(agent)
         except HarnessStillRunningError as exc:
             # Opening the session tries again, and says on the timeline why it cannot.
             _log.error("Agent %s: %s", agent, exc)
-        except (OSError, RuntimeError, ValueError) as exc:
-            _log.error(
-                "Agent %s stays inactive because its harness process could not be reaped: %s",
-                agent,
-                exc,
-            )
-            return True
-        return False
+        except (Exception, SchemaVersionError) as exc:
+            return f"its harness process could not be reaped: {exc}"
+        return None
 
     with ThreadPoolExecutor(max_workers=_STOPS_AT_ONCE) as pool:
-        results = {agent: pool.submit(refused, agent) for agent in agents}
-        return frozenset(agent for agent, result in results.items() if result.result())
+        results = {agent: pool.submit(refusal, agent) for agent in agents}
+        return {
+            agent: reason
+            for agent, result in results.items()
+            if (reason := result.result()) is not None
+        }
 
 
 def _reap_harness_process(writes: HostLocalWrites, agent: UUID) -> None:

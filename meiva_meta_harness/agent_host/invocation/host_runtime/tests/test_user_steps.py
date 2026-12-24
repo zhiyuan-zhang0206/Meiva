@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import sys
-import time
 from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field
@@ -22,6 +22,7 @@ from base.clock import SYSTEM_TIMERS
 from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
@@ -110,6 +111,7 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
         ),
         lambda: _SCHEDULE_NOW,
         timers=SYSTEM_TIMERS,
+        process_control=SYSTEM_PROCESS_CONTROL,
     )
     _ = engine.create(
         None,
@@ -244,8 +246,8 @@ async def test_schedule_routes_run_now_logs_and_delete(
         )
         if status == 200 and isinstance(runs, list) and runs and runs[0]["ok"] is True:
             break
-        time.sleep(0.1)
-        _ = service.engine.tick()
+        await asyncio.sleep(0.1)
+        _ = await asyncio.to_thread(service.engine.tick)
     else:
         raise AssertionError("the run did not finish")
     status, logs = await _schedule_post(

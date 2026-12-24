@@ -66,8 +66,9 @@ class ActivitySnapshot(_Wire):
     running: Count
     usage_hourly: tuple[UsageHour, ...]
     turn_activity_hourly: tuple[TurnHour, ...]
-    attention_spans: tuple[FocusSpan, ...]
-    user_sends: tuple[UserSendRow, ...]
+    # None for both while this Host cannot read them, which is not the same as "none".
+    attention_spans: tuple[FocusSpan, ...] | None
+    user_sends: tuple[UserSendRow, ...] | None
 
     @model_validator(mode="after")
     def validate_window(self) -> Self:
@@ -101,8 +102,8 @@ class ActivitySnapshot(_Wire):
             span.ended_at < start
             or span.started_at >= self.as_of
             or span.ended_at < span.started_at
-            for span in self.attention_spans
-        ) or any(not start <= send.at < self.as_of for send in self.user_sends):
+            for span in self.attention_spans or ()
+        ) or any(not start <= send.at < self.as_of for send in self.user_sends or ()):
             raise ValueError("Attention evidence falls outside its snapshot window")
 
 

@@ -207,6 +207,7 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
         set(),
     )
     shells = HostShells(writes, home, clock.now)
+    shells.open()
     aliases = FleetAliasStore(
         home / "state" / "host.db", name, darwin=False, timeout_s=5, clock=time.time
     )

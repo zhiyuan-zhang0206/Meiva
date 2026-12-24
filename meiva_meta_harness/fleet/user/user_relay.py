@@ -9,7 +9,6 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
-from meiva_meta_harness.agent_host.invocation.host_local import not_started
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
@@ -492,7 +491,7 @@ class UserRelay:
                 call.action, call.agent, canonical_json(dict[str, object](call.values))
             )
         else:
-            status, body, _ = _error_answer(503, str(not_started(call.agent, local)))
+            status, body, _ = _error_answer(503, str(self.local.writes.not_started(call.agent)))
         try:
             values = _JSON_OBJECT.validate_json(body)
             response = UserReply.model_validate({"status": status, "values": values}).wire()

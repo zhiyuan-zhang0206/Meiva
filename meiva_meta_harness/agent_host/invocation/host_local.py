@@ -272,20 +272,33 @@ class RosterCache[Row]:
             self._rows[agent] = CachedRosterRow(version, row)
 
 
-def not_started(agent: UUID, node: str) -> NotCurrentHostError:
+@dataclass(frozen=True, slots=True)
+class NotStarted:
+    """Why a Host does not run an Agent of its registry."""
+
+    reason: str
+    readable: bool = True
+    """False when its database did not open at start: this Host then leaves the file alone."""
+
+
+def not_started(agent: UUID, node: str, why: NotStarted | None) -> NotCurrentHostError:
     """Why `node`, whose registry has `agent`, does not serve it."""
-    return NotCurrentHostError(f"agent {agent} is on Host {node}, which has not started it")
+    known = "" if why is None else f": {why.reason}"
+    return NotCurrentHostError(f"agent {agent} is on Host {node}, which has not started it{known}")
 
 
 def admit_started(
-    started: Container[UUID], node: str, user: OriginPrincipal
+    started: Container[UUID],
+    unstarted: Mapping[UUID, NotStarted],
+    node: str,
+    user: OriginPrincipal,
 ) -> Callable[[OriginPrincipal, UUID], bool]:
     """`HostLocalWrites.admit_inbound` of a Host that runs the `started` Agents: an Agent it has
     and did not start refuses with that reason, whoever sends."""
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
         if agent not in started:
-            raise not_started(agent, node)
+            raise not_started(agent, node, unstarted.get(agent))
         return host_admits(principal, user=user)
 
     return admit
@@ -300,6 +313,8 @@ class HostLocalWrites:
     notify_delivery: Callable[[UUID, int], None] | None = None
     paused: MutableSet[UUID] = field(default_factory=set[UUID])
     """Agents being moved to another Host: they stay readable and take no writes."""
+    unstarted: dict[UUID, NotStarted] = field(default_factory=dict[UUID, NotStarted])
+    """The active Agents of this Host that it could not start, each alone."""
     changes: Changes = field(default_factory=Changes)
     """What the user's Agent list is built from changed; in memory, so everyone here has it."""
 
@@ -325,6 +340,9 @@ class HostLocalWrites:
             f"`meiva agents transfer {agent} --to {target}` to finish it, or "
             f"`meiva agents transfer {agent} --cancel` to keep it where it is"
         )
+
+    def not_started(self, agent: UUID) -> NotCurrentHostError:
+        return not_started(agent, self.node.local_node, self.unstarted.get(agent))
 
     def is_known_host(self, node: str) -> bool:
         return node in self.node.known_hosts
@@ -394,7 +412,7 @@ class HostLocalWrites:
                 row = hit.row
             else:
                 try:
-                    row = self._read_roster_row(agent, self._agent_database(agent), found, project)
+                    row = self._read_roster_row(agent, self.agent_database(agent), found, project)
                 except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
                     _log.debug(
                         "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
@@ -420,7 +438,7 @@ class HostLocalWrites:
     def activate(self, agent: UUID) -> None:
         with self.node.commit_gate:
             ensure_database(
-                self._agent_database(agent),
+                self.agent_database(agent),
                 AGENT_DB,
                 darwin=self.node.darwin,
                 timeout_s=self.node.timeout_s,
@@ -430,7 +448,7 @@ class HostLocalWrites:
     def read_agent(self, agent: UUID) -> Generator[Connection]:
         """One Agent's database without the commit gate or registry check, for a read that may
         run inside a turn transaction."""
-        with AGENT_DB.read(self._agent_database(agent), timeout_s=self.node.timeout_s) as conn:
+        with AGENT_DB.read(self.agent_database(agent), timeout_s=self.node.timeout_s) as conn:
             yield conn
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
@@ -449,7 +467,7 @@ class HostLocalWrites:
     def store_notice(self, request: InboundRequest) -> DeliveryResult:
         if request.kind is not InboxKind.SYSTEM_NOTICE:
             raise ValueError("only a system notice goes through store_notice")
-        database = self._agent_database(request.agent)
+        database = self.agent_database(request.agent)
         with self.node.commit_gate:
             _ = self.require_active(request.agent)
             self.require_not_moving(request.agent)
@@ -496,7 +514,7 @@ class HostLocalWrites:
         self, agent: UUID, *, write: bool
     ) -> Generator[tuple[Connection, Hosted]]:
         """One transaction on the database of an Agent this host has and runs as active."""
-        database = self._agent_database(agent)
+        database = self.agent_database(agent)
         with self.node.commit_gate:
             hosted = self.require_active(agent)
             if not database.is_file():
@@ -552,9 +570,15 @@ class HostLocalWrites:
 
     def database_placed(self, agent: UUID) -> None:
         """Say that the Agent's database file is another one now, which no commit tells."""
-        self.changes.mark(self._agent_database(agent))
+        self.changes.mark(self.agent_database(agent))
 
-    def _agent_database(self, agent: UUID) -> Path:
+    # meiva:note
+    # The one way to the file of an Agent's database. Every read and write of the Host asks here, so
+    # a database that did not open at start is touched by nothing until a Host start opens it.
+    def agent_database(self, agent: UUID) -> Path:
+        why = self.unstarted.get(agent)
+        if why is not None and not why.readable:
+            raise self.not_started(agent)
         database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
         if database.resolve() != database:
             raise ValueError("agent database must belong to the locked daemon home")
@@ -568,7 +592,7 @@ class HostLocalWrites:
     @contextmanager
     def _transaction(self, agent: UUID) -> Generator[Connection]:
         with AGENT_DB.write(
-            self._agent_database(agent), darwin=self.node.darwin, timeout_s=self.node.timeout_s
+            self.agent_database(agent), darwin=self.node.darwin, timeout_s=self.node.timeout_s
         ) as conn:
             before = sqlite_store.newest_inbox_id(conn)
             yield conn

@@ -29,6 +29,8 @@ failing scripts woke their owner.
   key the target has already seen, and an expired window. One that still owes its first fire, also
   after it was stopped by hand, keeps `run_at` and so its key: the target may already have the
   message. The row tells the two apart, because stopping a one-shot by hand clears `last_error`.
+- **A one-shot script that is held back has not been tried.** While the runs of an earlier host cannot
+  be looked through, no script of that scope starts. Its one-shots stay due, even past the window.
 - **Scripts follow the same rule up to their start.** A one-shot script that cannot start, or that
   comes due while a run started by hand is going, is tried again. The run is recorded before its
   process starts and taken back only when the start itself failed. A slot with a record may have

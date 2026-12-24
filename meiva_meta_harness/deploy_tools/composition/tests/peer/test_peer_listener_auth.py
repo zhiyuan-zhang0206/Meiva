@@ -101,8 +101,8 @@ async def test_peer_listener_requires_the_cluster_bearer_token(
             tmp_path,
             LoadedCommit(source_root=tmp_path, sha="a" * 40),
             stop,
+            lambda: None,
             (PeerRoute("/peer/ping", _ok, 1024),),
-            poll_s=0.05,
             cluster_token_digest=digest,
         )
     )
@@ -365,8 +365,8 @@ async def test_peer_listener_serves_host_local_routes_only(
             tmp_path,
             LoadedCommit(source_root=tmp_path, sha="a" * 40),
             stop,
+            lambda: None,
             routes,
-            poll_s=0.05,
             cluster_token_digest=_TOKEN_DIGEST,
         )
     )

@@ -10,6 +10,7 @@ from typing import Annotated, Protocol
 
 from pydantic import Field
 
+from base.api_contracts.host.health import HostHealth
 from base.host.env.process_lifecycle import DeployOperation
 from meiva_meta_harness.host.host_bootstrap import host_config_path
 
@@ -37,7 +38,8 @@ class SubprocessRunner(Protocol):
 
 
 UrlProbe = Callable[[str, float], bool]
-HealthProbe = Callable[[str, float], tuple[bool, str | None]]
+# What the Host on this URL says of itself, or None when its core does not serve.
+HealthProbe = Callable[[str, float], HostHealth | None]
 DiskFreeLookup = Callable[[Path], int]
 
 
@@ -113,6 +115,8 @@ class DeployResult:
     current_target: str | None
     previous_target: str | None
     message: str
+    # What does not work beside the core of an active release, one line each.
+    degraded: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +139,6 @@ class ActivateSpec:
     user_home: str
     uid: int
     port: int
-    browser_port: int | None
     web_port: int
     host_label: str
     web_label: str | None

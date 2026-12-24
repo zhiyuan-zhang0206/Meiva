@@ -64,6 +64,8 @@ class BirthWorkers:
 
     def resume(self, agent: UUID) -> None:
         """Run an Agent again after a move that did not happen."""
+        if agent in self.writes.unstarted:
+            return
         self.active.add(agent)
         if agent not in self.lanes:
             self.start_managed(agent)
@@ -71,6 +73,7 @@ class BirthWorkers:
     def forget(self, agent: UUID) -> None:
         """Drop an Agent that now lives on another Host."""
         self.active.discard(agent)
+        _ = self.writes.unstarted.pop(agent, None)
         _ = self.roster.pop(agent, None)
         self.harness.forget(agent)
 
@@ -93,6 +96,7 @@ class BirthWorkers:
         self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = resumed.harness
         self.active.add(entry.agent)
+        _ = self.writes.unstarted.pop(entry.agent, None)
         if bridged:
             self.bridge_agents.add(entry.agent)
         else:

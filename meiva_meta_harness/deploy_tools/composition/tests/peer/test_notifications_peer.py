@@ -255,7 +255,7 @@ class _Host:
                 self.home,
                 LoadedCommit(source_root=self.home, sha="a" * 40),
                 self.stop,
-                poll_s=0.05,
+                lambda: None,
                 user=relay,
             )
         )

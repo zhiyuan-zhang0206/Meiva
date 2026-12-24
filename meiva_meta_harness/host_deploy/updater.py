@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Literal, overload
 
 from pydantic import ValidationError
 
+from base.api_contracts.host.health import HostHealth
 from base.native_process.os_platform import file_lock
 from meiva.support.credentials import NO_CREDENTIALS, read_credentials_file
 from meiva_meta_harness.host.net.peer_exchange import (
@@ -25,6 +27,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
+from .beside_core import BesideCore
 from .contracts import (
     ActivateSpec,
     Clock,
@@ -47,6 +50,7 @@ from .fs_ops import (
     write_bytes_atomic,
     write_deploy_status,
 )
+from .host_check import host_health, require_updated
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,
@@ -160,6 +164,7 @@ class _Activation:
         self.quiesced = False
         # The kinds of the services restarted so far; a failed update reports them as plain data.
         self.restarted: list[str] = []
+        self.beside = BesideCore(monotonic, sleep)
 
     def agents_dir(self) -> Path:
         spec = self.spec
@@ -221,20 +226,18 @@ class _Activation:
                 continue
             label = sidecar_plist_label(self.spec.node_name, kind)
             service = ServiceRef(label, self.spec.uid)
-            self.supervisor.stop(service, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
-            self.supervisor.remove(service, unit_path=self.agents_dir() / f"{label}.plist")
-            removed.append(kind)
+            with self.beside.step(f"removing {kind}"):
+                self.supervisor.stop(service, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
+                self.supervisor.remove(service, unit_path=self.agents_dir() / f"{label}.plist")
+                removed.append(kind)
         return removed
 
-    def install_units(self, units: Iterable[UnitSpec]) -> None:
-        """Install the release's entrypoints and every rendered unit spec."""
+    def install_entrypoints(self) -> None:
         resources = files("meiva_meta_harness.entrypoints")
         for name in ("node_entry.py", "web_entry.py"):
             self._replace(
                 self.layout.bin_dir / name, resources.joinpath(name).read_bytes(), mode=0o755
             )
-        for unit in units:
-            self.supervisor.install(unit)
 
     def quiesce(self) -> None:
         """Ask the local host to stop admitting turns before activation."""
@@ -261,22 +264,19 @@ class _Activation:
         if not reply.ok or not reply.quiescing:
             raise RuntimeError("host did not enter quiesce")
 
-    def host_healthy(self, expected_sha: str | None) -> bool:
-        """One probe of the host's local and browser `/healthz`, at `expected_sha` when given."""
-        spec = self.spec
-        urls = [f"http://127.0.0.1:{spec.port}/healthz"]
-        if spec.browser_port is not None:
-            urls.append(f"http://127.0.0.1:{spec.browser_port}/healthz")
-        results = [self.probe_health(url, 2.0) for url in urls]
-        return all(ok and (expected_sha is None or sha == expected_sha) for ok, sha in results)
+    def host_health(self) -> HostHealth | None:
+        return host_health(self.probe_health, port=self.spec.port, home=self.layout.host_home)
 
-    def wait_host_healthy(self, expected_sha: str | None) -> bool:
+    def wait_host_healthy(self) -> None:
         deadline = self.monotonic() + self.spec.health_timeout_s
-        while not self.host_healthy(expected_sha):
+        while (health := self.host_health()) is None or health.sha != self.spec.commit_sha:
             if self.monotonic() >= deadline:
-                return False
+                raise RuntimeError("host health probe failed")
             self.sleep(0.25)
-        return True
+
+    def host_services_down(self) -> tuple[str, ...]:
+        health = self.host_health()
+        return ("host: it does not answer",) if health is None else health.services_down()
 
     def web_healthy(self, label: str, release: Path) -> bool:
         return web_serves_release(
@@ -288,14 +288,6 @@ class _Activation:
             probe_url=self.probe_url,
         )
 
-    def wait_web_ready(self, label: str, release: Path) -> bool:
-        deadline = self.monotonic() + self.spec.web_health_timeout_s
-        while not self.web_healthy(label, release):
-            if self.monotonic() >= deadline:
-                return False
-            self.sleep(0.25)
-        return True
-
     def restart(self, label: str) -> None:
         _ = self.supervisor.reload(
             ServiceRef(label, self.spec.uid),
@@ -303,32 +295,39 @@ class _Activation:
             timeout_s=_RELOAD_EXIT_TIMEOUT_S,
         )
 
-    def wait_sidecar(self, label: str) -> bool:
-        service = ServiceRef(label, self.spec.uid)
-        deadline = self.monotonic() + self.spec.health_timeout_s
-        while self.supervisor.status(service).pid is None:
-            if self.monotonic() >= deadline:
-                return False
-            self.sleep(0.25)
-        return True
+    def _down(self, kind: str, label: str, release: Path) -> tuple[str, ...]:
+        """What is wrong with one restarted service beside the Host."""
+        if kind == "web":
+            served = self.web_healthy(label, release)
+            why = f"web: it does not serve /login from {release.name} with HTTP 200"
+        else:
+            served = self.supervisor.status(ServiceRef(label, self.spec.uid)).pid is not None
+            why = f"{kind}: it is not running after its restart"
+        return () if served else (why,)
 
-    def verify(self, units: Mapping[str, UnitSpec], release: Path) -> None:
-        """Restart the installed units and check each one."""
+    def start_units(self, units: Mapping[str, UnitSpec], release: Path) -> tuple[str, ...]:
+        """Install and restart the Host, then everything beside it. Raises when the Host's core does
+        not serve; returns what else does not work."""
+        self.install_entrypoints()
+        host = units["host"]
+        self.supervisor.install(host)
+        self.restarted.append("host")
+        self.restart(host.service.label)
+        self.quiesced = False
+        self.wait_host_healthy()
+        self.beside.expect("host", self.host_services_down)
         for kind, unit in units.items():
-            label = unit.service.label
-            self.restarted.append(kind)
-            self.restart(label)
             if kind == "host":
-                self.quiesced = False
-                if not self.wait_host_healthy(self.spec.commit_sha):
-                    raise RuntimeError("host health probe failed")
-            elif kind == "web":
-                if not self.wait_web_ready(label, release):
-                    raise RuntimeError(
-                        f"web did not serve /login from {release.name} with HTTP 200"
-                    )
-            elif not self.wait_sidecar(label):
-                raise RuntimeError(f"sidecar {kind} is not running after restart")
+                continue
+            label = unit.service.label
+            with self.beside.step(kind):
+                self.supervisor.install(unit)
+                self.restart(label)
+                self.restarted.append(kind)
+                self.beside.expect(kind, partial(self._down, kind, label, release))
+        degraded = self.beside.settle(self.spec.web_health_timeout_s)
+        health = require_updated(self.host_health(), self.spec.commit_sha)
+        return (*degraded, *health.agents_left_out())
 
     def stop_admitting(self) -> None:
         """Quiesce the host unless forced."""
@@ -343,7 +342,8 @@ class _Activation:
             _log.warning("Could not point the PATH meiva entry at current", exc_info=True)
 
     def run_activation(self) -> tuple[DeployResult, dict[str, object]]:
-        """Flip, restart and check; any failure raises and leaves the host where it stopped."""
+        """Flip, restart and check. A Host whose core does not serve raises and is left where it
+        stopped; whatever else does not work is in the result."""
         spec, layout = self.spec, self.layout
         release_dir = layout.releases_dir / spec.release_id
         if not release_dir.is_dir():
@@ -355,13 +355,18 @@ class _Activation:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)
         self.point_cli_entry()
-        self.install_units(units.values())
-        extra: dict[str, object] = {"removed_services": self.remove_other_sidecars(units)}
-        self.verify(units, release_dir)
-        extra["restarted_services"] = list(self.restarted)
-        return self.result("active", f"Activated release {spec.release_id}"), extra
+        removed = self.remove_other_sidecars(units)
+        degraded = self.start_units(units, release_dir)
+        message = f"Activated release {spec.release_id}"
+        if degraded:
+            message += "; degraded: " + "; ".join(degraded)
+        extra: dict[str, object] = {
+            "removed_services": removed,
+            "restarted_services": list(self.restarted),
+        }
+        return self.result("active", message, degraded), extra
 
-    def result(self, status: str, message: str) -> DeployResult:
+    def result(self, status: str, message: str, degraded: tuple[str, ...] = ()) -> DeployResult:
         cur, prev = (
             read_symlink_target(self.layout.current_link),
             read_symlink_target(self.layout.previous_link),
@@ -372,6 +377,7 @@ class _Activation:
             current_target=str(cur) if cur else None,
             previous_target=str(prev) if prev else None,
             message=message,
+            degraded=degraded,
         )
 
 
@@ -427,7 +433,8 @@ def run_transient_update(
             result = activation.result("failed", str(exc))
             extra = {
                 "restarted_services": list(activation.restarted),
-                "failed_service": activation.restarted[-1] if activation.restarted else None,
+                # Of the services restarted, only the Host's core can make an update fail.
+                "failed_service": "host" if activation.restarted else None,
                 "quiesced": activation.quiesced,
             }
         ok = result.status == "active"

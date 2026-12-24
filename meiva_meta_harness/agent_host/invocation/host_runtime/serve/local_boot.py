@@ -8,14 +8,15 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.paths import repo_root, run_dir
+from base.paths.home import is_prod_install
 from meiva.support.packages.skills import builtin_skills
 from meiva_meta_harness.agent_host.invocation.external.harness_skills import (
-    HarnessSkills,
-    write_home_skills,
+    SkillCopies,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalBoot,
     HostLocalWrites,
+    NotStarted,
     admit_started,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
@@ -67,7 +68,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers i
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedSet
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
-from meiva_meta_harness.agent_host.lifecycle.local_token import ensure_local_mcp_token
 from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
@@ -121,12 +121,8 @@ class PreparedHost:
     balance_db: HostBalanceHandles
     harness_configs: dict[UUID, HostHarnessConfig]
     make_settings: Callable[[AgentConfig], HostHarnessConfig]
-
-
-def _require_local_token(identity: BridgeIdentityStore, home: Path) -> None:
-    """Write this machine's token on the first start, and fail now if it cannot be read."""
-    _ = ensure_local_mcp_token(home, identity.mint_secret)
-    _ = identity.local_token()
+    skills: SkillCopies
+    no_agent_database_opens: bool
 
 
 async def prepare_host(
@@ -147,24 +143,27 @@ async def prepare_host(
     user = OriginPrincipal(f"user:{config.cluster}")
 
     known_hosts = peer_names | {config.node}
+    unstarted: dict[UUID, NotStarted] = {}
     boot = HostLocalBoot(
         config.cluster,
         known_hosts,
         _SQLITE_TIMEOUT_S,
-        admit_started(active, config.node, user),
+        admit_started(active, unstarted, config.node, user),
         inbox,
         lambda _: {},
     )
 
     writer = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
     signals = ClientInboxSignals(mcp_hub, loop, WatchedSet[UUID](writer.changes.mark))
-    writes = replace(writer, notify_delivery=signals.committed)
+    writes = replace(writer, notify_delivery=signals.committed, unstarted=unstarted)
     registry = HostRegistry(
         home, darwin=process.darwin, now=process.clock.now, changed=writes.changes.mark
     )
     await asyncio.to_thread(registry.load)
     config.check_agents(tuple(registry.agents.values()))
-    await asyncio.to_thread(ensure_existing_agent_dbs, writes, tuple(registry.agents))
+    no_agent_database_opens = await asyncio.to_thread(
+        ensure_existing_agent_dbs, writes, tuple(registry.agents)
+    )
     managed = await asyncio.to_thread(
         prepare_managed_birth,
         config,
@@ -200,7 +199,7 @@ async def prepare_host(
         timeout_s=_SQLITE_TIMEOUT_S,
         clock=lambda: process.clock.now().timestamp(),
     )
-    provisioned, harness_configs, make_settings = await _provision_harnesses(
+    provisioned, harness_configs, make_settings, skills = await _provision_harnesses(
         process,
         writes,
         registry,
@@ -218,7 +217,6 @@ async def prepare_host(
         writes.node.commit_gate,
         partial(read_local_token, local_mcp_token_file(home), home=home),
     )
-    await asyncio.to_thread(_require_local_token, identity, home)
     clients = PreparedClients(
         identity, signals, AttachedRunStatusReader(writes, identity.active_binding)
     )
@@ -239,6 +237,8 @@ async def prepare_host(
         balance_db,
         harness_configs,
         make_settings,
+        skills,
+        no_agent_database_opens,
     )
 
 
@@ -250,25 +250,23 @@ async def _provision_harnesses(
     balances: LocalSubscriptionBalances,
     home: Path,
 ) -> tuple[
-    ProvisionedHost, dict[UUID, HostHarnessConfig], Callable[[AgentConfig], HostHarnessConfig]
+    ProvisionedHost,
+    dict[UUID, HostHarnessConfig],
+    Callable[[AgentConfig], HostHarnessConfig],
+    SkillCopies,
 ]:
     config = process.config
     repo, meiva_home = repo_root(), process.homes.meiva_home
     builtins = await asyncio.to_thread(builtin_skills, repo)
-    # Before any Agent is prepared: this directory is where every one of them reads its skills.
-    await asyncio.to_thread(
-        write_home_skills, builtins, meiva_home=meiva_home, now=process.clock.now()
-    )
-    skills = HarnessSkills.of_install(
-        builtins, repo, meiva_home=meiva_home, user_home=process.user_home
-    )
-    if skills is None:
+    installed = is_prod_install(repo=repo, home=meiva_home, user_home=process.user_home)
+    if not installed:
         _log.info("external CLI skills not written: this is not the account's installed Host")
-    else:
-        await asyncio.to_thread(
-            skills.prepare_all,
-            partial(default_provider_home, user_home=process.user_home),
-        )
+    skills = SkillCopies(
+        builtins,
+        meiva_home,
+        process.clock.now,
+        partial(default_provider_home, user_home=process.user_home) if installed else None,
+    )
     make_settings = partial(
         harness_config,
         config,
@@ -277,7 +275,7 @@ async def _provision_harnesses(
         user_home=process.user_home,
         meiva_home=meiva_home,
         balances=balances,
-        prepare_home=None if skills is None else skills.prepare,
+        prepare_home=skills.prepare,
         input_settings=InputSettings(
             None if config.credentials_file is None else home / config.credentials_file,
             process.euid,
@@ -304,4 +302,4 @@ async def _provision_harnesses(
         resume=runtime.resume_entry,
         switched=runtime.switched_agents(),
     )
-    return provisioned, harness_configs, make_settings
+    return provisioned, harness_configs, make_settings, skills

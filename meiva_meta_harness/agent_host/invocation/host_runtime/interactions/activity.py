@@ -24,6 +24,7 @@ from base.lm.pricing import PriceBook
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import iso_utc
+from meiva_meta_harness.domain.inbox.attention.host_store import FocusSpan, UserSendRow
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
@@ -220,7 +221,7 @@ class LocalHostActivity:
                     accumulate_turn_activity(conn, agent, start, now, turns)
             except NotCurrentHostError:
                 continue
-        spans, sends = self.attention.read(start, now)
+        spans, sends = self.attention.read(start, now) or (None, None)
         return ActivitySnapshot(
             node=self.node,
             as_of=now,
@@ -341,11 +342,15 @@ def _attention_totals(
     since: datetime,
     until: datetime,
     zone: str | tzinfo | None,
-) -> HostAttentionSummary:
-    spans = {
-        (source.node, span.span_id): span for source in sources for span in source.attention_spans
-    }
-    sends = {(source.node, send.id): send for source in sources for send in source.user_sends}
+) -> HostAttentionSummary | None:
+    """None while any Host cannot read its part: a total without it would be too low."""
+    spans: dict[tuple[str, str], FocusSpan] = {}
+    sends: dict[tuple[str, int], UserSendRow] = {}
+    for source in sources:
+        if source.attention_spans is None or source.user_sends is None:
+            return None
+        spans.update({(source.node, span.span_id): span for span in source.attention_spans})
+        sends.update({(source.node, send.id): send for send in source.user_sends})
     return summarize_host_attention(
         tuple(event for key in sorted(spans) for event in spans[key].events()),
         tuple(
@@ -433,7 +438,6 @@ def prepare_usage_services(
         mint_span_id=mint_span_id,
         default_timezone=system_timezone,
     )
-    attention.initialize()
     usage_ledger = HostUsageLedgerService(writes=writes, now=now, lookup_alias=alias_for)
     return HostUsageServices(
         activity=LocalHostActivity(

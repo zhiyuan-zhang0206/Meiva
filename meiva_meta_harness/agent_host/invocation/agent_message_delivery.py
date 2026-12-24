@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -212,18 +211,15 @@ class AgentMessageDelivery:
             return local
         return await self.locator.locate(agent)
 
-    def _database(self, agent: UUID) -> Path:
-        database = self.writes.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
-        if database.resolve() != database:
-            raise ValueError("agent database must belong to the locked daemon home")
-        return database
-
     def local_home(self, agent: UUID) -> AgentHome | None:
-        """This node when it has the Agent, runs it and has its database; None for any other."""
+        """This node when it has the Agent and its database, or could not start it; None for any
+        other."""
         hosted = self.writes.read_hosted((agent,)).get(agent)
         if hosted is None or not hosted.active:
             return None
-        database = self._database(agent)
+        if agent in self.writes.unstarted:
+            return AgentHome(self.writes.node.local_node)
+        database = self.writes.agent_database(agent)
         with AGENT_DB.read_if_installed(database, timeout_s=self.writes.node.timeout_s) as conn:
             if conn is None:
                 return None

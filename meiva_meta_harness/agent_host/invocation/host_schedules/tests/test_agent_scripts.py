@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 import time
 from collections.abc import Generator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from uuid import UUID
 
 import psutil
 import pytest
@@ -247,9 +250,12 @@ def test_an_agent_that_succeeded_elsewhere_is_told_of_a_new_failure_when_back(
 @pytest.fixture
 def leftover() -> Generator[subprocess.Popen[bytes]]:
     process = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    # The system takes the exit status of a process whose Host is gone; here this process has to.
+    reaper = threading.Thread(target=process.wait)
+    reaper.start()
     yield process
     process.kill()
-    _ = process.wait()
+    reaper.join()
 
 
 def _leave_running(rig: Rig, *, machine: bool, process: subprocess.Popen[bytes]) -> Path:
@@ -284,8 +290,50 @@ def test_recover_ends_the_process_a_killed_host_left(
     assert not (directory / CLAIM_FILE).exists()
 
 
+def test_a_scope_whose_runs_are_unreadable_holds_up_no_other_and_starts_no_script(
+    rig: Rig, leftover: subprocess.Popen[bytes]
+) -> None:
+    """The earlier run of the same schedule may still be alive, so its scripts wait until the scope
+    was read; everything else goes on, and it is read again without a restart."""
+    _ = _leave_running(rig, machine=False, process=leftover)
+    row = rig.engine.create(None, _script(_OK))
+    _rename_table(rig, "schedule_runs", "schedule_runs_away")
+
+    rig.engine.recover()
+    assert leftover.wait(timeout=10) != 0
+    _ = rig.engine.tick()
+    refused = rig.engine.read(None, row.id).last_error
+    assert refused is not None and "no such table: schedule_runs" in refused
+    assert not (rig.engine.launch.work_root / str(row.id)).exists()
+
+    _rename_table(rig, "schedule_runs_away", "schedule_runs")
+    rig.clock.at = T0 + timedelta(minutes=5)
+    _ = rig.engine.tick()
+    assert rig.engine.read(None, row.id).last_error is None
+    [run] = rig.engine.runs(None, row.id, limit=9)
+    assert run.state is RunState.RUNNING
+    rig.engine.stop()
+
+
+def test_an_agent_without_a_workspace_has_nothing_to_recover(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    def no_workspace(agent: UUID) -> Path:
+        raise KeyError(agent)
+
+    rig.engine.launch = replace(rig.engine.launch, agent_workspace=no_workspace)
+    rig.engine.recover()
+    _ = rig.engine.tick()
+    assert "not recovered" not in caplog.text
+
+
+def _rename_table(rig: Rig, name: str, to: str) -> None:
+    with rig.databases.host_transaction(write=True) as conn:
+        _ = conn.execute(f"ALTER TABLE {name} RENAME TO {to}")
+
+
 @pytest.mark.parametrize("machine", [False, True])
-@pytest.mark.parametrize("field", ["birth", "machine", "missing", "damaged"])
+@pytest.mark.parametrize("field", ["birth", "machine", "missing"])
 def test_recover_spares_a_process_the_claim_does_not_prove(
     rig: Rig, leftover: subprocess.Popen[bytes], machine: bool, field: str
 ) -> None:
@@ -301,10 +349,8 @@ def test_recover_spares_a_process_the_claim_does_not_prove(
             write_claim(directory, "mini", earlier)
         case "machine":
             write_claim(directory, "air", identity)
-        case "missing":
-            (directory / CLAIM_FILE).unlink()
         case _:
-            _ = (directory / CLAIM_FILE).write_text("{")
+            (directory / CLAIM_FILE).unlink()
     rig.engine.recover()
     assert leftover.poll() is None
     [run] = rig.engine.runs(None if machine else OWNER, 1, limit=9)

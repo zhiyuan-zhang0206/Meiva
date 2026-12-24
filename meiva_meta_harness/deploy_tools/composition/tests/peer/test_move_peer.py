@@ -39,8 +39,8 @@ async def _listening(
             machine.home,
             LoadedCommit(source_root=machine.home, sha="a" * 40),
             stop,
+            lambda: None,
             moves.peer_routes(),
-            poll_s=0.05,
             cluster_token_digest=hashlib.sha256(_TOKEN.encode()).hexdigest(),
         )
     )

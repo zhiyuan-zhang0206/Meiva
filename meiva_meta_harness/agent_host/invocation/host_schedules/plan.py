@@ -114,12 +114,14 @@ def decide_fire(*, next_fire_at: datetime | None, running: bool, now: datetime) 
 
 
 # Why a due schedule did not fire. `final`: it must not be tried again. `skipped`: the slot was lost
-# without a fault of the schedule, so the owner of a recurring one is not told.
+# without a fault of the schedule, so the owner of a recurring one is not told. `held`: this host
+# starts no script yet, so a one-shot has not had a try and stays due however late it is.
 @dataclass(frozen=True, slots=True)
 class FireFailure:
     error: str
     final: bool = False
     skipped: bool = False
+    held: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,9 +142,11 @@ def after_failure(
     if run_at is None:
         return AfterFailure(next_slot, retry=False, tell_owner=not failure.skipped)
     late = now - run_at
+    wait = min(max(late, RETRY_WAIT_MIN), RETRY_WAIT_MAX)
+    if failure.held:
+        return AfterFailure(now + wait, retry=True, tell_owner=False)
     if failure.final or late >= RETRY_WINDOW:
         return AfterFailure(None, retry=False, tell_owner=True)
-    wait = min(max(late, RETRY_WAIT_MIN), RETRY_WAIT_MAX)
     upcoming = min(now + wait, run_at + RETRY_WINDOW)
     return AfterFailure(upcoming, retry=True, tell_owner=False)
 

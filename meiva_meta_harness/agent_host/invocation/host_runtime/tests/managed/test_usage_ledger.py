@@ -15,7 +15,10 @@ import pytest
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.host.health import SideServiceHealth
 from base.clock.tests.fakes import clock_at
+from base.daemon.side_services import SideServices
+from base.db.sqlite.schema import SchemaVersionError
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -566,7 +569,7 @@ async def test_activity_reads_exact_window_from_canonical_ledger_and_projection(
         False,
         lambda: _NOW,
     )
-    attention.initialize()
+    attention.check()
     reader = LocalHostActivity(
         "mini",
         lambda: _NOW,
@@ -601,7 +604,7 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
         lambda: now,
         mint_span_id=lambda: next(seq),
     )
-    attention.initialize()
+    attention.check()
 
     status, _, _ = await attention.record_focus(
         AttentionFocusIn.model_validate_json(
@@ -627,7 +630,9 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
 
     start = now - timedelta(hours=1)
     until = now + timedelta(microseconds=1)
-    spans, sends = attention.read(start, until)
+    found = attention.read(start, until)
+    assert found is not None
+    spans, sends = found
     events = tuple(event for span in spans for event in span.events())
     messages = tuple(UserSend(at=row.at, agent_uuid=row.agent_uuid) for row in sends)
     snap = summarize_host_attention(events, messages, since=start, until=until)
@@ -845,11 +850,70 @@ def test_recorded_user_sends_are_kept_across_host_starts(tmp_path: Path) -> None
     host_db = ensure_host_db(tmp_path / "home" / "state")
     turn_db = tmp_path / "home" / "turn-activity.sqlite3"
     attention = HostAttentionService(turn_db, host_db, "mini", False, lambda: _NOW)
-    attention.initialize()
+    attention.check()
     long_ago = _NOW - timedelta(days=200)
     attention.record_user_send(UUID("0190a000-0000-7000-8000-000000000305"), long_ago)
 
-    attention.initialize()
+    attention.check()
 
-    _, sends = attention.read(long_ago - timedelta(hours=1), long_ago + timedelta(hours=1))
-    assert [send.at for send in sends] == [long_ago]
+    found = attention.read(long_ago - timedelta(hours=1), long_ago + timedelta(hours=1))
+    assert found is not None and [send.at for send in found[1]] == [long_ago]
+
+
+async def _attention_is(side: SideServices, state: str) -> SideServiceHealth:
+    async with asyncio.timeout(10):
+        while True:
+            (found,) = side.health()
+            if found.state == state:
+                return found
+            await asyncio.sleep(0.01)
+
+
+async def test_a_send_that_is_not_recorded_shows_until_one_is(tmp_path: Path) -> None:
+    """The store opens and can be read; only the write of a send fails."""
+    turn_db = tmp_path / "home" / "turn-activity.sqlite3"
+    host_db = ensure_host_db(tmp_path / "home" / "state")
+    attention = HostAttentionService(turn_db, host_db, "mini", False, lambda: _NOW)
+    async with asyncio.TaskGroup() as tasks:
+        side = SideServices(tasks, asyncio.Event(), 0.01, longest_retry_s=0.01, check_s=0.01)
+        await side.keep_open("attention", attention.check)
+        _ = await _attention_is(side, "up")
+        with closing(sqlite3.connect(turn_db)) as conn:
+            _ = conn.execute(
+                "CREATE TRIGGER refuse BEFORE INSERT ON user_sends "
+                "BEGIN SELECT RAISE(ABORT, 'no room for a send'); END"
+            )
+        await asyncio.to_thread(attention.record_user_send, _AGENT)
+        found = await _attention_is(side, "degraded")
+        assert found.reason is not None and "no room for a send" in found.reason
+
+        with closing(sqlite3.connect(turn_db)) as conn:
+            _ = conn.execute("DROP TRIGGER refuse")
+        await asyncio.sleep(0.1)
+        assert (await _attention_is(side, "degraded")).reason == found.reason
+        await asyncio.to_thread(attention.record_user_send, _AGENT)
+        _ = await _attention_is(side, "up")
+        side.stop.set()
+
+
+def test_a_send_store_that_does_not_open_costs_only_the_attention_summary(tmp_path: Path) -> None:
+    writes = _build_node(tmp_path / "home")
+    turn_db = tmp_path / "home" / "turn-activity.sqlite3"
+    with closing(sqlite3.connect(turn_db)) as conn:
+        _ = conn.execute("PRAGMA user_version = 99")
+    attention = HostAttentionService(
+        turn_db, ensure_host_db(tmp_path / "home" / "state"), "mini", False, lambda: _NOW
+    )
+    with pytest.raises(SchemaVersionError):
+        attention.check()
+
+    # A user's message goes through here, so it must not fail with the store.
+    attention.record_user_send(_AGENT)
+    reader = LocalHostActivity(
+        "mini", lambda: _NOW, writes, lambda: (_AGENT,), load_price_book(), attention
+    )
+    request = ActivityRequest(ingress="mini", as_of=_NOW, hours=1)
+    local = reader.snapshot(request, running=1)
+    assert (local.attention_spans, local.user_sends) == (None, None)
+    usage = merge_activity(local, (), (), None)
+    assert usage.attention is None and usage.running == 1

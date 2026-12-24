@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
+from .beside_core import BesideCore
 from .config import (
     DEFAULT_BROWSER_PORT,
     DEFAULT_EXTRA_PATH,
@@ -93,6 +94,7 @@ __all__ = [
     "SIDECAR_MODULES",
     "UNIT_SPECS",
     "ActivateSpec",
+    "BesideCore",
     "Clock",
     "DeployResult",
     "DeploymentMode",

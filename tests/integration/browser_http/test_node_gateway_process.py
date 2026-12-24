@@ -573,9 +573,9 @@ async def test_node_gateway_works_with_peer_interface_absent(
         accepted = await _submit(web, "local-without-peer", "local without peer")
         _ = await _completed(web, accepted["inbox_id"], "reply 1: local without peer")
 
-    assert "Peer listener is waiting for its configured interface" in (
-        home / "logs" / "host.jsonl"
-    ).read_text(encoding="utf-8")
+    assert "Side service other Hosts is degraded" in (home / "logs" / "host.jsonl").read_text(
+        encoding="utf-8"
+    )
 
 
 async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(

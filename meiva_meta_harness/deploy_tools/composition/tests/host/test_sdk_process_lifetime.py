@@ -496,6 +496,7 @@ async def test_socket_lifecycle_and_shell_rows_enforce_principal_refusals(
     writes = _host(home)
     now = datetime(2026, 12, 17, tzinfo=UTC)
     shells = HostShells(writes, home, lambda: now, token_factory=lambda: "tok-1")
+    shells.open()
     restarts: list[UUID] = []
 
     async def restart(agent: UUID, request: RestartSelf) -> None:

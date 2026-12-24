@@ -7,7 +7,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from stat import S_IMODE
-from typing import Final
+from typing import Final, NamedTuple
+from xml.parsers.expat import ExpatError
 
 from pydantic import TypeAdapter
 
@@ -57,7 +58,7 @@ def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
     raw = plist_path.read_bytes()
     try:
         loaded = _PLIST_DICT.validate_python(plistlib.loads(raw))
-    except (plistlib.InvalidFileException, ValueError) as exc:
+    except (ExpatError, ValueError) as exc:
         raise ValueError(f"Bridge plist is not a dictionary: {plist_path}") from exc
     label = loaded.get("Label")
     if not isinstance(label, str) or not label or label != plist_path.stem:
@@ -81,15 +82,22 @@ def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
     )
 
 
-def discover_bridges(agents_dir: Path) -> tuple[BridgeUnit, ...]:
-    """Discover installed `meiva.bridge.*.plist` LaunchAgents in `agents_dir`."""
-    if not agents_dir.is_dir():
-        return ()
-    return tuple(
-        _parse_bridge_plist(path)
-        for path in sorted(agents_dir.glob(f"{BRIDGE_PLIST_PREFIX}*.plist"))
-        if path.is_file()
-    )
+class DiscoveredBridges(NamedTuple):
+    units: tuple[BridgeUnit, ...] = ()
+    unreadable: tuple[str, ...] = ()
+    """The installed Bridges whose plist says nothing usable, one line each."""
+
+
+def discover_bridges(agents_dir: Path) -> DiscoveredBridges:
+    """The installed `meiva.bridge.*.plist` LaunchAgents in `agents_dir`."""
+    units: list[BridgeUnit] = []
+    unreadable: list[str] = []
+    for path in sorted(agents_dir.glob(f"{BRIDGE_PLIST_PREFIX}*.plist")):
+        try:
+            units.append(_parse_bridge_plist(path))
+        except (OSError, ValueError) as error:
+            unreadable.append(f"{path.stem}: {error}")
+    return DiscoveredBridges(tuple(units), tuple(unreadable))
 
 
 def stage_bridge_venv(
@@ -131,7 +139,7 @@ def retarget_bridge_plist(unit: BridgeUnit, *, python_bin: Path) -> bytes:
     """Return `unit`'s plist bytes with `ProgramArguments[0]` pointed at `python_bin`."""
     try:
         loaded = _PLIST_DICT.validate_python(plistlib.loads(unit.plist_path.read_bytes()))
-    except (plistlib.InvalidFileException, ValueError) as exc:
+    except (ExpatError, ValueError) as exc:
         raise ValueError(f"Bridge plist is not a dictionary: {unit.plist_path}") from exc
     try:
         args = _STR_LIST.validate_python(loaded.get("ProgramArguments"))
@@ -172,6 +180,7 @@ def prune_bridge_releases(
 __all__ = [
     "BRIDGE_PLIST_PREFIX",
     "BridgeUnit",
+    "DiscoveredBridges",
     "bridge_release_python",
     "bridge_releases_dir",
     "discover_bridges",

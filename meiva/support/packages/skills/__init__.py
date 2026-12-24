@@ -2,8 +2,10 @@ from meiva.support.packages.skills.builtin_copies import (
     MANIFEST_NAME,
     BuiltinSkill,
     BuiltinSkillsNotInstalledError,
+    SkillsSyncReport,
     builtin_skills,
     converge_skills,
+    installed_builtins,
 )
 from meiva.support.packages.skills.index_plan import (
     SkillFile,
@@ -20,9 +22,11 @@ __all__ = [
     "BuiltinSkillsNotInstalledError",
     "SkillFile",
     "SkillFormatError",
+    "SkillsSyncReport",
     "builtin_skills",
     "converge_skills",
     "git_root",
+    "installed_builtins",
     "parse_skill_frontmatter",
     "project_skill_roots",
     "scan_package",

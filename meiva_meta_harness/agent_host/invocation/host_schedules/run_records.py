@@ -14,7 +14,7 @@ from sqlite3 import Connection
 from typing import Protocol
 
 from .plan import RunState
-from .run_files import read_history, write_history
+from .run_files import read_history, schedule_directories, write_history
 from .store import (
     RUNS_KEPT,
     RunRow,
@@ -127,9 +127,8 @@ class AgentRuns:
 
     def running(self) -> tuple[RunRow, ...]:
         return tuple(
-            replace(run, schedule_id=int(directory.name))
-            for directory in self.root.glob("*/")
-            if directory.name.isdecimal()
+            replace(run, schedule_id=schedule_id)
+            for schedule_id, directory in schedule_directories(self.root).items()
             for run in read_history(directory).runs
             if run.state is RunState.RUNNING
         )

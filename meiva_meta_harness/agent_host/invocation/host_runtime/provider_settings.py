@@ -122,15 +122,20 @@ def linked_file_policy(
     return LinkedFilePolicy(user_home.resolve(), darwin=darwin)
 
 
+def open_workspace_root(root: Path, *, home: Path, workspaces: Iterable[Path]) -> Path:
+    """The directory new Agents get their workspaces in, created when it is missing. Raises when no
+    Agent can be born there; `workspaces` are those of the Agents the Host has."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    verified_root = require_external_directory(root, home=home)
+    if any(verified_root.is_relative_to(workspace.resolve()) for workspace in workspaces):
+        raise ValueError("workspace_root overlaps an existing Agent workspace")
+    return verified_root
+
+
 def build_local_birth_profiles(
-    config: NodeConfig, *, home: Path, meiva_home: Path, workspaces: Iterable[Path]
+    config: NodeConfig, *, meiva_home: Path
 ) -> tuple[ChatBirthConfig, ...]:
     workspace_root = config.workspace_root or workspaces_path(meiva_home)
-    workspace_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    verified_root = require_external_directory(workspace_root, home=home)
-    for workspace in workspaces:
-        if verified_root.is_relative_to(workspace.resolve()):
-            raise ValueError("workspace_root overlaps an existing Agent workspace")
     profiles: list[ChatBirthConfig] = []
     candidates: tuple[tuple[Harness, Path | None], ...] = (
         (Harness.CLAUDE_CODE, config.claude),
@@ -145,7 +150,7 @@ def build_local_birth_profiles(
             ChatBirthConfig(
                 harness=harness,
                 executable=executable,
-                workspace_root=verified_root,
+                workspace_root=workspace_root,
                 model=None,
                 reasoning_effort=None,
             )

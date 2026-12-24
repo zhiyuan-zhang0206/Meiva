@@ -5,6 +5,7 @@ import json
 import plistlib
 import subprocess
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 
 import httpx
@@ -111,6 +112,7 @@ def _mock_transport(
     *,
     stage_fail: set[str] | None = None,
     host_healthy: bool = True,
+    degraded: tuple[str, ...] = (),
 ) -> httpx.MockTransport:
     by_ip = {"127.0.0.1": "mini", "10.0.0.2": "air"}
 
@@ -176,6 +178,7 @@ def _mock_transport(
                     current_release=rel,
                     previous_release="rel-old",
                     restarted_services=("host",),
+                    degraded=degraded,
                 ).model_dump(mode="json"),
             )
         raise AssertionError(path)
@@ -242,6 +245,24 @@ def test_local_update_command(command_runtime: CommandRuntime, tmp_path: Path) -
         ]
         assert calls[-1][2] is not None
         assert calls[-1][2]["release_id"] == f"rel-{sha[:10]}"
+
+
+def test_an_update_that_left_something_down_says_so_on_the_terminal(
+    command_runtime: CommandRuntime, tmp_path: Path
+) -> None:
+    rt, _host_home = _setup_runtime(command_runtime, tmp_path)
+    terminal = inert_terminal()
+    rt = replace(rt, terminal=terminal)
+    repo = tmp_path / "repo"
+    _ = _init_repo(repo)
+    transport = _mock_transport([], degraded=("browser: port in use",))
+    with httpx.Client(transport=transport) as http:
+        client = RootControlClient(client=http)
+        assert cmd_host_update(rt, repo=repo, ref="HEAD", root_client=client) == 0
+    assert isinstance(terminal.stdout, StringIO)
+    printed = terminal.stdout.getvalue()
+    assert "  does not work: browser: port in use" in printed
+    assert printed.rstrip().endswith("; degraded: mini (1)")
 
 
 def test_fleet_status_stop_start_cli(command_runtime: CommandRuntime, tmp_path: Path) -> None:

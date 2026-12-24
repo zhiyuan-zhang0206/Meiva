@@ -6,16 +6,26 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
+from typing import override
+from uuid import UUID
 
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.host.health import (
+    HOST_NAME,
+    BesideCoreHealth,
+    HostHealth,
+    SideServiceHealth,
+    UnstartedAgent,
+)
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
     ServiceRef,
     ServiceState,
+    UnitSpec,
 )
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy.config import (
@@ -56,6 +66,9 @@ def _activate(
     tmp_path: Path,
     *,
     healthy: bool,
+    beside: BesideCoreHealth | None = None,
+    ends: bool = False,
+    supervised: type[FakeProcessSupervisor] = FakeProcessSupervisor,
     pruned: list[str] | None = None,
     sidecars: Mapping[str, object] | None = None,
     installed: Sequence[str] = (),
@@ -97,7 +110,6 @@ def _activate(
         launch_agents_dir=str(agents),
         uid=501,
         port=18281,
-        browser_port=None,
         web_port=8290,
         host_label=_HOST,
         web_label=None,
@@ -110,7 +122,7 @@ def _activate(
     services = [ServiceRef(sidecar_plist_label("mini", kind), 501) for kind in installed]
     for service in services:
         _ = (agents / f"{service.label}.plist").write_bytes(b"<old plist/>")
-    supervisor = FakeProcessSupervisor(
+    supervisor = supervised(
         initial={
             ServiceRef(_HOST, 501): ProcessStatus(ServiceState.RUNNING, 100),
             bridge: ProcessStatus(ServiceState.RUNNING, 101),
@@ -118,6 +130,15 @@ def _activate(
         }
     )
     mono = [0.0]
+    answers = [0]
+
+    def probe(_url: str, _timeout: float) -> HostHealth | None:
+        answers[0] += 1
+        if ends and answers[0] > 1:
+            return None
+        sha = _NEW if healthy else _OLD
+        said = {} if beside is None else beside.model_dump()
+        return HostHealth.model_validate({"name": HOST_NAME, "home": str(home), "sha": sha, **said})
 
     def prune(_keep: int, prune_layout: HostLayout) -> dict[str, list[str]]:
         if pruned is not None:
@@ -140,7 +161,7 @@ def _activate(
         sleep=lambda s: mono.__setitem__(0, mono[0] + s),
         supervisor=supervisor,
         run_subprocess=run,
-        probe_health=lambda _u, _t: (True, _NEW if healthy else _OLD),
+        probe_health=probe,
         probe_url=lambda _u, _t: True,
         prune=prune,
     )
@@ -190,6 +211,83 @@ def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
     assert doc["restarted_services"] == ["host"] and doc["failed_service"] == "host"
     assert doc["current_target"] == str(layout.releases_dir / "rel-new")
     assert doc["previous_target"] == str(layout.releases_dir / "rel-old")
+
+
+def test_what_the_host_reports_beside_its_core_is_listed_on_an_active_update(
+    tmp_path: Path,
+) -> None:
+    agent = UUID(int=7)
+    beside = BesideCoreHealth(
+        side_services=(
+            SideServiceHealth(name="shells", state="up"),
+            SideServiceHealth(name="browser", state="degraded", reason="port in use"),
+            SideServiceHealth(name="balances", state="starting"),
+        ),
+        unstarted_agents=(UnstartedAgent(agent=agent, reason="its database is newer"),),
+    )
+    layout, _, _, result = _activate(tmp_path, healthy=True, beside=beside)
+    expected = (
+        "browser: port in use",
+        "balances: still starting",
+        f"agent {agent}: its database is newer",
+    )
+    assert result.status == "active" and result.degraded == expected
+    doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_bytes())
+    assert doc["ok"] is True and doc["degraded"] == list(expected)
+
+
+def test_a_host_that_ends_after_its_first_answer_fails_the_update(tmp_path: Path) -> None:
+    layout, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, ends=True)
+    assert result.status == "failed"
+    assert result.message == "the Host stopped serving after it had started"
+    doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_bytes())
+    assert doc["ok"] is False and doc["failed_service"] == "host"
+
+
+def test_a_release_that_opens_no_agents_database_fails_the_update(tmp_path: Path) -> None:
+    agent = UUID("0190a000-0000-7000-8000-00000000f001")
+    beside = BesideCoreHealth(
+        unstarted_agents=(UnstartedAgent(agent=agent, reason="its database did not open"),),
+        no_agent_database_opens=True,
+    )
+    _, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, beside=beside)
+    assert result.status == "failed"
+    assert "opens the database of no Agent here" in result.message
+    assert f"agent {agent}: its database did not open" in result.message
+
+
+class _RefusesPtyUnit(FakeProcessSupervisor):
+    @override
+    def install(self, unit: UnitSpec) -> None:
+        if unit.service.label == sidecar_plist_label("mini", "pty-sessions"):
+            raise OSError("unit file not writable")
+        super().install(unit)
+
+
+def test_a_sidecar_that_cannot_be_installed_is_listed_and_the_others_start(tmp_path: Path) -> None:
+    _, _, supervisor, result = _activate(
+        tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, supervised=_RefusesPtyUnit
+    )
+    assert result.status == "active"
+    assert result.degraded == ("pty-sessions: unit file not writable",)
+    others = set(_DEFAULT_SIDECARS) - {"pty-sessions"}
+    assert {_state(supervisor, kind) for kind in others} == {ServiceState.RUNNING}
+
+
+def test_a_sidecar_that_does_not_stay_up_is_listed(tmp_path: Path) -> None:
+    _, _, _, result = _activate(
+        tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, supervised=_PtyEndsAtOnce
+    )
+    assert result.status == "active"
+    assert result.degraded == ("pty-sessions: it is not running after its restart",)
+
+
+class _PtyEndsAtOnce(FakeProcessSupervisor):
+    @override
+    def status(self, service: ServiceRef) -> ProcessStatus:
+        if service.label == sidecar_plist_label("mini", "pty-sessions"):
+            return ProcessStatus(ServiceState.STOPPED)
+        return super().status(service)
 
 
 def test_activation_leaves_independent_bridge_running(tmp_path: Path) -> None:

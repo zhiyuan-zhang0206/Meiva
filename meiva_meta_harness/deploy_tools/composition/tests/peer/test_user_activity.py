@@ -619,6 +619,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     roster = {parent.agent: Harness.ANTIGRAVITY}
     identities = user_worker_identities(state.registry, roster, lambda entry: entry.model)
     shells = HostShells(writes, request.home, lambda: now)
+    shells.open()
     _ = shells.allocate(
         parent.agent,
         AllocateShellSession(

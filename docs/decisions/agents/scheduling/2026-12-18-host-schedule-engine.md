@@ -61,6 +61,19 @@ constraints: the system timezone is the authority and a schedule carries its own
   process group id. A host stop or start kills a still-live group and records the run
   `interrupted`. Under the same host a run ends on its exit status: 0 succeeds, anything else
   or a kill at the deadline fails. There is no re-adoption and no outcome file.
+- **A run that does not end holds its schedule.** Its process can survive the kill, for example while
+  it hangs in the kernel. Its claim and its `running` record then stay, its schedule starts no other
+  run, the kill is repeated every second, and `schedules` is degraded and names the process. A
+  restarted host finds the claim and goes on in the same way. An Agent with such a run is not moved,
+  because the other host would start a second run beside it.
+- **Only a checked claim says that a process of an earlier host is gone.** One function answers it
+  (`running_process`): there, gone, or not to be told. Recovery, the repeated kill and a move ask
+  nothing else, and it is asked again before each signal, since the pid may be another program's by
+  then. What cannot be told counts as there: a claim that cannot be read, is damaged or cannot be
+  compared stays, holds its schedule and is looked at again. The same holds for a run history that
+  cannot be read; its scope starts no script, and a one-shot stays due. Only a file that does not
+  exist says that there was nothing. A move looks through the Agent's own directory, whether or not
+  the Agent was active when the host started.
 - **Schedule processes.** They reach `HostCapabilityService` over the one host SDK socket as
   `machine-schedule:<node>`.
   - They may message any agent.

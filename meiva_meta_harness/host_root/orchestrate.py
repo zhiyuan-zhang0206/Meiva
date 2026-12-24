@@ -28,6 +28,8 @@ class HostOperationResult:
     status: str
     detail: str
     data: dict[str, object] | None = None
+    # What does not work on a host whose core serves; the operation succeeded all the same.
+    degraded: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -38,6 +40,8 @@ class HostOperationResult:
             "status": self.status,
             "detail": self.detail,
         }
+        if self.degraded:
+            payload["degraded"] = list(self.degraded)
         if self.data is not None:
             payload["data"] = self.data
         return payload
@@ -98,9 +102,16 @@ def _split_remote_local(
     return remotes, locals_
 
 
-def _is_healthy_status(reply: RootStatusReply) -> bool:
+def _degraded(reply: RootStatusReply) -> tuple[str, ...]:
     has_web = any(svc.name == "web" for svc in reply.services)
-    return reply.host_healthy and (not has_web or reply.web_healthy)
+    web = ("web: it does not serve /login",) if has_web and not reply.web_healthy else ()
+    return (*web, *reply.degraded)
+
+
+def _with_degraded(summary: str, hosts: Sequence[HostOperationResult]) -> str:
+    """The summary of a run, naming every host on which something does not work."""
+    named = [f"{host.node} ({len(host.degraded)})" for host in hosts if host.degraded]
+    return f"{summary}; degraded: {', '.join(named)}" if named else summary
 
 
 def _status_one(target: RootTarget, client: RootControlClient) -> HostOperationResult:
@@ -115,7 +126,7 @@ def _status_one(target: RootTarget, client: RootControlClient) -> HostOperationR
             status="unreachable",
             detail=str(exc),
         )
-    healthy = _is_healthy_status(reply)
+    degraded = _degraded(reply) if reply.host_healthy else ()
     root = "unknown" if reply.root_sha is None else reply.root_sha[:10]
     detail = (
         f"release={reply.current_release or '-'} root={root} "
@@ -126,10 +137,11 @@ def _status_one(target: RootTarget, client: RootControlClient) -> HostOperationR
         node=target.node,
         endpoint=target.base_url,
         is_local=target.is_local,
-        ok=healthy,
-        status="healthy" if healthy else "unhealthy",
+        ok=reply.host_healthy,
+        status=("unhealthy" if not reply.host_healthy else "degraded" if degraded else "healthy"),
         detail=detail,
         data=reply.model_dump(mode="json"),
+        degraded=degraded,
     )
 
 
@@ -168,9 +180,10 @@ def _lifecycle_one(
         endpoint=target.base_url,
         is_local=target.is_local,
         ok=True,
-        status=verb,
+        status="degraded" if reply.degraded else verb,
         detail=f"{verb} {count} unit(s)",
         data=reply.model_dump(mode="json"),
+        degraded=reply.degraded,
     )
 
 
@@ -250,12 +263,13 @@ def _activate_one(
         endpoint=target.base_url,
         is_local=target.is_local,
         ok=True,
-        status="active",
+        status="degraded" if reply.degraded else "active",
         detail=(
             f"current={reply.current_release or '-'} "
             f"services={len(reply.restarted_services)} bridges={len(reply.restarted_bridges)}"
         ),
         data=reply.model_dump(mode="json"),
+        degraded=reply.degraded,
     )
 
 
@@ -293,12 +307,12 @@ def fleet_status(
     raw = _run_parallel(targets, lambda target: _status_one(target, client))
     ordered = _order_like(targets, raw)
     ok = all(item.ok for item in ordered)
-    healthy_count = sum(1 for item in ordered if item.ok)
+    healthy_count = sum(1 for item in ordered if item.status == "healthy")
     return FleetOperationResult(
         action="status",
         ok=ok,
         hosts=ordered,
-        summary=f"{healthy_count}/{len(ordered)} host(s) healthy",
+        summary=_with_degraded(f"{healthy_count}/{len(ordered)} host(s) healthy", ordered),
     )
 
 
@@ -338,7 +352,7 @@ def fleet_start(
         action="start",
         ok=ok,
         hosts=ordered,
-        summary=f"{started_count}/{len(ordered)} host(s) started",
+        summary=_with_degraded(f"{started_count}/{len(ordered)} host(s) started", ordered),
     )
 
 
@@ -389,7 +403,7 @@ def _activate_phase(
         hosts=ordered,
         release_id=archive.release_id,
         sha=archive.sha,
-        summary=summary,
+        summary=_with_degraded(summary, ordered),
     )
 
 
