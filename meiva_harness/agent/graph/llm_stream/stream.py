@@ -143,7 +143,8 @@ def _total_stall(bounds: StreamBounds, chunk_idx: int) -> LLMStreamStallTimeoutE
 
 
 # meiva:note
-# A booking that has begun is finished even when the turn is cancelled meanwhile.
+# A booking that has begun is finished before a cancelled turn ends. A second cancel is a forced
+# exit and does not wait for it: accounting never holds up a stop.
 async def _booked(booking: Coroutine[object, object, None]) -> None:
     task = asyncio.create_task(booking)
     try:

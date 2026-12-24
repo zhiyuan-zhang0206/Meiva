@@ -422,6 +422,7 @@ async def test_a_responses_receipt_counts_only_beside_the_final_usage(
     ("final", "served"),
     [
         ({}, "claude-opus-5-5-fast"),
+        ({"speed": None}, "claude-opus-5-5-fast"),
         ({"speed": "standard"}, "claude-opus-5-5"),
         ({"speed": []}, None),
     ],
@@ -436,6 +437,50 @@ async def test_an_anthropic_speed_is_joined_like_the_counts(
     llm = _answering(model, model_catalog, body, stream=True, anthropic=True)
     billed = usage_model(await _reply(llm, stream=True), model, catalog=model_catalog)
     assert billed == served or (served is None and isinstance(billed, Unpriced))
+
+
+@pytest.mark.parametrize("on_choice", [False, True])
+async def test_a_report_in_the_frame_of_the_last_text_is_final(
+    on_choice: bool, model_catalog: ModelCatalog
+) -> None:
+    choice = {"index": 0, "delta": {"content": "kept"}, "finish_reason": "stop"}
+    usage = {"usage": _COUNTED}
+    chunk = {"id": "c1", "created": 1, "model": "m", "object": "chat.completion.chunk"}
+    frame = (
+        {**chunk, "choices": [{**choice, **usage}]}
+        if on_choice
+        else {**chunk, "choices": [choice], **usage}
+    )
+    model = "qwen3.8-max"
+    llm = _answering(model, model_catalog, _sse(frame, "[DONE]"), stream=True)
+    reply = await _reply(llm, stream=True)
+    assert (reply.text, usage_of(reply)) == ("kept", UsageReading(100, 10))
+
+
+@pytest.mark.parametrize("terminal", ["completed", "incomplete"])
+@pytest.mark.parametrize("final", [None, _READ], ids=["no final usage", "final usage"])
+async def test_only_a_terminal_responses_event_reports_usage(
+    final: Usage | None, terminal: str, model_catalog: ModelCatalog
+) -> None:
+    begun = {"id": "r1", "object": "response", "created_at": 1, "model": "m"}
+    early = {
+        **begun,
+        "status": "in_progress",
+        "output": list[object](),
+        "usage": {"input_tokens": 7, "output_tokens": 1},
+        "service_tier": "priority",
+    }
+    call = {"type": "function_call", "id": "f1", "call_id": "k1", "name": "t", "arguments": "{}"}
+    added = {"type": "response.output_item.added", "output_index": 0, "sequence_number": 1}
+    ended = {**early, "status": terminal, "output": [call], "usage": final}
+    body = _sse(
+        {"type": "response.in_progress", "response": early, "sequence_number": 0},
+        {**added, "item": call},
+        {"type": f"response.{terminal}", "response": ended, "sequence_number": 2},
+    )
+    llm = _answering("gpt-6.1-sol", model_catalog, body, stream=True)
+    reading = usage_of(await _reply(llm, stream=True))
+    assert reading == UsageReading(100, 10) if final else isinstance(reading, Unpriced)
 
 
 def _then(body: object, *events: Mapping[str, object]) -> str:
