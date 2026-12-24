@@ -308,9 +308,9 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
 ) -> None:
     request, state, parent = managed_birth_state(tmp_path)
     home = request.home
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(home / "state")
-    _ = provision(writes, state.config, home=home, user_home=home)
+    _ = provision(writes, state.config, state.registry, home=home, user_home=home)
 
     async def noop_register(_entry: AgentConfig) -> None:
         return None

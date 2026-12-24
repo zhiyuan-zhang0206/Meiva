@@ -1,11 +1,12 @@
 import asyncio
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
+from sqlite3 import OperationalError
 from threading import Lock
 from typing import Literal
 from uuid import UUID, uuid4
@@ -16,6 +17,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import start_daemon_http
+from base.db.sqlite.commit_signal import on_commit
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
@@ -70,6 +72,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
     user_worker_identities,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import (
+    seeded_registry,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     FixtureSession,
     FixtureSessionDriver,
@@ -215,7 +220,7 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     config_path = home / "node.json"
     bootstrap = config.model_dump_json(include=set(NodeConfig.model_fields))
     _ = config_path.write_text(bootstrap)
-    fixture_registry(home).seed(source_sha256="0" * 64, agents=[old_agent])
+    _ = seeded_registry(home, old_agent)
     return BirthRequest(home, config_path, root, None), old_agent
 
 
@@ -258,7 +263,7 @@ def write_host_config(request: BirthRequest, config: HostConfig) -> None:
         )
 
 
-def birth_writer(request: BirthRequest, config: HostConfig) -> HostLocalWrites:
+def birth_writer(request: BirthRequest) -> HostLocalWrites:
     agents = request.home / "state" / "agents"
     agents.mkdir(parents=True, exist_ok=True)
     node = HostLocalNode(
@@ -271,8 +276,6 @@ def birth_writer(request: BirthRequest, config: HostConfig) -> HostLocalWrites:
         2,
         Lock(),
     )
-    with fixture_registry(request.home).write() as conn:
-        _ = upsert_rows(conn, [agent_row(entry) for entry in config.agents])
     return HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
 
 
@@ -333,6 +336,18 @@ def _make_peer_config(
     return home, config
 
 
+@contextmanager
+def commit_that_raises(database: Path) -> Generator[None]:
+    """Each COMMIT to `database` reaches the file and then raises."""
+
+    def fail(committed: Path) -> None:
+        if committed == database:
+            raise OperationalError("disk I/O error")
+
+    with on_commit(fail):
+        yield
+
+
 def _activate_hosted(writes: HostLocalWrites, entry: AgentConfig) -> None:
     """Activate a newborn here and record its host, as the registry of a real birth does."""
     _ = ensure_placement_directory(writes, entry.agent)
@@ -360,7 +375,8 @@ async def _start_peer_node(
         now=now,
         include_parent=include_parent,
     )
-    state = prepare_managed_birth(config, registry=fixture_registry(home), meiva_home=home)
+    registry = seeded_registry(home, *config.agents)
+    state = prepare_managed_birth(config, registry=registry, meiva_home=home)
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
@@ -380,13 +396,13 @@ async def _start_peer_node(
         admit_started(active, name, user),
         _NoWake(),
     )
-    record_hosted(writes.node.host_db, *(entry.agent for entry in state.config.agents))
+    record_hosted(writes.node.host_db, *registry.agents)
     known = ((AGENT, CROSS_PARENT_ALIAS),) if include_parent else ()
     fleet = fixture_fleet(home / "state", *known, node=name)
-    provisioned = provision(writes, state.config, home=home, user_home=home)
+    provisioned = provision(writes, state.config, state.registry, home=home, user_home=home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {
-        entry.agent: entry.harness for entry in state.config.agents if entry.agent in active
+        entry.agent: entry.harness for entry in registry.agents.values() if entry.agent in active
     }
 
     async def register(entry: AgentConfig) -> None:

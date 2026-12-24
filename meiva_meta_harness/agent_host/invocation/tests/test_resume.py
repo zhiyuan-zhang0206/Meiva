@@ -32,6 +32,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     RuntimeStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
@@ -56,6 +59,7 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from ..host_runtime.tests.host_fixture import (
     fixed_now,
     fixture_host,
+    seeded_registry,
     submit_chat,
 )
 
@@ -130,8 +134,9 @@ async def test_runtime_store_resumes_and_switches_from_projected_turns(
     )
 
     # Reload applies the saved switch from the latest projected turn.
-    loaded = RuntimeStore(writes, config, {AGENT: entry}).load()
-    assert loaded.agents[0].harness is Harness.CODEX
+    loaded = RuntimeStore(writes, config, {AGENT: entry})
+    loaded.load()
+    assert loaded.resume_entry(entry).harness is Harness.CODEX
 
     # previous_in reads the latest completed turn for the requested harness.
     claude_inbox = submit_chat(writes, "later claude turn")
@@ -282,7 +287,7 @@ def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failu
         latest = latest_projected_turn(conn)
         assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
     # A Host restart keeps the Agent active: the completed turn is the anchor.
-    booted = provision(writes, config, home=home, user_home=home)
+    booted = provision(writes, config, seeded_registry(home, entry), home=home, user_home=home)
     assert AGENT in booted.local_agents
 
 
@@ -296,20 +301,22 @@ def test_startup_resume_accepts_a_provider_failure_as_the_only_turn(tmp_path: Pa
         latest = latest_projected_turn(conn)
         assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
         assert latest.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
-    booted = provision(writes, config, home=home, user_home=home)
+    booted = provision(writes, config, seeded_registry(home, entry), home=home, user_home=home)
     assert AGENT in booted.local_agents
 
 
-def _boots(writes: HostLocalWrites, config: HostConfig) -> bool:
+def _boots(writes: HostLocalWrites, config: HostConfig, registry: HostRegistry) -> bool:
     """Restart the Host on its saved runtime choices and report whether the Agent starts."""
     home = config.agents[0].workspace.parent
-    runtime = RuntimeStore(writes, config, {entry.agent: entry for entry in config.agents})
-    resumed = runtime.load()
+    runtime = RuntimeStore(writes, config, registry.agents)
+    runtime.load()
     booted = provision(
         writes,
-        resumed,
+        config,
+        registry,
         home=home,
         user_home=home,
+        resume=runtime.resume_entry,
         switched=runtime.switched_agents(),
     )
     return AGENT in booted.local_agents
@@ -317,7 +324,7 @@ def _boots(writes: HostLocalWrites, config: HostConfig) -> bool:
 
 def _switch(writes: HostLocalWrites, config: HostConfig, harness: Harness) -> None:
     store = RuntimeStore(writes, config, {entry.agent: entry for entry in config.agents})
-    _ = store.load()
+    store.load()
     store.save(AGENT, StoredRuntimePin(harness=harness, model="fixture-model"), switched=True)
 
 
@@ -365,43 +372,47 @@ def test_restart_after_the_first_turn_on_a_new_harness_was_interrupted(tmp_path:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     config = _config(home, _entry(home))
+    registry = seeded_registry(home, *config.agents)
     record = _complete_claude(writes, "completed turn")
     _switch(writes, config, Harness.CODEX)
     _settle(writes, "codex", ProjectedTurnStatus.INTERRUPTED, hours=1)
-    assert _boots(writes, config)
+    assert _boots(writes, config, registry)
     # The harness it left behind is not resumed, so its record is not needed either.
     record.unlink()
-    assert _boots(writes, config)
+    assert _boots(writes, config, registry)
 
 
 def test_restart_before_any_turn_on_a_new_harness(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     config = _config(home, _entry(home))
+    registry = seeded_registry(home, *config.agents)
     record = _complete_claude(writes, "completed turn")
     _switch(writes, config, Harness.CODEX)
-    assert _boots(writes, config)
+    assert _boots(writes, config, registry)
     record.unlink()
-    assert _boots(writes, config)
+    assert _boots(writes, config, registry)
 
 
 def test_restart_after_uninstalling_the_harness_left_behind(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     config = _config(home, _entry(home))
+    registry = seeded_registry(home, *config.agents)
     _ = _complete_claude(writes, "completed turn")
     _switch(writes, config, Harness.CODEX)
-    assert _boots(writes, config.model_copy(update={"claude": None}))
+    assert _boots(writes, config.model_copy(update={"claude": None}), registry)
 
 
 def test_restart_after_returning_and_uninstalling_the_other_harness(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     config = _config(home, _entry(home))
+    registry = seeded_registry(home, *config.agents)
     _switch(writes, config, Harness.CODEX)
     _settle(writes, "codex", ProjectedTurnStatus.COMPLETED, hours=1)
     _switch(writes, config, Harness.CLAUDE_CODE)
-    assert _boots(writes, config.model_copy(update={"codex": None}))
+    assert _boots(writes, config.model_copy(update={"codex": None}), registry)
 
 
 @pytest.mark.parametrize("interrupted", [False, True])
@@ -409,13 +420,14 @@ def test_restart_after_switching_away_and_back(tmp_path: Path, interrupted: bool
     home = tmp_path.resolve()
     writes = fixture_host(home)
     config = _config(home, _entry(home))
+    registry = seeded_registry(home, *config.agents)
     _ = _complete_claude(writes, "completed turn")
     _switch(writes, config, Harness.CODEX)
     _settle(writes, "codex", ProjectedTurnStatus.COMPLETED, hours=1)
     _switch(writes, config, Harness.CLAUDE_CODE)
     if interrupted:
         _settle(writes, "claude_code", ProjectedTurnStatus.INTERRUPTED, hours=2)
-    assert _boots(writes, config)
+    assert _boots(writes, config, registry)
 
 
 def test_restart_refuses_another_harness_turn_without_a_switch(tmp_path: Path) -> None:
@@ -423,13 +435,14 @@ def test_restart_refuses_another_harness_turn_without_a_switch(tmp_path: Path) -
     writes = fixture_host(home)
     entry = _entry(home, harness=Harness.CODEX)
     config = _config(home, entry)
+    registry = seeded_registry(home, *config.agents)
     _ = _complete_claude(writes, "completed turn")
     with (
         AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn,
         pytest.raises(ResumeEvidenceError, match="configured harness conflicts"),
     ):
         verify_startup_session(conn, entry, config, home=home, user_home=home)
-    assert not _boots(writes, config)
+    assert not _boots(writes, config, registry)
     # A later turn on the configured harness does not hide the mismatch.
     _settle(writes, "codex", ProjectedTurnStatus.INTERRUPTED, hours=1)
-    assert not _boots(writes, config)
+    assert not _boots(writes, config, registry)

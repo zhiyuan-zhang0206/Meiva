@@ -272,7 +272,7 @@ async def test_host_restarts_after_the_first_turn_on_a_new_harness_was_interrupt
     interrupted = ProjectedTurnResult(
         harness="codex", session_id="codex-session", provider_turn_id="codex-turn"
     )
-    writes = birth_writer(request, config)
+    writes = birth_writer(request)
     inputs = {
         result_turn_key(result): submit_chat(writes, result.provider_turn_id)
         for result in (completed, interrupted)
@@ -628,7 +628,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
         }
     )
     write_host_config(request, config)
-    writes = birth_writer(request, config)
+    writes = birth_writer(request)
     (writes.node.agent_state_dir / str(entry.agent)).mkdir()
     writes.activate(entry.agent)
     set_runner(writes.node.host_db, entry.agent, Runner.BRIDGE)
