@@ -142,7 +142,7 @@ describe("userPending", () => {
 });
 
 describe("UnifiedComposerDock", () => {
-  it("lists descendants as a tree in the Running tab and opens only the Meiva ones", () => {
+  it("lists descendants as a tree in their own tab and opens only the Meiva ones", () => {
     const onSelectAgent = vi.fn();
     renderDock({
       shells: [makeShell(1, "pytest tests/unit -q")],
@@ -157,8 +157,8 @@ describe("UnifiedComposerDock", () => {
       onSelectAgent,
     });
 
-    fireEvent.click(screen.getByTestId("dock-tab-running"));
-    const panel = screen.getByTestId("dock-panel-running");
+    fireEvent.click(screen.getByTestId("dock-tab-descendants"));
+    const panel = screen.getByTestId("dock-panel-descendants");
     const parent = within(panel).getByRole("button", { name: /#42 · Code reviewer/ }).closest("li")!;
     expect(within(parent).getByText("Observed helper")).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: /Observed helper/ })).toBeNull();
@@ -166,6 +166,27 @@ describe("UnifiedComposerDock", () => {
 
     fireEvent.click(within(panel).getByRole("button", { name: /#42 · Code reviewer/ }));
     expect(onSelectAgent).toHaveBeenCalledWith(CHILD_AGENT);
+  });
+
+  it("shows an Agent's schedules when it has nothing else in the background, and opens on them when asked", () => {
+    const onSectionFocused = vi.fn();
+    renderDock({
+      pendingMessages: [makePending({ id: 1, content: "follow up" })],
+      schedules: [{
+        id: 1, external_id: null, source: "platform", name: "Nightly report", status: "scheduled",
+        trigger_kind: "every", interval_seconds: 3600, cron_expr: null, run_at: null, timezone: null,
+        next_launch_at: null,
+      }],
+      focusSection: "schedules",
+      onSectionFocused,
+    });
+
+    expect(screen.getByTestId("dock-tab-background").getAttribute("aria-label")).toBe("1 active schedule");
+    expect(screen.getByTestId("dock-tab-background").getAttribute("aria-selected")).toBe("true");
+    const section = screen.getByRole("region", { name: "Schedules" });
+    expect(within(section).getByText("Nightly report")).toBeTruthy();
+    expect(document.activeElement).toBe(section);
+    expect(onSectionFocused).toHaveBeenCalledOnce();
   });
 
   it("renders read-only Pending messages with quotes and file cards and without Cancel button", () => {
@@ -251,7 +272,7 @@ describe("UnifiedComposerDock", () => {
   it("marks no tab selected while the dock is collapsed and only the open panel's tab while expanded", () => {
     renderDock({ shells: [makeShell(1)], pendingMessages: [makePending({ id: 1, content: "follow up" })] });
     const dock = screen.getByTestId("composer-dock");
-    const running = screen.getByTestId("dock-tab-running");
+    const running = screen.getByTestId("dock-tab-background");
     const pending = screen.getByTestId("dock-tab-pending");
     const selectedTabs = () => within(dock).getAllByRole("tab").filter((tab) => tab.getAttribute("aria-selected") === "true");
     const pills = () => within(dock).getAllByRole("tab").filter((tab) => tab.classList.contains("bg-accent"));

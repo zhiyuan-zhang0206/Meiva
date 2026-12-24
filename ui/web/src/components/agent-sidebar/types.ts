@@ -1,11 +1,11 @@
-import type { InspectorActivitySection } from "@/lib/state/store";
+import type { ActivitySection } from "@/lib/state/store";
 import type { AgentUuid, ConversationAddress, LiveConversationLink } from "@/lib/contracts/types";
 
 export interface Props {
   liveAgents?: readonly LiveConversationLink[];
   /** True while the initial live roster fetch is in flight (cold load — no cached data yet). */
   isLoading: boolean;
-  onInspectLiveActivity?: (agent: AgentUuid, section: InspectorActivitySection) => void;
+  onInspectLiveActivity?: (agent: AgentUuid, section: ActivitySection) => void;
   /** Collapses the desktop sidebar rail. */
   onCollapse?: () => void;
 }
@@ -17,7 +17,7 @@ export interface InnerProps {
   liveAgents?: readonly LiveConversationLink[];
   activeId: ConversationAddress | null;
   onSelectLive: (id: ConversationAddress) => void;
-  onInspectLiveActivity?: (id: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
+  onInspectLiveActivity?: (id: ConversationAddress, agent: AgentUuid, section: ActivitySection) => void;
   isLoading: boolean;
 }
 

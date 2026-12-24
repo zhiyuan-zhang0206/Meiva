@@ -174,7 +174,7 @@ idle text (`#525252` light / `#A8ABB0` dark). The row (`AgentRow` and `AgentRowN
 (`WorkingRing`, `components/ui/working-ring.tsx`) lights in a 12px slot at the
 row's right edge, left of the attention bar. Every row reserves that slot,
 working or not, so starting or stopping work moves neither the title, the
-activity icons nor the bar, and the rings of all working rows share one column. **`WorkingRing` strictly means `working`** (foreground streaming LLM output, streaming a tool call, or executing a foreground tool call) across the Timeline, Sidebar, and Inspector; `active && !working` (held schedules, background commands/tasks, or active descendants) never spins the ring and is shown via the schedule/background/descendant indicators and the `Active` state label. Every ring locks its CSS animation `startTime` to `0`,
+activity icons nor the bar, and the rings of all working rows share one column. **`WorkingRing` strictly means `working`** (foreground streaming LLM output, streaming a tool call, or executing a foreground tool call) across the Timeline, Sidebar, and composer dock; `active && !working` (held schedules, background commands/tasks, or active descendants) never spins the ring and is shown via the schedule/background/descendant indicators and the `Active` state label. Every ring locks its CSS animation `startTime` to `0`,
 so all rings on the page turn in phase, and under reduced motion it breathes in
 place instead of turning. `unavailable` (offline/unreachable) agents show no ring and report their unavailable
 state in the hover peek card's status slot (never collapsed to `idle`). A cloud agent, which no host can observe, shows `Last contact 5m ago` there from `last_seen_at`. Positive active shell, hidden
@@ -186,14 +186,14 @@ shows. Each top-level pill has
 padding after the working slot. The attention mark (`AttentionMark`) is absolutely
 placed right of the ring, so it shifts nothing whether or not it shows.
 Domain truth and UI visibility projection are strictly separate layers ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)): domain truth (`active(a)` and `active_descendants`) includes all active descendants at any depth (both `display_to_user=True` visible child Meiva agents and `display_to_user=False` hidden Meiva workers / harness-internal descendants). In the sidebar UI projection, the `Bot` badge shows **`active_hidden_descendants`** from 1 up as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell. Visible descendants (`display_to_user=True`) render their own rows and badges and are **excluded** from an ancestor's hidden-descendant badge (counting stops at visible child boundaries so users never do mental subtraction). Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
-They select the agent, open the Inspector and focus the matching subsection
-after the live snapshot arrives. The row renders the clock only when the
+They select the agent and open the composer dock on the matching section, once
+the live snapshot has it. The row renders the clock only when the
 Agent's Host reports active schedules in the live roster. On fine pointers,
 hovering the clock opens a read-only schedule card (`schedule-hover-card`) that
 reuses the compact divided Descendants row styling without repeating leading
 clock icons on each row. Clicking the clock
-selects that Agent, closes the mobile drawer when present and focuses Schedules
-in the Inspector. Receiving a machine schedule's work does not add a clock.
+selects that Agent, closes the mobile drawer when present and opens the dock on
+Schedules. Receiving a machine schedule's work does not add a clock.
 On the sidebar row itself, a pending visual in Sunset Orange
 (`--meiva-sunset-orange`, `#ED8755`) says why the row asks for the user: an open
 question renders a drawn `7.8px × 13px` question mark with the bar's round ends, on the bar's axis
@@ -218,8 +218,12 @@ personal or external agent the newest `external_agent_replies` id that its MCP
 `display_to_user` wrote. The browser moves it, marks a row unread and clears a
 manual mark only through `POST /api/agents/{agent}/view` (`live-tree.tsx`,
 `app/live-conversation`).
-The [Inspector's Descendants section](inspector/section-details/section-details.md) and the
-composer dock show the same active descendants as a tree. UUID identifies a row, and the alias and
+The [composer dock](../frontend-state/shared-context/questions.md) shows the active descendants as a
+tree: **active descendants only**, never idle or off ones
+([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)).
+Agents with a sidebar row of their own nest as the sidebar nests them; each row then lists its hidden
+and harness-internal descendants by `parent_id`, and the last row counts what the Host did not list.
+UUID identifies a row, and the alias and
 label form its title. Labels truncate on one line.
 On fine pointers, hovering for 400 ms opens the read-only card
 (`agent-hover-card.tsx`) with the full title, summary liveness status (`Working`, `Active`, `Idle`, `Unavailable`, or a cloud agent's last contact), harness, machine,

@@ -10,7 +10,7 @@ import { formatScheduleFrequency } from "@/lib/format/schedule";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
-import type { InspectorActivitySection } from "@/lib/state/store";
+import type { ActivitySection } from "@/lib/state/store";
 
 import { AgentHoverContent, useAgentRowHover } from "./agent-hover-card";
 
@@ -78,7 +78,7 @@ function ActivityIcon({ Icon, count, showCount }: { Icon: typeof Clock; count: n
   );
 }
 
-function activityFlag(agent: Partial<ActivityCounts>, section: InspectorActivitySection): boolean {
+function activityFlag(agent: Partial<ActivityCounts>, section: ActivitySection): boolean {
   if (section === "shells") return Boolean(agent.has_live_background);
   return false;
 }
@@ -157,7 +157,7 @@ function ScheduleActivityButton({
 export function RowActivity({ agent, schedules, onInspect }: {
   agent: Partial<ActivityCounts>;
   schedules?: readonly LiveSchedule[];
-  onInspect?: (section: InspectorActivitySection) => void;
+  onInspect?: (section: ActivitySection) => void;
 }) {
   return Object.values(AGENT_ACTIVITIES).map(({ section, field, label, flagLabel, Icon, showCount }) => {
     const count = agent[field] ?? 0;

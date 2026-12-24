@@ -1,10 +1,8 @@
 exports = ["context-meter.tsx", "inspector-panel.tsx", "inspector-section.tsx"]
 
 [uses]
-"background-tasks-section.tsx" = ["inspector-section.tsx"]
 "context-meter.tsx" = []
 "inspector-cost-section.tsx" = ["inspector-section.tsx"]
-"inspector-live-sections.tsx" = ["inspector-section.tsx"]
-"inspector-panel-chrome.test.tsx" = ["inspector-panel.tsx"]
+"inspector-configuration-section.tsx" = ["inspector-section.tsx"]
 "inspector-panel-metrics.test.tsx" = ["inspector-panel.tsx"]
-"inspector-panel.tsx" = ["background-tasks-section.tsx", "context-meter.tsx", "inspector-cost-section.tsx", "inspector-live-sections.tsx", "inspector-section.tsx"]
+"inspector-panel.tsx" = ["context-meter.tsx", "inspector-cost-section.tsx", "inspector-configuration-section.tsx", "inspector-section.tsx"]

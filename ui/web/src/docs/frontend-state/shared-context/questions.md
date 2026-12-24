@@ -6,7 +6,7 @@ replaces the separate stacked `AgentStepsCard`, `PendingStrip`, and
 the untouched `Composer`. It is an in-flow card resting flat on the
 composer's top rule (open bottom edge, no drop shadow) whenever any tab is
 active and returns `null` when an agent has no open questions, failed question
-feed, steps, running shells, active descendants, schedules, or pending user
+feed, steps, background shells, schedules, active descendants, or pending user
 messages. Its height, open panel included, is part of the bottom dock the
 timeline measures: the timeline keeps the last reply above it, opening a panel
 lifts a reader on the tail, and closing one leaves the messages where they are
@@ -27,14 +27,20 @@ indicators or warning/accent colors in the dock bar):
 2. **Steps** (`ListChecks`) — always shows `Steps <done>/<total>` in both
    collapsed and expanded states. The multi-line objective renders above the
    steps list with no `"Goal"` prefix, full wrapping, and compact padding.
-3. **Running** (`SquareTerminal` + `Bot`) — combines Background shells and
-   Descendants in one tab with separate counts in the tab label and two clean
-   sections sharing the `Steps` list grammar. Background shells rows omit the
-   redundant leading shell icon since the section heading already conveys the
-   type.
-4. **Schedules** (`Clock`) — hidden when 0; read-only list with no creation
-   entry, sourced from the live roster's `active_schedules`. Rows omit the
-   redundant leading clock icon since the tab already conveys the type.
+3. **Background** (`SquareTerminal` and `Clock`, each with its count) — the
+   background shells and the schedules of the Agent and of everything below it,
+   in two sections; what a descendant started is grouped under its name. A shell
+   row shows the command, its shell session or harness, and the elapsed time,
+   with the same in full on a hover card. A schedule row shows the name, the
+   harness that set it, the frequency and the next launch; its tooltip adds the
+   trigger and the machine.
+4. **Descendants** (`Bot`) — the tree of active descendants
+   (`components/agents/descendant-tree.tsx`), with the sidebar's rows.
+
+Each activity tab is there only while it has something to show. This is the one
+place that lists an Agent's activity: the sidebar's activity icons, and those of
+a row in the tree, select that Agent and open the dock on the matching section.
+
 5. **Pending** (`MessageSquareMore`, never `Clock`) — always last and hidden
    when 0; read-only list preserving quote previews, file chips, and host image
    thumbnails with no Cancel button. A message that newly joins the queue

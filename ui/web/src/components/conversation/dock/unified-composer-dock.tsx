@@ -1,7 +1,7 @@
 "use client";
 
-import { Bot, ChevronUp, CircleHelp, ListChecks, MessageSquareMore, SquareTerminal } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import { ChevronUp, CircleHelp, ListChecks, MessageSquareMore } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   QuestionBatchActions,
@@ -9,32 +9,42 @@ import {
   useQuestionBatch,
   type QuestionBatchAnswer,
 } from "@/components/notifications/questions-form";
-import { ownedBy, type DescendantNode } from "@/lib/agents/descendants";
+import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
+import { flattenDescendants, type DescendantNode } from "@/lib/agents/descendants";
+import { useBrowser } from "@/lib/browser/browser-provider";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
+  LiveSchedule,
   LiveShell,
   PendingChatMessage,
   QuestionDisplay,
 } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { useStore } from "@/lib/state/store";
+import { useStore, type ActivitySection } from "@/lib/state/store";
 import type { QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
+import { BackgroundDockPanel, DescendantsDockPanel, descendantActivity } from "./activity-panels";
 import {
   PendingDockPanel,
-  RunningDockPanel,
   StepsDockPanel,
   pendingKey,
   userPending,
 } from "./dock-panels";
 import type { AttachmentReader } from "@/components/content/attachments";
 
-type DockTabId = "questions" | "steps" | "running" | "pending";
+type DockTabId = "questions" | "steps" | "background" | "descendants" | "pending";
+
+const ACTIVITY_TAB: Record<ActivitySection, DockTabId> = {
+  shells: "background",
+  schedules: "background",
+  descendants: "descendants",
+};
 
 const EMPTY_STEPS: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
 const NO_SHELLS: readonly LiveShell[] = [];
+const NO_SCHEDULES: readonly LiveSchedule[] = [];
 const NO_DESCENDANTS: readonly DescendantNode[] = [];
 const NO_PENDING: readonly PendingChatMessage[] = [];
 const NO_QUESTIONS: readonly never[] = [];
@@ -48,11 +58,15 @@ const tabClass = (selected: boolean) => cn(
   FLEX,
 );
 
-function runningAriaLabel(shellCount: number, descendantCount: number): string {
-  const parts: string[] = [];
-  if (shellCount > 0) parts.push(shellCount === 1 ? "1 running shell" : `${shellCount} running shells`);
-  if (descendantCount > 0) parts.push(descendantCount === 1 ? "1 active descendant" : `${descendantCount} active descendants`);
-  return parts.join(", ");
+function ActivityTabCount({ activity, count }: { activity: ActivitySection; count: number }) {
+  if (count === 0) return null;
+  const { Icon } = AGENT_ACTIVITIES[activity];
+  return (
+    <span className={cn("items-center gap-1", FLEX)}>
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      <span className="tabular-nums">{count}</span>
+    </span>
+  );
 }
 
 export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDisplay> {
@@ -68,6 +82,10 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly preservedDraftIds?: readonly number[];
   readonly steps?: AgentStepsSnapshot;
   readonly shells?: readonly LiveShell[];
+  readonly schedules?: readonly LiveSchedule[];
+  /** Where the Agent runs and by what: the place of its own schedules. */
+  readonly machine?: string;
+  readonly harness?: string;
   readonly descendants?: readonly DescendantNode[];
   /** Every active descendant, as the Host counts them; `descendants` may list fewer. */
   readonly descendantCount?: number;
@@ -76,6 +94,11 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly pendingReady?: boolean;
   readonly host?: AttachmentReader;
   readonly onSelectAgent?: (agent: AgentUuid) => void;
+  /** Opens another Agent's activity, from its row of the tree. */
+  readonly onShowActivity?: (agent: AgentUuid, section: ActivitySection) => void;
+  /** Activity to open the dock on, as soon as the Agent has it. */
+  readonly focusSection?: ActivitySection;
+  readonly onSectionFocused?: () => void;
 }
 
 export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>({
@@ -91,12 +114,18 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   preservedDraftIds,
   steps,
   shells = NO_SHELLS,
+  schedules = NO_SCHEDULES,
+  machine,
+  harness,
   descendants = NO_DESCENDANTS,
   descendantCount = 0,
   pendingMessages = NO_PENDING,
   pendingReady = true,
   host,
   onSelectAgent,
+  onShowActivity,
+  focusSection,
+  onSectionFocused,
 }: UnifiedComposerDockProps<T>) {
   const questionsCollapsed = useStore((s) => Boolean(s.questionPanelCollapsed[agentId]));
   const toggleQuestionPanel = useStore((s) => s.toggleQuestionPanel);
@@ -111,18 +140,22 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     [steps],
   );
   const hasStepsTab = stepCount > 0;
-  const shellCount = useMemo(
-    () => ownedBy(descendants, (node) => node.shells)
-      .reduce((sum, group) => sum + group.items.length, shells.length),
-    [shells, descendants],
+  const below = useMemo(() => descendantActivity(descendants), [descendants]);
+  const shellCount = shells.length + below.shellCount;
+  const scheduleCount = schedules.length + below.scheduleCount;
+  const activeDescendantCount = useMemo(
+    () => Math.max(descendantCount, flattenDescendants(descendants).length),
+    [descendantCount, descendants],
   );
-  const hasRunningTab = shellCount > 0 || descendantCount > 0;
+  const hasBackgroundTab = shellCount > 0 || scheduleCount > 0;
+  const hasDescendantsTab = activeDescendantCount > 0;
   const hasPendingTab = queuedPending.length > 0;
 
   const visibleTabs: DockTabId[] = [];
   if (hasQuestionsTab) visibleTabs.push("questions");
   if (hasStepsTab) visibleTabs.push("steps");
-  if (hasRunningTab) visibleTabs.push("running");
+  if (hasBackgroundTab) visibleTabs.push("background");
+  if (hasDescendantsTab) visibleTabs.push("descendants");
   if (hasPendingTab) visibleTabs.push("pending");
 
   const [selectedTab, setSelectedTab] = useState<DockTabId | null>(() => {
@@ -180,6 +213,28 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
       setOpenedForPending(false);
     }
   }
+
+  const focusTab = focusSection && visibleTabs.includes(ACTIVITY_TAB[focusSection]) ? ACTIVITY_TAB[focusSection] : null;
+  const [openedSection, setOpenedSection] = useState<ActivitySection | null>(null);
+  const sectionToOpen = focusTab ? (focusSection ?? null) : null;
+  if (openedSection !== sectionToOpen) {
+    setOpenedSection(sectionToOpen);
+    if (focusTab) {
+      setSelectedTab(focusTab);
+      setExpanded(true);
+      setOpenedForPending(false);
+    }
+  }
+  const { view } = useBrowser();
+  const activityRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!openedSection) return;
+    const section = activityRef.current?.querySelector<HTMLElement>(`[data-activity-section="${openedSection}"]`);
+    if (!section) return;
+    section.focus({ preventScroll: true });
+    view.scrollIntoView(section, "start");
+    onSectionFocused?.();
+  }, [openedSection, onSectionFocused, view]);
 
   const [prevTabCount, setPrevTabCount] = useState(visibleTabs.length);
   if (prevTabCount !== visibleTabs.length) {
@@ -277,12 +332,23 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
           {expanded && activeTab === "steps" && (
             <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={expanded} />
           )}
-          {expanded && activeTab === "running" && (
-            <RunningDockPanel
+          {expanded && activeTab === "background" && (
+            <BackgroundDockPanel
+              ref={activityRef}
               shells={shells}
+              schedules={schedules}
+              machine={machine}
+              harness={harness}
               descendants={descendants}
-              descendantCount={descendantCount}
+            />
+          )}
+          {expanded && activeTab === "descendants" && (
+            <DescendantsDockPanel
+              ref={activityRef}
+              descendants={descendants}
+              total={activeDescendantCount}
               onSelectAgent={onSelectAgent}
+              onShowActivity={onShowActivity}
             />
           )}
           {expanded && activeTab === "pending" && (
@@ -339,31 +405,34 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   <span className="tabular-nums">{`${doneCount}/${stepCount}`}</span>
                 </button>
               )}
-              {hasRunningTab && (
+              {hasBackgroundTab && (
                 <button
                   type="button"
                   role="tab"
-                  data-testid="dock-tab-running"
-                  aria-selected={isSelected("running")}
-                  aria-label={runningAriaLabel(shellCount, descendantCount)}
-                  onClick={() => handleSelectTab("running")}
-                  className={tabClass(isSelected("running"))}
+                  data-testid="dock-tab-background"
+                  aria-selected={isSelected("background")}
+                  aria-label={[
+                    shellCount > 0 ? AGENT_ACTIVITIES.shells.label(shellCount) : null,
+                    scheduleCount > 0 ? AGENT_ACTIVITIES.schedules.label(scheduleCount) : null,
+                  ].filter(Boolean).join(", ")}
+                  onClick={() => handleSelectTab("background")}
+                  className={tabClass(isSelected("background"))}
                 >
-                  {shellCount > 0 && (
-                    <span className={cn("items-center gap-1", FLEX)}>
-                      <SquareTerminal aria-hidden className="size-3.5 shrink-0" />
-                      <span className="tabular-nums">{shellCount}</span>
-                    </span>
-                  )}
-                  {shellCount > 0 && descendantCount > 0 && (
-                    <span aria-hidden className="text-muted-foreground/60">·</span>
-                  )}
-                  {descendantCount > 0 && (
-                    <span className={cn("items-center gap-1", FLEX)}>
-                      <Bot aria-hidden className="size-3.5 shrink-0" />
-                      <span className="tabular-nums">{descendantCount}</span>
-                    </span>
-                  )}
+                  <ActivityTabCount activity="shells" count={shellCount} />
+                  <ActivityTabCount activity="schedules" count={scheduleCount} />
+                </button>
+              )}
+              {hasDescendantsTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="dock-tab-descendants"
+                  aria-selected={isSelected("descendants")}
+                  aria-label={AGENT_ACTIVITIES.descendants.label(activeDescendantCount)}
+                  onClick={() => handleSelectTab("descendants")}
+                  className={tabClass(isSelected("descendants"))}
+                >
+                  <ActivityTabCount activity="descendants" count={activeDescendantCount} />
                 </button>
               )}
               {hasPendingTab && (
