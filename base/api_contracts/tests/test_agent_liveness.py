@@ -68,7 +68,7 @@ def test_every_summary_climbs_three_levels_and_working_does_not() -> None:
     assert (root.shells_count, root.schedules_count) == (2, 1)
 
 
-def test_depth_four_nesting_and_visible_boundary_projection() -> None:
+def test_depth_four_nesting_counts_every_level() -> None:
     nodes = (
         NodeActivityFacts("root", visible_to_user=True, children=("visible_child",)),
         NodeActivityFacts("visible_child", visible_to_user=True, children=("hidden_worker",)),
@@ -78,18 +78,18 @@ def test_depth_four_nesting_and_visible_boundary_projection() -> None:
     )
     derived = derive_liveness_graph(nodes)
     assert _liveness(derived["grandchild"]) == DerivedLiveness(
-        True, False, True, "active", 0, 0, 0, 0, 0
+        True, False, True, "active", 0, 0, 0, 0
     )
     assert _liveness(derived["harness_child"]) == DerivedLiveness(
-        True, False, True, "active", 1, 1, 0, 0, 0
+        True, False, True, "active", 1, 0, 0, 0
     )
     assert _liveness(derived["hidden_worker"]) == DerivedLiveness(
-        True, False, True, "active", 2, 2, 0, 0, 0
+        True, False, True, "active", 2, 0, 0, 0
     )
     assert _liveness(derived["visible_child"]) == DerivedLiveness(
-        True, False, True, "active", 3, 3, 0, 0, 0
+        True, False, True, "active", 3, 0, 0, 0
     )
-    assert _liveness(derived["root"]) == DerivedLiveness(True, False, True, "active", 4, 0, 0, 0, 0)
+    assert _liveness(derived["root"]) == DerivedLiveness(True, False, True, "active", 4, 0, 0, 0)
 
 
 def test_mixed_visible_and_hidden_subtrees_and_idle_visible_child() -> None:
@@ -109,18 +109,16 @@ def test_mixed_visible_and_hidden_subtrees_and_idle_visible_child() -> None:
         "idle_leaf": NodeActivityFacts("idle_leaf"),
     }
     derived = derive_liveness_graph(nodes)
-    assert _liveness(derived["root"]) == DerivedLiveness(True, False, True, "active", 4, 2, 0, 0, 0)
+    assert _liveness(derived["root"]) == DerivedLiveness(True, False, True, "active", 4, 0, 0, 0)
     assert _liveness(derived["vis_active"]) == DerivedLiveness(
-        True, False, True, "active", 1, 1, 0, 0, 0
+        True, False, True, "active", 1, 0, 0, 0
     )
-    assert _liveness(derived["vis_idle"]) == DerivedLiveness(
-        True, False, False, "idle", 0, 0, 0, 0, 0
-    )
+    assert _liveness(derived["vis_idle"]) == DerivedLiveness(True, False, False, "idle", 0, 0, 0, 0)
     assert _liveness(derived["hidden_a"]) == DerivedLiveness(
-        True, False, True, "active", 1, 1, 0, 0, 0
+        True, False, True, "active", 1, 0, 0, 0
     )
     assert _liveness(derived["idle_leaf"]) == DerivedLiveness(
-        True, False, False, "idle", 0, 0, 0, 0, 0
+        True, False, False, "idle", 0, 0, 0, 0
     )
 
 
@@ -136,10 +134,10 @@ def test_dag_deduplication_dual_path_and_dangling_edges() -> None:
         NodeActivityFacts("shared", working=True),
     )
     derived = derive_liveness_graph(nodes)
-    assert _liveness(derived["root"]) == DerivedLiveness(True, False, True, "active", 3, 2, 0, 0, 0)
-    assert _liveness(derived["vis"]) == DerivedLiveness(True, False, True, "active", 1, 1, 0, 0, 0)
+    assert _liveness(derived["root"]) == DerivedLiveness(True, False, True, "active", 3, 0, 0, 0)
+    assert _liveness(derived["vis"]) == DerivedLiveness(True, False, True, "active", 1, 0, 0, 0)
     assert _liveness(derived["hidden_bridge"]) == DerivedLiveness(
-        True, False, True, "active", 1, 1, 0, 0, 0
+        True, False, True, "active", 1, 0, 0, 0
     )
 
 
@@ -150,17 +148,17 @@ def test_cycles_and_self_loops_terminate_without_self_counting() -> None:
         NodeActivityFacts("c", background=True, children=("a",)),
     )
     derived = derive_liveness_graph(active_cycle)
-    assert _liveness(derived["a"]) == DerivedLiveness(True, False, True, "active", 2, 2, 0, 0, 0)
-    assert _liveness(derived["b"]) == DerivedLiveness(True, False, True, "active", 2, 2, 0, 0, 0)
-    assert _liveness(derived["c"]) == DerivedLiveness(True, False, True, "active", 2, 2, 0, 0, 0)
+    assert _liveness(derived["a"]) == DerivedLiveness(True, False, True, "active", 2, 0, 0, 0)
+    assert _liveness(derived["b"]) == DerivedLiveness(True, False, True, "active", 2, 0, 0, 0)
+    assert _liveness(derived["c"]) == DerivedLiveness(True, False, True, "active", 2, 0, 0, 0)
 
     idle_cycle = (
         NodeActivityFacts("x", children=("y",)),
         NodeActivityFacts("y", children=("x",)),
     )
     assert derive_liveness_graph(idle_cycle) == {
-        "x": DerivedLiveness(True, False, False, "idle", 0, 0, 0, 0, 0),
-        "y": DerivedLiveness(True, False, False, "idle", 0, 0, 0, 0, 0),
+        "x": DerivedLiveness(True, False, False, "idle", 0, 0, 0, 0),
+        "y": DerivedLiveness(True, False, False, "idle", 0, 0, 0, 0),
     }
 
 
@@ -172,11 +170,9 @@ def test_unreachable_parent_bubbles_descendant_activity_while_staying_unavailabl
         )
     )
     assert _liveness(derived["parent"]) == DerivedLiveness(
-        False, False, True, "unavailable", 1, 1, 0, 0, 0
+        False, False, True, "unavailable", 1, 0, 0, 0
     )
-    assert _liveness(derived["child"]) == DerivedLiveness(
-        True, True, True, "working", 0, 0, 0, 0, 0
-    )
+    assert _liveness(derived["child"]) == DerivedLiveness(True, True, True, "working", 0, 0, 0, 0)
 
 
 @pytest.mark.parametrize(
@@ -241,7 +237,6 @@ def test_live_chat_liveness_wire_round_trip_and_invariants() -> None:
         "active",
         "liveness",
         "active_descendants_count",
-        "active_hidden_descendants_count",
     ):
         assert key not in legacy_dump
 
@@ -255,14 +250,12 @@ def test_live_chat_liveness_wire_round_trip_and_invariants() -> None:
         active=True,
         liveness="active",
         active_descendants_count=4,
-        active_hidden_descendants_count=2,
     )
     assert LiveRosterAgent.model_validate_json(roster.model_dump_json()) == roster
 
     for bad in (
         {"working": True, "active": False},
         {"active": False, "active_descendants_count": 1},
-        {"active_descendants_count": 1, "active_hidden_descendants_count": 2},
         {"working": False, "active": True, "liveness": "working"},
     ):
         with pytest.raises(ValidationError):

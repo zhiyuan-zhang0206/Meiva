@@ -94,9 +94,9 @@ class _Host:
         return {UUID(str(row["agent"])): row for row in rows}
 
 
-def _hidden_workers(row: Mapping[str, JsonValue]) -> tuple[object, list[str]]:
+def _hidden_workers(row: Mapping[str, JsonValue]) -> list[str]:
     workers = _ROWS.validate_python(row.get("descendants", []))
-    return row["active_hidden_descendants_count"], [str(worker["agent"]) for worker in workers]
+    return [str(worker["agent"]) for worker in workers]
 
 
 def _hidden_flag(row: Mapping[str, JsonValue]) -> object:
@@ -105,7 +105,7 @@ def _hidden_flag(row: Mapping[str, JsonValue]) -> object:
 
 async def test_a_born_hidden_agent_the_user_shows_gets_its_own_row(tmp_path: Path) -> None:
     host = _Host(tmp_path, born_displayed=False)
-    counted = (1, [str(_CHILD)])
+    counted = [str(_CHILD)]
     before = await host.roster()
     assert set(before) == {_PARENT}
     assert _hidden_workers(before[_PARENT]) == counted
@@ -116,7 +116,7 @@ async def test_a_born_hidden_agent_the_user_shows_gets_its_own_row(tmp_path: Pat
     assert _hidden_flag(shown[_CHILD]) is False
     assert json.dumps(shown[_CHILD]["parent"]).count(str(_PARENT)) == 1
     # It is its own row now, not one of its parent's hidden workers.
-    assert _hidden_workers(shown[_PARENT]) == (0, [])
+    assert _hidden_workers(shown[_PARENT]) == []
 
     host.choose(hidden=True)
     hidden_again = await host.roster()
@@ -141,7 +141,7 @@ async def test_an_agent_born_shown_keeps_its_row_when_the_user_hides_it(tmp_path
     host.choose(hidden=True)
     rows = await host.roster()
     assert _hidden_flag(rows[_CHILD]) is True
-    assert _hidden_workers(rows[_PARENT]) == (0, [])
+    assert _hidden_workers(rows[_PARENT]) == []
 
 
 async def test_an_agent_whose_parent_is_on_another_host_follows_the_same_rule(
@@ -165,4 +165,4 @@ async def test_an_agent_whose_parent_is_on_another_host_follows_the_same_rule(
     host.choose(hidden=False)
     rows = await host.roster(parent)
     assert set(rows) == {_PARENT, _CHILD}
-    assert _hidden_workers(rows[_PARENT]) == (0, [])
+    assert _hidden_workers(rows[_PARENT]) == []

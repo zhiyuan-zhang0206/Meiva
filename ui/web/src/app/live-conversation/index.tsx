@@ -62,7 +62,7 @@ function withoutRunState(row: LiveChatAgent): LiveChatAgent {
   return {
     ...row, status: undefined, working: undefined, active: undefined, liveness: undefined, shells: undefined,
     active_schedules: undefined, active_descendants_count: undefined,
-    active_hidden_descendants_count: undefined, descendants: undefined,
+    descendants: undefined,
   };
 }
 

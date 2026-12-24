@@ -160,7 +160,6 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     expected = {
         "active": False,
         "active_descendants_count": 0,
-        "active_hidden_descendants_count": 0,
         "active_shells_count": 0,
         "active_schedules_count": 0,
         "agent": str(_BIRTH_AGENT),
@@ -183,11 +182,10 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     row = await _only_live_row(relay)
     assert (
         row["active_descendants_count"],
-        row["active_hidden_descendants_count"],
         row["active"],
         row["working"],
         row["liveness"],
-    ) == (1, 1, True, False, "active")
+    ) == (1, True, False, "active")
     assert row["descendants"] == [
         {**expected, "status": "running", "working": True, "active": True, "liveness": "working"}
     ]
@@ -199,10 +197,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     )
     row = await _only_live_row(relay)
     nested = 1 if kind is BackgroundKind.AGENT else 0
-    assert (
-        row["active_descendants_count"],
-        row["active_hidden_descendants_count"],
-    ) == (1 + nested, 1 + nested)
+    assert row["active_descendants_count"] == 1 + nested
     worker, *below = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert (worker["active"], worker[field], worker["working"]) == (True, 1, False)
     # What the worker's own harness runs hangs below the worker.
@@ -376,18 +371,14 @@ async def _assert_visible_grandchild_split(
     rows = {row["agent"]: row for row in await _live_rows(visible)}
     parent_row, child_row = rows[str(parent)], rows[str(_BIRTH_AGENT)]
     assert (
-        parent_row["active_hidden_descendants_count"],
         parent_row["active_descendants_count"],
         parent_row["active"],
         parent_row["working"],
         parent_row["liveness"],
-    ) == (0, 2 + nested, True, False, "active")
+    ) == (2 + nested, True, False, "active")
     assert "descendants" not in parent_row
     assert child_row["parent"] == {"agent": parent_row["agent"], "alias": parent_row["alias"]}
-    assert (
-        child_row["active_descendants_count"],
-        child_row["active_hidden_descendants_count"],
-    ) == (1 + nested, 1 + nested)
+    assert child_row["active_descendants_count"] == 1 + nested
     _choose_visibility(writes, _BIRTH_AGENT, hidden=True)
     identities[_BIRTH_AGENT] = replace(identities[_BIRTH_AGENT], parent=_SECOND_WORKER)
     await asyncio.wait_for(_assert_no_active_workers(visible), timeout=3)
@@ -407,10 +398,7 @@ async def _assert_grandchild_activity(
     )
     row = await _only_live_row(relay)
     nested = 1 if kind is BackgroundKind.AGENT else 0
-    assert (
-        row["active_descendants_count"],
-        row["active_hidden_descendants_count"],
-    ) == (2 + nested, 2 + nested)
+    assert row["active_descendants_count"] == 2 + nested
     listed = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert [(one["agent"], one["parent_id"]) for one in listed[:2]] == [
         (str(_BIRTH_AGENT), None),
@@ -724,7 +712,6 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
 
 def _assert_unified_parent_row(row: dict[str, object]) -> None:
     assert row["active_descendants_count"] == 3
-    assert row["active_hidden_descendants_count"] == 3
     assert (row["active"], row["working"], row["liveness"]) == (True, False, "active")
     listed = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert [

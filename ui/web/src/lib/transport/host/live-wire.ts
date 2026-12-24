@@ -80,7 +80,6 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
     active_schedules: row.active_schedules ?? undefined,
     shells: row.shells ?? undefined,
     active_descendants_count: row.active_descendants_count ?? undefined,
-    active_hidden_descendants_count: row.active_hidden_descendants_count ?? undefined,
     descendants: row.descendants?.map((worker) => ({
       ...worker,
       source: worker.source ?? "platform",

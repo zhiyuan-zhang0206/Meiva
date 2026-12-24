@@ -170,16 +170,14 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         root["working"],
         root["liveness"],
         root["active_descendants_count"],
-        root["active_hidden_descendants_count"],
-    ) == (True, False, "active", 3, 0)
+    ) == (True, False, "active", 3)
     assert "descendants" not in root
     assert (
         child["active"],
         child["working"],
         child["liveness"],
         child["active_descendants_count"],
-        child["active_hidden_descendants_count"],
-    ) == (True, False, "active", 2, 2)
+    ) == (True, False, "active", 2)
     subagents = TypeAdapter(list[dict[str, object]]).validate_python(child["descendants"])
     assert [(one["external_id"], one["parent_id"]) for one in subagents] == [
         (None, None),
@@ -192,8 +190,7 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         subagents[0]["liveness"],
         subagents[0]["status"],
         subagents[0]["active_descendants_count"],
-        subagents[0]["active_hidden_descendants_count"],
-    ) == (str(_HIDDEN_H1), True, False, "active", "idling", 1, 1)
+    ) == (str(_HIDDEN_H1), True, False, "active", "idling", 1)
 
 
 async def test_bridge_working_false_with_active_descendant_timeline_roster_and_sdk(
@@ -299,9 +296,8 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         row["active"],
         row["liveness"],
         row["active_descendants_count"],
-        row["active_hidden_descendants_count"],
         row["active_schedules_count"],
-    ) == ("idling", False, True, "active", 2, 2, 2)
+    ) == ("idling", False, True, "active", 2, 2)
     subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert (
         subagents[0]["status"],
@@ -310,8 +306,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         subagents[0]["liveness"],
         subagents[0]["active_schedules_count"],
         subagents[0]["active_descendants_count"],
-        subagents[0]["active_hidden_descendants_count"],
-    ) == ("idling", False, True, "active", 1, 1, 1)
+    ) == ("idling", False, True, "active", 1, 1)
     schedules = TypeAdapter(list[dict[str, object]]).validate_python(row["active_schedules"])
     assert schedules[0]["name"] == "Nightly poll"
     assert schedules[0]["next_launch_at"] == "2026-12-21T12:30:00Z"
@@ -542,4 +537,3 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
     subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert sorted(str(s.get("label")) for s in subagents) == ["Active harness", "Active worker"]
     assert row["active_descendants_count"] == 2
-    assert row["active_hidden_descendants_count"] == 2

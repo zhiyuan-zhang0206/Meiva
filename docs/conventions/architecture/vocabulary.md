@@ -183,7 +183,6 @@ The platform/domain relationship is **`ancestor` ↔ `descendant`** (never singl
 | An agent or session that spawned another, directly or transitively | **`ancestor`** | Inverse of `descendant`. |
 | An agent or harness-internal worker spawned under an ancestor at any depth | **`descendant`** | Replaces single-hop `subagent` / `child` for platform and domain concepts. |
 | All active descendants of `a` across all depths (both visible and hidden) | **`active_descendants`** | Domain truth used to compute `active(a)`. |
-| Active descendants of `a` hidden from the sidebar (`display_to_user=False` Meiva workers and harness-internal descendants), stopping at visible child boundaries | **`active_hidden_descendants`** | UI visibility projection only; see below. |
 | An external provider's raw tool/event | provider-qualified **`subagent`** | Use `subagent` **only** when naming an external provider's raw tool or event (for example, Antigravity `invoke_subagent`, Claude Code `Agent` tool, Codex `spawnAgent`), which maps into Meiva's `descendant` concept at the harness boundary. |
 
 ### Parent: birth record and the user's nesting
@@ -207,9 +206,9 @@ Keep domain truth and UI visibility projection strictly separate:
 
 - **Domain truth**: `active(a)` and `active_descendants` include **all** active descendants at any depth — both `display_to_user=True` visible child Meiva agents and `display_to_user=False` hidden Meiva workers / harness-internal descendants.
 - **UI visibility projection**: Whether a descendant is `visible` (`display_to_user=True`, already rendered as its own row in the sidebar) or `hidden` (`display_to_user=False`, including hidden Meiva workers and all harness-internal descendants) is an orthogonal presentation concern. In the roster a Meiva descendant is visible when it was born shown or has since been shown, by the user or by a new message or question for them (`on_user_roster` in `chat_view.py`).
-- **Sidebar badge rule**: Visible descendants are excluded from an ancestor's sidebar hidden-descendant badge (`active_hidden_descendants`), and counting stops at visible child boundaries because visible children render their own rows and badges (users never do mental subtraction).
+- **Descendant number rule**: the number shown for an agent's descendants, on its sidebar row, its dock tab and heading and each row of the Descendants tree, is the Host's `active_descendants_count`: every active descendant, those with rows of their own included.
 - **Working ring rule**: `WorkingRing` everywhere (Timeline, Sidebar, Inspector) strictly means **`working`** (foreground execution). `active && !working` does not spin the ring; it renders via schedule/background/descendant indicators and the `Active` state label.
-- **Subtree counts**: a row's shell, schedule and descendant counts cover itself and every hidden descendant below it, stopping at a descendant that has a row of its own.
+- **Shell and schedule counts**: a row's counts cover itself and every hidden descendant below it, stopping at a descendant that has a row of its own.
 - **Provider observability boundaries** differ by CLI. See [background work](../../../base/lm/harness/docs/background-work.md#observability-boundaries).
 
 ## Who renames a retired name

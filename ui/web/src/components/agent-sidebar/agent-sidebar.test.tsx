@@ -59,8 +59,8 @@ it("shows the question mark instead of the unread bar while a question is open",
 
 it("groups authorized agents by parent and sorts each branch by alias, highest first", () => {
   const roster = [
-    { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" }, active_hidden_descendants_count: 1 },
-    { agent: "0190a000-0000-7000-8000-000000000002", alias: "211", label: "Parent", active_hidden_descendants_count: 0 },
+    { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" }, active_descendants_count: 1 },
+    { agent: "0190a000-0000-7000-8000-000000000002", alias: "211", label: "Parent" },
     { agent: "0190a000-0000-7000-8000-000000000003", alias: "6101", parent: { agent: "0190a000-0000-7000-8000-000000000002" } },
     { agent: "0190a000-0000-7000-8000-000000000004", alias: "2101", parent: { agent: "0190a000-0000-7000-8000-000000000002" } },
     { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent: { agent: "0190a000-0000-7000-8000-000000000012", alias: "12" } },

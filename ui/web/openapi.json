@@ -2354,18 +2354,6 @@
               }
             ],
             "title": "Active Descendants Count"
-          },
-          "active_hidden_descendants_count": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Active Hidden Descendants Count"
           }
         },
         "required": [
@@ -2761,18 +2749,6 @@
               }
             ],
             "title": "Active Descendants Count"
-          },
-          "active_hidden_descendants_count": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Active Hidden Descendants Count"
           },
           "parent": {
             "anyOf": [

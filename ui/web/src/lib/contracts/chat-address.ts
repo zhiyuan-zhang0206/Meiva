@@ -57,7 +57,6 @@ export interface LiveInspectorMetadata {
   readonly spawned_at?: string;
   readonly active_schedules?: readonly LiveSchedule[];
   readonly active_descendants_count?: number;
-  readonly active_hidden_descendants_count?: number;
   readonly descendants?: readonly LiveDescendant[];
   readonly active_shells_count?: number;
   readonly active_schedules_count?: number;
