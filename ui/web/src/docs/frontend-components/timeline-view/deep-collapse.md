@@ -58,16 +58,17 @@ readable. A new input, a return the parent receives, or fresh parent steps can
 present work again. The timeline does not infer a background task or its phase
 from the agent's running status.
 
-The work-block timer follows server-timestamp definition A (`docs/decisions/2026-12-04-runtime-protocol-time-and-turns.md`):
+The work-block timer counts from the submitted message (`docs/decisions/frontend/ui/2026-12-24-work-timer-from-submission.md`). `model/work-span.ts` holds the rule:
 
 - **Server clock.** Runtime events carry their observed `started_at` and `ended_at` in UTC with millisecond precision. Historical rows with unknown timing have null timestamps. Live drafts carry a start and gain an end when done. The runtime pool uses the first valid `server_now` to compute a browser offset.
-- **Working.** The start of the work becomes known in stages, each nearer to the work and so later: the oldest unread message (when it left the page, then when the Host received it), the start of the running turn (`turn_started_at`), the first timed item. The row counts from the earliest start it has had while live, so the seconds never go back when one stage replaces another, nor when an attached session's recorded start replaces the time the Host first saw it at work. They hold through a correction of the browser's clock offset. A running turn whose start is not known yet adds no start: a row that was counting goes on, and a new one says "Working". Work below a message that the turn read after an earlier message or step counts from when that message was read. Work that follows a reply has no message above it and counts from its own first timed step.
-- **Opening a running conversation.** The row counts from the start of the turn, or from the message the turn read later, also when steps are already there. A reload or a switch therefore shows the time already spent. The wait before the turn opened is then not included.
-- **Host Chat.** A settled block needs both persisted endpoints. The latest scoped timeline page samples the Host clock so a relay host does not set the time base.
-- **Worked.** The block measures from its first known start to the latest known end or start. Standing context — the system prompt, an untimestamped note, and a `harness_switch` marker — never sets either end: a switch is stamped when it committed, which can be many hours before the new harness's first turn, so a block that holds one starts at its first turn. A block can span multiple turns, including waits between them, when no primary message splits it.
+- **Start.** The block starts when the message that started its first work was submitted (the row's `created_at`, the time the Host received it). Time in the queue counts. Of messages read together the first counts; one that was read before the next was submitted, and got neither work nor a reply, does not. A block whose first item goes on in the same turn (`turn_id`) after a reply starts when that reply was complete, unless a message stands first. Work without a message starts with its first timed step.
+- **End.** The block ends when the reply below it began to appear (`started_at`, which the Host keeps from the live row), or, for a reply that nobody saw begin, when it was complete (`created_at`). Without a reply it ends with its last item.
+- **Working** counts from the start to now, and **Worked** from the start to the end. The seconds of a running row never go down, also when the Host's time replaces the one of the send or the browser's clock offset is corrected. Worked rounds to the nearest second, because the page learns of a reply a moment after the Host saw it begin; it therefore does not show less than the last Working.
+- **Reload.** Both ends come from the Host, so a reload, another device and an old conversation show the same number. The latest timeline page samples the Host clock so a relay host does not set the time base. While the rows above the first loaded block are not loaded, its start is not known: a running block counts from the start of its turn (`turn_started_at`), and a settled one reads "Worked".
+- **Several turns.** A block can span multiple turns, including waits between them, when no primary message splits it. Standing context — the system prompt, an untimestamped note, and a `harness_switch` marker — never sets either end: a switch is stamped when it committed, which can be many hours before the new harness's first turn.
 - **Per-item durations.** Thinking, code and execution use the item's own start and end. A tool call's chip reads "Writing tool call for Xs" while live and "Wrote tool call for Xs" when done, for an external harness's tool and a native CodeAct block alike; a native block with neither calls nor timing reads "Tool call". The output has its own row, directly after its call's: it opens when the call is written, reads "Running for Xs" while the tool runs and "Ran in Xs" when it returns. Calls that run at the same time therefore read call, output, call, output, both while they run and after a reload. A live item measures from its start to the adjusted browser clock. Durations are clamped to zero for clock skew.
 
-The active header reads "Working" for the first second, or for as long as no start is known, then "Working for Xs". It settles to "Worked" / "Worked for Xs", which measures the steps alone and can therefore be shorter than the last "Working for Xs". A settled span below one second displays as "Worked for 1s"; detail chips retain sub-second precision.
+The active header reads "Working" for the first second, or for as long as no start is known, then "Working for Xs". It settles to "Worked" / "Worked for Xs". A settled span below one second displays as "Worked for 1s"; detail chips retain sub-second precision.
 
 An active (`turnActive`) `TurnBlock` leads
 its title with the working ring in place of the `Layers` icon (see
@@ -103,8 +104,8 @@ to Context or Worked in the same commit as the first drawable reply text, rather
 than waiting for idle. When roster status leaves running before the final reply
 lands, idle settlement waits for the post-idle timeline fetch so the
 reply and turn settlement apply in one store update with no blank gap or empty
-Context flash. The Worked header measures the server-time span of that work
-block for both native and external harnesses. Detail that first appears after the reply
+Context flash. The Worked header goes on from the same start
+for both native and external harnesses. Detail that first appears after the reply
 is already shown inserts the Worked row above it, which moves the reply down by
 one header row; live reasoning overlays normally arrive before the reply, so
 this happens only when a harness records reasoning it did not stream.

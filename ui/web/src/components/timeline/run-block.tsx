@@ -47,8 +47,9 @@ interface TurnBlockProps {
   liveWindow?: boolean;
   children?: ReactNode;
   displayRank?: number;
-  // When the wait or the turn behind this work began (epoch ms), if that is known.
-  activeTurnStartedAtMs?: number | null;
+  // When the work began and ended by the Host's clock (epoch ms), as far as that is known.
+  startedAtMs?: number | null;
+  endedAtMs?: number | null;
 }
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
@@ -69,7 +70,8 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.hasDetails === next.hasDetails &&
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
-    prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
+    prev.startedAtMs === next.startedAtMs &&
+    prev.endedAtMs === next.endedAtMs &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
     prev.displayRank === next.displayRank &&
@@ -92,43 +94,31 @@ export const TurnBlock = memo(function TurnBlock({
   liveWindow = false,
   children,
   displayRank,
-  activeTurnStartedAtMs = null,
+  startedAtMs = null,
+  endedAtMs = null,
 }: TurnBlockProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   // meiva:note
-  // Server-timestamp work duration (spec section 6, definition A):
-  // - Working = serverNow - the earliest start this row has had while live: the wait or the turn
-  //   behind the work (`activeTurnStartedAtMs`), or the block's first item `started_at`.
-  // - Worked = block's last item `ended_at` - first item `started_at`.
-  // The seconds shown never go down, also when the browser's clock offset is corrected.
-  // Missing timestamps never fall back to local mount/user-message clocks.
+  // Working counts from `startedAtMs` to now, Worked from there to `endedAtMs`. The seconds of a
+  // running row never go down, also when the browser's clock offset is corrected. Worked rounds to
+  // the nearest second: the page learns of a reply a moment after the Host saw it begin, and so it
+  // does not show less than the last Working.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   const elapsedKey = toggleKey ?? id;
-  const [counted, setCounted] = useState<{ key: string; startMs: number; seconds: number } | null>(null);
-  const previous = turnActive && counted?.key === elapsedKey ? counted : null;
-  const starts = [previous?.startMs, activeTurnStartedAtMs, summary.startedAtMs].filter((ms) => typeof ms === "number");
-  const liveStartMs = turnActive && starts.length > 0 ? Math.min(...starts) : null;
-  const liveNow = useNow(liveStartMs !== null);
-  const seconds = liveStartMs === null ? 0
-    : Math.max(previous?.seconds ?? 0, Math.floor((liveNow - liveStartMs) / 1000));
-  if (liveStartMs === null ? counted !== null
-    : previous?.startMs !== liveStartMs || previous.seconds !== seconds) {
-    setCounted(liveStartMs === null ? null : { key: elapsedKey, startMs: liveStartMs, seconds });
+  const [counted, setCounted] = useState<{ key: string; seconds: number } | null>(null);
+  const previousSeconds = turnActive && counted?.key === elapsedKey ? counted.seconds : 0;
+  const liveNow = useNow(Boolean(turnActive) && startedAtMs !== null);
+  const seconds = startedAtMs === null ? previousSeconds
+    : Math.max(previousSeconds, Math.floor((liveNow - startedAtMs) / 1000));
+  if (!turnActive ? counted !== null : counted?.key !== elapsedKey || counted.seconds !== seconds) {
+    setCounted(turnActive ? { key: elapsedKey, seconds } : null);
   }
 
   const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
-  const settledDurationMs =
-    !turnActive &&
-    hasWork &&
-    summary.startedAtMs !== null &&
-    summary.endedAtMs !== null
-      ? Math.max(0, summary.endedAtMs - summary.startedAtMs)
-      : null;
-  const settledDuration =
-    settledDurationMs !== null
-      ? formatWholeSecondsDuration(settledDurationMs)
-      : null;
+  const settledDuration = hasWork && startedAtMs !== null && endedAtMs !== null
+    ? formatWholeSecondsDuration(Math.round((endedAtMs - startedAtMs) / 1000) * 1000)
+    : null;
   const workedLabel = turnActive
     ? seconds > 0
       ? `Working for ${formatWholeSecondsDuration(seconds * 1000)}`

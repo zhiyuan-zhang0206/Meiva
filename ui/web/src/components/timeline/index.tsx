@@ -398,7 +398,7 @@ export const TimelineView = memo(function TimelineView({
             ) : null}
             <ServerClockOffset.Provider value={serverClockOffsetMs}>
               <TimelineGroupList
-                items={items}
+                hasMoreOlder={hasMoreOlder}
                 turnActive={turnActive}
                 loading={showRing || readerLoadingOlder}
                 activeTurnStartedAt={activeTurnStartedAt}

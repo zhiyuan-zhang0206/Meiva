@@ -1,4 +1,4 @@
-// runs.ts — pure grouping / classification / definition-A timing unit tests. No DOM.
+// runs.ts — pure grouping / classification unit tests. No DOM.
 
 import { describe, expect, it } from "vitest";
 
@@ -8,9 +8,7 @@ import {
   classifyItem,
   formatTurnSummary,
   inboundKind,
-  isSilentTimelineItem,
   summarizeTurn,
-  turnSummaryEqual,
 } from "./runs";
 
 function item(
@@ -86,114 +84,5 @@ describe("summarizeTurn / formatTurnSummary", () => {
     expect(s.code).toBe(1);
     expect(s.output).toBe(1);
     expect(formatTurnSummary(s)).toBe("2 turns · 1 system note · 1 agent message");
-  });
-});
-
-describe("summarizeTurn — server-timestamp definition A", () => {
-  const t0 = Date.parse("2026-12-04T05:00:00.000Z");
-  const iso = (offsetMs: number) => new Date(t0 + offsetMs).toISOString();
-
-  it("spans across multiple turns without visible replies as continuous wall-clock time (including waiting)", () => {
-    const MIN = 60_000;
-    const run = [
-      item("tool_call", "Bash", "h10.0", { started_at: iso(0), ended_at: iso(1 * MIN) }),
-      item("tool_call_output", null, "h20.0", { started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
-      item("assistant_message", null, "h25.0", { reply_mode: "prefix", started_at: iso(10 * MIN), ended_at: iso(10 * MIN) }),
-      item("user_message", "agent:211", "h30.0", { started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
-      item("tool_call", "Bash", "h40.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
-      item("tool_call_output", null, "h50.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
-    ];
-    const s = summarizeTurn(run);
-    expect(s.startedAtMs).toBe(t0);
-    expect(s.endedAtMs).toBe(t0 + 80 * MIN);
-  });
-
-  it("uses the latest known server timestamp when the last item has no ended_at", () => {
-    const run = [
-      item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(4_000) }),
-      item("tool_call_output", null, "2.0", { started_at: iso(5_000), ended_at: null }),
-    ];
-    const s = summarizeTurn(run);
-    expect(s.startedAtMs).toBe(t0);
-    expect(s.endedAtMs).toBe(t0 + 5_000);
-
-    const singleOpen = [
-      item("reasoning", null, "3.0", { started_at: iso(2_000), ended_at: null }),
-    ];
-    const s2 = summarizeTurn(singleOpen);
-    expect(s2.startedAtMs).toBe(t0 + 2_000);
-    expect(s2.endedAtMs).toBe(t0 + 2_000);
-  });
-
-  it("handles historical rows with null started_at/ended_at cleanly", () => {
-    const allUntimed = [
-      item("reasoning", null, "1.0", { started_at: null, ended_at: null }),
-      item("tool_call_output", null, "2.0", { started_at: null, ended_at: null }),
-    ];
-    expect(summarizeTurn(allUntimed)).toMatchObject({ startedAtMs: null, endedAtMs: null });
-
-    const mixed = [
-      item("reasoning", null, "1.0", { started_at: null, ended_at: null }),
-      item("tool_call", null, "2.0", { started_at: iso(1_000), ended_at: iso(4_000) }),
-      item("tool_call_output", null, "3.0", { started_at: null, ended_at: null }),
-    ];
-    expect(summarizeTurn(mixed)).toMatchObject({ startedAtMs: t0 + 1_000, endedAtMs: t0 + 4_000 });
-  });
-
-  it("ignores standing context items and ephemeral error markers when locating block boundaries", () => {
-    const run = [
-      item("system_note", null, "0.0", { started_at: iso(-3_600_000), ended_at: iso(-3_600_000), show_timestamp: false }),
-      item("system_note", "agent_id", "0.1", { started_at: iso(-3_500_000), ended_at: iso(-3_500_000), show_timestamp: false }),
-      item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(4_000) }),
-      item("tool_call", "Bash", "1.1", { started_at: iso(4_000), ended_at: iso(9_000) }),
-      item("system_note", null, "_marker.2026-12-04T05:00:12.000Z", { payload: "error:transient", show_timestamp: true }),
-    ];
-    const s = summarizeTurn(run);
-    expect(s.startedAtMs).toBe(t0);
-    expect(s.endedAtMs).toBe(t0 + 9_000);
-  });
-
-  it("does not count the idle gap after a harness switch as work", () => {
-    const HOUR = 3_600_000;
-    const run = [
-      item("system_note", "harness_switch", "e1.sw", {
-        payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
-        started_at: iso(-22 * HOUR),
-        ended_at: iso(-22 * HOUR),
-      }),
-      item("reasoning", null, "e1.1.0", { started_at: iso(0), ended_at: iso(3_000) }),
-      item("tool_call", "Bash", "e1.1.1", { started_at: iso(3_000), ended_at: iso(3_300) }),
-      item("tool_call_output", null, "e1.1.2", { started_at: iso(3_300), ended_at: iso(4_000) }),
-    ];
-    const s = summarizeTurn(run);
-    expect(s.startedAtMs).toBe(t0);
-    expect(s.endedAtMs).toBe(t0 + 4_000);
-    expect(s.systemNotes).toBe(1);
-  });
-
-  it("never falls back to created_at when started_at / ended_at are absent", () => {
-    const legacy = [
-      item("reasoning", null, "1.0", { created_at: iso(5_000) }),
-      item("tool_call_output", null, "2.0", { created_at: iso(10_000) }),
-    ];
-    const s = summarizeTurn(legacy);
-    expect(s.startedAtMs).toBeNull();
-    expect(s.endedAtMs).toBeNull();
-  });
-
-  it("detects timing changes in turnSummaryEqual", () => {
-    const a = summarizeTurn([item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(2_000) })]);
-    const b = summarizeTurn([item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(3_000) })]);
-    expect(turnSummaryEqual(a, a)).toBe(true);
-    expect(turnSummaryEqual(a, b)).toBe(false);
-  });
-});
-
-describe("isSilentTimelineItem", () => {
-  it("gives an item of a kind this build does not know no place in a turn", () => {
-    const unknown = item("assistant_message", null, "9.0", {
-      kind: "from_a_newer_backend" as BackendTimelineItem["kind"],
-    });
-    expect(isSilentTimelineItem(unknown)).toBe(true);
   });
 });

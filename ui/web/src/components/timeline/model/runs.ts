@@ -7,13 +7,11 @@
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { isEphemeralMarkerId } from "@/lib/fold";
 import { AGENT_PREFIX, EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
 import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 
-import { classifyMarker, FAILURE_SOURCE, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
-import { parseServerTimestampMs } from "./reasoning-clock";
+import { classifyMarker, FAILURE_SOURCE, isSilentMarker } from "./marker-classify";
 import { classifyAssistantReply, displayPayloadFor } from "./visibility";
 
 // meiva:note
@@ -128,41 +126,7 @@ export interface TurnSummary {
   readonly memories: number;
   readonly agentMessages: number;
   readonly systemNotes: number;
-  // meiva:note
-  // Server wall-clock span of this work block (epoch ms) under definition A:
-  // `startedAtMs` is the first non-standing item's `started_at`; `endedAtMs`
-  // is the last non-standing item's `ended_at`.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  readonly startedAtMs: number | null;
-  readonly endedAtMs: number | null;
   readonly sdkCalls: readonly SdkCall[];
-}
-
-function isStandingContextItem(it: BackendTimelineItem): boolean {
-  return it.kind === "system_note" && (!it.show_timestamp || it.source === HARNESS_SWITCH_SOURCE);
-}
-
-function isBlockTimedItem(it: BackendTimelineItem): boolean {
-  return !isStandingContextItem(it) && !isEphemeralMarkerId(it.item_id);
-}
-
-interface BlockTiming {
-  readonly startedAtMs: number | null;
-  readonly endedAtMs: number | null;
-}
-
-function itemTiming(items: readonly BackendTimelineItem[]): BlockTiming {
-  let startedAtMs: number | null = null;
-  let endedAtMs: number | null = null;
-  for (const it of items) {
-    if (!isBlockTimedItem(it)) continue;
-    const start = parseServerTimestampMs(it.started_at);
-    startedAtMs ??= start;
-    const latest = parseServerTimestampMs(it.ended_at) ?? start;
-    if (latest !== null && (endedAtMs === null || latest > endedAtMs)) endedAtMs = latest;
-  }
-  if (startedAtMs !== null && endedAtMs !== null && endedAtMs < startedAtMs) endedAtMs = null;
-  return { startedAtMs, endedAtMs };
 }
 
 export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {
@@ -205,7 +169,6 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
   const sdkCalls = orderSdkCalls(
     [...sdkCounts.entries()].map(([method, count]) => ({ method, count })),
   );
-  const { startedAtMs, endedAtMs } = itemTiming(items);
 
   return {
     thinking,
@@ -217,8 +180,6 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
     memories,
     agentMessages,
     systemNotes,
-    startedAtMs,
-    endedAtMs,
     sdkCalls,
   };
 }

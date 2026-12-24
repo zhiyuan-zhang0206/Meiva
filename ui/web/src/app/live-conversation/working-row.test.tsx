@@ -1,4 +1,4 @@
-import { act } from "@testing-library/react";
+import { act, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +27,11 @@ const iso = (atMs: number) => new Date(T0 + atMs).toISOString();
 // The Host's table: a row keeps its place, and a message moves to the end when it is read.
 let rev = 0;
 const places = new Map<string, string>();
+const table = new Map<string, TimelineItemV4>();
+/** What a page that opens now gets. */
+const pageNow = (run: Partial<TimelinePageV4>): Partial<TimelinePageV4> => ({
+  items: [...table.values()].sort((a, b) => Number(a.seq) - Number(b.seq)), head_seq: String(rev), head_rev: String(rev), ...run,
+});
 function stored(frame: LiveChatFrame): LiveChatFrame {
   if (frame.type !== "item_upsert") return frame;
   rev += 1;
@@ -34,7 +39,9 @@ function stored(frame: LiveChatFrame): LiveChatFrame {
   const read = item.kind === "user_message" && item.status === "completed";
   const seq = read ? String(rev) : places.get(item.item_id) ?? String(rev);
   places.set(item.item_id, seq);
-  return { ...frame, rev: String(rev), item: { ...item, seq, rev: String(rev) } };
+  const row = { ...item, seq, rev: String(rev) };
+  table.set(item.item_id, row);
+  return { ...frame, rev: String(rev), item: row };
 }
 function row({ ended_at, ...fields }: ItemFields): Extract<LiveChatFrame, { type: "item_upsert" }> {
   const item: TimelineItemV4 = {
@@ -62,17 +69,19 @@ const tool = (startedAt: number) => row({
   item_id: "work:tool_call:1", kind: "tool_call", turn_id: "t", source: "shell", payload: "ls",
   started_at: iso(startedAt), ended_at: iso(startedAt + 200),
 });
-const reply = (at: number, payload: string, status: "streaming" | "completed") => row({
-  item_id: "work:assistant_message:1", kind: "assistant_message", turn_id: "t", payload, status,
-  created_at: iso(at), meta: { reply_mode: "naive" },
+// The Host keeps when the first text appeared; `created_at` becomes the time the reply was complete.
+const reply = (at: number, payload: string, completeAt?: number, block = 1) => row({
+  item_id: `work:assistant_message:${block}`, kind: "assistant_message", turn_id: "t", payload,
+  status: completeAt === undefined ? "streaming" : "completed",
+  created_at: iso(completeAt ?? at), started_at: iso(at), meta: { reply_mode: "naive" },
 });
 
 const REPLY_AT = 6_000;
 const DONE_AT = 7_500;
 const answer: readonly Step[] = [
-  [REPLY_AT, reply(REPLY_AT, "", "streaming")],
-  [REPLY_AT + 100, reply(REPLY_AT, "Here is", "streaming")],
-  [DONE_AT - 500, reply(REPLY_AT, "Here is the answer", "completed")],
+  [REPLY_AT, reply(REPLY_AT, "")],
+  [REPLY_AT + 100, reply(REPLY_AT, "Here is")],
+  [DONE_AT - 500, reply(REPLY_AT, "Here is the answer", DONE_AT - 500)],
   [DONE_AT, idle],
 ];
 
@@ -88,10 +97,10 @@ const TURNS: Record<string, readonly Step[]> = {
     [200, message("pending")], [1_300, running()], [1_400, running(1_300)],
     [2_600, message("completed", 2_500)], [3_300, tool(2_500)], ...answer,
   ],
-  // The input is confirmed from the record, after the first step was seen.
+  // The input is confirmed from the record, which also has the first step.
   Antigravity: [
     [200, message("pending")], [1_300, running()], [1_400, running(1_300)],
-    [3_200, thinking(2_900)], [4_200, message("completed", 4_100)], ...answer,
+    [3_100, message("completed", 3_000)], [3_200, thinking(2_900)], [5_000, thinking(2_900, 5_000)], ...answer,
   ],
   // The loop reports whole messages, each with its own span, and may answer without a step.
   Meiva: [
@@ -105,7 +114,16 @@ const TURNS: Record<string, readonly Step[]> = {
   ],
 };
 
-interface Sample { readonly at: number; readonly rows: readonly Element[]; readonly labels: readonly string[] }
+// One look at the record can show Antigravity's step first. The Host then puts the message below it.
+const ALL_TURNS: typeof TURNS = {
+  ...TURNS,
+  "Antigravity, step first": [
+    [200, message("pending")], [1_300, running()], [1_400, running(1_300)],
+    [3_200, thinking(2_900)], [4_200, message("completed", 4_100)], ...answer,
+  ],
+};
+
+interface Sample { readonly at: number; readonly rows: readonly Element[]; readonly labels: readonly string[]; readonly worked: readonly string[] }
 
 function openConversation(skewMs: number, page: Partial<TimelinePageV4> = {}) {
   const agent: LiveChatAgent = {
@@ -155,9 +173,11 @@ function openConversation(skewMs: number, page: Partial<TimelinePageV4> = {}) {
   );
   const sample = (): Sample => {
     const rows = [...view.container.querySelectorAll("[data-live-activity-window]")];
-    return { at: Date.now() - T0, rows, labels: rows.map((el) => el.textContent) };
+    const worked = [...view.container.querySelectorAll("[data-turn-id]:not([data-live-activity-window])")]
+      .map((el) => el.textContent).filter((text) => text.startsWith("Worked"));
+    return { at: Date.now() - T0, rows, labels: rows.map((el) => el.textContent), worked };
   };
-  return { stream, sample, conversation: () => conversation };
+  return { stream, sample, close: () => view.unmount(), conversation: () => conversation };
 }
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -167,13 +187,13 @@ async function receive(page: Opened, frame: LiveChatFrame) {
   await advance(0);
 }
 
-async function playTurn(steps: readonly Step[], skewMs = 0): Promise<Sample[]> {
+async function playTurn(steps: readonly Step[], skewMs = 0, until = DONE_AT + 500): Promise<Sample[]> {
   const page = openConversation(skewMs);
   await vi.waitFor(async () => { await advance(0); expect(page.stream.emit).toBeDefined(); });
   vi.setSystemTime(T0);
   act(() => { void page.conversation()?.submit("go", [], SEND); });
   const samples = [page.sample()];
-  for (let at = TICK_MS; at <= DONE_AT + 500; at += TICK_MS) {
+  for (let at = TICK_MS; at <= until; at += TICK_MS) {
     await advance(TICK_MS);
     for (const [due, frame] of steps) {
       if (due <= at - TICK_MS || due > at) continue;
@@ -185,14 +205,13 @@ async function playTurn(steps: readonly Step[], skewMs = 0): Promise<Sample[]> {
   return samples;
 }
 
-const rowsOf = (frames: readonly LiveChatFrame[]) =>
-  frames.map(stored).flatMap((frame) => frame.type === "item_upsert" ? [frame.item] : []);
-const secondsOf = (label: string) => label === "Working" ? 0 : Number(/^Working for (\d+)s$/.exec(label)?.[1]);
+const secondsOf = (label: string) => label === "Working" ? 0 : Number(/^Work(?:ing|ed) for (\d+)s$/.exec(label)?.[1]);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 - 5_000 });
   rev = 0;
   places.clear();
+  table.clear();
 });
 afterEach(() => {
   useLocalSends.getState().clear();
@@ -201,7 +220,7 @@ afterEach(() => {
 
 describe("the Working row of a turn", () => {
   // The browser's clock is right, a minute and a half slow, or as much fast.
-  it.each(Object.entries(TURNS).flatMap(([name, steps]) => [0, -90_000, 90_000].map((skew) => [name, skew, steps] as const)),
+  it.each(Object.entries(ALL_TURNS).flatMap(([name, steps]) => [0, -90_000, 90_000].map((skew) => [name, skew, steps] as const)),
   )("%s, clock off by %i ms: says Working, then only counts up, in one row until the reply", async (_name, skewMs, steps) => {
     const samples = await playTurn(steps, skewMs);
     const waiting = samples.filter(({ at }) => at < REPLY_AT);
@@ -218,54 +237,67 @@ describe("the Working row of a turn", () => {
     }
   });
 
-  it.each(Object.entries(TURNS))("%s: no Working row stands beside a reply, streaming or done", async (_name, steps) => {
+  it.each(Object.entries(ALL_TURNS))("%s: no Working row stands beside a reply, streaming or done", async (_name, steps) => {
     const samples = await playTurn(steps);
     const replying = samples.filter(({ at }) => at >= REPLY_AT + 200);
     expect(replying.length).toBeGreaterThan(10);
     expect(replying.flatMap(({ labels }) => labels)).toEqual([]);
   });
 
-  it.each([
-    ["before its first step", [message("completed", 1_700)]],
-    ["in its first step", [message("completed", 1_700), thinking(1_600)]],
-    ["after a first step that began late", [message("completed", 1_700), tool(30_000)]],
-  ])("a page opened on a running turn %s shows the time already spent", async (_name, frames) => {
-    vi.setSystemTime(T0 + 41_600);
-    const page = openConversation(0, {
-      items: rowsOf(frames), head_seq: "9", head_rev: "9",
-      run_status: "running", active_turn_id: "t", turn_started_at: iso(1_600),
-    });
-    await vi.waitFor(async () => { await advance(0); expect(page.sample().labels).toHaveLength(1); });
-    expect(page.sample().labels).toEqual(["Working for 40s"]);
+  async function reopen(page: Partial<TimelinePageV4>, skewMs = 0): Promise<Sample> {
+    cleanup();
+    const opened = openConversation(skewMs, page);
+    await vi.waitFor(async () => { await advance(0); expect(opened.stream.emit).toBeDefined(); });
+    const shown = opened.sample();
+    opened.close();
+    return shown;
+  }
+
+  it.each(Object.entries(TURNS).flatMap(([name, steps]) => [0, -90_000, 90_000].map((skew) => [name, skew, steps] as const)),
+  )("%s, clock off by %i ms: Worked goes on from the last Working, also after a reload", async (name, skewMs, steps) => {
+    const samples = await playTurn(steps, skewMs);
+    const last = samples.findLast(({ labels }) => labels.length > 0)?.labels.map(secondsOf)[0] ?? NaN;
+    const settled = samples.slice(samples.findLastIndex(({ labels }) => labels.length > 0) + 1);
+    expect([5, 6]).toContain(last);
+    if (name === "Meiva") {
+      // It answered without a step, so there is no work to show.
+      expect(settled.flatMap(({ worked }) => worked)).toEqual([]);
+      return;
+    }
+    const worked = new Set(settled.flatMap((sample) => sample.worked));
+    expect([...worked]).toEqual(["Worked for 6s"]);
+    expect((await reopen(pageNow({}), skewMs)).worked).toEqual(["Worked for 6s"]);
+  });
+
+  it.each(Object.entries(TURNS))("%s: a reload during the turn shows the same seconds", async (_name, steps) => {
+    const samples = await playTurn(steps, 0, 5_500);
+    expect(samples.at(-1)?.labels).toEqual(["Working for 5s"]);
+    expect((await reopen(pageNow({ run_status: "running", active_turn_id: "t", turn_started_at: iso(3_300) }))).labels)
+      .toEqual(["Working for 5s"]);
+  });
+
+  it("counts each part of a turn on its own, the later one from the end of the reply above it", async () => {
+    const second = row({ ...tool(4_500).item, item_id: "work:tool_call:2" });
+    const samples = await playTurn([
+      [200, message("pending")], [300, running(250)], [400, message("completed", 350)], [1_000, tool(700)],
+      [2_000, reply(2_000, "First")], [3_000, reply(2_000, "First part", 3_000)],
+      [4_600, second], [7_000, reply(7_000, "Second", undefined, 2)], [8_000, reply(7_000, "Second part", 8_000, 2)], [8_100, idle],
+    ], 0, 8_500);
+    const at = (ms: number) => samples.findLast((sample) => sample.at <= ms);
+    expect(at(3_500)).toMatchObject({ labels: [], worked: ["Worked for 2s"] });
+    expect(at(6_500)).toMatchObject({ labels: ["Working for 3s"], worked: ["Worked for 2s"] });
+    expect(at(8_500)).toMatchObject({ labels: [], worked: ["Worked for 2s", "Worked for 4s"] });
+    expect((await reopen(pageNow({}))).worked).toEqual(["Worked for 2s", "Worked for 4s"]);
   });
 
   it.each([
-    ["a message read later in the turn", [
-      message("completed", 1_700), reply(5_000, "First answer", "completed"),
-      row({ item_id: "inbox:8", kind: "user_message", source: "user", inbox_id: 8, payload: "more", ended_at: iso(31_600) }),
-    ]],
-    ["a step that follows a reply", [
-      message("completed", 1_700), reply(5_000, "First answer", "completed"), tool(31_600),
-    ]],
-  ])("work after an earlier answer of the same turn counts from %s", async (_name, frames) => {
+    ["before its first step", 1_700, []],
+    ["after a first step that began late", 1_700, [tool(30_000)]],
+    ["after its message waited in the queue", 30_000, [tool(31_000)]],
+  ])("a page opened on a running turn %s shows the time since the message was submitted", async (_name, readAt, frames) => {
     vi.setSystemTime(T0 + 41_600);
-    const page = openConversation(0, {
-      items: rowsOf(frames), head_seq: "9", head_rev: "9",
-      run_status: "running", active_turn_id: "t", turn_started_at: iso(1_600),
-    });
-    await vi.waitFor(async () => { await advance(0); expect(page.sample().labels).toHaveLength(1); });
-    expect(page.sample().labels).toEqual(["Working for 10s"]);
-  });
-
-  it("does not count from an old unanswered message when something else starts the turn", async () => {
-    vi.setSystemTime(T0 + 3_600_000);
-    const page = openConversation(0, { items: rowsOf([message("completed", 1_700)]), head_seq: "9", head_rev: "9" });
-    await vi.waitFor(async () => { await advance(0); expect(page.stream.emit).toBeDefined(); });
-    expect(page.sample().labels).toEqual([]);
-    await receive(page, running());
-    expect(page.sample().labels).toEqual(["Working"]);
-    await receive(page, running(3_600_000));
-    await advance(2_000);
-    expect(page.sample().labels).toEqual(["Working for 2s"]);
+    [message("completed", readAt), ...frames].forEach(stored);
+    expect((await reopen(pageNow({ run_status: "running", active_turn_id: "t", turn_started_at: iso(readAt - 100) }))).labels)
+      .toEqual(["Working for 41s"]);
   });
 });

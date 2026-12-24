@@ -259,6 +259,26 @@ def _project(viewer: _Viewer, turn: str, *steps: TimelineItem, reply: str) -> No
         )
 
 
+async def test_a_reply_keeps_the_time_its_first_text_appeared(tmp_path: Path) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
+    async with viewer.turn():
+        await viewer.send(TextDelta(_TURN, "MEIVA_DISPLAY_TO_USER\nfinal", block="answer"))
+        await wait_for(lambda: bool(viewer.spans("assistant_message")), "The reply did not open")
+        ((began, _),) = viewer.spans("assistant_message")
+        assert began is not None
+        await viewer.send(
+            TextDelta(_TURN, " reply", block="answer"),
+            TextBlockCompleted(_TURN, "answer", "reply"),
+        )
+        await wait_for(
+            lambda: viewer.stored()["assistant_message"][0] is _COMPLETED, "The reply was not saved"
+        )
+        assert viewer.spans("assistant_message") == [(began, None)]
+        _project(viewer, "one", reply="MEIVA_DISPLAY_TO_USER\nfinal reply")
+        (row,) = (item for item in viewer.page() if item.kind == "assistant_message")
+        assert (row.created_at, row.started_at) == (_AT.isoformat(), began)
+
+
 async def test_a_step_shown_live_after_its_final_row_adds_no_second_row(tmp_path: Path) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():

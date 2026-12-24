@@ -113,7 +113,7 @@ describe("detail-block duration display", () => {
     const newAt = Date.now() - 2_000;
     const newIso = new Date(newAt).toISOString();
     const historical = {
-      ...makeItem({ kind: "user_message", source: "user", item_id: "5.0", payload: "cancelled earlier", created_at: new Date(oldAt).toISOString() }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "5.0", payload: "cancelled earlier", created_at: new Date(oldAt).toISOString(), ended_at: new Date(oldAt + 500).toISOString() }),
       browser_send_id: "web-send:old",
     };
     const fresh = {
@@ -124,8 +124,9 @@ describe("detail-block duration display", () => {
     const { rerender } = render(<TimelineView items={[historical, fresh]} turnActive activeTurnStartedAt={newIso} />);
     expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 2s");
 
+    const wake = makeItem({ kind: "system_note", source: "schedule", inbound_id: 7, item_id: "6.5", payload: "Heartbeat", created_at: newIso });
     const hb = makeItem({ kind: "reasoning", item_id: "7.0", payload: "heartbeat step", started_at: newIso, ended_at: null });
-    rerender(<TimelineView items={[historical, hb]} turnActive activeTurnStartedAt={newIso} />);
+    rerender(<TimelineView items={[historical, wake, hb]} turnActive activeTurnStartedAt={newIso} />);
     expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 2s");
   });
 
@@ -177,7 +178,7 @@ describe("detail-block duration display", () => {
     expect(screen.queryByTestId("turn-toggle")).toBeNull();
   });
 
-  it("keeps the same Work group when public reasoning replaces the wait, then settles Worked from first started_at to last ended_at", () => {
+  it("keeps the same Work group when public reasoning replaces the wait, then settles Worked from the send to the reply", () => {
     const sentAt = Date.now() - 3_000;
     const sentIso = new Date(sentAt).toISOString();
     const outbound = {
@@ -226,7 +227,7 @@ describe("detail-block duration display", () => {
     rerender(<TimelineView items={[outbound, measured, code, result, answer]} />);
     const settled = screen.getByTestId("turn-toggle");
     expect(settled.closest("[data-turn-id]")).toBe(work);
-    expect(settled.textContent).toContain("Worked for 10s");
+    expect(settled.textContent).toContain("Worked for 12s");
     expect(settled.getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -247,7 +248,7 @@ describe("detail-block duration display", () => {
           makeItem({ item_id: "e1.1.0", kind: "reasoning", payload: "x", started_at: iso(0), ended_at: iso(3_000) }),
           makeItem({ item_id: "e1.1.1", kind: "tool_call", source: "Bash", payload: "ls", started_at: iso(3_000), ended_at: iso(3_300) }),
           makeItem({ item_id: "e1.1.2", kind: "tool_call_output", payload: "ok", started_at: iso(3_300), ended_at: iso(4_000) }),
-          makeItem({ item_id: "e1.1.3", kind: "assistant_message", payload: "done" }),
+          makeItem({ item_id: "e1.1.3", kind: "assistant_message", payload: "done", created_at: iso(4_000) }),
         ]}
       />,
     );
@@ -278,7 +279,7 @@ describe("detail-block duration display", () => {
     expect(pending.querySelector("button, [aria-expanded]")).toBeNull();
     expect(screen.queryByTestId("turn-toggle")).toBeNull();
   });
-  it("measures continuous wall-clock time across multi-turn work blocks without visible replies (definition A)", () => {
+  it("measures continuous wall-clock time across multi-turn work blocks without visible replies", () => {
     const MIN = 60_000;
     const now = Date.now();
     const base = now - 73 * MIN;
@@ -302,7 +303,7 @@ describe("detail-block duration display", () => {
     expect(runToggle().textContent).toContain("Worked for 80m");
   });
 
-  it("anchors an empty work block after a mid-turn visible reply to max(active_turn_started_at, last_ended_at) (spec section 6)", () => {
+  it("counts work after a reply of the same turn from the end of that reply", () => {
     const now = Date.now();
     const turnStart = new Date(now - 12 * 60_000).toISOString();
     const block1End = new Date(now - 11 * 60_000).toISOString();
@@ -310,9 +311,9 @@ describe("detail-block duration display", () => {
     const baseItems = [
       makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "go", started_at: turnStart, ended_at: turnStart }),
       makeItem({ item_id: "2.0", kind: "reasoning", payload: "step 1", started_at: turnStart, ended_at: block1End }),
-      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "progress update", started_at: block1End, ended_at: replyEnd }),
+      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "progress update", turn_id: "t", started_at: block1End, created_at: replyEnd }),
     ];
-    const untimedNote = makeItem({ item_id: "3.5", kind: "system_note", source: "sdk_hint", payload: "continuing" });
+    const untimedNote = makeItem({ item_id: "3.5", kind: "system_note", source: "sdk_hint", payload: "continuing", turn_id: "t", created_at: new Date(now - 1_000).toISOString() });
     const { rerender } = render(
       <TimelineView turnActive activeTurnStartedAt={turnStart} items={[...baseItems, untimedNote]} />,
     );
@@ -320,7 +321,7 @@ describe("detail-block duration display", () => {
     expect(togglesBefore[0]?.textContent).toBe("Worked for 1m");
     expect(togglesBefore[1]?.textContent).toBe("Working for 2s");
 
-    const block2Start = new Date(now - 2_000).toISOString();
+    const block2Start = new Date(now - 500).toISOString();
     rerender(
       <TimelineView
         turnActive
@@ -328,7 +329,7 @@ describe("detail-block duration display", () => {
         items={[
           ...baseItems,
           untimedNote,
-          makeItem({ item_id: "4.0", kind: "reasoning", payload: "step 2", partial: true, started_at: block2Start, ended_at: null }),
+          makeItem({ item_id: "4.0", kind: "reasoning", payload: "step 2", turn_id: "t", partial: true, started_at: block2Start, ended_at: null }),
         ]}
       />,
     );
@@ -340,8 +341,8 @@ describe("detail-block duration display", () => {
   it.each([
     { hasTurnStart: true, hasInputEnd: true, label: "Working for 3s" },
     { hasTurnStart: true, hasInputEnd: false, label: "Working for 3s" },
-    { hasTurnStart: false, hasInputEnd: true, label: "Working" },
-  ])("counts an empty work block from the message read in the turn, once the turn has a start (%j)", ({ hasTurnStart, hasInputEnd, label }) => {
+    { hasTurnStart: false, hasInputEnd: true, label: "Working for 3s" },
+  ])("counts an empty work block from a message that arrived during the turn (%j)", ({ hasTurnStart, hasInputEnd, label }) => {
     const now = Date.now();
     const turnStart = new Date(now - 5 * 60_000).toISOString();
     const steerAt = new Date(now - 3_000).toISOString();

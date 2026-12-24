@@ -317,7 +317,10 @@ class LaneRecords:
     async def open_reply(
         self, agent: UUID, item_id: str, *, turn_id: str, harness: Harness | None
     ) -> TimelineItemV4 | None:
-        """The empty row that a streamed reply grows in; None when its text is already final."""
+        """The empty row that a streamed reply grows in; None when its text is already final.
+
+        It opens with the first text for the user, and its `started_at` says when that was."""
+        at = self.now().astimezone(UTC).isoformat()
         row = TimelineItemWrite(
             item_id=item_id,
             turn_id=turn_id,
@@ -325,7 +328,8 @@ class LaneRecords:
             status=TimelineItemStatus.STREAMING,
             show_timestamp=True,
             payload="",
-            created_at=self.now().astimezone(UTC).isoformat(),
+            created_at=at,
+            started_at=at,
             meta=TimelineItemMeta(harness=harness, reply_mode="naive")
             if harness is not None
             else TimelineItemMeta(reply_mode="naive"),

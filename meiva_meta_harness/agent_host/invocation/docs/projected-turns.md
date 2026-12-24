@@ -71,7 +71,9 @@ the stored turn. An unchanged record therefore writes no timeline row.
 
 A replay preserves an existing reply item and its timeline sequence. A projected
 reply's `created_at` is its record turn's end time, so a turn first projected long
-after it ran keeps its original time. Live drafts answer through the session reader.
+after it ran keeps its original time. Its `started_at` is when the Host saw the first
+text for the user, which only the live row knows; the projection keeps it. Live drafts
+answer through the session reader.
 
 A turn can also be read first after a later turn already was, for example when an upgrade
 teaches the reader a kind of turn that it skipped before. Such a turn is history: its new rows go

@@ -15,7 +15,7 @@ it("keeps a running trailing work block live instead of rendering Worked followe
   const startedAt = "2026-12-21T08:00:00Z";
   const endedAt = "2026-12-21T08:00:05Z";
   const items = [
-    makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Run check" }),
+    makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Run check", created_at: startedAt }),
     makeItem({ item_id: "r1", kind: "reasoning", payload: "Checking", started_at: startedAt, ended_at: endedAt }),
     makeItem({ item_id: "t1", kind: "tool_call", payload: "pytest", started_at: endedAt, ended_at: endedAt }),
     makeItem({ item_id: "n1", kind: "system_note", payload: "step note", started_at: endedAt, ended_at: endedAt }),
@@ -34,10 +34,9 @@ it("keeps a running trailing work block live instead of rendering Worked followe
   expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
 });
 
-it("counts a trailing work block without timed steps from the turn's start, and only once it is known", () => {
+it("counts a trailing work block without a message or a timed step from the turn's start, and only once it is known", () => {
   const turnStart = "2026-12-21T07:59:30Z";
   const items = [
-    makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Check", started_at: "2026-12-21T07:00:00Z" }),
     makeItem({ item_id: "r1", kind: "reasoning", payload: "No timestamps yet", started_at: null, ended_at: null }),
   ];
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T08:00:00Z"));
@@ -50,10 +49,30 @@ it("counts a trailing work block without timed steps from the turn's start, and 
   expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
 });
 
+it("does not count from the first loaded step while the message above it is not loaded", () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T08:10:00Z"));
+  const at = (time: string) => `2026-12-21T${time}Z`;
+  const message = makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Go", created_at: at("08:00:00") });
+  const step = makeItem({ item_id: "t1", kind: "tool_call", payload: "ls", started_at: at("08:09:00"), ended_at: at("08:09:30") });
+  const reply = makeItem({ item_id: "a1", kind: "assistant_message", payload: "Done", reply_mode: "naive", created_at: at("08:09:40") });
+  const label = () => screen.getByTestId("turn-toggle").textContent;
+
+  const { rerender } = render(<TimelineView items={[step, reply]} hasMoreOlder />);
+  expect(label()).toBe("Worked");
+  rerender(<TimelineView items={[message, step, reply]} hasMoreOlder />);
+  expect(label()).toBe("Worked for 9m 40s");
+
+  cleanupTimelineTest();
+  const live = render(<TimelineView items={[step]} hasMoreOlder turnActive activeTurnStartedAt={at("08:00:02")} />);
+  expect(label()).toBe("Working for 9m 58s");
+  live.rerender(<TimelineView items={[message, step]} hasMoreOlder turnActive activeTurnStartedAt={at("08:00:02")} />);
+  expect(label()).toBe("Working for 10m");
+});
+
 const failure = makeItem({ item_id: "n1", kind: "system_note", source: "status:failed", payload: "The turn failed" });
 it.each([
   ["an empty timeline", []],
-  ["a user_message", [makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Hello" })]],
+  ["a user_message", [makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Hello", created_at: "2026-12-21T07:59:56Z" })]],
   ["a failure note", [failure]],
 ])("shows one Working row below %s while the agent runs", (_label, items) => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T08:00:00Z"));
@@ -81,6 +100,7 @@ it("renders live Working for Xs and settled Worked for Xs for Bridge items with 
     kind: "user_message",
     source: "user",
     payload: "Check timing",
+    created_at: "2026-12-21T18:00:04+00:00",
     status: "completed",
   });
   const reasoning = makeItem({
@@ -114,11 +134,12 @@ it("renders live Working for Xs and settled Worked for Xs for Bridge items with 
     payload: "Done.",
     reply_mode: "bridge",
     status: "completed",
+    created_at: "2026-12-21T18:00:36+00:00",
   });
 
   const { rerender } = render(<TimelineView items={[prompt, reasoning, toolCall]} turnActive />);
-  expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 10s");
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 12s");
 
   rerender(<TimelineView items={[prompt, reasoning, toolCall, toolOutput, reply]} turnActive={false} />);
-  expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 30s");
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 32s");
 });
