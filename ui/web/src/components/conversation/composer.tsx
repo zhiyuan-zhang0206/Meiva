@@ -43,6 +43,7 @@ import {
   FLEX,
   FLEX_1,
   FLEX_COL,
+  HUMAN_MESSAGE_TEXT_CLASS,
   MIN_W_0,
 } from "@/lib/layout/layout";
 
@@ -470,7 +471,9 @@ export function Composer({
               disabled={mode === "disabled" || !canSend}
               focusVisible={false}
               className={cn(
-                "font-mono text-base md:text-base text-foreground placeholder:text-muted-foreground/60 resize-none max-h-[min(50vh,calc(var(--visual-viewport-height,100dvh)*0.45))] overflow-y-auto min-h-9 py-1.5 leading-5",
+                HUMAN_MESSAGE_TEXT_CLASS,
+                // `Textarea` sets its own size for a fine pointer from `md` up.
+                "md:pointer-fine:text-[15px] text-foreground placeholder:text-muted-foreground/60 resize-none max-h-[min(50vh,calc(var(--visual-viewport-height,100dvh)*0.45))] overflow-y-auto min-h-9 py-[5px]",
                 FLEX_1,
               )}
               suppressHydrationWarning
