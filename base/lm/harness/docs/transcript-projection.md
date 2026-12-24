@@ -76,6 +76,7 @@ of a block into rows: only complete lines (ending in a newline) are used, so a r
 on a later pass. A complete line that cannot be used (not JSON, not an object, invalid UTF-8, nested too deep) is
 not a fault: it is skipped and the read goes on. Every row is scrubbed of what `jsonb` cannot hold (NUL, lone
 surrogates) before it is parsed. Nothing is stored: the position of a read lives in the reader's memory only.
+A reader that takes a record in pieces folds each piece's projection into one `GrowingLedger`.
 
 ## Native records and the vocabulary
 

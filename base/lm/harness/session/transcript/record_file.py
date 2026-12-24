@@ -107,7 +107,7 @@ class RecordFile:
             newline = data.find(b"\n")
             if newline >= 0:
                 chunks.append(data[: newline + 1])
-                rows = _file_rows(offset, b"".join(chunks))
+                rows = decoded_rows(offset, b"".join(chunks))
                 return rows[0] if len(rows) == 1 and rows[0].offset == offset else None
             chunks.append(data)
             at += len(data)
@@ -164,7 +164,7 @@ class RecordFile:
                     continue
                 data, start = data[cut + 1 :], first + cut + 1
             break
-        return Block(start, end, _file_rows(start, data))
+        return Block(start, end, decoded_rows(start, data))
 
     def _read(self, low: int, end: int) -> bytes:
         with self._path.open("rb") as handle:
@@ -187,7 +187,7 @@ class RecordFile:
         if cut < 0:
             return Block(start, start, ())
         data = data[: cut + 1]
-        return Block(start, start + len(data), _file_rows(start, data))
+        return Block(start, start + len(data), decoded_rows(start, data))
 
     def row_count(self, *, cancelled: threading.Event | None = None) -> int:
         prefix = self.count_prefix(cancelled=cancelled)
@@ -215,7 +215,7 @@ class RecordFile:
             and sha256(memoryview(data)[: prefix.end]).digest() == prefix.sha256
         )
         return Block(
-            start, end, _file_rows(start, data), (stat.st_dev, stat.st_ino), matches_prefix
+            start, end, decoded_rows(start, data), (stat.st_dev, stat.st_ino), matches_prefix
         )
 
 
@@ -240,7 +240,7 @@ def _count_complete_rows(
     return end, count, digest.digest()
 
 
-def _file_rows(start: int, data: bytes) -> tuple[FileRow, ...]:
+def decoded_rows(start: int, data: bytes) -> tuple[FileRow, ...]:
     return tuple(
         FileRow(raw.start, raw.end, _scrubbed(raw.row))
         for raw in rows_after(Position(start=0, offset=start, lines=0, sha256=""), data)

@@ -379,9 +379,12 @@ def verify_external_turn(
     session_id: str,
     turn_key: str,
     now: datetime,
+    analyses: RecordAnalysisBatch,
 ) -> None:
     """Verify that the provider record still holds the projected completed turn."""
-    scan = scan_external_record(source, session_id, keys, now=now, writer_alive=True)
+    scan = scan_external_record(
+        source, session_id, keys, now=now, writer_alive=True, analyses=analyses
+    )
     if any(
         observation.turn_key == turn_key and observation.status is ProjectedTurnStatus.COMPLETED
         for observation in scan.turns
