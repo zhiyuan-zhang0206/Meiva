@@ -30,8 +30,8 @@ server supplies the tools.
 
 ## Built-in Features Are Not Extensions
 
-Four graph contributions ship under `meiva_harness/features/`: `meiva_memory`,
-`meiva_code`, `meiva_fleet` and `meiva_self_evolution`. They are wired by name in one list
+Three features ship with Meiva: `meiva_memory`, `meiva_code` and `meiva_fleet`. The graph
+contributions of the last two are wired by name in one list
 (`meiva_harness/features/registry.py`) and by one SDK surface
 (`meiva_harness/features/code/surface.py`); nothing discovers, enables or disables them. What
 they contribute to the graph is documented in

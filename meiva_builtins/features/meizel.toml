@@ -1,4 +1,4 @@
-exports = ["code", "fleet", "memory", "self_evolution", "to_user"]
+exports = ["code", "fleet", "memory", "to_user"]
 
 
 [purity]

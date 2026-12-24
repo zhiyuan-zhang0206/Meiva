@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
+from base.agents.prompt.note_text import workspace_files_text
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -496,3 +497,72 @@ async def test_every_harness_opens_a_window_with_the_same_note(
     compacted = await context.lead(session, turn, profile, _compacted)
     assert compacted.startswith(f"{heading}\n\nThe harness compacted its context.")
     assert compacted.endswith(f"\n\n{sections}")
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+@pytest.mark.parametrize(
+    ("document", "shown"),
+    [
+        (b"Current result: fixture", "`to_user.md` now says:\n\nCurrent result: fixture"),
+        (b" \n", "`to_user.md` is missing or empty"),
+        (None, "`to_user.md` is missing or empty"),
+        (b"\xff", "`to_user.md` could not be read: "),
+    ],
+    ids=["written", "empty", "missing", "unreadable"],
+)
+async def test_every_harness_is_told_to_keep_its_workspace_files(
+    tmp_path: Path, harness: Harness, document: bytes | None, shown: str
+) -> None:
+    home = tmp_path.resolve()
+    _ = start_without_builtins(home)
+    writes, workspace = _setup_writes(home), home / "configured-agent"
+    workspace.mkdir()
+    if document is not None:
+        _ = (workspace / "to_user.md").write_bytes(document)
+    delivery = writes.accept(
+        InboundRequest(
+            AGENT, OriginPrincipal("user:fixture"), OperationKey("hi"), InboxKind.USER, "Continue"
+        )
+    )
+    turn = _turn(
+        HostInboundFact(delivery.receipt, InboxKind.USER, "Continue", None, InboxDelivery.STEER)
+    )
+    profile, context = _profile(harness, workspace, home), input_context(writes, system_clock())
+    session = SessionContext(ContextWindow(resumed=True))
+    opened = await context.lead(SessionContext(ContextWindow()), turn, profile, _no_compaction)
+    compacted = await context.lead(session, turn, profile, _compacted)
+    for prompt in (opened, compacted):
+        section = prompt.split("\n# Your workspace files\n\n")[1]
+        assert section.startswith(f"{workspace_files_text(soft_limit_words=1500)}\n\n{shown}")
+        assert "\n# Working across turns\n" in prompt
+    request = "First compare `to_user.md` below with where the work stands"
+    assert request in compacted.split("\n# ")[0]
+    assert request not in opened
+
+
+async def test_an_agent_without_workspace_guidance_is_told_of_neither_file(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    _ = start_without_builtins(home)
+    settings = prompt_settings(workspace_in_system_prompt=False)
+    profile = HostHarnessConfig(
+        Harness.CODEX,
+        home,
+        {"HOME": str(home)},
+        Path(sys.executable),
+        home,
+        meiva_home=home,
+        settings=settings,
+    )
+    writes = _setup_writes(home)
+    delivery = writes.accept(
+        InboundRequest(
+            AGENT, OriginPrincipal("user:fixture"), OperationKey("hi"), InboxKind.USER, "Continue"
+        )
+    )
+    turn = _turn(
+        HostInboundFact(delivery.receipt, InboxKind.USER, "Continue", None, InboxDelivery.STEER)
+    )
+    session = SessionContext(ContextWindow(resumed=True))
+    compacted = await input_context(writes, system_clock()).lead(session, turn, profile, _compacted)
+    assert "Your workspace files" not in compacted
+    assert "First compare" not in compacted

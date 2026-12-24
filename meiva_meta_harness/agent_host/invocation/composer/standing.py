@@ -14,12 +14,14 @@ from zoneinfo import ZoneInfo
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.note_text import (
     RuntimeSelection,
-    Workspace,
     agent_id_text,
+    document_text,
     timezone_text,
+    workspace_files_text,
 )
 from base.agents.prompt.profile import INPUT_PROFILES, display_path
 from base.agents.to_user.limits import to_user_limits_from_agent
+from base.agents.to_user.models import DOCUMENT_FILENAME
 from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.system_note import context_window_note
@@ -39,7 +41,7 @@ from .memory_notes import (
 from .skills import indexed_skills, preloaded_skills_text
 
 _SHARING_FILES = (
-    "To share an existing file in your Chat reply, use a Markdown link such as "
+    f"To share an existing file in your Chat reply or in `{DOCUMENT_FILENAME}`, use a Markdown link such as "
     "[Report](./report.md) or an image such as ![Plot](./plot.png). Use a path relative to your "
     "workspace for a file inside it, and a path that starts with ~/ or an absolute path for a file "
     "outside it."
@@ -47,8 +49,13 @@ _SHARING_FILES = (
 
 _AFTER_COMPACTION = (
     "The harness compacted its context. The following is your standing MMH context "
-    "for the new window. Continue your current work."
+    "for the new window."
 )
+_CHECK_DOCUMENT = (
+    f"First compare `{DOCUMENT_FILENAME}` below with where the work stands, and update it if it is out "
+    "of date."
+)
+_CONTINUE = "Continue your current work."
 
 
 async def window_note(
@@ -67,10 +74,19 @@ async def window_note(
     agent = partial(_agent_text, turn, config, node)
     zone = timezone_text(inputs.timezone, now.astimezone(ZoneInfo(inputs.timezone)))
     sections = await asyncio.to_thread(_sections, turn, config, chain, agent, zone)
-    lead = (_AFTER_COMPACTION,) if revision else ()
+    lead = (_after_compaction(config.settings.slices),) if revision else ()
     unreadable = unreadable_inherited_text(chain) if turn.hosted_context is not None else None
     banner = () if unreadable is None else (f"# Inherited memory unavailable\n\n{unreadable}",)
     return context_window_note("\n\n".join((*lead, *banner, *sections)))
+
+
+def _keeps_files(slices: AgentSlices) -> bool:
+    return bool(slices.read("agent", "workspace_in_system_prompt"))
+
+
+def _after_compaction(slices: AgentSlices) -> str:
+    check = (_CHECK_DOCUMENT,) if _keeps_files(slices) else ()
+    return " ".join((_AFTER_COMPACTION, *check, _CONTINUE))
 
 
 def _sections(
@@ -98,6 +114,7 @@ def _sections(
             None if memory is None else shared_index_text(memory, slices, shown=shown),
         ),
         ("Agent identity", agent_text()),
+        ("Your workspace files", _workspace_files(config) if _keeps_files(slices) else None),
         (
             "Personal memory",
             None if memory is None else personal_index_text(config.workspace, slices, shown=shown),
@@ -137,19 +154,19 @@ def _agent_text(
         alias=alias,
         label=label or config.label,
         machine=node,
-        workspace=_workspace(config, config.settings.slices),
+        workspace=display_path(config.workspace, home=config.user_home, harness=config.harness),
         runtime=RuntimeSelection(
             config.harness.value, config.model or "provider default", config.reasoning_effort
         ),
     )
 
 
-def _workspace(config: AgentProfile, slices: AgentSlices) -> Workspace:
-    display = display_path(config.workspace, home=config.user_home, harness=config.harness)
-    if not slices.read("agent", "workspace_in_system_prompt"):
-        return Workspace(display, None, None)
+def _workspace_files(config: AgentProfile) -> str:
+    slices = config.settings.slices
+    content = error = None
     try:
-        document = read_document(config.workspace, limits=to_user_limits_from_agent(slices))
+        content = read_document(config.workspace, limits=to_user_limits_from_agent(slices)).content
     except (OSError, ValueError) as exc:
-        return Workspace(display, None, str(exc))
-    return Workspace(display, document.content, None)
+        error = str(exc)
+    guidance = workspace_files_text(soft_limit_words=slices.prompt.to_user_soft_limit_words)
+    return f"{guidance}\n\n{document_text(content, error=error)}"
