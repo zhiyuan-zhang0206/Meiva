@@ -43,6 +43,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
+)
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 
 from .claude_record_fixture import (
@@ -51,12 +54,14 @@ from .claude_record_fixture import (
     accept_batch,
     from_peer,
     from_user,
+    project_own,
     record_config,
     record_host,
     record_path,
     record_row,
     record_time,
     recover,
+    running_driver,
     said,
     take_batch,
     write_turn,
@@ -67,13 +72,19 @@ _SIGNATURE = b64encode(b"\x12\x09narration\x18\x01").decode()
 
 
 def _write_narrated_turn(
-    path: Path, key: str, closing: str, *, note: str | None = None, at: datetime | None = None
+    path: Path,
+    key: str,
+    closing: str,
+    *,
+    note: str | None = None,
+    signature: str = _SIGNATURE,
+    at: datetime | None = None,
 ) -> None:
     """A turn as Claude 5.6 records it: what it wrote before a tool call is a summary in a
     `thinking` block. A short `note` stays text."""
     first = key_uuid(key)
     said_block: dict[str, object] = (
-        {"type": "thinking", "thinking": _SUMMARY, "signature": _SIGNATURE}
+        {"type": "thinking", "thinking": _SUMMARY, "signature": signature}
         if note is None
         else {"type": "text", "text": note}
     )
@@ -134,7 +145,7 @@ async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_pat
     )
     try:
         for _time in range(2):
-            _ = await recover(writes, config)
+            await project_own(writes, config)
             assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
     finally:
         logger.remove(sink)
@@ -143,13 +154,67 @@ async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_pat
     assert not any(_SUMMARY in text for text in said(writes))
 
 
+@pytest.mark.parametrize("signature", ["A", "\u00e9", ""])
+async def test_a_signature_of_another_format_only_counts_nothing(
+    tmp_path: Path, signature: str
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    inbox_id, key = accept_batch(writes, from_user("Q"))
+    _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone.", signature=signature)
+    await project_own(writes, config)
+    assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+    assert turn is not None and turn.published
+
+
+@pytest.mark.parametrize("closing", [f"{HIDE_FROM_USER}\nDone.", "Done."])
+@pytest.mark.parametrize("projected", [True, False])
+async def test_a_turn_of_an_earlier_host_process_is_never_asked(
+    tmp_path: Path, closing: str, projected: bool
+) -> None:
+    """The first start after an update, or on another machine: the turn is in the record, and the
+    earlier Host may have left it recorded but not published."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    inbox_id, key = accept_batch(writes, from_user("Q"))
+    long_ago = system_clock().now() - timedelta(days=90)
+    _write_narrated_turn(record_path(config), key, closing, at=long_ago)
+    if projected:
+        _ = await running_driver(writes, config).startup(AGENT)
+    for _time in range(2):
+        _ = await recover(writes, config)
+        assert _requests(writes) == []
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+    assert turn is not None and turn.published
+
+
+@pytest.mark.parametrize("user_first", [True, False])
+async def test_a_user_who_writes_into_the_turn_of_a_peer_awaits_a_reply(
+    tmp_path: Path, user_first: bool
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    requests = [from_user("Q"), from_peer("P")]
+    ids = [
+        writes.accept(request).receipt.inbox_id
+        for request in (requests if user_first else reversed(requests))
+    ]
+    key = take_batch(writes, *ids)
+    _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone.")
+    await project_own(writes, config)
+    assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
+
+
 async def test_the_turn_that_answers_the_request_is_not_asked_again(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
     _, key = accept_batch(writes, from_user("Q"))
     hidden = f"{HIDE_FROM_USER}\nNothing to add."
     _write_narrated_turn(record_path(config), key, hidden)
-    _ = await recover(writes, config)
+    await project_own(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         ((request_id,),) = conn.execute(
             "SELECT id FROM host_inbox WHERE kind = ?", (InboxKind.REPLY_VISIBILITY.value,)
@@ -161,7 +226,7 @@ async def test_the_turn_that_answers_the_request_is_not_asked_again(tmp_path: Pa
     _write_narrated_turn(
         record_path(config), again, hidden, at=record_time() + timedelta(minutes=5)
     )
-    _ = await recover(writes, config)
+    await project_own(writes, config)
     assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
 
 
@@ -179,7 +244,7 @@ async def test_a_question_asked_during_the_turn_is_an_answer(tmp_path: Path) -> 
     _, key = accept_batch(writes, from_user("Q"))
     _ask(writes)
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone.")
-    _ = await recover(writes, config)
+    await project_own(writes, config)
     assert _requests(writes) == []
 
 
@@ -190,7 +255,7 @@ async def test_a_question_of_an_earlier_turn_answers_nothing(tmp_path: Path) -> 
     _, key = accept_batch(writes, from_user("Q"))
     later = system_clock().now() + timedelta(minutes=1)
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone.", at=later)
-    _ = await recover(writes, config)
+    await project_own(writes, config)
     assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
 
 
@@ -241,19 +306,23 @@ async def test_an_answered_question_awaits_a_reply_only_when_the_user_wrote_some
     key = take_batch(writes, answered.inbox_id)
     later = system_clock().now() + timedelta(minutes=1)
     _write_narrated_turn(record_path(config), key, closing, at=later)
-    _ = await recover(writes, config)
+    await project_own(writes, config)
     assert len(_requests(writes)) == int(waits)
 
 
-async def test_a_turn_that_another_one_follows_in_the_record_is_not_asked(tmp_path: Path) -> None:
+@pytest.mark.parametrize("minutes", [5, 0])
+async def test_a_turn_that_another_one_follows_in_the_record_is_not_asked(
+    tmp_path: Path, minutes: int
+) -> None:
     """Both are read at once, and the user's second message was answered."""
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
     _, first = accept_batch(writes, from_user("Q"))
     _, second = accept_batch(writes, from_user("Second"))
     _write_narrated_turn(record_path(config), first, f"{HIDE_FROM_USER}\nDone.")
-    write_turn(record_path(config), second, "Second", at=record_time() + timedelta(minutes=5))
-    _ = await recover(writes, config)
+    later = record_time() + timedelta(minutes=minutes)
+    write_turn(record_path(config), second, "Second", at=later)
+    await project_own(writes, config)
     assert _requests(writes) == []
 
 
@@ -264,7 +333,7 @@ async def test_a_short_visible_note_between_tool_calls_is_an_answer(tmp_path: Pa
     _write_narrated_turn(
         record_path(config), key, f"{HIDE_FROM_USER}\nDone.", note=f"{DISPLAY_TO_USER}\nYes."
     )
-    _ = await recover(writes, config)
+    await project_own(writes, config)
     assert _requests(writes) == []
 
 
@@ -287,21 +356,37 @@ async def test_only_a_user_is_owed_a_reply(
     writes, config = record_host(home, QueuedLane()), record_config(home)
     _, key = accept_batch(writes, request_from("Q"))
     write_turn(record_path(config), key, "Q", marker=marker)
-    _ = await recover(writes, config)
+    await project_own(writes, config)
     assert _requests(writes) == asked
 
 
 @pytest.mark.parametrize(
-    ("payload", "asked"),
+    ("payload", "before", "asked"),
     [
-        ("No marker", [REPLY_VISIBILITY_RESEND]),
-        (f"{HIDE_FROM_USER}\nDone.", [REPLY_INVISIBLE_RESEND]),
-        (f"{DISPLAY_TO_USER}\nDone.", []),
+        ("No marker", None, [REPLY_VISIBILITY_RESEND]),
+        # The closing text has the wrong form, whatever the user saw before it.
+        ("No marker", f"{DISPLAY_TO_USER}\nOne moment.", [REPLY_VISIBILITY_RESEND]),
+        (f"{HIDE_FROM_USER}\nDone.", None, [REPLY_INVISIBLE_RESEND]),
+        (f"{HIDE_FROM_USER}\nDone.", f"{DISPLAY_TO_USER}\nYes.", []),
+        (f"{DISPLAY_TO_USER}\nDone.", None, []),
     ],
 )
+@pytest.mark.parametrize("dropped", [False, True])
 async def test_the_meiva_harness_is_asked_by_the_same_rule(
-    tmp_path: Path, payload: str, asked: list[str]
+    tmp_path: Path, payload: str, before: str | None, asked: list[str], dropped: bool
 ) -> None:
+    """With `dropped`, the harness notes behind the closing text that it recovered its thinking."""
+    said_items = [
+        TimelineItem(kind="assistant_message", item_id=name, payload=text, explicit_visibility=True)
+        for name, text in (("before", before), ("final", payload))
+        if text is not None
+    ]
+    note = TimelineItem(
+        kind="system_note",
+        item_id="note",
+        source="thinking_dropped",
+        payload="Answered without that thinking.",
+    )
     writes = record_host(tmp_path.resolve(), QueuedLane())
     inbox_id, key = accept_batch(writes, from_user("Q"))
     turn = CommittedTurn(
@@ -312,15 +397,15 @@ async def test_the_meiva_harness_is_asked_by_the_same_rule(
         inputs=(
             CommittedInput(input_key=key, input_uuid=UUID(input_uuid(key)), inbox_id=inbox_id),
         ),
-        reply="Done." if not asked else None,
-        items=(
-            TimelineItem(
-                kind="assistant_message",
-                item_id="final",
-                payload=payload,
-                explicit_visibility=True,
+        reply=next(
+            (
+                item.payload.removeprefix(f"{DISPLAY_TO_USER}\n")
+                for item in reversed(said_items)
+                if item.payload.startswith(DISPLAY_TO_USER)
             ),
+            None,
         ),
+        items=(*said_items, *([note] if dropped else [])),
         context=None,
     )
     for _time in range(2):
@@ -333,6 +418,11 @@ async def test_the_meiva_harness_is_asked_by_the_same_rule(
             (),
         )
         _ = await catch_up_timeline(
-            writes, system_clock(), AGENT, lambda _turn, _keys: meiva_evidence(turn), lambda: False
+            writes,
+            system_clock(),
+            AGENT,
+            lambda _turn, _keys: meiva_evidence(turn),
+            lambda: False,
+            {inbox_id},
         )
     assert _requests(writes) == asked

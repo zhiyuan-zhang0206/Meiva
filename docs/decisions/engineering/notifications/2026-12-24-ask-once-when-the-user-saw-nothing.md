@@ -22,6 +22,16 @@ Only a user who wrote something waits for an answer: a message, or a question an
 answer that only picks options or skips asks for nothing back, so its inbox row is marked with
 `"awaits_reply": false` and the Host does not ask. A command such as `/compact` is no message at all.
 
+A closing text without a valid marker is asked for even when the user saw an earlier text or question
+of the turn. Its form is wrong, so what it says is likely lost. Only the check of a validly hidden
+closing text looks at what else the user saw. A user who writes into a turn that a peer started waits
+for an answer like any other.
+
+The Host asks only about a turn whose input this same Host process gave to a session. It keeps that in
+memory. So a turn left by an older version, or by the machine an Agent moved from, is never asked
+about. A Host that stops between a turn and its check misses one request, which is better than one
+about an old conversation.
+
 The check replaces the Meiva Harness's own correction inside the turn. One rule in the Host
 serves all four harnesses.
 

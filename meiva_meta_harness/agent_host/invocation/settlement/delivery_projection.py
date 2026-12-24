@@ -202,7 +202,8 @@ def meiva_evidence(committed: CommittedTurn | None) -> TurnEvidencePlan:
     if committed is None:
         raise ValueError("The Meiva Harness record does not hold this turn")
     work = tuple(item for item in committed.items if item.kind != "user_message")
-    last = work[-1] if work else None
+    # The harness can add a note of its own after the closing text.
+    last = next((item for item in reversed(work) if item.kind != "system_note"), None)
     marked = last is not None and last.kind == "assistant_message" and last.explicit_visibility
     closing = (last.payload,) if last is not None and marked else ()
     return TurnEvidencePlan(

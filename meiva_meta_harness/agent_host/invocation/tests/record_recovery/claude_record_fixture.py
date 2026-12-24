@@ -36,6 +36,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -181,6 +182,22 @@ async def recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozens
     return undecided
 
 
+def running_driver(writes: HostLocalWrites, config: HostHarnessConfig) -> HostDrivers:
+    """The driver of the Host process that gave the session every input so far."""
+    driver = record_driver(writes, config)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_inbound_facts(conn, AGENT, after_id=0, limit=100)
+    driver.given[AGENT] = {fact.receipt.inbox_id for fact in facts}
+    return driver
+
+
+async def project_own(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
+    """What the Host process that ran the turns does after them."""
+    driver = running_driver(writes, config)
+    _ = await driver.startup(AGENT)
+    _ = await driver.catch_up(AGENT, lambda: False)
+
+
 def record_config(home: Path) -> HostHarnessConfig:
     provider, workspace = home / "claude", home / "workspace"
     provider.mkdir()
@@ -205,14 +222,15 @@ def accept_batch(writes: HostLocalWrites, request: InboundRequest) -> tuple[int,
     return inbox_id, take_batch(writes, inbox_id)
 
 
-def take_batch(writes: HostLocalWrites, inbox_id: int) -> str:
-    """The key of the turn that takes this message."""
-    key = combined_input_key(AGENT, [inbox_id])
+def take_batch(writes: HostLocalWrites, *inbox_ids: int) -> str:
+    """The key of the turn that takes these messages."""
+    key = combined_input_key(AGENT, inbox_ids)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         record_delivery_batch(
-            conn, key, [inbox_id], agent=AGENT, created_at=record_time().isoformat()
+            conn, key, inbox_ids, agent=AGENT, created_at=record_time().isoformat()
         )
-        _ = TimelineStoreV4().mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
+        for inbox_id in inbox_ids:
+            _ = TimelineStoreV4().mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
     return key
 
 

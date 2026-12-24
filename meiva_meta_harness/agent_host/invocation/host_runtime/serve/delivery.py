@@ -50,6 +50,7 @@ from .delivery_session import (
     SessionClose,
     SessionDriver,
     SessionStop,
+    retry_delay,
 )
 from .host_stop import HARNESS_KILL_S, run_until_stopped
 
@@ -624,11 +625,17 @@ class DeliveryService(SessionEvents):
             state.catch_up = state.task_group.create_task(self._catch_up(agent, state))
 
     async def _catch_up(self, agent: UUID, state: AgentLane) -> None:
-        lacked = False
-        try:
-            lacked = await self._driver.catch_up(agent, lambda: state.publishing)
-        except Exception:
-            logger.opt(exception=True).error("The timeline of agent {} did not catch up", agent)
+        retries = 0
+        while True:
+            try:
+                lacked = await self._driver.catch_up(agent, lambda: state.publishing)
+                break
+            except Exception:
+                logger.opt(exception=True).error("The timeline of agent {} did not catch up", agent)
+            # Nothing else wakes an idle lane, so what is lacking is tried again from here.
+            self.notify_timeline(agent)
+            await asyncio.sleep(retry_delay(retries))
+            retries += 1
         if lacked:
             self.notify_timeline(agent)
         if lacked or state.unshown:

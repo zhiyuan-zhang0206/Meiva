@@ -352,8 +352,13 @@ def _is_rewritten_note(block: object) -> bool:
     if not is_object_dict(block) or block.get("type") != "thinking":
         return False
     signature = block.get("signature")
-    # Lenient decoding: the padding may be missing, and other characters are skipped.
-    return isinstance(signature, str) and b"narration" in b64decode(signature + "==")
+    if not isinstance(signature, str):
+        return False
+    try:
+        # Lenient decoding: the padding may be missing, and other characters are skipped.
+        return b"narration" in b64decode(signature + "==")
+    except ValueError:
+        return False  # Not the format known here, so nothing to count.
 
 
 def _claude_observation(
