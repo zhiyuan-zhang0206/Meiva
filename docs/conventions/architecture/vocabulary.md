@@ -180,7 +180,7 @@ The platform/domain relationship is **`ancestor` ↔ `descendant`** (never singl
 
 | Concept | Word | Notes |
 |---|---|---|
-| An agent or session that spawned another, directly or transitively | **`ancestor`** | Inverse of `descendant`. |
+| An agent or session that spawned another, directly or transitively | **`ancestor`** | Inverse of `descendant`; a user nesting also makes the nested Agent's parent an ancestor (see *Parent* below). |
 | An agent or harness-internal worker spawned under an ancestor at any depth | **`descendant`** | Replaces single-hop `subagent` / `child` for platform and domain concepts. |
 | All active descendants of `a` across all depths (both visible and hidden) | **`active_descendants`** | Domain truth used to compute `active(a)`. |
 | An external provider's raw tool/event | provider-qualified **`subagent`** | Use `subagent` **only** when naming an external provider's raw tool or event (for example, Antigravity `invoke_subagent`, Claude Code `Agent` tool, Codex `spawnAgent`), which maps into Meiva's `descendant` concept at the harness boundary. |
