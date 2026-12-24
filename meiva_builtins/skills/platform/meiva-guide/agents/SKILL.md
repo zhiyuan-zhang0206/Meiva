@@ -57,6 +57,9 @@ it); `meiva agents ls`, the web roster, `list_agents`, timeline sender names and
 the agent's own ID note show the new label. A Meiva agent
 does not relabel itself or others.
 
+The user nests an agent under another with `meiva agents nest <agent_id> --under <agent_id>`
+and takes the nesting off with `meiva agents nest <agent_id> --unnest`.
+
 SDK reference: `meiva.agents` (`spawn` / `send_message` / `interrupt` /
 `get_status` / `get_last_message` / `list_agents`).
 

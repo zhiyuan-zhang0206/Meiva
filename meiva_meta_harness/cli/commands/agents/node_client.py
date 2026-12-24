@@ -18,13 +18,14 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.host.agent_roster import AgentRosterEnvelope, read_roster_rows
-from base.api_contracts.web.submissions import LabelSubmission
+from base.api_contracts.web.submissions import LabelSubmission, NestSubmission
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
 from base.paths.host_home import host_home
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
     LabelResult,
+    NestResult,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import host_json_document
 from meiva_meta_harness.agent_host.moving.contracts import MOVE_PATH, MoveLine
@@ -57,7 +58,7 @@ _NODE_ERROR = TypeAdapter(dict[str, object])
 @dataclass(frozen=True)
 class _Connection:
     node_connection: LocalHostConnection
-    agents_cmd: Literal["ls", "timeline", "send", "label", "questions", "answer"]
+    agents_cmd: Literal["ls", "timeline", "send", "label", "nest", "questions", "answer"]
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,12 @@ class TimelineOptions:
 class LabelOptions:
     agent_id: int | UUID
     text: str
+
+
+@dataclass(frozen=True)
+class NestOptions:
+    agent_id: int | UUID
+    under: int | UUID | None
 
 
 @dataclass(frozen=True)
@@ -199,6 +206,32 @@ def set_label(client: httpx.Client, opts: LabelOptions) -> None:
         raise ValueError(f"label refused: {error.error or error.code}")
     reply = LabelResult.model_validate_json(response.raise_for_status().content)
     print(f"{reply.agent}\t{reply.label or '-'}")
+
+
+def _roster_uuid(client: httpx.Client, target: int | UUID) -> UUID:
+    """The UUID of an Agent named by alias or UUID; an alias is looked up in the roster."""
+    if isinstance(target, UUID):
+        return target
+    response = client.get(_AGENTS).raise_for_status()
+    roster = AgentRosterEnvelope[object].model_validate_json(response.content)
+    for _, row in read_roster_rows(roster.agents, lambda issue: print(issue, file=sys.stderr)):
+        if row.alias == target:
+            return row.agent
+    raise ValueError(f"no agent has alias {target}")
+
+
+def set_nest(client: httpx.Client, opts: NestOptions) -> None:
+    agent = _roster_uuid(client, opts.agent_id)
+    under = None if opts.under is None else _roster_uuid(client, opts.under)
+    response = client.post(
+        f"{_AGENTS}/{agent}/nest",
+        json=NestSubmission(nested_under=under).model_dump(mode="json"),
+    )
+    if response.status_code in {400, 403, 404, 409, 422}:
+        error = BrowserError.model_validate_json(response.content)
+        raise ValueError(f"nest refused: {error.error or error.code}")
+    reply = NestResult.model_validate_json(response.raise_for_status().content)
+    print(f"{reply.agent}\t{reply.nested_under or '-'}")
 
 
 def _send(client: httpx.Client, opts: _SendOptions) -> None:
@@ -400,6 +433,8 @@ def run_node_command(args: argparse.Namespace) -> int:
                     _send(client, options(args, _SendOptions))
                 case "label":
                     set_label(client, options(args, LabelOptions))
+                case "nest":
+                    set_nest(client, options(args, NestOptions))
                 case "questions":
                     print_questions(client, options(args, QuestionsOptions))
                 case "answer":
