@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Generator
+import ssl
+from collections.abc import AsyncGenerator, AsyncIterator, Generator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from functools import cached_property
 from typing import Annotated, Final
 
 import httpx
@@ -119,6 +121,53 @@ async def read_peer_error_body(response: httpx.Response, limit: int) -> bytes:
             break
         raw.extend(part)
     return bytes(raw)
+
+
+class _OwnedBody(httpx.AsyncByteStream):
+    def __init__(self, body: httpx.AsyncByteStream, owner: httpx.AsyncHTTPTransport) -> None:
+        self._body = body
+        self._owner = owner
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for part in self._body:
+            yield part
+
+    async def aclose(self) -> None:
+        try:
+            await self._body.aclose()
+        finally:
+            await self._owner.aclose()
+
+
+class _ConnectionPerRequest(httpx.AsyncBaseTransport):
+    """Every request has its own connection, which closes with its response."""
+
+    @cached_property
+    def _tls(self) -> ssl.SSLContext:
+        return httpx.create_ssl_context(trust_env=False)
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        # A plaintext request has no certificate to load.
+        verify = self._tls if request.url.scheme == "https" else False
+        owner = httpx.AsyncHTTPTransport(verify=verify, trust_env=False)
+        try:
+            response = await owner.handle_async_request(request)
+        except BaseException:
+            await owner.aclose()
+            raise
+        if not isinstance(response.stream, httpx.AsyncByteStream):
+            raise TypeError("an async transport answered with a blocking stream")
+        response.stream = _OwnedBody(response.stream, owner)
+        return response
+
+
+# meiva:note
+# No pool shared between requests: httpcore loses a pooled connection when a native `task.cancel()`
+# lands in its cleanup (its anyio shield does not hold those off), and a full pool stalls every
+# later request. Closing a request's own transport reaches the socket before it can suspend.
+def peer_client(timeout_s: float) -> httpx.AsyncClient:
+    """The client for requests to other Hosts."""
+    return httpx.AsyncClient(timeout=timeout_s, transport=_ConnectionPerRequest(), trust_env=False)
 
 
 async def post_peer_bytes(
