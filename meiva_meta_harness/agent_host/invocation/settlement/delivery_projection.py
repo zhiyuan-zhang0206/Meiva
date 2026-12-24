@@ -15,6 +15,7 @@ from pathlib import Path
 from sqlite3 import Connection
 
 from base.agents.messages.reply_intent import invalid_reply_text
+from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
 from base.api_contracts.harness.values import TimelineItem
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
@@ -22,6 +23,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
     ProjectedTurnStatus,
+    ProviderTurn,
     TurnObservation,
     mask_keys,
     normalize_projected_timestamp,
@@ -47,7 +49,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     resolve_members,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     mark_published,
     read_projected_turn_inputs,
@@ -55,16 +56,19 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 )
 from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
-    has_open_row,
+    around_open_rows,
     missing_place,
     note_missing,
     note_shown,
+    open_rows,
     show,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
     attach_projected_reply_publication,
-    later_turn_place,
+    first_row_of,
+    later_turns,
     order_projected_rows,
+    step_rows,
     write_input_rows,
     write_status_row,
     write_step_rows,
@@ -244,7 +248,8 @@ def write_projection(
 def show_turn(
     conn: Connection, turn: ProjectedTurn, evidence: TurnEvidencePlan, *, now: datetime
 ) -> ProjectedTurn | NotShown:
-    """Write the timeline rows of a recorded turn, or a note that they are missing.
+    """Write the timeline rows of a recorded turn, or a note that they are missing. `NotShown` says
+    that some of them are still to be written.
 
     A reply without a valid marker is published once it was asked for again."""
     shown = (
@@ -252,18 +257,33 @@ def show_turn(
         if evidence.missing
         else show(conn, f"turn {turn.turn_key}", lambda: _write_rows(conn, turn, evidence, now))
     )
-    if isinstance(shown, NotShown):
+    if isinstance(shown, _Withheld) and shown.only_steps:
+        # The reply is there. The rest comes when no turn runs, which is no fault to tell of.
+        logger.info("Steps of turn {} wait until no row is open", turn.turn_key)
+        return NotShown()
+    if not isinstance(shown, ProjectedTurn):
         note_missing(
             conn,
             _missing_id(turn),
             "Part of this turn is not shown yet. It is saved and will appear after the next turn.",
             turn_id=turn.turn_key,
-            provider_turn_id=turn.result.provider_turn_id,
+            provider_turn=ProviderTurn(turn.result.session_id, turn.result.provider_turn_id),
             created_at=turn.ended_at,
+            # A row that is still open does not move, so the note comes after it until then.
+            place=lambda: (
+                None if open_rows(conn) else _place_in_record(conn, turn, evidence.work_steps)
+            ),
         )
-        return shown
+        return NotShown()
     note_shown(conn, _missing_id(turn))
     return shown if evidence.invalid_visibility else mark_published(conn, shown)
+
+
+@dataclass(frozen=True, slots=True)
+class _Withheld:
+    """Rows of a turn that would move a row which is still open."""
+
+    only_steps: bool
 
 
 def _missing_id(turn: ProjectedTurn) -> str:
@@ -272,7 +292,11 @@ def _missing_id(turn: ProjectedTurn) -> str:
 
 def _write_rows(
     conn: Connection, turn: ProjectedTurn, evidence: TurnEvidencePlan, now: datetime
-) -> ProjectedTurn | NotShown:
+) -> ProjectedTurn | _Withheld:
+    """Write the rows of a turn where they belong.
+
+    When that would move a row that is still open, only the rows that the turn has are written. The
+    others wait for the time between two turns."""
     steps, reply_step_id, reply = evidence.work_steps, None, evidence.reply_text
     publish = evidence.has_reply and turn.status is ProjectedTurnStatus.COMPLETED
     if publish:
@@ -282,23 +306,9 @@ def _write_rows(
         # A naive reply is stored as shown; only a prefixed one keeps its raw marker.
         if evidence.reply_mode != "naive" and matched is not None:
             reply = matched
-    # New rows go at the end, or directly before the turns that ended after this one.
-    # A turn that was missing goes where the note about it is, also when a later turn still runs.
-    later = later_turn_place(conn, turn.turn_key, turn.ended_at)
-    places = (later, missing_place(conn, _missing_id(turn)))
-    place = min((seq for seq in places if seq is not None), default=None)
-    if place is not None and (read_open_turn(conn) is not None or has_open_row(conn)):
-        # Whoever watches a row grow appends to the revision they have, so nothing may move it. A
-        # row that only looks open is closed between two turns, and this turn is shown then too.
-        return NotShown()
-    place = write_input_rows(conn, turn, read_projected_turn_inputs(conn, turn.turn_key), place)
-    if place is not None:
-        # One row for each step, and one more for a reply that is no step or for the status note.
-        place = TimelineStoreV4().make_room(conn, place, len(evidence.work_steps) + 1)
-    write_status_row(conn, turn, place)
-    write_step_rows(conn, turn, steps, place)
-    if publish:
-        turn = attach_projected_reply_publication(
+
+    def write_reply(place: int | None) -> ProjectedTurn:
+        return attach_projected_reply_publication(
             conn,
             turn,
             mode=evidence.reply_mode,
@@ -308,8 +318,67 @@ def _write_rows(
             preferred_item_id=reply_step_id,
             before_seq=place,
         )
-    order_projected_rows(conn, turn, evidence.work_steps, reply_step_id)
-    return turn
+
+    def write_all() -> ProjectedTurn:
+        place = _make_place(conn, turn, evidence.work_steps, reply_step_id)
+        write_status_row(conn, turn, place)
+        write_step_rows(conn, turn, steps, place)
+        shown = write_reply(place) if publish else turn
+        order_projected_rows(conn, shown, evidence.work_steps, reply_step_id)
+        return shown
+
+    shown = around_open_rows(conn, write_all)
+    if shown is not None:
+        return shown
+    write_step_rows(conn, turn, steps, None, only_shown=True)
+    replied = [step for step in evidence.work_steps if step.item_id == reply_step_id]
+    if publish and any(step_rows(conn, turn, replied)):
+        _ = write_reply(None)
+        publish = False
+    return _Withheld(only_steps=not publish and turn.status is ProjectedTurnStatus.COMPLETED)
+
+
+def _make_place(
+    conn: Connection,
+    turn: ProjectedTurn,
+    steps: Sequence[TimelineItem],
+    reply_step_id: str | None,
+) -> int | None:
+    """Close the inputs of a turn, and make room for the rows that it lacks; where they go."""
+    rows = step_rows(conn, turn, steps)
+    first = min((int(row.seq) for row in rows if row is not None), default=None)
+    write_input_rows(
+        conn,
+        turn,
+        read_projected_turn_inputs(conn, turn.turn_key),
+        _place_in_record(conn, turn, steps) if first is None else first,
+    )
+    place = _place_in_record(conn, turn, steps)
+    # A reply that is no step has a row of its own, and so has the way in which a turn failed.
+    if place is None or (None not in rows and reply_step_id is not None):
+        return place
+    return TimelineStoreV4().make_room(conn, place, len(steps) + 1)
+
+
+def _place_in_record(
+    conn: Connection, turn: ProjectedTurn, steps: Sequence[TimelineItem]
+) -> int | None:
+    """The row that the turn ends before; None for the end.
+
+    It is the note about the turn, or the first row of a later turn that stands after its rows."""
+    inputs = (
+        TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+        for inbox_id in read_projected_turn_inputs(conn, turn.turn_key)
+    )
+    own = (
+        int(row.seq)
+        for row in (*step_rows(conn, turn, steps), *inputs)
+        # An input that still waits gets its place now.
+        if row is not None and row.status is not TimelineItemStatus.PENDING
+    )
+    later = first_row_of(conn, later_turns(conn, turn.turn_key), after_seq=max(own, default=0))
+    places = (later, missing_place(conn, _missing_id(turn)))
+    return min((seq for seq in places if seq is not None), default=None)
 
 
 __all__ = [

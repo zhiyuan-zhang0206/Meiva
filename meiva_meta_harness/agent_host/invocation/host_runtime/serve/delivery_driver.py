@@ -252,6 +252,11 @@ class HostDrivers:
             return await self.meiva.prepare_input(agent, session, batch)
         return await self.harness.sessions[session].prepare_input(agent, session, batch)
 
+    def session_identity(self, session: HarnessSession) -> str:
+        if session.harness == "meiva":
+            return self.meiva.session_identity(session)
+        return self.harness.sessions[session].session_identity(session)
+
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
         if session.harness == "meiva":
             self.meiva.withdraw_input(session, key)
@@ -277,7 +282,7 @@ class HostDrivers:
         if isinstance(event, ContextUsage):
             # The CLI sends this after a model call, so a long turn's calls are booked while it runs.
             await self._book_recorded_calls(
-                agent, session.harness, (self.harness.sessions[session].session_identity(session),)
+                agent, session.harness, (self.session_identity(session),)
             )
         if isinstance(event, TurnCompleted) and session_recycle_reason(event) is not None:
             self.auth_halts[agent] = Harness(session.harness)

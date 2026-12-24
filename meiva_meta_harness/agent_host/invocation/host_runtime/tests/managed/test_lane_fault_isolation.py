@@ -131,6 +131,10 @@ class _Driver:
         del agent, session
         return HarnessInput.of(batch.key, batch.inbound.content)
 
+    def session_identity(self, session: HarnessSession) -> str:
+        del session
+        return "session"
+
     async def broken_by_update(self, session: HarnessSession) -> bool:
         del session
         return False

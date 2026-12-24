@@ -78,11 +78,13 @@ def projected_turn_key(binding: BridgeBinding, provider_turn_id: str) -> str:
     )
 
 
-def _close(conn: Connection, turn: OpenTurn, status: ProjectedTurnStatus) -> None:
+def _close(
+    conn: Connection, binding: BridgeBinding, turn: OpenTurn, status: ProjectedTurnStatus
+) -> None:
     """Write `turn` as closed. A close already recorded stands, except an interruption."""
-    if turn.session_id is None:
+    if turn.session_id != binding.native_session_id:
         return  # A managed turn: its harness record closes it.
-    result = _result(turn, turn.session_id)
+    result = _result(turn, binding.native_session_id)
     key = result_turn_key(result)
     existing = read_projected_turn(conn, key)
     if existing is not None and (
@@ -117,10 +119,10 @@ def _observe(conn: Connection, binding: BridgeBinding, turn: OpenTurn) -> None:
     if current is None or current.provider_turn_id != turn.provider_turn_id:
         latest = latest_turn_start(conn)
         if turn.active_at is not None and latest is not None and turn.active_at < latest:
-            _close(conn, turn, ProjectedTurnStatus.COMPLETED)
+            _close(conn, binding, turn, ProjectedTurnStatus.COMPLETED)
             return
         if current is not None:
-            _close(conn, current, ProjectedTurnStatus.COMPLETED)
+            _close(conn, binding, current, ProjectedTurnStatus.COMPLETED)
     record_open_turn(conn, turn)
 
 
@@ -162,16 +164,17 @@ def observe_turn_event(conn: Connection, binding: BridgeBinding, event: ArpEvent
     current = read_open_turn(conn)
     if current is None or current.provider_turn_id != event.turn_id:
         current = _bridge_turn(binding, event.turn_id)
-    _close(conn, current, status)
+    _close(conn, binding, current, status)
 
 
-def observe_status(conn: Connection, status: AttachedRunStatus) -> None:
+def observe_status(conn: Connection, binding: BridgeBinding, status: AttachedRunStatus) -> None:
     """A session that stopped has no turn in progress."""
     current = read_open_turn(conn)
     if current is None or status == "running":
         return
     _close(
         conn,
+        binding,
         current,
         ProjectedTurnStatus.COMPLETED if status == "idle" else ProjectedTurnStatus.INTERRUPTED,
     )

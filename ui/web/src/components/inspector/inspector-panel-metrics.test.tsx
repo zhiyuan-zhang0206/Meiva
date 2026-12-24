@@ -89,7 +89,7 @@ describe("CurrentInspector Activity section", () => {
     },
   });
 
-  it("renders windowed activity stats, switches windows, refreshes, and hides $0.0000 cost blocks", async () => {
+  it("renders windowed activity stats, switches windows, refreshes, and never shows $0.0000", async () => {
     const readActivity = vi.fn((hours: number | null) => {
       if (hours === 1) {
         return Promise.resolve(
@@ -160,7 +160,7 @@ describe("CurrentInspector Activity section", () => {
 
     fireEvent.change(screen.getByLabelText("Cost + activity window"), { target: { value: "1" } });
     await waitFor(() => expect(screen.getByText("50.00%")).toBeTruthy());
-    expect(screen.queryByTestId("inspector-cost-subscription")).toBeNull();
+    expect(screen.getByTestId("inspector-cost-subscription").textContent).toBe("2 unpriced");
     expect(screen.queryByTestId("inspector-cost-api")).toBeNull();
     expect(screen.getByText("2")).toBeTruthy();
 

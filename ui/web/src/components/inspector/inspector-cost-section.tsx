@@ -173,9 +173,8 @@ function LiveCostActivitySection({
 // Two cost blocks, one per billing mode, each naming its own mode in the label:
 // `Cost (subscription)` covers the calls a subscription already paid for (their
 // usage-time price is list value consumed, not money owed) and `Cost (API)` the
-// metered calls the account is billed for. A block is rendered only when its
-// amount is above zero — a zero amount is not a cost and the block disappears
-// whole, unpriced calls included (the unpriced count still rides the sub-line of a block that shows).
+// metered calls the account is billed for. A block is rendered when its mode
+// has a cost or an unpriced call; a mode the agent never ran has none.
 // One agent can show both: a restart can move it to another harness, and the
 // ledger keeps every call under the agent.
 // meiva:link ui/web/src/docs/frontend-components/inspector/activity.md
@@ -184,22 +183,18 @@ function CostActivityMetrics({ cost }: { cost: AgentInspectStatistics["cost"] | 
     <div className="space-y-1">
       {cost ? (
         <div className="grid grid-cols-2 gap-1">
-          {cost.cost_usd_subscription > 0 ? (
-            <Metric
-              label="Cost (subscription)"
-              value={usd(cost.cost_usd_subscription)}
-              sub={unpricedLine(cost.unpriced_calls_subscription)}
-              valueTestId="inspector-cost-subscription"
-            />
-          ) : null}
-          {cost.cost_usd_api > 0 ? (
-            <Metric
-              label="Cost (API)"
-              value={usd(cost.cost_usd_api)}
-              sub={unpricedLine(cost.unpriced_calls_api)}
-              valueTestId="inspector-cost-api"
-            />
-          ) : null}
+          <CostMetric
+            label="Cost (subscription)"
+            amount={cost.cost_usd_subscription}
+            unpriced={cost.unpriced_calls_subscription}
+            valueTestId="inspector-cost-subscription"
+          />
+          <CostMetric
+            label="Cost (API)"
+            amount={cost.cost_usd_api}
+            unpriced={cost.unpriced_calls_api}
+            valueTestId="inspector-cost-api"
+          />
           <Metric label="LLM calls" value={String(cost.llm_calls)} />
           <Metric label="Tokens" value={`${formatTokens(cost.tokens_in)} / ${formatTokens(cost.tokens_out)}`} />
           <Metric label="Cache hit" value={cost.cache_hit_pct === null ? "N/A" : `${cost.cache_hit_pct.toFixed(2)}%`} />
@@ -210,15 +205,18 @@ function CostActivityMetrics({ cost }: { cost: AgentInspectStatistics["cost"] | 
 }
 
 // meiva:note
-// A cost block exists when its mode has a cost: the amount is the whole test, and a zero amount
-// hides the block even if that mode logged unpriced calls (the panel must
-// not answer "$0.0000" to a question about cost). Under a block that does show, `N unpriced`
-// marks how many of that mode's calls had no price snapshot and therefore contributed nothing.
+// `N unpriced` counts the mode's calls without a cost. They add nothing to the amount, so they stand
+// under it, or in its place when no call of the mode has a cost: "$0.0000" would say they were free.
 // meiva:link ui/web/src/docs/frontend-components/inspector/activity.md
-function usd(amount: number): string {
-  return `$${amount.toFixed(4)}`;
-}
-
-function unpricedLine(count: number): string | undefined {
-  return count > 0 ? `${String(count)} unpriced` : undefined;
+function CostMetric({ label, amount, unpriced, valueTestId }: {
+  label: string;
+  amount: number;
+  unpriced: number;
+  valueTestId: string;
+}) {
+  const unpricedLine = unpriced > 0 ? `${String(unpriced)} unpriced` : undefined;
+  if (amount > 0) {
+    return <Metric label={label} value={`$${amount.toFixed(4)}`} sub={unpricedLine} valueTestId={valueTestId} />;
+  }
+  return unpricedLine ? <Metric label={label} value={unpricedLine} valueTestId={valueTestId} /> : null;
 }
