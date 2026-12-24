@@ -332,7 +332,11 @@ class HostHarnessAdapter:
         messages = await self._input.members(turn, config)
         lead = await self.input_context.lead(context.given, turn, config, read_compaction)
         if isinstance(context.session, AgySession):
-            guidance = agy_sdk_note(config.tools, display_to_user=config.display_to_user)
+            guidance = agy_sdk_note(
+                config.tools,
+                display_to_user=config.display_to_user,
+                browser="chrome" if config.shared_browser else None,
+            )
             lead = "\n\n".join(filter(None, (lead, guidance)))
         return led_input(turn.key, lead, messages)
 

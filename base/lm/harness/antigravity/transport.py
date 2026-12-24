@@ -38,7 +38,6 @@ from base.lm.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
     AcpRequestError,
     AcpTransport,
-    StdioMcpServer,
     StdioMcpToolScope,
     StreamEndError,
 )
@@ -46,6 +45,7 @@ from base.lm.harness.session.acp.transport import (
     TransportClosedError as TransportClosedError,
 )
 from base.lm.harness.session.failure import HarnessConfigurationError
+from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.log import logger
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Protocol, cast
+from uuid import UUID
 
 import pytest
 
@@ -129,7 +130,11 @@ def test_codex_session_runs_on_the_default_home_and_no_credential(
 def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None:
     root = executable.parent
     tools = HostToolLaunch(
-        root / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_send=False
+        root / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_send=False,
     )
     session = open_host_codex_session(
         HostHarnessConfig(
@@ -187,7 +192,7 @@ async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
 
 
 async def _codeact_round_trip(work: Path, socket: Path) -> None:
-    tools = HostToolLaunch(socket, Path(sys.executable), lambda _: nullcontext())
+    tools = HostToolLaunch(socket, Path(sys.executable), UUID(int=1), lambda _: nullcontext())
     replies: dict[str, dict[str, object]] = {
         "identity": {
             "result": "identity",

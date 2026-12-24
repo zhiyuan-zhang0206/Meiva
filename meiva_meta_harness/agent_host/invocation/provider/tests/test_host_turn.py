@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing, nullcontext
 from dataclasses import replace
 from pathlib import Path
+from uuid import UUID
 
 import psutil
 import pytest
@@ -213,6 +214,7 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
         tools=HostToolLaunch(
             config.provider_home / "fixture.sock",
             Path(sys.executable),
+            UUID(int=1),
             lambda _: nullcontext(),
             may_ask=True,
             may_identify=sdk_access,
@@ -254,7 +256,10 @@ async def test_the_sdk_under_a_launched_harness_resolves_the_host_home(
     ready = replace(
         config,
         tools=HostToolLaunch(
-            config.provider_home / "fixture.sock", Path(sys.executable), lambda _: nullcontext()
+            config.provider_home / "fixture.sock",
+            Path(sys.executable),
+            UUID(int=1),
+            lambda _: nullcontext(),
         ),
     )
     result = await _run(ready, "sdk-home", "resolve the sdk home")

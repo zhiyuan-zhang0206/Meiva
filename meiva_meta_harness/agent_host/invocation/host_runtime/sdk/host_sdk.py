@@ -138,6 +138,7 @@ class HostSDKServer:
         return HostToolLaunch(
             self.path,
             self.interpreter,
+            agent,
             register,
             may_spawn=births is not None and births.allows_parent(agent),
             may_send=self._delivery is not None,

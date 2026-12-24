@@ -30,6 +30,9 @@ class HostHarnessConfig:
     harness_skip_permissions: bool = False
     display_to_user: bool = True
     label: str | None = None
+    # The desktop services this node's `host.json` deploy section runs, whether or not up right now.
+    shared_browser: bool = False
+    computer_service: bool = False
 
     @property
     def user_home(self) -> Path:

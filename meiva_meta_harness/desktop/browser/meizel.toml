@@ -2,7 +2,7 @@ exports = ["daemon.py", "mcp_daemon.py", "mcp_wrapper.py", "orphan.py", "probe.p
 
 [uses]
 "daemon.py" = ["macos_readiness.py", "mcp_companion.py", "orphan.py", "probe.py", "profile.py"]
-"mcp_daemon.py" = ["mcp_upstream.py", "page_lifecycle.py", "tab_groups", "wire_server.py"]
+"mcp_daemon.py" = ["mcp_upstream.py", "page_lifecycle.py", "shared_chrome.py", "tab_groups", "wire_server.py"]
 "page_lifecycle.py" = ["tab_groups"]
 "probe.py" = ["orphan.py"]
 "tab_groups" = ["session.py"]

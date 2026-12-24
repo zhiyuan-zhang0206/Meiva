@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from base.lm.harness.claude.config import BridgeConfig, LocalMcpTools
+from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.options import build_child_env, build_cli_args
+from base.lm.harness.session.mcp_server import StdioMcpServer
 
 HOSTILE_PARENT = {
     "HOME": "/home/attacker",
@@ -63,6 +64,7 @@ def test_build_cli_args_preserves_native_system_prompt_and_binds_ids(tmp_path: P
         "--output-format",
         "stream-json",
         "--verbose",
+        "--no-chrome",
         "--tools",
         "Read,Bash",
         "--model",
@@ -90,12 +92,8 @@ def test_build_cli_args_supports_append_session_id_empty_tools_and_mcp(tmp_path:
         system_prompt_append="Extra host note",
         tools=(),
         allowed_tools=("Read",),
-        local_mcp=LocalMcpTools(
-            name="local",
-            command=Path("/usr/bin/mcp"),
-            arguments=("--serve",),
-            environment=(("TOKEN", "abc"),),
-            allowed=("ping",),
+        mcp_servers=(
+            StdioMcpServer("local", Path("/usr/bin/mcp"), ("--serve",), (("SOCKET", "/s"),)),
         ),
     )
     args = build_cli_args(config, cli_path="/bin/claude")
@@ -104,7 +102,7 @@ def test_build_cli_args_supports_append_session_id_empty_tools_and_mcp(tmp_path:
     assert args[args.index("--append-system-prompt") + 1] == "Extra host note"
     assert args[args.index("--tools") + 1] == ""
     assert "--session-id=00000000-0000-4000-8000-000000000001" in args
-    assert args[args.index("--allowedTools") + 1] == "Read,mcp__local__ping"
+    assert args[args.index("--allowedTools") + 1] == "Read"
     raw_mcp = args[args.index("--mcp-config") + 1]
     assert json.loads(raw_mcp) == {
         "mcpServers": {
@@ -112,7 +110,7 @@ def test_build_cli_args_supports_append_session_id_empty_tools_and_mcp(tmp_path:
                 "type": "stdio",
                 "command": "/usr/bin/mcp",
                 "args": ["--serve"],
-                "env": {"TOKEN": "abc"},
+                "env": {"SOCKET": "/s"},
             }
         }
     }

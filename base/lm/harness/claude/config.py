@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import tzinfo
 from pathlib import Path
 
+from base.lm.harness.session.mcp_server import StdioMcpServer
+
 DEFAULT_MODEL = "claude-sonnet-5-6"
 
 
@@ -14,15 +16,6 @@ DEFAULT_MODEL = "claude-sonnet-5-6"
 # id from the model table of the CLI bundled with the SDK, never an alias, so an
 # SDK upgrade cannot silently move the bridge onto another model.
 # meiva:link base/lm/harness/claude/docs/claude.md
-@dataclass(frozen=True, slots=True)
-class LocalMcpTools:
-    name: str
-    command: Path
-    arguments: tuple[str, ...]
-    environment: tuple[tuple[str, str], ...]
-    allowed: tuple[str, ...]
-
-
 @dataclass(frozen=True, slots=True)
 class BridgeConfig:
     cwd: Path
@@ -49,7 +42,7 @@ class BridgeConfig:
     oom_score_adj: int | None = None
     new_session_id: str | None = None
     system_prompt_append: str | None = None
-    local_mcp: LocalMcpTools | None = None
+    mcp_servers: tuple[StdioMcpServer, ...] = ()
     allowed_tools: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:

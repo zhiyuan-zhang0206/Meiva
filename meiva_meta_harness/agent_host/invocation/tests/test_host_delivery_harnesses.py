@@ -102,7 +102,9 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         {"HOME": str(root)},
         executable,
         root,
-        tools=HostToolLaunch(root / "sdk.sock", Path(sys.executable), lambda _: nullcontext()),
+        tools=HostToolLaunch(
+            root / "sdk.sock", Path(sys.executable), UUID(int=1), lambda _: nullcontext()
+        ),
         meiva_home=Path("/meiva-home"),
         settings=prompt_settings(),
     )

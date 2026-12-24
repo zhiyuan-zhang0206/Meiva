@@ -71,7 +71,9 @@ stops it loading. A built-in or feature-bundled server is not editable here; `di
 ## Computer Use
 
 `meiva.mcps.computer_use` and `meiva.mcps.chrome` drive this machine's desktop and
-Chrome only.
+Chrome only. The Chrome is one, shared by every Agent; read
+[what to use it for](../../../../mcps/docs/chrome/chrome.md#one-shared-chrome) before
+reaching for any other browser.
 
 ```bash
 meiva computer list       # desktop and browser readiness, and who holds the screen

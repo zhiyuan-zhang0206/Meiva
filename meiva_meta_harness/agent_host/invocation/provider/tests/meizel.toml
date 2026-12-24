@@ -2,5 +2,6 @@ exports = ["prompt_fixture.py"]
 
 [uses]
 "host_claude_cli.py" = ["claude_input.py"]
+"test_desktop_mcps.py" = ["prompt_fixture.py"]
 "test_host_codex_permissions.py" = ["prompt_fixture.py"]
 "test_host_turn.py" = ["prompt_fixture.py"]

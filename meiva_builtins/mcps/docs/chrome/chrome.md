@@ -3,6 +3,38 @@
 ## What It Is
 `meiva.mcps.chrome` lets agents drive a logged-in shared headed Chrome (navigate / click / fill forms / screenshot / DOM / console). It is **not** a standalone MCP server, but rather wraps the upstream `chrome-devtools-mcp` (Chrome DevTools MCP, npm package) into a two-stage bridge of "one upstream, many agents reuse".
 
+## One Shared Chrome
+
+Every Agent of a fleet uses this one Chrome. It is what an Agent is told
+(`base/api_contracts/host/shared_chrome.py`): take the `chrome` tools when a browser is needed,
+a headless browser only for isolated, signed-out or test pages, and never open another browser
+window or connect to a debugging port.
+
+The daemon enforces what it can for every caller (`desktop/browser/shared_chrome.py`): `resize_page`,
+`isolatedContext`, `background` and `bringToFront` are absent from the catalog and a call that names
+one fails with what to do instead (`emulate` changes a viewport without resizing the window). An
+Agent's new page always opens in the background. A `new_page` without an Agent identity is a link the
+user clicked in the desktop app, and comes to the front.
+
+The external CLI harnesses mount the tools directly, from one list
+(`agent_host/invocation/provider/desktop_mcps.py`): Claude Code and Antigravity get `chrome` and
+`computer-use`. Codex gets `chrome` only (as `meiva_chrome`, so that a server named `chrome` in
+the user's Codex config cannot collide with it), because it keeps its own computer use for desktop apps and
+is told not to use its built-in browser. Claude Code starts with `--no-chrome`, which turns off
+Claude in Chrome on the user's daily browser. Each mounted bridge carries its Agent id, so those
+pages are tab-grouped and expire like any other.
+
+The node's `host.json` `deploy.sidecars` decides what is mounted (`browser` for `chrome`,
+`computer-mcp` for `computer-use`), and the opening text follows the same decision. Whether the
+service is up at that moment does not matter. On a Host with restricted permissions
+(`harness_skip_permissions` false) managed Agents do not have these tools: no harness CLI would get a
+call approved. A CLI lists the tools early, and the bridge waits for
+the service while it does:
+
+- Claude Code holds its first model request until the list arrives, at most 30 seconds. A service
+  that takes longer leaves that session without `chrome`.
+- Codex does not wait. Tools that arrive within about a minute appear in a later turn.
+
 ## Two and a Half Layers
 ```
 agent's shared MCP daemon (meiva_meta_harness.entrypoints.mcp_server)
@@ -22,7 +54,7 @@ agent's shared MCP daemon (meiva_meta_harness.entrypoints.mcp_server)
 Every page this stack **creates** — an explicit `new_page`, or the auto-created page on a page-less first navigate — carries a hard TTL deadline (`page_lifecycle.DEFAULT_PAGE_TTL_SECONDS`, 24h), kept in `<home>/run/browser-pages.json` (one record per CDP target id, wall-clock epoch seconds) and enforced by the expiry sweep (`meiva_meta_harness/desktop/browser/page_lifecycle.py:reap_expired_pages`). Activity never extends it; a page in use across days is bounded by its TTL (reclaimed within a sweep interval). A terminated agent, or a dev server that dies under a live agent, leaves its tab in the shared Chrome until that deadline (24h by default).
 
 - **Renewal** — `renew_page`, the daemon-owned tool: moves the caller's deadline to `now + ttl` (default: the configured TTL; max 24h per call), mirroring the shell `renew()` ruling. A passed deadline is not renewable — the sweep owns the page.
-- **Scoping** — cleanup acts on pages with a TTL record, written when the stack creates a page (an isolated-context page too). The `Meiva #<uuid>` tab group only checks that the user has not taken the page: a page that was in its owner's group and is no longer is left open (its record is dropped), and a page in an agent group with no record is never recorded or closed (a Chrome restart leaves its restored tabs unrecorded and the user closes them, see the browser tab-groups doc); an ungrouped page that appears in some other tab group is the user's and is left open. Before every close the page is re-checked, an unreadable Chrome closes nothing, and the browser's last page is never closed. Selecting a user tab grants affinity only: the sweep never closes it, and `renew_page` refuses. Explicit `close_page` is unchanged.
+- **Scoping** — cleanup acts on pages with a TTL record, written when the stack creates a page (whether or not it got its group). The `Meiva #<uuid>` tab group only checks that the user has not taken the page: a page that was in its owner's group and is no longer is left open (its record is dropped), and a page in an agent group with no record is never recorded or closed (a Chrome restart leaves its restored tabs unrecorded and the user closes them, see the browser tab-groups doc); an ungrouped page that appears in some other tab group is the user's and is left open. Before every close the page is re-checked, an unreadable Chrome closes nothing, and the browser's last page is never closed. Selecting a user tab grants affinity only: the sweep never closes it, and `renew_page` refuses. Explicit `close_page` is unchanged.
 - **Connection scope** — page ids are per upstream process (`chrome-devtools-mcp` renumbers from 1 on every restart), so affinity is not carried across a daemon restart and the agent rebuilds through the cold-start paths (or `list_pages` + `select_page`). The TTL records are carried: expiry and `renew_page` keep working for pages created before the restart (`renew_page` matches the selected page to the agent's own recorded pages by URL and refuses an ambiguous match). Pages are closed by CDP target id, not through `close_page`, on the first sweep after their deadline.
 - **Expiry surface** — no invented "page expired" error: the next page-scoped call takes the existing no-page path; a fresh navigate cold-starts a new page with its own TTL.
 - **Cleanup** — a `close_page` or expiry-sweep close drops the page's TTL record with it. A close counts only when the target is gone; otherwise the record stays (original deadline) and the next pass retries.

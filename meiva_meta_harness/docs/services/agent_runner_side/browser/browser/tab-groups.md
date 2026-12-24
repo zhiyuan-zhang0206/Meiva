@@ -1,6 +1,6 @@
 # Browser Tab Groups
 
-The shared Chrome shows at most one open tab group per agent across the browser, titled `Meiva #<uuid>` (ids are unique, labels are not). It holds every page that agent's browser calls **created**: an explicit `new_page` and the page a page-less first `navigate_page` auto-creates. A page the agent merely selected (a user's tab) is never grouped, nor is a page opened in an isolated browser context (`isolatedContext`): extensions cannot see such tabs (such a page still carries a TTL record). The title carries no TTL and no color; Chrome assigns the color.
+The shared Chrome shows at most one open tab group per agent across the browser, titled `Meiva #<uuid>` (ids are unique, labels are not). It holds every page that agent's browser calls **created**: an explicit `new_page` and the page a page-less first `navigate_page` auto-creates. A page the agent merely selected (a user's tab) is never grouped. The title carries no TTL and no color; Chrome assigns the color.
 
 The owning document is [the component doc](../../../../../desktop/browser/docs/tab-groups.md); this page is the services-index view of it.
 

@@ -1,12 +1,13 @@
-exports = ["acp", "evidence", "failure.py", "transcript"]
+exports = ["acp", "evidence", "failure.py", "mcp_server.py", "transcript"]
 
 [uses]
 "__init__.py" = ["turn.py", "vocabulary.py"]
-"acp" = ["__init__.py"]
+"acp" = ["__init__.py", "mcp_server.py"]
 "evidence" = ["transcript"]
 
 [purity]
 "__init__.py" = "strict"
 "failure.py" = "strict"
+"mcp_server.py" = "strict"
 "turn.py" = "strict"
 "vocabulary.py" = "strict"

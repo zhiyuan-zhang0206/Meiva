@@ -35,7 +35,6 @@ class FakeUpstream:
         self.next_id = 1
         self.pages: dict[int, str] = {}
         self.selected: int | None = None
-        self.isolated_contexts: dict[int, str] = {}
         self.browser: FakeBrowser | None = None
         self.calls: list[tuple[str, dict[str, Any], int | None]] = []
 
@@ -53,9 +52,6 @@ class FakeUpstream:
             pid = self.next_id
             self.next_id += 1
             self.pages[pid] = args.get("url", "about:blank")
-            context = args.get("isolatedContext")
-            if isinstance(context, str) and context:
-                self.isolated_contexts[pid] = context
             self.selected = pid
             if self.browser is not None:
                 self.browser.upstream_page_created(pid, self.pages[pid])
@@ -92,9 +88,6 @@ class FakeUpstream:
             line = f"  {pid}: {url}"
             if pid == self.selected:
                 line += " [selected]"
-            context = self.isolated_contexts.get(pid)
-            if context:
-                line += f" isolatedContext={context}"
             lines.append(line)
         return _ok("\n".join(lines))
 
@@ -180,6 +173,32 @@ async def test_unknown_argument_is_rejected_before_anything_reaches_chrome() -> 
     with pytest.raises(ValueError, match=r"'take_snapshot' got unknown argument.*host"):
         await d.call_tool_for_agent("take_snapshot", {"host": "other-machine"}, agent_uuid(7))
     assert up.calls == []
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "instead"),
+    [
+        ("resize_page", {"width": 1, "height": 1}, "emulate"),
+        ("new_page", {"url": "a", "isolatedContext": "x"}, "headless"),
+        ("select_page", {"pageId": 1, "bringToFront": True}, "without it"),
+    ],
+)
+async def test_what_would_disturb_the_user_never_reaches_chrome(
+    tool: str, args: dict[str, object], instead: str
+) -> None:
+    d, up = browser_daemon_with_fake_upstream()
+    with pytest.raises(ValueError, match=instead):
+        await d.call_tool_for_agent(tool, args, agent_uuid(7))
+    assert up.calls == []
+
+
+async def test_only_an_agents_new_page_is_forced_into_the_background() -> None:
+    d, up = browser_daemon_with_fake_upstream()
+    await d.call_tool_for_agent("new_page", {"url": "a"}, agent_uuid(7))
+    # No agent: a link the user clicked in the desktop app, which must come to the front.
+    await d.call_tool("new_page", {"url": "b"}, None)
+    opened = [args for name, args, _ in up.calls if name == "new_page"]
+    assert opened == [{"url": "a", "background": True}, {"url": "b"}]
 
 
 async def test_page_scoped_no_current_refuses_to_touch_global() -> None:

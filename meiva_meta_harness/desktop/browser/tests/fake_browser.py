@@ -168,12 +168,6 @@ class FakeBrowser:
     async def snapshot(self) -> frozenset[str] | None:
         return frozenset(self.targets)
 
-    async def new_target(self, agent_id: UUID, before: frozenset[str] | None) -> str | None:
-        if before is None:
-            return None
-        new = set(self.targets) - before
-        return next(iter(new)) if len(new) == 1 else None
-
     async def group_new_page(
         self,
         agent_id: UUID,
@@ -181,9 +175,12 @@ class FakeBrowser:
         *,
         on_grouped: Callable[[str], None] | None = None,
     ) -> str | None:
-        target_id = await self.new_target(agent_id, before)
-        if target_id is None:
+        if before is None:
             return None
+        new = set(self.targets) - before
+        if len(new) != 1:
+            return None
+        target_id = next(iter(new))
         if not self.grouping_fails:
             self.titles[target_id] = group_title(agent_id)
             if on_grouped is not None:

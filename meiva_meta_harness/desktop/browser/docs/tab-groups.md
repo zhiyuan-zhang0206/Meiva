@@ -129,14 +129,14 @@ A page's deadline and owner are kept in `<home>/run/browser-pages.json`, one
 record per CDP target id (stable while the Chrome process lives; the daemon's page
 ids are not): owner, wall-clock deadline, whether Chrome has shown the page in its
 owner's group (`grouped`) and the URL last seen. The record is written when the
-stack **creates** the page, an isolated-context page included, and it is the one
+stack **creates** the page, and it is the one
 basis for closing it. The tab group only answers "did the user take it?": a record
 is `grouped` once Chrome shows the page in `Meiva #<owner>` (the background grouping
 reports it, or the next reconciliation sees it), and a `grouped` page that is no
 longer in that group is the user's now -- its record is dropped and it is never
 closed. An ungrouped record whose page shows up in **any** group that is not its
 owner's (the user's own `Work` group, another agent's) is taken the same way; in its
-owner's group it becomes `grouped`. A record that never became `grouped` (an isolated context, a grouping that
+owner's group it becomes `grouped`. A record that never became `grouped` (a grouping that
 failed) is closed at its deadline. Every sweep first reconciles the file
 with Chrome's tabs (`AgentTabGroups.tab_state()`: `/json/list` plus
 `meivaGroupedTargets()`, group titles parsed by `agent_id_of_title`, which accepts

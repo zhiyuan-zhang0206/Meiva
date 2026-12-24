@@ -163,39 +163,6 @@ async def test_renew_after_a_restart_refuses_a_page_the_agent_does_not_own() -> 
 # ── Pages that never get a group still have a deadline ──────────────────────
 
 
-async def test_an_isolated_context_page_is_recorded_expires_and_is_released() -> None:
-    rig = Rig()
-    d, up = rig.start()
-    await open_page(
-        d,
-        agent_uuid(7),
-        "https://discord.com/app",
-        isolatedContext=f"reg-{agent_uuid(7)}",
-    )
-    await open_page(
-        d,
-        agent_uuid(8),
-        "https://other.example/",
-        isolatedContext=f"reg-{agent_uuid(8)}",
-    )
-    assert up.isolated_contexts == {
-        2: f"reg-{agent_uuid(7)}",
-        3: f"reg-{agent_uuid(8)}",
-    }
-    # meiva:note
-    # never grouped
-    assert rig.browser.titles == {}
-    records = rig.store.records
-    assert sorted((r.owner, r.grouped) for r in records.values()) == [
-        (agent_uuid(7), False),
-        (agent_uuid(8), False),
-    ]
-
-    rig.wall.advance(TTL + 1)
-    assert await _sweep(d) == 2
-    assert _open_urls(rig) == {"about:blank"}
-
-
 async def test_a_page_whose_grouping_failed_has_a_record_and_is_closed_at_its_deadline() -> None:
     rig = Rig()
     rig.browser.grouping_fails = True
@@ -489,7 +456,7 @@ class _RacyUpstream(FakeUpstream):
         return result
 
 
-async def test_a_new_page_raced_by_another_new_tab_gets_no_record_grouped_or_isolated() -> None:
+async def test_a_new_page_raced_by_another_new_tab_gets_no_record() -> None:
     rig = Rig()
     up = _RacyUpstream()
     rig.browser.rebind(up)
@@ -501,27 +468,17 @@ async def test_a_new_page_raced_by_another_new_tab_gets_no_record_grouped_or_iso
         clock=rig.wall.clock(),
     )
     await open_page(d, agent_uuid(7), "https://a.example/")
-    await open_page(
-        d,
-        agent_uuid(7),
-        "https://iso.example/",
-        isolatedContext=f"reg-{agent_uuid(7)}",
-    )
     assert rig.store.records == {} and d.pages.records == {}
     # meiva:note
-    # the pages were created and selected
+    # the page was created and selected
     assert d.pages.affinity.get(agent_uuid(7)) == up.selected
 
 
 async def test_an_ungrouped_page_the_user_filed_into_their_own_group_is_never_closed() -> None:
     rig = Rig()
+    rig.browser.grouping_fails = True
     d, _ = rig.start()
-    await open_page(
-        d,
-        agent_uuid(7),
-        "https://discord.com/app",
-        isolatedContext=f"reg-{agent_uuid(7)}",
-    )
+    await open_page(d, agent_uuid(7), "https://discord.com/app")
     (target,) = rig.store.records
     rig.browser.titles[target] = "Work"
     rig.wall.advance(10 * TTL)

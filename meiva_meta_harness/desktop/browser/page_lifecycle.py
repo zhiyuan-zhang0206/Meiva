@@ -9,8 +9,8 @@
 #
 # - ``expired_page_reaper`` / ``reap_expired_pages`` -- the hard deadline and the
 #   only safety net: every page this stack CREATES (an
-#   explicit new_page, the auto-created page on a page-less first navigate, an
-#   isolated-context page too) gets a record with a deadline of
+#   explicit new_page, the auto-created page on a page-less first navigate)
+#   gets a record with a deadline of
 #   ``now + DEFAULT_PAGE_TTL_SECONDS`` (24h), and the sweep
 #   closes the page once that deadline passes. Activity never extends the
 #   deadline; ``renew_agent_page`` (the ``renew_page`` tool) moves it to

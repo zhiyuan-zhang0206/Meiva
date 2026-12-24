@@ -9,7 +9,7 @@
       "requires": {
         "display": true
       },
-      "description": "drive a logged-in Chrome browser: navigate pages, take snapshots and screenshots, click elements, fill forms, run JavaScript, read console logs",
+      "description": "drive the one shared, signed-in Chrome: navigate pages, take snapshots and screenshots, click elements, fill forms, run JavaScript, read console logs",
       "shared": "browser"
     }
   }

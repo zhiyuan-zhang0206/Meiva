@@ -50,6 +50,7 @@ from meiva_meta_harness.desktop.browser.page_lifecycle import (
     renew_page_tool_dump,
     text_of,
 )
+from meiva_meta_harness.desktop.browser.shared_chrome import require_allowed, shared_catalog
 from meiva_meta_harness.desktop.browser.tab_groups.auto_pin import stop_pinning_new_tab_groups
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
     AgentTabGroups,
@@ -124,12 +125,6 @@ def public_page_schema(tool: types.Tool) -> types.Tool:
 
 
 # meiva:note
-# True for a `new_page` into an isolated browser context (invisible to extensions).
-def _in_isolated_context(args: dict[str, object]) -> bool:
-    return args.get("isolatedContext") is not None
-
-
-# meiva:note
 # The upstream's no-page error for a page-scoped call on a connection with no page.
 def no_page_result() -> types.CallToolResult:
     return types.CallToolResult(
@@ -189,7 +184,7 @@ class ChromeMcpDaemon:
         # implemented entirely on this side (see `page_lifecycle`).
         return [
             public_page_schema(tool).model_dump(mode="json", by_alias=True)
-            for tool in tools.values()
+            for tool in shared_catalog(list(tools.values()))
         ] + [renew_page_tool_dump()]
 
     async def _tool_catalog(self) -> dict[str, types.Tool]:
@@ -199,9 +194,10 @@ class ChromeMcpDaemon:
         return self._tools
 
     # meiva:note
-    # Refuse an argument the tool's published schema does not name, before anything reaches
-    # Chrome. An unknown tool name is left to the upstream to report.
+    # Refuse what the shared Chrome forbids, and an argument the tool's published schema does not
+    # name, before anything reaches Chrome. An unknown tool name is left to the upstream to report.
     async def _require_published_arguments(self, name: str, args: dict[str, object]) -> None:
+        require_allowed(name, args)
         published = {str(tool["name"]): tool["inputSchema"] for tool in await self.list_tools()}
         if name not in published:
             return
@@ -260,31 +256,21 @@ class ChromeMcpDaemon:
 
     # meiva:note
     # Forward a `new_page` and record its TTL under the target of the page it made
-    # (found between a target snapshot before and after). A page for an agent is
-    # also filed into the agent's tab group, except in an isolated browser context
-    # (extensions cannot see those tabs): that page is recorded, never grouped.
+    # (found between a target snapshot before and after). A page for an agent opens in
+    # the background and is filed into the agent's tab group. A call without an agent
+    # is the user's own (a link clicked in the desktop app) and comes to the front.
     async def _new_page(
         self, args: dict[str, object], agent_id: UUID | None
     ) -> types.CallToolResult:
-        group = agent_id is not None and not _in_isolated_context(args)
-        if agent_id is not None and not group:
-            logger.info(
-                "[browser-mcp] agent {}'s page in isolated context {!r} is not tab-grouped "
-                "(extensions cannot see isolated-context tabs)",
-                agent_id,
-                args["isolatedContext"],
+        if agent_id is None:
+            return await self._call("new_page", args)
+        before = await self.tab_groups.snapshot()
+        result = await self._call("new_page", {**args, "background": True})
+        if not result.is_error:
+            target_id = await self.tab_groups.group_new_page(
+                agent_id, before, on_grouped=self.pages.mark_grouped
             )
-        before = await self.tab_groups.snapshot() if agent_id is not None else None
-        result = await self._call("new_page", args)
-        if not result.is_error and agent_id is not None:
-            created = selected_id(result)
-            if group:
-                target_id = await self.tab_groups.group_new_page(
-                    agent_id, before, on_grouped=self.pages.mark_grouped
-                )
-            else:
-                target_id = await self.tab_groups.new_target(agent_id, before)
-            self.pages.register_created_page(target_id, agent_id, created)
+            self.pages.register_created_page(target_id, agent_id, selected_id(result))
         return result
 
     async def _bootstrap_page(
