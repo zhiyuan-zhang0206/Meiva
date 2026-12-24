@@ -14,7 +14,8 @@ import { unreadBoundary } from "./unread";
 // tail. Rows stay hidden under the one loading ring until the goal resolves in the loaded rows, so
 // the first painted frame is the destination:
 // - retained rows that hold the saved row open on it at once;
-// - a missing row is searched for in a bounded number of older pages;
+// - a missing row is searched for in older pages: back to its `seq` when it has one, else in a
+//   bounded number of them;
 // - an unreachable row opens the tail.
 // A placed row that later leaves the loaded rows is resolved again the same way. A pure machine:
 // each layout pass feeds it the inputs, and it answers with the effects to perform.
@@ -268,13 +269,15 @@ export class PlacementMachine {
   ): boolean {
     // meiva:note
     // The time bound runs from the first pass that could not place the row, also while another
-    // older read is still in flight and the search has not begun.
+    // older read is still in flight and the search has not begun. For a row with a `seq` it starts
+    // again with each page read, since each one brings the row closer.
     if (goal.waitingSince === undefined) {
       this.goal = { ...goal, waitingSince: inputs.now };
       return true;
     }
     const { search } = goal;
-    const oldest = findOldestTimelineCursor(inputs.items)?.item_id ?? null;
+    const oldestRow = findOldestTimelineCursor(inputs.items);
+    const oldest = oldestRow?.item_id ?? null;
     if (inputs.now - goal.waitingSince >= this.bounds.timeoutMs) return fallback();
     if (search?.requested === oldest) {
       if (inputs.loadingOlder) {
@@ -290,9 +293,13 @@ export class PlacementMachine {
     const baseline = search?.baseline ?? oldest;
     const prepended = baseline === null ? 0 : Math.max(0, inputs.items.findIndex((item) => item.item_id === baseline));
     const usedForDelivery = goal.kind === "first" ? inputs.reveal.olderPages ?? 0 : 0;
-    const budget = pages + usedForDelivery < this.bounds.maxPages && prepended < this.bounds.maxItems;
+    const targetSeq = goal.kind === "row" ? goal.place.identity.seq : undefined;
+    const bySeq = targetSeq !== undefined && oldestRow?.runtimeSeq !== undefined;
+    const budget = bySeq
+      ? BigInt(oldestRow.runtimeSeq) > BigInt(targetSeq)
+      : pages + usedForDelivery < this.bounds.maxPages && prepended < this.bounds.maxItems;
     if (!budget || !inputs.hasMoreOlder || !inputs.canLoadOlder || oldest === null || baseline === null) return fallback();
-    this.goal = { ...goal, search: { pages: pages + 1, requested: oldest, baseline, sawLoading: false } };
+    this.goal = { ...goal, waitingSince: bySeq ? inputs.now : goal.waitingSince, search: { pages: pages + 1, requested: oldest, baseline, sawLoading: false } };
     effects.loadOlder();
     return false;
   }

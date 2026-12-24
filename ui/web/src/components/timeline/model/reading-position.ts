@@ -1,34 +1,24 @@
 import type { BrowserStorage } from "@/lib/browser/browser";
+import { agentRecords, type AgentRecord } from "@/lib/state/agent-session";
 import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
 
 // meiva:note
-// Bounded per-tab sessionStorage cache for cross-reload reading bookmarks:
-// 64 agents caps the serialized JSON map to ~8 KB (well inside the 5 MiB Web
-// Storage quota) while covering multi-agent tab rotation; 7 days evicts stale
-// bookmarks from long-lived tabs whose conversation windows have moved on.
-// meiva:link ui/web/src/docs/frontend-state/scroll-memory.md
-export const RELOAD_BOOKMARKS_STORAGE_KEY = "meiva.timeline.reading-bookmarks.v1";
-export const RELOAD_BOOKMARK_MAX_AGENTS = 64;
-export const RELOAD_BOOKMARK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-// meiva:note
-// Bounded background older-page backfill during cross-reload bookmark search:
-// 5 pages (matching REVEAL_MAX_OLDER_PAGES) caps cold-reload request latency,
-// and 250 prepended items (matching the default retained-items ceiling) bounds
-// timeline memory before starting additional history fetches.
+// Bounds on the older pages read to find a saved row, or the first unread one. The page and item
+// bounds hold for a row whose position is unknown. A row with a `seq` is read back to
+// however far it lies, and the time bound then runs from the last page that arrived.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export const RELOAD_RESTORE_MAX_OLDER_PAGES = 5;
 export const RELOAD_RESTORE_MAX_OLDER_ITEMS = 250;
 export const RELOAD_RESTORE_SEARCH_TIMEOUT_MS = 10_000;
 
-export interface ReloadReadingBookmark {
+export interface ReloadReadingBookmark extends AgentRecord {
   readonly readingLocator?: string;
+  readonly seq?: string;
   readonly itemId: string;
   readonly rank: number;
   readonly turn?: true;
   readonly viewportTop: number;
   readonly scrollTop: number;
-  readonly savedAt: number;
 }
 
 export type ReloadRestoreConfig =
@@ -40,175 +30,48 @@ export type ReloadRestoreConfig =
       readonly now: () => number;
     };
 
-function isReloadReadingBookmark(value: unknown): value is ReloadReadingBookmark {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const candidate = value as Record<string, unknown>;
-  if (
-    typeof candidate.itemId !== "string" ||
-    candidate.itemId.length === 0 ||
-    isDisplayOnlyItemId(candidate.itemId)
-  ) {
-    return false;
-  }
-  if (
-    typeof candidate.rank !== "number" ||
-    !Number.isInteger(candidate.rank) ||
-    candidate.rank < 0
-  ) {
-    return false;
-  }
-  if (typeof candidate.viewportTop !== "number" || !Number.isFinite(candidate.viewportTop)) {
-    return false;
-  }
-  if (
-    typeof candidate.scrollTop !== "number" ||
-    !Number.isFinite(candidate.scrollTop) ||
-    candidate.scrollTop < 0
-  ) {
-    return false;
-  }
-  if (typeof candidate.savedAt !== "number" || !Number.isFinite(candidate.savedAt)) {
-    return false;
-  }
-  if (
-    candidate.readingLocator !== undefined &&
-    (typeof candidate.readingLocator !== "string" || candidate.readingLocator.length === 0)
-  ) {
-    return false;
-  }
-  if (candidate.turn !== undefined && candidate.turn !== true) {
-    return false;
-  }
-  return true;
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+function parseBookmark(raw: Readonly<Record<string, unknown>>): ReloadReadingBookmark | null {
+  const { itemId, rank, turn, readingLocator, seq, viewportTop, scrollTop, savedAt } = raw;
+  if (typeof itemId !== "string" || itemId.length === 0 || isDisplayOnlyItemId(itemId)) return null;
+  if (!isFiniteNumber(rank) || !Number.isInteger(rank) || rank < 0) return null;
+  if (!isFiniteNumber(viewportTop) || !isFiniteNumber(scrollTop) || scrollTop < 0 || !isFiniteNumber(savedAt)) return null;
+  if (readingLocator !== undefined && (typeof readingLocator !== "string" || readingLocator.length === 0)) return null;
+  if (seq !== undefined && (typeof seq !== "string" || !/^\d+$/.test(seq))) return null;
+  if (turn !== undefined && turn !== true) return null;
+  return {
+    itemId, rank, viewportTop, scrollTop, savedAt,
+    ...(turn ? { turn } : {}),
+    ...(readingLocator ? { readingLocator } : {}),
+    ...(seq ? { seq } : {}),
+  };
 }
 
-function readPrunedBookmarkEntries(
-  session: BrowserStorage,
-  now: number,
-): [string, ReloadReadingBookmark][] {
-  const stored = session.read(RELOAD_BOOKMARKS_STORAGE_KEY);
-  if (stored.state !== "found") return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stored.value);
-  } catch {
-    return [];
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
-  const valid: [string, ReloadReadingBookmark][] = [];
-  for (const [agentKey, raw] of Object.entries(parsed)) {
-    if (!agentKey || !isReloadReadingBookmark(raw)) continue;
-    if (now - raw.savedAt > RELOAD_BOOKMARK_TTL_MS) continue;
-    const { itemId, rank, turn, readingLocator, viewportTop, scrollTop, savedAt } = raw;
-    valid.push([agentKey, {
-      itemId, rank, viewportTop, scrollTop, savedAt,
-      ...(turn ? { turn } : {}),
-      ...(readingLocator ? { readingLocator } : {}),
-    }]);
-  }
-  valid.sort((a, b) => b[1].savedAt - a[1].savedAt);
-  return valid.slice(0, RELOAD_BOOKMARK_MAX_AGENTS);
-}
+export const RELOAD_BOOKMARKS_STORAGE_KEY = "meiva.timeline.reading-bookmarks.v1";
+export const readingBookmarks = agentRecords(RELOAD_BOOKMARKS_STORAGE_KEY, parseBookmark);
 
-export function readReloadBookmark(
-  session: BrowserStorage,
-  agentKey: string,
-  now: number,
-): ReloadReadingBookmark | null {
-  const entries = readPrunedBookmarkEntries(session, now);
-  const found = entries.find(([key]) => key === agentKey);
-  return found ? found[1] : null;
-}
-
-const lastWrittenCache = new WeakMap<BrowserStorage, Map<string, ReloadReadingBookmark>>();
-const knownClearedCache = new WeakMap<BrowserStorage, Set<string>>();
-
-function sameBookmarkTarget(a: ReloadReadingBookmark, b: ReloadReadingBookmark): boolean {
-  return (
-    a.itemId === b.itemId &&
-    a.rank === b.rank &&
-    a.turn === b.turn &&
-    a.readingLocator === b.readingLocator &&
-    Math.abs(a.viewportTop - b.viewportTop) < 0.5 &&
-    Math.abs(a.scrollTop - b.scrollTop) < 0.5 &&
-    Math.abs(a.savedAt - b.savedAt) < 60_000
-  );
-}
-
-export function saveReloadBookmark(
-  session: BrowserStorage,
-  agentKey: string,
-  bookmark: ReloadReadingBookmark,
-  now: number,
-): void {
-  if (!agentKey || !isReloadReadingBookmark(bookmark)) return;
-  knownClearedCache.get(session)?.delete(agentKey);
-  let perSession = lastWrittenCache.get(session);
-  if (!perSession) {
-    perSession = new Map();
-    lastWrittenCache.set(session, perSession);
-  }
-  const cached = perSession.get(agentKey);
-  if (cached && sameBookmarkTarget(cached, bookmark)) return;
-
-  const existing = readPrunedBookmarkEntries(session, now);
-  const prev = existing.find(([key]) => key === agentKey)?.[1];
-  if (prev && sameBookmarkTarget(prev, bookmark)) {
-    perSession.set(agentKey, prev);
-    return;
-  }
-  const head: [string, ReloadReadingBookmark] = [agentKey, bookmark];
-  const merged = [head, ...existing.filter(([key]) => key !== agentKey)]
-    .sort((a, b) => b[1].savedAt - a[1].savedAt)
-    .slice(0, RELOAD_BOOKMARK_MAX_AGENTS);
-  if (session.write(RELOAD_BOOKMARKS_STORAGE_KEY, JSON.stringify(Object.fromEntries(merged))) === "stored") {
-    perSession.set(agentKey, bookmark);
-  }
-}
-
-export function removeReloadBookmark(
-  session: BrowserStorage,
-  agentKey: string,
-  now: number,
-): void {
-  if (!agentKey) return;
-  let cleared = knownClearedCache.get(session);
-  if (cleared?.has(agentKey)) return;
-  lastWrittenCache.get(session)?.delete(agentKey);
-  const entries = readPrunedBookmarkEntries(session, now);
-  if (!entries.some(([key]) => key === agentKey)) {
-    if (!cleared) {
-      cleared = new Set();
-      knownClearedCache.set(session, cleared);
-    }
-    cleared.add(agentKey);
-    return;
-  }
-  const remaining = entries.filter(([key]) => key !== agentKey);
-  const status =
-    remaining.length === 0
-      ? session.remove(RELOAD_BOOKMARKS_STORAGE_KEY)
-      : session.write(RELOAD_BOOKMARKS_STORAGE_KEY, JSON.stringify(Object.fromEntries(remaining)));
-  if (status === "stored" || status === "removed") {
-    if (!cleared) {
-      cleared = new Set();
-      knownClearedCache.set(session, cleared);
-    }
-    cleared.add(agentKey);
-  }
-}
-
-interface ReadingExpansion {
-  items: ReadonlyMap<string, boolean>;
-  turns: ReadonlyMap<string, boolean>;
-}
 // meiva:note
-// Only ephemeral view choices live here. Server rows stay in the QueryClient.
-// meiva:link ui/web/src/docs/frontend-state/scroll-memory.md
-const expansions = new Map<string, ReadingExpansion>();
-export function readTimelineExpansion(key: string | undefined) {
-  return key ? expansions.get(key) : undefined;
+// The turns and cards a reader has opened or closed by hand, oldest choice first. The bound is on
+// what is stored: 64 Agents at 200 choices each stay under about 1 MiB.
+const EXPANSION_CHOICES_MAX = 200;
+
+type Choices = readonly (readonly [id: string, expanded: boolean])[];
+
+export interface ReadingExpansion extends AgentRecord {
+  readonly items: Choices;
+  readonly turns: Choices;
 }
-export function rememberTimelineExpansion(key: string | undefined, value: ReadingExpansion) {
-  if (key) expansions.set(key, value);
+
+const isChoice = (entry: unknown): entry is Choices[number] =>
+  Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "boolean";
+
+function parseChoices(raw: unknown): Choices | null {
+  return Array.isArray(raw) && raw.every(isChoice) ? raw.slice(-EXPANSION_CHOICES_MAX) : null;
 }
+
+export const readingExpansions = agentRecords<ReadingExpansion>("meiva.timeline.expansions.v1", (raw) => {
+  const items = parseChoices(raw.items);
+  const turns = parseChoices(raw.turns);
+  return items && turns && isFiniteNumber(raw.savedAt) ? { items, turns, savedAt: raw.savedAt } : null;
+});

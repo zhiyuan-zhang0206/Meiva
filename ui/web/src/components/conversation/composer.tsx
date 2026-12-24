@@ -15,9 +15,6 @@ import {
   draftKey,
   quoteKey,
   readQuote,
-  readSession,
-  removeSession,
-  writeSession,
 } from "@/components/conversation/composer-session";
 import { useComposerUploads } from "@/components/conversation/composer-uploads";
 import {
@@ -34,6 +31,7 @@ import type { HostCommandCatalog } from "@/lib/transport/transport-context";
 import type { Diagnostics } from "@/lib/transport/transport";
 import { errMsg } from "@/lib/contracts/errors";
 import { useBrowser } from "@/lib/browser/browser-provider";
+import { readSession, removeSession, writeSession } from "@/lib/state/agent-session";
 import { useLocalSends, type ReturnedSend } from "@/lib/state/local-sends";
 import { restoredDraft, retractedDraft, returnedId } from "./returned-draft";
 import { useStagedUploads } from "@/lib/state/staged-uploads";

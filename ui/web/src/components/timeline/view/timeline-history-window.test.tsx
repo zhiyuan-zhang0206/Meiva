@@ -1,6 +1,7 @@
 import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { fakeBrowser } from "@/lib/browser/testing";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, windowLimits, makeItem, render, timelineLayout } from "./timeline-test-mock";
 
@@ -461,15 +462,27 @@ describe("deep history DOM window", () => {
 });
 
 
-it("restores expanded work and detail blocks when returning to an agent", () => {
+it("restores expanded work and detail blocks when returning to an agent, and after a reload", () => {
   const work = [makeItem({ item_id: "1.0", kind: "reasoning", payload: "Read this detail" })];
-  const { rerender } = render(<TimelineView key="read-A" threadKey="A" scrollMemoryKey="expansion:A" items={work} />);
+  const browser = fakeBrowser({ session: {} });
+  const view = (agent: string, items: BackendTimelineItem[]) => (
+    <TimelineView key={agent} threadKey={agent} items={items} reloadRestore={{ state: "enabled", session: browser.session, now: () => 1000 }} />
+  );
+  const expectExpanded = () => {
+    expect(screen.getByTestId("turn-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("card-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Read this detail")).toBeTruthy();
+  };
+  const { rerender, unmount } = render(view("A", work));
   fireEvent.click(screen.getByTestId("turn-toggle"));
   fireEvent.click(screen.getByTestId("card-toggle"));
-  expect(screen.getByText("Read this detail")).toBeTruthy();
-  rerender(<TimelineView key="read-B" threadKey="B" scrollMemoryKey="expansion:B" items={[]} />);
-  rerender(<TimelineView key="read-A" threadKey="A" scrollMemoryKey="expansion:A" items={work} />);
-  expect(screen.getByTestId("turn-toggle").getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByTestId("card-toggle").getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByText("Read this detail")).toBeTruthy();
+  expectExpanded();
+  rerender(view("B", work));
+  expect(screen.getByTestId("turn-toggle").getAttribute("aria-expanded")).toBe("false");
+  rerender(view("A", work));
+  expectExpanded();
+
+  unmount();
+  render(view("A", work));
+  expectExpanded();
 });

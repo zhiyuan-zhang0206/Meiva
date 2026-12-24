@@ -101,12 +101,13 @@ export function usePlacement({
   });
 
   // meiva:note
-  // A search whose page never answers ends at its time bound even without another commit.
+  // A search whose page never answers ends at its time bound even without another commit. The rows
+  // are a dependency because a page that lands can start that bound again.
   useEffect(() => {
     if (!snapshot.searching) return;
     const timer = setTimeout(() => machine.step(current(), effects), BOUNDS.timeoutMs);
     return () => clearTimeout(timer);
-  }, [current, effects, machine, snapshot.searching]);
+  }, [current, effects, items, machine, snapshot.searching]);
 
   // meiva:note
   // The anchor row's identity is captured while the row is loaded: a snapshot gap can remove it, and

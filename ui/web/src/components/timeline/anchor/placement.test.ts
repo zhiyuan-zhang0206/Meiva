@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
-import { readReloadBookmark, saveReloadBookmark, type ReloadRestoreConfig } from "../model/reading-position";
+import { readingBookmarks, type ReloadRestoreConfig } from "../model/reading-position";
 import { READING_TOP_PX, TAIL, type ViewAnchor } from "./dom";
 import { initialGoal, PlacementMachine, type PlacementEffects, type PlacementInputs, type SearchBounds } from "./placement";
 import type { SavedPlace, TailDeparture } from "./saved";
@@ -48,7 +48,7 @@ const at = (id: string, offset: number, rank = 0): ViewAnchor => ({ kind: "row",
 
 function sessionWith(id: string, extra: { readingLocator?: string; turn?: true; viewportTop?: number } = {}) {
   const browser = fakeBrowser({ session: {} });
-  saveReloadBookmark(browser.session, "42", { itemId: id, rank: 0, viewportTop: extra.viewportTop ?? -60, scrollTop: 300, savedAt: 1000, ...extra }, 1000);
+  readingBookmarks.save(browser.session, "42", { itemId: id, rank: 0, viewportTop: extra.viewportTop ?? -60, scrollTop: 300, savedAt: 1000, ...extra });
   const config: ReloadRestoreConfig = { state: "enabled", session: browser.session, now: () => 2000 };
   return { session: browser.session, config };
 }
@@ -402,7 +402,7 @@ describe("memory place", () => {
     machine.step(inputs({ reloadRestore: config }), fx);
     expect(fx.place).toHaveBeenCalledWith(TAIL);
     expect(fx.dropSessionPlace).not.toHaveBeenCalled();
-    expect(readReloadBookmark(session, "42", 2000)?.itemId).toBe("2.0");
+    expect(readingBookmarks.read(session, "42", 2000)?.itemId).toBe("2.0");
   });
 });
 
@@ -497,6 +497,54 @@ describe("reload bookmark search", () => {
     expect(fx.loadOlder).toHaveBeenCalledTimes(1);
     expect(fx.dropSessionPlace).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith(TAIL);
+  });
+
+  describe("for a row whose position is known", () => {
+    const numbered = (from: number, to: number) =>
+      rows(from, to).map((item, index) => ({ ...item, runtimeSeq: String(from + index) }));
+    const search = (target: number) => {
+      const machine = machineFor(place(`${target}.0`, -40, { identity: { row: { itemId: `${target}.0`, rank: 0 }, seq: String(target) } }));
+      const fx = effects();
+      let items = numbered(2000, 2016);
+      const pass = (overrides: Partial<PlacementInputs> = {}) => machine.step(inputs({ items, hasMoreOlder: true, ...overrides }), fx);
+      const page = (from: number, to: number, now = 0) => {
+        pass({ loadingOlder: true, now });
+        items = [...numbered(from, to), ...items];
+        pass({ now });
+      };
+      return { machine, fx, pass, page };
+    };
+
+    it("reads back past the page and item bounds, hidden, until the row arrives", () => {
+      const { machine, fx, pass, page } = search(900);
+      pass();
+      for (let from = 1900; from >= 1000; from -= 100) page(from, from + 99);
+      expect(fx.loadOlder).toHaveBeenCalledTimes(11);
+      expect(fx.place).not.toHaveBeenCalled();
+      expect(machine.snapshot()).toMatchObject({ visible: false, searching: true });
+      page(900, 999);
+      expect(fx.place.mock.calls).toEqual([[at("900.0", -40)]]);
+    });
+
+    it("opens the tail as soon as the rows reach past where it was", () => {
+      const { fx, pass, page } = search(900);
+      pass();
+      page(901, 1999);
+      expect(fx.loadOlder).toHaveBeenCalledTimes(2);
+      page(800, 899);
+      expect(fx.loadOlder).toHaveBeenCalledTimes(2);
+      expect(fx.place.mock.calls).toEqual([[TAIL]]);
+    });
+
+    it("counts the time bound from the last page that arrived", () => {
+      const { fx, pass, page } = search(900);
+      pass();
+      page(1500, 1999, BOUNDS.timeoutMs - 1);
+      pass({ loadingOlder: true, now: BOUNDS.timeoutMs + 1 });
+      expect(fx.place).not.toHaveBeenCalled();
+      pass({ loadingOlder: true, now: 2 * BOUNDS.timeoutMs });
+      expect(fx.place).toHaveBeenCalledWith(TAIL);
+    });
   });
 
   it("stops at the time bound, cancelling the page in flight", () => {

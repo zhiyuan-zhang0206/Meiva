@@ -14,8 +14,9 @@ The page keys each mounted timeline by agent and scopes its in-memory place
 by page entry plus agent. A reader who left in history returns to their exact
 row and offset. A reader who left at the tail returns to the dock-safe end
 bounded by any unread content. A first visit with unread content uses the same
-placement. Work and detail expansion choices are retained under the same
-identity. A send moves nothing: see [sending and the bottom edge](send-anchor.md).
+placement. Work and detail expansion choices are kept per agent, across a switch
+and a reload ([what a tab keeps per Agent](../../frontend-state/scroll-memory.md#what-a-tab-keeps-per-agent)).
+A send moves nothing: see [sending and the bottom edge](send-anchor.md).
 
 The centered down arrow takes the reader to the current tail ([sending and the
 bottom edge](send-anchor.md)). Older paging

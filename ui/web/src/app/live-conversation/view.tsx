@@ -191,8 +191,8 @@ export function useLiveConversation(
     [questionFeedbacks, scope],
   );
   const pendingQuestions = useMemo(() => {
-    const rows = questions.data ?? [];
-    if (!inFlightQuestionIds?.length) return rows;
+    const rows = questions.data;
+    if (!rows || !inFlightQuestionIds?.length) return rows;
     const hidden = new Set(inFlightQuestionIds);
     return rows.filter((q) => !hidden.has(q.id));
   }, [inFlightQuestionIds, questions.data]);

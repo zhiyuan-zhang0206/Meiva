@@ -13,6 +13,7 @@ import type {
   Quote,
   StepItem,
 } from "@/lib/contracts/types";
+import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
 import { useStore } from "@/lib/state/store";
 import { renderWithProviders } from "@/test-support/render";
 
@@ -25,7 +26,8 @@ const CHILD_AGENT = "0190a000-0000-7000-8000-00000045a333" as AgentUuid;
 
 beforeAll(preloadChatMarkdown);
 beforeEach(() => {
-  useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
+  useStore.setState({ questionDrafts: {} });
+  window.sessionStorage.clear();
 });
 afterEach(cleanup);
 
@@ -366,6 +368,124 @@ describe("UnifiedComposerDock pending arrivals", () => {
     expect(selected()).toBe("dock-tab-questions");
     update({ pendingMessages: queued(1) });
     expect(selected()).toBe("dock-tab-questions");
+  });
+});
+
+describe("UnifiedComposerDock kept view", () => {
+  const visit = (browser: FakeBrowser, props: Partial<UnifiedComposerDockProps>) => {
+    const element = (next: Partial<UnifiedComposerDockProps>) => (
+      <UnifiedComposerDock
+        agentId={AGENT_A}
+        answerQuestions={() => Promise.resolve({ kind: "settled" as const })}
+        onQuestionsSettled={() => undefined}
+        onQuestionsChanged={() => undefined}
+        {...next}
+      />
+    );
+    const view = renderWithProviders(element(props), { browser, wallNow: () => WALL_NOW });
+    return { leave: view.unmount, update: (next: Partial<UnifiedComposerDockProps>) => view.rerender(element({ ...props, ...next })) };
+  };
+  const dockState = () => screen.getByTestId("composer-dock").dataset.composerDock;
+  const selected = () => screen.queryByRole("tab", { selected: true })?.dataset.testid;
+  const loaded = { questions: [], steps: makeSteps(), shells: [makeShell(1)] };
+  const emptySteps = makeSteps({ goal: null, steps: [] });
+
+  it("opens an Agent's dock on the tab it was left on, and leaves the other Agents' docks alone", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, loaded);
+    fireEvent.click(screen.getByTestId("dock-tab-shells"));
+    first.leave();
+
+    const other = visit(browser, { ...loaded, agentId: CHILD_AGENT });
+    expect(dockState()).toBe("closed");
+    other.leave();
+
+    visit(browser, loaded);
+    expect(dockState()).toBe("open");
+    expect(selected()).toBe("dock-tab-shells");
+  });
+
+  it("keeps a dock closed that was closed over open questions", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, { ...loaded, questions: [makeQuestion(1)] });
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    fireEvent.click(screen.getByTestId("composer-dock-toggle"));
+    first.leave();
+
+    visit(browser, { ...loaded, questions: [makeQuestion(1)] });
+    expect(dockState()).toBe("closed");
+  });
+
+  it("opens on Questions for one that was asked while the reader was away", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, { ...loaded, questions: [makeQuestion(1)] });
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    fireEvent.click(screen.getByTestId("composer-dock-toggle"));
+    first.leave();
+
+    const back = visit(browser, { ...loaded, questions: undefined });
+    expect(dockState()).toBe("closed");
+    back.update({ questions: [makeQuestion(1), makeQuestion(2)] });
+    expect(dockState()).toBe("open");
+    expect(selected()).toBe("dock-tab-questions");
+  });
+
+  it("keeps the questions collapsed for an Agent whose questions were collapsed", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, { ...loaded, questions: [makeQuestion(1)] });
+    fireEvent.click(screen.getByTestId("composer-dock-toggle"));
+    first.leave();
+
+    visit(browser, { ...loaded, questions: [makeQuestion(2)] });
+    expect(dockState()).toBe("closed");
+  });
+
+  it("stays closed until the open tab's content has loaded, instead of showing another tab", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, loaded);
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    first.leave();
+
+    const back = visit(browser, { ...loaded, questions: undefined, steps: undefined });
+    expect(dockState()).toBe("closed");
+    back.update({ questions: [] });
+    expect(dockState()).toBe("closed");
+    back.update({ questions: [], steps: makeSteps() });
+    expect(dockState()).toBe("open");
+    expect(selected()).toBe("dock-tab-steps");
+  });
+
+  it("stays closed for later work once everything it showed has ended while away", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, loaded);
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    first.leave();
+
+    const back = visit(browser, { questions: [], steps: emptySteps });
+    expect(screen.queryByTestId("composer-dock")).toBeNull();
+    back.update({ shells: [makeShell(2)] });
+    expect(dockState()).toBe("closed");
+  });
+
+  it("closes a dock that a queued message opened once the queue has drained while away", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, loaded);
+    first.update({ pendingMessages: [makePending({ id: 1 })] });
+    expect(selected()).toBe("dock-tab-pending");
+    first.leave();
+
+    visit(browser, loaded);
+    expect(dockState()).toBe("closed");
+  });
+
+  it("still opens on the activity a click asked for", () => {
+    const browser = fakeBrowser({ session: {} });
+    const first = visit(browser, loaded);
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    first.leave();
+
+    visit(browser, { ...loaded, focusSection: "shells" });
+    expect(selected()).toBe("dock-tab-shells");
   });
 });
 

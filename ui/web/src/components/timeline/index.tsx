@@ -127,7 +127,7 @@ export const TimelineView = memo(function TimelineView({
   const overlaySlackRef = useRef<HTMLDivElement>(null);
   const runwayRef = useRef<HTMLDivElement>(null);
 
-  const { turnOverrides, toggleTurn, overrides, toggleExpanded } = useTimelineExpansion({ scrollMemoryKey, threadKey });
+  const { turnOverrides, toggleTurn, overrides, toggleExpanded } = useTimelineExpansion({ threadKey, reloadRestore });
   const thresholds = useStickyThresholds();
 
   const handlers = useRef<{

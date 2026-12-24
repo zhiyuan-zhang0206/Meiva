@@ -59,10 +59,8 @@ interface UISlice {
   toggleSettingsModal: () => void;
 
   // meiva:note
-  // The question panel's disclosure state and answer drafts survive agent switches in this tab.
+  // The question panel's answer drafts survive agent switches in this tab.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md
-  questionPanelCollapsed: Readonly<Record<string | number, boolean | undefined>>;
-  toggleQuestionPanel: (agentId: string | number) => void;
   questionDrafts: QuestionDrafts;
   setQuestionDraft: (agentId: string | number, questionId: number, draft: QuestionDraft) => void;
   clearQuestionDrafts: (agentId: string | number, questionIds: readonly number[]) => void;
@@ -124,9 +122,6 @@ export const useStore = create<Store>()((set) => ({
         : { settingsModalOpen: true, mobileSidebarOpen: false },
     ),
 
-  questionPanelCollapsed: {},
-  toggleQuestionPanel: (agentId) =>
-    set((s) => ({ questionPanelCollapsed: { ...s.questionPanelCollapsed, [agentId]: !s.questionPanelCollapsed[agentId] } })),
   questionDrafts: {},
   setQuestionDraft: (agentId, questionId, draft) =>
     set((s) => ({ questionDrafts: withDraft(s.questionDrafts, agentId, questionId, draft) })),

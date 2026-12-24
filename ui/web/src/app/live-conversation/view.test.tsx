@@ -222,7 +222,7 @@ describe("useLiveConversation v4 single-track flow", () => {
       act(() => emitFrame?.({ type: "questions_steps", open_question_ids: ids, steps_updated_at: at }));
     await waitFor(() => {
       expect(emitFrame).toBeDefined();
-      expect(conv?.pendingQuestions.map((q) => q.id)).toEqual([1]);
+      expect(conv?.pendingQuestions?.map((q) => q.id)).toEqual([1]);
       expect(conv?.steps).toBeDefined();
     });
 
@@ -232,7 +232,7 @@ describe("useLiveConversation v4 single-track flow", () => {
 
     open = [question(1), question(2)];
     names([1, 2], null);
-    await waitFor(() => expect(conv?.pendingQuestions.map((q) => q.id)).toEqual([1, 2]));
+    await waitFor(() => expect(conv?.pendingQuestions?.map((q) => q.id)).toEqual([1, 2]));
     open = [];
     names([], null);
     await waitFor(() => expect(conv?.pendingQuestions).toEqual([]));
@@ -595,7 +595,7 @@ describe("useLiveConversation in a page that was hidden", () => {
         rows: conv?.items.map((item) => item.payload),
         working: conv?.hasActiveWork,
         stop: conv?.canStop,
-        questions: conv?.pendingQuestions.map(({ id }) => id),
+        questions: conv?.pendingQuestions?.map(({ id }) => id),
       }),
     };
   }
@@ -681,7 +681,7 @@ describe("useLiveConversation optimistic question submission", () => {
       );
     }
 
-    useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
+    useStore.setState({ questionDrafts: {} });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderWithBrowser(
       <PageProvider page={port}>
