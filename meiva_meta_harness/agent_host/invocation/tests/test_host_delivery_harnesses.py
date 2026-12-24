@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import AsyncGenerator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,6 +49,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     observe_faulted_turn,
     observe_meiva_turn,
 )
+from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
@@ -101,6 +102,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         {"HOME": str(root)},
         executable,
         root,
+        tools=HostToolLaunch(root / "sdk.sock", Path(sys.executable), lambda _: nullcontext()),
         meiva_home=Path("/meiva-home"),
         settings=prompt_settings(),
     )
@@ -135,7 +137,8 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
             assert list(read_delivery_batches(conn).values()) == [(first, second)]
         reply = await driver.harness.projection.read_latest_reply(AGENT)
         assert reply is not None
-        assert reply.index("first agy input") < reply.index("second agy input")
+        order = ("Standing context from", "SDK guidance", "first agy input", "second agy input")
+        assert sorted(order, key=reply.index) == list(order)
         assert len((root / "launches").read_text(encoding="utf-8").splitlines()) == 1
     finally:
         stop.set()

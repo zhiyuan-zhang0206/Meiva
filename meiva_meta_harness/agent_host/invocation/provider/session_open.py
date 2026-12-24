@@ -19,7 +19,6 @@ from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import ResumeIdentityMismatchError
 from base.lm.harness.wiring import cli_timezone, open_antigravity_session
 from base.lm.system_note import wrap_system_note
@@ -109,14 +108,12 @@ def provider_instructions(
     return "\n\n".join(parts) or None
 
 
-def agy_sdk_input(
-    entry: HarnessInput, tools: HostToolLaunch | None, *, display_to_user: bool = True
-) -> HarnessInput:
+def agy_sdk_note(tools: HostToolLaunch | None, *, display_to_user: bool = True) -> str | None:
+    """How an Antigravity Agent reaches the SDK: the CLI has no system prompt to put it in."""
     instructions = provider_instructions(tools, display_to_user=display_to_user)
     if instructions is None:
-        return entry
-    note = wrap_system_note(f"SDK guidance from MMH:\n\n{instructions}")
-    return entry.with_lead_text(lambda text: f"{note}\n\n{text}")
+        return None
+    return wrap_system_note(f"SDK guidance from MMH:\n\n{instructions}")
 
 
 def open_host_claude_session(

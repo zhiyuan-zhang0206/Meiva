@@ -26,7 +26,7 @@ built-in Meiva Harness also accepts a caller-authored summary through
 `meiva.self.compact(summary)`; on an external harness that call raises a clear
 error pointing at `/compact`.
 `HARNESS_BILLING` owns billing. Prompt
-profile facts (file tool, prompt tone variant, built-in timeout note) live in
+profile facts (file tool and whether it takes `~`, prompt tone variant, built-in timeout note) live in
 `INPUT_PROFILES` (`base/agents/prompt/profile.py`).
 
 Adapter gates read these typed facts instead of comparing harness names.

@@ -8,15 +8,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 _ADDED_CONTEXT_NOTES = (
-    "Context from MMH",
-    "Timezone from MMH",
-    "Agent id from MMH",
     "Memory from MMH",
-    "Agent memory from MMH",
-    "Inherited memory from MMH",
-    "Notice from MMH (context window ",
-    "Preloaded skills from MMH",
-    "Project skills from MMH",
     "Skill recall from MMH",
     "Harness handoff from MMH",
     "Predecessor letter delivered by MMH",
@@ -27,7 +19,7 @@ _ADDED_CONTEXT_NOTES = (
 def fixture_inbox(sent: str, record: Path | None = None) -> tuple[str, bool]:
     lead = "<system_note>\n"
     tail = "\n</system_note>\n\n"
-    guidance = "Notice from MMH (turn guidance)"
+    guidance = "Standing context from Meiva Meta-Harness (MMH)"
     ruled = (
         record is not None and record.is_file() and guidance in record.read_text(encoding="utf-8")
     )

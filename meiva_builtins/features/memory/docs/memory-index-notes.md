@@ -11,9 +11,9 @@ is one file beside its index, read on demand. The Meta-Harness renders both for 
   `memory_per_agent_inject_enabled` switches it. Over `memory_per_agent_index_max_lines` (0 disables the
   check) the index is still sent whole, with a reminder to trim it.
 
-Each note names its index, its absolute folder and the SDK constant for it. The personal note also says
-where `INHERIT.md` goes. Neither says how relative paths resolve: a claim about that can lead Agents
-to write memory beside their working directory.
+Each names its index, its folder and the SDK constant for
+it. The personal one also says where `INHERIT.md` goes. Neither says how relative paths resolve: a
+claim about that can lead Agents to write memory beside their working directory.
 
 How to write notes is one of the working rules (`composer/guidelines.py`), not part of these notes. It is
 switched by `prompt_memory_behavior_enabled` and left out when both indexes are off.

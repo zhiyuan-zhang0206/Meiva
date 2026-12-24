@@ -116,8 +116,7 @@ _GEMINI_EVIDENCE_CALIBRATION = (
     "identify the claim it changes, and carry forward the findings it leaves intact."
 )
 _GEMINI_FILE_LINKS = (
-    "To show the user an image or file, write a Markdown link to its absolute path, "
-    "`[description](/absolute/path)`: the chat opens it, and an image renders inline. "
+    "The chat opens a file you link, and an image renders inline. "
     "Do not host it on a preview-site URL (`http://<host>:<port>/_preview/...`)."
 )
 
@@ -128,7 +127,7 @@ _VISIBILITY_SYNTAX = (
 )
 
 _INBOUND_MESSAGES = (
-    "Meiva Meta-Harness (MMH) delivers both free human chat and system notes in the user role. "
+    "MMH delivers both free human chat and system notes in the user role. "
     "Free human chat may begin with a timestamp. An MMH system note is enclosed by "
     "<system_note> and </system_note>; its first line identifies what it is and who sent it. "
     "Peer messages, question replies, schedule fires, and MMH platform context use this envelope. "

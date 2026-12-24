@@ -14,6 +14,7 @@ from base.lm.harness import (
     TurnOrigin,
     TurnStarted,
 )
+from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.transcript.record_file import RecordFile
 from base.lm.system_note import context_window_key, context_window_note, wrap_system_note
 from meiva_meta_harness.agent_host.invocation.provider.context_window import (
@@ -32,7 +33,7 @@ def test_agy_checkpoint_has_one_identity_across_transcript_views(tmp_path: Path)
     logs.mkdir(parents=True)
     lite, full = logs / "transcript.jsonl", logs / "transcript_full.jsonl"
     checkpoint: dict[str, object] = {"step_index": 7, "type": "CHECKPOINT", "status": "DONE"}
-    context = context_window_note(1, "Standing context")
+    context = context_window_note("Standing context")
     delivered: dict[str, object] = {
         "step_index": 8,
         "type": "USER_INPUT",
@@ -53,6 +54,81 @@ def test_agy_checkpoint_has_one_identity_across_transcript_views(tmp_path: Path)
 
     _write(full, checkpoint, delivered, {**checkpoint, "step_index": 10})
     assert record.agy_pending(tmp_path, "conv") == 10
+
+
+def _claude_rows(note: str) -> tuple[dict[str, object], ...]:
+    row: dict[str, object] = {"sessionId": "s", "timestamp": "2026-12-24T00:00:00Z"}
+    return (
+        {**row, "type": "system", "subtype": "compact_boundary", "uuid": "b"},
+        {**row, "type": "user", "uuid": "u", "message": {"role": "user", "content": note}},
+    )
+
+
+def _codex_rows(note: str) -> tuple[dict[str, object], ...]:
+    stamp = "2026-12-24T00:00:00Z"
+    completed: dict[str, object] = {
+        "type": "item_completed",
+        "thread_id": "s",
+        "turn_id": "turn",
+        "started_at_ms": 1,
+        "completed_at_ms": 2,
+        "item": {
+            "type": "UserMessage",
+            "id": "i",
+            "client_id": "key",
+            "content": [{"type": "text", "text": note}],
+        },
+    }
+    return (
+        {"timestamp": stamp, "type": "compacted", "payload": {"message": ""}},
+        {"timestamp": stamp, "type": "event_msg", "payload": completed},
+    )
+
+
+def _agy_rows(note: str) -> tuple[dict[str, object], ...]:
+    request = f"<USER_REQUEST>\n{note}\n</USER_REQUEST>"
+    return (
+        {"step_index": 1, "type": "CHECKPOINT", "status": "DONE"},
+        {"step_index": 2, "type": "USER_INPUT", "status": "DONE", "content": request},
+    )
+
+
+# meiva:note
+# A session keeps the headings it was given. After an update its record must still say that the window
+# compacted last has its context, whichever version wrote it and in each provider's own format.
+@pytest.mark.parametrize(
+    "note",
+    [
+        context_window_note("Standing context"),
+        wrap_system_note("Notice from MMH (context window 1)\n\nStanding context"),
+        wrap_system_note("Notice from MMH (turn guidance):\n\nStanding context"),
+    ],
+)
+def test_a_recorded_note_answers_the_compaction_before_it(tmp_path: Path, note: str) -> None:
+    sessions = tmp_path / "sessions/2026/12/24"
+    logs = tmp_path / ".gemini/antigravity-cli/brain/s/.system_generated/logs"
+    records = (
+        (project_record_path(tmp_path, tmp_path, "s"), _claude_rows(note)),
+        (sessions / "rollout-2026-12-24T00-00-00-s.jsonl", _codex_rows(note)),
+        (logs / "transcript.jsonl", _agy_rows(note)),
+    )
+
+    def due() -> list[bool]:
+        record = WindowRecord()
+        boundaries = (
+            record.claude_pending(tmp_path, tmp_path, "s"),
+            record.codex_pending(tmp_path, "s"),
+            record.agy_pending(tmp_path, "s"),
+        )
+        return [boundary is not None for boundary in boundaries]
+
+    for path, rows in records:
+        path.parent.mkdir(parents=True)
+        _write(path, rows[0])
+    assert due() == [True, True, True]
+    for path, rows in records:
+        _write(path, *rows)
+    assert due() == [False, False, False]
 
 
 def test_agy_pending_compaction_uses_lite_view_if_full_disappears(tmp_path: Path) -> None:
@@ -88,7 +164,7 @@ async def test_accepted_window_is_remembered_until_the_record_catches_up(
         return boundary
 
     async def render(revision: int) -> str:
-        return context_window_note(revision, "Standing context")
+        return context_window_note("Standing context")
 
     async def prepare(window: ContextWindow, entry: HarnessInput) -> HarnessInput:
         found = await window.check(pending)
@@ -130,7 +206,7 @@ class _Turns:
 
     async def prepare(self, key: str) -> str:
         async def render(revision: int) -> str:
-            return context_window_note(revision, "Standing context")
+            return context_window_note("Standing context")
 
         async def boundary() -> int | None:
             return None

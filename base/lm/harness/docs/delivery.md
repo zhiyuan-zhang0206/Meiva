@@ -14,8 +14,8 @@ that message's images right behind it, the synthetic hints first and the hook no
 `HarnessInput.of(key, text, images)` is the single-message shape (one text block, then the images). The
 type and the base64 are validated when the value is built, and a batch must have unique keys.
 `HarnessInput.text` (the text blocks joined by a blank line) and `.images` are the flattened views.
-What rides in front of the first message (the handoff, the compaction reminder) is added to the first
-text block (`with_lead_text`). Claude Code takes the blocks as the `content` of one user message
+What rides in front of the first message (the standing context, the handoff) is part of the first
+text block. Claude Code takes the blocks as the `content` of one user message
 (a single text block is sent as a plain string), Codex as the items of one `input` array; both were
 recorded accepting several text blocks and alternating images with the echo (`uuid` / `clientId`)
 arriving as usual. Antigravity sends the blocks

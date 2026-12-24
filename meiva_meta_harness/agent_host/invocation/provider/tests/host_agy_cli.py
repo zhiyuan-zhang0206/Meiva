@@ -169,7 +169,7 @@ def _background(record: Path, release: Path) -> None:
 def _visibility_prefix(text: str, rows: list[str]) -> str:
     # Restore the fixture model's standing rule from the retained session transcript.
     ruled = "MEIVA_DISPLAY_TO_USER" in text or any(
-        "Notice from MMH (turn guidance)" in row for row in rows
+        "Standing context from Meiva Meta-Harness (MMH)" in row for row in rows
     )
     return "MEIVA_DISPLAY_TO_USER\n" if ruled else ""
 

@@ -9,9 +9,19 @@ decides how the text reaches its harness. Reasons:
 
 ## Standing context
 
-`standing.py:standing_notes` renders, in this order: turn guidance, working rules (`guidelines.py`,
-one `prompt_*_enabled` switch per section), timezone, shared memory index, Agent id and workspace,
-personal memory index, inherited memory, preloaded skills, project skills.
+`standing.py:window_note` renders one `<system_note>` with a heading per section, in this order: working
+rules (`guidelines.py`, one `prompt_*_enabled` switch per section), sharing files, timezone, shared
+memory index, Agent id and workspace, personal memory index, inherited memory, preloaded skills, project
+skills.
+
+The paths of memory and of the workspace go through `base/agents/prompt/profile.py:display_path`. It
+writes `~` for the user's home directory, or the full path for a harness whose file tool refuses `~`
+(`InputProfile.file_tool_expands_home`; Antigravity).
+
+Its first line spells out Meiva Meta-Harness (MMH). A window that follows a compaction gets the same
+sections and one sentence that says why.
+Recall depends on the input, so each of its notes stays a `<system_note>` of its own. Antigravity has no
+system prompt for the SDK guidance and gets it as a note after the standing context.
 
 - **Memory indexes** (`memory_notes.py`): the whole `MEMORY.md` of shared and of personal memory;
   `memory_index_inject_enabled` and `memory_per_agent_inject_enabled` switch them. A personal index
@@ -24,6 +34,12 @@ personal memory index, inherited memory, preloaded skills, project skills.
 `provider/context_window.py:ContextWindow` decides when it is due: on the first input of a fresh
 session, and after every compaction. It counts as delivered when the harness accepts the input that
 carries it.
+
+After a Host restart the session's own record answers whether the window has it:
+`base/lm/system_note.py:has_standing_context` recognizes the first line. A record is never rewritten, so
+the headings of earlier versions stay recognized: a session opened before an update is not told
+everything again. A note steered into a Codex turn is known by its input key alone
+(`is_context_window_key`), so a Host of another version can still check that turn.
 
 ### After a compaction
 
