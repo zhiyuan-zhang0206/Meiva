@@ -482,20 +482,23 @@ async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) ->
         inbox_id = host.accept("usage fixture")
         turn = await _wait_turn(host.writes, inbox_id)
         assert turn.status is ProjectedTurnStatus.COMPLETED
-        with AGENT_DB.read(
-            host.writes.node.agent_state_dir / str(AGENT) / "agent.db",
-            timeout_s=2,
-        ) as conn:
-            row = object_of(
-                conn.execute(
-                    "SELECT SUM(tokens_in), SUM(calls) FROM host_llm_usage_ledger"
-                ).fetchone
-            )
-        match row:
-            case (int() as used, int() as calls):
-                assert used > 0 and calls > 0
-            case _:
-                raise AssertionError("The turn did not write canonical usage")
+        for _ in range(250):  # The usage is booked after the turn is recorded.
+            with AGENT_DB.read(
+                host.writes.node.agent_state_dir / str(AGENT) / "agent.db",
+                timeout_s=2,
+            ) as conn:
+                row = object_of(
+                    conn.execute(
+                        "SELECT SUM(tokens_in), SUM(calls) FROM host_llm_usage_ledger"
+                    ).fetchone
+                )
+            match row:
+                case (int() as used, int() as calls):
+                    assert used > 0 and calls > 0
+                    return
+                case _:
+                    await asyncio.sleep(0.02)
+        pytest.fail("The turn did not write canonical usage")
 
 
 def _booked_calls(writes: HostLocalWrites) -> Sequence[object]:
