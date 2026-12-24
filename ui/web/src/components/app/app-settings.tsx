@@ -3,6 +3,7 @@
 import { Smartphone } from "lucide-react";
 import { useState } from "react";
 
+import { AppNotice } from "@/components/ui/app-notice";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_COL } from "@/lib/layout/layout";
@@ -45,15 +46,7 @@ export function AppUpdateBanner() {
   const update = bridge?.update;
   if (!update) return null;
   return (
-    <div
-      role="region"
-      aria-label="App update"
-      data-meiva-app="update-banner"
-      className={cn(
-        "shrink-0 items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2 text-sm text-foreground",
-        FLEX,
-      )}
-    >
+    <AppNotice role="region" aria-label="App update" data-meiva-app="update-banner">
       <span>{update.text}</span>
       <div className={cn("shrink-0 items-center gap-2", FLEX)}>
         <Button
@@ -67,6 +60,6 @@ export function AppUpdateBanner() {
           Later
         </Button>
       </div>
-    </div>
+    </AppNotice>
   );
 }
