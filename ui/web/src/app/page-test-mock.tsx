@@ -121,12 +121,13 @@ export function HeaderBarMock({ label, children, maxWidthCss, pinnedRight, sideb
   );
 }
 
-export function TimelineViewMock({ turnActive, maxWidthCss, items }: ComponentProps<typeof TimelineViewComponent>) {
+export function TimelineViewMock({ turnActive, maxWidthCss, items, bottomOverlayHeight }: ComponentProps<typeof TimelineViewComponent>) {
   return (
     <div
       data-testid="timeline"
       data-turn-active={turnActive ? "1" : "0"}
       data-item-count={items.length}
+      data-bottom-overlay={bottomOverlayHeight}
       style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
     />
   );
