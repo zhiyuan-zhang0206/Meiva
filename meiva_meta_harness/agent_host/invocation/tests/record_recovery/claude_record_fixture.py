@@ -202,13 +202,18 @@ def record_path(config: HostHarnessConfig) -> Path:
 
 def accept_batch(writes: HostLocalWrites, request: InboundRequest) -> tuple[int, str]:
     inbox_id = writes.accept(request).receipt.inbox_id
+    return inbox_id, take_batch(writes, inbox_id)
+
+
+def take_batch(writes: HostLocalWrites, inbox_id: int) -> str:
+    """The key of the turn that takes this message."""
     key = combined_input_key(AGENT, [inbox_id])
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         record_delivery_batch(
             conn, key, [inbox_id], agent=AGENT, created_at=record_time().isoformat()
         )
         _ = TimelineStoreV4().mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
-    return inbox_id, key
+    return key
 
 
 def said(writes: HostLocalWrites, *, unread: bool = False) -> list[str]:

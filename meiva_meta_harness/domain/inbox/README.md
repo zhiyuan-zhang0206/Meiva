@@ -9,6 +9,7 @@ it was received. The row is the receipt.
   decisions.
 - [`sqlite_store.py`](sqlite_store.py): the SQLite side: inserting an inbound
   (`insert_inbound`), replay lookup, and reading inbox facts.
+- [`awaited_reply.py`](awaited_reply.py): whether the user waits for an answer to a message.
 - [`attention/`](attention/README.md): measures where the user's attention goes.
 
 Delivery of pending rows into turns lives in the

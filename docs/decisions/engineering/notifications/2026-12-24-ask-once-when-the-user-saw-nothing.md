@@ -18,6 +18,10 @@ the timeline: only then is it known that no later turn runs or stands in the rec
 The request comes from the system, so the turn that answers it is never asked again. The text
 allows silence when the user wanted no reply.
 
+Only a user who wrote something waits for an answer: a message, or a question answered with words. An
+answer that only picks options or skips asks for nothing back, so its inbox row is marked with
+`"awaits_reply": false` and the Host does not ask. A command such as `/compact` is no message at all.
+
 The check replaces the Meiva Harness's own correction inside the turn. One rule in the Host
 serves all four harnesses.
 

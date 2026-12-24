@@ -18,7 +18,7 @@ from base.agents.messages.reply_intent import (
     REPLY_INVISIBLE_RESEND,
     REPLY_VISIBILITY_RESEND,
 )
-from base.api_contracts.conversation.ask import parse_ask_items
+from base.api_contracts.conversation.ask import AnswerQuestions, parse_ask_items
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.jsonl import CommittedInput, CommittedTurn, TurnRef, input_uuid
 from base.api_contracts.harness.values import TimelineItem
@@ -28,6 +28,7 @@ from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
+    ResolvedQuestions,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import (
     catch_up_timeline,
@@ -42,7 +43,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
 )
-from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
+from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 
 from .claude_record_fixture import (
     AGENT,
@@ -57,6 +58,7 @@ from .claude_record_fixture import (
     record_time,
     recover,
     said,
+    take_batch,
     write_turn,
 )
 
@@ -190,6 +192,70 @@ async def test_a_question_of_an_earlier_turn_answers_nothing(tmp_path: Path) -> 
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone.", at=later)
     _ = await recover(writes, config)
     assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
+
+
+_CHOICE: dict[str, object] = {"title": "Which?", "type": "single_select", "options": ["A", "B"]}
+_TEXT: dict[str, object] = {"title": "Why?"}
+
+
+@pytest.mark.parametrize("closing", [f"{HIDE_FROM_USER}\nDone.", "Done."])
+@pytest.mark.parametrize(
+    ("questions", "replies", "waits"),
+    [
+        ([_CHOICE], ["1"], False),
+        ([_CHOICE], [None], False),
+        ([_TEXT], [None], False),
+        ([_CHOICE, _CHOICE], ["1", None], False),
+        ([_CHOICE], ["1\nComment: why not B?"], True),
+        ([_TEXT], ["What does it cost?"], True),
+        ([_CHOICE, _TEXT], ["1", "What does it cost?"], True),
+        ([_TEXT, _CHOICE], ["What does it cost?", None], True),
+    ],
+)
+async def test_an_answered_question_awaits_a_reply_only_when_the_user_wrote_something(
+    tmp_path: Path,
+    questions: list[dict[str, object]],
+    replies: list[str | None],
+    waits: bool,
+    closing: str,
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    asked = HostQuestions(writes, system_clock().now)
+    ids = asked.ask(AGENT, parse_ask_items(questions), OperationKey("ask"), lambda _conn: None).ids
+    results = [
+        {"id": identifier} if reply is None else {"id": identifier, "reply": reply}
+        for identifier, reply in zip(ids, replies, strict=True)
+    ]
+    answered = asked.answer(
+        AGENT,
+        AnswerQuestions.model_validate({"expected_ids": ids, "results": results}),
+        OperationKey("answer"),
+        OriginPrincipal("user:fixture"),
+    )
+    assert isinstance(answered, ResolvedQuestions)
+    key = take_batch(writes, answered.inbox_id)
+    later = system_clock().now() + timedelta(minutes=1)
+    _write_narrated_turn(record_path(config), key, closing, at=later)
+    _ = await recover(writes, config)
+    assert len(_requests(writes)) == int(waits)
+
+
+async def test_a_turn_that_took_no_message_is_not_asked(tmp_path: Path) -> None:
+    """A command such as `/compact` runs in the session and is no message in the inbox."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    _, key = accept_batch(writes, from_user("Q"))
+    write_turn(record_path(config), key, "Q")
+    write_turn(
+        record_path(config),
+        "a command",
+        "/compact",
+        marker=f"{HIDE_FROM_USER}\n",
+        at=record_time() + timedelta(minutes=5),
+    )
+    _ = await recover(writes, config)
+    assert _requests(writes) == []
 
 
 async def test_a_turn_that_another_one_follows_in_the_record_is_not_asked(tmp_path: Path) -> None:

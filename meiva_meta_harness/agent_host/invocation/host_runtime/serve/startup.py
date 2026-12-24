@@ -11,7 +11,6 @@ from functools import partial
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.messages.envelope import sender_class
 from base.agents.messages.reply_intent import REPLY_INVISIBLE_RESEND, REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock import Clock
@@ -19,7 +18,6 @@ from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     inbound_received_at,
-    inbound_source,
     require_host_runner,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
@@ -69,6 +67,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import
     open_rows,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import record_projection_gap
+from meiva_meta_harness.domain.inbox.awaited_reply import awaits_reply
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -195,7 +194,7 @@ def _commit_projection(
         if (
             evidence.fault is not None
             and not isinstance(shown, NotShown)
-            and not _user_inputs(conn, agent, shown)
+            and not _awaited_inputs(conn, agent, shown)
         ):
             _ = mark_published(conn, shown)
     return ProjectedCommit(observation, members)
@@ -250,8 +249,8 @@ def _correct_reply(
         )
 
 
-def _user_inputs(conn: Connection, agent: UUID, turn: ProjectedTurn) -> list[HostInboundFact]:
-    """The messages of the user that the turn took."""
+def _awaited_inputs(conn: Connection, agent: UUID, turn: ProjectedTurn) -> list[HostInboundFact]:
+    """The messages the turn took that the user waits for an answer to."""
     inputs = (
         read_inbound_fact(conn, agent, inbox_id)
         for inbox_id in read_projected_turn_inputs(conn, turn.turn_key)
@@ -259,7 +258,7 @@ def _user_inputs(conn: Connection, agent: UUID, turn: ProjectedTurn) -> list[Hos
     return [
         inbound
         for inbound in inputs
-        if inbound is not None and sender_class(inbound_source(inbound)) == "user"
+        if inbound is not None and awaits_reply(inbound.kind, inbound.payload_json)
     ]
 
 
@@ -268,7 +267,7 @@ def _stage_correction(
 ) -> bool:
     """Whether the Agent is asked now. The request itself comes from the system, so the turn that
     answers it is never asked again."""
-    waiting = _user_inputs(conn, agent, turn)
+    waiting = _awaited_inputs(conn, agent, turn)
     # Nobody waits for the reply of a turn that a later one already followed.
     if not waiting or has_later_turn(conn, turn):
         return False
