@@ -109,7 +109,7 @@ export function AttentionMark({ question, label }: { question: boolean; label: s
       data-testid={question ? "attention-question" : "attention-bar"}
       className={cn(
         ATTENTION_CLASS,
-        question ? "right-[4.25px] w-2.5 text-center font-sans text-[18px] font-bold leading-none text-meiva-sunset-orange" : "right-[8px] h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange",
+        question ? "right-1 w-2.5 scale-y-110 text-center font-sans text-[14px] leading-none text-meiva-sunset-orange" : "right-[8px] h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange",
       )}
     >
       {question ? "?" : null}
