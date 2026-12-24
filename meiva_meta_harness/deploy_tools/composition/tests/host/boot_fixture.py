@@ -11,7 +11,7 @@ from types import MappingProxyType
 import httpx
 import pytest
 
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig, NodeConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import NodeConfig
 from meiva_meta_harness.deploy_tools.composition.tests.watched_host import (
     assert_opened_off_the_loop,
     watched_host,
@@ -22,7 +22,7 @@ TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
 CODEX_MODELS = {"gpt-6.3-astra": ("high", "xhigh"), "gpt-6.2-sol": ("low", "high")}
 
 
-def write_bootstrap(path: Path, config: HostConfig) -> None:
+def write_bootstrap(path: Path, config: NodeConfig) -> None:
     bootstrap = config.model_dump_json(include=set(NodeConfig.model_fields))
     _ = path.write_text(bootstrap, encoding="utf-8")
 

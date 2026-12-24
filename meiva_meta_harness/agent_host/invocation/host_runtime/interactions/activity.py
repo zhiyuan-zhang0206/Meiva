@@ -30,7 +30,7 @@ from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-from ..config import HostConfig
+from ..config import NodeConfig
 from ..host_db import (
     HostAttentionService,
     discard_prior_subscription_accounts,
@@ -418,7 +418,7 @@ def prepare_host_balances(home: Path, local_node: str, *, darwin: bool) -> HostB
 
 def prepare_usage_services(
     host_db: Path,
-    config: HostConfig,
+    config: NodeConfig,
     home: Path,
     writes: HostLocalWrites,
     alias_for: Callable[[UUID], int | None],

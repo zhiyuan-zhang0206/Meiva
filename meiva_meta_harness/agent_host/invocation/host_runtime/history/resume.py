@@ -12,7 +12,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     latest_projected_turn,
 )
 
-from ..config import AgentConfig, HostConfig, require_external_directory
+from ..config import AgentConfig, NodeConfig, require_external_directory
 
 
 class ResumeEvidenceError(ValueError): ...
@@ -21,7 +21,7 @@ class ResumeEvidenceError(ValueError): ...
 def verify_startup_session(
     connection: Connection | None,
     entry: AgentConfig,
-    config: HostConfig,
+    config: NodeConfig,
     *,
     home: Path,
     user_home: Path,
@@ -49,7 +49,7 @@ def verify_startup_session(
 def _verify_existing_session(
     connection: Connection,
     entry: AgentConfig,
-    config: HostConfig,
+    config: NodeConfig,
     *,
     home: Path,
     user_home: Path,
@@ -86,7 +86,7 @@ def _resume_anchor(
 
 
 def _require_record_paths(
-    entry: AgentConfig, config: HostConfig, *, home: Path, user_home: Path
+    entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
 ) -> None:
     _, provider = config.provider_for(entry, user_home=user_home)
     _ = require_external_directory(entry.workspace, home=home)
@@ -96,7 +96,7 @@ def _require_record_paths(
 def _verify_completed(
     turn: ProjectedTurn,
     entry: AgentConfig,
-    config: HostConfig,
+    config: NodeConfig,
     *,
     home: Path,
     user_home: Path,

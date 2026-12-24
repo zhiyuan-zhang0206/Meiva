@@ -36,8 +36,8 @@ from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from .config import (
     AgentConfig,
     ChatBirthConfig,
-    HostConfig,
     MeivaHarnessProfile,
+    NodeConfig,
     StrictJSON,
     read_bootstrap_config,
     read_config,
@@ -103,11 +103,7 @@ def configure_birth(
             workspace_root=workspace_root,
             model=request.model,
         )
-        try:
-            registry.register(prepared.entry)
-        except BaseException:
-            _discard_birth_workspace(prepared.workspace)
-            raise
+        _ = _register_birth(registry, prepared)
     finally:
         lock.close()
     return BirthReceipt(workspace=prepared.workspace, agent=prepared.agent)
@@ -126,6 +122,34 @@ def _prepare_configured_birth(
         _discard_birth_workspace(workspace)
         raise
     return PreparedBirth(agent, workspace, entry)
+
+
+type BindSession = Callable[[Connection, UUID], None]
+
+
+def _register_birth(
+    registry: HostRegistry, prepared: PreparedBirth, bind: BindSession | None = None
+) -> AgentConfig:
+    """Commit the new Agent, or discard its workspace if surely nothing was committed. A COMMIT that
+    raises may have reached the file, and then the Agent exists and works in that directory."""
+    committing = False
+    try:
+        with registry.write() as conn:
+            registry.register_in(conn, prepared.entry)
+            if bind is not None:
+                bind(conn, prepared.agent)
+            committing = True
+    except BaseException:
+        if committing:
+            _log.exception(
+                "The birth of Agent %s may be committed; its workspace %s stays",
+                prepared.agent,
+                prepared.workspace,
+            )
+        else:
+            _discard_birth_workspace(prepared.workspace)
+        raise
+    return prepared.entry
 
 
 def _managed_entry(
@@ -214,7 +238,7 @@ def fresh_agent(clock: Clock) -> UUID:
 
 @dataclass(frozen=True, slots=True)
 class ManagedBirthState:
-    config: HostConfig
+    config: NodeConfig
     profiles: tuple[ChatBirthConfig, ...]
     registry: HostRegistry
 
@@ -234,7 +258,7 @@ class ManagedBirthState:
 
 
 def prepare_managed_birth(
-    config: HostConfig,
+    config: NodeConfig,
     *,
     registry: HostRegistry,
     meiva_home: Path,
@@ -245,9 +269,6 @@ def prepare_managed_birth(
     if not profiles:
         return None
     return ManagedBirthState(config, profiles, registry)
-
-
-type BindSession = Callable[[Connection, UUID], None]
 
 
 class ManagedBirthService:
@@ -431,15 +452,6 @@ class ManagedBirthService:
             runner=Runner.BRIDGE,
         )
 
-    def _commit_prepared(
-        self, prepared: PreparedBirth, bind: BindSession | None = None
-    ) -> AgentConfig:
-        with self._state.registry.write() as conn:
-            self._state.registry.register_in(conn, prepared.entry)
-            if bind is not None:
-                bind(conn, prepared.agent)
-        return prepared.entry
-
     async def _run_serialized_birth[T](self, commit: Callable[[], Awaitable[T]]) -> T:
         async def outcome() -> T | Exception:
             try:
@@ -461,23 +473,15 @@ class ManagedBirthService:
                 raise result
             return result
 
-    def _prepare_and_commit(
-        self, prepare: Callable[[], PreparedBirth], bind: BindSession | None
-    ) -> AgentConfig:
-        prepared = prepare()
-        try:
-            return self._commit_prepared(prepared, bind)
-        except BaseException:
-            _discard_birth_workspace(prepared.workspace)
-            raise
-
     async def _commit_prepared_birth(
         self,
         prepare: Callable[[], PreparedBirth],
         bind: BindSession | None = None,
     ) -> tuple[AgentConfig, int | None]:
         """Register the new Agent and name it when this host can; a birth never waits."""
-        entry = await asyncio.to_thread(self._prepare_and_commit, prepare, bind)
+        entry = await asyncio.to_thread(
+            lambda: _register_birth(self._state.registry, prepare(), bind)
+        )
         await self._register(entry)
         if not entry.display_to_user:
             return entry, self._fleet.alias(entry.agent)

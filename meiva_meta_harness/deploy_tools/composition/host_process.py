@@ -8,7 +8,6 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.host.health import HOST_NAME
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
@@ -45,7 +44,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.cap
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import NodeConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
@@ -361,7 +360,7 @@ async def serve_host(
             turn_start=inherited_link.request_fill,
         )
         provider_roster.update(
-            {entry.agent: entry.harness for entry in config.agents if entry.agent in client_run}
+            {agent: local.registry.agents[agent].harness for agent in client_run}
         )
         await _run_live_services(
             home,
@@ -400,36 +399,6 @@ def _opened_beside(home: Path, local: PreparedHost) -> dict[str, Callable[[], No
     token = partial(check_local_mcp_token, home, identity.mint_secret, identity.local_token)
     checks = {"skills": local.skills.check, "local sessions": token}
     return checks if managed is None else {**checks, "new Agents": managed.check}
-
-
-def bridge_model_persister(
-    registry: HostRegistry,
-    models: dict[UUID, LiveHostModel],
-) -> Callable[[UUID, str | None, str | None], bool]:
-    """Records the model a Bridge session says it runs on, and says whether that is new."""
-
-    def persist(agent: UUID, model: str | None, reasoning_effort: str | None) -> bool:
-        if model is None and reasoning_effort is None:
-            return False
-        current = models.get(agent)
-        persisted = False
-        updated = registry.update_model(agent, model=model, reasoning_effort=reasoning_effort)
-        if updated is not None:
-            persisted, next_model, next_effort = updated
-        else:
-            next_model = (
-                model if model is not None else (None if current is None else current.model)
-            )
-            next_effort = reasoning_effort
-        mem_changed = False
-        if next_model is not None and next_model.strip() and len(next_model) <= 256:
-            live = LiveHostModel(model=next_model, reasoning_effort=next_effort)
-            if current != live:
-                models[agent] = live
-                mem_changed = True
-        return persisted or mem_changed
-
-    return persist
 
 
 def _schedule_engine(
@@ -523,7 +492,7 @@ async def _run_live_services(
             provider_roster,
             fleet.alias,
             schedule_work,
-            harness.models,
+            registry.view(harness.live_model),
             worker_identities,
             shells.active_counts,
             shells.active_rows,
@@ -579,7 +548,7 @@ async def _run_live_services(
             hub=clients.signals.hub,
             bridge_identity=clients.identity,
             bridge_prices=usage.usage_ledger.prices,
-            on_bridge_model=bridge_model_persister(registry, harness.models),
+            on_bridge_model=registry.update_model,
             writes=writes,
             provider_roster=provider_roster,
             entries=registry.agents,
@@ -661,7 +630,7 @@ async def _run_live_services(
             linked_files=process.linked_files,
             questions=HostQuestions(writes, process.clock.now),
             steps=HostSteps(writes, process.clock.now),
-            models=harness.models,
+            models=registry.view(harness.live_model),
             usage_activity=usage.query_activity,
             on_user_send=usage.activity.attention.record_user_send,
             commands=HostCommands(home=process.homes.meiva_home),
@@ -920,7 +889,7 @@ def _balance_offers(balances: LocalSubscriptionBalances) -> tuple[BalanceOffer, 
 
 
 def _host_status(
-    config: HostConfig,
+    config: NodeConfig,
     peer: HostStatusPeer | None,
     balances: LocalSubscriptionBalances,
     known_hosts: frozenset[str],

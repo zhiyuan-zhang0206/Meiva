@@ -153,7 +153,7 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_inbox_message_
         await _until(lambda: _column(database(sender), _PROJECTED) != [])
 
     # What the previous release still held when it stopped.
-    writes = birth_writer(request, config)
+    writes = birth_writer(request)
     for principal, key, kind, content in (
         (f"user:{writes.node.cluster_id}", _user_key(2), InboxKind.USER, _UNREAD_USER),
         (f"agent:{receiver}", "peer-unread", InboxKind.PEER, _UNREAD_PEER),

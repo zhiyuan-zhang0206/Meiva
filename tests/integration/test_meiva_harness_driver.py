@@ -203,8 +203,10 @@ def _config(
         encoding="utf-8",
     )
     credentials_file.chmod(0o600)
+    config = _node_config(home, thread_id=thread_id, enable_sdk=enable_sdk)
     built = meiva_harness_configs(
-        _node_config(home, thread_id=thread_id, enable_sdk=enable_sdk),
+        config,
+        config.agents,
         homes=homes,
         environment=environment,
         credentials_uid=os.geteuid(),

@@ -25,7 +25,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    HostConfig,
+    NodeConfig,
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
@@ -35,7 +35,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
+    agent_row,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
     user_worker_identities,
 )
@@ -103,9 +105,9 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     tmp_path: Path, kind: BackgroundKind, field: str
 ) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     identities = user_worker_identities(state.registry, roster, lambda entry: entry.model)
 
@@ -238,9 +240,9 @@ async def _assert_no_active_workers(relay: UserRelay) -> None:
 
 async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     turns = RecordedTurns()
     activity = UserActivity(
@@ -278,9 +280,9 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
 
 async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Path) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     _ = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     births = {parent.agent: "Born"}.get
     activity = UserActivity(
         writes,
@@ -317,9 +319,9 @@ async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Pat
 
 async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(tmp_path: Path) -> None:
     request, parent, state, _now = _managed_worker_fixture(tmp_path)
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     _ = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     activity = UserActivity(
         writes,
         {parent.agent: parent.harness},
@@ -438,11 +440,14 @@ def _birth_selection_config(
     parent_harness: Harness,
     *,
     enable_antigravity: bool = True,
-) -> HostConfig:
+) -> NodeConfig:
+    """The node as the parent's Host has it, once the parent runs on `parent_harness`."""
+    with original.registry.write() as conn:
+        entry = parent.model_copy(update={"harness": parent_harness})
+        _ = upsert_rows(conn, [agent_row(entry)])
     executable = Path("/usr/bin/false").resolve()
     return original.config.model_copy(
         update={
-            "agents": [parent.model_copy(update={"harness": parent_harness})],
             "claude": executable,
             "codex": executable,
             "antigravity": executable if enable_antigravity else None,
@@ -492,13 +497,11 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         parent_harness,
         enable_antigravity=enable_antigravity,
     )
-    state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), meiva_home=request.home
-    )
+    state = prepare_managed_birth(config, registry=original.registry, meiva_home=request.home)
     assert state is not None
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -537,13 +540,11 @@ async def test_birth_supports_grandchild_and_external_caller(
 ) -> None:
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
-    state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), meiva_home=request.home
-    )
+    state = prepare_managed_birth(config, registry=original.registry, meiva_home=request.home)
     assert state is not None
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     ids = iter(
         (
             _BIRTH_AGENT,
@@ -612,9 +613,9 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     )
 
     request, parent, state, now = _managed_worker_fixture(tmp_path)
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     roster = {parent.agent: Harness.ANTIGRAVITY}
     identities = user_worker_identities(state.registry, roster, lambda entry: entry.model)
     shells = HostShells(writes, request.home, lambda: now)

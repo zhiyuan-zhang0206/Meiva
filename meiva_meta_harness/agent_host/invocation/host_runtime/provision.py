@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.db.sqlite.schema import SchemaVersionError, discard_uninstalled
@@ -16,8 +17,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites,
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
-from .config import AgentConfig, HostConfig, reject_protected_state, require_external_directory
+from .config import AgentConfig, NodeConfig, reject_protected_state, require_external_directory
 from .history.resume import ResumeEvidenceError, verify_startup_session
+from .registry.host_registry import HostRegistry
 
 _log = logging.getLogger(__name__)
 # A stopped or hung harness takes about five seconds to end, all of it waiting. Stopped one after the
@@ -43,20 +45,24 @@ def _leave_out(writes: HostLocalWrites, agent: UUID, why: NotStarted) -> None:
 
 def provision(
     writes: HostLocalWrites,
-    config: HostConfig,
+    config: NodeConfig,
+    registry: HostRegistry,
     *,
     home: Path,
     user_home: Path,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
+    resume: Callable[[AgentConfig], AgentConfig] = lambda entry: entry,
     switched: frozenset[UUID] = frozenset(),
 ) -> ProvisionedHost:
     """Start each Agent of the registry on its own: whatever is wrong with one leaves that one out,
-    with the reason in `writes.unstarted`."""
+    with the reason in `writes.unstarted`. `resume` gives an entry on the harness its next session
+    opens on."""
     active: set[UUID] = set()
-    for entry in _free_agents(writes, config):
+    agents = tuple(map(resume, registry.agents.values()))
+    for entry in _free_agents(writes, agents):
         other_workspaces = tuple(
             other.workspace
-            for other in config.agents
+            for other in agents
             if other.agent != entry.agent and other.runner is not Runner.CLOUD
         )
         try:
@@ -64,6 +70,7 @@ def provision(
                 writes,
                 entry,
                 config,
+                registry,
                 home=home,
                 user_home=user_home,
                 other_workspaces=other_workspaces,
@@ -79,9 +86,7 @@ def provision(
         active.add(entry.agent)
     run_by = {
         runner: frozenset(
-            entry.agent
-            for entry in config.agents
-            if entry.agent in active and entry.runner is runner
+            entry.agent for entry in agents if entry.agent in active and entry.runner is runner
         )
         for runner in Runner
     }
@@ -177,7 +182,8 @@ def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> b
 def _open_local_placement(
     writes: HostLocalWrites,
     entry: AgentConfig,
-    config: HostConfig,
+    config: NodeConfig,
+    registry: HostRegistry,
     *,
     home: Path,
     user_home: Path,
@@ -203,12 +209,14 @@ def _open_local_placement(
                 raise _RefusedError(f"its runtime resume was refused: {exc}") from exc
     if entry.runner is Runner.BRIDGE:
         try:
-            _ = ensure_bridge_workspace(
+            verified = ensure_bridge_workspace(
                 entry.workspace,
                 home=home,
                 other_workspaces=other_workspaces,
             )
-        except (OSError, RuntimeError, ValueError) as exc:
+            if verified != entry.workspace:
+                registry.set_workspace(entry.agent, verified)
+        except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
             raise _RefusedError(f"its Bridge workspace could not open: {exc}") from exc
     elif entry.runner is Runner.HOST and prepare_agent is not None:
         try:
@@ -219,10 +227,12 @@ def _open_local_placement(
         writes.activate(entry.agent)
 
 
-def _free_agents(writes: HostLocalWrites, config: HostConfig) -> tuple[AgentConfig, ...]:
+def _free_agents(
+    writes: HostLocalWrites, agents: tuple[AgentConfig, ...]
+) -> tuple[AgentConfig, ...]:
     """The Agents to activate, once no harness process of an earlier Host works for them."""
     wanted = tuple(
-        entry for entry in config.agents if entry.activate and entry.agent not in writes.unstarted
+        entry for entry in agents if entry.activate and entry.agent not in writes.unstarted
     )
     refused = stop_old_harnesses(
         [entry.agent for entry in wanted], lambda agent: _reap_harness_process(writes, agent)

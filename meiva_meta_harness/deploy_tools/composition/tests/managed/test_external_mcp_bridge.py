@@ -67,11 +67,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
-    HostRegistry,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import fleet_store
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import (
+    fleet_store,
+    seeded_registry,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     FixtureSession,
     FixtureSessionDriver,
@@ -159,9 +159,11 @@ def setup_bridge_app(
 ) -> tuple[FastAPI, HostExternalMcpBridge, list[AgentConfig]]:
     home, user_home, config = _build_config(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
-    registry = HostRegistry(home.resolve(), darwin=False, now=lambda: now)
-    registry.load()
-    state = prepare_managed_birth(config, registry=registry, meiva_home=user_home)
+    state = prepare_managed_birth(
+        config,
+        registry=seeded_registry(home, *config.agents),
+        meiva_home=user_home,
+    )
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
@@ -181,10 +183,10 @@ def setup_bridge_app(
         lambda principal, agent: agent in active and host_admits(principal, user=user),
         _NoWake(),
     )
-    record_hosted(writes.node.host_db, *(entry.agent for entry in state.config.agents))
+    record_hosted(writes.node.host_db, *state.registry.agents)
     fleet = fleet_store(writes, (AGENT, 305))
-    entries = {entry.agent: entry for entry in state.config.agents}
-    provisioned = provision(writes, state.config, home=home, user_home=user_home)
+    entries = state.registry.agents
+    provisioned = provision(writes, state.config, state.registry, home=home, user_home=user_home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {AGENT: Harness.CLAUDE_CODE, **(extra_roster or {})}
     registered: list[AgentConfig] = []
@@ -197,7 +199,6 @@ def setup_bridge_app(
         active.add(entry.agent)
         if workspaces is not None:
             workspaces[entry.agent] = entry.workspace
-        entries[entry.agent] = entry
         registered.append(entry)
 
     uuids = iter(UUID(f"01900000-0000-7000-8000-{i:012d}") for i in range(500, 580))

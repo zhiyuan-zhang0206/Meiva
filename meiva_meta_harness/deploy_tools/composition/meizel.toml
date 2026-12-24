@@ -3,7 +3,7 @@ exports = ["births.py", "create_agent.py", "host_process.py", "host_runtime.py",
 [uses]
 "host_process.py" = ["births.py", "create_agent.py", "host_side_services.py", "inherited.py", "moves.py", "nesting.py", "roster_streams.py"]
 "host_runtime.py" = ["host_process.py"]
-"tests" = ["host_process.py", "host_runtime.py", "nesting.py", "roster_streams.py"]
+"tests" = ["host_runtime.py", "nesting.py", "roster_streams.py"]
 
 [roots]
 "host_runtime.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }

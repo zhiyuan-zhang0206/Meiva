@@ -33,7 +33,7 @@ from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from .config import (
     AgentConfig,
     ChatBirthConfig,
-    HostConfig,
+    NodeConfig,
     require_executable,
     require_external_directory,
 )
@@ -48,7 +48,7 @@ _log = logging.getLogger(__name__)
 
 def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
     name = harness.value if isinstance(harness, Harness) else harness
-    return HostConfig.default_external_provider_home(name, user_home)
+    return NodeConfig.default_external_provider_home(name, user_home)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +66,7 @@ class InputSettings:
 
 
 def harness_config(
-    config: HostConfig,
+    config: NodeConfig,
     home: Path,
     entry: AgentConfig,
     environ: Mapping[str, str],
@@ -116,7 +116,7 @@ def _claude_observer(
 
 
 def linked_file_policy(
-    config: HostConfig, home: Path, user_home: Path, config_file: Path, *, darwin: bool
+    config: NodeConfig, home: Path, user_home: Path, config_file: Path, *, darwin: bool
 ) -> LinkedFilePolicy:
     del config, home, config_file
     return LinkedFilePolicy(user_home.resolve(), darwin=darwin)
@@ -133,7 +133,7 @@ def open_workspace_root(root: Path, *, home: Path, workspaces: Iterable[Path]) -
 
 
 def build_local_birth_profiles(
-    config: HostConfig, *, meiva_home: Path
+    config: NodeConfig, *, meiva_home: Path
 ) -> tuple[ChatBirthConfig, ...]:
     workspace_root = config.workspace_root or workspaces_path(meiva_home)
     profiles: list[ChatBirthConfig] = []
@@ -229,7 +229,7 @@ def _usable_models(option: CreateAgentHarnessOption) -> list[str]:
 class HarnessRestartCatalogue:
     def __init__(
         self,
-        config: HostConfig,
+        config: NodeConfig,
         user_home: Path,
         *,
         host_home: Path,

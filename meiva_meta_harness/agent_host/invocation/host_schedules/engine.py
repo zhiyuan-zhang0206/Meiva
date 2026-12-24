@@ -353,7 +353,11 @@ class HostScheduleEngine:
                 [slot for slot in self._runs if slot.owner == agent], "agent moved"
             )
             if alive:
-                raise RunsNotEndedError("; ".join(self._not_ending(slot) for slot in alive))
+                raise RunsNotEndedError(
+                    "the Agent stays on this Host, or its script would run on both: "
+                    + "; ".join(self._not_ending(slot) for slot in alive)
+                    + ". Move it again once the process has ended; a restart of this machine ends it"
+                )
             _ = self._due.pop(agent, None)
             # Its directory says what it was told; it may succeed elsewhere and come back.
             self._told = {key: out for key, out in self._told.items() if key[0] != agent}

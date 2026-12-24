@@ -20,8 +20,12 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     PreviousTurn,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
@@ -45,6 +49,14 @@ from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_i
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def seeded_registry(home: Path, *agents: AgentConfig) -> HostRegistry:
+    """A new home's registry with these Agents, as a running Host holds it."""
+    registry = HostRegistry(home.resolve(), darwin=False, now=system_clock().now)
+    registry.seed(source_sha256="0" * 64, agents=agents)
+    registry.load()
+    return registry
 
 
 def fleet_store(writes: HostLocalWrites, *known: tuple[UUID, int]) -> FleetAliasStore:
