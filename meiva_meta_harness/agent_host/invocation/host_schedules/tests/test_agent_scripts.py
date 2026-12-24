@@ -261,7 +261,8 @@ def leftover() -> Generator[subprocess.Popen[bytes]]:
 def _leave_running(rig: Rig, *, machine: bool, process: subprocess.Popen[bytes]) -> Path:
     """The records a killed Host leaves of a run whose process is `process`."""
     scope = None if machine else OWNER
-    row = rig.engine.create(scope, _script(_OK))
+    # The run must still be going when the engine stops, or it is recorded as succeeded.
+    row = rig.engine.create(scope, _script("import time; time.sleep(60)"))
     directory = rig.engine.launch.work_root / str(row.id) if machine else _directory(rig, row.id)
     if machine:
         directory.mkdir(parents=True)
