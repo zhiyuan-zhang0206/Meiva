@@ -255,8 +255,8 @@ class CachedRosterRow[Row]:
 # (`Changes.version`). Asking the files instead takes two calls per Agent, and beside a thread that
 # parses a long record each call waits for the interpreter lock again: a list of a thousand
 # unchanged Agents then took over four seconds. The version is taken before the read, so a write
-# racing the read costs one more read, never a stale row. While the Host runs, no other process
-# writes an agent.db: such a write would not be heard.
+# racing the read costs one more read, never a stale row. What another process writes to an agent.db
+# is not heard: it shows after the Host's own next commit to that database, or a restart.
 class RosterCache[Row]:
     def __init__(self) -> None:
         self._rows: dict[UUID, CachedRosterRow[Row]] = {}

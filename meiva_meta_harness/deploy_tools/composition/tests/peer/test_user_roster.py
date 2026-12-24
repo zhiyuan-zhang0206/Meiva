@@ -29,6 +29,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
     LocalRosterSnapshot,
     roster_rows,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    write_label,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
     AgentRecord,
 )
@@ -210,25 +213,23 @@ async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -
         {child: WorkerIdentity(parent, "cached-worker", False, "gemini-4-neon")},
         running_turn_id=lambda _agent: None,
     )
-    first = await activity.children(parent)
-    assert len(first) == 1 and first[0].worker.agent == child
-
     child_db = writes.node.agent_state_dir / str(child) / "agent.db"
-    child_db.chmod(0)
-    try:
-        second = await activity.children(parent)
-        assert second == first
-    finally:
-        child_db.chmod(0o600)
+    with writes.changes.hear_commits(writes.node.agent_state_dir):
+        first = await activity.children(parent)
+        assert len(first) == 1 and first[0].worker.agent == child
+        child_db.chmod(0)
+        try:
+            assert await activity.children(parent) == first
+        finally:
+            child_db.chmod(0o600)
 
-    with AGENT_DB.write(child_db, timeout_s=1, darwin=False) as conn:
-        _ = conn.execute("PRAGMA user_version = 7")
-    child_db.chmod(0)
-    try:
-        third = await activity.children(parent)
-        assert third == ()
-    finally:
-        child_db.chmod(0o600)
+        with AGENT_DB.write(child_db, timeout_s=1, darwin=False) as conn:
+            _ = write_label(conn, "renamed")
+        child_db.chmod(0)
+        try:
+            assert await activity.children(parent) == ()
+        finally:
+            child_db.chmod(0o600)
 
 
 def _hidden_worker_relay(

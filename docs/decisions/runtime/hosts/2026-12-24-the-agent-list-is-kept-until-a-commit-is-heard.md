@@ -28,8 +28,10 @@ On a Host with 1,143 Agents that deadline was missed again and again after a res
   list leaves out that Agent, as before.
 - **One row from the registry.** The registry's rows come as one JSON array.
 
-While a Host runs, no other process writes its `agent.db` files. Such a write would not be seen until
-the next commit of the Host to that database. Backups, upgrades and repairs run with the Host stopped.
+The list does not see what another process writes to an `agent.db` while the Host runs. It shows that
+only after the Host's own next commit to that database, or a restart. So whatever the list shows is
+written by the Host, or while it is stopped. `usage_backfill` may run beside the Host: it changes only
+the usage ledger, which the list does not read.
 
 ## Alternatives rejected
 
