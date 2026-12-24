@@ -81,8 +81,8 @@ tries and all of them are delivered together. A host restart tries again too.
 
 ## Choosing a harness for a new agent
 
-No spawn path reads the probe. Birth refuses a harness this build has no launcher for
-(`LAUNCHABLE_HARNESSES`, checked at the host-local birth boundary), and a Meiva Harness model
+No spawn path reads the probe. Birth refuses a harness the target machine has no
+profile for (`select_birth_profile`), and a Meiva Harness model
 whose provider credential is not in the target machine's credentials file. That refusal names the
 credential and reaches the creator from the web page, the SDK and another machine alike. A spawn on a
 harness that probes `unavailable` is accepted, and its first turn then fails. The probe's only

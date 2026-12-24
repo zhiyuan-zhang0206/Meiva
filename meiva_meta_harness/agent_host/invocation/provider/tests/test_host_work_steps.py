@@ -1,3 +1,4 @@
+import itertools
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -125,16 +126,16 @@ async def test_host_work_items_record_start_and_settlement() -> None:
     await _assert_second_reasoning_settles(work, recorded, origin, _advance)
 
 
-async def test_proven_tools_before_confirm_preserve_chronological_ordinal_order() -> None:
-    recorded: dict[str, tuple[int, TimelineItem]] = {}
-    work: ProviderWorkSteps | None = None
+async def test_proven_tools_before_confirm_keep_their_place_between_the_reasoning() -> None:
+    recorded: dict[str, TimelineItem] = {}
+    ticks = itertools.count()
 
     async def publish(item: TimelineItem) -> None:
-        ordinal = None if work is None else work.ordinal_of(item.item_id)
-        assert ordinal is not None
-        recorded[item.item_id] = (ordinal, item)
+        recorded[item.item_id] = item
 
-    work = ProviderWorkSteps(publish)
+    work = ProviderWorkSteps(
+        publish, clock=lambda: datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=next(ticks))
+    )
     turn, generation, key = "turn-66", 1, "initial-key"
     origin = (turn, generation)
     await work.observe(
@@ -174,7 +175,7 @@ async def test_proven_tools_before_confirm_preserve_chronological_ordinal_order(
         input_key=key,
     )
     await work.observe(InputInContext(key, turn, generation), origin, admitted=True, input_key=key)
-    ordered = [item for _, item in sorted(recorded.values(), key=lambda pair: pair[0])]
+    ordered = sorted(recorded.values(), key=lambda item: item.started_at or "")
     assert [(item.kind, item.payload) for item in ordered] == [
         ("reasoning", "First thought"),
         ("tool_call", "Read"),

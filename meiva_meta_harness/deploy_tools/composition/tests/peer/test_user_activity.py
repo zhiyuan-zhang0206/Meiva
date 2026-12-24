@@ -517,22 +517,18 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         register,
         asyncio.Event(),
     )
-    assert not birth.permits_spawn(UUID(int=5), SpawnAgent(model="child-model", label="worker"))
     if expected is None:
-        assert not birth.permits_spawn(parent.agent, spawn)
         with pytest.raises(ValueError):
             _ = await birth.create_child(parent.agent, spawn)
         assert not registered
         return
 
-    assert birth.permits_spawn(parent.agent, spawn)
     born = await birth.create_child(parent.agent, spawn)
     (child,) = registered
     assert born == (child.agent, None)
     assert (child.harness, child.model, child.reasoning_effort) == expected
 
     assert fixture_registry(request.home).entry(child.agent) == child
-    assert birth.permits_spawn(child.agent, SpawnAgent(model="gemini-4-hydrogen", label="worker"))
 
 
 async def test_birth_supports_grandchild_and_external_caller(

@@ -406,7 +406,6 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
     stop_request, stop_state, stop_parent = managed_birth_state(tmp_path / "stopping")
     stopping_birth = _make_birth_service(stop_request, stop_state, stopping=stop_event)
     assert not stopping_birth.allows_parent(stop_parent.agent)
-    assert not stopping_birth.permits_spawn(stop_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="Host is stopping"):
         _ = await stopping_birth.create_child(stop_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="Host is stopping"):
@@ -419,7 +418,6 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
     )
     empty_birth = _make_birth_service(empty_request, empty_state)
     assert not empty_birth.allows_parent(empty_parent.agent)
-    assert not empty_birth.permits_spawn(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
         _ = await empty_birth.create_child(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):

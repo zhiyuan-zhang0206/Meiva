@@ -46,20 +46,6 @@ RUNNER_SWITCHES: frozenset[str] = frozenset(
 # says so. `_assert_env_precedes_project_imports()` at the end of the block is
 # what makes that violation loud instead of invisible.
 #
-# ── macOS + Homebrew Postgres: the postmaster needs a real locale ──
-#
-# PostgreSQL's postmaster aborts with "postmaster became multithreaded during
-# startup" (HINT: set LC_ALL to a valid locale) on macOS when the locale
-# environment is missing: locale init goes through CoreFoundation, which
-# spawns a thread, and the postmaster refuses to run multithreaded. The suite
-# provisions its own throwaway postmaster via `pg_ctl` (base/cluster/dataplane/pg_tools.py),
-# which inherits this process's environment, so pinning LC_ALL here — above
-# every project import and any postmaster spawn — fixes every run on a box
-# whose shell (session backend / launchd / CI) never set it. Only macOS needs this;
-# Linux CI ships its own locale and would fail on a missing en_US.UTF-8.
-if sys.platform == "darwin":
-    os.environ.setdefault("LC_ALL", "en_US.UTF-8")
-
 # meiva:note
 # Tests comparing formatted timestamps or relying on local vs UTC times must see
 # a consistent UTC environment regardless of developer machine or CI timezone.
@@ -89,13 +75,6 @@ for _name in [name for name in os.environ if name.startswith("MEIVA_")]:
 _SESSION_SUFFIX = f"{os.getpid()}_{int(time.time() * 1_000_000)}"
 TEST_MEIVA_HOME = Path(tempfile.mkdtemp(prefix=f"meiva_test_home_{_SESSION_SUFFIX}_"))
 os.environ["MEIVA_HOME"] = str(TEST_MEIVA_HOME)
-# CI keeps the vendored Postgres tree (zonky + pgvector, put in place by
-# scripts/ci/vendor_pg_runtime.py) outside the per-session home; linking it in
-# makes `pg_tool` resolve the production server build instead of a host apt one.
-_CI_VENDORED_RUNTIME_ROOT = os.environ.get("CI_VENDORED_RUNTIME_ROOT")
-if _CI_VENDORED_RUNTIME_ROOT:
-    (TEST_MEIVA_HOME / "runtime").symlink_to(_CI_VENDORED_RUNTIME_ROOT, target_is_directory=True)
-
 # The suite's secret-bearing servers include the e2e ops daemon, which binds
 # non-loopback. The deployment precondition requires a declared mode; overlay
 # records the suite's private-network posture.
@@ -107,7 +86,7 @@ os.environ["MEIVA_MACHINE_HOST"] = "localhost"
 os.environ["MEIVA_MACHINE_NAME"] = f"test-{_SESSION_SUFFIX}"
 
 # The gateway address every client-side caller resolves. Pinned unconditionally,
-# like the db/redis/secret sentinels above, so the suite resolves the same fake
+# so the suite resolves the same fake
 # gateway everywhere instead of inheriting whatever the box happens to be enrolled
 # with.
 os.environ["MEIVA_GATEWAY_URL"] = "http://test-gateway.invalid:8000"

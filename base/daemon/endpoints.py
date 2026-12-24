@@ -14,7 +14,3 @@ class ServiceEndpoint:
     name: str
     health_port: int
     pidfile: Path
-
-    def healthz_url(self, host: str = "127.0.0.1") -> str:
-        """The `/healthz` URL of this daemon as reached from `host`."""
-        return f"http://{host}:{self.health_port}/healthz"

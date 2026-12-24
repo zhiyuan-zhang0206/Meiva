@@ -17,9 +17,8 @@ if "_LOADED_IMAGE" not in globals():
     )
 
 
-# Runtime connections — `meiva.DB`, `meiva.REDIS` — are the bound context's clients
-# (`meiva.context.sql` / `.redis`), served by the module class below. The agent's own identity
-# (AGENT_ID) lives under meiva.self alongside meiva.self.MACHINE_SPEC, not here.
+# The agent's own identity (AGENT_ID) lives under meiva.self alongside meiva.self.MACHINE_SPEC,
+# not here.
 from base.api_contracts.machine_identity import MachineIdentityReader as _MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
 from base.log import guard_default_logging as _guard_default_logging
@@ -192,13 +191,12 @@ def __getattr__(name: str) -> Any:
 
 # isort: split
 
-# Submodule imports must come after DB / REDIS (they read these
-# globals when importing meiva). The `# isort: split` above prevents ruff
-# from merging / reordering the two import blocks.
+# Submodule imports come after the module class and `__getattr__` above: a submodule can read
+# `meiva` while it is imported. The `# isort: split` keeps ruff from merging the two import blocks.
 # `meiva.sdk_surface.wraps` is a public name (agent visibility is the `__all_for_meiva__` whitelist
 # below, not the underscore) reached across the `meiva` package boundary by the agent kernel
 # (`meiva_harness/agent/state.py`, `meiva_harness/agent/process_boot.py`).
-# ruff: noqa: E402 — submodule imports must come after DB/REDIS slot injection
+# ruff: noqa: E402 — submodule imports come after the module class above
 from . import agents as agents
 from . import boot as boot
 from . import files as files

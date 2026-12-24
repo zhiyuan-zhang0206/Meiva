@@ -1,7 +1,7 @@
 # meiva:note
 # Typed reads from a mapping a program received untyped.
 #
-# The gateway client, the lease service, psycopg, GitHub answers, cache files and report rows hand a
+# HTTP clients, SQLite rows, GitHub answers, cache files and report rows hand a
 # program `dict[str, Any]` or a decoded JSON object. A parameter typed `Mapping[str, object]`
 # accepts that without naming the `Any`, and each read here checks the field it hands on, so a
 # reader holds an `int` or a `str` instead of an unchecked value.

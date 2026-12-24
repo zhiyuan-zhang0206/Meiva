@@ -16,7 +16,8 @@ four legal values: `meiva` (the built-in runtime), `claude_code`, `codex` and
 
 `base/api_contracts/agent_contract.py` owns the adapter facts.
 `HarnessAdapterFacts` (`HARNESS_ADAPTER_FACTS`) names the adapter kind
-(`built_in` or `external_cli`) and launchability. The visibility of SDK attach
+(`built_in` or `external_cli`) and whether a running process survives the
+replacement of its CLI files. The visibility of SDK attach
 and compact is derived from the adapter kind: an external harness hides
 `meiva.self.attach` and `meiva.self.compact` from help and refuses the calls. Every harness offers the same agent-level
 operations: `/compact` (the external host runs the resident session's own
@@ -124,12 +125,11 @@ Standalone use keeps its own settings. All MMH agents use
 
 ## No launcher, no birth
 
-Recording a harness no launcher serves would make the column a claim about a
-runtime loop that is not running, so such an agent could not run until it was
-switched onto another loop. The birth boundary refuses it,
-and two run-time gates keep rows born before the rule inert. The set, both gates
-and what "launchable" does not promise:
-[launchable harnesses and the birth gate](launchable-and-birth.md).
+Every harness has a launcher in this release. What differs is what a machine has
+configured: the birth boundary picks the machine's profile for the harness
+(`select_birth_profile`) and refuses one it has no profile for, before any
+registry row is written. A profile whose CLI or SDK is missing fails at birth or
+on the first turn.
 
 ## The availability probe
 

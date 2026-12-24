@@ -154,7 +154,7 @@ async def test_expired_page_reaper_leaves_a_dead_localhost_page_until_its_deadli
         await reaper
 
 
-async def test_renew_page_requires_agent_identity_on_legacy_path() -> None:
+async def test_renew_page_requires_agent_identity() -> None:
     d, up = browser_daemon_with_fake_upstream()
     res, page = await d.call_tool("renew_page", {"ttl": 60}, None)
     assert res.is_error

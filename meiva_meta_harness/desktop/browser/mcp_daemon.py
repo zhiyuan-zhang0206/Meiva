@@ -347,7 +347,7 @@ async def handle_client(
     """One agent bridge connection. Requests carrying an `agent_id` resolve
     their page from the per-agent registry (a fresh connection — exec
     subprocess child — inherits the agent's page); the rest track their own
-    page (see ``forward_legacy_call``). `daemon_ref` is a
+    page (``call_tool``). `daemon_ref` is a
     mutable cell so the handler always sees the current daemon across
     connects; when None (starting), it returns a pre-execution error."""
     task = asyncio.current_task()

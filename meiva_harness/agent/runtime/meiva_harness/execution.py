@@ -103,7 +103,7 @@ async def run_invocation_with_stall_guard(
     stops: MeivaHarnessStopAuthority | None = None,
     deliver_stop: Callable[[StopRequest], bool] | None = None,
 ) -> dict[str, object]:
-    ctx.turn_progress.reset(agent_id)
+    ctx.turn_progress.mark(agent_id)
     scope = ctx.hosted_resources
     if scope is None:
         raise RuntimeError("a hosted invocation requires its original resource scope")

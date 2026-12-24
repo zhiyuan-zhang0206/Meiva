@@ -1,10 +1,7 @@
 """Internal config — the SDK's composition root helpers.
 
-`database()` and `agent_setting()` build what an `meiva.*`
-function needs from this process's settings; the connections a process holds live on its bound
-`MeivaContext` (`meiva.support.context.clients`). The SDK boot hands that context no database or
-Redis client of its own: `database()` answers only the factory a root handed its clients.
-
+`agent_setting()` reads what an `meiva.*` function needs from this process's settings; the
+clients a process holds live on its bound `MeivaContext` (`meiva.support.context.clients`).
 """
 
 import random
@@ -95,7 +92,7 @@ def model_overrides() -> ModelOverrides:
 # its exec child (or a script one launched), so nothing can pass them a handle; they ask here. The
 # exec child's settings carry its agent's overlay (applied at boot), so `agent_setting` reads that
 # agent's. Nothing is cached: each call builds from the settings as they are now. All import
-# lazily — `import meiva` must not pull the psycopg / redis / live-events stacks into every exec
+# lazily — `import meiva` must not pull the settings and LM stacks into every exec
 # child.
 
 

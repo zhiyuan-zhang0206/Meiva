@@ -30,8 +30,7 @@ from meiva_harness.agent.graph.interrupt import (
 )
 from meiva_harness.agent.graph.llm_stream.stream import stream_message
 from meiva_harness.agent.hooks import Hook
-from meiva_harness.agent.hooks.compact_anchor import SummaryText, closing_request_of
-from meiva_harness.agent.hooks.compact_anchor import (
+from meiva_harness.agent.hooks.compact_summary import (
     compose_summary_message as compose_summary_message,
 )
 from meiva_harness.agent.hooks.history_dump import dump_history, history_dump_note
@@ -159,7 +158,7 @@ async def generate_summary(
     agent_id: UUID,
     catalog: ModelCatalog,
     now: Callable[[], datetime],
-) -> SummaryText:
+) -> str:
     has_system = bool(messages) and isinstance(messages[0], SystemMessage)
     system_head = messages[:1] if has_system else []
     content_msgs = messages[1:] if has_system else messages
@@ -199,7 +198,6 @@ async def generate_summary(
 
     response = await stream_message(llm, compaction_input, agent=slices, catalog=catalog, book=book)
     summary = response.text
-    closing = closing_request_of(response, instruction)
     if not summary.strip():
         raise EmptyCompactionSummaryError(
             f"Compaction LLM returned no text content"
@@ -207,7 +205,7 @@ async def generate_summary(
             f" response content type {type(response.content).__name__});"
             f" cannot replace history with an empty summary"
         )
-    return SummaryText(summary, closing)
+    return summary
 
 
 # meiva:link meiva_harness/agent/graph/docs/context-window/preparation.md

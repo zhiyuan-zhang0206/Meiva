@@ -29,4 +29,3 @@ capability table.
   `MachineSpec`).
 
 A cancelled turn keeps its message in the window, so the next turn re-submits it.
-`LAUNCHABLE_HARNESSES` gates a wake before any of this runs.

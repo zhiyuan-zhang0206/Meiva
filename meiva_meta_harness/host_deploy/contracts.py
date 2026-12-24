@@ -64,14 +64,6 @@ class HostLayout:
         return self.host_home / "bin"
 
     @property
-    def node_entry_script(self) -> Path:
-        return self.bin_dir / "node_entry.py"
-
-    @property
-    def web_entry_script(self) -> Path:
-        return self.bin_dir / "web_entry.py"
-
-    @property
     def releases_dir(self) -> Path:
         return self.host_home / "releases"
 

@@ -181,7 +181,6 @@ class ModelSpec:
 
 validate_spec = ModelSpec.validate_spec
 validate_models = ModelSpec.validate_models
-tuning_field_names = ModelTuning.field_names
 
 
 def media_types_for_model(

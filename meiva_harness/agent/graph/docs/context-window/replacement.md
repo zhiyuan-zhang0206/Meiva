@@ -30,4 +30,4 @@ Automatic compaction raises CompactionFailedError on exhaustion, without replaci
 
 ## Retained boundary checkpoints
 
-The boundary retains the closing request metadata for reads and audits. The full pre-compaction snapshot remains recoverable; the old comments describing checkpoint trimming no longer describe this path.
+The full pre-compaction snapshot remains recoverable.

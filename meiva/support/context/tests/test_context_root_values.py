@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import random
 from pathlib import Path
 from typing import Any, cast
-from uuid import UUID
 
 from meiva.support.context import MeivaContext
 
@@ -11,21 +9,6 @@ from meiva.support.context import MeivaContext
 # A canary standing in for a real credential: the assertions below fail if any value the context
 # holds reaches its printed form. It is never a real key, so a failing run is safe to paste.
 _CANARY = "sk-CANARY-DO-NOT-LEAK"
-
-
-# meiva:note
-# A generator whose draws the test can reproduce with another one built from the same seed.
-def _rng(seed: int) -> random.Random:
-    return random.Random(seed)  # noqa: S311
-
-
-def test_identifiers_are_distinct_32_character_version_4_uuids() -> None:
-    context = MeivaContext(rng=_rng(3))
-
-    minted = [context.require_new_id() for _ in range(3)]
-
-    assert len(set(minted)) == 3
-    assert all(len(value) == 32 and UUID(hex=value).version == 4 for value in minted)
 
 
 # meiva:note

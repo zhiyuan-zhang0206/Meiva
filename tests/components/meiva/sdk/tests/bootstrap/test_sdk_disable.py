@@ -32,19 +32,10 @@ def _run(scenario: str, *, env_disable: str | None = None) -> tuple[int, str, st
                 "HOME": home,
                 "MEIVA_HOME": home,
                 **env,
-                **_pass_through_env(),
             },
             check=False,
         )
     return proc.returncode, proc.stdout, proc.stderr
-
-
-def _pass_through_env() -> dict[str, str]:
-    """Settings requires DB / Redis URLs at import time — forward from the test env."""
-    import os
-
-    forward = ("MEIVA_DB_URL", "MEIVA_REDIS_URL")
-    return {k: os.environ[k] for k in forward if k in os.environ}
 
 
 def test_disable_module_hides_from_parent_and_raises_legibly_on_use() -> None:

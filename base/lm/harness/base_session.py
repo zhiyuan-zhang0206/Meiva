@@ -180,8 +180,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._record: SessionRecord | None = None
         self._turn_seq = 0
         self._unsolicited_sink = binding.unsolicited
-        self._dispatch_held = False
-        self._release_timer: asyncio.Task[None] | None = None
         self._ledger = DeliveryLedger()
         self._observed: set[str] = set()
         self._context_usage: ContextUsage | None = None
@@ -232,10 +230,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     def _mint_turn_id(self) -> str:
         self._turn_seq += 1
         return f"turn-{self._turn_seq}"
-
-    @property
-    def latest_turn_id(self) -> str | None:
-        return f"turn-{self._turn_seq}" if self._turn_seq else None
 
     # meiva:note
     # Each process this session starts takes the next generation from its ledger, so a respawn
@@ -453,38 +447,10 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     # meiva:note
     # Idle means nothing of ours or the harness's is running: no ticket, no turn the harness began on
-    # its own (`_observed`), and no hold. A turn we start while the harness runs one of its own would
+    # its own (`_observed`). A turn we start while the harness runs one of its own would
     # land in the middle of it, so the adapter hands it to the running turn or refuses it.
     def _idle(self) -> bool:
-        return self._active is None and not self._observed and not self._dispatch_held
-
-    # meiva:note
-    # A provider can run a turn of its own — the CLI answers a background-task
-    # notification it injected without us — and while it does, its messages belong to
-    # that turn. Holding dispatch keeps `_active` empty for its duration, so its text
-    # takes the same path as any other idle message instead of being collected into a
-    # turn of ours and committed as our reply. The bound exists because a provider
-    # that never reports the end of its turn must cost one wait, not a wedged agent.
-    # meiva:link base/lm/harness/docs/harness.md
-    def _hold_dispatch(self, seconds: float) -> None:
-        if seconds <= 0:
-            raise ValueError(f"a dispatch hold must expire, got {seconds}s")
-        self._dispatch_held = True
-        if self._release_timer is not None:
-            self._release_timer.cancel()
-        self._release_timer = self._spawn(self._release_after(seconds))
-
-    async def _release_after(self, seconds: float) -> None:
-        await self._clock.asleep(seconds)
-        self._release_dispatch()
-
-    def _release_dispatch(self) -> None:
-        if not self._dispatch_held:
-            return
-        self._dispatch_held = False
-        timer, self._release_timer = self._release_timer, None
-        if timer is not None and timer is not asyncio.current_task():
-            timer.cancel()
+        return self._active is None and not self._observed
 
     def _fail_turn(self, turn: ActiveTurn, exc: BaseException) -> None:
         turn.interrupt_ready.set()

@@ -1,9 +1,8 @@
 # meiva:note
 # The agent's single tool schema.
 #
-# `execute_code` is the sole tool of the single-tool refactor — every
-# capability is reached through the Python namespace it runs, not through a
-# per-capability tool. See `future/single-tool-rearchitecture.md`.
+# `execute_code` is the sole tool: every capability is reached through the
+# Python namespace it runs, not through a per-capability tool.
 #
 # This module holds only the tool *schema* (name + docstring + arg types that
 # `bind_tools` consumes); the actual run is dispatched by the exec node. The

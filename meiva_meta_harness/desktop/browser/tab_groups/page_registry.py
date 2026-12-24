@@ -21,8 +21,8 @@ from meiva_meta_harness.desktop.browser.tab_groups.page_store import RecordStore
 #
 # - `affinity`: agent id -> current page id. The selected-page state belongs to the
 #   AGENT, not to a TCP connection: an exec subprocess child re-connecting mid-turn
-#   must land on the same tab the agent selected. Requests without an agent id
-#   (legacy wrapper clients) keep the per-connection fallback in the daemon.
+#   must land on the same tab the agent selected. A request without an agent id
+#   (a client outside any agent) uses the page its own connection selected.
 # - `records`: CDP target id -> `PageRecord`, persisted on every change (see
 #   `RecordStore`); the only candidate source for closing, so pages this stack never
 #   created (the user's own tabs) are never inspected or closed.

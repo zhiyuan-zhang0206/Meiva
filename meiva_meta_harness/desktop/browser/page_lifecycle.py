@@ -190,19 +190,6 @@ def text_of(result: types.CallToolResult) -> str:
     return "".join(c.text for c in result.content if isinstance(c, types.TextContent))
 
 
-async def forward_legacy_call(
-    daemon: PageDaemon,
-    tool: str,
-    args: dict[str, object],
-    conn_page: int | None,
-) -> tuple[types.CallToolResult, int | None]:
-    """Forward one agent-less call with the connection's own page.
-
-    Returns the result and the connection's updated current page.
-    """
-    return await daemon.call_tool(tool, args, conn_page)
-
-
 # meiva:note
 # Read Chrome's tabs, reconcile the records with them and persist the result.
 # Callers hold the daemon's serial lock. None when Chrome's tabs cannot be read:

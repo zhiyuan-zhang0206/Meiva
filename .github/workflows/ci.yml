@@ -1062,15 +1062,6 @@ jobs:
             tmp/file-shards/
           if-no-files-found: warn
 
-      - name: Upload pg fixture logs on failure
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pg-fixture-logs-shard-${{ matrix.group }}
-          if-no-files-found: ignore
-          path: tmp/pg-fixture-logs/
-
   backend-serial:
     name: backend serial (flaky)
     runs-on: ubuntu-24.04
@@ -1155,24 +1146,12 @@ jobs:
             tmp/junit-backend-serial.xml
           if-no-files-found: warn
 
-      - name: Upload pg fixture logs on failure
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pg-fixture-logs-serial
-          if-no-files-found: ignore
-          path: tmp/pg-fixture-logs/
-
   helper-signing-smoke:
     name: permissions helper signing smoke (macOS)
     runs-on: macos-15
     timeout-minutes: 20
     needs: [classify]
     if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_helper_smoke == 'true' }}
-    env:
-      MEIVA_DB_URL: ""
-      MEIVA_REDIS_URL: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1207,9 +1186,6 @@ jobs:
     timeout-minutes: 25
     needs: [classify]
     if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_host_marks == 'true' }}
-    env:
-      MEIVA_DB_URL: ""
-      MEIVA_REDIS_URL: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

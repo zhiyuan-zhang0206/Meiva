@@ -29,10 +29,3 @@ session boundary.
   consumed while the session was idle — the stream's end marker excepted — so an
   event that belonged to no turn cannot be read as the next turn's outcome. Without
   this, an idle session's failure reads as the next turn's outcome.
-
-## Holding dispatch
-
-`_hold_dispatch(seconds)` keeps the session from reading itself idle while the provider
-runs a turn of its own, so a turn of ours is not started in the middle of it
-(`_idle()` is false); `_release_dispatch()` ends it. The bound is the adapter's own, because
-only the adapter knows how long its provider may take.

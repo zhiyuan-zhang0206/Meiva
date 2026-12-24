@@ -42,12 +42,6 @@ class RunStatus(StrEnum):
         return status
 
     @staticmethod
-    def summary_is_active(raw_status: object) -> bool:
-        return (
-            isinstance(raw_status, str) and raw_status.strip().upper() in _ACTIVE_SUMMARY_STATUSES
-        )
-
-    @staticmethod
     def summary_is_running(summary: object) -> bool:
         return _normalized_summary_status(summary) in _RUNNING_SUMMARY_STATUSES
 
@@ -79,7 +73,6 @@ _WAITING_SUMMARY_STATUSES = frozenset(
         "WAITING_FOR_DEPENDENTS",
     }
 )
-_ACTIVE_SUMMARY_STATUSES = _RUNNING_SUMMARY_STATUSES | _WAITING_SUMMARY_STATUSES
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,9 +139,6 @@ class Trajectory:
     status: RunStatus
     num_steps: int
     steps: tuple[TrajectoryStep, ...]
-
-    def client_message_ids(self) -> tuple[str, ...]:
-        return tuple(step.client_message_id for step in self.steps if step.client_message_id)
 
     def is_live(self) -> bool:
         return self.status is RunStatus.RUNNING or self.has_live_steps()

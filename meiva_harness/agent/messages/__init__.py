@@ -16,7 +16,7 @@ Convention for adding a new metadata type:
        `sdk_calls` is the one frozen exception: an unprefixed cross-process wire
        name shared with the exec child and the timeline projection
 
-Serialization: LangGraph PostgresSaver msgpack goes through standard
+Serialization: the LangGraph checkpointer's msgpack goes through standard
 langchain message classes, automatically entering SAFE_MSGPACK_TYPES
 allowlist — does not trigger deserialize warning.
 

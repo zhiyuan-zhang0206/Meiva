@@ -450,7 +450,7 @@ class PermissionsHelperClient(StatefulCalls):
         """Read the selected process's focused-window accessibility tree (or the subtree under the
         raw id `scope`, whose fingerprint is `scope_fp`), bounded by node, depth and
         time limits. `target` selects PID or unique bundle ID without activation;
-        legacy `app` names must resolve unambiguously."""
+        an `app` name must match exactly one running process."""
         req: dict[str, object] = {
             "max_nodes": max_nodes,
             "max_depth": max_depth,

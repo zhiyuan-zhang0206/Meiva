@@ -19,9 +19,9 @@ from pydantic import TypeAdapter
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-# Existing host databases carry this internal document from the legacy host.json roster import;
-# a fresh node writes it when its registry is seeded. Its presence marks a seeded registry.
-_IMPORT_MARKER: Final[str] = "registry_import"
+# The document a Host writes when it seeds its registry; its presence marks a seeded registry. The
+# name is stored in every host database.
+_SEED_MARKER: Final[str] = "registry_import"
 
 _ROWS = TypeAdapter(list[tuple[str, str, str]])
 _ENTRIES = TypeAdapter(list[tuple[str, str]])
@@ -75,24 +75,24 @@ def read_stored_registry(database: Path, *, timeout_s: float = 5.0) -> StoredReg
 
 
 def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
-    marker = import_marker(conn)
+    marker = seed_marker(conn)
     if marker is None:
         return None
     entries = tuple(stored_entries(conn).values())
     return StoredRegistry(entries, marker)
 
 
-def import_marker(conn: sqlite3.Connection) -> str | None:
+def seed_marker(conn: sqlite3.Connection) -> str | None:
     row = object_of(
         conn.execute(
-            "SELECT body_json FROM host_registry_documents WHERE name = ?", (_IMPORT_MARKER,)
+            "SELECT body_json FROM host_registry_documents WHERE name = ?", (_SEED_MARKER,)
         ).fetchone
     )
     return None if row is None else _TEXT.validate_python(row, strict=True)[0]
 
 
 def mark_imported(conn: sqlite3.Connection, source_sha256: str, *, recorded_at: str) -> None:
-    _put_document(conn, _IMPORT_MARKER, source_sha256, recorded_at)
+    _put_document(conn, _SEED_MARKER, source_sha256, recorded_at)
 
 
 def stored_entries(conn: sqlite3.Connection) -> dict[str, str]:

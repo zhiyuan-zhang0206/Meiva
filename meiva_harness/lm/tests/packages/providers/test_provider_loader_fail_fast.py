@@ -32,14 +32,16 @@ def test_unknown_provider_error_preserves_identity_and_traceback_then_recovers(
         fail()
 
     original_install = CatalogBuilder.install
+    installed: list[str] = []
 
     def fail_install(
         builder: CatalogBuilder, owner: str, contribution: ProviderContribution
     ) -> None:
         if owner == "zhipu":
-            assert builder.has_bindings
+            assert installed
             fail()
         original_install(builder, owner, contribution)
+        installed.append(owner)
 
     with monkeypatch.context() as failing:
         if phase == "install":

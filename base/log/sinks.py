@@ -82,7 +82,7 @@ class StdlibInterceptHandler(logging.Handler):
 # the root INFO floor. Every dotted child (`ops.controllers.respawn` under
 # `ops`) inherits the DEBUG level via stdlib's own ancestor lookup
 # (`Logger.getEffectiveLevel`) — nothing to register per-module. Third-party
-# libraries (httpx / psycopg / urllib3 / langchain / uvicorn / ...) are
+# libraries (httpx / urllib3 / langchain / uvicorn / ...) are
 # deliberately absent, so their un-audited DEBUG volume stays behind the
 # root floor; see `install_stdlib_intercept`.
 FIRST_PARTY_LOGGER_NAMES = (
@@ -149,7 +149,7 @@ def install_stdlib_intercept() -> None:
     (`GenaiEmptyPartsWarningFilter`).
 
     Level INFO is the floor for everyone — it keeps third-party DEBUG spam
-    (httpx / psycopg / urllib3) out without an extra filter. `FIRST_PARTY_LOGGER_NAMES` then
+    (httpx / urllib3) out without an extra filter. `FIRST_PARTY_LOGGER_NAMES` then
     raises that floor back to DEBUG for our own code only, so a controller's
     or daemon's `_log.debug(...)` still reaches the file sink (which is
     itself level=DEBUG — see `add_file_sink`) the way a native

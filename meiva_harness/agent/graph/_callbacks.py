@@ -207,8 +207,8 @@ class StreamObserver:
             self._active_block_idx = None
 
     def _process_content(self, content: str | Sequence[object], now: float) -> None:
-        """Process chunk.content: string (legacy / test mock, block_idx=0) or
-        list-of-blocks (production). Records each text/thinking block's index in
+        """Process chunk.content: string (OpenAI-compatible providers, block_idx=0)
+        or list of blocks. Records each text/thinking block's index in
         `_content_block_indices` so the tool-call code offset matches the
         committed snapshot.
 

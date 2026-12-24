@@ -286,13 +286,6 @@ class TierConfig:
     global_levels: Mapping[str, DiagnosticLevel]
     environment_levels: Mapping[str, Mapping[str, DiagnosticLevel]]
 
-    @property
-    def error_tier_roots(self) -> Mapping[str, frozenset[str]]:
-        return {
-            root: frozenset(rule for rule, level in levels.items() if level == "error")
-            for root, levels in self.environment_levels.items()
-        }
-
     def level_for(self, path: str, rule: str) -> DiagnosticLevel:
         matching_roots = [
             root for root in self.environment_levels if _path_is_within_root(path, root)
@@ -379,7 +372,6 @@ def _path_is_within_root(path: str, root: str) -> bool:
 
 
 _TIER_CONFIG = load_tier_config(_PYPROJECT_PATH)
-_ERROR_TIER_ROOTS = _TIER_CONFIG.error_tier_roots
 
 
 def scan_file(path: Path, relative_path: str) -> list[PyrightIgnore]:

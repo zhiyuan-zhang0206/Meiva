@@ -55,19 +55,14 @@ def _release(gh: Callable[..., str], selector: str) -> ReleaseAssets | None:
     return ReleaseAssets(tag, asset_rows(assets))
 
 
-def _manifest_source(
-    gh: Callable[..., str], latest: ReleaseAssets | None, name: str, legacy_tag: str
-) -> ReleaseAssets | None:
-    if latest is not None and name in latest.digests:
-        return latest
-    legacy = _release(gh, f"tags/{legacy_tag}")
-    return legacy if legacy is not None and name in legacy.digests else None
+def _with_manifest(latest: ReleaseAssets | None, name: str) -> ReleaseAssets | None:
+    return latest if latest is not None and name in latest.digests else None
 
 
 def fetch_baseline(gh: Callable[..., str], directory: Path) -> ClientBaseline:
     latest = _release(gh, "latest")
-    app = _manifest_source(gh, latest, APP_MANIFEST, "app-latest")
-    android = _manifest_source(gh, latest, ANDROID_MANIFEST, "android-latest")
+    app = _with_manifest(latest, APP_MANIFEST)
+    android = _with_manifest(latest, ANDROID_MANIFEST)
     directory.mkdir(parents=True, exist_ok=True)
     for source, name in ((app, APP_MANIFEST), (android, ANDROID_MANIFEST)):
         if source is not None:

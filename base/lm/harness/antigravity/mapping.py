@@ -298,13 +298,6 @@ class ProjectedFrame:
     direct_reply: bool = False
     record_input_key: str | None = None
 
-    def native_notice(
-        self, session_id: str | None, subagents: ChildLookup | None = None
-    ) -> BackgroundNotice | None:
-        if self.reply and self.notice is not None and self.notice.belongs_to(session_id, subagents):
-            return self.notice
-        return None
-
 
 @dataclass(frozen=True, slots=True)
 class ForegroundBoundary:
