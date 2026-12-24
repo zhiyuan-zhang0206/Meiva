@@ -584,12 +584,12 @@ class HostScheduleEngine:
                 return
             self._keep_outage(slot, outage)
             key = f"{operation_key(scope, slot.schedule_id, outage.since)}:failed"
-            if scope is not None:
-                self.sink.from_agent(scope, scope, key, _failure_notice(row, error))
-            elif creator is not None:
-                self.sink.from_node(UUID(creator), key, _failure_notice(row, error))
-        except OperationKeyConflictError:
-            _log.info("The owner of %s already has a notice of this outage", slot)
+            # A conflict means that the owner has this outage's notice, with an earlier error.
+            with suppress(OperationKeyConflictError):
+                if scope is not None:
+                    self.sink.from_agent(scope, scope, key, _failure_notice(row, error))
+                elif creator is not None:
+                    self.sink.from_node(UUID(creator), key, _failure_notice(row, error))
         except Exception as exc:
             _log.warning("The owner of %s was not told that it fails: %s", slot, exc)
             return
