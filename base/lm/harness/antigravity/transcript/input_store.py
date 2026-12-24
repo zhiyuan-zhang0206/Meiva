@@ -453,11 +453,12 @@ def verified_context_keys(
     keys: Sequence[str],
     *,
     model_output_keys: Collection[str] = (),
-) -> set[str]:
+) -> tuple[str, ...]:
+    """The inputs that the model has taken, in the order of the record."""
     wanted = set(keys)
     output_proven = set(model_output_keys)
     by_digest = {text_sha256(key): key for key in keys}
-    found: set[str] = set()
+    found: list[str] = []
     saw_planner_after = False
     for row in reversed(rows):
         if row.get("type") == "PLANNER_RESPONSE":
@@ -466,8 +467,8 @@ def verified_context_keys(
             continue
         key = _verified_user_input_key(row, wanted, by_digest)
         if key is not None and (saw_planner_after or key in output_proven):
-            found.add(key)
-    return found
+            found.append(key)
+    return tuple(dict.fromkeys(reversed(found)))
 
 
 def log_prompt(

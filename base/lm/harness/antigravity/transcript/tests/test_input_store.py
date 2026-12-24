@@ -218,13 +218,13 @@ def test_verified_context_keys_requires_done_user_input_and_llm_entry_evidence()
         verified_context_keys(
             [u_pending, u_done_alone, u_done_output], ["k-pending", "k-alone", "k-output"]
         )
-        == set()
+        == ()
     )
     assert verified_context_keys(
         [u_pending, u_done_alone, u_done_output],
         ["k-pending", "k-alone", "k-output"],
         model_output_keys=("k-pending", "k-output"),
-    ) == {"k-output"}
+    ) == ("k-output",)
     # A subsequent PLANNER_RESPONSE in GENERATING/RUNNING/DONE releases prior DONE inputs only.
     for status in ("GENERATING", "RUNNING", "DONE"):
         rows: list[dict[str, object]] = [
@@ -233,4 +233,4 @@ def test_verified_context_keys_requires_done_user_input_and_llm_entry_evidence()
             {"type": "PLANNER_RESPONSE", "status": status},
             u_done_output,
         ]
-        assert verified_context_keys(rows, ["k-pending", "k-alone", "k-output"]) == {"k-alone"}
+        assert verified_context_keys(rows, ["k-pending", "k-alone", "k-output"]) == ("k-alone",)

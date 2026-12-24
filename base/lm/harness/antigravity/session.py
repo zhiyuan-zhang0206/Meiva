@@ -39,7 +39,12 @@ from base.lm.harness.antigravity.session_ops import (
     fetch_descendants,
 )
 from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
-from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt
+from base.lm.harness.antigravity.transcript.input_store import (
+    drop_input,
+    log_prompt,
+    verified_context_keys,
+    verified_received_keys,
+)
 from base.lm.harness.antigravity.transcript.snapshot import (
     PrefixReader,
     TranscriptSnapshot,
@@ -510,9 +515,7 @@ class AgySession(SessionOperations):
         turn = self._prompt_turn
         match update.get("sessionUpdate"):
             case "user_message_chunk" if turn is not None:
-                transcript = self.transcript()
-                self._observe_compaction(transcript)
-                self._observe_transcript_inputs(turn, transcript)
+                self._release_record(turn, self.transcript())
             case "usage_update":
                 if (
                     usage := context_usage_from(
@@ -546,13 +549,42 @@ class AgySession(SessionOperations):
                 and not turn.requires_output_attribution
                 and any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
             ):
-                self._observe_transcript_inputs(turn, self.transcript(), model_output=True)
+                transcript = self.transcript()
+                turn.output_after_input_keys |= verified_received_keys(transcript.rows, turn.keys)
+                self._release_record(turn, transcript)
             if projection and (kind != "tool_call_update" or projection.expects_tool(tool_id)):
                 projection.pending.append(update)
                 if kind == "tool_call" and not turn.requires_output_attribution:
                     self._replay(turn, projection, self.transcript())
                     for frame in turn.unbound_frames(projection):
                         self._tool_update(turn, frame)
+
+    # meiva:note
+    # The record holds each input before the output it led to. The host places both where their
+    # events arrive, so an input is acknowledged right before the first output recorded after it,
+    # and an input that joined a running turn after the output recorded before it.
+    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
+    def _release_record(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
+        self._observe_compaction(transcript)
+        transcript.persist_bindings()
+        if (projection := self._projection) is not None:
+            for output in turn.projected_output(projection, transcript):
+                self._ack_recorded_inputs(turn, transcript.rows[: output.record_end])
+                for event in turn.project_output(
+                    output.frame,
+                    partial(self._tool_update, turn, input_key=output.input_key),
+                    finished=output.finished,
+                    block=output.block,
+                    foreground_record=output.foreground_record,
+                ):
+                    self._emit(event)
+            for event in turn.settle_streamed_text(projection, transcript):
+                self._emit(event)
+            for reply in projection.background_replies(
+                transcript, self._session_id, self._subagents
+            ):
+                self._finish_background_reply(reply)
+        self._ack_recorded_inputs(turn, transcript.rows)
 
     def _replay(
         self,
@@ -562,22 +594,7 @@ class AgySession(SessionOperations):
         *,
         allow_unbound: bool = False,
     ) -> None:
-        self._observe_compaction(transcript)
-        for frame, finished, block, foreground_record, input_key in turn.projected_frames(
-            projection, transcript
-        ):
-            for event in turn.project_output(
-                frame,
-                partial(self._tool_update, turn, input_key=input_key),
-                finished=finished,
-                block=block,
-                foreground_record=foreground_record,
-            ):
-                self._emit(event)
-        for event in turn.settle_streamed_text(projection, transcript):
-            self._emit(event)
-        for reply in projection.background_replies(transcript, self._session_id, self._subagents):
-            self._finish_background_reply(reply)
+        self._release_record(turn, transcript)
         reason = turn.settle_projection(projection, transcript.rows, at_poll=allow_unbound)
         if reason:
             for event in turn.restore_verified_text(projection, transcript):
@@ -638,7 +655,7 @@ class AgySession(SessionOperations):
         key = turn.requests.pop(request)
         reason, error = turn.prompt_stop(request, response)
         transcript = self.transcript()
-        self._observe_transcript_inputs(turn, transcript)
+        self._release_record(turn, transcript)
         if latest and (transcript_error := turn.transcript_error(transcript)) is not None:
             self._fail_stopped(turn, transcript_error)
             return
@@ -690,15 +707,19 @@ class AgySession(SessionOperations):
         turn.record_stop(reason)
         self._replay(turn, projection, transcript)
 
-    def _ack_input(self, turn: PromptTurn, key: str) -> None:
-        if self._ledger.phase(key) is InputPhase.IN_CONTEXT:
+    def _ack_recorded_inputs(self, turn: PromptTurn, rows: Sequence[dict[str, object]]) -> None:
+        waiting = [k for k in turn.keys if self._ledger.phase(k) is not InputPhase.IN_CONTEXT]
+        if not waiting:
             return
-        self._apply(self._ledger.in_context(key, turn.ticket.turn_id))
-        self.on_change()
-        self._background.on_input(
-            turn.ticket.turn_id,
-            prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
-        )
+        for key in verified_context_keys(
+            rows, waiting, model_output_keys=turn.output_after_input_keys
+        ):
+            self._apply(self._ledger.in_context(key, turn.ticket.turn_id))
+            self.on_change()
+            self._background.on_input(
+                turn.ticket.turn_id,
+                prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
+            )
 
     def _finish_turn(self, turn: PromptTurn, reason: str, transcript: TranscriptSnapshot) -> None:
         ticket, rows = turn.ticket, transcript.rows
@@ -774,7 +795,7 @@ class AgySession(SessionOperations):
                 unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
                 transcript = self._subagents.changed_parent(self._session_id, turn, retry=unacked)
                 if transcript is not None:
-                    self._observe_transcript_inputs(turn, transcript)
+                    self._release_record(turn, transcript)
                 self._observe_parent_activity(turn, transcript.rows if transcript else None)
 
     def _watch_output(self) -> None:

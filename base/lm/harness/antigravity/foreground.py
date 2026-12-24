@@ -153,6 +153,18 @@ def _held_steps(rows: Sequence[dict[str, object]]) -> set[int]:
     }
 
 
+@dataclass(frozen=True, slots=True)
+class RecordedOutput:
+    """An output frame with the record row that explains it; `record_end` is the end of that row."""
+
+    frame: dict[str, object]
+    record_end: int
+    finished: bool
+    block: str | None
+    foreground_record: bool
+    input_key: str | None
+
+
 @dataclass(slots=True)
 class PromptTurn:
     ticket: ActiveTurn
@@ -240,22 +252,26 @@ class PromptTurn:
             if block is not None:
                 yield from self.flush_thoughts(block=block)
 
-    def projected_frames(
+    def projected_output(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
-    ) -> Iterator[tuple[dict[str, object], bool, str | None, bool, str | None]]:
+    ) -> Iterator[RecordedOutput]:
         rows = transcript.rows
         offsets = transcript.offsets[projection.offset :]
-        if self.record_input_links:
-            transcript.persist_bindings()
         self.prove_projection(projection, rows)
         for item in projection.project(rows):
-            if item.input_key in self.keys:
+            if item.input_key in self.keys and item.evidence is not None:
                 block = projected_block_key(offsets, item.evidence)
                 foreground_record = (
                     self.requires_output_attribution and block is not None and item.direct_reply
                 )
-                record_input_key = item.record_input_key if self.record_input_links else None
-                yield item.frame, item.text_finished, block, foreground_record, record_input_key
+                yield RecordedOutput(
+                    item.frame,
+                    record_end=projection.offset + item.evidence[0] + 1,
+                    finished=item.text_finished,
+                    block=block,
+                    foreground_record=foreground_record,
+                    input_key=item.record_input_key if self.record_input_links else None,
+                )
 
     def needs_output_proof(self, projection: OutputProjection, reason: str) -> bool:
         return self.requires_output_attribution or (

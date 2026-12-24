@@ -29,6 +29,11 @@ _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _AGENT = f"/api/agents/{AGENT}"
 _TIMELINE = f"{_AGENT}/timeline?limit=256"
+_AGY_MARKERS = {
+    "agy-record-first": "burst-agy-work",
+    "agy-notification-first": "delay-agy-work-record",
+    "agy-message-joins": "join-agy-work",
+}
 
 
 def _page(response: httpx.Response) -> dict[str, JsonValue]:
@@ -149,7 +154,7 @@ def _settled(response: httpx.Response) -> bool:
     return page["run_status"] == "idle" and len(users) == 2 and len(replies) >= 2
 
 
-def _agy_fixture(config: dict[str, object], target: Path, *, record_delayed: bool) -> Path:
+def _agy_fixture(config: dict[str, object], target: Path, provider: str) -> Path:
     home = target / "agy-home"
     home.mkdir()
     executable = home / "agy"
@@ -158,10 +163,7 @@ def _agy_fixture(config: dict[str, object], target: Path, *, record_delayed: boo
     )
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
-    if record_delayed:
-        (target / "delay-agy-work-record").touch()
-    else:
-        (target / "burst-agy-work").touch()
+    (target / _AGY_MARKERS[provider]).touch()
     (agent,) = _ROWS.validate_python(config["agents"])
     agent.update(harness="antigravity")
     config.update(agents=[agent], antigravity=str(executable))
@@ -202,29 +204,50 @@ def _completed_outputs(items: list[dict[str, JsonValue]], count: int) -> bool:
 
 
 async def _agy_transition(
-    client: httpx.AsyncClient, ingress: str, home: Path, *, record_delayed: bool
+    client: httpx.AsyncClient, ingress: str, home: Path, provider: str
 ) -> None:
     async with client.stream("GET", f"{ingress}{_AGENT}/stream?after_rev=0") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
         await _send(client, ingress, "fixture agy work step")
-        if record_delayed:
+        if provider == "agy-notification-first":
             await _release_agy_evidence(client, ingress, home)
         running_page, _ = await _agy_state(
             client, ingress, lines, lambda _p, items: _running(items)
         )
         assert running_page["run_status"] == "running"
         (home / "release-agy-work-result").touch()
-        count = 1 if record_delayed else 3
+        count = 3 if provider == "agy-record-first" else 1
         worked_page, _worked_items = await _agy_state(
             client, ingress, lines, lambda _p, items: _completed_outputs(items, count)
         )
         assert worked_page["run_status"] == "running"
+        if provider == "agy-message-joins":
+            while not (home / "agy-work-joinable").is_file():
+                await asyncio.sleep(0.025)
+            await _send(client, ingress, "fixture joined message")
         (home / "release-agy-work-turn").touch()
         await _wait_agy_terminal(client, ingress, lines)
 
 
-@pytest.mark.parametrize("provider", ["claude", "agy-record-first", "agy-notification-first"])
+def _assert_messages_lead(items: list[dict[str, JsonValue]], provider: str) -> None:
+    """Each message stands before the output it led to and after the output it came in behind."""
+    marks = ["fixture agy work step", "fixture-private-thinking", "fixture-private-result"]
+    if provider == "agy-message-joins":
+        marks += ["fixture note before the joined message", "fixture joined message"]
+    marks.append("fixture AGY final reply")
+    rows = [str(item["payload"]) for item in sorted(items, key=_seq)]
+    places = [next(n for n, row in enumerate(rows) if mark in row) for mark in marks]
+    assert places == sorted(places), rows
+
+
+def _seq(item: dict[str, JsonValue]) -> int:
+    seq = item["seq"]
+    assert isinstance(seq, (int, str))
+    return int(seq)
+
+
+@pytest.mark.parametrize("provider", ["claude", *_AGY_MARKERS])
 async def test_work_steps_use_scoped_sse_and_survive_host_restart(
     tmp_path: Path, provider: str
 ) -> None:
@@ -238,12 +261,7 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
         source, target, source_port, target_port, source_peer, target_peer, target_peer
     )
     config = read_node_document(target, host)
-    delayed = provider == "agy-notification-first"
-    agy_home = (
-        _agy_fixture(config, target, record_delayed=delayed)
-        if provider.startswith("agy-")
-        else None
-    )
+    agy_home = _agy_fixture(config, target, provider) if provider in _AGY_MARKERS else None
     save_node_config(target, host, config)
     ingress = f"http://127.0.0.1:{source_gateway}"
     local = f"http://127.0.0.1:{target_gateway}"
@@ -267,13 +285,14 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
                 if agy_home is None:
                     await _live_transition(client, ingress, target)
                 else:
-                    await _agy_transition(client, ingress, agy_home, record_delayed=delayed)
+                    await _agy_transition(client, ingress, agy_home, provider)
             if provider == "claude":
                 await _send(client, ingress, "fixture legacy work")
                 before = _items(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
                 assert any(item["source"] == "WebSearch" for item in _calls(before))
             elif agy_home is not None:
                 before = _items(await get_when(client, f"{ingress}{_TIMELINE}", _agy_recorded))
+                _assert_messages_lead(before, provider)
             else:
                 before = _items(await client.get(f"{ingress}{_TIMELINE}"))
 
