@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # The system layer of a Linux Meiva host: Python 3.12 + build tools, then the
-# shared provision pieces — pg17 + redis servers, node 22, CLI tools. Composes
+# shared provision pieces — node 22 and CLI tools. Composes
 # scripts/provision/* so the package logic lives in one place.
 #
 # Use it to bring a bare Debian/Ubuntu box up to "can run Meiva" in one call;
-# `meiva init` and `meiva start` then initialize the cluster. Not required on a host that already
+# `meiva init` and `meiva start` then set up the Host. Not required on a host that already
 # has the toolchain.
-#
-# Server binaries only, NO initdb: the test suite spins throwaway native clusters.
 #
 # Idempotent, runs as root (or via sudo). macOS prod is provisioned via brew.
 set -euo pipefail

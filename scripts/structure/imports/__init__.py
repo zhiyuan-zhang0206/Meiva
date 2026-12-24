@@ -9,7 +9,7 @@ Dynamic imports and patch expressions remain evidence owned by their collectors.
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -94,14 +94,6 @@ class Clause:
     def origins(self) -> dict[str, str]:
         """Names bound by the statement; star imports cannot bind a known name."""
         return {b.name: b.origin for b in self.bindings if b.name != "*"}
-
-    def module_aliases(self, is_module: Callable[[str], bool]) -> dict[str, str]:
-        """Only bindings that name modules, rather than functions or classes."""
-        return {
-            b.name: b.origin
-            for b in self.bindings
-            if b.name != "*" and (self.base is None or is_module(b.target))
-        }
 
 
 @dataclass(frozen=True)

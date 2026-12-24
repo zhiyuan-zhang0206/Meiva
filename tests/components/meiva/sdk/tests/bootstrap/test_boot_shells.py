@@ -48,7 +48,7 @@ def test_a_launched_context_carries_the_homes_and_a_plain_generator(unit_home: P
     assert context.require_user_home() == Path.home()
     assert context.host_home == host_home
     assert context.require_meiva_home() == meiva_home
-    assert context.require_environ() == env
+    assert context.environ == env
     assert not isinstance(context.require_rng(), random.SystemRandom)
 
 

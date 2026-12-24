@@ -191,21 +191,18 @@ def test_stage_rejects_a_carried_signature_that_differs_from_baseline(
     assert not output.exists()
 
 
-def test_baseline_falls_back_only_for_missing_manifest_and_tolerates_retirement(
-    tmp_path: Path,
-) -> None:
+def test_baseline_reads_only_the_latest_release(tmp_path: Path) -> None:
     gh = _GitHub(
         {
             _LATEST: {"latest.json": b"from Latest"},
-            "android-latest": {"android-latest.json": b"from legacy"},
+            "android-latest": {"android-latest.json": b"from another release"},
         }
     )
-    current = fetch_baseline(gh, tmp_path / "migration")
-    assert gh.lookups == ["latest", "tags/android-latest"]
+    current = fetch_baseline(gh, tmp_path / "one-feed")
+    assert gh.lookups == ["latest"]
     assert current.app is not None and current.app.tag == _LATEST
-    assert current.android is not None and current.android.tag == "android-latest"
-    assert (tmp_path / "migration" / "latest.json").read_bytes() == b"from Latest"
-    assert (tmp_path / "migration" / "android-latest.json").read_bytes() == b"from legacy"
+    assert current.android is None
+    assert [path.name for path in (tmp_path / "one-feed").iterdir()] == ["latest.json"]
 
     gh = _GitHub({_LATEST: {}})
     current = fetch_baseline(gh, tmp_path / "no-feeds")

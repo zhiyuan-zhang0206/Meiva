@@ -222,7 +222,7 @@ change. The stations are those of the
 
 | Retired name | What it is | Replacement | Owner |
 |---|---|---|---|
-| `node_entry.py` (`node_entry_script`) | the launchd shim that every host plist runs | `host_entry.py` | Station 1 (S3) |
+| `node_entry.py` | the launchd shim that every host plist runs | `host_entry.py` | Station 1 (S3) |
 | `machines` table | `host.db` table of the cluster's hosts | `hosts` | Station 2 |
 | `list_machines` | external MCP tool | `list_hosts` | Station 3/5 |
 | `machine` in `meiva.agents.spawn(machine=...)` and in roster rows | SDK, HTTP and MCP fields | `host` | Station 3/5 |

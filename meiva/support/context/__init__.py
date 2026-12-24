@@ -15,10 +15,9 @@
 # - **`commands`**: the composer commands the host serves, which the claim node expands a chat
 #   inbound's `/name` through;
 # - **`identity`**: who the run acts as (`AgentIdentity`);
-# - **`clients`**: the lazily-built connections the process holds (SQL, Redis and the SDK layer's
-#   own), closed with `close()`.
-# - **`machine`**: the composition root's read-only machine identity, shared with its database
-#   and logger. It can be supplied without an agent or live clients;
+# - **`clients`**: the lazily-built connections the process holds (the SDK layer's own), closed with `close()`.
+# - **`machine`**: the composition root's read-only machine identity, shared with its
+#   logger. It can be supplied without an agent or live clients;
 #   `require_host_identity()` rejects a context that did not receive one.
 # - **root values** (`user_home`, `meiva_home`, `environ`, `rng`): what the process's composition
 #   root read or built once, for code below it to ask by `require_*()` instead of reading the
@@ -67,7 +66,7 @@ __all__ = [
 ]
 
 # The handle types are annotations only: the exec child builds this same type from its request
-# envelope, and its start must not import psycopg / redis / langchain for handles it never holds.
+# envelope, and its start must not import langchain for handles it never holds.
 if TYPE_CHECKING:
     from uuid import UUID
 
@@ -198,7 +197,7 @@ class MeivaContext:
     # The environment this process was launched with, which the root fills with the mapping it read
     # at its entry (`meiva/boot.py`: the launch mapping for a launched child, `os.environ` for an
     # owned external process). Code that forwards an environment to a child — a shell session, a
-    # watcher — asks `require_environ()` instead of reading `os.environ` itself, so a test drives
+    # watcher — reads this field instead of reading `os.environ` itself, so a test drives
     # what a child inherits the same way it drives the clock or the home.
     environ: Mapping[str, str] | None = None
 
@@ -225,27 +224,6 @@ class MeivaContext:
         if self.rng is None:
             raise RuntimeError("this MeivaContext carries no random generator")
         return self.rng
-
-    # meiva:note
-    # Read the process environment the root recorded; a partial context fails at first use, with no
-    # fallback to the process's own environment. Nothing on this path guesses a value for a child.
-    def require_environ(self) -> Mapping[str, str]:
-        if self.environ is None:
-            raise RuntimeError(
-                "this MeivaContext carries no process environment, and the caller is about to "
-                "hand one to a child process (a shell session, a watcher). Falling back to this "
-                "process's own environment would give the child the environment of whatever "
-                "started it — a test would inherit the developer's shell, a launched script the "
-                "wrong home or virtualenv — so the refusal names the missing value instead"
-            )
-        return self.environ
-
-    # meiva:note
-    # Mint a fresh version-4 identifier from the root's generator, as the 32-character hex form
-    # the CLI runtime uses (`new_uuid(rng).hex`). A partial context fails at
-    # first use, with no fallback to a generator of its own.
-    def require_new_id(self) -> str:
-        return new_uuid(self.require_rng()).hex
 
     # meiva:note
     # The message-timestamp policy of the unit of work that asks: this owner's clock and the

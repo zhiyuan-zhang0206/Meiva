@@ -64,8 +64,6 @@ class ProviderWorkSteps:
     _started_at: dict[str, str] = field(default_factory=dict, init=False)
     _ended_at: dict[str, str] = field(default_factory=dict, init=False)
     _items: dict[str, TimelineItem] = field(default_factory=dict, init=False)
-    _ordinals: dict[str, int] = field(default_factory=dict, init=False)
-    _next_ordinal: int = field(default=0, init=False)
     _thinking_since: str | None = field(default=None, init=False)
     _turn_seen: bool = field(default=False, init=False)
     _texts: dict[tuple[DraftKind, str], str] = field(default_factory=dict, init=False)
@@ -74,13 +72,9 @@ class ProviderWorkSteps:
     _confirmed: bool = field(default=False, init=False)
     _superseded: bool = field(default=False, init=False)
 
-    def ordinal_of(self, item_id: str) -> int | None:
-        return self._ordinals.get(item_id)
-
     def _reset_superseded(self) -> None:
         self._superseded = True
         self._items.clear()
-        self._ordinals.clear()
         self._texts.clear()
         self._started_at.clear()
         self._ended_at.clear()
@@ -353,9 +347,6 @@ class ProviderWorkSteps:
 
     async def _keep(self, item: TimelineItem, *, proven: bool = False) -> None:
         item_id = item.item_id
-        if item_id not in self._ordinals:
-            self._ordinals[item_id] = self._next_ordinal
-            self._next_ordinal += 1
         self._items[item_id] = item
         if proven:
             self._proven.add(item_id)

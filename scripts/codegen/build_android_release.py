@@ -13,7 +13,6 @@ from typing import TypedDict, TypeGuard
 from urllib.parse import quote
 
 BUILD_NUMBER_BASE = 1_000_000
-LEGACY_VERSION_CODE = 4002
 MANIFEST_NAME = "android-latest.json"
 
 _VERSION_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")
@@ -132,10 +131,8 @@ def assert_version_code_advances(*, current: Path, version_code: int) -> None:
 
 
 def _checked_version_code(version_code: int) -> int:
-    if version_code <= LEGACY_VERSION_CODE:
-        raise ValueError(
-            f"versionCode {version_code} must exceed the legacy code {LEGACY_VERSION_CODE}"
-        )
+    if version_code <= BUILD_NUMBER_BASE:
+        raise ValueError(f"versionCode {version_code} must exceed the base {BUILD_NUMBER_BASE}")
     return version_code
 
 

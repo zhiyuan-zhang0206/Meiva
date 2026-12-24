@@ -90,9 +90,9 @@ def test_reasoning_ms_measures_first_to_last_thinking_token() -> None:
 def test_every_chunk_marks_turn_progress() -> None:
     progress = TurnProgress()
     observer = _observer(agent_id=7, progress=progress)
-    assert progress.snapshot(agent_uuid(7)) is None
+    assert progress.age_s(agent_uuid(7)) is None
     observer.process_chunk(AIMessageChunk(content=""), 0.0)
-    assert progress.snapshot(agent_uuid(7)) is not None
+    assert progress.age_s(agent_uuid(7)) is not None
 
 
 def test_block_end_times_close_when_the_next_block_starts_and_at_finish() -> None:

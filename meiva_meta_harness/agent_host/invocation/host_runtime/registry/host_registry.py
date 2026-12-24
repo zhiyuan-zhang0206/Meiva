@@ -25,9 +25,9 @@ from ..registry_store import (
     RegistryRow,
     TransferVerdict,
     decide_transfer,
-    import_marker,
     mark_imported,
     registry_database,
+    seed_marker,
     stored_entries,
     stored_entry,
     transfer_verdict,
@@ -151,7 +151,7 @@ class HostRegistry:
         with self._writing:
             self._install()
             with HOST_DB.read(self.database, timeout_s=self.timeout_s) as conn:
-                seeded = import_marker(conn) is not None
+                seeded = seed_marker(conn) is not None
             if not seeded:
                 raise ValueError(
                     "host.db has no Agent registry; seed the node's registry before starting "
@@ -252,7 +252,7 @@ class HostRegistry:
         Existing hosts already carry the registry and its marker, so a second seed fails fast.
         """
         with self.write() as conn:
-            if import_marker(conn) is not None:
+            if seed_marker(conn) is not None:
                 raise RegistryConflictError("the Agent registry is already seeded")
             recorded_at = self.recorded_at()
             if agents:

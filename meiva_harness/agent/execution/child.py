@@ -455,8 +455,7 @@ def _run_child_process(request_path: str, result_path: str, boot_started_at: flo
         clients = process_clients(inputs=ClientInputs.launched())
         # meiva:note
         # The generator this process reads once at start: the keyed SDK requests a child makes
-        # (pin-or-mint idempotency keys) mint through the context's `require_new_id`, and a
-        # context that can mint must own a generator.
+        # (pin-or-mint idempotency keys) mint from the context's `rng`.
         context = MeivaContext(
             clients=clients,
             host_identity=host_identity,

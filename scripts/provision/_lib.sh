@@ -38,11 +38,10 @@ prov_os() {
 }
 
 # Run a command as root when needed: a non-root Linux user installing on a
-# fresh box needs root for apt + keyring/apt-sources writes (Postgres refuses
-# to run initdb as root, so the install itself must run non-root). Uses
-# passwordless sudo (`sudo -n`); when sudo is absent or password-gated, runs
-# the command bare so the callers' existing failure branches (warn + skip)
-# keep degrading gracefully.
+# fresh box needs root for apt + keyring/apt-sources writes. Uses passwordless
+# sudo (`sudo -n`); when sudo is absent or password-gated, runs the
+# command bare so the callers' existing failure branches (warn + skip) keep degrading
+# gracefully.
 prov_sudo() {
     if [ "$(id -u)" != 0 ] \
         && command -v sudo >/dev/null 2>&1 \

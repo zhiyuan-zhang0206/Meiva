@@ -12,8 +12,7 @@ the failure they need. Every other module calls ``write_text_atomic``,
 ``write_bytes_atomic`` and ``fsync_parent`` (the writer over ``SYSTEM_FS``) and
 its tests use real files under ``tmp_path``: the commit, cleanup and durability
 contract is this module's, so it is proved here. A caller whose own policy on a failure
-needs proving (it warns, suppresses, or never syncs) takes a required ``AtomicWriter``;
-the callers that still patch instead are listed above ``SYSTEM_FS``.
+needs proving (it warns, suppresses, or never syncs) takes a required ``AtomicWriter``.
 """
 
 from __future__ import annotations
@@ -38,32 +37,7 @@ class Fs:
     fchmod: Callable[[int, int], None]
 
 
-def _replace(source: Path, target: Path) -> None:
-    source.replace(target)
-
-
-def _fsync(fd: int) -> None:
-    os.fsync(fd)
-
-
-def _fchmod(fd: int, mode: int) -> None:
-    os.fchmod(fd, mode)
-
-
-# meiva:note
-# The real calls, and a TRANSITIONAL seam: the three wrappers above look Path.replace,
-# os.fsync and os.fchmod up when they are called, rather than binding them here, only to
-# keep the remaining patches behaving as they did before this seam existed -- they patch
-# the shared os module or Path, so they also reach an atomic write. The recorded debt that
-# does:
-#   - os.replace, os.fchmod and Path.replace in the tests of modules that do their own
-#     replace or chmod: base/host (private_storage), meiva_meta_harness/tests/base/config (dotenv),
-#     meiva_meta_harness/cli/commands/data_plane, meiva_meta_harness/cli/commands/agents, meiva_meta_harness/cli/commands/extensions,
-#     meiva_harness/agent/graph/exec, meiva/tests, scripts/ci and scripts/tests. Each goes with its
-#     component's batch.
-# When the last is gone, SYSTEM_FS binds the os functions directly and the wrappers are
-# deleted.
-SYSTEM_FS = Fs(replace=_replace, fsync=_fsync, fchmod=_fchmod)
+SYSTEM_FS = Fs(replace=os.replace, fsync=os.fsync, fchmod=os.fchmod)
 
 
 def _fsync_parent(fs: Fs, path: Path) -> None:

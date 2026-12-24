@@ -269,9 +269,6 @@ class BackgroundSubagents:
         ordered = tuple(updated)
         return self if ordered == self.entries else replace(self, entries=ordered)
 
-    def has_active(self, now: float) -> bool:
-        return any(entry.active and entry.until > now for entry in self.entries)
-
     def prune(self, now: float) -> BackgroundSubagents:
         changed = False
         updated: list[TrackedSubagent] = []

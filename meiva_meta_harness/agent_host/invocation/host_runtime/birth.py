@@ -354,13 +354,6 @@ class ManagedBirthService:
         _require_spawn_text(request)
         return self.with_harness(parent, request)
 
-    def permits_spawn(self, parent: UUID, request: SpawnAgent) -> bool:
-        try:
-            _ = self._select_profile(parent, request)
-        except (PrincipalNotAuthorizedError, RuntimeError, ValueError):
-            return False
-        return True
-
     def _select_profile(
         self, parent: UUID, request: SpawnAgent, *, remote: bool = False
     ) -> ChatBirthConfig:

@@ -286,8 +286,7 @@ peer-request-owners = ["meiva_meta_harness/fleet/ask.py", "meiva_meta_harness/fl
 "meiva_harness/lm/providers/openai/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/xiaomi/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/zhipu/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
-"meiva/support/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (psycopg pool, chat model) are annotation-only fields it never holds, and importing them would put the whole DB / LM stack on its boot path."
-"meiva/support/context/clients.py" = "The same exec-child boot path: a ClientSet builds psycopg / redis / httpx clients on first use only, so its client types are annotation-only."
+"meiva/support/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (chat model, messages) are annotation-only fields it never holds, and importing them would put the LM stack on its boot path."
 "meiva_harness/messages/kwargs.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "meiva_harness/lm/catalog/provider_contract.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/compat/stop.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
@@ -306,7 +305,7 @@ peer-request-owners = ["meiva_meta_harness/fleet/ask.py", "meiva_meta_harness/fl
 "max-files" = ["4"]
 
 [approved-patches.files]
-"tests/fixtures/guards.py" = "Guards that keep every test off the host: autouse ones refuse process exec, the helper converge and the native Postgres and Redis drivers and keep the suite outside the exec domain, and the port guard a home requests gives it its own ports; stub_everywhere and stub_boundaries take their targets as arguments, so no fixed list of targets exists to inject."
+"tests/fixtures/guards.py" = "Guards that keep every test off the host: autouse ones refuse process exec and the helper converge and keep the suite outside the exec domain, and the port guard a home requests gives it its own ports; stub_everywhere and stub_boundaries take their targets as arguments, so no fixed list of targets exists to inject."
 
 [path-imports]
 scope = [
@@ -377,50 +376,9 @@ tooling = [
 ]
 
 # test-graph: which test lane a file belongs to. The fixtures, markers and modules that need
-# native Postgres, Redis or a host service put a test in the native lane.
+# a host service put a test in the native lane.
 [test-graph]
-native-fixtures = [
-    "provisioned_db",
-    "provisioned_redis",
-    "_db_stall_guard",
-    "_clean_db",
-    "_clean_redis",
-    "gateway_data_plane",
-    "db_url",
-    "database_version",
-    "database_gate",
-    "database",
-    "redis_url",
-    "event_bus",
-    "db_conn",
-    "adb_conn",
-    "aops_pool",
-    "aredis_inbound_listener",
-    "postgres_access",
-    "redis_access",
-]
 native-markers = ["requires_host", "flaky", "native_permissions_helper"]
-native-modules = [
-    "scripts/ci/migration_smoke.py",
-    "scripts/ci/pgvector_runtime_smoke.py",
-    "scripts/ci/vendor_pg_runtime.py",
-]
-pytester-native-tokens = [
-    "provisioned_db",
-    "provisioned_redis",
-    "gateway_data_plane",
-    "db_url",
-    "database",
-    "redis_url",
-    "event_bus",
-    "db_conn",
-    "adb_conn",
-    "aops_pool",
-    "postgres_access",
-    "redis_access",
-    "containers",
-]
-excluded-prefixes = ["tests/e2e/"]
 
 [typescript]
 inlined-env-roots = [

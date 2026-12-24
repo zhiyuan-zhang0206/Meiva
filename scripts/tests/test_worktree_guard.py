@@ -109,7 +109,7 @@ def test_a_python_without_psutil_gets_its_own_exit_code_and_says_what_to_run(
 
 # Runs the real script with every outbound channel replaced by a recorder that
 # raises, and reports what was touched. Everything the scan could reach a cluster
-# through: sockets, HTTP clients, urllib, the database drivers, redis. A connect to a
+# through: sockets, HTTP clients, urllib. A connect to a
 # unix-socket path is this machine's own pty-sessions service, the one thing the scan
 # is meant to ask, so it passes through; any other address is a dial.
 _NO_DIAL_SITECUSTOMIZE = r"""
@@ -158,10 +158,6 @@ for dotted in (
     "httpx.Client.send",
     "httpx.AsyncClient.send",
     "requests.Session.send",
-    "psycopg.connect",
-    "psycopg.Connection.connect",
-    "psycopg_pool.ConnectionPool.__init__",
-    "redis.connection.Connection.connect",
 ):
     patch(dotted)
 

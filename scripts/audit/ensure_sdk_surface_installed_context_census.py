@@ -2,7 +2,7 @@
 # Census of every `ensure_sdk_surface_installed(...)` call site and how its context is established.
 #
 # The host-version gate takes the environment its `git` runs under from the caller
-# (`MeivaContext.require_environ()`, no fallback). A load site that runs under no context — or
+# (`MeivaContext.environ`, no fallback). A load site that runs under no context — or
 # under one built without `environ=` — then raises on the first name listing (the skill scan,
 # the call-counting walk), and one such failure latches the whole process
 # through `install.mark_load_failed()`. That family of misses kept arriving one call site at a

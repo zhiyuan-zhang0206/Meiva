@@ -735,7 +735,11 @@ def test_cancel_boundary_keeps_an_existing_planner_out_of_the_timer_reply() -> N
     rows.append(_planner("BACKGROUND", 99))
     projection.pending.extend((_chunk("LATE FOREGROUND"), _chunk("BACKGROUND")))
     [reply] = list(projection.project(rows))
-    assert reply.reply == "BACKGROUND" and reply.native_notice("conv") is not None
+    assert (
+        reply.reply == "BACKGROUND"
+        and reply.notice is not None
+        and reply.notice.belongs_to("conv", None)
+    )
     assert list(projection.pending) == [_chunk("LATE FOREGROUND")]
 
 
@@ -764,4 +768,8 @@ def test_command_completion_after_foreground_closes_keeps_native_ownership() -> 
     )
     projection.pending.append(_chunk("BACKGROUND"))
     [reply] = list(projection.project(rows))
-    assert reply.input_key is None and reply.native_notice("conv") is not None
+    assert (
+        reply.input_key is None
+        and reply.notice is not None
+        and reply.notice.belongs_to("conv", None)
+    )

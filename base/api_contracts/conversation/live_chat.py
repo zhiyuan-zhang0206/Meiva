@@ -201,10 +201,6 @@ class WorkerObservation(_Wire):
     worker: LiveDescendant
 
 
-MAX_LIVE_FRAME_BYTES = 128 << 10
-MAX_LIVE_TEXT_BYTES = 64 << 10
-
-
 class ChatViewState(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 

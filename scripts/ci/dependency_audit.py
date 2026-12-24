@@ -144,11 +144,6 @@ def _osv_lookup(advisory_ids: Sequence[str], fetch: Fetch) -> tuple[str, str | N
 # meiva:note
 # uv audit JSON carries no severity; each advisory id is graded through OSV's reviewed severity, and an advisory OSV cannot grade is unknown and counts as actionable.
 # meiva:link scripts/ci/docs/dependency-audit.md
-def osv_severity(advisory_ids: list[str], fetch: Fetch) -> str:
-    severity, _ = _osv_lookup(advisory_ids, fetch)
-    return severity
-
-
 def _aliases(entry: Mapping[str, object]) -> list[str]:
     raw_aliases = typed_optional_list_field(entry, "aliases") or []
     ghsa: list[str] = []

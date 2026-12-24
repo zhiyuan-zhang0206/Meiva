@@ -27,7 +27,7 @@ exports = ["agents", "boot.py", "files.py", "mcps", "memory.py", "schedules", "s
 "ui.py" = { kinds = ["random"], why = "For a detached host SDK caller the public ask doorway gives a new call its operation identity before using its private Host socket." }
 
 [debt.any-collaborator]
-"__init__.py#any __getattr__.return" = { count = 1, owner = "meiva", until = "waits for the lazily served SDK surfaces to have module types: this function answers meiva.DB and meiva.REDIS (the bound context clients), meiva.context, and the plugin-installed namespaces that have no module file, so meiva.DB.execute(...) is only typeable through a stub per installed surface, not through a narrower return here" }
+"__init__.py#any __getattr__.return" = { count = 1, owner = "meiva", until = "waits for the lazily served SDK surfaces to have module types: this function answers meiva.context and the plugin-installed namespaces that have no module file, so a call on one of them is only typeable through a stub per installed surface, not through a narrower return here" }
 
 [debt.restricted-python]
 "memory.py#module __getattr__" = { count = 1, owner = "meiva", until = "waits for the lazy re-export to import its fixed names explicitly: the module serves a few names written in the source, so none of them is known only at run time" }

@@ -132,9 +132,6 @@ class FdLimit(StrEnum):
 class TimeoutPolicy(StrEnum):
     NONE = "none"
     CALLER = "caller"
-    DEPLOY_PREFLIGHT = "deploy_preflight"
-    DEPLOY_GIT = "deploy_git"
-    DEPLOY_UV_PNPM = "deploy_uv_pnpm"
 
 
 class UnitPolicy(StrEnum):

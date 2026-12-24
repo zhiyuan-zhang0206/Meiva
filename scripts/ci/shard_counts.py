@@ -518,8 +518,3 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
-
-
-# meiva:note
-# The width of the backend fan-out in ci.yml: its matrix, `--count` and job names.
-FULL_FANOUT_SHARDS = 8

@@ -1,12 +1,7 @@
 """Subprocess exit code constants, and the hard exit that leaves with one.
 
-Standalone top-level module (not under meiva/) — because
-meiva/__init__.py triggers `_MeivaEnv()` to read env and initialize
-DB/Redis connections, which is only valid in a subprocess; importing
-from an agent loop (meiva_harness/agent/) process would blow up. Exit code constants
-themselves have no env dependency; putting them at the top level lets
-both sides import without triggering meiva SDK initialization side
-effects.
+This module imports nothing of `meiva`: the agent loop and the SDK child both read the
+constants, and importing `meiva` runs the SDK's own start-up.
 """
 
 from __future__ import annotations

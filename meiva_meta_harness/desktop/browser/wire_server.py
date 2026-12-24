@@ -11,7 +11,6 @@ from mcp.types import CallToolResult
 
 from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
-from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_upstream import UPSTREAM_DOWN_MSG
 from meiva_meta_harness.desktop.browser.page_lifecycle import PageDaemon
 from meiva_meta_harness.desktop.browser.protocol import WIRE_REQUEST, Response, WireRequest
@@ -45,7 +44,7 @@ async def _call_tool_response(
     if agent_id is not None:
         result = await daemon.call_tool_for_agent(tool, args, agent_id)
     else:
-        result, conn_page = await page_lifecycle.forward_legacy_call(daemon, tool, args, conn_page)
+        result, conn_page = await daemon.call_tool(tool, args, conn_page)
     return {
         "id": req_id,
         "ok": True,

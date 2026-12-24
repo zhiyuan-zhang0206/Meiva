@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.lm.harness.codex.transcript.rollout import parse_rollout, parse_rollout_line
+from base.lm.harness.codex.transcript.rollout import RolloutReader, parse_rollout_line
 from base.lm.harness.codex.transcript.tests.support import as_obj, load_lines, project
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
@@ -32,7 +32,7 @@ def test_the_bookkeeping_rows_of_a_rollout_give_no_entries_and_no_anomalies() ->
     assert len(quiet) > 10
     for line in quiet:
         assert parse_rollout_line(line, record=MAIN_RECORD) == []
-    assert not [e for e in parse_rollout(lines, record=MAIN_RECORD) if isinstance(e, Anomaly)]
+    assert not [e for e in RolloutReader(MAIN_RECORD).entries(lines) if isinstance(e, Anomaly)]
 
 
 def _line(ordinal: int, kind: str, payload: dict[str, object]) -> dict[str, object]:
@@ -81,7 +81,7 @@ def test_an_abort_closes_its_turn_and_the_next_turn_can_complete() -> None:
     turn = "00000000-0000-7000-8000-000000000187"
     next_turn = "00000000-0000-7000-8000-000000000195"
     assert isinstance(entry, Interrupt) and entry.turn == turn
-    _, projection = project(parse_rollout(lines, record=MAIN_RECORD))
+    _, projection = project(RolloutReader(MAIN_RECORD).entries(lines))
     assert [
         (closed.turn, closed.reason)
         for closed in projection.turns_closed

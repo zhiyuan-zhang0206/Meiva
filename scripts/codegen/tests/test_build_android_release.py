@@ -25,8 +25,10 @@ def _apk(directory: Path) -> Path:
     return apk
 
 
-def test_version_code_stays_above_the_semver_derived_codes() -> None:
-    assert release.build_version_code(1) > release.LEGACY_VERSION_CODE
+def test_a_version_code_is_the_base_plus_the_build_number() -> None:
+    assert release.build_version_code(1) == 1_000_001
+    with pytest.raises(ValueError, match="must exceed the base"):
+        _ = release.tauri_config(version_name="0.4.2", version_code=1_000_000)
 
 
 def test_version_code_rejects_a_missing_build_number() -> None:

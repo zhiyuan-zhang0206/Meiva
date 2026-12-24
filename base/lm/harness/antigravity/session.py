@@ -239,9 +239,6 @@ class AgySession(SessionOperations):
         finally:
             self._exit_code, self._close_isolated = transport.returncode, transport.close_isolated
 
-    def transport_exit_unconfirmed(self) -> bool:
-        return self._transport_failed or (self._transport is not None and not self._transport.alive)
-
     @property
     def cli_pid(self) -> int | None:
         return self._transport.pid if self._transport is not None else None

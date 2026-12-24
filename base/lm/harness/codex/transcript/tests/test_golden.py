@@ -4,7 +4,7 @@ import copy
 
 from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from base.lm.harness.codex.transcript.rollout import (
-    parse_rollout,
+    RolloutReader,
 )
 from base.lm.harness.codex.transcript.tests.support import (
     CHILD_THREAD,
@@ -59,7 +59,7 @@ def _sorted_by_key(drafts: list[TimelineDraft]) -> list[TimelineDraft]:
 
 
 def test_a_plain_turn_reads_reasoning_a_command_and_the_answer() -> None:
-    entries = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("basic/rollout.jsonl"))
     _, projection = project(entries, sent("cid-basic-1", "first"), sent("cid-basic-2", "second"))
     first = [draft for draft in arrival(projection) if draft.turn == TURN_S1_A]
     assert [draft.kind.value for draft in first] == [
@@ -87,7 +87,7 @@ def test_a_plain_turn_reads_reasoning_a_command_and_the_answer() -> None:
 
 
 def test_a_whole_thread_has_stable_draft_keys_payloads_and_turn_ends() -> None:
-    entries = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("basic/rollout.jsonl"))
     _, projection = project(entries, sent("cid-basic-1", "first"), sent("cid-basic-2", "second"))
     assert [(draft.key, draft.payload) for draft in arrival(projection)] == [
         ("user:00000000-0000-7000-8000-000000000031#inbound-cid-basic-1", "first"),
@@ -111,7 +111,7 @@ def test_a_whole_thread_has_stable_draft_keys_payloads_and_turn_ends() -> None:
 
 
 def test_b_a_text_image_text_input_expands_into_the_messages_it_carried() -> None:
-    entries = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("basic/rollout.jsonl"))
     (input_b,) = [entry for entry in _of(entries, HumanInput) if entry.wire_id == "cid-basic-2"]
     assert input_b.text == "Look at this square first.\nWhich colour fills it?"
     combined = SentInput(
@@ -145,7 +145,7 @@ def test_b_a_text_image_text_input_expands_into_the_messages_it_carried() -> Non
 
 def test_c_a_steer_joins_the_turn_it_was_sent_into() -> None:
     inputs = (sent("cid-steer-1", "run"), sent("cid-steer-added", "also"))
-    entries = parse_rollout(load_lines("steer/rollout.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("steer/rollout.jsonl"))
     _, projection = project(entries, *inputs)
     first, steer = projection.deliveries
     assert (first.input_key, first.joined_running_turn) == ("input-cid-steer-1", False)
@@ -163,7 +163,7 @@ def test_c_a_steer_joins_the_turn_it_was_sent_into() -> None:
 
 
 def test_d_an_interrupt_closes_its_turn_and_the_lost_steer_never_appears() -> None:
-    entries = parse_rollout(load_lines("interrupt/rollout.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("interrupt/rollout.jsonl"))
     assert [entry.turn for entry in _of(entries, Interrupt)] == [TURN_S3_A, TURN_S3_B]
     lost_steer = sent("cid-stop-lost", "also say STEERED")
     _, projection = project(
@@ -192,7 +192,7 @@ def test_d_an_interrupt_closes_its_turn_and_the_lost_steer_never_appears() -> No
 
 
 def _late_command_arrivals() -> tuple[list[AnyEntry], list[AnyEntry], list[AnyEntry]]:
-    entries = parse_rollout(load_lines("interrupt/rollout.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("interrupt/rollout.jsonl"))
     late = [
         entry
         for entry in entries
@@ -226,7 +226,7 @@ def test_e_a_command_that_finished_late_is_appended_when_it_arrives_with_its_own
 
 def test_e_a_background_command_that_outlived_its_turn_is_appended_after_the_reply() -> None:
     rows = load_lines("late_command/rollout.jsonl")
-    entries = parse_rollout(rows, record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(rows)
     assert isinstance(entries[-3], TurnEnd)
     call, result = entries[-2:]
     assert isinstance(call, ToolCall) and isinstance(result, ToolResult)
@@ -242,7 +242,7 @@ def test_e_a_background_command_that_outlived_its_turn_is_appended_after_the_rep
 
 
 def test_f_the_two_writes_of_one_message_are_read_once() -> None:
-    rollout = parse_rollout(load_lines("steer/rollout.jsonl"), record=MAIN_RECORD)
+    rollout = RolloutReader(MAIN_RECORD).entries(load_lines("steer/rollout.jsonl"))
     answer = "agent:msg_00000000000000000000000000000000000000000000000065"
     assert [entry.key for entry in _of(rollout, AgentText)].count(answer) == 1
     reasoning_keys = [entry.key for entry in _of(rollout, Reasoning)]
@@ -255,7 +255,7 @@ def test_f_the_two_writes_of_one_message_are_read_once() -> None:
 
 
 def test_g_the_sub_agent_report_is_a_notice() -> None:
-    rollout = parse_rollout(load_lines("subagent/rollout.jsonl"), record=MAIN_RECORD)
+    rollout = RolloutReader(MAIN_RECORD).entries(load_lines("subagent/rollout.jsonl"))
     (notice,) = _of(rollout, Notice)
     assert notice.cause is HarnessCause.BACKGROUND_TASK
     assert notice.text == (
@@ -270,7 +270,7 @@ def test_g_the_sub_agent_report_is_a_notice() -> None:
 
 
 def test_a_spawn_owns_its_completion_notice() -> None:
-    entries = parse_rollout(load_lines("rollout/spawn.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("rollout/spawn.jsonl"))
     (call,) = [entry for entry in _of(entries, ToolCall) if entry.name == "spawnAgent"]
     (notice,) = _of(entries, Notice)
     assert notice.call_id == call.call_id == "exec-00000000-0000-7000-8000-000000000234"
@@ -316,7 +316,7 @@ def test_completion_identity_comes_from_the_parent_record_and_human_text_stays_a
             },
         },
     }
-    entries = parse_rollout([genuine, other, human_echo, human_input, genuine], record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries([genuine, other, human_echo, human_input, genuine])
     _, projection = project(entries, sent("human-echo", human_text))
     markers = [draft for draft in projection.drafts if draft.kind.value == "system_note"]
     assert [draft.key for draft in markers] == [f"notice:{notice_id}", "notice:second-notice"]
@@ -326,7 +326,7 @@ def test_completion_identity_comes_from_the_parent_record_and_human_text_stays_a
 
 
 def test_h_a_compaction_is_a_marker_in_its_own_turn() -> None:
-    entries = parse_rollout(load_lines("rollout/compaction.jsonl"), record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(load_lines("rollout/compaction.jsonl"))
     (compaction,) = _of(entries, Compaction)
     assert compaction.turn == TURN_COMPACT
     _, projection = project(entries, sent("cid-compact-1", "resume"))
@@ -345,7 +345,7 @@ def test_i_an_unknown_item_type_is_skipped_and_reported_once_per_type() -> None:
     as_obj(reasoning[0]["item"])["type"] = "HolographicNote"
     as_obj(reasoning[1]["item"])["type"] = "HolographicNote"
     as_obj(reasoning[2]["item"])["type"] = "Plan"
-    entries = parse_rollout(rows, record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(rows)
     assert [entry.detail for entry in _of(entries, Anomaly)] == [
         "item_completed/HolographicNote",
         "item_completed/HolographicNote",
@@ -361,7 +361,7 @@ def test_i_an_unknown_item_type_is_skipped_and_reported_once_per_type() -> None:
     assert not any("HolographicNote" in draft.payload for draft in projection.drafts)
     again = projector.feed(entries)
     assert again.anomalies == () and again.drafts == ()
-    _, fresh = project(parse_rollout(rows, record=MAIN_RECORD))
+    _, fresh = project(RolloutReader(MAIN_RECORD).entries(rows))
     assert len(fresh.anomalies) == 2
 
 
@@ -373,7 +373,7 @@ def test_i_a_known_type_without_a_field_it_needs_is_a_missing_field() -> None:
     del as_obj(part)["text"]
     as_obj(command["item"])["status"] = "teleported"
     del second_turn_reply["turn_id"]
-    entries = parse_rollout(rows, record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(rows)
     found = {(entry.anomaly, entry.detail) for entry in _of(entries, Anomaly)}
     assert found == {
         (AnomalyKind.MISSING_FIELD, "text"),
@@ -391,25 +391,25 @@ def test_i_a_known_type_without_a_field_it_needs_is_a_missing_field() -> None:
 
 def test_j_feeding_the_same_entries_twice_projects_nothing_the_second_time() -> None:
     rows = load_lines("steer/rollout.jsonl")
-    entries = parse_rollout(rows, record=MAIN_RECORD)
+    entries = RolloutReader(MAIN_RECORD).entries(rows)
     projector, first = project(entries, sent("cid-steer-1", "run"), sent("cid-steer-added", "also"))
     assert first.drafts and len(first.deliveries) == 2
     second = projector.feed(entries)
     assert second.drafts == () and second.deliveries == ()
     assert second.turns_observed == () and second.turns_closed == ()
-    assert parse_rollout(rows, record=MAIN_RECORD) == entries
+    assert RolloutReader(MAIN_RECORD).entries(rows) == entries
 
 
 def test_a_rollout_window_that_starts_mid_turn_uses_the_turns_already_seen() -> None:
     rows = load_lines("steer/rollout.jsonl")
     tail = rows[next(i for i, row in enumerate(rows) if row["ordinal"] == 14) :]
-    cold = _of(parse_rollout(tail, record=MAIN_RECORD), HumanInput)
-    warm = _of(parse_rollout(tail, record=MAIN_RECORD, input_turns={TURN_S2}), HumanInput)
+    cold = _of(RolloutReader(MAIN_RECORD).entries(tail), HumanInput)
+    warm = _of(RolloutReader(MAIN_RECORD, {TURN_S2}).entries(tail), HumanInput)
     assert [(entry.wire_id, entry.joined_running_turn) for entry in cold] == [
         ("cid-steer-added", False)
     ]
     assert [(entry.wire_id, entry.joined_running_turn) for entry in warm] == [
         ("cid-steer-added", True)
     ]
-    whole = _of(parse_rollout(rows, record=MAIN_RECORD), HumanInput)
+    whole = _of(RolloutReader(MAIN_RECORD).entries(rows), HumanInput)
     assert [entry.joined_running_turn for entry in whole] == [False, True]

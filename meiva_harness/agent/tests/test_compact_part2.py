@@ -21,26 +21,22 @@ import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
-    AnyMessage,
     HumanMessage,
     SystemMessage,
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
-from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
-from base.lm.usage.reading import UsageReading
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import agent_uuid, fixture_identity
-from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm, generate_summary
+from meiva.support.context.tests.agents import fixture_identity
+from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm
 from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
-from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -81,37 +77,6 @@ def _fake_config() -> RunnableConfig:
 
 
 # --- generate_summary tests ---
-
-
-async def test_generate_summary_remembers_the_call_that_produced_it() -> None:
-    """The summary carries the compaction call's provider input, model and instruction size --
-    what the boundary checkpoint stores so the sealed segment's tail can be priced."""
-    from meiva_harness.agent.hooks.compact_anchor import SummaryText
-    from meiva_harness.history.closing_request import ClosingRequest
-
-    msgs: list[AnyMessage] = [HumanMessage(content=f"msg{i}") for i in range(8)]
-    slices = fixture_slices(None, default_reader=defaults())
-    response = AIMessage(
-        content="a synthetic summary",
-        additional_kwargs=reading_kwargs(UsageReading(4321, 9)),
-        response_metadata={"model_name": "m1"},
-    )
-    summary = await generate_summary(
-        msgs,
-        _fake_llm(response=response),
-        slices,
-        agent_id=agent_uuid(211),
-        catalog=build_model_catalog(home=meiva_home()),
-        now=system_clock().now,
-        inputs=TimestampPolicy.off(),
-    )
-
-    closing = summary.closing if isinstance(summary, SummaryText) else None
-    assert closing is not None
-    assert (closing.input_tokens, closing.model) == (4321, "m1")
-    assert closing.extra_tokens > 0  # the compaction instruction message
-    assert closing == ClosingRequest(4321, closing.extra_tokens, "m1")
-    assert summary == "a synthetic summary"  # still the plain text everywhere else
 
 
 # --- auto_compact_for_llm hook tests ---

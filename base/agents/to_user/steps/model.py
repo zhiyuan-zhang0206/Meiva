@@ -33,14 +33,6 @@ class AgentSteps:
     steps: tuple[AgentStep, ...]
     updated_at: datetime | None
 
-    @property
-    def has_in_progress(self) -> bool:
-        return any(step.status == "in_progress" for step in self.steps)
-
-    @property
-    def all_terminal(self) -> bool:
-        return bool(self.steps) and all(step.status in {"done", "skipped"} for step in self.steps)
-
     def to_snapshot(self, *, max_visible_items: int = 6) -> AgentStepsSnapshot:
         return AgentStepsSnapshot(
             goal=self.goal,

@@ -46,9 +46,3 @@ class LinkedFilePolicy:
         else:
             located = (document.parent if document is not None else workspace) / raw
         return _temporary_alias(Path(posixpath.normpath(located)), darwin=self.darwin)
-
-    def resolved_target(self, target: Path) -> Path:
-        try:
-            return target.resolve(strict=True)
-        except RuntimeError as exc:
-            raise ValueError("The file has an invalid symbolic link") from exc

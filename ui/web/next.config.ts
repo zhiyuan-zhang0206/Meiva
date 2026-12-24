@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 import withBundleAnalyzer from "@next/bundle-analyzer";
 
-// Legacy API requests connect directly to FastAPI in development because the
-// Turbopack proxy buffers SSE. Node requests use a dedicated HTTP rewrite.
+// The browser calls `/api/*` on its own origin; the rewrite below forwards those requests to the
+// Host named by MEIVA_NODE_GATEWAY_URL.
 //
 // allowedDevOrigins: Next.js 16 dev mode only allows localhost / 127.0.0.1
 // by default. A cross-origin dev request (a device on the private network hitting the host,

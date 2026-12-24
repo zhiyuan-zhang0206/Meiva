@@ -46,9 +46,17 @@ def _osv(severity: str | None):
     return fetch
 
 
-def test_an_ungradable_advisory_is_unknown_not_dropped() -> None:
-    assert audit.osv_severity(["GHSA-a"], _osv(None)) == "unknown"
-    assert audit.osv_severity(["PYSEC-1"], _osv("HIGH")) == "unknown"
+@pytest.mark.parametrize(("advisory", "graded"), [("GHSA-a", None), ("PYSEC-1", "HIGH")])
+def test_an_ungradable_advisory_is_unknown_not_dropped(advisory: str, graded: str | None) -> None:
+    entry: dict[str, object] = {
+        "dependency": {"name": "pkg", "version": "1.0.0"},
+        "id": advisory,
+        "display_id": advisory,
+        "summary": "ok",
+        "fix_versions": [],
+    }
+    (found,) = audit.python_vulnerabilities({"vulnerabilities": [entry]}, _osv(graded))
+    assert found.severity == "unknown"
 
 
 def test_python_findings_carry_osv_severity_and_fix_versions() -> None:

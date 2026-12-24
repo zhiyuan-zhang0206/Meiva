@@ -7,7 +7,7 @@
 ## Core responsibilities
 
 - **LLM provider abstraction** (`base/lm/`): model construction, billing, content normalization, and stop classification for Anthropic / DeepSeek / Google / OpenAI / Xiaomi / Moonshot / Zhipu / Alibaba. Validates model/key configuration and resolves explicit temporary withdrawals at spawn boundaries.
-- **Agent cross-process contract** (`base/api_contracts/agent_contract.py`): AgentStatus enum, exception hierarchy, wire error protocol (HTTP error transmission between the Host and the agent SDK).
+- **Agent cross-process contract** (`base/api_contracts/agent_contract.py`): the `Harness` values, their billing mode and adapter facts.
 - **Message-level contract** (`meiva_harness/messages/kwargs.py`): supplements the above — `MeivaMsgType`/`MeivaMessageKwargs` (strongly-typed view of `meiva_*` metadata in `additional_kwargs`)..
 - **Structured logging** (`base/log/__init__.py` + typed startup in `base/log/process.py`): one loguru singleton over stderr and the process's local log file. A structured event (`base/telemetry/emitter.py:emit`, [telemetry primitives](../../../base/telemetry/README.md)) is one more line of that log; nothing is exported off the machine.
 - **Cluster management** (`base/cluster*.py`): **path-only identity** — clusters have no name, identity is the `$MEIVA_HOME` path (label = its basename, display only). Each home has its own record (its start intent; no host-level cluster list) and auth.

@@ -70,20 +70,6 @@ class TimelineItemKind(StrEnum):
     SYSTEM_NOTE = "system_note"
 
 
-TOP_LEVEL_TIMELINE_KINDS: Final[frozenset[TimelineItemKind]] = frozenset(
-    {
-        TimelineItemKind.USER_MESSAGE,
-        TimelineItemKind.ASSISTANT_MESSAGE,
-    }
-)
-WORK_DETAIL_TIMELINE_KINDS: Final[frozenset[TimelineItemKind]] = frozenset(
-    {
-        TimelineItemKind.REASONING,
-        TimelineItemKind.TOOL_CALL,
-        TimelineItemKind.TOOL_CALL_OUTPUT,
-        TimelineItemKind.SYSTEM_NOTE,
-    }
-)
 STREAMABLE_TIMELINE_KINDS: Final[frozenset[TimelineItemKind]] = frozenset(
     {
         TimelineItemKind.ASSISTANT_MESSAGE,
@@ -102,14 +88,6 @@ class TimelineItemStatus(StrEnum):
     FAILED = "failed"
     INTERRUPTED = "interrupted"
 
-
-TERMINAL_TIMELINE_STATUSES: Final[frozenset[TimelineItemStatus]] = frozenset(
-    {
-        TimelineItemStatus.COMPLETED,
-        TimelineItemStatus.FAILED,
-        TimelineItemStatus.INTERRUPTED,
-    }
-)
 
 _ALLOWED_STATUS_TRANSITIONS: Final[
     MappingProxyType[TimelineItemStatus, frozenset[TimelineItemStatus]]

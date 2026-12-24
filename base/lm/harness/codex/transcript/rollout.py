@@ -74,12 +74,6 @@ _NOTIFICATION = "<subagent_notification>"
 _NOTIFICATION_END = "</subagent_notification>"
 
 
-def parse_rollout(
-    lines: Iterable[object], *, record: str, input_turns: Collection[str] = ()
-) -> list[AnyEntry]:
-    return RolloutReader(record, input_turns).entries(lines)
-
-
 class RolloutReader:
     def __init__(self, record: str, input_turns: Collection[str] = ()) -> None:
         self._record = record

@@ -97,8 +97,7 @@ versioned download URL.
 When the release rebuilds either platform, it stages all six assets. For a skipped
 platform, it reuses the exact binaries from the current release and regenerates
 the manifest with their original build identity and the new release's asset URL.
-During migration, a missing manifest in Latest can use its old updater feed as a
-baseline. If neither source has that platform's manifest, the release rebuilds it.
+If Latest has no manifest for a platform, the release rebuilds that platform.
 
 The release checks macOS SemVer and Android versionCode against the advertised
 builds and checks that the client tag advances GitHub Latest. Android gets the

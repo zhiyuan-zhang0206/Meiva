@@ -1,8 +1,6 @@
 """claim node: long await + dispatch by inbound kind.
 
-Replaces V1's transitional entry_node + loop.py's pick_thread/claim/mark_done
-flow. Per framework-rearchitecture v2 unified gateway design: all agent
-control signals pass through the inbound table, dispatched here by kind (see
+All agent control signals pass through the inbound table, dispatched here by kind (see
 docs/decisions/agents/graph/2026-05-02-self-cycling-langgraph.md +
 docs/decisions/agents/messages/2026-04-26-inbound-queue.md).
 

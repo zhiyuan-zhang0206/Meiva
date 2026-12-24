@@ -185,10 +185,6 @@ class CatalogBuilder:
         self._decisions = decisions
         self._prices = prices
 
-    @property
-    def has_bindings(self) -> bool:
-        return bool(self._bindings)
-
     def install(self, plugin: str, contribution: ProviderContribution) -> None:
         """Install one declared provider. Models validate first, then the stop
         vocabulary and the binding.
