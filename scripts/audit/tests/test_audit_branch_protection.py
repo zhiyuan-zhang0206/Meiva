@@ -17,15 +17,17 @@ _EXPECTED_CHECKS = _ADMISSION_CHECKS
 def _protection(
     contexts: list[str] | None = None,
     *,
-    strict: bool = False,
-    enforce_admins: bool = True,
+    level: str = "everyone",
 ) -> dict[str, object]:
     return {
-        "required_status_checks": {
-            "contexts": list(_EXPECTED_CHECKS) if contexts is None else contexts,
-            "strict": strict,
+        "protected": level != "off",
+        "protection": {
+            "enabled": level != "off",
+            "required_status_checks": {
+                "contexts": list(_EXPECTED_CHECKS) if contexts is None else contexts,
+                "enforcement_level": level,
+            },
         },
-        "enforce_admins": {"enabled": enforce_admins},
     }
 
 
@@ -41,7 +43,7 @@ def _workflows(*, ci_state: str = "active", rerun_state: str = "active") -> dict
 def _fake_gh(protection: dict[str, object], workflows: dict[str, object]):
     def fake(args: list[str]) -> str:
         endpoint = args[-1]
-        if endpoint.endswith("/protection"):
+        if endpoint.endswith("/branches/main"):
             return json.dumps(protection)
         if endpoint.endswith("/actions/workflows"):
             return json.dumps(workflows)
@@ -68,16 +70,24 @@ def test_drift_report_names_extra_contexts() -> None:
     ]
 
 
-def test_drift_report_rejects_strict_status_checks() -> None:
-    assert drift_report(_protection(strict=True), _EXPECTED_CHECKS, _workflows()) == [
-        "required status checks must have strict=false"
-    ]
-
-
 def test_drift_report_requires_admin_enforcement() -> None:
-    assert drift_report(_protection(enforce_admins=False), _EXPECTED_CHECKS, _workflows()) == [
+    assert drift_report(_protection(level="non_admins"), _EXPECTED_CHECKS, _workflows()) == [
         "branch protection must enforce rules for administrators"
     ]
+
+
+def test_drift_report_names_a_branch_without_required_checks() -> None:
+    assert drift_report(_protection([], level="off"), _EXPECTED_CHECKS, _workflows()) == [
+        "branch protection has no required_status_checks"
+    ]
+
+
+def test_an_unknown_enforcement_level_is_an_error_not_a_verdict(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = _fake_gh(_protection(level="some_new_level"), _workflows())
+    assert audit.main(["--repo", "owner/repo", "--json"], run_gh_fn=fake) == 2
+    assert "some_new_level" in capsys.readouterr().out
 
 
 def test_drift_report_detects_an_inactive_workflow() -> None:

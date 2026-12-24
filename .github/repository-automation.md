@@ -119,12 +119,16 @@ full-history scan passes.
 ## `workflows/audit-branch-protection.yml`
 
 A weekly schedule (plus manual dispatch) runs
-`scripts/audit/branch_protection.py` with read access to GitHub's live branch
-protection and workflow registry. The script compares live GitHub protection
-against the canonical required-check contract in
-`scripts/audit/analysis/protection.py`, verifying exact required contexts,
-non-strict update policy, admin enforcement, and active `ci.yml` / `ci-rerun.yml`
-workflows.
+`scripts/audit/branch_protection.py` with the workflow's own token, which reads
+the live branch state and the workflow registry. The script compares them with
+the canonical required-check contract in `scripts/audit/analysis/protection.py`:
+the exact required contexts, enforcement for administrators, and an active
+`ci.yml`.
+
+The audit does not check whether a branch must be up to date before it merges
+(`strict`): only an administrator's token can read that setting. If it is turned
+on by mistake, merging gets slower, because every pull request has to update and
+run CI again; no unchecked code can reach `main` through it.
 
 Drift and a failed measurement keep the run red and update the same issue.
 The run log records the audit outcome. The next successful audit closes the issue.

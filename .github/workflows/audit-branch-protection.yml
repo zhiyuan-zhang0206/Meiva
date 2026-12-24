@@ -37,10 +37,7 @@ jobs:
 
       - name: Audit live protection state
         env:
-          # The secret is still named `AVA_AUDIT_PAT`: GitHub cannot rename a secret
-          # without discarding its value, and this one predates the product rename. The
-          # name is the only remnant — nothing else here reads the old brand.
-          GH_TOKEN: ${{ secrets.AVA_AUDIT_PAT }}
+          GH_TOKEN: ${{ github.token }}
         run: uv run python scripts/audit/branch_protection.py --json
 
   report-result:

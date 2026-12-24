@@ -124,9 +124,12 @@ jobs:
           --workspace "$RUNNER_TEMP/client-release"
           --github-output "$GITHUB_OUTPUT"
 
+      # GitHub refuses a workflow token a ref to a commit whose workflow files exist on no branch.
+      # The released commit was the tip of main when the run started, so this happens only when main
+      # changed a workflow file since. Nothing is published by then; a new run releases the new tip.
       - name: Ensure the client tag identifies the released commit
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           TARGET_SHA: ${{ github.sha }}
           CLIENT_VERSION: ${{ steps.stage.outputs.version }}
         run: |
@@ -135,7 +138,10 @@ jobs:
           actual="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
             --jq ".[] | select(.ref == \"$ref\") | .object.sha")"
           if [ -z "$actual" ]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$TARGET_SHA" >/dev/null
+            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$TARGET_SHA" >/dev/null; then
+              echo "::error::Could not create $tag. If main changed a workflow file since this run started, start a new run from main."
+              exit 1
+            fi
           elif [ "$actual" != "$TARGET_SHA" ]; then
             peeled="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)"
             if [ "$peeled" != "$TARGET_SHA" ]; then

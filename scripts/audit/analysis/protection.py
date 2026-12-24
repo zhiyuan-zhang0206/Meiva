@@ -124,43 +124,43 @@ def _string_set(value: object, location: str) -> frozenset[str]:
     return frozenset(items)
 
 
-def _boolean(value: object, location: str) -> bool:
-    if not isinstance(value, bool):
-        raise TypeError(f"{location} must be a boolean")
-    return value
+# meiva:note
+# The branch resource (`GET /repos/{repo}/branches/{branch}`) is what a token without administration
+# access can read. It names the required checks and whom they bind: `everyone`, `non_admins`
+# (administrators may merge past them) or `off`. It does not carry the "branch must be up to date"
+# setting, so the audit does not check that one; turning it on only makes merging slower.
+def _required_check_findings(
+    branch_payload: Mapping[str, object], expected: frozenset[str]
+) -> list[str]:
+    protection = mapping(branch_payload["protection"], "protection")
+    status_checks = mapping(protection["required_status_checks"], "required_status_checks")
+    level = status_checks["enforcement_level"]
+    if level == "off":
+        return ["branch protection has no required_status_checks"]
+    if level not in ("everyone", "non_admins"):
+        raise ValueError(f"unknown required_status_checks.enforcement_level: {level!r}")
+
+    findings: list[str] = []
+    contexts = _string_set(status_checks["contexts"], "required_status_checks.contexts")
+    missing = expected - contexts
+    extra = contexts - expected
+    if missing:
+        findings.append("missing required status checks: " + ", ".join(sorted(missing)))
+    if extra:
+        findings.append("extra required status checks: " + ", ".join(sorted(extra)))
+    if level != "everyone":
+        findings.append("branch protection must enforce rules for administrators")
+    return findings
 
 
 def drift_report(
-    protection_payload: Mapping[str, object],
+    branch_payload: Mapping[str, object],
     expected: frozenset[str],
     workflows_payload: Mapping[str, object],
 ) -> list[str]:
     # meiva:note
     # Return human-readable differences from the branch-protection contract.
-    findings: list[str] = []
-
-    if (
-        "required_status_checks" not in protection_payload
-        or protection_payload["required_status_checks"] is None
-    ):
-        findings.append("branch protection has no required_status_checks")
-    else:
-        status_checks = mapping(
-            protection_payload["required_status_checks"], "required_status_checks"
-        )
-        contexts = _string_set(status_checks["contexts"], "required_status_checks.contexts")
-        missing = expected - contexts
-        extra = contexts - expected
-        if missing:
-            findings.append("missing required status checks: " + ", ".join(sorted(missing)))
-        if extra:
-            findings.append("extra required status checks: " + ", ".join(sorted(extra)))
-        if _boolean(status_checks["strict"], "required_status_checks.strict"):
-            findings.append("required status checks must have strict=false")
-
-    enforce_admins = mapping(protection_payload["enforce_admins"], "enforce_admins")
-    if not _boolean(enforce_admins["enabled"], "enforce_admins.enabled"):
-        findings.append("branch protection must enforce rules for administrators")
+    findings = _required_check_findings(branch_payload, expected)
 
     workflow_entries = _list(workflows_payload["workflows"], "workflows")
     live_workflows: dict[str, str] = {}

@@ -67,16 +67,16 @@ def _audit(
     run_gh_call: Callable[[list[str]], str],
 ) -> list[str]:
     expected = expected_checks()
-    protection = _json_mapping(
+    branch_state = _json_mapping(
         run_gh_call(
             [
                 "api",
                 "--method",
                 "GET",
-                f"repos/{repo}/branches/{encode_branch(branch)}/protection",
+                f"repos/{repo}/branches/{encode_branch(branch)}",
             ]
         ),
-        "branch protection response",
+        "branch response",
     )
     workflows = _json_mapping(
         run_gh_call(
@@ -89,7 +89,7 @@ def _audit(
         ),
         "workflows response",
     )
-    return drift_report(protection, expected, workflows)
+    return drift_report(branch_state, expected, workflows)
 
 
 @dataclass(frozen=True)

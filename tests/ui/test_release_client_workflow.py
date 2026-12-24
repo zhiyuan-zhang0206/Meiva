@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 import yaml
 
 _WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -58,9 +61,49 @@ def test_unified_release_checks_latest_and_creates_an_immutable_release() -> Non
     assert "scripts.host_ops.release.stage_client_release" in stage["run"]
     assert "scripts.host_ops.release.publish_client_release" in publish["run"]
     assert steps.index(stage) < steps.index(tag) < steps.index(publish)
-    assert tag["env"]["GH_TOKEN"] == "${{ secrets.RELEASE_PUSH_TOKEN }}"  # noqa: S105
+    assert tag["env"]["GH_TOKEN"] == "${{ github.token }}"  # noqa: S105
     assert publish["env"]["GH_TOKEN"] == "${{ github.token }}"  # noqa: S105
     assert publish["env"]["PREVIOUS_LATEST"] == "${{ steps.stage.outputs.latest }}"
+
+
+@pytest.mark.parametrize(
+    ("existing", "create_status", "expected", "said"),
+    [
+        ("", 0, 0, ""),
+        ("", 1, 1, "start a new run from main"),
+        ("released", 1, 0, ""),
+        ("other", 1, 1, "already identifies other instead of released"),
+    ],
+)
+def test_the_client_tag_names_the_released_commit_or_the_run_stops(
+    tmp_path: Path, existing: str, create_status: int, expected: int, said: str
+) -> None:
+    steps = _jobs("release-client.yml")["publish-client-release"]["steps"]
+    script = _step(steps, "Ensure the client tag identifies the released commit")["run"]
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f"  *POST*) exit {create_status} ;;\n"
+        f"  *) printf '%s' '{existing}' ;;\n"
+        "esac\n"
+    )
+    gh.chmod(0o755)
+    result = subprocess.run(  # noqa: S603 - the checked-in step with a stand-in gh
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.defpath}",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "TARGET_SHA": "released",
+            "CLIENT_VERSION": "1.0.1234",
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+    assert said in result.stdout
 
 
 def test_client_artifact_download_is_scoped_and_tag_namespaces_are_disjoint() -> None:
