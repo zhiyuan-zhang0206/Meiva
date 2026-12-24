@@ -34,6 +34,10 @@ export {
   OVERFLOW_HIDDEN,
 } from "./primitives/flex";
 
+// The type of a human message, the same while it is written (the composer) and once it is sent (the
+// bubble). Coarse pointers keep 16px in the composer: WebKit zooms the page on focus below that.
+export const HUMAN_MESSAGE_TEXT_CLASS = "font-sans text-[15px] leading-[24px]";
+
 // Top padding that clears the floating HeaderBar for content scrolling
 // beneath it (timeline content column): the bar plus its breathing room.
 export const BAR_CLEAR_TOP_PADDING_CLASS = "pt-[var(--bar-clearance)]";

@@ -3,7 +3,7 @@
 import { memo, useContext, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "@/lib/format/utils";
-import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, HUMAN_MESSAGE_TEXT_CLASS, MIN_W_0 } from "@/lib/layout/layout";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
@@ -172,7 +172,8 @@ export const TimelineRow = memo(function TimelineRow({
             <div
               data-testid="user-message-bubble"
               className={cn(
-                "pointer-events-auto rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-[24px]",
+                "pointer-events-auto rounded-[20px] rounded-br-md px-4 py-2.5",
+                HUMAN_MESSAGE_TEXT_CLASS,
                 "bg-secondary text-foreground/92 border border-border/60 shadow-2xs",
                 "dark:bg-[#2c2a27] dark:text-[#e5e2dc] dark:border-white/[0.065]",
                 MIN_W_0,
