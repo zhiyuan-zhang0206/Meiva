@@ -14,13 +14,10 @@ _MACOS_TITLEBAR_HARNESS = r"""
 const fs = require("fs");
 const vm = require("vm");
 
-let desktopMatches = true;
 let fullscreen = false;
-const styles = [];
 const invocations = [];
 const barHeights = [];
 const listeners = new Map();
-const mediaListeners = [];
 const rootAttrs = new Map();
 
 function makeElement() {
@@ -40,24 +37,8 @@ const window = {
       invocations.push(command);
       if (command === "plugin:window|is_fullscreen") return Promise.resolve(fullscreen);
       if (command === "app_set_titlebar_height") barHeights.push(args.height);
-      if (command === "plugin:window|set_title_bar_style") {
-        styles.push(args.value);
-        return Promise.resolve(null);
-      }
       return Promise.resolve(null);
     },
-  },
-  matchMedia() {
-    return {
-      get matches() { return desktopMatches; },
-      addEventListener(type, fn) {
-        if (type === "change") mediaListeners.push(fn);
-      },
-      removeEventListener(type, fn) {
-        const idx = mediaListeners.indexOf(fn);
-        if (idx >= 0) mediaListeners.splice(idx, 1);
-      },
-    };
   },
   addEventListener(type, fn) {
     const list = listeners.get(type) || [];
@@ -71,12 +52,17 @@ const window = {
   dispatch(type, event) {
     for (const fn of (listeners.get(type) || []).slice()) fn(event);
   },
-  dispatchMediaChange() {
-    for (const fn of mediaListeners.slice()) fn({ matches: desktopMatches });
-  },
 };
 
+const inBody = new Set();
 const document = {
+  createElement() {
+    const element = makeElement();
+    element.style = {};
+    element.remove = () => inBody.delete(element);
+    return element;
+  },
+  body: { appendChild(element) { inBody.add(element); } },
   documentElement: {
     toggleAttribute(name, force) {
       if (force) rootAttrs.set(name, "");
@@ -95,80 +81,50 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 (async function () {
+  const strip = () => Array.from(inBody, (element) => element.getAttribute("data-tauri-drag-region"));
+  const state = (header) => ({
+    overlayAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
+    drag: header.getAttribute("data-tauri-drag-region"),
+    bar: barHeights.at(-1),
+  });
+
   window.dispatch("meiva-window-fullscreen", {});
   window.dispatch("pageshow", { persisted: true });
   await tick();
-  const callsBeforeAttach = invocations.length;
+  const bare = { calls: invocations.length, strip: strip() };
 
   const headerA = makeElement();
   const headerB = makeElement();
   const detachA = window.__MEIVA_APP__.attachTitlebar(headerA);
   const detachB = window.__MEIVA_APP__.attachTitlebar(headerB);
   await tick();
-  const attached = {
-    overlayAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
-    dragA: headerA.getAttribute("data-tauri-drag-region"),
-    dragB: headerB.getAttribute("data-tauri-drag-region"),
-    mediaListeners: mediaListeners.length,
-    bar: barHeights.at(-1),
-  };
+  const attached = { ...state(headerA), strip: strip() };
 
   detachB();
   await tick();
-  const afterPartialDetach = {
-    overlayAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
-    dragA: headerA.getAttribute("data-tauri-drag-region"),
-    dragB: headerB.getAttribute("data-tauri-drag-region"),
-    mediaListeners: mediaListeners.length,
-  };
-
-  window.dispatch("pageshow", { persisted: false });
-  await tick();
-  const stylesAfterFreshPageshow = styles.slice();
-
-  window.dispatch("pageshow", { persisted: true });
-  await tick();
-  const stylesAfterBfcacheRestore = styles.slice();
-
-  desktopMatches = false;
-  window.dispatchMediaChange();
-  await tick();
-  const narrow = {
-    overlayAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
-    dragA: headerA.getAttribute("data-tauri-drag-region"),
-  };
-
-  desktopMatches = true;
-  window.dispatchMediaChange();
-  await tick();
+  const afterPartialDetach = { a: state(headerA), b: headerB.getAttribute("data-tauri-drag-region") };
 
   fullscreen = true;
   window.dispatch("meiva-window-fullscreen", {});
   await tick();
-  const inFullscreen = {
-    overlayAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
-    dragA: headerA.getAttribute("data-tauri-drag-region"),
-    bar: barHeights.at(-1),
-    style: styles.at(-1),
-  };
+  const inFullscreen = state(headerA);
 
-  detachA();
-  await tick();
   fullscreen = false;
   window.dispatch("meiva-window-fullscreen", {});
   await tick();
+  const afterFullscreen = state(headerA);
+
+  detachA();
+  await tick();
 
   process.stdout.write(JSON.stringify({
-    callsBeforeAttach,
+    bare,
     attached,
     afterPartialDetach,
-    stylesAfterFreshPageshow,
-    stylesAfterBfcacheRestore,
-    narrow,
     inFullscreen,
-    styles,
-    afterExitAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
-    finalMediaListeners: mediaListeners.length,
+    afterFullscreen,
+    detached: { ...state(headerA), strip: strip() },
+    invoked: Array.from(new Set(invocations)).sort(),
   }));
 })();
 """
@@ -201,7 +157,7 @@ def test_the_console_gets_only_the_declared_platform_scripts() -> None:
         assert scripts == expected, cfg
 
 
-def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> None:
+def test_macos_titlebar_script_keeps_the_window_draggable_under_one_title_bar_style() -> None:
     proc = subprocess.run(  # noqa: S603
         ["node", "-e", _MACOS_TITLEBAR_HARNESS, str(_SCRIPTS / "macos-titlebar.js")],
         capture_output=True,
@@ -209,37 +165,15 @@ def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> Non
         check=True,
     )
     result = cast(dict[str, object], json.loads(proc.stdout))
-    assert result["callsBeforeAttach"] == 0
-    assert result["attached"] == {
-        "overlayAttr": True,
-        "dragA": "deep",
-        "dragB": "deep",
-        "mediaListeners": 1,
-        # The window buttons are centred in the bar the console draws.
-        "bar": 44,
-    }
-    assert result["afterPartialDetach"] == {
-        "overlayAttr": True,
-        "dragA": "deep",
-        "dragB": None,
-        "mediaListeners": 1,
-    }
-    assert result["stylesAfterFreshPageshow"] == ["Overlay"]
-    assert result["stylesAfterBfcacheRestore"] == ["Overlay", "Overlay"]
-    assert result["narrow"] == {"overlayAttr": False, "dragA": None}
-    # Full screen only gives the bar its left edge back: the style and the reported bar stay.
-    assert result["inFullscreen"] == {
-        "overlayAttr": False,
-        "dragA": None,
-        "bar": 44,
-        "style": "Overlay",
-    }
-    assert result["styles"] == [
-        "Overlay",
-        "Overlay",
-        "Transparent",
-        "Overlay",
-        "Transparent",
-    ]
-    assert result["afterExitAttr"] is False
-    assert result["finalMediaListeners"] == 0
+    # A page with no top bar is dragged by the strip.
+    strip = [""]
+    assert result["bare"] == {"calls": 0, "strip": strip}
+    windowed = {"overlayAttr": True, "drag": "deep", "bar": 44}
+    assert result["attached"] == {**windowed, "strip": []}
+    assert result["afterPartialDetach"] == {"a": windowed, "b": None}
+    # Full screen only gives the bar its left edge back; the reported bar stays.
+    assert result["inFullscreen"] == {"overlayAttr": False, "drag": None, "bar": 44}
+    assert result["afterFullscreen"] == windowed
+    assert result["detached"] == {"overlayAttr": False, "drag": None, "bar": None, "strip": strip}
+    # The window keeps the style it was built with, which a style change would resize.
+    assert result["invoked"] == ["app_set_titlebar_height", "plugin:window|is_fullscreen"]
