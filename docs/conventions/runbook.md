@@ -356,13 +356,24 @@ A release from before
 what is installed, and only its own root can start it. A newer root refuses to start or activate it and
 changes nothing, so an update cannot go back to it either. What is installed is by then what the newer
 release made. Before the update, copy `<host_home>/bin/`, `host.json` and the installed definitions of
-this Host. Labels can be chosen in `host.json`, so find the definitions by what they run:
+this Host. Labels can be chosen in `host.json`, and a definition of someone else can mention these
+scripts. This lists the definitions of this Host, by the rule that the root uses:
 
 ```bash
-grep -lE '<host_home>/bin/(node|web)_entry\.py' ~/Library/LaunchAgents/*.plist
+home=$(cd <host_home> && pwd -P); cd ~/Library/LaunchAgents
+for f in *.plist; do
+  says=$(for key in ProgramArguments.1 ProgramArguments.2 ProgramArguments.3 Label; do
+    plutil -extract $key raw -o - "$f"
+  done 2>/dev/null | tr '\n' ' ')
+  case $says in
+    "$home/bin/node_entry.py --home $home ${f%.plist} ") echo "$f" ;;
+    "$home/bin/web_entry.py --home $home ${f%.plist} ") echo "$f" ;;
+  esac
+done
 ```
 
-After step 1, remove what the same command finds then, put the copies back and go on with step 2.
+After step 1, remove the files that it lists then and no others, put the copies back and go on with
+step 2.
 
 A schema-changing release needs the
 matching database copy taken before the update; see
