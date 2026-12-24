@@ -230,5 +230,8 @@ class TargetHost:
     async def _run(self, agent: UUID) -> None:
         entry = await asyncio.to_thread(self.registry.entry, agent)
         # One that is already moving on from here runs no more.
-        if entry is not None and entry.moving is None and entry.activate:
+        if entry is None or entry.moving is not None:
+            return
+        self.workers.know(entry)
+        if entry.activate:
             await self.workers.register(entry)

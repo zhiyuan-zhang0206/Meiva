@@ -326,7 +326,6 @@ class RuntimeHarnesses:
 
     def register_birth(self, entry: AgentConfig, settings: HostHarnessConfig | None) -> None:
         agent = entry.agent
-        self.store.entries[agent] = entry
         if settings is not None:
             self.initial.register_birth(agent, settings)
             self.settings[agent] = settings

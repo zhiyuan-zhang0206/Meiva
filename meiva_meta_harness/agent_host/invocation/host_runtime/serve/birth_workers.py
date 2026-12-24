@@ -79,6 +79,11 @@ class BirthWorkers:
         _ = self.workspaces.pop(agent, None)
         self.harness.forget(agent)
 
+    def know(self, entry: AgentConfig) -> None:
+        """What the Host holds of each registered Agent, also one that does not run."""
+        self.harness.store.entries[entry.agent] = entry
+        self.workspaces[entry.agent] = entry.workspace
+
     async def register(self, entry: AgentConfig) -> None:
         if entry.agent in self.active:
             return
@@ -94,12 +99,12 @@ class BirthWorkers:
             settings = await asyncio.to_thread(self.harness.prepare_birth, resumed)
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent)
+        self.know(entry)
         self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = resumed.harness
         worker = worker_identity(resumed)
         if worker is not None:
             self.workers[entry.agent] = worker
-        self.workspaces[entry.agent] = entry.workspace
         self.active.add(entry.agent)
         if bridged:
             self.bridge_agents.add(entry.agent)
