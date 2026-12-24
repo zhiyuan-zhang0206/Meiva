@@ -337,10 +337,10 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_an_alias(
         ),
     ):
         _ = await get_when(client, f"{_AGENT_ROUTE}/timeline", lambda r: r.status_code == 200)
-        code, out, error = await user_cli(source, "ls")
+        code, out, error = await user_cli(source, "agents", "ls")
         assert (code, error) == (0, ""), out
         assert str(AGENT) in out and str(_NUMBERLESS) in out
-        code, out, error = await user_cli(source, "ls", "--query", "42")
+        code, out, error = await user_cli(source, "agents", "ls", "--query", "42")
         assert (code, error) == (0, ""), out
         assert str(AGENT) in out and str(_NUMBERLESS) not in out
         # The page drops its optimistic row when the list of the Host that wrote it gets this far.

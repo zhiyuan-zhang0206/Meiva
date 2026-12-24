@@ -96,7 +96,8 @@ class HostScheduleTarget(BaseModel):
     host: Annotated[str, Field(min_length=1, max_length=128)]
     scope: HostScheduleScope
     id: Annotated[int, Field(gt=0, le=2**63 - 1)]
-    scope_agent: UUID7 | None = None
+    # FastAPI passes decoded JSON, so the UUID arrives as a string.
+    scope_agent: Annotated[UUID7 | None, Field(strict=False)] = None
 
     @model_validator(mode="after")
     def _validate_scope(self) -> Self:
@@ -118,8 +119,7 @@ class HostScheduleTarget(BaseModel):
         if scope not in {"machine", "local_agent"}:
             raise ValueError(f"schedule key {key!r} names an unknown scope {scope!r}")
         return cls.model_validate(
-            {"host": host, "scope": scope, "id": int(schedule_id), "scope_agent": agent or None},
-            strict=False,
+            {"host": host, "scope": scope, "id": int(schedule_id), "scope_agent": agent or None}
         )
 
     @property

@@ -19,7 +19,13 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
-from meiva_meta_harness.browser_http.contracts.schedules import ScheduleLogsView, ScheduleRunView
+from meiva_meta_harness.browser_http.contracts.schedules import (
+    ScheduleLogsView,
+    ScheduleRunView,
+    schedule_key,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -29,10 +35,13 @@ from tests.integration.browser_http.node_fixture import (
     save_node_config,
     serve_fixture,
     start_host,
+    user_cli,
+    write_user_cli_home,
 )
 
 _PARAMETERS: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
+_MESSAGE = "Look at the queue"
 _BUILTINS = frozenset(builtin.name for builtin in load_manifest())
 
 
@@ -61,6 +70,28 @@ def _seed_machine_schedule(
             ),
             now=now,
             created_at=now - timedelta(days=1),
+        )
+
+
+def _seed_agent_schedule(home: Path, *, schedule_id: int) -> None:
+    due = datetime(2099, 1, 1, 12, 0, tzinfo=UTC)
+    database = home / "state" / "agents" / str(AGENT) / "agent.db"
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
+        _ = insert_schedule(
+            conn,
+            NewSchedule(
+                name="reminder",
+                description="",
+                trigger=ScheduleTrigger(kind="at", timezone="UTC", run_at=due),
+                action="message",
+                timeout_seconds=30,
+                next_fire_at=due,
+                created_by=None,
+                target_agent_uuid=str(AGENT),
+                message=_MESSAGE,
+            ),
+            now=datetime.now(UTC),
+            schedule_id=schedule_id,
         )
 
 
@@ -253,6 +284,44 @@ async def test_node_schedules_api_aggregates_peers_disambiguates_ids_and_control
         assert degraded.status_code == 200
         degraded_payload = _PARAMETERS.validate_json(degraded.content)
         assert degraded_payload["unavailable_hosts"] == ["air"]
+
+
+async def test_the_cli_controls_the_schedule_of_an_agent(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    config = configure_node(home, unused_tcp_port_factory())
+    browser_port = unused_tcp_port_factory()
+    write_user_cli_home(home, browser_port)
+    key = schedule_key("mini", "local_agent", 7, str(AGENT))
+
+    async def schedules(verb: str) -> str:
+        code, out, error = await user_cli(home, "schedules", verb, key)
+        assert (code, error) == (0, ""), f"{verb}: {error}"
+        return out
+
+    async with (
+        serve_fixture(
+            home, "host.log", partial(start_host, home, config, browser_port=browser_port)
+        ),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{browser_port}",
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
+            trust_env=False,
+        ) as client,
+    ):
+        _ = await get_when(client, "/api/schedules", lambda reply: reply.status_code == 200)
+        _seed_agent_schedule(home, schedule_id=7)
+
+        assert "enabled:     False" in await schedules("stop")
+        assert "enabled:     True" in await schedules("start")
+        assert f"key:         {key}" in await schedules("run-now")
+        _ = await get_when(
+            client, f"/api/agents/{AGENT}/timeline", lambda reply: _MESSAGE in reply.text
+        )
+        assert await schedules("delete") == f"deleted {key}\n"
+        code, _, error = await user_cli(home, "schedules", "get", key)
+        assert code == 1 and "HTTP 404" in error
 
 
 _CRASH_JOB = """

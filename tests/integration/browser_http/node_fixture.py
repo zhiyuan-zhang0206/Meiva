@@ -305,12 +305,11 @@ def write_user_cli_home(home: Path, gateway_port: int) -> None:
 
 
 async def user_cli(home: Path, *args: str) -> tuple[int, str, str]:
-    """Run `meiva agents` from the host home `write_user_cli_home` wrote."""
+    """Run `meiva` from the host home `write_user_cli_home` wrote."""
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
         "meiva_meta_harness.cli",
-        "agents",
         *args,
         env={
             "HOME": str(home),
