@@ -16,6 +16,7 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_EVENTS,
+    BRIDGE_HINTS,
     BRIDGE_PULL,
     BridgeAck,
     BridgeBinding,
@@ -39,6 +40,7 @@ from meiva_meta_harness.external_bridge.core.codex_socket import (
     CodexServer,
     connect_codex_socket,
 )
+from meiva_meta_harness.external_bridge.core.follow import follow_bindings
 
 _BINDING = BridgeBinding(
     agent_uuid=UUID("0190a000-0000-7000-8000-000000000020"),
@@ -53,12 +55,21 @@ class _UnitHost:
         self.items = list(items)
         self.acks: list[BridgeAck] = []
         self.events: list[object] = []
-        self.last_turn_id: str | None = None
+        self.read_from_turn_id: str | None = None
+        self.refused = 0
+        # Pages and events of a Host that runs another release than the Bridge.
+        self.other_release = False
 
     def statuses(self) -> list[str]:
         return [event.status for event in self.events if isinstance(event, BridgeStatus)]
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        if self.other_release:
+            self.refused += 1
+            if request.url.path == BRIDGE_PULL:
+                page = BridgePage(items=[], next_cursor=None).model_dump(mode="json")
+                return httpx.Response(200, json={**page, "a_new_field": None})
+            return httpx.Response(400)
         if request.url.path == BRIDGE_PULL:
             body = BridgePull.model_validate_json(request.content)
             rest = [item for item in self.items if item.inbox_id > body.cursor]
@@ -67,7 +78,7 @@ class _UnitHost:
             page = BridgePage(
                 items=items,
                 next_cursor=items[-1].inbox_id if more else None,
-                last_turn_id=self.last_turn_id,
+                read_from_turn_id=self.read_from_turn_id,
             )
             return httpx.Response(200, json=page.model_dump(mode="json"))
         if request.url.path == BRIDGE_EVENTS:
@@ -79,6 +90,8 @@ class _UnitHost:
             self.acks.append(ack)
             self.items = [item for item in self.items if item.inbox_id != ack.inbox_id]
             return httpx.Response(200, json={"already_acked": False})
+        if request.url.path == BRIDGE_HINTS:
+            return httpx.Response(200, headers={"content-type": "text/event-stream"})
         raise AssertionError(f"Unexpected path {request.url.path}")
 
 
@@ -164,7 +177,7 @@ async def test_restart_reads_history_back_to_the_newest_turn_the_host_holds(
 ) -> None:
     fake = FakeDaemon(auto_finish=False)
     host = _UnitHost([])
-    host.last_turn_id = held
+    host.read_from_turn_id = held
     for number in range(1, 4):
         _ = await fake.start(f"message {number}")
         await fake.finish(f"reply {number}")
@@ -414,6 +427,40 @@ async def test_message_for_a_closed_app_thread_waits_until_the_app_runs(tmp_path
         async with _serving(sender, wake):
             await _until(lambda: len(host.acks) == 1)
     assert not _started(daemon_only)
+
+
+async def test_a_message_waits_while_the_host_runs_another_release(tmp_path: Path) -> None:
+    """A release replaces the Host first and restarts the Bridge after it. In between the two do not
+    understand each other: the Bridge only tries again, and the message arrives once."""
+    fake, host = FakeDaemon(), _UnitHost([_HELLO])
+    host.other_release = True
+
+    async def bindings() -> list[BridgeBinding]:
+        return [_BINDING]
+
+    async def soon(_seconds: float) -> None:
+        await asyncio.sleep(0.01)
+
+    async with (
+        daemon_socket(fake) as sock,
+        httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
+    ):
+
+        async def serve(_binding: BridgeBinding) -> None:
+            await _sender(http, tmp_path, lambda: (CodexServer(sock, False),)).run()
+
+        following = asyncio.create_task(follow_bindings(bindings, serve, sleep=soon))
+        try:
+            await _until(lambda: host.refused > 1)
+            assert (_sends(fake), host.acks, host.items) == ([], [], [_HELLO])
+            host.other_release = False
+            await _until(lambda: bool(host.acks))
+        finally:
+            _ = following.cancel()
+            with suppress(asyncio.CancelledError):
+                await following
+    assert _sends(fake) == ["turn/start"]
+    assert [ack.operation_id for ack in host.acks] == ["op"]
 
 
 async def test_app_that_was_quit_is_reported_once_and_found_when_it_opens(tmp_path: Path) -> None:

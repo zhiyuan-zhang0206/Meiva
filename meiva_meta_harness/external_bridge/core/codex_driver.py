@@ -236,7 +236,7 @@ class CodexDriver:
         self.reading.anchor = anchor or ""
 
     async def _read_since(self, known: str) -> None:
-        """Read the turns from `known`, the newest one the Host holds, to the newest one."""
+        """Read the turns from `known`, which the Host named, to the newest one."""
         turns: list[DesktopTurn] = []
         cursor: str | None = None
         while True:

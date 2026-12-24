@@ -1,7 +1,7 @@
 """Verify that unexpected harness exceptions are isolated to a single delivery lane."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from pathlib import Path
 from typing import override
 from uuid import UUID
@@ -108,6 +108,10 @@ class _Driver:
     async def startup(self, agent: UUID) -> frozenset[int]:
         del agent
         return frozenset()
+
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        del agent, publishing
+        return False
 
     async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
         del agent

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from hashlib import sha256
@@ -19,9 +19,6 @@ from base.lm.harness.session.transcript.projection import LedgerStatus
 
 def _omit_unset_mode(value: object) -> bool:
     return value is None
-
-
-PROJECTION_VERSION = 2
 
 
 class ProjectedTurnStatus(StrEnum):
@@ -127,8 +124,10 @@ class ProjectedTurn:
     failure_detail: str | None = None
     started_at: str | None = None
     ended_at: str | None = None
-    projection_version: int = PROJECTION_VERSION
     origin: Literal["input", "harness"] = "input"
+    # Whether all that follows from the turn is done: its rows are on the timeline, and a reply that
+    # nobody could see was asked for again. It says nothing about the turn itself.
+    published: bool = field(default=True, compare=False)
 
     def __post_init__(self) -> None:
         if self.turn_key != result_turn_key(self.result):
@@ -139,8 +138,6 @@ class ProjectedTurn:
             self.status, self.reply_item_id, self.failure_reason, self.failure_detail
         )
         _check_checkpoint(self.status, self.result)
-        if type(self.projection_version) is not int or self.projection_version < 1:
-            raise ValueError("Invalid projected turn version")
         _ = normalize_projected_timestamp(self.started_at, "started_at")
         _ = normalize_projected_timestamp(self.ended_at, "ended_at")
 

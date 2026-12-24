@@ -154,6 +154,7 @@ class HostFixture:
             BridgeProjection(
                 provider_turn_id=item.meta.provider_turn_id or "turn",
                 provider_item_id=item.item_id,
+                follows=None,
                 item=TimelineItem(
                     item_id=item.item_id,
                     kind=item.kind.value,

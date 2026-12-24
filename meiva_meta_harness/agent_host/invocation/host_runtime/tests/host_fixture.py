@@ -37,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
+    TurnEvidencePlan,
     write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
@@ -143,10 +144,8 @@ async def complete_codex(home: Path, writes: HostLocalWrites) -> ProjectedTurnRe
         _ = write_projection(
             conn,
             observation,
-            profile=RecordProfile("codex", provider_home=home, workspace=home),
+            TurnEvidencePlan((), has_reply=True, reply_mode="prefix"),
             now=clock.now(),
-            has_reply=True,
-            reply_mode="prefix",
         )
     return observation.result
 

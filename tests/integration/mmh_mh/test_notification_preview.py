@@ -53,11 +53,14 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
 from meiva_meta_harness.agent_host.invocation.projected_turn import observe_meiva_turn
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
+    TurnEvidencePlan,
     write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    attach_projected_reply_publication,
     read_projected_turn_for_inbox,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
+    attach_projected_reply_publication,
 )
 from meiva_meta_harness.agent_host.invocation.tests.record_projection import store_scan
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot, unread_tag
@@ -407,10 +410,8 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
         _ = write_projection(
             conn,
             observation,
-            profile=RecordProfile("meiva"),
+            TurnEvidencePlan((), has_reply=True, reply_mode="naive"),
             now=_NOW,
-            has_reply=True,
-            reply_mode="naive",
         )
     projection = ProjectionReader(writes, now=_fixed_now)
     assert await projection.read_latest_reply(_AGENT) == "Meiva **preview**"

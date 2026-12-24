@@ -212,7 +212,7 @@ class CodexSender:
         # The Host proves the claim before opening any provider connection.
         page = await self.bridge.pull(0)
         if self.reading.anchor is None:
-            self.reading.host_turn = page.last_turn_id
+            self.reading.host_turn = page.read_from_turn_id
         servers = self.servers()
         drivers = [
             CodexDriver(
