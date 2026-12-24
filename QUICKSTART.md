@@ -57,7 +57,14 @@ export NODE_HOME="$HOME/.meiva/host"
   "cluster": "my-cluster",
   "enable_sdk": true,
   "credentials_file": "credentials",
-  "meiva_harness_executable": "$PWD/.venv/bin/meiva-harness"
+  "meiva_harness_executable": "$PWD/.venv/bin/meiva-harness",
+  "deploy": {
+    "python_bin": "$PWD/.venv/bin/python",
+    "uv_bin": "$(command -v uv)",
+    "host_label": "meiva.agent-host",
+    "browser_port": 8280,
+    "host": {"browser_session_db": "$NODE_HOME/state/node-browser-sessions.sqlite3"}
+  }
 }
 EOF
   .venv/bin/python -m meiva_meta_harness.agent_host.invocation.host_runtime.registry.seed \
@@ -72,6 +79,7 @@ EOF
 | `enable_sdk` | Lets the host create agents and gives agents the `meiva` SDK |
 | `credentials_file` | Model keys, one `NAME=value` per line, relative to the host home ([names](meiva_builtins/skills/platform/meiva-guide/deploy/references/secrets.md)) |
 | `meiva_harness_executable` | Runs agents on Meiva's own harness. To use a signed-in CLI, set `claude`, `codex` or `antigravity` to its absolute path |
+| `deploy` | How this home's host runs. `meiva agents` reads `browser_port` here to find the host; Step 4 uses the rest |
 
 `host.json` rejects unknown fields. The full list is `NodeConfig` in
 [config.py](meiva_meta_harness/agent_host/invocation/host_runtime/config.py).
@@ -132,7 +140,8 @@ host itself needs no password
 running under your own supervisor, such as a systemd unit or a container.
 
 Hosts that run for good are deployed through `meiva-root`, the resident supervisor. The node
-home needs a `deploy` section in `host.json` and the private `meiva.token` file (mode `0600`).
+home needs the `deploy` section of `host.json` (Step 2) and the private `meiva.token` file
+(mode `0600`).
 On macOS run these from a Terminal inside the logged-in GUI session, from the checkout:
 
 ```bash

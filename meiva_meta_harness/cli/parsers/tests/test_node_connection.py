@@ -14,6 +14,7 @@ def test_a_configured_node_home_uses_local_node(
 ) -> None:
     argv = ["send", "2", "hello", "--new-operation"]
     token = _token(tmp_path / "meiva.token")
+    _host_json(tmp_path)
     env = {"MEIVA_NODE_HOME": str(tmp_path)}
 
     command = ["agents", *argv]
@@ -46,8 +47,29 @@ def _token(path: Path) -> Path:
     return path
 
 
+def _host_json(home: Path, *, browser_port: int = 8280) -> None:
+    deploy = {
+        "python_bin": "/usr/bin/python3",
+        "uv_bin": "/usr/local/bin/uv",
+        "host_label": "meiva.agent-host",
+        "browser_port": browser_port,
+        "host": {"browser_session_db": str(home / "state" / "sessions.sqlite3")},
+    }
+    _ = (home / "host.json").write_text(json.dumps({"deploy": deploy}), encoding="utf-8")
+
+
+# With no connection there is nothing to send a request on: a port is never guessed.
+def test_a_home_without_host_json_is_refused_before_any_request(tmp_path: Path) -> None:
+    _ = _token(tmp_path / "meiva.token")
+    with pytest.raises(ValueError, match="host\\.json"):
+        _ = node_connection(
+            ["agents", "ls"], {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path
+        )
+
+
 def test_the_agent_host_home_token_is_found(tmp_path: Path) -> None:
     host = _token(tmp_path / ".meiva/host/meiva.token")
+    _host_json(tmp_path / ".meiva/host")
     argv = ["agents", "ls"]
     assert node_connection(argv, {}, user_home=tmp_path) == (
         argv,
@@ -65,20 +87,7 @@ def test_retired_legacy_token_files_are_not_host_tokens(tmp_path: Path) -> None:
 def test_host_json_deploy_browser_port_uses_unified_meiva_token(tmp_path: Path) -> None:
     host_home = tmp_path / "host"
     token = _token(host_home / "meiva.token")
-    _ = (host_home / "host.json").write_text(
-        json.dumps(
-            {
-                "deploy": {
-                    "python_bin": "/usr/bin/python3",
-                    "uv_bin": "/usr/local/bin/uv",
-                    "host_label": "meiva.agent-host",
-                    "browser_port": 9123,
-                    "host": {"browser_session_db": str(host_home / "state" / "sessions.sqlite3")},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    _host_json(host_home, browser_port=9123)
     argv = ["agents", "ls"]
     assert node_connection(argv, {"MEIVA_NODE_HOME": str(host_home)}, user_home=tmp_path) == (
         argv,

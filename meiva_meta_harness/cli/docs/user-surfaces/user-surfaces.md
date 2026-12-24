@@ -62,8 +62,10 @@
 forwards a call for an agent or schedule of another host. The client discovers
 the local host from its home: `MEIVA_NODE_HOME` when set, else
 `<user_home>/.meiva/host` (`base.paths.host_home`); `MEIVA_HOME` is not read. It
-reads `<host_home>/meiva.token` (a regular file with mode `0600`) and derives the
-host API browser port from `host.json` (`deploy.browser_port`, default `8280`).
+reads `<host_home>/meiva.token` (a regular file with mode `0600`) and takes the
+host API browser port from that home's `host.json` (`deploy.browser_port`). A home
+whose `host.json` is missing or has no `deploy` section is an error, and nothing is
+sent: the command never guesses a port.
 With no `meiva.token` the command is a usage error that says how to name a home.
 A machine that runs no host cannot use these commands.
 
