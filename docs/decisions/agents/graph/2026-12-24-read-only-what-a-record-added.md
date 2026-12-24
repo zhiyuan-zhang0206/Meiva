@@ -36,8 +36,8 @@ the end of the last complete row (`provider/record_reading.py`).
   megabytes.
 - **Hash everything before the position.** It would find every change, and its cost grows with the
   session again.
-- **Pause between two pieces.** Pieces alone keep the web requests short. A pause made the first read
-  several times longer and nothing shorter.
+- **Pause between two pieces.** Pieces alone keep the slowest web request near 30 ms. A pause saved at
+  most half of that and made the first read three to eleven times longer.
 
 ## Consequences
 
