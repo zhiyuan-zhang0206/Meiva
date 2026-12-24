@@ -511,7 +511,6 @@ class AgentTabGroups:
         worker: ExtensionWorker,
         listing_timeout_s: float = LISTING_TIMEOUT_S,
         group_timeout_s: float = GROUP_TIMEOUT_S,
-        ungroup_timeout_s: float = UNGROUP_TIMEOUT_S,
         close_settle_s: float = CLOSE_SETTLE_S,
     ) -> None:
         self._close_settle_s = close_settle_s
@@ -520,7 +519,6 @@ class AgentTabGroups:
         self._worker = worker
         self._listing_timeout_s = listing_timeout_s
         self._group_timeout_s = group_timeout_s
-        self._ungroup_timeout_s = ungroup_timeout_s
         # meiva:note
         # CDP target id -> its background `meivaGroup` task while that is in flight,
         # so a close of the page can wait for its grouping first.
@@ -618,9 +616,9 @@ class AgentTabGroups:
         await asyncio.wait_for(
             self._worker.evaluate(
                 f"meivaUngroupLast({json.dumps(target_id)})",
-                timeout_s=self._ungroup_timeout_s,
+                timeout_s=UNGROUP_TIMEOUT_S,
             ),
-            self._ungroup_timeout_s,
+            UNGROUP_TIMEOUT_S,
         )
 
     # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
