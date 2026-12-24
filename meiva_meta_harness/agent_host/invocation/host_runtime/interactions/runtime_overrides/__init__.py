@@ -28,9 +28,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     SenderLookup,
     TurnResultLike,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
-    WorkerIdentity,
-)
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextUsageStore
@@ -109,16 +106,16 @@ class RuntimeStore:
         self,
         writes: HostLocalWrites,
         config: HostConfig,
+        entries: Mapping[UUID, AgentConfig],
     ) -> None:
+        """`entries` are the registry's, as they are at each reading."""
         self.writes = writes
         self.config = config
+        self.entries = entries
         node = writes.node
         self.database = node.host_db.with_name("runtime-overrides.sqlite3")
         with node.commit_gate:
             RUNTIME_OVERRIDES_DB.ensure(self.database, darwin=node.darwin, timeout_s=node.timeout_s)
-        self.entries = WatchedDict(
-            writes.changes.mark, ((entry.agent, entry) for entry in config.agents)
-        )
         self.saved: dict[UUID, _Saved] = {}
         self.running: Callable[[UUID], bool] | None = None
 
@@ -173,7 +170,6 @@ class RuntimeStore:
         with self.writes.node.commit_gate, self._write() as conn:
             _ = conn.execute("DELETE FROM host_runtime_overrides WHERE agent = ?", (str(agent),))
         _ = self.saved.pop(agent, None)
-        _ = self.entries.pop(agent, None)
 
     def switched_agents(self) -> frozenset[UUID]:
         return frozenset(agent for agent, saved in self.saved.items() if saved.switched)
@@ -329,13 +325,20 @@ class RuntimeHarnesses:
         if settings is not None:
             self.initial.register_birth(agent, settings)
             self.settings[agent] = settings
-        if (model := _model(entry)) is not None:
+        if (model := _model(entry if settings is None else settings)) is not None:
             self.models[agent] = model
         pin = self.store.pin(agent)
         if pin is not None and is_built_in(pin.harness) and pin.model is not None:
             self.models[agent] = LiveHostModel(
                 model=pin.model, reasoning_effort=pin.reasoning_effort
             )
+
+    def running_model(self, entry: AgentConfig) -> str | None:
+        """The model the Agent runs on. Where the Host sets none itself, the one last recorded."""
+        live = self.models.get(entry.agent)
+        if live is not None:
+            return live.model
+        return None if entry.agent in self.settings else entry.model
 
     def forget(self, agent: UUID) -> None:
         """Drop an Agent that now lives on another Host."""
@@ -478,7 +481,6 @@ class RuntimeHarnesses:
         agent: UUID,
         request: UserConfigure,
         roster: dict[UUID, Harness],
-        workers: dict[UUID, WorkerIdentity],
     ) -> LiveHostModel | None:
         current = roster[agent]
         base = self.store.entries[agent]
@@ -496,16 +498,15 @@ class RuntimeHarnesses:
                 self.prepare_meiva_harness, profile
             ):
                 raise ValueError("Meiva Harness requires a configured model")
-            return await self._swap_built_in(agent, pin, roster, workers, letter=request.message)
+            return await self._swap_built_in(agent, pin, roster, letter=request.message)
         profile = await self._swap(agent, pin, letter=request.message)
-        return self._publish(agent, profile, roster, workers)
+        return self._publish(agent, profile, roster)
 
     def _publish(
         self,
         agent: UUID,
         profile: HostHarnessConfig,
         roster: dict[UUID, Harness],
-        workers: dict[UUID, WorkerIdentity],
     ) -> LiveHostModel | None:
         roster[agent] = profile.harness
         model = _model(profile)
@@ -513,8 +514,6 @@ class RuntimeHarnesses:
             _ = self.models.pop(agent, None)
         else:
             self.models[agent] = model
-        if (worker := workers.get(agent)) is not None:
-            workers[agent] = replace(worker, model=profile.model)
         return model
 
     async def apply_restart(
@@ -523,7 +522,6 @@ class RuntimeHarnesses:
         restart: PendingHarnessRestart,
         *,
         roster: dict[UUID, Harness],
-        workers: dict[UUID, WorkerIdentity],
     ) -> bool:
         target = restart.target
         pin = StoredRuntimePin(
@@ -534,7 +532,7 @@ class RuntimeHarnesses:
         )
         try:
             if is_built_in(target.harness):
-                _ = await self._swap_built_in(agent, pin, roster, workers)
+                _ = await self._swap_built_in(agent, pin, roster)
                 return True
             profile = await self._swap(agent, pin)
         except RuntimeConflictError:
@@ -546,7 +544,7 @@ class RuntimeHarnesses:
                 type(error).__name__,
             )
             return False
-        _ = self._publish(agent, profile, roster, workers)
+        _ = self._publish(agent, profile, roster)
         return True
 
     async def _swap_built_in(
@@ -554,7 +552,6 @@ class RuntimeHarnesses:
         agent: UUID,
         pin: StoredRuntimePin,
         roster: dict[UUID, Harness],
-        workers: dict[UUID, WorkerIdentity],
         *,
         letter: str | None = None,
     ) -> LiveHostModel:
@@ -566,8 +563,6 @@ class RuntimeHarnesses:
         model = self.models[agent] = LiveHostModel(
             model=pin.model, reasoning_effort=pin.reasoning_effort
         )
-        if (worker := workers.get(agent)) is not None:
-            workers[agent] = replace(worker, model=pin.model)
         return model
 
     async def _checked(
@@ -592,9 +587,7 @@ class RuntimeHarnesses:
         checked = pin.model_copy(update={"model": model, "reasoning_effort": effort})
         return request.model_copy(update={"override": checked})
 
-    async def route(
-        self, raw: bytes, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]
-    ) -> tuple[int, bytes, str]:
+    async def route(self, raw: bytes, roster: dict[UUID, Harness]) -> tuple[int, bytes, str]:
         try:
             request = UserConfigure.model_validate_json(raw)
             agent = request.agent
@@ -609,7 +602,7 @@ class RuntimeHarnesses:
                 if self.store.pending(agent) is not None:
                     return json_response(409, {"error": "Agent has a queued harness switch"})
                 await asyncio.to_thread(self.store.check_idle, agent)
-                model = await to_its_end(self._configure(agent, request, roster, workers))
+                model = await to_its_end(self._configure(agent, request, roster))
             return json_response(
                 200,
                 {
@@ -665,6 +658,6 @@ def open_runtime_harnesses(
 # `meiva agents configure` on the host that runs the Agent: the user relay brings the call
 # here, and an Agent's number is already its UUID (`with_agent_refs`).
 def runtime_route(
-    harness: RuntimeHarnesses, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]
+    harness: RuntimeHarnesses, roster: dict[UUID, Harness]
 ) -> Callable[[bytes], Awaitable[tuple[int, bytes, str]]]:
-    return partial(harness.route, roster=roster, workers=workers)
+    return partial(harness.route, roster=roster)

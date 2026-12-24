@@ -1,11 +1,10 @@
 import logging
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
-from types import MappingProxyType
 from uuid import UUID
 
 from base.db.sqlite.schema import discard_uninstalled
@@ -31,14 +30,6 @@ class ProvisionedHost:
     local_agents: frozenset[UUID]
     bridge_agents: frozenset[UUID] = frozenset()
     cloud_agents: frozenset[UUID] = frozenset()
-    workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
-
-
-@dataclass(frozen=True, slots=True)
-class _Opened:
-    """An Agent that starts, with the workspace the Host opened for a Bridge session."""
-
-    workspace: Path | None
 
 
 def provision(
@@ -51,14 +42,13 @@ def provision(
     switched: frozenset[UUID] = frozenset(),
 ) -> ProvisionedHost:
     active: set[UUID] = set()
-    workspaces: dict[UUID, Path] = {}
     for entry in _free_agents(writes, config):
         other_workspaces = tuple(
             other.workspace
             for other in config.agents
             if other.agent != entry.agent and other.runner is not Runner.CLOUD
         )
-        placed = _open_local_placement(
+        if _open_local_placement(
             writes,
             entry,
             config,
@@ -67,12 +57,8 @@ def provision(
             other_workspaces=other_workspaces,
             prepare_agent=prepare_agent,
             switched=entry.agent in switched,
-        )
-        if placed is None:
-            continue
-        active.add(entry.agent)
-        if placed.workspace is not None:
-            workspaces[entry.agent] = placed.workspace
+        ):
+            active.add(entry.agent)
     run_by = {
         runner: frozenset(
             entry.agent
@@ -85,7 +71,6 @@ def provision(
         frozenset(active),
         run_by[Runner.BRIDGE],
         run_by[Runner.CLOUD],
-        MappingProxyType(workspaces),
     )
 
 
@@ -170,7 +155,8 @@ def _open_local_placement(
     other_workspaces: tuple[Path, ...],
     prepare_agent: Callable[[AgentConfig], None] | None,
     switched: bool,
-) -> _Opened | None:
+) -> bool:
+    """Whether the Agent starts."""
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
         if entry.runner is Runner.HOST:
@@ -189,11 +175,10 @@ def _open_local_placement(
                     entry.agent,
                     exc,
                 )
-                return None
-    workspace: Path | None = None
+                return False
     if entry.runner is Runner.BRIDGE:
         try:
-            workspace = ensure_bridge_workspace(
+            _ = ensure_bridge_workspace(
                 entry.workspace,
                 home=home,
                 other_workspaces=other_workspaces,
@@ -204,7 +189,7 @@ def _open_local_placement(
                 entry.agent,
                 exc,
             )
-            return None
+            return False
     elif entry.runner is Runner.HOST and prepare_agent is not None:
         try:
             prepare_agent(entry)
@@ -212,10 +197,10 @@ def _open_local_placement(
             _log.error(
                 "Agent %s stays inactive because its provider could not start: %s", entry.agent, exc
             )
-            return None
+            return False
     if not already_active:
         writes.activate(entry.agent)
-    return _Opened(workspace)
+    return True
 
 
 def _free_agents(writes: HostLocalWrites, config: HostConfig) -> tuple[AgentConfig, ...]:

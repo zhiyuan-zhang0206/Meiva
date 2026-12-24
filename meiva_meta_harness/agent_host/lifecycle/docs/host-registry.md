@@ -36,6 +36,11 @@ rows and seeding), and [`seed.py`](../../invocation/host_runtime/registry/seed.p
 `read_bootstrap_config(host.json, home=...)` reads only the node bootstrap, as deployment
 tooling does.
 
+The running host has one `HostRegistry`, which holds the entries in memory. Every transaction goes
+through its `write()`, which reads the entries again when the transaction ends; its views `agents`
+and `workspaces` are read-only and live. Read an entry there, and keep no copy of it
+([why](../../../../docs/decisions/runtime/hosts/2026-12-24-the-registry-holds-its-own-entries.md)).
+
 An SDK spawn and the offline `host_runtime.birth` command allocate the Agent UUID and workspace
 in memory, create the empty workspace, and write one registry row in host.db. Neither rewrites
 `host.json`. A failure before commit removes the workspace best effort; birth keeps no

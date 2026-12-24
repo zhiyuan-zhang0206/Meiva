@@ -65,7 +65,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
     agent_row,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
-from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
+from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
+    LocalRoutes,
+    user_worker_identities,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     FixtureSession,
@@ -79,8 +82,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
-    WorkerIdentity,
-    worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.external_mcp import EventHub
@@ -187,9 +188,11 @@ def capability_bridge(
 
 
 def fixture_registry(home: Path) -> HostRegistry:
-    return HostRegistry(
+    registry = HostRegistry(
         home.resolve(), darwin=False, now=lambda: datetime(2026, 12, 17, tzinfo=UTC)
     )
+    registry.load()
+    return registry
 
 
 def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
@@ -385,16 +388,13 @@ async def _start_peer_node(
     roster: dict[UUID, Harness] = {
         entry.agent: entry.harness for entry in state.config.agents if entry.agent in active
     }
-    identities: dict[UUID, WorkerIdentity] = {}
 
     async def register(entry: AgentConfig) -> None:
-        worker = worker_identity(entry)
-        assert worker is not None
         _activate_hosted(writes, entry)
         roster[entry.agent] = entry.harness
-        identities[entry.agent] = worker
         active.add(entry.agent)
 
+    identities = user_worker_identities(state.registry, roster, lambda entry: entry.model)
     now_box = [now]
     ids = iter(allocated_ids)
     birth = ManagedBirthService(

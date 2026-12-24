@@ -25,6 +25,7 @@ from meiva_meta_harness.fleet.runtime import PeerWorker
 
 async def compose_moves(
     workers: BirthWorkers,
+    registry: HostRegistry,
     shells: HostShells,
     lookup_alias: Callable[[int], Awaitable[UUID | None]],
     peer: PeerWorker | None,
@@ -32,8 +33,6 @@ async def compose_moves(
 ) -> HostMoves:
     """Also holds back every Agent this Host is committed to move, so call it before any starts."""
     process, home = workers.process, workers.home
-    registry = HostRegistry(home, darwin=process.darwin, now=process.clock.now)
-
     roots = {
         Root.HOST_HOME: home,
         Root.MEIVA_HOME: process.homes.meiva_home,

@@ -10,9 +10,6 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness, HarnessAdapterKind, harness_adapter_facts
 from meiva.support.host_sdk import RestartSelf
 from meiva_meta_harness.agent_host.invocation.completion import to_its_end
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
-    WorkerIdentity,
-)
 
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.user.contracts import (
@@ -123,7 +120,6 @@ def bind_harness_restarts(
     delivery_service: DeliveryService,
     inbox: QueueWake,
     roster: dict[UUID, Harness],
-    workers: dict[UUID, WorkerIdentity],
     lifecycle: LifecycleAccess,
     *,
     catalogue: HarnessRestartCatalogue,
@@ -156,7 +152,7 @@ def bind_harness_restarts(
     harnesses.notify_handoff = notify
     restarts = HarnessRestarts(
         check=check,
-        switch=partial(harnesses.apply_restart, roster=roster, workers=workers),
+        switch=partial(harnesses.apply_restart, roster=roster),
         pending=harnesses.store.pending,
         queue_restart=harnesses.queue_restart,
         current=harnesses.active_harness,

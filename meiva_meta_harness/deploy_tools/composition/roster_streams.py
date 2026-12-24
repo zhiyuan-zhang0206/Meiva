@@ -6,18 +6,14 @@ import asyncio
 import logging
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import AsyncExitStack
-from pathlib import Path
 from uuid import UUID
 
 from base.native_process.loaded_commit import release_id_of
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
-from meiva_meta_harness.agent_host.invocation.host_runtime.provision import ProvisionedHost
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
-from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.fleet.user.roster_feed import (
     RosterFeed,
 )
@@ -29,19 +25,6 @@ _log = logging.getLogger(__name__)
 # The first read of a database waits for the disk, not for the interpreter: over a thousand
 # databases, eight at a time took a quarter of the time of one at a time, and four a third.
 _READ_AT_ONCE = 8
-
-
-def initial_workspaces(
-    changed: Callable[[], None], agents: list[AgentConfig], provisioned: ProvisionedHost
-) -> dict[UUID, Path]:
-    return WatchedDict(
-        changed,
-        (
-            (entry.agent, provisioned.workspaces.get(entry.agent, entry.workspace))
-            for entry in agents
-            if entry.agent not in provisioned.cloud_agents
-        ),
-    )
 
 
 def changes_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:

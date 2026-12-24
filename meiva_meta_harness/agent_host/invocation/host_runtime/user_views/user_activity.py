@@ -69,11 +69,11 @@ class WorkerIdentity:
         return tuple(one for one in (self.parent, self.nested_under) if one is not None)
 
 
-def worker_identity(entry: AgentConfig) -> WorkerIdentity | None:
+def worker_identity(entry: AgentConfig, model: str | None) -> WorkerIdentity | None:
     if entry.parent is None and entry.nested_under is None:
         return None
     return WorkerIdentity(
-        entry.parent, entry.label, entry.display_to_user, entry.model, entry.nested_under
+        entry.parent, entry.label, entry.display_to_user, model, entry.nested_under
     )
 
 

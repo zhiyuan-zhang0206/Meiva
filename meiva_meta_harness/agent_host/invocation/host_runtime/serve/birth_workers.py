@@ -10,10 +10,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
-    WorkerIdentity,
-    worker_identity,
-)
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
@@ -39,8 +35,6 @@ class BirthWorkers:
     harness: RuntimeHarnesses
     delivery_service: DeliveryService
     roster: dict[UUID, Harness]
-    workers: dict[UUID, WorkerIdentity]
-    workspaces: dict[UUID, Path]
     bridge_agents: MutableSet[UUID]
     # Ends an Agent's schedules here; the Host sets it once its schedule engine exists.
     release_schedules: Callable[[UUID], None] = field(default=lambda _agent: None, repr=False)
@@ -78,16 +72,10 @@ class BirthWorkers:
         """Drop an Agent that now lives on another Host."""
         self.active.discard(agent)
         _ = self.roster.pop(agent, None)
-        _ = self.workers.pop(agent, None)
-        _ = self.workspaces.pop(agent, None)
         self.harness.forget(agent)
 
-    def know(self, entry: AgentConfig) -> None:
-        """What the Host holds of each registered Agent, also one that does not run."""
-        self.harness.store.entries[entry.agent] = entry
-        self.workspaces[entry.agent] = entry.workspace
-
     async def register(self, entry: AgentConfig) -> None:
+        """Run an Agent the registry has."""
         if entry.agent in self.active:
             return
         if self.stop.is_set():
@@ -102,12 +90,8 @@ class BirthWorkers:
             settings = await asyncio.to_thread(self.harness.prepare_birth, resumed)
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent)
-        self.know(entry)
         self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = resumed.harness
-        worker = worker_identity(resumed)
-        if worker is not None:
-            self.workers[entry.agent] = worker
         self.active.add(entry.agent)
         if bridged:
             self.bridge_agents.add(entry.agent)

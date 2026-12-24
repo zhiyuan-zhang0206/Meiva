@@ -173,13 +173,11 @@ def test_a_bridge_agent_gets_a_private_workspace_and_a_cloud_agent_none(
     assert first.local_agents == frozenset({AGENT, OTHER_AGENT})
     assert first.bridge_agents == frozenset({AGENT})
     assert first.cloud_agents == frozenset({OTHER_AGENT})
-    assert dict(first.workspaces) == {AGENT: bridge_ws.resolve()}
     assert bridge_ws.is_dir()
     assert stat.S_IMODE(bridge_ws.stat().st_mode) == 0o700
     assert not cloud_ws.exists()
 
-    second = provision(writes, config, home=home, user_home=home)
-    assert second.workspaces == first.workspaces
+    assert provision(writes, config, home=home, user_home=home) == first
 
 
 @pytest.mark.parametrize("kind", ("symlink", "protected", "overlap"))
@@ -225,7 +223,6 @@ def test_a_bridge_agent_rejects_an_unsafe_workspace_and_stays_inactive(
     result = provision(writes, config, home=home, user_home=home)
     assert AGENT not in result.local_agents
     assert AGENT not in result.bridge_agents
-    assert AGENT not in result.workspaces
     if kind in ("protected", "overlap"):
         assert not ws.exists()
     with pytest.raises(ValueError):

@@ -70,6 +70,7 @@ def session_claims(
     *,
     alias_for: Callable[[UUID], int | None],
     workspaces: Mapping[UUID, Path],
+    loaded: Callable[[UUID], bool],
     notify: Callable[[UUID], None],
 ) -> ClaimIdentity:
     """The whole of joining the fleet: a session's first claim creates its Agent and binds it."""
@@ -89,7 +90,7 @@ def session_claims(
         )
         binding = await asyncio.to_thread(store.active_binding, agent)
         workspace = workspaces.get(agent)
-        if binding is None or workspace is None:
+        if binding is None or workspace is None or not loaded(agent):
             raise RuntimeError(
                 "This session has its Agent, but the Host has not loaded it; it loads when the Host restarts"
             )

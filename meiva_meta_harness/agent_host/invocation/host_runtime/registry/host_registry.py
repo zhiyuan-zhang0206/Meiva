@@ -3,13 +3,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Sequence
+import logging
+from collections.abc import Callable, Generator, ItemsView, Iterator, Mapping, Sequence, ValuesView
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
+from threading import Lock
+from typing import override
 from uuid import UUID
 
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from ..config import AgentConfig, Move
@@ -29,6 +33,8 @@ from ..registry_store import (
     upsert_rows,
 )
 
+_log = logging.getLogger(__name__)
+
 
 def agent_row(entry: AgentConfig) -> RegistryRow:
     return RegistryRow(
@@ -38,8 +44,57 @@ def agent_row(entry: AgentConfig) -> RegistryRow:
     )
 
 
+class RegistryView[V](Mapping[UUID, V]):
+    """What `read` gives of each entry the registry holds now, read-only. An Agent for which it
+    gives None is absent."""
+
+    def __init__(
+        self,
+        held: Callable[[], Mapping[UUID, AgentConfig]],
+        read: Callable[[AgentConfig], V | None],
+    ) -> None:
+        self._held, self._read = held, read
+
+    @override
+    def __getitem__(self, agent: UUID) -> V:
+        value = self._read(self._held()[agent])
+        if value is None:
+            raise KeyError(agent)
+        return value
+
+    def _all(self) -> dict[UUID, V]:
+        return {
+            agent: value
+            for agent, entry in self._held().items()
+            if (value := self._read(entry)) is not None
+        }
+
+    @override
+    def __iter__(self) -> Iterator[UUID]:
+        return iter(self._all())
+
+    @override
+    def __len__(self) -> int:
+        return len(self._all())
+
+    # From one state of the registry, though another thread writes it meanwhile.
+    @override
+    def items(self) -> ItemsView[UUID, V]:
+        return self._all().items()
+
+    @override
+    def values(self) -> ValuesView[V]:
+        return self._all().values()
+
+
+# meiva:note
+# The running Host has one HostRegistry, and that one holds the entries in memory. What is held only
+# ever comes from the database, in one place: `write` reads it again after each transaction. So no
+# write method and no caller has to remember to keep a copy in step, and no reader waits for SQLite:
+# beside a thread that parses a long record, one row took 0.4 s to read. No other process writes the
+# registry of a running Host.
 class HostRegistry:
-    """The write side of one home's host.db Agent registry; every write is one transaction."""
+    """One home's host.db Agent registry; every write is one transaction."""
 
     def __init__(
         self,
@@ -48,10 +103,58 @@ class HostRegistry:
         darwin: bool,
         now: Callable[[], datetime],
         timeout_s: float = 5.0,
+        changed: Callable[[], None] = lambda: None,
     ) -> None:
+        """`changed` is called after each change of what is held."""
         self.home, self.darwin, self.timeout_s = home, darwin, timeout_s
         self._now = now
         self._ready = False
+        self._changed = changed
+        self._writing = Lock()
+        # Never changed in place: a reader keeps the state it took.
+        self._held: dict[UUID, AgentConfig] | None = None
+        self._bodies: dict[str, str] = {}
+        # A write may have changed rows that are not read again yet.
+        self._behind = False
+        self.agents: Mapping[UUID, AgentConfig] = self.view(lambda entry: entry)
+        self.workspaces: Mapping[UUID, Path] = self.view(
+            # A cloud client works in no directory of this machine.
+            lambda entry: None if entry.runner is Runner.CLOUD else entry.workspace
+        )
+
+    def view[V](self, read: Callable[[AgentConfig], V | None]) -> Mapping[UUID, V]:
+        """A reading of the entries held, once `load` ran."""
+        return RegistryView(self._entries_held, read)
+
+    def _entries_held(self) -> Mapping[UUID, AgentConfig]:
+        if self._held is None:
+            raise RuntimeError("the Agent registry is not loaded")
+        return self._held
+
+    def load(self) -> None:
+        """Hold every entry in memory from now on."""
+        with self._writing:
+            self._install()
+            self._read()
+
+    def _read(self) -> None:
+        with HOST_DB.read(self.database, timeout_s=self.timeout_s) as conn:
+            bodies = stored_entries(conn)
+        before = self._held
+        self._held = {
+            (agent := UUID(key)): before[agent]
+            if before is not None and self._bodies.get(key) == body
+            else AgentConfig.model_validate_json(body)
+            for key, body in bodies.items()
+        }
+        self._bodies, self._behind = bodies, False
+        if before is not None and self._held != before:
+            self._changed()
+
+    def _install(self) -> None:
+        if not self._ready:
+            _ = ensure_host_db(self.database.parent, darwin=self.darwin, timeout_s=self.timeout_s)
+            self._ready = True
 
     @property
     def database(self) -> Path:
@@ -62,11 +165,29 @@ class HostRegistry:
 
     @contextmanager
     def write(self) -> Generator[Connection]:
-        if not self._ready:
-            _ = ensure_host_db(self.database.parent, darwin=self.darwin, timeout_s=self.timeout_s)
-            self._ready = True
-        with HOST_DB.write(self.database, darwin=self.darwin, timeout_s=self.timeout_s) as conn:
-            yield conn
+        """One transaction. If it wrote anything, what is held is read again from the database after
+        it and before the next one begins, also when it failed: a COMMIT that raises may have
+        reached the file."""
+        with self._writing:
+            self._install()
+            try:
+                with HOST_DB.write(
+                    self.database, darwin=self.darwin, timeout_s=self.timeout_s
+                ) as conn:
+                    try:
+                        yield conn
+                    finally:
+                        self._behind |= self._held is not None and conn.total_changes > 0
+            finally:
+                if self._behind:
+                    self._catch_up()
+
+    def _catch_up(self) -> None:
+        try:
+            self._read()
+        except Exception:
+            # The write itself has its own outcome, which its caller has to learn.
+            _log.exception("the Agent registry could not be read again; the next use of it retries")
 
     def seed(self, *, source_sha256: str, agents: Sequence[AgentConfig] = ()) -> None:
         """Create this home's Agent registry once, for a fresh node.
@@ -107,7 +228,7 @@ class HostRegistry:
                 data["moving"] = move
             _ = upsert_rows(conn, (agent_row(AgentConfig.model_validate(data)),))
 
-    def set_nested_under(self, agent: UUID, nested_under: UUID | None) -> AgentConfig:
+    def set_nested_under(self, agent: UUID, nested_under: UUID | None) -> None:
         """Put `agent` under another Agent, or with None back where it was born."""
         with self.write() as conn:
             body = stored_entry(conn, str(agent))
@@ -118,9 +239,7 @@ class HostRegistry:
             )
             if nested_under is not None:
                 data["nested_under"] = nested_under
-            entry = AgentConfig.model_validate(data)
-            _ = upsert_rows(conn, (agent_row(entry),))
-        return entry
+            _ = upsert_rows(conn, (agent_row(AgentConfig.model_validate(data)),))
 
     def remove(self, agent: UUID) -> None:
         """Forget an Agent that now lives on another Host."""

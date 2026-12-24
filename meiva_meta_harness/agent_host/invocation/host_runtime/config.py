@@ -63,6 +63,8 @@ class StrictJSON(BaseModel):
 
 
 class MeivaHarnessProfile(StrictJSON):
+    model_config = ConfigDict(frozen=True)
+
     thread_id: InboxID | None = None
     """Only for an Agent born with a number-keyed thread; unset keys the thread by UUID."""
     delivery: Literal["prefix"]
@@ -88,6 +90,8 @@ class ChatBirthConfig(StrictJSON):
 class Move(StrictJSON):
     """A move of this Agent to another Host that is committed and not yet finished here."""
 
+    model_config = ConfigDict(frozen=True)
+
     transfer_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
     target: HostName
     workspace: Path
@@ -98,6 +102,8 @@ class Move(StrictJSON):
 class AgentConfig(StrictJSON):
     """One Agent on this host. `parent` is the caller that created it, on any host; `label` and
     `display_to_user` are what it was born with, and the user's own label or view overrides them."""
+
+    model_config = ConfigDict(frozen=True)
 
     agent: UUID
     workspace: Path

@@ -122,7 +122,7 @@ async def test_runtime_store_resumes_and_switches_from_projected_turns(
     _ = _project(writes, inbox_id, "codex", "codex-session", "codex-turn")
     entry = _entry(home)
     config = _config(home, entry)
-    store = RuntimeStore(writes, config)
+    store = RuntimeStore(writes, config, {AGENT: entry})
     store.save(
         AGENT,
         StoredRuntimePin(harness=Harness.CODEX, model="fixture-model"),
@@ -130,7 +130,7 @@ async def test_runtime_store_resumes_and_switches_from_projected_turns(
     )
 
     # Reload applies the saved switch from the latest projected turn.
-    loaded = RuntimeStore(writes, config).load()
+    loaded = RuntimeStore(writes, config, {AGENT: entry}).load()
     assert loaded.agents[0].harness is Harness.CODEX
 
     # previous_in reads the latest completed turn for the requested harness.
@@ -151,7 +151,7 @@ def test_runtime_store_blocks_a_switch_while_a_live_turn_is_running(
     inbox_id = submit_chat(writes, "completed turn")
     _ = _project(writes, inbox_id, "claude_code", "claude-session", "claude-turn")
     entry = _entry(home)
-    store = RuntimeStore(writes, _config(home, entry))
+    store = RuntimeStore(writes, _config(home, entry), {AGENT: entry})
     store.check_idle(AGENT)
     store.running = lambda _agent: True
     with pytest.raises(RuntimeConflictError, match="running"):
@@ -303,7 +303,7 @@ def test_startup_resume_accepts_a_provider_failure_as_the_only_turn(tmp_path: Pa
 def _boots(writes: HostLocalWrites, config: HostConfig) -> bool:
     """Restart the Host on its saved runtime choices and report whether the Agent starts."""
     home = config.agents[0].workspace.parent
-    runtime = RuntimeStore(writes, config)
+    runtime = RuntimeStore(writes, config, {entry.agent: entry for entry in config.agents})
     resumed = runtime.load()
     booted = provision(
         writes,
@@ -316,7 +316,7 @@ def _boots(writes: HostLocalWrites, config: HostConfig) -> bool:
 
 
 def _switch(writes: HostLocalWrites, config: HostConfig, harness: Harness) -> None:
-    store = RuntimeStore(writes, config)
+    store = RuntimeStore(writes, config, {entry.agent: entry for entry in config.agents})
     _ = store.load()
     store.save(AGENT, StoredRuntimePin(harness=harness, model="fixture-model"), switched=True)
 

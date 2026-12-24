@@ -25,10 +25,12 @@ _IMPORT_MARKER: Final[str] = "registry_import"
 
 _ROWS = TypeAdapter(list[tuple[str, str, str]])
 _ENTRIES = TypeAdapter(list[tuple[str, str]])
-# An entry is read as its stored JSON with the row's `runner`.
+# An entry is read as its stored JSON with the row's `runner`. All of them come in one row: each
+# row fetched can wait for the interpreter's lock while another thread computes.
 _SELECT_ENTRIES: Final[str] = (
-    "SELECT agent_uuid, json_set(entry_json, '$.runner', runner) FROM host_agent_registry "
-    "ORDER BY position"
+    "SELECT json_group_array(json_array(agent_uuid, entry) ORDER BY position) FROM (SELECT "
+    "agent_uuid, position, json_set(entry_json, '$.runner', runner) || '' AS entry "
+    "FROM host_agent_registry)"
 )
 _SELECT_ENTRY: Final[str] = (
     "SELECT json_set(entry_json, '$.runner', runner) FROM host_agent_registry WHERE agent_uuid = ?"
@@ -95,11 +97,8 @@ def mark_imported(conn: sqlite3.Connection, source_sha256: str, *, recorded_at: 
 
 def stored_entries(conn: sqlite3.Connection) -> dict[str, str]:
     """Every registered Agent's entry, in registration order."""
-    rows = _ENTRIES.validate_python(
-        object_of(conn.execute(_SELECT_ENTRIES).fetchall),
-        strict=True,
-    )
-    return dict(rows)
+    row = object_of(conn.execute(_SELECT_ENTRIES).fetchone)
+    return dict(_ENTRIES.validate_json(_TEXT.validate_python(row, strict=True)[0]))
 
 
 def stored_entry(conn: sqlite3.Connection, agent: str) -> str | None:

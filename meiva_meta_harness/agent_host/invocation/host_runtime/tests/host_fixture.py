@@ -217,7 +217,7 @@ def external_driver(
         port=1,
     )
     runtime = RuntimeHarnesses(
-        RuntimeStore(writes, config),
+        RuntimeStore(writes, config, {AGENT: entry}),
         adapter,
         {AGENT: profile},
         lambda _: profile,
