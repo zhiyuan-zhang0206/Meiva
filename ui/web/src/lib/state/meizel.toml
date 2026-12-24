@@ -1,6 +1,7 @@
-exports = ["local-sends.ts", "question-drafts-plan.ts", "staged-uploads.ts", "store.ts"]
+exports = ["agent-session.ts", "local-sends.ts", "question-drafts-plan.ts", "staged-uploads.ts", "store.ts"]
 
 [uses]
+"agent-session.test.ts" = ["agent-session.ts"]
 "local-sends.ts" = ["staged-uploads.ts"]
 "question-drafts-plan.test.ts" = ["question-drafts-plan.ts"]
 "staged-uploads.test.ts" = ["staged-uploads.ts"]

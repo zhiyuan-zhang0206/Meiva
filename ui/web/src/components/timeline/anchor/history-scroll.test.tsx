@@ -11,12 +11,8 @@ import { TimelineView, type RevealDecision } from "..";
 import { READING_TOP_PX } from "./dom";
 import { writeMemoryPlace, type SavedPlace } from "./saved";
 import {
-  readReloadBookmark,
-  RELOAD_BOOKMARK_MAX_AGENTS,
-  RELOAD_BOOKMARK_TTL_MS,
-  RELOAD_BOOKMARKS_STORAGE_KEY,
+  readingBookmarks,
   RELOAD_RESTORE_SEARCH_TIMEOUT_MS,
-  saveReloadBookmark,
 } from "../model/reading-position";
 
 beforeEach(() => {
@@ -718,37 +714,9 @@ describe("bounded unread return geometry", () => {
 });
 
 describe("cross-reload reading position restore", () => {
-  it("enforces 64-agent LRU cap, 7-day TTL, and malformed/unavailable storage safety", () => {
-    const baseNow = 1_800_000_000_000;
-    const browser = fakeBrowser({ session: {} });
-    for (let i = 1; i <= RELOAD_BOOKMARK_MAX_AGENTS + 5; i++) {
-      saveReloadBookmark(
-        browser.session,
-        String(i),
-        { readingLocator: `loc-${i}`, itemId: `${i}.0`, rank: 0, viewportTop: 12, scrollTop: 300, savedAt: baseNow + i * 1000 },
-        baseNow + i * 1000,
-      );
-    }
-    const latestNow = baseNow + (RELOAD_BOOKMARK_MAX_AGENTS + 5) * 1000;
-    expect(readReloadBookmark(browser.session, "1", latestNow)).toBeNull();
-    expect(readReloadBookmark(browser.session, "5", latestNow)).toBeNull();
-    expect(readReloadBookmark(browser.session, "6", latestNow)?.readingLocator).toBe("loc-6");
-    expect(readReloadBookmark(browser.session, String(RELOAD_BOOKMARK_MAX_AGENTS + 5), latestNow)?.readingLocator)
-      .toBe(`loc-${RELOAD_BOOKMARK_MAX_AGENTS + 5}`);
-    expect(readReloadBookmark(browser.session, String(RELOAD_BOOKMARK_MAX_AGENTS + 5), latestNow + RELOAD_BOOKMARK_TTL_MS + 1)).toBeNull();
-
-    browser.session.write(RELOAD_BOOKMARKS_STORAGE_KEY, "{broken-json");
-    expect(readReloadBookmark(browser.session, "6", latestNow)).toBeNull();
-
-    const unavailable = fakeBrowser({ session: {} });
-    unavailable.refuseStorage(true);
-    saveReloadBookmark(unavailable.session, "42", { itemId: "3.0", rank: 0, viewportTop: 0, scrollTop: 600, savedAt: baseNow }, baseNow);
-    expect(readReloadBookmark(unavailable.session, "42", baseNow)).toBeNull();
-  });
-
   it("prefers the in-page memory place over the reload bookmark", () => {
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-3", itemId: "3.0", rank: 0, viewportTop: -100, scrollTop: 700, savedAt: 1000 }, 1000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-3", itemId: "3.0", rank: 0, viewportTop: -100, scrollTop: 700, savedAt: 1000 });
     writeMemoryPlace("same-tab-entry:agent:42", "42", place("6.0", 0));
     const locatedItems = items.map((it, idx) => ({ ...it, reading_locator: `loc-${idx + 1}` }));
     renderWithBrowser(host(
@@ -819,9 +787,9 @@ describe("cross-reload reading position restore", () => {
     // Returning to the bottom clears the reload bookmark, so the next reload opens on the tail.
     readerScroll(5000);
     await nextFrame();
-    expect(readReloadBookmark(browser.session, "42", nowMs)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", nowMs)).toBeNull();
     nearTailReload.unmount();
-    expect(readReloadBookmark(browser.session, "42", nowMs)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", nowMs)).toBeNull();
 
     top = 0;
     nowMs = 40_000;
@@ -843,7 +811,7 @@ describe("cross-reload reading position restore", () => {
       item_id: `${idx + 1}.0`, kind: "assistant_message", payload: `History row ${idx + 1}`,
       source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: `loc-${idx + 1}`,
     }));
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-2", itemId: "2.0", rank: 0, viewportTop: -60, scrollTop: 360, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-2", itemId: "2.0", rank: 0, viewportTop: -60, scrollTop: 360, savedAt: 5000 });
 
     const origins: string[] = [];
     let sliceStart = 12;
@@ -885,9 +853,38 @@ describe("cross-reload reading position restore", () => {
     expect(shownTops()).toEqual([360]);
   });
 
+  it.each([
+    { way: "sends a message", leave: (send: () => void) => send() },
+    { way: "clicks the down arrow", leave: () => fireEvent.click(screen.getByTestId("scroll-to-bottom")) },
+  ])("opens the latest rows for a reader who $way while older pages are searched", ({ way, leave }) => {
+    const browser = fakeBrowser({ session: {} });
+    const allItems: BackendTimelineItem[] = Array.from({ length: 16 }, (_, idx) => ({
+      item_id: `${idx + 1}.0`, kind: "assistant_message", payload: `History row ${idx + 1}`,
+      source: null, created_at: null, inbound_id: null, show_timestamp: false, runtimeSeq: String(idx + 1),
+    }));
+    readingBookmarks.save(browser.session, "42", { itemId: "2.0", rank: 0, seq: "2", viewportTop: -60, scrollTop: 360, savedAt: 5000 });
+    const onLoadOlder = vi.fn();
+    const slice = (start: number, sends: number) => {
+      height = (16 - start) * 300 + 200;
+      return host(
+        <TimelineView items={allItems.slice(start)} threadKey="42" scrollMemoryKey={`${way}:agent:42`} scrollToBottomSignal={sends}
+          reloadRestore={{ state: "enabled", session: browser.session, now: () => 6000 }}
+          hasMoreOlder={start > 0} loadingOlder={start === 12} onLoadOlder={onLoadOlder} />,
+      );
+    };
+    const view = renderWithBrowser(slice(12, 0), { browser });
+    expect(rowsShown()).toBe(false);
+    leave(() => view.rerender(slice(12, 1)));
+    expect(rowsShown()).toBe(true);
+    expect(viewport().scrollTop).toBe(height - viewport().clientHeight);
+    act(() => view.rerender(slice(0, 1)));
+    expect(viewport().scrollTop).toBe(height - viewport().clientHeight);
+    expect(screen.queryByTestId("scroll-to-bottom")).toBeNull();
+  });
+
   it("opens the tail without error UI and drops a bookmark the history no longer holds", () => {
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-compacted-away", itemId: "3.0", rank: 0, viewportTop: 0, scrollTop: 900, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-compacted-away", itemId: "3.0", rank: 0, viewportTop: 0, scrollTop: 900, savedAt: 5000 });
     const pageItems = (startId: number): BackendTimelineItem[] => Array.from({ length: 4 }, (_, idx) => ({
       item_id: `${startId + idx}.0`, kind: "assistant_message", payload: `Row ${startId + idx}`,
       source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: `loc-current-${startId + idx}`,
@@ -929,12 +926,12 @@ describe("cross-reload reading position restore", () => {
     expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(viewport().scrollTop).toBe(3200);
-    expect(readReloadBookmark(browser.session, "42", 6000)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", 6000)).toBeNull();
   });
 
   it("is not pushed into extra page requests by live rows arriving at the tail during the search", () => {
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-older-target", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-older-target", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 });
     const makeRow = (id: string, loc: string): BackendTimelineItem => ({
       item_id: id, kind: "assistant_message", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: loc,
     });
@@ -979,7 +976,7 @@ describe("cross-reload reading position restore", () => {
 
   it("requests a failed page only once and falls back to the tail while live rows arrive", () => {
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-unreachable-on-503", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-unreachable-on-503", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 });
     const makeRow = (id: string, loc: string): BackendTimelineItem => ({
       item_id: id, kind: "assistant_message", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: loc,
     });
@@ -1009,7 +1006,7 @@ describe("cross-reload reading position restore", () => {
     expect(onLoadOlder).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
     expect(viewport().scrollTop).toBe(500);
-    expect(readReloadBookmark(browser.session, "42", 6000)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", 6000)).toBeNull();
   });
 
   it("pages back from a post-compact window whose only cursor is the compact summary", () => {
@@ -1018,7 +1015,7 @@ describe("cross-reload reading position restore", () => {
       { item_id: "1.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "Compacted summary", source: "compact", created_at: null, inbound_id: 1, show_timestamp: false, reading_locator: "loc-compact-summary" },
     ];
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-pre-compact-msg", itemId: "8.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-pre-compact-msg", itemId: "8.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 });
     let currentItems = postCompactHead;
     let loadingOlder = false;
     const onLoadOlder = vi.fn(() => { loadingOlder = true; });
@@ -1045,7 +1042,7 @@ describe("cross-reload reading position restore", () => {
 
   it("keeps no bookmark while following the tail across streaming, and reopens the tail without older reads", async () => {
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-stale", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-stale", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 });
     const makeItems = (count: number): BackendTimelineItem[] => Array.from({ length: count }, (_, idx) => ({
       item_id: `${idx + 1}.0`, kind: "assistant_message", payload: `Stream row ${idx + 1}`,
       source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: `loc-${idx + 1}`,
@@ -1061,7 +1058,7 @@ describe("cross-reload reading position restore", () => {
     expect(viewport().scrollTop).toBe(300);
     readerScroll(4400);
     await nextFrame();
-    expect(readReloadBookmark(browser.session, "42", 6000)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", 6000)).toBeNull();
 
     currentItems = makeItems(60);
     act(() => {
@@ -1071,9 +1068,9 @@ describe("cross-reload reading position restore", () => {
     });
     expect(viewport().scrollTop).toBe(17400);
     await nextFrame();
-    expect(readReloadBookmark(browser.session, "42", 6000)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", 6000)).toBeNull();
     view.unmount();
-    expect(readReloadBookmark(browser.session, "42", 6000)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", 6000)).toBeNull();
 
     top = 0;
     const onLoadOlder = vi.fn();
@@ -1086,7 +1083,7 @@ describe("cross-reload reading position restore", () => {
   it("ends a stalled search at its time bound and unblocks the reader's runway request", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-stalled", itemId: "1.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: Date.now() }, Date.now());
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-stalled", itemId: "1.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: Date.now() });
     const tailItems: BackendTimelineItem[] = items.slice(8).map((it, idx) => ({ ...it, reading_locator: `loc-tail-${idx}` }));
     const origins: string[] = [];
     let loadingOlder = false;
@@ -1116,7 +1113,7 @@ describe("cross-reload reading position restore", () => {
     expect(rowsShown()).toBe(true);
     expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
     expect(viewport().scrollTop).toBe(2000);
-    expect(readReloadBookmark(browser.session, "42", Date.now())).toBeNull();
+    expect(readingBookmarks.read(browser.session, "42", Date.now())).toBeNull();
 
     readerScroll(0);
     expect(origins).toEqual(["background", "reader"]);
@@ -1237,7 +1234,7 @@ describe("virtualized restore", () => {
   it.each([true, false])("restores a reload bookmark in a virtualized window and keeps the latest rows reachable (wheel: %s)", (withWheel) => {
     const { virtualItems, flushObservers } = setupVirtualizedLayout();
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-virt-85", itemId: "85.0", rank: 0, viewportTop: 0, scrollTop: 7780, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-virt-85", itemId: "85.0", rank: 0, viewportTop: 0, scrollTop: 7780, savedAt: 5000 });
     renderWithBrowser(host(
       <TimelineView items={virtualItems} threadKey="42" scrollMemoryKey={`virt-reload-tail-${String(withWheel)}:agent:42`}
         reloadRestore={{ state: "enabled", session: browser.session, now: () => 6000 }} />,
@@ -1252,7 +1249,7 @@ describe("virtualized restore", () => {
   it("reaches the latest rows with the End key from a restored virtualized place", () => {
     const { virtualItems, flushObservers } = setupVirtualizedLayout();
     const browser = fakeBrowser({ session: {} });
-    saveReloadBookmark(browser.session, "42", { readingLocator: "loc-virt-85", itemId: "85.0", rank: 0, viewportTop: 0, scrollTop: 7780, savedAt: 5000 }, 5000);
+    readingBookmarks.save(browser.session, "42", { readingLocator: "loc-virt-85", itemId: "85.0", rank: 0, viewportTop: 0, scrollTop: 7780, savedAt: 5000 });
     renderWithBrowser(host(
       <TimelineView items={virtualItems} threadKey="42" scrollMemoryKey="virt-keydown-tail:agent:42"
         reloadRestore={{ state: "enabled", session: browser.session, now: () => 6000 }} />,

@@ -21,21 +21,29 @@ as a watermark. On return the timeline opens at the tail bounded by unread
 content, as described in [Timeline sticky scroll](../frontend-components/timeline-view/sticky-scroll.md).
 Reaching the natural end or using the down arrow resumes following.
 
-When `feature.reloadReadingRestore` is enabled (default `true`), the home
-timeline also persists a bounded per-tab bookmark map in `Browser.session`
-(`meiva.timeline.reading-bookmarks.v1`, capped at 64 agents with a 7-day TTL)
-holding the same fields plus `scrollTop` and `savedAt`. Same-page switches prefer
-the in-memory place. A full page reload opens on the session bookmark. Older
-bookmarks with extra fields still restore their row and offset. Following
-the tail clears it, so a reload from the tail opens on the latest rows. Turning the feature off bypasses all `Browser.session` reads
-and writes.
+## What a tab keeps per Agent
 
-A saved place also records the timeline response's `current_epoch` (`epoch` on the
-place and on the bookmark). A harness switch re-labels every row of the ended epoch
-with an `e<seq>.` prefix, so when the place's epoch is older than the current one the
-placement machine looks for `e<epoch>.<id>` (rank 0) instead of the id as saved; the
-older-page search then reaches it through the epoch pages. A place whose id is already
-prefixed, or a host that sends no `current_epoch`, is used as saved, and a row that
-never arrives falls back to the tail as before.
+Switching to another Agent and back, or reloading the page, returns to the view
+that was left. `lib/state/agent-session.ts` is the one place that stores it, in
+the tab's `sessionStorage`; when the browser refuses that, in the page's memory,
+which lasts until the next page load. `agentRecords` keeps one map from Agent to
+record per kind of state, capped at the 64 Agents saved last, each for 7 days.
+
+| State | Key | Owner |
+|---|---|---|
+| The row being read, and its offset | `meiva.timeline.reading-bookmarks.v1` | `components/timeline/anchor/saved.ts` |
+| Turns and cards opened or closed by hand, the newest 200 of each | `meiva.timeline.expansions.v1` | `components/timeline/view/use-timeline-expansion.ts` |
+| The dock's open tab ([rules](shared-context/questions.md#returning-to-an-agent)) | `meiva.dock.v1` | `components/conversation/dock/kept-dock.ts` |
+| Composer draft and quote, one key per Agent | `composer-draft-*`, `composer-quote-*` | `components/conversation/composer-session.ts` |
+
+It is per tab, not per device: two tabs can look at the same Agent in two places,
+and a new tab starts with the default view.
+
+A switch within the page prefers the in-memory place, which also holds the row's
+content and the tail watermark; a page load opens on the stored row. Following
+the tail removes the stored row, so a reload from the tail opens on the latest
+rows. The stored row carries its `seq`, the Host's order, so a row that is no
+longer loaded is read back to however far it lies
+([opening a conversation](../frontend-components/timeline-view/sticky-scroll.md#opening-a-conversation)).
 
 Parent: [Frontend State Management](frontend-state.md).

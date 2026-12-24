@@ -36,8 +36,12 @@ Each agent mounts its own view. A reader who left in history returns to the
 saved row and offset. A memory bookmark takes precedence over a per-tab reload
 bookmark. Retained rows can open on the saved row while the authority read is in
 flight. A missing bookmark row is resolved by id and rank, then source locator,
-content or compact coordinate. The search can read up to 5 older pages
-(250 items, 10 s). An unreachable bookmark falls back to the tail.
+content or compact coordinate. A row that is not loaded is searched for in older
+pages while the rows stay hidden. A row saved with its `seq` is read back to
+however far it lies; the search ends when the loaded rows reach past it. A row
+without one gets up to 5 older pages (250 items). Either search ends after 10 s
+in all. An unreachable bookmark falls back to the tail. A reader who sends, or
+uses the down arrow, which shows during the search, ends it and goes to the tail.
 
 A reader who left at the tail keeps a watermark of the last human message or
 visible reply, including a partial reply's text. If native compaction archives

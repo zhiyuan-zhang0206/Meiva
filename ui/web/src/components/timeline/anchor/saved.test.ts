@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fakeBrowser } from "@/lib/browser/testing";
 
-import { readReloadBookmark, RELOAD_BOOKMARKS_STORAGE_KEY, type ReloadRestoreConfig } from "../model/reading-position";
+import { readingBookmarks, RELOAD_BOOKMARKS_STORAGE_KEY, type ReloadRestoreConfig } from "../model/reading-position";
 import { readMemoryPlace, readSessionPlace, rowAnchor, writeMemoryPlace, writeSessionPlace, type SavedPlace } from "./saved";
 
 const place = (extra: Partial<SavedPlace> = {}): SavedPlace => ({
@@ -73,7 +73,7 @@ describe("session place", () => {
     const { config, browser } = enabled();
     writeSessionPlace("42", config, place(), -5);
     expect(readSessionPlace("42", config)).toEqual(place());
-    expect(readReloadBookmark(browser.session, "42", 1000)).toEqual({ itemId: "7.0", rank: 0, viewportTop: -120, scrollTop: 0, savedAt: 1000 });
+    expect(readingBookmarks.read(browser.session, "42", 1000)).toEqual({ itemId: "7.0", rank: 0, viewportTop: -120, scrollTop: 0, savedAt: 1000 });
   });
 
   it("clears on the tail, so the next reload opens on the latest rows", () => {
@@ -95,7 +95,7 @@ describe("session place", () => {
     writeSessionPlace("42", { state: "disabled" }, null, 0);
     writeSessionPlace("44", { state: "loading" }, place(), 0);
     expect(readSessionPlace("42", config)).not.toBeNull();
-    expect(readReloadBookmark(browser.session, "44", 1000)).toBeNull();
+    expect(readingBookmarks.read(browser.session, "44", 1000)).toBeNull();
     expect(readSessionPlace(undefined, config)).toBeNull();
   });
 });

@@ -1,14 +1,16 @@
 # Sending and the bottom edge
 
-A send moves nothing (keep it simple). The reader's own
-message arrives in the timeline like any other row. A reader who follows the
-tail keeps following it, and a reader in history keeps their place. No space
-opens below the conversation for the sent message. A sent draft that was taller
+A send takes the reader to the tail, as the down arrow does. The reader's own
+message arrives in the timeline like any other row, and no space opens below the
+conversation for it. Either one replaces an opening place that is
+[still being searched for](sticky-scroll.md#opening-a-conversation): the search
+ends and the latest rows show at once. A sent draft that was taller
 than one line shrinks [the composer dock](#the-composer-dock), and a follower
 moves with it.
 
 The centered down arrow rides to the tail and follows it from there. It is
-hidden at the scrollable end, and while the question panel is open.
+hidden at the scrollable end, and shows while older pages are searched for the
+opening row.
 
 The ride is timed by the timeline, not by the browser's smooth scroll, whose
 duration grows with the distance without bound:

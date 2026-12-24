@@ -14,7 +14,8 @@ import { unreadBoundary } from "./unread";
 // tail. Rows stay hidden under the one loading ring until the goal resolves in the loaded rows, so
 // the first painted frame is the destination:
 // - retained rows that hold the saved row open on it at once;
-// - a missing row is searched for in a bounded number of older pages;
+// - a missing row is searched for in older pages: back to its `seq` when it has one, else in a
+//   bounded number of them;
 // - an unreachable row opens the tail.
 // A placed row that later leaves the loaded rows is resolved again the same way. A pure machine:
 // each layout pass feeds it the inputs, and it answers with the effects to perform.
@@ -84,7 +85,12 @@ type Goal =
 
 export interface PlacementSnapshot {
   visible: boolean;
+  // meiva:note
+  // Older pages are read to find the opening row, which can take seconds.
   searching: boolean;
+  // meiva:note
+  // The opening place waits, within the time bound, for a row, a reveal decision or the fill.
+  waiting: boolean;
   pin: RowRef | null;
   // meiva:note
   // The cold fill may read older pages: the rows are placed, or a first visit waits for them.
@@ -112,7 +118,7 @@ export class PlacementMachine {
 
   constructor(goal: Goal, private readonly bounds: SearchBounds) {
     this.goal = goal;
-    this.snap = { visible: goal.kind === "placed", searching: false, pin: null, fillAllowed: goal.kind === "placed" || goal.kind === "first", provisional: false };
+    this.snap = { visible: goal.kind === "placed", searching: false, waiting: false, pin: null, fillAllowed: goal.kind === "placed" || goal.kind === "first", provisional: false };
   }
 
   subscribe = (listener: () => void) => {
@@ -147,10 +153,12 @@ export class PlacementMachine {
   }
 
   // meiva:note
-  // A placement the reader asked for (quote, send, the arrow): lands once its row is mounted.
+  // A place the reader asked for (quote, send, the arrow, closing a turn): lands on the next step, once its
+  // row is mounted. It replaces an opening place not reached yet, and with it the search for that
+  // row. Rows that were still hidden show at the asked place at once, without a ride.
   request(anchor: ViewAnchor, inputs: PlacementInputs, { smooth = false }: { smooth?: boolean } = {}): void {
-    if (this.isProvisional()) this.goal = { kind: "placed" };
-    this.requested = { anchor, smooth };
+    this.requested = { anchor, smooth: smooth && this.snap.visible };
+    this.goal = { kind: "placed" };
     this.publish(inputs);
   }
 
@@ -274,7 +282,8 @@ export class PlacementMachine {
       return true;
     }
     const { search } = goal;
-    const oldest = findOldestTimelineCursor(inputs.items)?.item_id ?? null;
+    const oldestRow = findOldestTimelineCursor(inputs.items);
+    const oldest = oldestRow?.item_id ?? null;
     if (inputs.now - goal.waitingSince >= this.bounds.timeoutMs) return fallback();
     if (search?.requested === oldest) {
       if (inputs.loadingOlder) {
@@ -290,7 +299,11 @@ export class PlacementMachine {
     const baseline = search?.baseline ?? oldest;
     const prepended = baseline === null ? 0 : Math.max(0, inputs.items.findIndex((item) => item.item_id === baseline));
     const usedForDelivery = goal.kind === "first" ? inputs.reveal.olderPages ?? 0 : 0;
-    const budget = pages + usedForDelivery < this.bounds.maxPages && prepended < this.bounds.maxItems;
+    const targetSeq = goal.kind === "row" ? goal.place.identity.seq : undefined;
+    const bySeq = targetSeq !== undefined && oldestRow?.runtimeSeq !== undefined;
+    const budget = bySeq
+      ? BigInt(oldestRow.runtimeSeq) > BigInt(targetSeq)
+      : pages + usedForDelivery < this.bounds.maxPages && prepended < this.bounds.maxItems;
     if (!budget || !inputs.hasMoreOlder || !inputs.canLoadOlder || oldest === null || baseline === null) return fallback();
     this.goal = { ...goal, search: { pages: pages + 1, requested: oldest, baseline, sawLoading: false } };
     effects.loadOlder();
@@ -302,13 +315,14 @@ export class PlacementMachine {
     const next: PlacementSnapshot = {
       visible: this.goal.kind === "placed" || this.isProvisional(),
       provisional: this.isProvisional(),
-      searching: (this.goal.kind === "row" && !inputs.loading) || (this.goal.kind === "first" && this.goal.waitingSince !== undefined),
+      searching: (this.goal.kind === "row" && this.goal.waitingSince !== undefined) || (this.goal.kind === "first" && this.goal.search !== undefined),
+      waiting: (this.goal.kind === "row" || this.goal.kind === "first") && this.goal.waitingSince !== undefined,
       pin: requestedRow ?? this.goalRow(inputs) ?? this.placedRow,
       fillAllowed: this.goal.kind === "placed" || (this.goal.kind === "first" && this.goal.search === undefined),
     };
     const prev = this.snap;
     const samePin = prev.pin === next.pin || (prev.pin !== null && next.pin !== null && sameRow(prev.pin, next.pin));
-    if (prev.visible === next.visible && prev.provisional === next.provisional && prev.searching === next.searching && prev.fillAllowed === next.fillAllowed && samePin) return;
+    if (prev.visible === next.visible && prev.provisional === next.provisional && prev.searching === next.searching && prev.waiting === next.waiting && prev.fillAllowed === next.fillAllowed && samePin) return;
     this.snap = next;
     for (const listener of this.listeners) listener();
   }

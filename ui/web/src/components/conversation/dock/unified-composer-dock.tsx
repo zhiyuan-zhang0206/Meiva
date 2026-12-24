@@ -19,10 +19,11 @@ import type {
   PendingChatMessage,
   QuestionDisplay,
 } from "@/lib/contracts/types";
+import { useBrowser } from "@/lib/browser/browser-provider";
 import { cn } from "@/lib/format/utils";
 import { FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { useStore, type ActivitySection } from "@/lib/state/store";
-import type { QuestionSubmitFeedback } from "@/lib/transport/transport-context";
+import type { ActivitySection } from "@/lib/state/store";
+import { useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
 import { DescendantsDockPanel, SchedulesDockPanel, ShellsDockPanel, activityCount } from "./activity-panels";
 import {
@@ -31,9 +32,8 @@ import {
   pendingKey,
   userPending,
 } from "./dock-panels";
+import { keptDocks, type DockTabId } from "./kept-dock";
 import type { AttachmentReader } from "@/components/content/attachments";
-
-type DockTabId = "questions" | "steps" | ActivitySection | "pending";
 
 const EMPTY_STEPS: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
 const NO_SHELLS: readonly LiveShell[] = [];
@@ -55,6 +55,7 @@ const tabClass = (selected: boolean, crowded: boolean) => cn(
 export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDisplay> {
   readonly agentId: string | number;
   readonly maxWidthCss?: string;
+  /** Absent until they have loaded. */
   readonly questions?: readonly T[];
   readonly questionsFailed?: boolean;
   readonly answerQuestions?: QuestionBatchAnswer<T>;
@@ -63,6 +64,7 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly onQuestionsChanged?: (open: T[]) => void;
   readonly questionFeedback?: QuestionSubmitFeedback;
   readonly preservedDraftIds?: readonly number[];
+  /** Absent until they have loaded, and while they cannot be read. */
   readonly steps?: AgentStepsSnapshot;
   readonly shells?: readonly LiveShell[];
   readonly schedules?: readonly LiveSchedule[];
@@ -89,7 +91,7 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
 export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>({
   agentId,
   maxWidthCss,
-  questions = NO_QUESTIONS,
+  questions: loadedQuestions,
   questionsFailed = false,
   answerQuestions,
   answerable = true,
@@ -112,8 +114,10 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   focusSection,
   onFocusSettled,
 }: UnifiedComposerDockProps<T>) {
-  const questionsCollapsed = useStore((s) => Boolean(s.questionPanelCollapsed[agentId]));
-  const toggleQuestionPanel = useStore((s) => s.toggleQuestionPanel);
+  const { session } = useBrowser();
+  const wallNow = useWallNow();
+  const [kept] = useState(() => keptDocks.read(session, String(agentId), wallNow()));
+  const questions = loadedQuestions ?? NO_QUESTIONS;
   const panelId = useId();
   const panelBodyRef = useRef<HTMLDivElement>(null);
 
@@ -142,15 +146,19 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   visibleTabs.push(...activities.map(({ section }) => section));
   if (hasPendingTab) visibleTabs.push("pending");
 
-  const [selectedTab, setSelectedTab] = useState<DockTabId | null>(() => {
-    if (hasQuestionsTab) return "questions";
-    return visibleTabs[0] ?? null;
-  });
-  const [expanded, setExpanded] = useState<boolean>(() => {
-    if (questions.length > 0) return !questionsCollapsed;
-    if (questionsFailed) return true;
-    return false;
-  });
+  const [selectedTab, setSelectedTab] = useState<DockTabId | null>(kept?.tab ?? null);
+  const [expanded, setExpanded] = useState(kept?.open ?? false);
+  const [questionsCollapsed, setQuestionsCollapsed] = useState(kept?.questionsCollapsed ?? false);
+  const selectedLoaded =
+    selectedTab === "questions" ? loadedQuestions !== undefined
+    : selectedTab === "steps" ? steps !== undefined
+    : selectedTab === "pending" ? pendingReady
+    : true;
+  // meiva:note
+  // A dock left open waits, closed, for the tab it was open on to load: opening another tab first
+  // would show the reader one they had not chosen.
+  const waiting = selectedTab !== null && !visibleTabs.includes(selectedTab) && !selectedLoaded;
+  const open = expanded && !waiting;
 
   // meiva:note
   // A message that newly joins the queue opens a collapsed dock on Pending. Ids already seen never
@@ -158,7 +166,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   // of the question transitions so that a question arriving in the same frame keeps the selection.
   // A dock it opened closes again once the queue drains, unless the user has since used the toggle
   // or a tab, or a question has opened it in its own right.
-  const [openedForPending, setOpenedForPending] = useState(false);
+  const [openedForPending, setOpenedForPending] = useState(kept?.forPending ?? false);
   if (openedForPending && pendingReady && queuedPending.length === 0) {
     setOpenedForPending(false);
     setExpanded(false);
@@ -168,7 +176,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     const unseen = queuedPending.filter((item) => !seenPending?.has(pendingKey(item)));
     if (seenPending === null || unseen.length > 0) {
       setSeenPending(new Set([...(seenPending ?? []), ...unseen.map(pendingKey)]));
-      if (seenPending !== null && !expanded) {
+      if (seenPending !== null && !open) {
         setSelectedTab("pending");
         setExpanded(true);
         setOpenedForPending(true);
@@ -176,10 +184,15 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     }
   }
 
-  const [prevQuestionCount, setPrevQuestionCount] = useState(questions.length);
+  // meiva:note
+  // The first questions to load open the dock only if one of them was asked since the reader left.
+  // After that, every time questions appear where there were none.
+  const [leftQuestions, setLeftQuestions] = useState<readonly number[]>(kept?.questions ?? []);
+  const [prevQuestionCount, setPrevQuestionCount] = useState(0);
+  if (loadedQuestions && leftQuestions.length > 0) setLeftQuestions([]);
   if (prevQuestionCount !== questions.length) {
     setPrevQuestionCount(questions.length);
-    if (prevQuestionCount === 0 && questions.length > 0) {
+    if (prevQuestionCount === 0 && questions.some(({ id }) => !leftQuestions.includes(id))) {
       setSelectedTab("questions");
       if (!questionsCollapsed) {
         setExpanded(true);
@@ -188,7 +201,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     }
   }
 
-  const [prevQuestionsFailed, setPrevQuestionsFailed] = useState(questionsFailed);
+  const [prevQuestionsFailed, setPrevQuestionsFailed] = useState(kept?.questionsFailed ?? false);
   if (prevQuestionsFailed !== questionsFailed) {
     setPrevQuestionsFailed(questionsFailed);
     if (!prevQuestionsFailed && questionsFailed) {
@@ -215,13 +228,20 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     onFocusSettled?.();
   }, [focusSection, openedSection, onFocusSettled]);
 
-  const [prevTabCount, setPrevTabCount] = useState(visibleTabs.length);
-  if (prevTabCount !== visibleTabs.length) {
-    setPrevTabCount(visibleTabs.length);
-    if (prevTabCount > 0 && visibleTabs.length === 0) {
-      setExpanded(false);
-    }
-  }
+  if (open && visibleTabs.length === 0) setExpanded(false);
+
+  const openQuestions = loadedQuestions ? loadedQuestions.map(({ id }) => id).join() : leftQuestions.join();
+  useEffect(() => {
+    keptDocks.save(session, String(agentId), {
+      open: expanded,
+      tab: selectedTab,
+      forPending: openedForPending,
+      questionsCollapsed,
+      questions: openQuestions === "" ? [] : openQuestions.split(",").map(Number),
+      questionsFailed,
+      savedAt: wallNow(),
+    });
+  }, [session, wallNow, agentId, expanded, selectedTab, openedForPending, questionsCollapsed, openQuestions, questionsFailed]);
 
   const activeTab: DockTabId | null = selectedTab !== null && visibleTabs.includes(selectedTab)
     ? selectedTab
@@ -248,18 +268,11 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   const crowded = visibleTabs.length > 2;
   const nameClass = cn(crowded && "@max-md:sr-only");
 
-  const syncQuestionDisclosure = (nextExpanded: boolean) => {
-    if (nextExpanded && questionsCollapsed) toggleQuestionPanel(agentId);
-    else if (!nextExpanded && !questionsCollapsed) toggleQuestionPanel(agentId);
-  };
-
   const handleToggle = () => {
-    const nextExpanded = !expanded;
-    setExpanded(nextExpanded);
+    setSelectedTab(activeTab);
+    setExpanded(!open);
     setOpenedForPending(false);
-    if (activeTab === "questions" && questions.length > 0) {
-      syncQuestionDisclosure(nextExpanded);
-    }
+    if (activeTab === "questions" && questions.length > 0) setQuestionsCollapsed(open);
   };
 
   const handleSelectTab = (tab: DockTabId) => {
@@ -272,16 +285,16 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     setOpenedForPending(false);
   };
 
-  const showQuestionActions = expanded && activeTab === "questions" && questions.length > 0 && canAnswerQuestions;
+  const showQuestionActions = open && activeTab === "questions" && questions.length > 0 && canAnswerQuestions;
   // meiva:note
   // A collapsed dock has no selected tab: the gray pill and `aria-selected` mark the tab whose panel
   // is open, so a closed bar never reads as permanently selected.
-  const isSelected = (tab: DockTabId) => expanded && activeTab === tab;
+  const isSelected = (tab: DockTabId) => open && activeTab === tab;
 
   return (
     <section
       data-testid="composer-dock"
-      data-composer-dock={expanded ? "open" : "closed"}
+      data-composer-dock={open ? "open" : "closed"}
       aria-label="Agent dock"
       // meiva:note
       // The dock is in flow above the composer, so its open panel grows the measured bottom dock and
@@ -299,7 +312,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
         <div
           id={panelId}
           ref={panelBodyRef}
-          hidden={!expanded}
+          hidden={!open}
           className="border-b border-border/40"
         >
           {hasQuestionsTab && (
@@ -314,13 +327,13 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
               )}
             </div>
           )}
-          {expanded && activeTab === "steps" && (
-            <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={expanded} />
+          {open && activeTab === "steps" && (
+            <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={open} />
           )}
-          {expanded && activeTab === "shells" && (
+          {open && activeTab === "shells" && (
             <ShellsDockPanel ref={activityRef} shells={shells} below={shellsBelow} />
           )}
-          {expanded && activeTab === "descendants" && (
+          {open && activeTab === "descendants" && (
             <DescendantsDockPanel
               ref={activityRef}
               descendants={descendants}
@@ -329,7 +342,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
               onShowActivity={onShowActivity}
             />
           )}
-          {expanded && activeTab === "schedules" && (
+          {open && activeTab === "schedules" && (
             <SchedulesDockPanel
               ref={activityRef}
               schedules={schedules}
@@ -338,7 +351,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
               below={schedulesBelow}
             />
           )}
-          {expanded && activeTab === "pending" && (
+          {open && activeTab === "pending" && (
             <PendingDockPanel items={queuedPending} host={host} />
           )}
         </div>
@@ -346,8 +359,8 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
           <button
             type="button"
             data-testid="composer-dock-toggle"
-            aria-label={expanded ? "Collapse dock" : "Expand dock"}
-            aria-expanded={expanded}
+            aria-label={open ? "Collapse dock" : "Expand dock"}
+            aria-expanded={open}
             aria-controls={panelId}
             onClick={handleToggle}
             className={cn(
@@ -355,7 +368,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
               FLEX,
             )}
           >
-            <ChevronUp aria-hidden className={cn("size-4", expanded && "rotate-180")} />
+            <ChevronUp aria-hidden className={cn("size-4", open && "rotate-180")} />
           </button>
           <div
             className={cn(

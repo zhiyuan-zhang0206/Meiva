@@ -1,9 +1,4 @@
-import {
-  readReloadBookmark,
-  removeReloadBookmark,
-  saveReloadBookmark,
-  type ReloadRestoreConfig,
-} from "../model/reading-position";
+import { readingBookmarks, type ReloadRestoreConfig } from "../model/reading-position";
 
 import type { ViewAnchor } from "./dom";
 import type { RowIdentity } from "./rows";
@@ -27,6 +22,9 @@ export interface TailDeparture {
 
 type MemoryPlace = SavedPlace | TailDeparture;
 
+// meiva:note
+// The latest places written. One that has left still has its Agent's bookmark in `sessionStorage`.
+const MEMORY_PLACES_MAX = 64;
 const memory = new Map<string, { contentKey: string; place: MemoryPlace }>();
 
 export function readMemoryPlace(entryKey: string | undefined, contentKey: string | undefined): MemoryPlace | null {
@@ -37,17 +35,23 @@ export function readMemoryPlace(entryKey: string | undefined, contentKey: string
 
 export function writeMemoryPlace(entryKey: string | undefined, contentKey: string | undefined, place: MemoryPlace): void {
   if (!entryKey || contentKey === undefined) return;
+  memory.delete(entryKey);
   memory.set(entryKey, { contentKey, place });
+  for (const oldest of memory.keys()) {
+    if (memory.size <= MEMORY_PLACES_MAX) break;
+    memory.delete(oldest);
+  }
 }
 
 export function readSessionPlace(contentKey: string | undefined, config: ReloadRestoreConfig): SavedPlace | null {
   if (contentKey === undefined || config.state !== "enabled") return null;
-  const bookmark = readReloadBookmark(config.session, contentKey, config.now());
+  const bookmark = readingBookmarks.read(config.session, contentKey, config.now());
   if (!bookmark) return null;
   return {
     identity: {
       row: { itemId: bookmark.itemId, rank: bookmark.rank, ...(bookmark.turn ? { turn: true as const } : {}) },
       ...(bookmark.readingLocator ? { locator: bookmark.readingLocator } : {}),
+      ...(bookmark.seq ? { seq: bookmark.seq } : {}),
     },
     offset: bookmark.viewportTop,
   };
@@ -57,19 +61,20 @@ export function writeSessionPlace(contentKey: string | undefined, config: Reload
   if (contentKey === undefined || config.state !== "enabled") return;
   const now = config.now();
   if (place === null) {
-    removeReloadBookmark(config.session, contentKey, now);
+    readingBookmarks.remove(config.session, contentKey, now);
     return;
   }
-  const { row, locator } = place.identity;
-  saveReloadBookmark(config.session, contentKey, {
+  const { row, locator, seq } = place.identity;
+  readingBookmarks.save(config.session, contentKey, {
     ...(locator ? { readingLocator: locator } : {}),
+    ...(seq ? { seq } : {}),
     itemId: row.itemId,
     rank: row.rank,
     ...(row.turn ? { turn: true as const } : {}),
     viewportTop: place.offset,
     scrollTop: Math.max(0, scrollTop),
     savedAt: now,
-  }, now);
+  });
 }
 
 export function rowAnchor(place: SavedPlace, row = place.identity.row): Extract<ViewAnchor, { kind: "row" }> {

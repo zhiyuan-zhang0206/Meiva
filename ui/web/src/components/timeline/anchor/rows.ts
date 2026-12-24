@@ -18,6 +18,9 @@ export interface RowCoordinate {
 export interface RowIdentity {
   row: RowRef;
   locator?: string;
+  // meiva:note
+  // The row's place in the Host's order: how far back a search for it has to read.
+  seq?: string;
   coordinate?: RowCoordinate;
   content?: { kind: string; payload: string };
 }
@@ -57,6 +60,7 @@ export function identify(row: RowRef, items: readonly BackendTimelineItem[]): Ro
   return {
     row,
     ...(typeof locator === "string" && locator.length > 0 ? { locator } : {}),
+    ...(hit?.item.runtimeSeq ? { seq: hit.item.runtimeSeq } : {}),
     ...(hit?.coordinate ? { coordinate: hit.coordinate } : {}),
     ...(hit ? { content: { kind: hit.item.kind, payload: hit.item.payload } } : {}),
   };

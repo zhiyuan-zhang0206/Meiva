@@ -4,7 +4,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { findOldestTimelineCursor } from "@/lib/timeline/timeline";
 
-import { readReloadBookmark, saveReloadBookmark } from "../model/reading-position";
+import { readingBookmarks } from "../model/reading-position";
 import { tailDeparture, unreadBoundary } from "./unread";
 
 const LIVE = "live.t1.msg_a:0";
@@ -37,10 +37,10 @@ describe("an overlay row is not a reading or paging position", () => {
   it("is not stored as a reload bookmark", () => {
     const browser = fakeBrowser({ session: {} });
     const place = { itemId: LIVE, rank: 0, viewportTop: 10, scrollTop: 100, savedAt: 1 };
-    saveReloadBookmark(browser.session, "42", place, 1);
-    expect(readReloadBookmark(browser.session, "42", 2)).toBeNull();
-    saveReloadBookmark(browser.session, "42", { ...place, itemId: "h120.0" }, 1);
-    expect(readReloadBookmark(browser.session, "42", 2)?.itemId).toBe("h120.0");
+    readingBookmarks.save(browser.session, "42", place);
+    expect(readingBookmarks.read(browser.session, "42", 2)).toBeNull();
+    readingBookmarks.save(browser.session, "42", { ...place, itemId: "h120.0" });
+    expect(readingBookmarks.read(browser.session, "42", 2)?.itemId).toBe("h120.0");
   });
 
   it("is never the oldest paging cursor, even as the only loaded row", () => {

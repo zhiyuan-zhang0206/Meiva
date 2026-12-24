@@ -126,7 +126,7 @@ export const TimelineView = memo(function TimelineView({
   const overlaySlackRef = useRef<HTMLDivElement>(null);
   const runwayRef = useRef<HTMLDivElement>(null);
 
-  const { turnOverrides, toggleTurn, overrides, toggleExpanded } = useTimelineExpansion({ scrollMemoryKey, threadKey });
+  const { turnOverrides, toggleTurn, overrides, toggleExpanded } = useTimelineExpansion({ threadKey, reloadRestore });
   const thresholds = useStickyThresholds();
 
   const handlers = useRef<{
@@ -293,18 +293,19 @@ export const TimelineView = memo(function TimelineView({
   );
 
   // meiva:note
-  // The arrow rides to the tail and follows it.
+  // The arrow and a send ride to the tail and follow it.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
+  const { request } = placement;
   const handleScrollToBottom = useCallback(() => {
-    controls.place(TAIL, { smooth: true });
-  }, [controls]);
+    request(TAIL, { smooth: true });
+  }, [request]);
 
   const lastScrollSignalRef = useRef(scrollToBottomSignal ?? 0);
   useLayoutEffect(() => {
     if (scrollToBottomSignal === undefined || scrollToBottomSignal <= lastScrollSignalRef.current) return;
     lastScrollSignalRef.current = scrollToBottomSignal;
-    controls.place(TAIL, { smooth: true });
-  }, [controls, scrollToBottomSignal]);
+    request(TAIL, { smooth: true });
+  }, [request, scrollToBottomSignal]);
 
   const navigateQuote = useCallback((quote: ChatQuote) => {
     if (typeof quote.source_agent_id === "number" && !quote.source_seq && quote.source_inbound_id == null) {
@@ -415,7 +416,7 @@ export const TimelineView = memo(function TimelineView({
           <div ref={overlaySlackRef} data-timeline-overlay-slack aria-hidden="true" />
         </div>
       </ScrollArea>
-      <ScrollToBottomButton atBottom={atEnd || !visible} onClick={handleScrollToBottom} />
+      <ScrollToBottomButton atBottom={visible ? atEnd : !placement.searching} onClick={handleScrollToBottom} />
     </div>
     </QuoteTarget.Provider>
     </QuoteNavigation.Provider>

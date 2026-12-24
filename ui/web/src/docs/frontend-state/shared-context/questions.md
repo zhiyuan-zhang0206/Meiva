@@ -55,11 +55,29 @@ their own above them.
    collapses again when the queue drains, unless the user has since used the
    toggle or a tab, or a question has opened it.
 
+### Returning to an Agent
+
+The dock of each Agent stands as it was left, after a switch to another Agent and
+after a reload ([where it is kept](../scroll-memory.md#what-a-tab-keeps-per-agent)):
+open on the same tab, or closed. What happened in between still counts:
+
+- A question asked in between opens the dock on Questions, unless the reader had
+  closed the dock on Questions. The questions they left behind do not open it again.
+- A dock that a queued message had opened closes if the queue has drained.
+- A dock whose tabs have all gone closes, so later work does not find it open.
+- A click on an Agent's activity icon opens that activity, whatever was left.
+
+While the open tab's content is still loading, the dock shows as closed instead of
+showing another tab. Its height is part of the bottom dock the timeline measures,
+so a reader in history stays on their row when it opens, and a reader on the tail
+stays above it.
+
+### Questions
+
 When expanded on `Questions`, the dock hosts the selected conversation's entire
 awaiting-response queue, including legacy unstructured questions. Question
 navigation (`< 1 / N >`) and `Submit` sit at the right end of the dock's bottom
-bar. The frontend remembers each agent's explicit question collapse state for
-the lifetime of the tab's application. The card clips scrolled content to its
+bar. The card clips scrolled content to its
 rounded top outline and rests on the composer's rule.
 The question grows upward to its natural height, capped at 45% of the visible
 viewport. The question timestamp renders beside the question heading inside the

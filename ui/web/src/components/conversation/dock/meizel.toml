@@ -2,5 +2,5 @@ exports = ["dock-panels.tsx", "unified-composer-dock.tsx"]
 
 [uses]
 "activity-panels.tsx" = ["dock-panels.tsx"]
-"unified-composer-dock.tsx" = ["activity-panels.tsx", "dock-panels.tsx"]
+"unified-composer-dock.tsx" = ["activity-panels.tsx", "dock-panels.tsx", "kept-dock.ts"]
 "unified-composer-dock.test.tsx" = ["dock-panels.tsx", "unified-composer-dock.tsx"]

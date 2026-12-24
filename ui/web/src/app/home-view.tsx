@@ -22,7 +22,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { descendantTree } from "@/lib/agents/descendants";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import { isAgentUuid, type AgentUuid, type ConversationAddress, type LiveConversationLink, type QuestionDisplay } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentUuid, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -86,7 +86,6 @@ export interface HomePageProps {
 
 const NO_ITEMS: NonNullable<LiveContinuationView["items"]> = [];
 const NO_PENDING: NonNullable<LiveContinuationView["pendingMessages"]> = [];
-const NO_QUESTIONS: readonly QuestionDisplay[] = [];
 const NO_LIVE_AGENTS: readonly LiveConversationLink[] = [];
 
 export function HomePageView(props: HomePageProps) {
@@ -442,7 +441,7 @@ function HomeContent({
                   key={`dock:${resumed.agent}`}
                   agentId={resumed.agent}
                   maxWidthCss={contentColumnMaxWidth}
-                  questions={resumed.pendingQuestions ?? NO_QUESTIONS}
+                  questions={resumed.pendingQuestions}
                   questionsFailed={resumed.questionsFailed === true}
                   answerQuestions={resumed.answerQuestions}
                   answerable={resumed.canSend}
