@@ -37,6 +37,9 @@
           if (overlay) header.setAttribute("data-tauri-drag-region", "deep");
           else header.removeAttribute("data-tauri-drag-region");
         }
+        // The window buttons are centred in the bar as this console draws it.
+        const bar = Array.from(headers, (header) => header.getBoundingClientRect().height).find((height) => height > 0);
+        await invoke("app_set_titlebar_height", { height: overlay && bar ? bar : null });
       } while (requested);
     } catch (error) {
       console.error("[meiva-app] could not update the macOS title bar", error);

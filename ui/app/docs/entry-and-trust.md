@@ -130,6 +130,12 @@ descendants keep their usual actions. Fullscreen uses the available row for cont
 and both fullscreen transitions and WebKit back-forward cache restores re-synchronize
 the native title bar style.
 
+The buttons are centred in that row. The injected script reports the height of the
+header it was given (`app_set_titlebar_height`), so the served console alone decides
+how tall the bar is; `src-tauri/src/window_buttons.rs` places the buttons and places
+them again after a resize, a full-screen exit, a theme change and a new page. A screen
+that reports no bar keeps them where a native title bar has them.
+
 The shell and the served console update independently. Both opt into the overlay:
 an older app, an older console, and bundled or sign-in screens retain their ordinary
 layout. Only the configured console origin receives the macOS window permissions.

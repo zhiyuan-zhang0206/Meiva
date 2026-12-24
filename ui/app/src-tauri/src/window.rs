@@ -197,6 +197,8 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
             #[cfg(target_os = "macos")]
             if _payload.event() == tauri::webview::PageLoadEvent::Started {
                 let _ = window.set_title_bar_style(tauri::TitleBarStyle::Transparent);
+                // The new document has reported no bar yet, and a bundled screen never will.
+                crate::window_buttons::set_bar(&window, None);
             }
             let script = format!(
                 "{}window.dispatchEvent(new Event('meiva-app-config'));",
@@ -212,7 +214,6 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
         builder = builder
             .hidden_title(true)
             .title_bar_style(tauri::TitleBarStyle::Transparent)
-            .traffic_light_position(tauri::LogicalPosition::new(12.0, 16.0))
             .initialization_script(include_str!("../scripts/macos-titlebar.js"));
     }
 
@@ -223,7 +224,10 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
 
     let window = builder.build()?;
     #[cfg(target_os = "macos")]
-    enable_back_forward_navigation_gestures(&window);
+    {
+        enable_back_forward_navigation_gestures(&window);
+        crate::window_buttons::follow(&window);
+    }
     if let Ok(theme) = window.theme() {
         let _ = window.set_background_color(Some(theme_background_color(theme)));
     }
@@ -313,6 +317,7 @@ fn grant_remote_ipc(app: &AppHandle, entry: &Url) {
 pub const REMOTE_PERMISSIONS: &[&str] = &[
     "allow-app-open-external",
     "allow-app-open-settings",
+    "allow-app-set-titlebar-height",
     "allow-app-notify",
     "allow-app-take-pending-click",
     "allow-app-check-update",

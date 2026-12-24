@@ -18,6 +18,7 @@ let desktopMatches = true;
 let fullscreen = false;
 const styles = [];
 const invocations = [];
+const barHeights = [];
 const listeners = new Map();
 const mediaListeners = [];
 const rootAttrs = new Map();
@@ -29,6 +30,7 @@ function makeElement() {
     removeAttribute(name) { attrs.delete(name); },
     getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
     hasAttribute(name) { return attrs.has(name); },
+    getBoundingClientRect() { return { height: 44 }; },
   };
 }
 
@@ -37,6 +39,7 @@ const window = {
     invoke(command, args) {
       invocations.push(command);
       if (command === "plugin:window|is_fullscreen") return Promise.resolve(fullscreen);
+      if (command === "app_set_titlebar_height") barHeights.push(args.height);
       if (command === "plugin:window|set_title_bar_style") {
         styles.push(args.value);
         return Promise.resolve(null);
@@ -107,6 +110,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
     dragA: headerA.getAttribute("data-tauri-drag-region"),
     dragB: headerB.getAttribute("data-tauri-drag-region"),
     mediaListeners: mediaListeners.length,
+    bar: barHeights.at(-1),
   };
 
   detachB();
@@ -144,6 +148,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   const inFullscreen = {
     overlayAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
     dragA: headerA.getAttribute("data-tauri-drag-region"),
+    bar: barHeights.at(-1),
   };
 
   detachA();
@@ -209,6 +214,8 @@ def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> Non
         "dragA": "deep",
         "dragB": "deep",
         "mediaListeners": 1,
+        # The window buttons are centred in the bar the console draws.
+        "bar": 44,
     }
     assert result["afterPartialDetach"] == {
         "overlayAttr": True,
@@ -219,7 +226,7 @@ def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> Non
     assert result["stylesAfterFreshPageshow"] == ["Overlay"]
     assert result["stylesAfterBfcacheRestore"] == ["Overlay", "Overlay"]
     assert result["narrow"] == {"overlayAttr": False, "dragA": None}
-    assert result["inFullscreen"] == {"overlayAttr": False, "dragA": None}
+    assert result["inFullscreen"] == {"overlayAttr": False, "dragA": None, "bar": None}
     assert result["styles"] == [
         "Overlay",
         "Overlay",

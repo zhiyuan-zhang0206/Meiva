@@ -5,7 +5,7 @@
 //! app grants for the configured gate origin — see `window::grant_remote_ipc`.
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Runtime, State, WebviewWindow};
 
 use crate::notify::{is_valid_agent, validate_notification, NotifyMode, PendingClick};
 use crate::state::AppState;
@@ -170,6 +170,20 @@ pub fn app_retry_entry(app: AppHandle) {
 #[tauri::command]
 pub fn app_open_settings(app: AppHandle) {
     window::open_settings(&app);
+}
+
+/// The height of the console's top bar, which the macOS window buttons are centred in, or `None`
+/// while no bar is under them.
+#[tauri::command]
+pub fn app_set_titlebar_height(window: WebviewWindow, height: Option<f64>) -> Result<(), String> {
+    if height.is_some_and(|height| !(20.0..=80.0).contains(&height)) {
+        return Err("title bar height must be between 20 and 80 points".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    crate::window_buttons::set_bar(&window, height);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+    Ok(())
 }
 
 /// Render one notification snapshot entry: raise it, silently replace the content of the one
