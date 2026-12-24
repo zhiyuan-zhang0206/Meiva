@@ -138,6 +138,11 @@ except itself and those below it, and picking one nests it at once
 fails the request). A nested row also has **Unnest**, which returns it to where it
 was born. It stays offered while the nesting is ignored for closing a cycle.
 
+The picker (`nest-dialog.tsx`) keeps one height, shrinking only with the window,
+so filtering never moves it: the search field stays on top and the list scrolls
+below it. Its rows are `AgentRow`s. The arrow keys move the highlighted row, which
+scrolls into view, and Enter picks it.
+
 ## Inline rename
 
 Renaming edits only the agent's custom label (`POST /api/agents/{agent}/label`)
