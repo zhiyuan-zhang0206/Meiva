@@ -11,12 +11,10 @@ Models the two orthogonal liveness axes across arbitrary agent/subagent graphs:
 Domain truth and UI visibility projection stay explicitly separate:
 - ``active_descendants_count``: distinct active descendants across the node's
   entire subtree (all depths, both visible and hidden).
-- ``active_hidden_descendants_count``: distinct active hidden descendants
-  reachable without crossing a ``visible_to_user=True`` child boundary, so
-  visible child rows own their own hidden descendant counts without
-  double-counting on ancestors.
-- ``shells_count``, ``schedules_count``: the node's own plus those of the same
-  hidden descendants.
+  It is the one descendant number a page shows, on every row and heading.
+- ``shells_count``, ``schedules_count``: the node's own plus those of its active
+  hidden descendants reachable without crossing a ``visible_to_user=True`` child
+  boundary: a visible child has its own row, which carries its own.
 """
 
 from __future__ import annotations
@@ -64,7 +62,6 @@ class DerivedLiveness:
     active: bool
     state: AgentLivenessState
     active_descendants_count: int
-    active_hidden_descendants_count: int
     working_descendants_count: int
     shells_count: int
     schedules_count: int
@@ -176,7 +173,6 @@ def derive_liveness_graph[AgentKey: Hashable](
                 active=is_active,
             ),
             active_descendants_count=len(below),
-            active_hidden_descendants_count=len(hidden),
             working_descendants_count=sum(by_id[one].working for one in below),
             shells_count=sum(one.shells for one in own),
             schedules_count=sum(one.schedules for one in own),

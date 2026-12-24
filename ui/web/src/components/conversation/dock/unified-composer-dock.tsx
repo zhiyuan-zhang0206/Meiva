@@ -10,7 +10,7 @@ import {
   type QuestionBatchAnswer,
 } from "@/components/notifications/questions-form";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
-import { flattenDescendants, ownedBy, type DescendantNode } from "@/lib/agents/descendants";
+import { ownedBy, type DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
@@ -70,7 +70,8 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly machine?: string;
   readonly harness?: string;
   readonly descendants?: readonly DescendantNode[];
-  /** Every active descendant, as the Host counts them; `descendants` may list fewer. */
+  /** Every active descendant, as the Host counts them: the one number shown for them, here and on the
+   *  sidebar row. `descendants` may list fewer. */
   readonly descendantCount?: number;
   readonly pendingMessages?: readonly PendingChatMessage[];
   /** False until the conversation has loaded; its queued messages are not new arrivals. */
@@ -126,13 +127,9 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   const hasStepsTab = stepCount > 0;
   const shellsBelow = useMemo(() => ownedBy(descendants, (node) => node.shells), [descendants]);
   const schedulesBelow = useMemo(() => ownedBy(descendants, (node) => node.schedules), [descendants]);
-  const activeDescendantCount = useMemo(
-    () => Math.max(descendantCount, flattenDescendants(descendants).length),
-    [descendantCount, descendants],
-  );
   const activityCounts: Record<ActivitySection, number> = {
     shells: activityCount(shells, shellsBelow),
-    descendants: activeDescendantCount,
+    descendants: descendantCount,
     schedules: activityCount(schedules, schedulesBelow),
   };
   // In the order of the sidebar row's icons.
@@ -327,7 +324,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             <DescendantsDockPanel
               ref={activityRef}
               descendants={descendants}
-              total={activeDescendantCount}
+              total={descendantCount}
               onSelectAgent={onSelectAgent}
               onShowActivity={onShowActivity}
             />

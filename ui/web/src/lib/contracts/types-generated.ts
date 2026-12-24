@@ -337,7 +337,6 @@ export interface components {
             liveness?: components["schemas"]["AgentLivenessState"] | null;
             has_live_background?: boolean | null;
             active_descendants_count?: number | null;
-            active_hidden_descendants_count?: number | null;
         };
         LiveHostModel: {
             model: components["schemas"]["_DisplayText"];
@@ -386,7 +385,6 @@ export interface components {
             active?: boolean | null;
             liveness?: components["schemas"]["AgentLivenessState"] | null;
             active_descendants_count?: number | null;
-            active_hidden_descendants_count?: number | null;
             parent?: components["schemas"]["LiveAgentParent"] | null;
             kind?: ("cluster" | "external") | null;
             last_seen_at?: string | null;

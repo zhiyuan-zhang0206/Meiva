@@ -149,11 +149,10 @@ async def _assert_parent_schedule(
         old_row["agent"],
         old_row["alias"],
         old_row["active_descendants_count"],
-        old_row["active_hidden_descendants_count"],
         old_row["working"],
         old_row["active"],
         old_row["liveness"],
-    ) == (str(AGENT), "42", 0, 0, False, False, "idle")
+    ) == (str(AGENT), "42", 0, False, False, "idle")
     assert "descendants" not in old_row
     assert "active_schedules" not in old_row
     assert "host_model" not in old_row
@@ -196,7 +195,6 @@ async def _assert_worker_schedule(
     (worker_row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
     expected_count = 2 if nested else 1
     assert worker_row["active_descendants_count"] == expected_count
-    assert worker_row["active_hidden_descendants_count"] == expected_count
     assert worker_row["active"] is True
     assert worker_row["working"] is False
     assert worker_row["liveness"] == "active"

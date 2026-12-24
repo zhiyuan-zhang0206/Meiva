@@ -26,16 +26,9 @@ def _check_liveness_counts(
     *,
     active: bool | None,
     active_descendants_count: int | None,
-    active_hidden_descendants_count: int | None,
 ) -> None:
     if active is False and (active_descendants_count or 0) > 0:
         raise ValueError("agent with active descendants must also be active")
-    if (
-        active_descendants_count is not None
-        and active_hidden_descendants_count is not None
-        and active_hidden_descendants_count > active_descendants_count
-    ):
-        raise ValueError("active_hidden_descendants_count cannot exceed active_descendants_count")
 
 
 def _check_liveness_label(
@@ -67,14 +60,12 @@ def _validate_liveness_fields(
     active: bool | None,
     liveness: AgentLivenessState | None,
     active_descendants_count: int | None,
-    active_hidden_descendants_count: int | None,
 ) -> None:
     if working is True and active is False:
         raise ValueError("working agent must also be active")
     _check_liveness_counts(
         active=active,
         active_descendants_count=active_descendants_count,
-        active_hidden_descendants_count=active_hidden_descendants_count,
     )
     if liveness is not None:
         _check_liveness_label(
@@ -170,7 +161,6 @@ class LiveDescendant(_Wire):
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
     has_live_background: bool | None = Field(default=None, exclude_if=_unset)
     active_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
-    active_hidden_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
 
     @model_validator(mode="after")
     def validate_identity(self) -> Self:
@@ -186,7 +176,6 @@ class LiveDescendant(_Wire):
             active=self.active,
             liveness=self.liveness,
             active_descendants_count=self.active_descendants_count,
-            active_hidden_descendants_count=self.active_hidden_descendants_count,
         )
         return self
 
@@ -286,7 +275,6 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
     active_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
-    active_hidden_descendants_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
     parent: LiveAgentParent | None = Field(default=None, exclude_if=_unset)
     kind: Literal["cluster", "external"] | None = Field(default=None, exclude_if=_unset)
     last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
@@ -309,7 +297,6 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
             active=self.active,
             liveness=self.liveness,
             active_descendants_count=self.active_descendants_count,
-            active_hidden_descendants_count=self.active_hidden_descendants_count,
         )
         return self
 

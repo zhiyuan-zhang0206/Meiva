@@ -227,6 +227,7 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
     inspector: {
       node: "fixture-node",
       harness: "claude_code",
+      active_descendants_count: 1,
       shells: [{
         task_id: "shell-1",
         kind: "shell",
@@ -274,6 +275,30 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
   expect(screen.queryByTestId("dock-tab-shells")).toBeNull();
   expect(screen.queryByTestId("dock-tab-descendants")).toBeNull();
   expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
+});
+
+it("counts an Agent's active descendants alike in its sidebar row and its dock", () => {
+  const root = "0190a000-0000-7000-8000-000000000101" as const;
+  const worker = {
+    source: "harness", external_id: "worker-1", label: "Worker", status: "running", harness: "claude_code",
+    node: "fixture-node", display_to_user: false, active_shells_count: 0, active_schedules_count: 0,
+    active_descendants_count: 0, working: true,
+  } as const;
+  const row = {
+    agent: root, alias: "101", node: "fixture-node", harness: "claude_code", active: true,
+    active_descendants_count: 2, descendants: [worker],
+  };
+  const child = {
+    agent: "0190a000-0000-7000-8000-000000000102", alias: "102", parent: { agent: root }, active: true,
+    working: true,
+  } as const;
+
+  wrap(<HomePageView {...homePageProps()} AgentSidebar={AgentSidebar} selectedAddress={101}
+    liveAgents={[row, child]} continuation={makeContinuation({ address: 101, agent: root, inspector: row })} />);
+
+  const name = "2 active descendants";
+  expect(screen.getByRole("button", { name })).toBeTruthy();
+  expect(screen.getByRole("tab", { name })).toBeTruthy();
 });
 
 // meiva:note

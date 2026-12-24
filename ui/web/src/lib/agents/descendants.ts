@@ -53,7 +53,7 @@ function rosterNode(link: LiveConversationLink, children: readonly DescendantNod
     lastActiveAt: link.last_active_at,
     shellsCount: link.active_shells_count ?? 0,
     schedulesCount: link.active_schedules_count ?? link.active_schedules?.length ?? 0,
-    descendantsCount: link.active_hidden_descendants_count ?? 0,
+    descendantsCount: link.active_descendants_count ?? 0,
     shells: link.shells ?? [],
     schedules: link.active_schedules ?? [],
     children,

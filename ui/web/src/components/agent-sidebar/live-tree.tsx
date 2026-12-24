@@ -228,7 +228,7 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, active, on
                     agent={{
                       active_shells_count: link.active_shells_count ?? link.shells?.length,
                       active_schedules_count: link.active_schedules_count ?? link.active_schedules?.length,
-                      active_descendants_count: link.active_hidden_descendants_count,
+                      active_descendants_count: link.active_descendants_count,
                     }}
                     schedules={link.active_schedules}
                     onInspect={(section) => {

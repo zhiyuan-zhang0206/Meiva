@@ -248,7 +248,6 @@ def _apply_liveness(node: LiveDescendant, derived: DerivedLiveness) -> LiveDesce
             "active_shells_count": derived.shells_count,
             "active_schedules_count": derived.schedules_count,
             "active_descendants_count": derived.active_descendants_count,
-            "active_hidden_descendants_count": derived.active_hidden_descendants_count,
         }
     )
 
@@ -305,7 +304,6 @@ def _visible_entry(agent: UUID, row: LiveUserAgent, forest: _Forest) -> dict[str
     value["active_shells_count"] = derived.shells_count
     value["active_schedules_count"] = derived.schedules_count
     value["active_descendants_count"] = derived.active_descendants_count
-    value["active_hidden_descendants_count"] = derived.active_hidden_descendants_count
     return value
 
 
