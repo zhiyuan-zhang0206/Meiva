@@ -57,6 +57,22 @@ def test_ensure_installs_exact_schema_and_private_modes(tmp_path: Path) -> None:
             assert _mode(sidecar) == 0o600
 
 
+def test_a_change_is_reported_though_the_commit_raises(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+    heard: list[Path] = []
+    with (
+        on_commit(heard.append),
+        pytest.raises(sqlite3.OperationalError),
+        _SCHEMA.write(database, darwin=False, timeout_s=0) as conn,
+    ):
+        _ = conn.execute("INSERT INTO items (name) VALUES ('kept')")
+        _ = conn.execute("COMMIT")  # so that the one after this block raises
+    with _SCHEMA.read(database, timeout_s=0) as conn:
+        assert conn.execute("SELECT name FROM items").fetchall() == [("kept",)]
+    assert heard == [database]
+
+
 def test_ensure_repairs_existing_database_and_sidecar_modes(tmp_path: Path) -> None:
     database = tmp_path / "owner.db"
     _SCHEMA.ensure(database, darwin=False, timeout_s=0)
