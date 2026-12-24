@@ -2,6 +2,7 @@ exports = []
 
 [uses]
 "app-shell.tsx" = ["control", "live-conversation"]
+"composer-quote.integration.test.tsx" = ["page-test-mock.tsx"]
 "layout.tsx" = ["app-shell.tsx", "globals.css"]
 "page-test-mock.tsx" = ["home-view.tsx"]
 "page.test.tsx" = ["live-conversation", "page-test-mock.tsx"]

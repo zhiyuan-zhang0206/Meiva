@@ -3,13 +3,12 @@
 import { CheckCircle2, Circle, CirclePause, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { QuotePreview } from "../quote-preview";
+import { QuoteBlock } from "@/components/content/quote-block";
 import { MessageAttachment, type AttachmentReader } from "@/components/content/attachments";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
 import type {
   AgentStepsSnapshot,
-  ChatQuote,
   PendingChatMessage,
   StepItem,
 } from "@/lib/contracts/types";
@@ -126,15 +125,6 @@ export function StepsDockPanel({
   );
 }
 
-function PendingQuoteLine({ quote }: { quote: ChatQuote }) {
-  return (
-    <div data-testid="pending-quote" data-quote-exclude className="text-[11px] text-muted-foreground">
-      <div className="truncate">{`↳ Quoted ${quote.author}:`}</div>
-      <div className="text-foreground/60"><QuotePreview text={quote.text} /></div>
-    </div>
-  );
-}
-
 export function PendingDockPanel({
   items,
   host,
@@ -157,7 +147,7 @@ export function PendingDockPanel({
             ((files.length > 0 || prevHasFiles) && it.content === "[files]");
           return (
             <li key={pendingKey(it)} className={cn("min-h-7 justify-center gap-1 py-1 text-[13px] leading-[18px]", FLEX, FLEX_COL, MIN_W_0)}>
-              {it.quote ? <PendingQuoteLine quote={it.quote} /> : null}
+              {it.quote ? <QuoteBlock quote={it.quote} testId="pending-quote" /> : null}
               {hideText ? null : <span data-testid="pending-text" className="truncate text-foreground">{it.content}</span>}
               {files.length > 0 ? (
                 <div data-testid="pending-attachments" className={cn("flex-wrap items-center gap-1.5", FLEX, MIN_W_0)}>

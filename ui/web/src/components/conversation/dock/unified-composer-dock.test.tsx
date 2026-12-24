@@ -232,7 +232,7 @@ describe("UnifiedComposerDock", () => {
     });
     fireEvent.click(screen.getByTestId("dock-tab-pending"));
     const panel = screen.getByTestId("dock-panel-pending");
-    expect(within(panel).getByTestId("pending-quote").textContent).toContain("↳ Quoted Agent 7:");
+    expect(within(panel).getByTestId("pending-quote").textContent).toContain("Quoted · Agent 7");
     expect(within(panel).getByText("check this")).toBeTruthy();
     expect(within(panel).getByText("report.pdf")).toBeTruthy();
     expect(within(panel).getByText("data.csv")).toBeTruthy();
