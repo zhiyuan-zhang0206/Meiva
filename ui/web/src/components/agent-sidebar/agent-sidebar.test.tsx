@@ -43,17 +43,18 @@ it("keeps the signed numeric bookmark when selecting a live-only sidebar row", (
   expect(liveRow.getAttribute("aria-current")).toBe("true");
 });
 
-it("keeps the attention bar on a read row while a question is open", () => {
+it("shows the question mark instead of the unread bar while a question is open", () => {
   wrap(
     <AgentSidebar
       {...handlers}
       liveAgents={[{
         agent: "0190a000-0000-7000-8000-000000000408", alias: "308", label: "Asking",
-        chat_view: { hidden: false, unread: false, seen_seq: "1", manual_unread_revision: null, has_open_question: true },
+        chat_view: { hidden: false, unread: true, seen_seq: "1", manual_unread_revision: null, has_open_question: true },
       }]}
     />,
   );
-  expect(screen.getByTestId("attention-bar").getAttribute("aria-label")).toBe("Waiting for your answer");
+  expect(screen.getByRole("img", { name: "Waiting for your answer" }).getAttribute("data-testid")).toBe("attention-question");
+  expect(screen.queryByTestId("attention-bar")).toBeNull();
 });
 
 it("groups authorized agents by parent and sorts each branch by alias, highest first", () => {
