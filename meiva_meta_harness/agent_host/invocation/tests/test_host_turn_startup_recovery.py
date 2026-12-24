@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -611,6 +612,115 @@ async def test_a_reply_after_a_turn_read_late_is_unread(tmp_path: Path) -> None:
     assert _said(writes, unread=True) == ["New reply"]
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_chat_view(conn, born_displayed=True).unread
+
+
+def _write_interrupted(path: Path, input_key: str, text: str, at: datetime) -> None:
+    _write_turn(path, input_key, text, closed=False, at=at)
+    input_id = key_uuid(input_key)
+    stop = _record_row(
+        "user",
+        str(uuid5(UUID(input_id), "stop")),
+        input_id,
+        [{"type": "text", "text": "[Request interrupted by user]"}],
+        message_id="",
+        at=at + timedelta(seconds=1),
+    )
+    with path.open("a", encoding="utf-8") as stream:
+        _ = stream.write(json.dumps(stop) + "\n")
+
+
+@dataclass(frozen=True)
+class _Session:
+    """A session whose first turns were interrupted, and then `later` completed ones."""
+
+    writes: HostLocalWrites
+    config: HostHarnessConfig
+    interrupted: tuple[str, ...]
+    later: tuple[str, ...]
+
+    def record(self, *, skip: int | None = None, moved: int | None = None) -> None:
+        """Write the record, without the interrupted turn `skip`, or with another end of `moved`."""
+        path = _record_path(self.config)
+        path.unlink(missing_ok=True)
+        for number, key in enumerate(self.interrupted):
+            if number != skip:
+                at = _now() + timedelta(minutes=number, seconds=5 if number == moved else 0)
+                _write_interrupted(path, key, f"Stopped {number}", at)
+        for number, key in enumerate(self.later):
+            at = _now() + timedelta(hours=1, minutes=number)
+            _write_turn(path, key, f"Later {number} {'x' * 2000}", at=at)
+
+    async def read(self) -> tuple[int, int]:
+        """Read the record: how many rows and how many bytes that wrote."""
+        database = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
+        log = database.with_name("agent.db-wal")
+        # While this read is open, the log only grows: its new bytes are all that was written.
+        with AGENT_DB.read(database, timeout_s=2) as conn:
+            _, revision = TimelineStoreV4().head_cursor(conn)
+            size = log.stat().st_size
+            _ = await _driver(self.writes, self.config).decide(AGENT, frozenset())
+            written = log.stat().st_size - size
+        return self.head()[1] - revision, written
+
+    def head(self) -> tuple[int, int]:
+        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return TimelineStoreV4().head_cursor(conn)
+
+    def rows(self) -> int:
+        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return len(TimelineStoreV4().read_page(conn, limit=200).items)
+
+
+def _session(home: Path, *, interrupted: int, later: int) -> _Session:
+    home.mkdir()
+    writes, config = _host(home, _Wake()), _config(home)
+    stopped = [_accept_batch(writes, _from_user(f"Stopped {n}"))[1] for n in range(interrupted)]
+    after = [_accept_batch(writes, _from_user(f"Later {n}"))[1] for n in range(later)]
+    return _Session(writes, config, tuple(stopped), tuple(after))
+
+
+async def test_an_unchanged_record_writes_nothing(tmp_path: Path) -> None:
+    session = _session(tmp_path.resolve() / "home", interrupted=4, later=10)
+    session.record()
+    assert (await session.read())[0] > 0
+
+    assert await session.read() == (0, 0)
+
+
+async def test_a_new_turn_writes_no_more_in_a_long_session_than_in_a_short_one(
+    tmp_path: Path,
+) -> None:
+    async def next_turn(later: int) -> tuple[int, int]:
+        session = _session(tmp_path.resolve() / str(later), interrupted=4, later=later)
+        session.record()
+        _ = await session.read()
+        _, key = _accept_batch(session.writes, _from_user("New"))
+        _write_turn(_record_path(session.config), key, "New", at=_now() + timedelta(hours=9))
+        written = await session.read()
+        assert _said(session.writes)[-1] == "New reply"
+        return written
+
+    short_rows, short_bytes = await next_turn(60)
+    long_rows, long_bytes = await next_turn(240)
+
+    assert 0 < long_rows == short_rows
+    assert 0 < long_bytes < 1.5 * short_bytes
+
+
+@pytest.mark.parametrize("change", ["added", "changed"])
+async def test_one_old_interrupted_turn_moves_the_later_rows_once(
+    tmp_path: Path, change: str
+) -> None:
+    session = _session(tmp_path.resolve() / "home", interrupted=4, later=10)
+    session.record(skip=1 if change == "added" else None)
+    _ = await session.read()
+
+    session.record(moved=1 if change == "changed" else None)
+    rows, _ = await session.read()
+
+    # Each row once, and the few of the turn itself.
+    assert 0 < rows <= session.rows() + 4
+    assert await session.read() == (0, 0)
 
 
 async def test_startup_keeps_a_batch_with_its_canonical_turn_when_the_record_splits_it(
