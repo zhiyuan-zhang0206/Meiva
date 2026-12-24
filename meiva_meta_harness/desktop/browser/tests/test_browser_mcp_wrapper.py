@@ -32,8 +32,8 @@ def test_the_stdio_bridge_sends_its_agent_to_the_shared_daemon() -> None:
             with connection, connection.makefile("rwb") as stream:
                 request = json.loads(stream.readline())
                 received.append(request)
-                reply = {"id": request["id"], "ok": True, "result": []}
-                _ = stream.write((json.dumps(reply) + "\n").encode())
+                reply = json.dumps({"id": request["id"], "ok": True, "result": list[str]()})
+                _ = stream.write((reply + "\n").encode())
                 stream.flush()
 
         daemon = threading.Thread(target=serve, daemon=True)

@@ -82,16 +82,7 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         assert injected[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert injected[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
 
-        servers = desktop_mcps.desktop_mcp_servers(
-            python=Path(sys.executable), agent_id=_AGENT, socket_path=host_sock, environ=base_env
-        )
-        # Claude and Codex put these on a command line: socket paths and the Agent id only.
-        assert dict(servers[0].env) == {
-            "MEIVA_AGENT_ID": str(_AGENT),
-            HOST_SDK_SOCKET_ENV: str(host_sock),
-            CHROME_MCP_SOCKET_ENV: str(chrome_sock),
-        }
-        scopes = desktop_mcps.desktop_mcp_scopes(servers, environ=base_env)
+        scopes = _scopes(host_sock, base_env)
         assert [scope.server.name for scope in scopes] == ["chrome", "computer-use"]
         assert dict(scopes[0].server.env)[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert dict(scopes[1].server.env)[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
@@ -139,7 +130,20 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_host() -> 
         s_chrome = _bind_unix_socket(chrome_sock)
         s_comp = _bind_unix_socket(computer_sock)
         try:
-            scopes = _scopes(host_sock, {"HOME": td, HOST_SDK_SOCKET_ENV: str(host_sock)})
+            environ = {"HOME": td, HOST_SDK_SOCKET_ENV: str(host_sock), "HTTPS_PROXY": "p"}
+            # Claude and Codex put these on a command line: socket paths and the Agent id only.
+            servers = desktop_mcps.desktop_mcp_servers(
+                python=Path(sys.executable),
+                agent_id=_AGENT,
+                socket_path=host_sock,
+                environ=environ,
+            )
+            assert dict(servers[0].env) == {
+                "MEIVA_AGENT_ID": str(_AGENT),
+                HOST_SDK_SOCKET_ENV: str(host_sock),
+                CHROME_MCP_SOCKET_ENV: str(chrome_sock),
+            }
+            scopes = desktop_mcps.desktop_mcp_scopes(servers, environ=environ)
             names = [scope.server.name for scope in scopes]
             assert names == ["chrome", "computer-use"]
             assert "meiva_host" not in names
