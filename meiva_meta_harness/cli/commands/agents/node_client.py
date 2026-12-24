@@ -36,7 +36,7 @@ from meiva_meta_harness.host.host_bootstrap import (
     host_config_path,
     meiva_token_file,
 )
-from meiva_meta_harness.host_deploy import DEFAULT_BROWSER_PORT, LocalDeployConfig
+from meiva_meta_harness.host_deploy import LocalDeployConfig
 
 from .node_questions import (
     AnswerOptions,
@@ -114,29 +114,28 @@ def _read_token(path: Path) -> str:
     return token
 
 
-def _host_discovery(home: Path) -> tuple[Path, int]:
+def _browser_port(home: Path) -> int:
+    """The port this home's Host serves on. Only this home's `host.json` says it: a guess could
+    reach another home's Host."""
     config_path = host_config_path(home)
-    token_file = meiva_token_file(home)
     if not config_path.exists():
-        return token_file, DEFAULT_BROWSER_PORT
-    document = host_json_document(config_path.read_bytes(), home=home)
-    deploy = document.get("deploy")
-    browser_port = (
-        DEFAULT_BROWSER_PORT
-        if deploy is None
-        else LocalDeployConfig.model_validate_json(json.dumps(deploy)).browser_port
-    )
-    return token_file, browser_port
+        raise ValueError(f"host home {home} has no host.json, which names its Host's port")
+    deploy = host_json_document(config_path.read_bytes(), home=home).get("deploy")
+    if deploy is None:
+        raise ValueError(
+            f"{config_path} has no `deploy` section, whose `browser_port` is its Host's port"
+        )
+    return LocalDeployConfig.model_validate_json(json.dumps(deploy)).browser_port
 
 
 def discover_node_connection(
     env: Mapping[str, str], *, user_home: Path
 ) -> LocalHostConnection | None:
     home = host_home(env, user_home=user_home)
-    token_file, browser_port = _host_discovery(home)
+    token_file = meiva_token_file(home)
     if _usable_token(token_file) is None:
         return None
-    return LocalHostConnection(token_file=token_file, browser_port=browser_port)
+    return LocalHostConnection(token_file=token_file, browser_port=_browser_port(home))
 
 
 def _usable_token(path: Path) -> Path | None:
