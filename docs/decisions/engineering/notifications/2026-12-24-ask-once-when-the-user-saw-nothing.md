@@ -12,12 +12,13 @@ check noticed.
 
 ## Decision
 
-When the Host settles a completed turn that a user message started, and the user saw nothing from
-it, it asks the Agent once to send the answer. A visible text and a question each count as seen.
+When a user message started a completed turn, the user saw nothing from it and no turn follows, the
+Host asks the Agent once to send the answer. It decides this between two turns, in the catch-up of
+the timeline: only then is it known that no later turn runs or stands in the record. A visible text and a question each count as seen.
 The request comes from the system, so the turn that answers it is never asked again. The text
 allows silence when the user wanted no reply.
 
-The check replaces the Meiva Harness's own correction inside the turn. One rule at settlement
+The check replaces the Meiva Harness's own correction inside the turn. One rule in the Host
 serves all four harnesses.
 
 ## Alternatives rejected

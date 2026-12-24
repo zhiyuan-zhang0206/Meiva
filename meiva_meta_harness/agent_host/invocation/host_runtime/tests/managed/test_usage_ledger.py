@@ -61,6 +61,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_le
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import (
     ObservationCommit,
     ProjectedCommit,
+    catch_up_timeline,
     record_observations,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
@@ -78,7 +79,10 @@ from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
     price_recorded_call,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    external_evidence,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
@@ -142,6 +146,16 @@ async def _project(
         scanned.gaps,
     )
     assert not committed.gaps
+    analyses = RecordAnalysisBatch(load_record_analysis)
+    _ = await catch_up_timeline(
+        writes,
+        clock_at(_NOW),
+        _AGENT,
+        lambda turn, keys: external_evidence(
+            profile, turn, None, analyses=analyses, input_keys=keys
+        ),
+        lambda: False,
+    )
     books = RecordedCallBooks(writes, load_price_book(), booked_from=_NOW - timedelta(days=1))
     await books.book(
         _AGENT,

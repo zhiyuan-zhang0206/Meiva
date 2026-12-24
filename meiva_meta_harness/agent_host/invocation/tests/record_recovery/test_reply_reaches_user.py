@@ -29,9 +29,15 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import (
+    catch_up_timeline,
+    record_observations,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import observe_meiva_turn
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    meiva_evidence,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
@@ -186,6 +192,18 @@ async def test_a_question_of_an_earlier_turn_answers_nothing(tmp_path: Path) -> 
     assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
 
 
+async def test_a_turn_that_another_one_follows_in_the_record_is_not_asked(tmp_path: Path) -> None:
+    """Both are read at once, and the user's second message was answered."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    _, first = accept_batch(writes, from_user("Q"))
+    _, second = accept_batch(writes, from_user("Second"))
+    _write_narrated_turn(record_path(config), first, f"{HIDE_FROM_USER}\nDone.")
+    write_turn(record_path(config), second, "Second", at=record_time() + timedelta(minutes=5))
+    _ = await recover(writes, config)
+    assert _requests(writes) == []
+
+
 async def test_a_short_visible_note_between_tool_calls_is_an_answer(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
@@ -260,5 +278,8 @@ async def test_the_meiva_harness_is_asked_by_the_same_rule(
             AGENT,
             (observe_meiva_turn(turn),),
             (),
+        )
+        _ = await catch_up_timeline(
+            writes, system_clock(), AGENT, lambda _turn, _keys: meiva_evidence(turn), lambda: False
         )
     assert _requests(writes) == asked

@@ -195,11 +195,17 @@ def unpublished_turns(conn: Connection) -> tuple[ProjectedTurn, ...]:
 
 
 def has_later_turn(conn: Connection, turn: ProjectedTurn) -> bool:
-    """Whether a turn that ended after this one is recorded."""
+    """Whether a turn that ended after this one is recorded, or, when a record gives no times, one
+    that was recorded after it."""
     found = conn.execute(
-        "SELECT 1 FROM host_projected_turns "
-        "WHERE COALESCE(ended_at, started_at) > ? AND turn_key <> ? LIMIT 1",
-        (turn.ended_at, turn.turn_key),
+        """
+        SELECT 1 FROM host_projected_turns AS later, host_projected_turns AS own
+        WHERE own.turn_key = ? AND later.turn_key <> own.turn_key AND COALESCE(
+            COALESCE(later.ended_at, later.started_at) > COALESCE(own.ended_at, own.started_at),
+            later.rowid > own.rowid
+        ) LIMIT 1
+        """,
+        (turn.turn_key,),
     )
     return object_of(found.fetchone) is not None
 

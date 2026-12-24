@@ -18,6 +18,7 @@ from base.clock import Clock
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
+    inbound_received_at,
     inbound_source,
     require_host_runner,
 )
@@ -73,7 +74,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from meiva_meta_harness.domain.to_user.questions import last_asked_at
 
 _REPLAY_CHUNK_SIZE = 32
@@ -156,80 +157,6 @@ def _already_projected(
     return True
 
 
-def _correct_reply(
-    writes: HostLocalWrites,
-    agent: UUID,
-    turn: ProjectedTurn,
-    fault: ReplyFault,
-    *,
-    rewritten_notes: int,
-    shown: bool,
-) -> None:
-    """Ask the Agent once to send the user a reply that did not reach them.
-
-    The turn is settled already, so a request that cannot be written waits for the next catch-up.
-    With it, a turn whose rows are `shown` has nothing left to publish."""
-    try:
-        with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
-            require_host_runner(hosted)
-            asked = _stage_correction(conn, writes, agent, turn, fault)
-            if shown:
-                _ = mark_published(conn, turn)
-    except Exception:
-        logger.opt(exception=True).error("Turn {} was not asked to resend its reply", turn.turn_key)
-        return
-    if asked:
-        logger.warning(
-            "Turn {turn} left the user without a reply ({fault}, {rewritten_notes} rewritten notes)",
-            event="reply_not_shown",
-            agent_id=str(agent),
-            harness=turn.result.harness,
-            turn=turn.turn_key,
-            fault=fault.value,
-            rewritten_notes=rewritten_notes,
-        )
-
-
-def _stage_correction(
-    conn: Connection, writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, fault: ReplyFault
-) -> bool:
-    """Whether the Agent is asked now. The request itself comes from the system, so the turn that
-    answers it is never asked again."""
-    # Nobody waits for the reply of a turn that a later one already followed.
-    if has_later_turn(conn, turn):
-        return False
-    inputs = (
-        read_inbound_fact(conn, agent, inbox_id)
-        for inbox_id in read_projected_turn_inputs(conn, turn.turn_key)
-    )
-    waiting = [
-        inbound
-        for inbound in inputs
-        if inbound is not None and sender_class(inbound_source(inbound)) == "user"
-    ]
-    if not waiting or (fault is ReplyFault.INVISIBLE and _asked_user(conn, turn)):
-        return False
-    request = InboundRequest(
-        agent=agent,
-        principal=OriginPrincipal("system"),
-        operation_key=OperationKey(f"reply-visibility:{waiting[-1].receipt.inbox_operation_id}"),
-        kind=InboxKind.REPLY_VISIBILITY,
-        content=_RESEND[fault],
-    )
-    return writes.stage_inbound(conn, request, target=agent).inserted
-
-
-def _asked_user(conn: Connection, turn: ProjectedTurn) -> bool:
-    """Whether the Agent asked the user something since the turn began.
-
-    No turn follows this one, so a question that recent belongs to it."""
-    began = turn.started_at or turn.ended_at
-    if began is None:
-        raise ValueError(f"Turn {turn.turn_key} has no time")
-    asked = last_asked_at(conn)
-    return asked is not None and asked >= datetime.fromisoformat(began)
-
-
 def _commit_projection(
     writes: HostLocalWrites,
     agent: UUID,
@@ -263,16 +190,14 @@ def _commit_projection(
             return None
         require_host_runner(hosted)
         shown = write_projection(conn, observation, evidence, now=now)
-    if evidence.fault is not None:
-        turn = observed_turn(observation)
-        _correct_reply(
-            writes,
-            agent,
-            turn,
-            evidence.fault,
-            rewritten_notes=evidence.rewritten_notes,
-            shown=not isinstance(shown, NotShown),
-        )
+        # Whether the user still lacks a reply is known between two turns: another may have begun,
+        # or stand behind this one in the record.
+        if (
+            evidence.fault is not None
+            and not isinstance(shown, NotShown)
+            and not _user_inputs(conn, agent, shown)
+        ):
+            _ = mark_published(conn, shown)
     return ProjectedCommit(observation, members)
 
 
@@ -286,6 +211,91 @@ def _between_turns(
     with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
         between = hosted.runner is Runner.HOST and not publishing() and read_open_turn(conn) is None
         yield conn if between else None
+
+
+def _correct_reply(
+    writes: HostLocalWrites,
+    agent: UUID,
+    turn: ProjectedTurn,
+    evidence: TurnEvidencePlan,
+    fault: ReplyFault,
+    publishing: Callable[[], bool],
+    *,
+    shown: bool,
+) -> None:
+    """Ask the Agent once to send the user a reply that did not reach them.
+
+    The turn is settled already, so a request that cannot be written waits for the next catch-up,
+    and so does one that a new turn comes before. With it, a turn whose rows are `shown` has nothing
+    left to publish."""
+    asked = False
+    try:
+        with _between_turns(writes, agent, publishing) as conn:
+            if conn is not None:
+                asked = _stage_correction(conn, writes, agent, turn, fault)
+                if shown:
+                    _ = mark_published(conn, turn)
+    except Exception:
+        logger.opt(exception=True).error("Turn {} was not asked to resend its reply", turn.turn_key)
+        return
+    if asked:
+        logger.warning(
+            "Turn {turn} left the user without a reply ({fault}, {rewritten_notes} rewritten notes)",
+            event="reply_not_shown",
+            agent_id=str(agent),
+            harness=turn.result.harness,
+            turn=turn.turn_key,
+            fault=fault.value,
+            rewritten_notes=evidence.rewritten_notes,
+        )
+
+
+def _user_inputs(conn: Connection, agent: UUID, turn: ProjectedTurn) -> list[HostInboundFact]:
+    """The messages of the user that the turn took."""
+    inputs = (
+        read_inbound_fact(conn, agent, inbox_id)
+        for inbox_id in read_projected_turn_inputs(conn, turn.turn_key)
+    )
+    return [
+        inbound
+        for inbound in inputs
+        if inbound is not None and sender_class(inbound_source(inbound)) == "user"
+    ]
+
+
+def _stage_correction(
+    conn: Connection, writes: HostLocalWrites, agent: UUID, turn: ProjectedTurn, fault: ReplyFault
+) -> bool:
+    """Whether the Agent is asked now. The request itself comes from the system, so the turn that
+    answers it is never asked again."""
+    waiting = _user_inputs(conn, agent, turn)
+    # Nobody waits for the reply of a turn that a later one already followed.
+    if not waiting or has_later_turn(conn, turn):
+        return False
+    if fault is ReplyFault.INVISIBLE and _asked_user(conn, turn, waiting[0]):
+        return False
+    request = InboundRequest(
+        agent=agent,
+        principal=OriginPrincipal("system"),
+        operation_key=OperationKey(f"reply-visibility:{waiting[-1].receipt.inbox_operation_id}"),
+        kind=InboxKind.REPLY_VISIBILITY,
+        content=_RESEND[fault],
+    )
+    return writes.stage_inbound(conn, request, target=agent).inserted
+
+
+def _asked_user(conn: Connection, turn: ProjectedTurn, first: HostInboundFact) -> bool:
+    """Whether the Agent asked the user something since the turn began, or since the `first` message
+    arrived when the record gives no time.
+
+    No turn follows this one, so a question that recent belongs to it."""
+    began = (
+        inbound_received_at(conn, first.receipt.inbox_id)
+        if turn.started_at is None
+        else datetime.fromisoformat(turn.started_at)
+    )
+    asked = last_asked_at(conn)
+    return asked is not None and began is not None and asked >= began
 
 
 def _unshown(writes: HostLocalWrites, agent: UUID) -> tuple[bool, tuple[ProjectedTurn, ...]]:
@@ -319,8 +329,9 @@ def _publish_late(
             writes,
             agent,
             turn,
+            evidence,
             evidence.fault,
-            rewritten_notes=evidence.rewritten_notes,
+            publishing,
             shown=not isinstance(shown, NotShown),
         )
     return True
