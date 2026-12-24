@@ -41,9 +41,10 @@ icons (`AGENT_ACTIVITIES`), show an icon and a count, and are there only while
 they have something to show. Shells and schedules cover the Agent and everything
 below it; what a descendant started is grouped under its name. This is the one
 place that lists an Agent's activity: the sidebar's activity icons, and those of
-a row in the tree, select that Agent and open the dock on the matching tab. A
-dock narrower than 28rem drops the other tabs' names too, so that all tabs fit
-on one line, and puts the question actions on a line of their own above them.
+a row in the tree, select that Agent and open the dock on the matching tab. In a
+dock narrower than 28rem with more than two tabs, the other tabs drop their names
+too, so that all tabs fit on one line, and the question actions take a line of
+their own above them.
 
 6. **Pending** (`MessageSquareMore`, never `Clock`) — always last and hidden
    when 0; read-only list preserving quote previews, file chips, and host image

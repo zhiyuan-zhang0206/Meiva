@@ -45,12 +45,10 @@ const NO_ANSWER = () => Promise.resolve({ kind: "settled" as const });
 const NO_SETTLED = () => undefined;
 const NO_CHANGED = () => undefined;
 
-// A narrow dock shows every tab as its icon and count, so that all of them fit on one line.
-const TAB_NAME_CLASS = "@max-md:sr-only";
-
-const tabClass = (selected: boolean) => cn(
-  "h-7 shrink-0 items-center gap-1.5 @max-md:gap-1 rounded-md px-1.5 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
+const tabClass = (selected: boolean, crowded: boolean) => cn(
+  "h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
   selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+  crowded && "@max-md:gap-1",
   FLEX,
 );
 
@@ -247,6 +245,12 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
 
   if (visibleTabs.length === 0) return null;
 
+  // meiva:note
+  // Up to two named tabs fit beside the question actions on a phone. With more, a narrow dock shows
+  // every tab as its icon and count and puts the actions on a line of their own above them.
+  const crowded = visibleTabs.length > 2;
+  const nameClass = cn(crowded && "@max-md:sr-only");
+
   const syncQuestionDisclosure = (nextExpanded: boolean) => {
     if (nextExpanded && questionsCollapsed) toggleQuestionPanel(agentId);
     else if (!nextExpanded && !questionsCollapsed) toggleQuestionPanel(agentId);
@@ -341,7 +345,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             <PendingDockPanel items={queuedPending} host={host} />
           )}
         </div>
-        <div className={cn("min-h-11 items-center gap-0.5 px-1.5 py-1.5 @max-md:flex-wrap", FLEX)}>
+        <div className={cn("min-h-11 items-center gap-0.5 px-1.5 py-1.5", crowded && "@max-md:flex-wrap", FLEX)}>
           <button
             type="button"
             data-testid="composer-dock-toggle"
@@ -358,11 +362,12 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
           </button>
           <div
             className={cn(
-              "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-md:flex-1",
+              "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+              crowded && "@max-md:flex-1",
               MIN_W_0,
             )}
           >
-            <div role="tablist" aria-label="Agent dock tabs" className={cn("w-max items-center gap-0.5 @max-md:gap-0", FLEX)}>
+            <div role="tablist" aria-label="Agent dock tabs" className={cn("w-max items-center gap-0.5", crowded && "@max-md:gap-0", FLEX)}>
               {hasQuestionsTab && (
                 <button
                   type="button"
@@ -370,10 +375,10 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   data-testid="dock-tab-questions"
                   aria-selected={isSelected("questions")}
                   onClick={() => handleSelectTab("questions")}
-                  className={tabClass(isSelected("questions"))}
+                  className={tabClass(isSelected("questions"), crowded)}
                 >
                   <CircleHelp aria-hidden className="size-3.5 shrink-0" />
-                  <span className={TAB_NAME_CLASS}>Questions</span>
+                  <span className={nameClass}>Questions</span>
                   {questions.length > 0 && <span className="tabular-nums">{questions.length}</span>}
                 </button>
               )}
@@ -384,10 +389,10 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   data-testid="dock-tab-steps"
                   aria-selected={isSelected("steps")}
                   onClick={() => handleSelectTab("steps")}
-                  className={tabClass(isSelected("steps"))}
+                  className={tabClass(isSelected("steps"), crowded)}
                 >
                   <ListChecks aria-hidden className="size-3.5 shrink-0" />
-                  <span className={TAB_NAME_CLASS}>Steps</span>
+                  <span className={nameClass}>Steps</span>
                   <span className="tabular-nums">{`${doneCount}/${stepCount}`}</span>
                 </button>
               )}
@@ -400,7 +405,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   aria-selected={isSelected(section)}
                   aria-label={label(activityCounts[section])}
                   onClick={() => handleSelectTab(section)}
-                  className={tabClass(isSelected(section))}
+                  className={tabClass(isSelected(section), crowded)}
                 >
                   <Icon aria-hidden className="size-3.5 shrink-0" />
                   <span className="tabular-nums">{activityCounts[section]}</span>
@@ -413,18 +418,23 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   data-testid="dock-tab-pending"
                   aria-selected={isSelected("pending")}
                   onClick={() => handleSelectTab("pending")}
-                  className={tabClass(isSelected("pending"))}
+                  className={tabClass(isSelected("pending"), crowded)}
                 >
                   <MessageSquareMore aria-hidden className="size-3.5 shrink-0" />
-                  <span className={TAB_NAME_CLASS}>Pending</span>
+                  <span className={nameClass}>Pending</span>
                   <span className="tabular-nums">{queuedPending.length}</span>
                 </button>
               )}
             </div>
           </div>
-          {/* A narrow dock has no room beside the tabs: the actions take a line of their own above them. */}
           {showQuestionActions && (
-            <div className={cn("ml-auto shrink-0 items-center gap-1 @max-md:order-first @max-md:w-full @max-md:justify-end", FLEX)}>
+            <div
+              className={cn(
+                "ml-auto shrink-0 items-center gap-1",
+                crowded && "@max-md:order-first @max-md:w-full @max-md:justify-end",
+                FLEX,
+              )}
+            >
               <QuestionBatchActions batch={questionBatch} />
             </div>
           )}
