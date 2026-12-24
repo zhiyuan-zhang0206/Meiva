@@ -33,6 +33,7 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     TurnEvidencePlan,
+    observed_turn,
     plan_turn_evidence,
     write_projection,
 )
@@ -135,12 +136,18 @@ def _already_projected(
     """A closed projected turn owns its inputs: a record turn is already projected when its
     canonical turn is closed, or when every input it names already belongs to a closed turn.
     A record re-read may split one delivered batch across several turns; that later
-    partition is not new evidence."""
+    partition is not new evidence.
+
+    An interrupted turn can still change, for example when its session goes on with it. It is
+    already projected as long as the record says the same about it: every read of the record
+    brings it again, and writing it again would move all the rows after it."""
     previous = read_projected_turn(conn, observation.turn_key)
     if previous is None:
         return bool(inbox_ids) and all(_closed_owner(conn, inbox_id) for inbox_id in inbox_ids)
     if previous.status is ProjectedTurnStatus.INTERRUPTED:
-        return False
+        return previous == observed_turn(observation) and inbox_ids == read_projected_turn_inputs(
+            conn, previous.turn_key
+        )
     if observation.status is not ProjectedTurnStatus.INTERRUPTED and (
         previous.status != observation.status
         or previous.result != observation.result

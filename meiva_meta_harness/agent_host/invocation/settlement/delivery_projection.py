@@ -23,6 +23,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     TurnObservation,
     mask_keys,
+    normalize_projected_timestamp,
 )
 from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
     read_agy_turn_reply_blocks,
@@ -216,6 +217,20 @@ def _published_at(observation: TurnObservation, now: datetime) -> datetime:
     return now if observation.ended_at is None else datetime.fromisoformat(observation.ended_at)
 
 
+def observed_turn(observation: TurnObservation) -> ProjectedTurn:
+    """The turn as the store holds it once this observation is written, before any reply."""
+    return ProjectedTurn(
+        observation.turn_key,
+        observation.status,
+        observation.result,
+        failure_reason=observation.failure_reason,
+        failure_detail=mask_keys(observation.failure_detail),
+        started_at=normalize_projected_timestamp(observation.started_at, "started_at"),
+        ended_at=normalize_projected_timestamp(observation.ended_at, "ended_at"),
+        origin=observation.origin,
+    )
+
+
 def write_projection(
     conn: Connection,
     observation: TurnObservation,
@@ -230,16 +245,7 @@ def write_projection(
 ) -> ProjectedTurn | None:
     """Write one turn: its new rows go at the end, or directly before the row at `before_seq`."""
     member_ids = resolve_members(conn, observation)
-    turn = ProjectedTurn(
-        observation.turn_key,
-        observation.status,
-        observation.result,
-        failure_reason=observation.failure_reason,
-        failure_detail=mask_keys(observation.failure_detail),
-        started_at=observation.started_at,
-        ended_at=observation.ended_at,
-        origin=observation.origin,
-    )
+    turn = observed_turn(observation)
     mode: PublicationMode = reply_mode or ("prefix" if profile.harness != "meiva" else "naive")
     publish = has_reply and observation.status is ProjectedTurnStatus.COMPLETED
     if publish:
@@ -274,6 +280,7 @@ __all__ = [
     "RecordProfile",
     "TurnEvidencePlan",
     "expand_members",
+    "observed_turn",
     "plan_turn_evidence",
     "write_projection",
 ]
