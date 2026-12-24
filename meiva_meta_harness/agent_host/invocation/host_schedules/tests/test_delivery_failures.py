@@ -472,3 +472,66 @@ def test_a_one_shot_script_cut_short_by_its_host_is_reported_and_not_repeated(
     [run] = again.engine.runs(OWNER, row.id, limit=9)
     assert run.state is RunState.INTERRUPTED
     rig.engine.stop()
+
+
+def _exited(rig: Rig, schedule_id: int) -> None:
+    """Wait, without a tick, until the running script has ended."""
+    [run, *_] = rig.engine.runs(OWNER, schedule_id, limit=1)
+    process = psutil.Process(run.pgid)
+    while process.status() != psutil.STATUS_ZOMBIE:
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("how", ["stopped", "moved"])
+@pytest.mark.parametrize(
+    ("script", "state", "notices"),
+    [("pass", RunState.SUCCEEDED, 0), ("raise SystemExit(3)", RunState.FAILED, 1)],
+)
+def test_a_script_that_ended_before_its_host_stopped_keeps_its_outcome(
+    rig: Rig, tmp_path: Path, how: str, script: str, state: RunState, notices: int
+) -> None:
+    row = rig.engine.create(OWNER, _script(script))
+    _ = rig.engine.tick()
+    _exited(rig, row.id)
+    if how == "stopped":
+        rig.engine.stop()
+    else:
+        rig.engine.release(OWNER)
+    assert rig.sink.sent == []
+
+    again = make_rig(tmp_path)
+    again.clock.at = T0 + timedelta(minutes=1)
+    _ = again.engine.tick()
+    [run] = again.engine.runs(OWNER, row.id, limit=9)
+    assert run.state is state
+    assert (again.engine.read(OWNER, row.id).last_error is None) == (notices == 0)
+    assert len(_notices(again)) == notices
+
+
+def test_a_success_that_could_not_be_recorded_at_once_still_ends_the_outage(
+    rig: Rig, tmp_path: Path
+) -> None:
+    status = tmp_path / "status"
+    script = f"raise SystemExit(int(open({str(status)!r}).read()))"
+    row = rig.engine.create(OWNER, replace(_script(script), trigger=_EVERY))
+    directory = rig.engine.log_file(OWNER, row.id).parent
+
+    def run_once(code: int, *, writable: bool = True) -> None:
+        _ = status.write_text(str(code))
+        _ = _next_try(rig, row.id)
+        _exited(rig, row.id)
+        directory.chmod(0o700 if writable else 0o500)
+        try:
+            _ = rig.engine.tick()
+        finally:
+            directory.chmod(0o700)
+
+    run_once(0)
+    run_once(1)
+    assert len(_notices(rig)) == 1
+    run_once(0, writable=False)
+    assert rig.engine.read(OWNER, row.id).last_error is None
+    run_once(1)
+    assert len(_notices(rig)) == 2
+    states = [run.state for run in rig.engine.runs(OWNER, row.id, limit=9)]
+    assert states == [RunState.FAILED, RunState.SUCCEEDED, RunState.FAILED, RunState.SUCCEEDED]

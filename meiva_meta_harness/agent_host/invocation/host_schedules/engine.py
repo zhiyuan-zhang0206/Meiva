@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from typing import Final, NamedTuple, Protocol
 from uuid import UUID
 
@@ -242,6 +243,8 @@ class HostScheduleEngine:
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
     _paused: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
     _runs: dict[ScheduleRun, _Run] = field(default_factory=dict, init=False)
+    # Runs that ended while their record could not be written; each tick writes them again.
+    _unrecorded: dict[ScheduleRun, RunRow] = field(default_factory=dict, init=False)
     # The outage a schedule's owner was told of, also while `owner-told.json` cannot be written.
     _told: dict[tuple[ScheduleScope, int], datetime] = field(default_factory=dict, init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
@@ -270,6 +273,7 @@ class HostScheduleEngine:
 
     def stop(self) -> None:
         with self._lock:
+            self._observe_runs(self.now(), tell=False)
             self._interrupt(list(self._runs), "host stopped")
 
     # meiva:note
@@ -278,9 +282,12 @@ class HostScheduleEngine:
     def release(self, agent: UUID) -> None:
         with self._lock:
             _ = self._due.pop(agent, None)
+            self._observe_runs(self.now(), tell=False)
             self._interrupt([slot for slot in self._runs if slot.owner == agent], "agent moved")
             # Its directory says what it was told; it may succeed elsewhere and come back.
             self._told = {key: out for key, out in self._told.items() if key[0] != agent}
+            for slot in [slot for slot in self._unrecorded if slot.owner == agent]:
+                del self._unrecorded[slot]
 
     # A run never outlives the host: it ends `interrupted` whatever it was doing, so there is no
     # grace period to wait out.
@@ -304,7 +311,7 @@ class HostScheduleEngine:
         except Exception as exc:
             _log.warning("The interrupted run of schedule %s stays: %s", run.schedule_id, exc)
             return
-        self._finish(scope, run, RunState.INTERRUPTED, reason)
+        _ = self._finish(scope, self._ended(run, RunState.INTERRUPTED, reason))
 
     # ---- the tick --------------------------------------------------------------------------
 
@@ -436,7 +443,8 @@ class HostScheduleEngine:
         if run.state is RunState.FAILED:
             return FireFailure(run.error or "failed", final=True)
         if run.state is RunState.RUNNING:
-            self._finish(slot.owner, run, RunState.INTERRUPTED, "interrupted at its start")
+            ended = self._ended(run, RunState.INTERRUPTED, "interrupted at its start")
+            _ = self._finish(slot.owner, ended)
         error = "interrupted before its start was confirmed; it may have run"
         return FireFailure(error, final=True, skipped=True)
 
@@ -499,6 +507,8 @@ class HostScheduleEngine:
         )
 
     def _start_script(self, slot: ScheduleRun, row: ScheduleRow, now: datetime) -> None:
+        if any(end[:2] == slot[:2] for end in self._unrecorded):
+            raise OSError("the end of the previous run cannot be recorded")
         text = self._script_text(row)
         workdir = self._directory(slot.owner, row.id)
         workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -535,25 +545,32 @@ class HostScheduleEngine:
         except Exception as exc:
             _ = stop(ProcessKind.SCHEDULE, process, timers=self.timers)
             error = f"stopped after its start, it may have run: {type(exc).__name__}: {exc}"
-            self._finish(slot.owner, record, RunState.FAILED, error)
+            _ = self._finish(slot.owner, self._ended(record, RunState.FAILED, error))
             raise ScriptAbandonedError(error) from exc
         except BaseException:
             _ = stop(ProcessKind.SCHEDULE, process, timers=self.timers)
             raise
         self._runs[slot] = _Run(record, process, now + timedelta(seconds=row.timeout_seconds))
 
-    def _finish(
-        self, scope: ScheduleScope, run: RunRow, state: RunState, error: str | None
-    ) -> None:
-        ended = replace(run, state=state, error=error, finished_at=self.now())
+    def _ended(self, run: RunRow, state: RunState, error: str | None) -> RunRow:
+        return replace(run, state=state, error=error, finished_at=self.now())
+
+    # Whether the end of the run is recorded.
+    def _finish(self, scope: ScheduleScope, ended: RunRow) -> bool:
         try:
             records = self._records(scope)
             records.finish(ended)
-            clear_claim(records.root / str(run.schedule_id))
-        except (LookupError, OSError) as exc:
-            _log.warning("The end of a run of schedule %s is lost: %s", run.schedule_id, exc)
+            clear_claim(records.root / str(ended.schedule_id))
+        except (LookupError, OSError, SQLiteError) as exc:
+            _log.warning("The end of a run of %s is not recorded: %s", ended.schedule_id, exc)
+            return False
+        return True
 
-    def _observe_runs(self, now: datetime) -> None:
+    # meiva:note
+    # Settle the runs that ended. `tell` is false while the host stops or the agent leaves: a notice
+    # is then left to the next start or failure, since sending one can wait on another machine.
+    def _observe_runs(self, now: datetime, *, tell: bool = True) -> None:
+        self._record_ends(now)
         for slot, run in list(self._runs.items()):
             returncode = run.process.poll()
             verdict = settle_run(
@@ -571,13 +588,27 @@ class HostScheduleEngine:
             del self._runs[slot]
             failed = verdict.state is RunState.FAILED
             error = self._failure(slot, verdict.error or "failed") if failed else verdict.error
-            self._finish(slot.owner, run.record, verdict.state, error)
-            self._settle(slot, error, now)
+            ended = self._ended(run.record, verdict.state, error)
+            recorded = self._finish(slot.owner, ended)
+            if not recorded:
+                self._unrecorded[slot] = ended
+            if recorded or failed:
+                self._settle(slot, error, now, tell=tell)
+
+    # meiva:note
+    # Write the ends that could not be recorded. A success counts for the schedule only once it is
+    # recorded, because it names the next outage.
+    def _record_ends(self, now: datetime) -> None:
+        for slot, ended in list(self._unrecorded.items()):
+            if self._finish(slot.owner, ended):
+                del self._unrecorded[slot]
+                if ended.state is RunState.SUCCEEDED:
+                    self._settle(slot, None, now, tell=False)
 
     # meiva:note
     # Every settled run writes its schedule's row, a success too: the write is what the listings of
     # an `agent.db` notice, since an agent's run itself is recorded in a file.
-    def _settle(self, slot: ScheduleRun, error: str | None, now: datetime) -> None:
+    def _settle(self, slot: ScheduleRun, error: str | None, now: datetime, *, tell: bool) -> None:
         try:
             with self._transaction(slot.owner) as conn:
                 set_last_error(conn, slot.schedule_id, error=error, now=now)
@@ -585,7 +616,7 @@ class HostScheduleEngine:
         except Exception as exc:
             _log.warning("The outcome of %s is not stored: %s", slot, exc)
             return
-        if error is not None and row is not None:
+        if tell and error is not None and row is not None:
             self._tell_owner(slot, row, error)
 
     # meiva:note
@@ -628,7 +659,8 @@ class HostScheduleEngine:
             return row.trigger.run_at
         if row.action == "message":
             return row.last_fired_at or row.created_at
-        runs = self._records(scope).recent(row.id, limit=RUNS_KEPT)
+        unrecorded = [run for slot, run in self._unrecorded.items() if slot[:2] == (scope, row.id)]
+        runs = (*unrecorded, *self._records(scope).recent(row.id, limit=RUNS_KEPT))
         successes = (run.nominal_fire_at for run in runs if run.state is RunState.SUCCEEDED)
         return next(successes, row.created_at)
 

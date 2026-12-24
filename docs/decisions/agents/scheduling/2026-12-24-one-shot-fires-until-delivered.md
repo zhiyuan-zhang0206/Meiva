@@ -42,7 +42,8 @@ failing scripts woke their owner.
   success or, before any, the creation. The notice's key is made from it, so a notice that was sent
   again, also after a restart or a failed write, arrives once. `owner-told.json` in the schedule's
   directory only spares sending it again. A success gives the next outage another name, so nothing
-  has to be cleared. The run history keeps the last success for this.
+  has to be cleared. The run history keeps the last success for this, and an
+  end that could not be written is written again at each tick before the schedule runs again.
 - **A one-shot's notice is sent until it is taken.** It has no later failure to report. At its start
   and every five minutes the engine sends the notice of each one-shot that ended in a failure in
   the last seven days and whose owner does not know, with the same key. Seven days outlast a machine
@@ -67,7 +68,8 @@ Recurring schedules keep their rule: a failed slot is skipped.
 - A release before this one opens the same databases. It drops a one-shot at its next failure, as it
   always did, and its key differs, so a message whose receipt was lost could arrive twice.
 - A one-shot script that a restart, a stop or a move of its agent interrupts is not run again, since
-  it may have done part of its work. It ends as a failure and its owner is told.
+  it may have done part of its work. It ends as a failure and its owner is told. One
+  that had already ended keeps its own outcome.
 - A host that dies between starting a script and claiming its process leaves that process running,
   as before; it is not started a second time.
 - An owner that was told before this change hears once more of a script that still fails. One-shots
