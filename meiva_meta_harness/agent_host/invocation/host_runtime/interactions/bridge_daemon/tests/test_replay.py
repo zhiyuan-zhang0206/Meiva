@@ -300,7 +300,9 @@ _RECORD = (
 _PARTS = ("asked", "thought", "call", "reply")
 
 
-@pytest.mark.parametrize("outcomes", product(("shown", "noted", "nothing"), repeat=len(_PARTS)))
+@pytest.mark.parametrize(
+    "outcomes", tuple(product(("shown", "noted", "nothing"), repeat=len(_PARTS)))
+)
 def test_a_replay_restores_the_record_whatever_was_refused(
     tmp_path: Path, outcomes: tuple[str, ...]
 ) -> None:

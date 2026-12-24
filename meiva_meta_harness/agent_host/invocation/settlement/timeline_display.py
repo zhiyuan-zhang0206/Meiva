@@ -20,7 +20,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemStatus,
     TimelineItemV4,
 )
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_sequence
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
@@ -72,14 +72,42 @@ def has_final_row(conn: Connection, item_id: str) -> bool:
     )
 
 
-def has_open_row(conn: Connection) -> bool:
-    """Whether a row shows a step or a reply that still runs."""
+def open_rows(conn: Connection) -> dict[str, int]:
+    """Where the rows stand that show a step or a reply that still runs, by item id."""
     # The first condition is the one of `idx_timeline_items_active`.
     found = conn.execute(
-        "SELECT 1 FROM timeline_items "
-        "WHERE status IN ('pending', 'streaming') AND status = 'streaming' LIMIT 1"
+        "SELECT item_id, seq FROM timeline_items "
+        "WHERE status IN ('pending', 'streaming') AND status = 'streaming'"
     )
-    return object_of(found.fetchone) is not None
+    places: dict[str, int] = {}
+    for row in object_sequence(found.fetchall()):
+        match row:
+            case (str() as item_id, int() as seq):
+                places[item_id] = seq
+            case _:
+                raise RuntimeError("Malformed open timeline row")
+    return places
+
+
+def around_open_rows[T](conn: Connection, write: Callable[[], T]) -> T | None:
+    """Do `write` unless it moves a row that is still open; then undo it and return None.
+
+    Whoever watches such a row appends to the revision they have, and a row that moves gets a new
+    one."""
+    before = open_rows(conn)
+    _ = conn.execute("SAVEPOINT placed")
+    try:
+        written = write()
+        after = open_rows(conn)
+        moved = any(after.get(item_id, seq) != seq for item_id, seq in before.items())
+    except BaseException:
+        _ = conn.execute("ROLLBACK TO placed")
+        _ = conn.execute("RELEASE placed")
+        raise
+    if moved:
+        _ = conn.execute("ROLLBACK TO placed")
+    _ = conn.execute("RELEASE placed")
+    return None if moved else written
 
 
 def close_open_rows(conn: Connection) -> None:

@@ -28,6 +28,7 @@ class TurnView:
 
     turn: TurnStarted
     selection: str
+    provider_turn_id: str
     harness: Harness
     steps: ProviderWorkSteps
     drafts: ProviderReplyDrafts
@@ -62,7 +63,14 @@ class LiveTimeline:
             with _only_shown(agent):
                 self.timeline_changed(agent)
 
-    def begin(self, agent: UUID, turn: TurnStarted, selection: str, harness: Harness) -> TurnView:
+    def begin(
+        self,
+        agent: UUID,
+        turn: TurnStarted,
+        selection: str,
+        provider_turn_id: str,
+        harness: Harness,
+    ) -> TurnView:
         async def publish(item: TimelineItem) -> None:
             await self._publish_step(agent, view, item)
 
@@ -72,6 +80,7 @@ class LiveTimeline:
         view = TurnView(
             turn,
             selection,
+            provider_turn_id,
             harness,
             ProviderWorkSteps(publish, clock=self.now),
             ProviderReplyDrafts(harness, draft),
@@ -120,7 +129,11 @@ class LiveTimeline:
             return
         if item_id not in view.stream_revs:
             stored = await self.records.open_reply(
-                agent, item_id, turn_id=view.selection, harness=view.harness
+                agent,
+                item_id,
+                turn_id=view.selection,
+                provider_turn_id=view.provider_turn_id,
+                harness=view.harness,
             )
             view.stream_revs[item_id] = None if stored is None else stored.rev
             if stored is not None:
@@ -141,7 +154,11 @@ class LiveTimeline:
                 self.publish_delta(agent, item.item_id, rev, appended)
             return
         stored = await self.records.save_step(
-            agent, item, turn_id=view.selection, harness=view.harness
+            agent,
+            item,
+            turn_id=view.selection,
+            provider_turn_id=view.provider_turn_id,
+            harness=view.harness,
         )
         if item.activity_pending:
             view.stream_revs[item.item_id] = None if stored is None else stored.rev

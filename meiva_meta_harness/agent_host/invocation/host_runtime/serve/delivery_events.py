@@ -119,7 +119,9 @@ class SessionEvents:
 
         if state.session is not None:
             harness = Harness(state.session.harness)
-            active.view = self._timeline.begin(agent, event, active.selection, harness)
+            active.view = self._timeline.begin(
+                agent, event, active.selection, active.provider_turn_id, harness
+            )
         await self._records.open_turn(agent, self._open_turn(state, active))
         self.notify_timeline(agent)
 

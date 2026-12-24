@@ -37,20 +37,22 @@ The timeline shows what an Agent did. Four paths also made it a condition for th
    transaction, so one that stays broken holds up no other. The lane says whether it still adds to a
    row. An open row without that is left over, for example from a turn that could neither be shown
    nor closed, and the look closes it first.
-6. **Rows of the past move only while no turn runs.** To put a row before others gives those a new
-   `rev`. Whoever watches a reply appends text to the `rev` they have, so a move under a running
-   reply would lose its text.
+6. **A row that is still open never moves.** To put a row before others gives those a new `rev`.
+   Whoever watches a reply appends text to the `rev` they have, so a move under a running reply would
+   lose its text. The next turn can already stream when the record of the last one is read. The rows
+   that the last turn has are then written, and it stays not published, so the look between two turns
+   adds what it lacks. A note says so only when that is the reply.
 7. **The Bridge reads its session again from the first turn it did here,** when it starts. The Host
    accepts an item that the timeline refuses. What is shown already does not change. A turn, a receipt
    or a status that cannot be recorded is still refused with a 409.
-8. **A repaired part goes where it belongs.** The note that says it is missing stands for it: it
-   belongs to the same turn, and the part takes its place. Without that note, a turn goes before the
-   first row of the turns that ended after it. An input that a turn took goes with that turn. One
-   that was settled without a turn stays where it is.
-9. **An item of the Bridge goes where the record has it.** Each item names the one before it in the
-   record. The Host puts a new row before the first row of the same or a later turn that stands after
-   that item. A note counts as a row of its item here. The time of an item decides nothing: two can
-   have the same one, or none.
+8. **One rule places a row: before the first row that follows in the record.** A row names its turn,
+   and its session when it is known, so the Host finds the rows of the turns that came later, also of
+   the one that runs now. The note about a missing part stands for it: it belongs to the same turn
+   and is placed by the same rule, and the part takes its place. An input that a turn took goes with
+   that turn. One that was settled without a turn stays where it is.
+9. **An item of the Bridge names the one before it in the record,** because it arrives alone. The rows
+   that follow are those of the same or a later turn that stand after that item. The time of an item
+   decides nothing: two can have the same one, or none.
 10. **A missing part is visible:** the log has the error, and the note tells the user in one sentence.
    Once the part is shown, clients hide the note.
 11. **A notice of the Host has no other record.** When the timeline refuses it, a short note says that
@@ -112,4 +114,5 @@ settlement. Accepting an input still writes its timeline row in the same transac
 - An item from the Bridge stays missing until the Bridge starts again.
 - A restarted Bridge reads all of a Codex session that the Host has, in pages of 25 turns.
 - An Agent that goes from one turn to the next without a pause catches up when its queue is empty.
+  Until then, a step that was not shown while its turn ran can be missing, and only the log says so.
 - After a return to an older release, turns that are not published stay so until the next update.

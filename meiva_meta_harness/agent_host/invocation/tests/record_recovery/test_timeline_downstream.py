@@ -216,6 +216,28 @@ async def test_a_delivered_input_whose_row_cannot_change_does_not_end_the_sessio
     )
 
 
+async def test_a_live_row_names_the_turn_that_is_open(tmp_path: Path) -> None:
+    """The rows of an older turn go before it, and the turn that runs has no other name yet."""
+    lane = _Lane(tmp_path.resolve())
+    named: set[str | None] = set()
+
+    def both_shown() -> bool:
+        live = [row for row in _rows(lane.writes) if row.turn_id == "selection"]
+        if {row.kind.value for row in live} < {"assistant_message", "tool_call"}:
+            return False
+        with lane.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            turn = read_open_turn(conn)
+        assert turn is not None
+        named.update(row.meta.provider_turn_id for row in live)
+        return named == {turn.provider_turn_id}
+
+    await lane.run(
+        TextDelta(_TURN, f"{DISPLAY_TO_USER}\nan answer", block="answer"),
+        ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
+        until=both_shown,
+    )
+
+
 async def test_the_open_turn_is_recorded_when_no_step_can_be_saved(tmp_path: Path) -> None:
     lane = _Lane(tmp_path.resolve())
     _refuse(lane.writes, "NEW.kind <> 'user_message'")
@@ -681,7 +703,9 @@ async def test_a_running_reply_keeps_its_revision_while_an_older_turn_is_missing
     assert await driver.catch_up(AGENT, _nobody_publishes)
     assert said(writes) == ["First"]
 
-    live = await lane.open_reply(AGENT, "live", turn_id="running", harness=Harness.CLAUDE_CODE)
+    live = await lane.open_reply(
+        AGENT, "live", turn_id="running", provider_turn_id="running", harness=Harness.CLAUDE_CODE
+    )
     assert live is not None
     # A record that is read meanwhile can already close the turn on whose reply text still comes.
     await lane.end_turn(AGENT, "running")
@@ -699,7 +723,9 @@ async def test_a_row_that_nobody_publishes_any_more_holds_nothing_up(tmp_path: P
     writes, config = record_host(home, QueuedLane()), record_config(home)
     first_id, key = accept_batch(writes, from_user("First"))
     lane = LaneRecords(writes, record_time)
-    left = await lane.open_reply(AGENT, "left", turn_id="ended", harness=Harness.CLAUDE_CODE)
+    left = await lane.open_reply(
+        AGENT, "left", turn_id="ended", provider_turn_id="ended", harness=Harness.CLAUDE_CODE
+    )
     assert left is not None
     write_turn(record_path(config), key, "First")
     driver = record_driver(writes, config)
