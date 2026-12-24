@@ -1,7 +1,7 @@
 """Controlled harness events for host reader tests."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -88,6 +88,10 @@ class FixtureSessionDriver:
     async def startup(self, agent: UUID) -> frozenset[int]:
         del agent
         return frozenset()
+
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        del agent, publishing
+        return False
 
     async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
         del agent
@@ -196,6 +200,10 @@ class ScriptedDriver:
     async def startup(self, agent: UUID) -> frozenset[int]:
         del agent
         return frozenset()
+
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        del agent, publishing
+        return False
 
     async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:
         del agent

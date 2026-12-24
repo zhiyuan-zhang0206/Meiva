@@ -20,14 +20,19 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ValidationError
 
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.host.env.agent_slices import ModelOverrides
 from base.host.env.tests.configuration import model_overrides
+from base.lm.pricing import Unpriced
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.reading import UsageReading
+from base.lm.usage.recording import CallRecorder
 from base.log.tests.log_records import LogRecords
 from meiva_harness.lm.call import answer_text, extract_text, invoke_text
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.errors import build_refusal_reason
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -100,13 +105,7 @@ def test_invoke_text_logs_priced_chat_usage_with_source(
     llm = _FakeLLM(
         AIMessage(
             content="answer",
-            usage_metadata={
-                "input_tokens": 100,
-                "output_tokens": 10,
-                "total_tokens": 110,
-                "input_token_details": {"cache_read": 20},
-                "output_token_details": {"reasoning": 4},
-            },
+            additional_kwargs=reading_kwargs(UsageReading(100, 10, 4, cache_read=20)),
         ),
         model_name="deepseek-v4-pro",
     )
@@ -443,8 +442,8 @@ def test_invoke_response_attributes_usage_to_the_given_agent(
     """A daemon call made for an agent passes its id; the usage row carries it."""
     from meiva_harness.lm.call import invoke_response
 
-    usage: Any = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
-    llm = _FakeLLM(AIMessage(content="x", usage_metadata=usage), model_name="deepseek-v4-pro")
+    answer = AIMessage(content="x", additional_kwargs=reading_kwargs(UsageReading(10, 2)))
+    llm = _FakeLLM(answer, model_name="deepseek-v4-pro")
 
     invoke_response(
         llm,
@@ -462,3 +461,29 @@ def test_invoke_response_attributes_usage_to_the_given_agent(
     assert record["extra"]["agent_id"] == UUID(int=42)
     assert record["extra"]["source"] == "hierarchy.group"
     assert record["extra"]["usage_kind"] == "chat"
+
+
+def test_invoke_response_returns_an_answer_whose_usage_cannot_be_priced(
+    loguru_records: LogRecords, *, model_catalog: ModelCatalog
+) -> None:
+    from meiva_harness.lm.call import invoke_response
+
+    unreadable = Unpriced("bad_usage", "contradictory token counts")
+    answer = AIMessage(content="x", additional_kwargs=reading_kwargs(unreadable))
+    booked: list[CallUsage] = []
+
+    response = invoke_response(
+        _FakeLLM(answer, model_name="deepseek-v4-pro"),
+        [],
+        desc="d",
+        error_type=ValueError,
+        catalog=model_catalog.recording(CallRecorder(booked.append, _seeded_rng())),
+        now=_now,
+        rng=_seeded_rng(),
+    )
+
+    assert response is answer
+    [call] = booked
+    assert (call.tokens_in, call.tokens_out, call.cache_read, call.cost_usd) == (0, 0, None, None)
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["unpriced"], row["unpriced_cause"]) == (1, "bad_usage")

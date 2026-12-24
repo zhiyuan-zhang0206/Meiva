@@ -5,4 +5,4 @@ exports = ["provider.py"]
 "tests" = ["chat.py", "provider.py"]
 
 [purity]
-"chat.py" = "strict"
+"chat.py" = { mode = "off", why = "it builds the live clients of two protocols and has `usage_frames.py` replace their decode method, which logs" }

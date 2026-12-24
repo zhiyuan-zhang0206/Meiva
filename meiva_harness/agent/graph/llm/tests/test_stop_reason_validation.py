@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
 
+from base.lm.usage.reading import UsageReading
 from base.paths import meiva_home
 from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
 from meiva_harness.agent.llm.errors import (
@@ -12,6 +13,7 @@ from meiva_harness.agent.llm.errors import (
     LLMStreamUnexpectedStopReasonError,
 )
 from meiva_harness.lm.providers.registry import build_model_catalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 def test_validate_raises_on_max_tokens() -> None:
@@ -73,13 +75,13 @@ def test_gemini_max_tokens_truncated() -> None:
     msg = AIMessage(
         content="",
         response_metadata={"model_provider": "google_genai", "finish_reason": "MAX_TOKENS"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
     with pytest.raises(LLMStreamTruncatedError):
         validate_stop_reason(msg, catalog=build_model_catalog(home=meiva_home()))
 
 
-def test_assemble_final_message_end_turn_without_usage_metadata_raises_corrupted() -> None:
+def test_assemble_final_message_end_turn_without_usage_raises_corrupted() -> None:
     chunks = [
         AIMessageChunk(
             content="hello",
@@ -88,7 +90,7 @@ def test_assemble_final_message_end_turn_without_usage_metadata_raises_corrupted
     ]
     with pytest.raises(
         LLMStreamCorruptedError,
-        match=r"final_msg\.usage_metadata is None.*additional_kwargs=.*response_metadata=.*content_len=5.*tool_calls=0",
+        match=r"final_msg has no usage report.*additional_kwargs=.*response_metadata=.*content_len=5.*tool_calls=0",
     ) as exc_info:
         assemble_final_message(chunks, catalog=build_model_catalog(home=meiva_home()))
     assert isinstance(exc_info.value, FatalLLMStreamError)

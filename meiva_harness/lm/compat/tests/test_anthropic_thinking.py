@@ -1,46 +1,6 @@
-"""meiva_harness/lm/compat/anthropic_thinking.py — ThinkingTokensChatAnthropic preserves thinking_tokens.
-
-Verifies that the _make_message_chunk_from_anthropic_event override captures
-output_tokens_details.thinking_tokens from the message_delta stream event
-and adds it to usage_metadata.output_token_details.reasoning.
-"""
+"""What a claude model is sent of a history: no foreign thinking, no oversized image."""
 
 from __future__ import annotations
-
-from unittest.mock import MagicMock
-
-from langchain_core.messages import AIMessageChunk, UsageMetadata
-
-from meiva_harness.lm.compat.anthropic_thinking import retain_usage_details
-
-
-def _message_delta_event(*, thinking_tokens: int) -> MagicMock:
-    """Build a mock message_delta event carrying thinking_tokens."""
-    event = MagicMock()
-    event.type = "message_delta"
-    output_details = MagicMock()
-    output_details.thinking_tokens = thinking_tokens
-    event.usage.output_tokens_details = output_details
-    return event
-
-
-def test_message_delta_with_thinking_tokens_sets_reasoning():
-    """A message_delta event with thinking_tokens > 0 populates
-    output_token_details.reasoning on the returned chunk."""
-    event = _message_delta_event(thinking_tokens=1234)
-    msg = AIMessageChunk(
-        content=[],
-        usage_metadata=UsageMetadata(
-            input_tokens=100,
-            output_tokens=50,
-            total_tokens=150,
-        ),
-    )
-    retained = retain_usage_details(msg, event)
-    assert retained is msg and msg.usage_metadata is not None
-
-    details = msg.usage_metadata.get("output_token_details") or {}
-    assert details.get("reasoning") == 1234
 
 
 def test_sanitize_anthropic_messages_drops_foreign_thinking() -> None:

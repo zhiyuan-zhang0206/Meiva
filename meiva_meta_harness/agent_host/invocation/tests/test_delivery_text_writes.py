@@ -33,7 +33,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
-    RecordProfile,
+    TurnEvidencePlan,
     write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
@@ -250,12 +250,13 @@ def _project(viewer: _Viewer, turn: str, *steps: TimelineItem, reply: str) -> No
         _ = write_projection(
             conn,
             observation,
-            profile=RecordProfile("meiva", provider_home=Path(), workspace=Path()),
+            TurnEvidencePlan(
+                (*steps, _said("answer", reply)),
+                has_reply=True,
+                reply_mode="prefix" if reply.startswith("MEIVA_") else "naive",
+                reply_text=reply,
+            ),
             now=_AT,
-            work_steps=(*steps, _said("answer", reply)),
-            has_reply=True,
-            reply_mode="prefix" if reply.startswith("MEIVA_") else "naive",
-            reply_text=reply,
         )
 
 

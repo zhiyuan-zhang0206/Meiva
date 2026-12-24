@@ -7,6 +7,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage, Human
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.tests.langgraph_views import command_update
 from meiva.support.context.tests.agents import agent_uuid
@@ -18,6 +19,7 @@ from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.test_llm_helpers import make_runtime
 from meiva_harness.agent.messages import exec_output_message
 from meiva_harness.agent.state import AgentState
+from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.messages.kwargs import ExecStatus
 
 _NOW = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
@@ -39,11 +41,7 @@ def _reasoning_only(output_tokens: int) -> ScriptedModel:
                 AIMessageChunk(
                     content="",
                     response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-                    usage_metadata={
-                        "input_tokens": 10,
-                        "output_tokens": output_tokens,
-                        "total_tokens": 10 + output_tokens,
-                    },
+                    additional_kwargs=reading_kwargs(UsageReading(10, output_tokens)),
                 )
             ]
         ]

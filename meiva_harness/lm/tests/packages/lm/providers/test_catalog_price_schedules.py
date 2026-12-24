@@ -34,11 +34,13 @@ def test_haiku_5_5_whole_request_price_boundary_includes_cached_input() -> None:
             + 5_000 * (rates.cache_write_1h or 0)
             + 1_000 * rates.output
         ) / 1_000_000
-        assert quote(
+        priced = quote(
             "claude-haiku-5-5",
             total,
             1_000,
             CacheTokens(read=80_000, write_5m=5_000, write_1h=5_000),
             at=_FUTURE,
             prices=model_catalog.prices,
-        ) == CostQuote(cost_usd=expected, rates=rates)
+        )
+        assert isinstance(priced, CostQuote)
+        assert (priced.cost_usd, priced.rates) == (expected, rates)

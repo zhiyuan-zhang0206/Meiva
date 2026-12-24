@@ -51,7 +51,7 @@ Native vendor IDs such as MiMo UltraSpeed need no alias.
 
 Bindings offering Fast variants must supply `served_speed(metadata)`. It
 validates the actual response receipt as `InferenceSpeed`; missing or unknown
-receipts fail before accounting. An explicit Standard receipt selects the base
+receipts give None, and the call is booked unpriced. An explicit Standard receipt selects the base
 ID's rates. OpenAI Standard IDs explicitly send `service_tier="default"`, so
 project-level Fast defaults cannot silently change their pricing.
 The existing model API and picker derive both IDs and their prices from the

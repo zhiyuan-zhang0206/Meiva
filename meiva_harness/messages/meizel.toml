@@ -1,12 +1,14 @@
-exports = ["guard.py", "identity.py", "kwargs.py", "token_estimate.py"]
+exports = ["guard.py", "identity.py", "kwargs.py", "occupancy.py", "token_estimate.py"]
 
 [purity]
 "guard.py" = "strict"
 "identity.py" = "strict"
 "kwargs.py" = "strict"
+"occupancy.py" = "strict"
 "token_estimate.py" = "strict"
 
 [uses]
 "guard.py" = ["identity.py"]
 "identity.py" = ["kwargs.py"]
-"tests" = ["kwargs.py", "token_estimate.py"]
+"occupancy.py" = ["token_estimate.py"]
+"tests" = ["kwargs.py", "occupancy.py", "token_estimate.py"]

@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from typing import Protocol
+from typing import Literal, Protocol
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
@@ -14,6 +14,7 @@ __all__ = [
     "CostQuote",
     "ModelPrice",
     "Rates",
+    "Unpriced",
     "parse_catalog",
     "rates_at",
 ]
@@ -48,7 +49,22 @@ class Rates:
 class CostQuote:
     cost_usd: float
     rates: Rates
-    exact_usd: Decimal | None = field(default=None, compare=False, repr=False)
+    exact_usd: Decimal = field(compare=False, repr=False)
+
+
+type UnpricedCause = Literal[
+    "no_price", "no_cache_write_rate", "no_usage", "bad_usage", "unknown_service"
+]
+
+
+# meiva:note
+# Why one call has no cost. It takes the quote's place, so a reader cannot use the cost without
+# deciding what an unpriced call means to it. `detail` holds the reported figures or the fix.
+# meiva:link docs/decisions/llm/2026-12-24-pricing-answers-instead-of-raising.md
+@dataclass(frozen=True)
+class Unpriced:
+    cause: UnpricedCause
+    detail: str
 
 
 @dataclass(frozen=True)

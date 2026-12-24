@@ -2,6 +2,7 @@ exports = ["delivery_fixture.py", "record_projection.py"]
 
 [uses]
 "cli_process" = ["delivery_fixture.py"]
+"record_recovery" = ["delivery_fixture.py"]
 "test_delivery_text_writes.py" = ["delivery_fixture.py"]
 "test_external_host_projection.py" = ["record_projection.py"]
 "test_failed_starts.py" = ["delivery_fixture.py"]

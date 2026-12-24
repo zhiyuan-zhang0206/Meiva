@@ -36,9 +36,9 @@ from collections.abc import Mapping
 
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
-from langchain_openai import ChatOpenAI
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from meiva_harness.lm.compat.provider_sdks.openai_chat import OpenAIChat
 from meiva_harness.lm.content import ContentBlock, message_content
 
 
@@ -57,7 +57,7 @@ def _delta_of(chunk: Mapping[str, object]) -> dict[str, object]:
     return delta if is_object_dict(delta) else {}
 
 
-class ReasoningContentChatModel(ChatOpenAI):
+class ReasoningContentChatModel(OpenAIChat):
     """ChatOpenAI whose streaming surfaces a provider's `reasoning_content`."""
 
     def _convert_chunk_to_generation_chunk(

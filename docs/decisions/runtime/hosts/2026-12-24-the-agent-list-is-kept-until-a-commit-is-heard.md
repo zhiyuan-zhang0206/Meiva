@@ -30,8 +30,7 @@ On a Host with 1,143 Agents that deadline was missed again and again after a res
 
 The list does not see what another process writes to an `agent.db` while the Host runs. It shows that
 only after the Host's own next commit to that database, or a restart. So whatever the list shows is
-written by the Host, or while it is stopped. `usage_backfill` may run beside the Host: it changes only
-the usage ledger, which the list does not read.
+written by the Host, or while it is stopped.
 
 ## Alternatives rejected
 

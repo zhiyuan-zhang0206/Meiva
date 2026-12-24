@@ -33,7 +33,7 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     read_attachment_with_digest,
 )
 
-from .events import last_recorded_turn, read_projected_status
+from .events import read_projected_status, turn_to_read_from
 
 
 def inbox_watermark(conn: Connection) -> int:
@@ -181,7 +181,7 @@ def read_inbox_page(conn: Connection, body: BridgePull, lookup: SenderLookup | N
     return BridgePage(
         items=items,
         next_cursor=items[-1].inbox_id if len(ids) > body.limit else None,
-        last_turn_id=last_recorded_turn(conn, body.binding_id),
+        read_from_turn_id=turn_to_read_from(conn, body),
     )
 
 

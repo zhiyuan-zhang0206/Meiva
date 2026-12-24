@@ -6,6 +6,7 @@ from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AIMessageChunk, message_chunk_to_message
 
+from base.lm.usage.reading import UsageReading
 from base.log import logger
 from meiva_harness.agent.llm.errors import (
     LLMStreamCorruptedError,
@@ -14,6 +15,7 @@ from meiva_harness.agent.llm.errors import (
 )
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.reasoning import content_blocks
+from meiva_harness.lm.usage_reading import usage_of, usage_record
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
@@ -54,7 +56,8 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
     from meiva_harness.lm.compat.stop import StopCategory, classify_stop
 
     category, raw = classify_stop(final_msg, stops=catalog.stops)
-    output_tokens = (final_msg.usage_metadata or {}).get("output_tokens", 0)  # pyright: ignore[reportUnknownMemberType]
+    usage = usage_of(final_msg)
+    output_tokens = usage.tokens_out if isinstance(usage, UsageReading) else 0
     if category is StopCategory.CORRUPTED:
         raise LLMStreamCorruptedError(
             f"final_msg terminal reason missing (metadata keys={list((final_msg.response_metadata or {}).keys())!r}). "  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
@@ -88,7 +91,7 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
 # chunks whose langchain stubs remain untyped), repair missing `thinking` keys in place
 # (DeepSeek drift), validate the terminal stop reason first so an SSE stream cut off
 # before its terminal frame reports missing-terminal-reason diagnostics, and then reject a
-# missing `usage_metadata` on an otherwise normal terminal frame as `LLMStreamCorruptedError`.
+# missing usage report on an otherwise normal terminal frame as `LLMStreamCorruptedError`.
 # meiva:link meiva_harness/agent/graph/llm/docs/failures-and-retry.md
 def assemble_final_message(chunks: list[AIMessageChunk], *, catalog: ModelCatalog) -> AIMessage:
     accumulated = chunks[0]
@@ -98,13 +101,13 @@ def assemble_final_message(chunks: list[AIMessageChunk], *, catalog: ModelCatalo
     assert isinstance(final_msg, AIMessage)  # noqa: S101
     sanitize_thinking_blocks(final_msg)
     validate_stop_reason(final_msg, catalog=catalog)
-    if final_msg.usage_metadata is None:
+    if usage_record(final_msg) is None:
         ak_keys = list(final_msg.additional_kwargs.keys())  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
         rm_keys = list((final_msg.response_metadata or {}).keys())  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
         content_len = len(final_msg.content) if isinstance(final_msg.content, str) else -1  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
         tool_calls_len = len(final_msg.tool_calls)  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
         raise LLMStreamCorruptedError(
-            f"final_msg.usage_metadata is None — abnormal state (additional_kwargs={ak_keys}, "
+            f"final_msg has no usage report — abnormal state (additional_kwargs={ak_keys}, "
             f"response_metadata={rm_keys}, content_len={content_len}, tool_calls={tool_calls_len})"
         )
     return final_msg

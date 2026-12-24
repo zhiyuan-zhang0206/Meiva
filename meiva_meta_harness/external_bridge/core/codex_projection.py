@@ -7,7 +7,7 @@ import math
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from base.api_contracts.external_bridge.wire import BridgeArp, BridgeProjection
+from base.api_contracts.external_bridge.wire import BridgeArp, BridgeItemRef, BridgeProjection
 from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     HarnessCause,
@@ -185,6 +185,12 @@ def _tool_use_and_result(
     return use, result
 
 
+def _item_before(reading: CodexReading, view: TurnView) -> BridgeItemRef | None:
+    """What a new item of this turn follows. History can add to a turn after the next one began."""
+    last = next(reversed(view.items.values()), None)
+    return reading.newest if last is None else last.ref
+
+
 def _upsert_projection(
     reading: CodexReading,
     turn: str,
@@ -206,10 +212,13 @@ def _upsert_projection(
     projection = BridgeProjection(
         provider_turn_id=turn,
         provider_item_id=item_key,
+        follows=_item_before(reading, view) if prior is None else prior.follows,
         item=timeline,
         input_key=input_key,
     )
     view.items[item_key] = projection
+    if prior is None:
+        reading.newest = projection.ref
     reading.unsent.append(projection)
 
 

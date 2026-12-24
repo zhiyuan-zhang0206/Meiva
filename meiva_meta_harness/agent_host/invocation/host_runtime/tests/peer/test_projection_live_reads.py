@@ -14,7 +14,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
-    RecordProfile,
+    TurnEvidencePlan,
     write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import settle_without_record
@@ -58,11 +58,8 @@ def _record_turn(
         _ = write_projection(
             conn,
             observation,
-            profile=RecordProfile("claude_code"),
+            TurnEvidencePlan((), not failed, "naive", None if failed else reply_text),
             now=fixed_now(),
-            has_reply=not failed,
-            reply_mode="naive",
-            reply_text=None if failed else reply_text,
         )
 
 
@@ -121,6 +118,41 @@ async def test_published_reply_without_body_is_unavailable(tmp_path: Path) -> No
     assert await reader.read_latest_reply(AGENT) is None
 
 
+async def _handoff(reader: ProjectionReader) -> str:
+    transition = HarnessTransition(
+        from_harness=Harness.CLAUDE_CODE,
+        to_harness=Harness.CODEX,
+        reason="fixture switch",
+        decided_at=fixed_now(),
+    )
+    request = await prepare_handoff(reader, AGENT, transition, None)
+    assert request.payload_json is not None
+    return request.payload_json
+
+
+async def test_a_switch_leaves_out_a_reply_that_cannot_be_read_and_says_so(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    reader = ProjectionReader(writes, now=fixed_now)
+    for name in ("first", "second"):
+        inbox_id = submit_chat(writes, f"{name} question")
+        _record_turn(writes, name, inbox_id, reply_text=f"{name} answer")
+    assert "could not be read" not in await _handoff(reader)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute(
+            """UPDATE timeline_items SET meta_json = '{"reply_mode": "unknown"}' """
+            "WHERE payload = 'second answer'"
+        )
+
+    payload = await _handoff(reader)
+
+    assert "Human: first question\\nVisible reply: first answer" in payload
+    assert "Human: second question" in payload
+    assert "second answer" not in payload
+    assert "1 timeline row could not be read and is left out" in payload
+    # The previous reply that the next session is told of comes from the same rows.
+    assert await reader.read_latest_reply(AGENT) == "first answer"
+
+
 @pytest.mark.parametrize("running", [False, True])
 async def test_handoff_counts_only_pending_inputs_and_excludes_autonomous_replies(
     tmp_path: Path,
@@ -142,18 +174,7 @@ async def test_handoff_counts_only_pending_inputs_and_excludes_autonomous_replie
         running_inputs=lambda _agent: (pending,) if running else (),
         now=fixed_now,
     )
-    request = await prepare_handoff(
-        reader,
-        AGENT,
-        HarnessTransition(
-            from_harness=Harness.CLAUDE_CODE,
-            to_harness=Harness.CODEX,
-            reason="fixture switch",
-            decided_at=fixed_now(),
-        ),
-        None,
-    )
-    assert request.payload_json is not None
-    assert f"Unprocessed inbox: {0 if running else 1}." in request.payload_json
-    assert "Visible reply: Projected reply" in request.payload_json
-    assert "waiting input" not in request.payload_json
+    payload = await _handoff(reader)
+    assert f"Unprocessed inbox: {0 if running else 1}." in payload
+    assert "Visible reply: Projected reply" in payload
+    assert "waiting input" not in payload

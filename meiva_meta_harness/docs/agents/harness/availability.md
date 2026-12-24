@@ -62,7 +62,7 @@ returns empty, the row degrades to `unknown` with the catalogue failure appended
 to `reason`. Neither path starts a turn or spends model quota, and a sign-in or
 model list nobody can prove stays `unknown` rather than an invented answer. A probed model the catalog has no price for is not
 reported at probe time (the probe lists what a CLI offers, not what ran); a call the
-catalog cannot price raises `llm_usage_unpriced`. When
+catalog cannot price logs `llm_usage_unpriced`. When
 PATH misses a user-level install the probe still looks in the conventional bin
 directories, because an agent process starts without the interactive shell
 profile; `on_path=false` says that is how the executable was found.

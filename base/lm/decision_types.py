@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, TypeGuard
 
+from base.lm.pricing import Unpriced
 from base.lm.provider_keys import ProviderKeys
 
 TRUE = "true"
@@ -134,10 +135,11 @@ class Decision:
 
 @dataclass(frozen=True)
 class DecisionResult:
-    """What a binding returns: the decisions and the input tokens the provider billed."""
+    """What a binding returns: the decisions and the input tokens the provider billed, or why the
+    response does not say."""
 
     decisions: Mapping[str, Decision]
-    input_tokens: int
+    input_tokens: int | Unpriced
 
 
 @dataclass(frozen=True)
@@ -220,11 +222,11 @@ class DecisionRequestError(DecisionError):
 class DecisionResponseError(DecisionError):
     """The provider answered with a malformed or inconsistent response.
 
-    ``input_tokens`` is the billed count when the response carried one before it proved bad, so
-    the call is still accounted.
+    ``input_tokens`` is what an answered call reported as billed before it proved bad, so the call is
+    still accounted; None when the provider gave no answer to bill.
     """
 
-    def __init__(self, message: str, *, input_tokens: int | None = None) -> None:
+    def __init__(self, message: str, *, input_tokens: int | Unpriced | None = None) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
 

@@ -340,3 +340,29 @@ def test_a_started_tool_runs_in_the_row_after_its_own_call() -> None:
     last = _projections(list(reading.unsent))[-1]
     assert (last.provider_item_id, last.item.activity_pending) == ("one:output", None)
     assert "done" in last.item.payload
+
+    frame("three", "started", status="inProgress")
+    project_frame(
+        reading,
+        ("item/started", {"turnId": "t2", "item": {"type": "reasoning", "id": "four"}}),
+        thread_id="thread-proj",
+        clock=lambda: 1_700_000_020.0,
+    )
+    # History can still add to a turn after the next one began.
+    frame("five", "started", status="inProgress")
+    # An update says again what the item followed when it was new.
+    assert [
+        (row.provider_item_id, None if row.follows is None else row.follows.provider_item_id)
+        for row in _projections(list(reading.unsent))
+    ] == [
+        ("one:call", None),
+        ("one:output", "one:call"),
+        ("two:call", "one:output"),
+        ("two:output", "two:call"),
+        ("one:output", "one:call"),
+        ("three:call", "two:output"),
+        ("three:output", "three:call"),
+        ("four", "three:output"),
+        ("five:call", "three:output"),
+        ("five:output", "five:call"),
+    ]

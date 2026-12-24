@@ -7,15 +7,16 @@ from datetime import datetime
 from uuid import UUID
 
 from base.api_contracts.harness.arp.jsonl import CallUsage
-from base.lm.pricing import PriceBook, quote
+from base.lm.pricing import PriceBook, Unpriced, quote
 from base.lm.usage.recording import CallRecorder
+from base.lm.usage.unpriced import unpriced_fields, warn_unpriced
 from base.log import logger
 from base.telemetry import ambient_agent_id
 
 
 def log_decision_usage(
     model: str,
-    input_tokens: int,
+    input_tokens: int | Unpriced,
     *,
     latency_ms: float,
     usage_kind: str,
@@ -25,10 +26,15 @@ def log_decision_usage(
     recorder: CallRecorder | None,
     now: datetime,
 ) -> None:
-    priced = quote(model, input_tokens, 0, at=now, prices=prices)
+    if isinstance(input_tokens, Unpriced):
+        tokens_in, priced = 0, input_tokens
+    else:
+        tokens_in, priced = input_tokens, quote(model, input_tokens, 0, at=now, prices=prices)
+    if isinstance(priced, Unpriced):
+        warn_unpriced(model, priced, agent_id=for_agent_id)
     fields: dict[str, object] = (
-        {"unpriced": 1}
-        if priced is None
+        unpriced_fields(priced)
+        if isinstance(priced, Unpriced)
         else {
             "cost_usd": priced.cost_usd,
             "price_miss": priced.rates.cache_miss,
@@ -47,7 +53,7 @@ def log_decision_usage(
         "[llm usage] in={in_total}  out={out_total} reason={reasoning}",
         event="llm_usage",
         model=model,
-        in_total=input_tokens,
+        in_total=tokens_in,
         out_total=0,
         reasoning=0,
         calls=1,
@@ -63,13 +69,13 @@ def log_decision_usage(
                 inbox_id=None,
                 occurred_at=now,
                 model=model,
-                tokens_in=input_tokens,
+                tokens_in=tokens_in,
                 tokens_out=0,
                 tokens_reasoning=0,
                 cache_read=None,
                 cache_write_5m=0,
                 cache_write_1h=0,
                 cache_write_30m=0,
-                cost_usd=None if priced is None else priced.cost_usd,
+                cost_usd=None if isinstance(priced, Unpriced) else priced.cost_usd,
             )
         )

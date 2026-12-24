@@ -247,12 +247,20 @@ def test_embed_malformed_response_raises() -> None:
         _provider(transport=fake).embed_batch(["hello"])
 
 
-# meiva:note
-# A usage block that is not an object is an EmbeddingAPIError at billing, not a pydantic error.
-def test_embed_malformed_usage_raises() -> None:
-    fake = AsyncClient(response_body={"usageMetadata": "nope"})
-    with pytest.raises(EmbeddingAPIError, match="malformed"):
-        _provider(transport=fake).embed_batch(["hello"])
+@pytest.mark.parametrize(
+    "usage", ["nope", {"promptTokenCount": "many"}, {"promptTokenCount": -1}, {}, None]
+)
+def test_unreadable_usage_keeps_the_vectors(
+    usage: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = AsyncClient(
+        response_body={"embeddings": [{"values": [1.0] * DIM}], "usageMetadata": usage}
+    )
+    with caplog.at_level("INFO"):
+        assert _provider(transport=fake).embed_batch(["hello"]).shape == (1, DIM)
+    [line] = [record for record in caplog.records if "embedded texts=1" in record.message]
+    assert line.levelname == "WARNING"
+    assert repr(usage) in line.message
 
 
 def test_sync_embed_rejects_running_loop() -> None:

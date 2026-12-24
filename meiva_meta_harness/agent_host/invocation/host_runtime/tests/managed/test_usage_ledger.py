@@ -32,6 +32,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
+from base.lm.usage.reading import UsageReading
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
@@ -65,16 +66,16 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysisKey,
     load_record_analysis,
 )
-from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
+from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import (
+    RecordedCall,
+    RecordHome,
+)
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
-    price_usage_row,
+    price_recorded_call,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
-from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
-    read_projected_turn,
-)
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
@@ -150,28 +151,24 @@ async def _project(
 
 def _sample_window_rows(prices: PriceBook) -> list[HostUsageRow]:
     return [
-        price_usage_row(
-            call_id="c-30m-sub",
-            turn_inbox_id=1,
-            occurred_at=_NOW - timedelta(minutes=30),
-            source="claude_code",
-            raw_model="claude-sonnet-5-5",
-            calls=1,
-            tokens_in=10_000,
-            tokens_out=1_000,
-            tokens_reasoning=0,
-            cache_read=8_000,
-            cache_write_5m=0,
-            cache_write_1h=0,
-            cache_write_30m=0,
+        price_recorded_call(
+            RecordedCall(
+                "claude_code",
+                "c-30m-sub",
+                _NOW - timedelta(minutes=30),
+                "claude-sonnet-5-5",
+                UsageReading(10_000, 1_000, 0, 8_000),
+            ),
+            fallback_model=None,
+            now=_NOW,
             prices=prices,
         ),
-        price_usage_row(
+        HostUsageRow(
             call_id="c-3h-api",
             turn_inbox_id=2,
             occurred_at=_NOW - timedelta(hours=3),
-            source="meiva",
-            raw_model="gpt-6-sol",
+            billing_mode="api",
+            model="gpt-6-sol",
             calls=1,
             tokens_in=5_000,
             tokens_out=500,
@@ -180,38 +177,30 @@ def _sample_window_rows(prices: PriceBook) -> list[HostUsageRow]:
             cache_write_5m=0,
             cache_write_1h=0,
             cache_write_30m=0,
+            cost_usd=0.0205,
+        ),
+        price_recorded_call(
+            RecordedCall(
+                "antigravity",
+                "c-12h-unpriced-sub",
+                _NOW - timedelta(hours=12),
+                "unknown-future-model",
+                UsageReading(2_000, 200, 0, None),
+            ),
+            fallback_model=None,
+            now=_NOW,
             prices=prices,
         ),
-        price_usage_row(
-            call_id="c-12h-unpriced-sub",
-            turn_inbox_id=3,
-            occurred_at=_NOW - timedelta(hours=12),
-            source="antigravity",
-            raw_model="unknown-future-model",
-            calls=1,
-            tokens_in=2_000,
-            tokens_out=200,
-            tokens_reasoning=0,
-            cache_read=None,
-            cache_write_5m=0,
-            cache_write_1h=0,
-            cache_write_30m=0,
-            prices=prices,
-        ),
-        price_usage_row(
-            call_id="c-3d-sub",
-            turn_inbox_id=4,
-            occurred_at=_NOW - timedelta(days=3),
-            source="codex",
-            raw_model="gpt-6-sol",
-            calls=1,
-            tokens_in=4_000,
-            tokens_out=400,
-            tokens_reasoning=50,
-            cache_read=2_000,
-            cache_write_5m=0,
-            cache_write_1h=0,
-            cache_write_30m=0,
+        price_recorded_call(
+            RecordedCall(
+                "codex",
+                "c-3d-sub",
+                _NOW - timedelta(days=3),
+                "gpt-6-sol",
+                UsageReading(4_000, 400, 50, 2_000),
+            ),
+            fallback_model=None,
+            now=_NOW,
             prices=prices,
         ),
         HostUsageRow(
@@ -229,7 +218,6 @@ def _sample_window_rows(prices: PriceBook) -> list[HostUsageRow]:
             cache_write_1h=0,
             cache_write_30m=0,
             cost_usd=None,
-            priced=False,
         ),
     ]
 
@@ -856,52 +844,6 @@ async def test_a_record_that_grows_during_projection_is_no_fault(
     after = await read(lambda: None)
     assert not after.gaps and [turn.observation.input_keys for turn in after.turns] == [(second,)]
     assert not (await read(lambda: None)).turns
-
-
-async def test_unreadable_turn_evidence_records_a_gap_and_a_later_read_commits(
-    tmp_path: Path,
-) -> None:
-    writes = _build_node(tmp_path / "host")
-    key = _inbox_key(writes, "hello")
-    provider_home = tmp_path / "agy"
-    _write_agy_replay(transcript_paths(_SESSION, home=provider_home)[0], (key,))
-    profile = RecordProfile("antigravity", provider_home)
-    source = ExternalRecordSource("antigravity", provider_home)
-    scan = scan_external_record(source, _SESSION, (key,), now=_NOW)
-    (observed,) = scan.turns
-
-    def unreadable(_key: RecordAnalysisKey, _inputs: Sequence[str]) -> RecordAnalysis | None:
-        raise OSError("unreadable work row")
-
-    async def record(analyses: RecordAnalysisBatch) -> ObservationCommit:
-        return await record_observations(
-            writes,
-            clock_at(_NOW),
-            lambda _agent, _: profile,
-            _AGENT,
-            scan.turns,
-            (),
-            analyses=analyses,
-        )
-
-    def stored() -> tuple[bool, list[str]]:
-        with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
-            refs: list[tuple[str]] = conn.execute(
-                "SELECT json_extract(meta_json, '$.source_ref') FROM timeline_items "
-                "WHERE source = 'projection_gap'"
-            ).fetchall()
-            return (
-                read_projected_turn(conn, observed.turn_key) is not None,
-                [source_ref for (source_ref,) in refs],
-            )
-
-    failed = await record(RecordAnalysisBatch(unreadable))
-    assert not failed.turns
-    assert [gap.detail for gap in failed.gaps] == ["OSError: unreadable work row"]
-    assert stored() == (False, [f"record:{observed.turn_key}"])
-
-    assert not (await record(RecordAnalysisBatch(load_record_analysis))).gaps
-    assert stored()[0]
 
 
 def test_recorded_user_sends_are_kept_across_host_starts(tmp_path: Path) -> None:

@@ -13,7 +13,7 @@ import httpx
 import numpy as np
 
 from base.api_contracts.harness.model.embedding_space import GEMINI_FINGERPRINT, GEMINI_NAME
-from base.embeddings.gemini import DIM, ENDPOINT, MODEL_ID, billing_tokens, embed_async
+from base.embeddings.gemini import DIM, ENDPOINT, MODEL_ID, embed_async
 from base.embeddings.sync_call import run_sync
 
 __all__ = ["DIM", "ENDPOINT", "MODEL_ID", "GeminiEmbeddingProvider"]
@@ -47,16 +47,7 @@ class GeminiEmbeddingProvider:
 
     def embed_batch(self, texts: list[str]) -> np.ndarray:
         """Batch embed markdown file contents for indexing. (N, DIM) float32."""
-
-        def log_tokens(body: object) -> None:
-            _log.info(
-                "[indexer] embedded texts=%d tokens=%d model=%s",
-                len(texts),
-                billing_tokens(body),
-                MODEL_ID,
-            )
-
-        return run_sync(
+        embedded = run_sync(
             lambda: embed_async(
                 texts,
                 task_type="RETRIEVAL_DOCUMENT",
@@ -64,6 +55,20 @@ class GeminiEmbeddingProvider:
                 api_key=self._api_key,
                 endpoint=self._endpoint,
                 transport=self._transport,
-                on_success=log_tokens,
             )
         )
+        if embedded.tokens is None:
+            _log.warning(
+                "[indexer] embedded texts=%d tokens unknown, reported usage %r model=%s",
+                len(texts),
+                embedded.usage,
+                MODEL_ID,
+            )
+        else:
+            _log.info(
+                "[indexer] embedded texts=%d tokens=%d model=%s",
+                len(texts),
+                embedded.tokens,
+                MODEL_ID,
+            )
+        return embedded.vectors

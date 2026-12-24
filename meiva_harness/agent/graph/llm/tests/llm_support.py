@@ -20,6 +20,7 @@ from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.json_values import is_object_list
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity
@@ -27,6 +28,7 @@ from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph.llm.goto import LlmGoto
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 # meiva:note
 # One step of a scripted try: a chunk to stream, an error to raise, seconds to sleep, "hang" to stop answering for good, or "echo" to stream the tools bound and the messages shown as one chunk.
@@ -39,11 +41,7 @@ def end_turn_chunk(text: str = "ok", *, output_tokens: int = 1) -> AIMessageChun
     return AIMessageChunk(
         content=text,
         response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-        usage_metadata={
-            "input_tokens": 1,
-            "output_tokens": output_tokens,
-            "total_tokens": 1 + output_tokens,
-        },
+        additional_kwargs=reading_kwargs(UsageReading(1, output_tokens)),
     )
 
 
@@ -57,7 +55,7 @@ def tool_call_chunk(name: str = "execute_code") -> AIMessageChunk:
         tool_call_chunks=[
             {"name": name, "args": '{"code": "print(1)"}', "id": "call_1", "index": 0}
         ],
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
 
 

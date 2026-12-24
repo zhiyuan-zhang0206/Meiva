@@ -85,16 +85,6 @@ def _object(value: object, what: str) -> dict[str, object]:
     return value
 
 
-def input_tokens(body: Mapping[str, object]) -> int:
-    usage = body.get("usage")
-    tokens = usage.get("total_input_tokens") if _is_str_dict(usage) else None
-    if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < 0:
-        raise DecisionResponseError(
-            "Gemini Decisions response carries no valid usage.total_input_tokens"
-        )
-    return tokens
-
-
 def _number(value: object, what: str) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise DecisionResponseError(f"Gemini Decisions response: {what} is not a number: {value!r}")

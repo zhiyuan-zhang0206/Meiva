@@ -21,10 +21,12 @@ from pydantic import Field
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.lm.system_note import has_standing_context
+from base.lm.usage.reading import UsageReading
 from meiva_harness.agent.graph.hooks.compact import (
     COMPACT_MIN_SUMMARY_CHARS,
     COMPACTION_INSTRUCTION,
 )
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 class ScriptedHarnessModel(FakeMessagesListChatModel):
@@ -70,7 +72,7 @@ def _response(text: str) -> AIMessageChunk:
     return AIMessageChunk(
         content=f"{DISPLAY_TO_USER}\n{text}",
         response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
 
 
@@ -124,7 +126,7 @@ def _execute_code(code: str) -> AIMessageChunk:
             {"name": "execute_code", "args": {"code": code}, "id": "call-0", "type": "tool_call"}
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
 
 
@@ -186,8 +188,8 @@ def make_self_compacting_model(model: str, *, agent_id: UUID | None = None) -> C
 # before the next call.
 def make_auto_compacted_model(model: str, *, agent_id: UUID | None = None) -> CompactedModel:
     _ = model, agent_id
-    full = {"input_tokens": 100_000_000, "output_tokens": 1, "total_tokens": 100_000_001}
-    step = _execute_code("print('worked')").model_copy(update={"usage_metadata": full})
+    full = reading_kwargs(UsageReading(100_000_000, 1))
+    step = _execute_code("print('worked')").model_copy(update={"additional_kwargs": full})
     return _compacted_model(step)
 
 
@@ -268,7 +270,7 @@ def _code_step(call_id: str, code: str, **more: str) -> AIMessageChunk:
             for i, (name, args) in enumerate(calls.items(), start=1)
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
 
 
@@ -333,7 +335,7 @@ def make_identity_probe_model(model: str, *, agent_id: UUID | None = None) -> Sc
             }
         ],
         response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-        usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        additional_kwargs=reading_kwargs(UsageReading(1, 1)),
     )
     return ScriptedHarnessModel(responses=[call, _response("Meiva harness reply")])
 

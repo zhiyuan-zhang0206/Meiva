@@ -23,6 +23,7 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.usage.reading import UsageReading
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home, resolve_meiva_home
 from base.tests.langgraph_views import command_update, update_messages
@@ -43,6 +44,7 @@ from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYP
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
+from meiva_harness.lm.usage_reading import reading_kwargs
 
 
 # meiva:note
@@ -177,7 +179,7 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
         generation=AIMessageChunk(
             content="MEIVA_DISPLAY_TO_USER\nresumed ordinary work",
             response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-            usage_metadata={"input_tokens": 500, "output_tokens": 5, "total_tokens": 505},
+            additional_kwargs=reading_kwargs(UsageReading(500, 5)),
         ),
     )
     tid = _TID

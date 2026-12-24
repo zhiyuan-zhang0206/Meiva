@@ -11,9 +11,12 @@ from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.env.agent_slices import ModelOverrides
+from base.lm.pricing import Unpriced
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
+from meiva_harness.lm.usage_reading import usage_of
 
 
 class Replies(BaseModel):
@@ -117,12 +120,39 @@ async def test_native_schema_output_uses_responses_and_preserves_model_settings_
     assert result["parsing_error"] is None
     raw = result["raw"]
     assert isinstance(raw, AIMessage)
-    assert raw.usage_metadata is not None
-    assert raw.usage_metadata.get("input_token_details", {}).get("cache_read") == 4
-    assert raw.usage_metadata.get("output_token_details", {}).get("reasoning") == 2
+    assert usage_of(raw) == UsageReading(10, 8, 2, cache_read=4)
     assert isinstance(model, ChatAnthropic)
     assert model.default_request_timeout == 20
     assert model.anthropic_api_url == "https://api.deepseek.com/anthropic"
+
+
+async def test_structured_output_outlives_a_usage_report_that_cannot_be_read(
+    captured_requests: tuple[list[httpx.Request], httpx.AsyncClient], model_catalog: ModelCatalog
+) -> None:
+    _, serving = captured_requests
+
+    async def send(request: httpx.Request) -> httpx.Response:
+        answer = (await serving.send(request)).json()
+        return httpx.Response(200, request=request, json={**answer, "usage": {"total_tokens": 18}})
+
+    model = build_chat_model(
+        "deepseek-flash",
+        catalog=model_catalog,
+        keys=inert_keys(model_catalog),
+        llm_override="",
+        overrides=ModelOverrides.from_pins({}),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        result = await model.with_structured_output(
+            Replies.model_json_schema(),
+            method="json_schema",
+            include_raw=True,
+            http_async_client=client,
+        ).ainvoke("Choose A, B, C, or D.")
+
+    assert isinstance(result, dict)
+    assert result["parsed"] == {"suggestions": ["Use A.", "Use B.", "Use C.", "Use D."]}
+    assert isinstance(usage_of(result["raw"]), Unpriced)
 
 
 def test_ordinary_chat_keeps_the_anthropic_transport(model_catalog: ModelCatalog) -> None:

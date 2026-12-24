@@ -39,12 +39,18 @@ renders a `System notice` (`Info`) card whose expanded body strips `status:`;
 any other source renders a plain `Note` (`Info`) card with its payload.
 
 The Host writes a turn status note when a turn does not complete
-(`meiva_meta_harness/agent_host/invocation/settlement/projection_store.py`). Its
+(`meiva_meta_harness/agent_host/invocation/settlement/turn_rows.py`). Its
 `source` is classified before the payload: `status:interrupted` renders the
 `Interrupted` (`Hand`) lifecycle card, and `status:failed` renders the `Error`
 card. A `status:failed` note says why the user got no answer and what to do about it, so
 `classifyItem` makes it primary: its card stands in the conversation between Work Blocks and
 starts expanded.
+
+The Host also writes a `status:failed` note where something is missing: a turn, a Bridge item or a
+notice that the timeline refused
+(`meiva_meta_harness/agent_host/invocation/settlement/timeline_display.py`). Once the missing part
+is shown, the note gets the source `now_shown`, and `isSilentMarker` hides it. The row itself stays,
+because the change feed cannot tell a client to drop one.
 
 The source `harness_switch` marks a harness epoch's start. It is
 classified by source before the `NoteTag` check, so it renders whether or not the
