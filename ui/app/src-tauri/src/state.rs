@@ -1,6 +1,7 @@
 //! App state shared between the Tauri commands and the window plumbing.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::settings::Settings;
@@ -13,6 +14,8 @@ pub struct AppState {
     /// Session-only endpoints adopted when the configured ones stopped answering;
     /// never persisted, dropped as soon as the settings change.
     failover: Mutex<Option<Endpoints>>,
+    /// Numbers the connection attempts. Only the newest may move the window.
+    attempt: AtomicU64,
 }
 
 impl AppState {
@@ -21,6 +24,7 @@ impl AppState {
             config_dir,
             settings: Mutex::new(settings),
             failover: Mutex::new(None),
+            attempt: AtomicU64::new(0),
         }
     }
 
@@ -43,7 +47,18 @@ impl AppState {
         next.save(&self.config_dir)?;
         *self.settings.lock().expect("settings lock") = next;
         *self.failover.lock().expect("failover lock") = None;
+        self.begin_attempt();
         Ok(())
+    }
+
+    /// Supersede every earlier connection attempt and number the new one.
+    pub fn begin_attempt(&self) -> u64 {
+        self.attempt.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Whether nothing has superseded `attempt`.
+    pub fn is_current_attempt(&self, attempt: u64) -> bool {
+        self.attempt.load(Ordering::SeqCst) == attempt
     }
 
     /// Serve `adopted` instead of the configured endpoints until the settings change.
@@ -57,6 +72,20 @@ mod tests {
     use super::AppState;
     use crate::settings::Settings;
     use crate::urls::{self, Endpoints};
+
+    #[test]
+    fn a_connection_attempt_is_superseded_by_a_retry_or_a_save() {
+        let dir = std::env::temp_dir().join("meiva-app-state-attempt");
+        let state = AppState::new(dir.clone(), Settings::default());
+        let first = state.begin_attempt();
+        let retry = state.begin_attempt();
+        assert!(!state.is_current_attempt(first));
+        assert!(state.is_current_attempt(retry));
+
+        state.update(Settings::default()).expect("save");
+        assert!(!state.is_current_attempt(retry));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn adopted_failover_overrides_endpoints_until_settings_change() {

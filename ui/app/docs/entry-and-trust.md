@@ -40,8 +40,10 @@ through the same-origin session gate.
 The onboarding page shows Connecting while the native settings command runs.
 Android checks a submitted token and stores it in Keystore after native login
 succeeds. Rust saves the normalized settings and opens the console once when
-the connection is ready. Android reuses its webview, and desktop rebuilds its
-window. The primary HTTP probe takes at most four seconds, followed by bounded
+the connection is ready. Both platforms keep their one window: every entry
+attempt loads the bundled Connecting screen in it, then the console, and only the
+newest attempt may move the window. Each bundled screen loads as a new document,
+so it reads the current settings. The primary HTTP probe takes at most four seconds, followed by bounded
 alternate-route probes. A failure opens the bundled screen with the reason,
 every address that was tried, and a Retry button for another attempt. When a
 desktop app tried only this computer, it opens the onboarding page instead and

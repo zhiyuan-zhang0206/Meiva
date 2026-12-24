@@ -27,8 +27,8 @@ pub fn show_main_window(app: &AppHandle) {
             let _ = window.show();
             let _ = window.set_focus();
         }
-        // The window is only ever absent if a rebuild failed; recreate it
-        // rather than leaving the tray icon controlling nothing.
+        // Absent only if creating it failed; try again rather than leaving
+        // the tray icon controlling nothing.
         None => window::open_entry(app),
     }
 }

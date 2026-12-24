@@ -1,9 +1,11 @@
 //! The main window: what it loads, what it may navigate to, and what happens
 //! when the gate is not there.
 //!
-//! The app owns exactly one window. Desktop can rebuild it when settings change.
-//! Android reuses its webview because rebuilding breaks its IPC channel.
+//! The app owns exactly one window: created when absent and reused from then on.
+//! It cannot be replaced in place. `destroy()` only queues the removal, so a
+//! rebuild under the same label fails, and on Android it breaks the IPC channel.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::blocking::Client;
@@ -32,43 +34,48 @@ pub fn open_entry(app: &AppHandle) {
 }
 
 pub fn open_saved_entry(app: &AppHandle, reuse_session: bool) {
-    let settings = app.state::<AppState>().settings();
+    let state = app.state::<AppState>();
+    let attempt = state.begin_attempt();
+    let settings = state.settings();
     let endpoints = urls::resolve_checked(&settings, cfg!(target_os = "android"));
-    #[cfg(target_os = "android")]
-    if let (Some(window), Some(endpoints)) =
-        (app.get_webview_window(MAIN_WINDOW), endpoints.clone())
-    {
-        connect_entry(app.clone(), window, settings, endpoints, reuse_session);
-        return;
-    }
-
-    if let Some(existing) = app.get_webview_window(MAIN_WINDOW) {
-        // Closing on desktop hides the window to the tray.
-        let _ = existing.destroy();
-    }
-
-    let target = if endpoints.is_some() {
+    let screen = if endpoints.is_some() {
         CONNECTING_PAGE
     } else {
         SETUP_PAGE
     };
-    let window = match build(app, WebviewUrl::App(target.into())) {
-        Ok(window) => window,
-        Err(err) => {
-            log::error!("could not create the main window: {err}");
-            return;
+    let window = match app.get_webview_window(MAIN_WINDOW) {
+        Some(window) => {
+            navigate_to_page(&window, screen);
+            window
         }
+        None => match build(app, WebviewUrl::App(screen.into())) {
+            Ok(window) => {
+                #[cfg(desktop)]
+                crate::desktop::attach_window_behavior(&window);
+                window
+            }
+            Err(err) => {
+                log::error!("could not create the main window: {err}");
+                return;
+            }
+        },
     };
-    #[cfg(desktop)]
-    crate::desktop::attach_window_behavior(&window);
     if let Some(endpoints) = endpoints {
-        connect_entry(app.clone(), window, settings, endpoints, reuse_session);
+        connect_entry(
+            app.clone(),
+            window,
+            attempt,
+            settings,
+            endpoints,
+            reuse_session,
+        );
     }
 }
 
 fn connect_entry(
     app: AppHandle,
     window: WebviewWindow,
+    attempt: u64,
     settings: Settings,
     primary: Endpoints,
     reuse_session: bool,
@@ -91,7 +98,7 @@ fn connect_entry(
         .await
         .unwrap_or_else(|_| Err(FailurePage::Unreachable.url(EntryFailure::Http)));
         let state = app.state::<AppState>();
-        if state.settings() != settings {
+        if !state.is_current_attempt(attempt) {
             return;
         }
         let Route { entry, login } = match available {
@@ -104,7 +111,7 @@ fn connect_entry(
         if login {
             login_at_entry(&app, &window, &settings, &entry).await;
         }
-        if state.settings() != settings {
+        if !state.is_current_attempt(attempt) {
             return;
         }
         state.adopt_failover(entry.clone());
@@ -324,7 +331,11 @@ fn capability_identifier(origin: &str) -> String {
 /// Navigate the existing window to the app-owned settings page.
 pub fn open_settings(app: &AppHandle) {
     match app.get_webview_window(MAIN_WINDOW) {
-        Some(window) => navigate_to_page(&window, SETUP_PAGE),
+        Some(window) => {
+            // A connection still in flight must not pull the user off this screen.
+            app.state::<AppState>().begin_attempt();
+            navigate_to_page(&window, SETUP_PAGE);
+        }
         None => open_entry(app),
     }
 }
@@ -432,19 +443,31 @@ impl FailurePage {
     }
 }
 
-/// Navigate to one of the bundled screens, whose origin differs per platform.
+/// Load one of the bundled screens as a new document.
 fn navigate_to_page(window: &WebviewWindow, page: &str) {
+    static LOADS: AtomicU64 = AtomicU64::new(0);
+    match screen_url(page, LOADS.fetch_add(1, Ordering::Relaxed)) {
+        Ok(url) => {
+            if let Err(err) = window.navigate(url) {
+                log::error!("could not open {page}: {err}");
+            }
+        }
+        Err(err) => log::error!("could not build the {page} URL: {err}"),
+    }
+}
+
+/// The address of a bundled screen, whose origin differs per platform. `load` goes into the query:
+/// a webview treats an address that differs only in its fragment as the same document, and the
+/// screen would keep the settings and controls it was left with.
+fn screen_url(page: &str, load: u64) -> Result<Url, <Url as std::str::FromStr>::Err> {
     let base = if cfg!(target_os = "android") {
         "http://tauri.localhost/"
     } else {
         "tauri://localhost/"
     };
-    match Url::parse(&format!("{base}{page}")) {
-        Ok(url) => {
-            let _ = window.navigate(url);
-        }
-        Err(err) => log::error!("could not build the {page} URL: {err}"),
-    }
+    let mut url = Url::parse(&format!("{base}{page}"))?;
+    url.query_pairs_mut().append_pair("load", &load.to_string());
+    Ok(url)
 }
 
 #[cfg(test)]
@@ -456,7 +479,7 @@ mod route_tests {
 
     use tauri::Url;
 
-    use super::{choose_route, EntryFailure, FailurePage, Route};
+    use super::{choose_route, screen_url, EntryFailure, FailurePage, Route};
     use crate::urls::Endpoints;
 
     const TOKEN: &str = "fixture-access-token-aaaaaaaaaaaaaaaaaaaa";
@@ -600,6 +623,24 @@ mod route_tests {
             FailurePage::of(&local, &[], true).url(EntryFailure::UpdateWindow),
             "index.html?reason=update-window#unreachable"
         );
+    }
+
+    #[test]
+    fn each_bundled_screen_loads_as_a_new_document() {
+        let document = |page: &str, load| {
+            let mut url = screen_url(page, load).expect("screen URL");
+            url.set_fragment(None);
+            url
+        };
+        assert_ne!(
+            document("index.html#connecting", 0),
+            document("index.html#setup", 1)
+        );
+        let failed = screen_url("index.html?reason=http#unreachable", 2).expect("screen URL");
+        assert_eq!(failed.fragment(), Some("unreachable"));
+        assert!(failed
+            .query_pairs()
+            .any(|(key, value)| key == "reason" && value == "http"));
     }
 
     #[test]
