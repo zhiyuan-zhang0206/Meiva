@@ -31,8 +31,6 @@ from .installed import (
     service_kind,
 )
 
-_STOP_TIMEOUT_S = 60.0
-
 
 class RenderedUnit(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", strict=True)
@@ -113,7 +111,7 @@ def remove_replaced(
     removed: list[str] = []
 
     def remove(one: InstalledService) -> None:
-        supervisor.stop(one.service, timeout_s=_STOP_TIMEOUT_S)
+        supervisor.stop(one.service)
         supervisor.remove(one.service, unit_path=one.path)
         removed.append(one.kind)
 

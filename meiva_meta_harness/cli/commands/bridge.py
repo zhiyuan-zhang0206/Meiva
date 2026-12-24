@@ -32,9 +32,6 @@ from meiva_meta_harness.host_root.install import check_aqua_gui_session
 
 from .root import deploy_runner
 
-# How long a loaded job's old process may take to exit before its replacement is loaded.
-_EXIT_TIMEOUT_S = 60.0
-
 _CHATGPT_NEXT = {
     "once": "ChatGPT is open and connected until you quit it.",
     "always": "ChatGPT connects every time it is opened. Quit it and open it again once.",
@@ -93,7 +90,7 @@ def _install(runtime: CommandRuntime) -> Path:
         environ=runtime.host.environ,
     )
     unit = UnitSpec(ServiceRef(BRIDGE_LABEL, runtime.host.uid), plist, content, mode=0o600)
-    _ = _supervisor(runtime, run).reload(unit, timeout_s=_EXIT_TIMEOUT_S)
+    _ = _supervisor(runtime, run).reload(unit)
     return plist
 
 
@@ -141,7 +138,7 @@ def _connect_chatgpt(runtime: CommandRuntime, connect: Literal["once", "always",
             logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             content = render_chatgpt_plist(command=_write_codex_command(config), logs_dir=logs_dir)
             unit = UnitSpec(service, plist, content)
-            _ = _supervisor(runtime, run).reload(unit, timeout_s=_EXIT_TIMEOUT_S)
+            _ = _supervisor(runtime, run).reload(unit)
         case "never":
             _supervisor(runtime, run).remove(service, unit_path=plist)
             _checked(run, "launchctl", "unsetenv", CODEX_PATH_VARIABLE)

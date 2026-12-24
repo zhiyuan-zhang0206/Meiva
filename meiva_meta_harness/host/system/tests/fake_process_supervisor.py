@@ -92,8 +92,7 @@ class FakeProcessSupervisor:
             )
         )
 
-    def stop(self, service: ServiceRef, *, timeout_s: float) -> None:
-        del timeout_s
+    def stop(self, service: ServiceRef) -> None:
         old_pid = self.current(service).pid
         self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)
         self.calls.append(SupervisorCall("stop", service, old_pid=old_pid))
@@ -126,8 +125,7 @@ class FakeProcessSupervisor:
             )
         )
 
-    def reload(self, unit: UnitSpec, *, timeout_s: float) -> int | None:
-        del timeout_s
+    def reload(self, unit: UnitSpec) -> int | None:
         service, unit_path = unit.service, unit.path
         old_pid = self.current(service).pid
         self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)

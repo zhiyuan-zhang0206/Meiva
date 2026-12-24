@@ -132,16 +132,16 @@ def _disarmed() -> Iterator[None]:
 
 class _Services(RunningServices):
     @override
-    def stop(self, service: ServiceRef, *, timeout_s: float) -> None:
+    def stop(self, service: ServiceRef) -> None:
         if self.current(service).state is not ServiceState.NOT_LOADED:
             _STEPS.step(f"unload {service.label}")
-        super().stop(service, timeout_s=timeout_s)
+        super().stop(service)
 
     @override
-    def reload(self, unit: UnitSpec, *, timeout_s: float) -> int | None:
-        self.stop(unit.service, timeout_s=timeout_s)
+    def reload(self, unit: UnitSpec) -> int | None:
+        self.stop(unit.service)
         # Puts the definition in place, which the audit hook sees, and then loads it.
-        return super().reload(unit, timeout_s=timeout_s)
+        return super().reload(unit)
 
     @override
     def _start(self, service: ServiceRef, unit_path: Path | None) -> int:
@@ -393,10 +393,10 @@ def test_a_host_that_does_not_stop_keeps_the_new_one_from_starting(tmp_path: Pat
         """The old Host does not end within the time it is given."""
 
         @override
-        def stop(self, service: ServiceRef, *, timeout_s: float) -> None:
+        def stop(self, service: ServiceRef) -> None:
             if service.label == "meiva.host.now":
                 raise TimeoutError(f"gui/501/{service.label} (pid=7) still runs after bootout")
-            stop(service, timeout_s=timeout_s)
+            stop(service)
 
     lingering = _Lingers(machine.home)
     lingering.__dict__.update(machine.supervisor.__dict__)

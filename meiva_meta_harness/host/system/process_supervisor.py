@@ -72,8 +72,12 @@ class ProcessSupervisor(Protocol):
         """Ensure `service` is loaded and running, without restarting a running process."""
         ...
 
-    def stop(self, service: ServiceRef, *, timeout_s: float) -> None:
-        """Unload `service` and wait for its process to exit within `timeout_s`."""
+    def stop(self, service: ServiceRef) -> None:
+        """Unload `service` and wait until its process is gone.
+
+        The service manager kills a process that does not end by itself, so how long this can take
+        is for the implementation to know. A process that is left even then raises `TimeoutError`.
+        """
         ...
 
     def restart(
@@ -86,8 +90,8 @@ class ProcessSupervisor(Protocol):
         """Gracefully restart `service`, bootstrapping from `unit_path` when it is not loaded."""
         ...
 
-    def reload(self, unit: UnitSpec, *, timeout_s: float) -> int | None:
-        """Unload the service, wait for its old process, write `unit` and load it; return the old pid.
+    def reload(self, unit: UnitSpec) -> int | None:
+        """`stop` the service, write `unit` and load it; return the old pid.
 
         The definition is written only while the service is not loaded, so an installed definition
         is always the one that its loaded service has, wherever this is interrupted.

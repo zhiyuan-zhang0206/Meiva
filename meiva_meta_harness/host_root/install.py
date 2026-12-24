@@ -21,9 +21,6 @@ from meiva_meta_harness.host_deploy import SubprocessRunner
 
 from .config import RootConfig, root_plist_label, root_systemd_unit_name
 
-# Longer than the unit's `ExitTimeOut`, after which launchd kills the old root.
-_ROOT_EXIT_TIMEOUT_S = 60.0
-
 ROOT_UNIT_LIFECYCLE: Mapping[str, object] = {
     "LimitLoadToSessionType": "Aqua",
     "KeepAlive": True,
@@ -163,7 +160,7 @@ def install_root(
         label = root_systemd_unit_name(config.node)
         mode = 0o644
     unit = UnitSpec(ServiceRef(label, uid), path, content, mode=mode)
-    _ = supervisor.reload(unit, timeout_s=_ROOT_EXIT_TIMEOUT_S)
+    _ = supervisor.reload(unit)
     return path
 
 

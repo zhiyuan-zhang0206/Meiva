@@ -373,8 +373,9 @@ This goes back to the release from before an update. No command does it. Before 
 
 To go back, on each Host in this order:
 
-1. `meiva stop --force`: a failed update can leave some services of either release running. Go on only when
-   it has stopped them all.
+1. `meiva stop --force`: a failed update can leave some services of either release running. The command does
+   not wait for turns to end, but it returns only when every process is gone. launchd kills one that does
+   not end within 30 s. Go on only when the command has stopped them all.
 2. If the release to go back to is from before
    [releases make their own services](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md):
    it starts what is installed, and that is by now what the newer release made. Remove the definitions that

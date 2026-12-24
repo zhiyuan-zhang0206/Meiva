@@ -346,7 +346,7 @@ class _Harness:
             )
         prior = self.layout.current_link.resolve()
         for one in (*spec.installed.hosts(), *spec.installed.services):
-            effects.supervisor.stop(one.service, timeout_s=1.0)
+            effects.supervisor.stop(one.service)
         if spec.harness_release is not None:
             atomic_symlink(harness_root(self.meiva_home) / "current", spec.harness_release)
         atomic_symlink(self.layout.previous_link, prior)
