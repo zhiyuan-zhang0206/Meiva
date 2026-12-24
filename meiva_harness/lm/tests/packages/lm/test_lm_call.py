@@ -20,9 +20,11 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ValidationError
 
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.host.env.agent_slices import ModelOverrides
 from base.host.env.tests.configuration import model_overrides
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.recording import CallRecorder
 from base.log.tests.log_records import LogRecords
 from meiva_harness.lm.call import answer_text, extract_text, invoke_text
 from meiva_harness.lm.catalog import ModelCatalog
@@ -462,3 +464,34 @@ def test_invoke_response_attributes_usage_to_the_given_agent(
     assert record["extra"]["agent_id"] == UUID(int=42)
     assert record["extra"]["source"] == "hierarchy.group"
     assert record["extra"]["usage_kind"] == "chat"
+
+
+def test_invoke_response_returns_an_answer_whose_usage_cannot_be_priced(
+    loguru_records: LogRecords, *, model_catalog: ModelCatalog
+) -> None:
+    from meiva_harness.lm.call import invoke_response
+
+    usage: Any = {
+        "input_tokens": 10,
+        "output_tokens": 2,
+        "total_tokens": 12,
+        "input_token_details": {"cache_read": 11},
+    }
+    answer = AIMessage(content="x", usage_metadata=usage)
+    booked: list[CallUsage] = []
+
+    response = invoke_response(
+        _FakeLLM(answer, model_name="deepseek-v4-pro"),
+        [],
+        desc="d",
+        error_type=ValueError,
+        catalog=model_catalog.recording(CallRecorder(booked.append, _seeded_rng())),
+        now=_now,
+        rng=_seeded_rng(),
+    )
+
+    assert response is answer
+    [call] = booked
+    assert (call.tokens_in, call.tokens_out, call.cache_read, call.cost_usd) == (10, 2, 11, None)
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["unpriced"], row["unpriced_cause"]) == (1, "bad_usage")

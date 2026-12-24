@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from base.lm.decision import systemone
+from base.lm.decision.billed import billed_input_tokens
 from base.lm.decision.http import post_json
 from base.lm.decision.provider import DecisionProviderContribution
 from base.lm.decision_types import (
@@ -38,7 +39,7 @@ class JevBinding:
     async def decide(self, state: str, questions: Mapping[str, Question]) -> DecisionResult:
         payload = systemone.request_payload(self._ctx.model, state, questions)
         body = await post_json(self._ctx, url=_ENDPOINT, api_key=self._api_key, payload=payload)
-        tokens = systemone.input_tokens(body)
+        tokens = billed_input_tokens(body)
         answered = body.get("model")
         if answered != _MODEL:
             logger.warning(

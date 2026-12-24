@@ -7,7 +7,7 @@ from langchain_anthropic.chat_models import _create_usage_metadata
 from langchain_core.messages import AIMessage
 
 from base.lm import pricing
-from base.lm.pricing import CacheTokens, cost_usd, quote
+from base.lm.pricing import CacheTokens, CostQuote, Unpriced, quote
 from base.lm.pricing.cache_writes import cache_write_tokens
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
@@ -33,6 +33,7 @@ def test_mixed_ttl_usage_from_pinned_sdk_prices_each_input_token_once(
     metadata = _create_usage_metadata(usage)
     assert metadata["input_tokens"] == 1_000
     writes = cache_write_tokens(metadata.get("input_token_details") or {})
+    assert not isinstance(writes, Unpriced)
     assert writes == (300, 400, 0)
     priced = quote(
         "claude-opus-5-5",
@@ -41,19 +42,9 @@ def test_mixed_ttl_usage_from_pinned_sdk_prices_each_input_token_once(
         CacheTokens(read=200, write_5m=writes[0], write_1h=writes[1]),
         prices=prices,
     )
-    assert priced is not None
+    assert isinstance(priced, CostQuote)
     assert priced.cost_usd == pytest.approx(
         (100 * 4 + 200 * 0.2 + 300 * 5 + 400 * 8 + 50 * 20) / 1_000_000
-    )
-    assert (
-        cost_usd(
-            "claude-opus-5-5",
-            1_000,
-            50,
-            CacheTokens(read=200, write_5m=300, write_1h=400),
-            prices=prices,
-        )
-        == priced.cost_usd
     )
 
 
@@ -77,26 +68,33 @@ def test_legacy_and_ttl_usage_do_not_double_count(
     assert cache_write_tokens(details) == expected
 
 
-def test_cache_write_usage_rejects_invalid_counts() -> None:
-    with pytest.raises(ValueError):
-        cache_write_tokens({"cache_creation": 500, "ephemeral_5m_input_tokens": 300})
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"cache_creation": 500, "ephemeral_5m_input_tokens": 300},
+        {"cache_creation": -1},
+        {"cache_creation": "many"},
+    ],
+)
+def test_unusable_cache_write_counts_are_unpriced(details: dict[str, object]) -> None:
+    writes = cache_write_tokens(details)
+    assert isinstance(writes, Unpriced)
+    assert writes.cause == "bad_usage"
 
 
-def test_quote_rejects_writes_exceeding_total_input(
-    prices: pricing.PriceBook,
+@pytest.mark.parametrize(
+    ("model", "cache", "cause"),
+    [
+        ("claude-opus-5-5", CacheTokens(read=200, write_5m=500, write_1h=400), "bad_usage"),
+        ("gpt-6.1-sol", CacheTokens(write_5m=100), "no_cache_write_rate"),
+    ],
+)
+def test_writes_that_cannot_be_priced_are_unpriced(
+    model: str, cache: CacheTokens, cause: str, prices: pricing.PriceBook
 ) -> None:
-    with pytest.raises(ValueError):
-        quote(
-            "claude-opus-5-5",
-            1_000,
-            50,
-            CacheTokens(read=200, write_5m=500, write_1h=400),
-            prices=prices,
-        )
-
-
-def test_reported_writes_without_declared_rates_remain_unpriced(prices: pricing.PriceBook) -> None:
-    assert quote("gpt-6.1-sol", 100, 10, CacheTokens(write_5m=100), prices=prices) is None
+    priced = quote(model, 1_000, 50, cache, prices=prices)
+    assert isinstance(priced, Unpriced)
+    assert priced.cause == cause
 
 
 def test_usage_snapshot_prices_cache_writes_at_actual_served_speed(
@@ -118,16 +116,14 @@ def test_usage_snapshot_prices_cache_writes_at_actual_served_speed(
             },
         },
     )
-    result = log_usage_from_message(
+    log_usage_from_message(
         message,
         "claude-opus-5-5-fast",
         options=UsageOptions(priced_at=datetime(2026, 10, 8, tzinfo=UTC)),
         catalog=model_catalog,
         now=datetime(2026, 10, 8, tzinfo=UTC),
     )
-    assert result is not None
     expected = 0.00614 * 2
-    assert result == pytest.approx((1_050, expected))
     snapshot = next(r["extra"] for r in loguru_records if r["extra"].get("event") == "llm_usage")
     assert snapshot["cache_write_5m"] == 300
     assert snapshot["cache_write_1h"] == 400

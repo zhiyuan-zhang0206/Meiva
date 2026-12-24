@@ -7,6 +7,8 @@ from pathlib import Path
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.pricing.archive import load_price_book
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import (
@@ -79,3 +81,52 @@ async def test_books_each_message_once_with_its_whole_reply(tmp_path: Path) -> N
     await book(restarted, _FIRST)
     await book(restarted, _FORK)
     assert _ledger(writes) == expected
+
+
+async def test_a_call_with_contradictory_counts_is_booked_unpriced_beside_the_others(
+    tmp_path: Path, loguru_records: LogRecords
+) -> None:
+    writes = delivery_writes(tmp_path, asyncio.Event())
+    home = RecordHome("codex", tmp_path / "codex")
+    now = BOOKED_PER_CALL_FROM + timedelta(hours=1)
+    record = (
+        home.provider_home / "sessions/2026/12/23" / f"rollout-2026-12-23T01-00-00-{_FIRST}.jsonl"
+    )
+    record.parent.mkdir(parents=True)
+    _ = record.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "type": "token_usage_record",
+                    "timestamp": now.isoformat(),
+                    "payload": {
+                        "response_id": response,
+                        "model": "gpt-6.1-sol",
+                        "usage": {
+                            "input_tokens": 10,
+                            "cached_input_tokens": cached,
+                            "output_tokens": 5,
+                        },
+                    },
+                }
+            )
+            + "\n"
+            for response, cached in (("bad", 11), ("good", 4))
+        ),
+        encoding="utf-8",
+    )
+
+    books = RecordedCallBooks(writes, load_price_book())
+    await books.book(AGENT, home, (_FIRST,), fallback_model=None, now=now)
+
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows = object_sequence(
+            conn.execute(
+                "SELECT call_id, tokens_in, cache_read, priced, cost_usd IS NULL "
+                "FROM host_llm_usage_ledger ORDER BY call_id"
+            ).fetchall()
+        )
+    assert rows == [(f"codex:{_FIRST}:bad", 10, 11, 0, 1), (f"codex:{_FIRST}:good", 10, 4, 1, 0)]
+    [warning] = loguru_records.extras(event="llm_usage_unpriced", level="WARNING")
+    assert warning["cause"] == "bad_usage"
+    assert "cache_read=11" in str(warning["detail"])

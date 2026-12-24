@@ -5,6 +5,7 @@ reads them. Either way a call can come up again, and the ledger keeps one row pe
 """
 
 import asyncio
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from uuid import UUID
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.host.boundary.untyped import object_sequence
 from base.lm.pricing import PriceBook
+from base.lm.usage.unpriced import warn_unpriced
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import (
@@ -49,7 +51,6 @@ def _row(call: CallUsage) -> HostUsageRow:
         cache_write_1h=call.cache_write_1h,
         cache_write_30m=call.cache_write_30m,
         cost_usd=call.cost_usd,
-        priced=call.cost_usd is not None,
     )
 
 
@@ -171,4 +172,8 @@ class RecordedCallBooks:
                 )
                 with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
                     _ = upsert_usage_rows(conn, rows)
+                causes = Counter((row.model, row.unpriced) for row in rows)
+                for (model, unpriced), count in causes.items():
+                    if unpriced is not None:
+                        warn_unpriced(model, unpriced, calls=count, agent_id=agent)
         self.reader.confirm(unread)

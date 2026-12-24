@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from base.lm.decision.billed import billed_input_tokens
 from base.lm.decision.http import post_json
 from base.lm.decision.provider import DecisionProviderContribution
 from base.lm.decision_types import (
@@ -58,7 +59,7 @@ class GeminiDecisionBinding:
                 "questions": encoded.payload,
             },
         )
-        tokens = protocol.input_tokens(body)
+        tokens = billed_input_tokens(body, "total_input_tokens")
         try:
             return DecisionResult(protocol.parse_answers(body, encoded), tokens)
         except DecisionResponseError as exc:

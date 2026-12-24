@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from base.lm.decision import systemone
+from base.lm.decision.billed import billed_input_tokens
 from base.lm.decision.http import post_json
 from base.lm.decision.provider import DecisionProviderContribution
 from base.lm.decision_types import (
@@ -35,7 +36,7 @@ class NaceBinding:
             )
         payload = systemone.request_payload(self._ctx.model, state, questions)
         body = await post_json(self._ctx, url=_ENDPOINT, api_key=self._api_key, payload=payload)
-        tokens = systemone.input_tokens(body)
+        tokens = billed_input_tokens(body)
         answered = body.get("model")
         if answered != self._ctx.model:
             logger.warning(

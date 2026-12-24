@@ -5,4 +5,4 @@ exports = ["__init__.py", "metering.py", "tokens.py"]
 "metering.py" = ["__init__.py"]
 
 [purity]
-"metering.py" = { mode = "off", why = "the LangChain callback adapter: on a chat start it reads the interval clock and keeps the reading per run id, on the end it reads the clock again for latency_ms, and it emits one usage row per generation through the emitter the caller injected, reporting a failed row through the throttled best-effort channel; the row shape and UsageOptions.metered are decided in __init__.py and when a repeated failure is reported in reporting.should_report" }
+"metering.py" = { mode = "off", why = "the LangChain callback adapter: on a chat start it reads the interval clock and keeps the reading per run id, on the end it reads the clock again for latency_ms, and it emits one usage row per generation through log_usage_from_message; the row shape and UsageOptions.metered are decided in __init__.py" }

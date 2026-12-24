@@ -12,17 +12,14 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
-from typing import Protocol
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler, BaseCallbackManager, Callbacks
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import LLMResult
-from loguru import logger
 
-from base.lm.usage.reporting import FAILURE_REPORT_EVERY, should_report
-from base.telemetry import process_now, report_sink_failure
+from base.telemetry import process_now
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
 
@@ -31,40 +28,20 @@ __all__ = ["DIRECT_USAGE_KIND", "LlmUsageMeter", "install_usage_meter", "unmeter
 DIRECT_USAGE_KIND = "direct"
 
 
-# meiva:note
-# What the meter calls for each metered message: `log_usage_from_message`, or a stand-in with
-# the same shape. The result is not read.
-class UsageEmitter(Protocol):
-    def __call__(
-        self,
-        message: AIMessage,
-        model: str,
-        /,
-        *,
-        catalog: ModelCatalog,
-        usage_kind: str,
-        options: UsageOptions,
-        now: datetime,
-    ) -> object: ...
-
-
 class LlmUsageMeter(BaseCallbackHandler):
     def __init__(
         self,
         *,
         model: str,
         catalog: ModelCatalog,
-        emit: UsageEmitter = log_usage_from_message,
         now: Callable[[], datetime] = process_now,
     ) -> None:
         super().__init__()
         self._model = model
         self._catalog = catalog
-        self._emit = emit
         self._now = now
         self._started: dict[UUID, float] = {}
         self._lock = threading.Lock()
-        self._failures = 0
 
     def on_chat_model_start(
         self,
@@ -89,48 +66,27 @@ class LlmUsageMeter(BaseCallbackHandler):
         **kwargs: object,  # noqa: ARG002
     ) -> None:
         # meiva:note
-        # One completed call can return several generations (batch / generate); each one that
-        # carries provider usage becomes its own row, and a message the meter stamps cannot be
-        # logged again by its caller.
+        # One completed call can return several generations (batch / generate); each becomes its
+        # own row, and a message the meter stamps cannot be logged again by its caller.
         # meiva:link meiva_harness/lm/usage/README.md
         with self._lock:
             started = self._started.pop(run_id, None)
         latency_ms = None if started is None else (time.monotonic() - started) * 1_000.0
         for generations in response.generations:
-            for generation in generations:
-                message: AIMessage | None = getattr(generation, "message", None)
-                if message is not None and message.usage_metadata:
-                    self._record(message, latency_ms)
-                    break
-
-    def _record(self, message: AIMessage, latency_ms: float | None) -> None:
-        options = UsageOptions.metered(latency_ms)
-        try:
-            self._emit(
-                message,
-                self._model,
-                catalog=self._catalog,
-                usage_kind=DIRECT_USAGE_KIND,
-                options=options,
-                now=self._now(),
-            )
-        except Exception as exc:
-            self._report_failure(exc)
-
-    def _report_failure(self, exc: BaseException) -> None:
-        self._failures += 1
-        report_sink_failure("direct model call accounting (the llm_usage row is dropped)", exc)
-        if should_report(self._failures):
-            logger.warning(
-                "direct model call accounting failed ({failures} time(s) in this process; "
-                "the first and every {every}th are reported): {err}",
-                event="llm_usage_metering_failed",
-                model=self._model,
-                error_type=type(exc).__name__,
-                err=f"{type(exc).__name__}: {exc}",
-                failures=self._failures,
-                every=FAILURE_REPORT_EVERY,
-            )
+            messages = [
+                message
+                for generation in generations
+                if isinstance(message := getattr(generation, "message", None), AIMessage)
+            ]
+            if messages:
+                log_usage_from_message(
+                    next((m for m in messages if m.usage_metadata), messages[0]),
+                    self._model,
+                    catalog=self._catalog,
+                    usage_kind=DIRECT_USAGE_KIND,
+                    options=UsageOptions.metered(latency_ms),
+                    now=self._now(),
+                )
 
 
 def install_usage_meter(
@@ -138,11 +94,10 @@ def install_usage_meter(
     *,
     model_name: str,
     catalog: ModelCatalog,
-    emit: UsageEmitter = log_usage_from_message,
 ) -> BaseChatModel:
     if _meter_of(model) is not None:
         return model
-    meter = LlmUsageMeter(model=model_name, catalog=catalog, emit=emit)
+    meter = LlmUsageMeter(model=model_name, catalog=catalog)
     callbacks: Callbacks = model.callbacks
     if callbacks is None:
         model.callbacks = [meter]

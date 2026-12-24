@@ -201,22 +201,27 @@ def test_a_streamed_call_is_metered_once(
     assert row["extra"]["out_total"] == 100
 
 
-def test_a_metering_failure_never_fails_the_call(
-    monkeypatch: pytest.MonkeyPatch, loguru_records: LogRecords, model_catalog: ModelCatalog
+@pytest.mark.parametrize(
+    ("usage", "cause"),
+    [
+        (None, "no_usage"),
+        ({**_USAGE, "input_token_details": {"cache_read": 1_001}}, "bad_usage"),
+    ],
+)
+def test_a_direct_call_that_cannot_be_priced_answers_and_is_booked_unpriced(
+    usage: UsageMetadata | None,
+    cause: str,
+    monkeypatch: pytest.MonkeyPatch,
+    loguru_records: LogRecords,
+    model_catalog: ModelCatalog,
 ) -> None:
-    llm, raw = _build(monkeypatch, model_catalog, meter=False)
+    llm, raw = _build(monkeypatch, model_catalog)
+    raw.answer = AIMessage(content="ok", usage_metadata=usage)
 
-    def _boom(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("accounting broke")
+    assert llm.invoke([HumanMessage("hello")]).content == "ok"
 
-    metering.install_usage_meter(raw, model_name=_MODEL, catalog=model_catalog, emit=_boom)
-
-    response = llm.invoke([HumanMessage("hello")])
-
-    assert response.content == "ok"
-    assert _usage_rows(loguru_records) == []
-    [failure] = loguru_records.events("llm_usage_metering_failed")
-    assert failure["level"].name == "WARNING"
-    assert failure["extra"]["model"] == _MODEL
-    assert failure["extra"]["error_type"] == "RuntimeError"
-    assert failure["extra"]["failures"] == 1
+    [row] = _usage_rows(loguru_records)
+    assert (row["extra"]["unpriced"], row["extra"]["unpriced_cause"]) == (1, cause)
+    assert "cost_usd" not in row["extra"]
+    [warning] = loguru_records.events("llm_usage_unpriced")
+    assert warning["level"].name == "WARNING"

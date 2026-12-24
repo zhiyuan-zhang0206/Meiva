@@ -12,7 +12,7 @@ from openai.types.responses import Response, ResponseCompletedEvent
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.reasoning import extract_reasoning_tokens
 from meiva_harness.lm.usage import usage_model
-from meiva_harness.lm.usage.tokens import tally_tokens
+from meiva_harness.lm.usage.tokens import reported_usage
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -45,5 +45,6 @@ def test_response_receipt_and_token_details(stream: bool, *, model_catalog: Mode
     assert isinstance(message, AIMessage)
     assert message.response_metadata["service_tier"] == "priority"
     assert usage_model(message, "gpt-6.1-sol-fast", catalog=model_catalog) == "gpt-6.1-sol-fast"
-    assert tally_tokens([message]) == (100, 10, 60)
+    usage = reported_usage(message, default_ttl="30m")
+    assert (usage.tokens_in, usage.tokens_out, usage.cache_read) == (100, 10, 60)
     assert extract_reasoning_tokens(message.usage_metadata) == 4

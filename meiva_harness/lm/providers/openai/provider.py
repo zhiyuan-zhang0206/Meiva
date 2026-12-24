@@ -41,10 +41,15 @@ class OpenAIServiceTier(StrEnum):
     PRIORITY = "priority"
 
 
-def served_speed(metadata: Mapping[str, object]) -> InferenceSpeed:
+def served_speed(metadata: Mapping[str, object]) -> InferenceSpeed | None:
     """GPT-5.6 reports priority for Fast; ramp-rate downgrades report default."""
-    tier = OpenAIServiceTier(metadata.get("service_tier"))
-    return InferenceSpeed.STANDARD if tier == OpenAIServiceTier.DEFAULT else InferenceSpeed.FAST
+    match metadata.get("service_tier"):
+        case OpenAIServiceTier.DEFAULT:
+            return InferenceSpeed.STANDARD
+        case OpenAIServiceTier.FAST | OpenAIServiceTier.PRIORITY:
+            return InferenceSpeed.FAST
+        case _:
+            return None
 
 
 def build(ctx: BuildContext) -> BaseChatModel:

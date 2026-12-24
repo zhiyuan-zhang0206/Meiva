@@ -9,13 +9,15 @@ from langchain_core.messages import AIMessage, HumanMessage, UsageMetadata
 from langchain_openai import ChatOpenAI
 
 from base.host.env.tests.configuration import model_overrides
+from base.lm.pricing import Unpriced
 from base.lm.provider_keys import ProviderKeys
+from base.log.tests.log_records import LogRecords
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.reasoning import extract_reasoning_tokens
 from meiva_harness.lm.usage import log_usage_from_message, usage_model
-from meiva_harness.lm.usage.tokens import tally_tokens
+from meiva_harness.lm.usage.tokens import reported_usage
 
 
 def _section(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
@@ -77,7 +79,7 @@ def test_anthropic_wire_model_speed_and_beta(
     [("priority", "gpt-6.1-sol-fast"), ("default", "gpt-6.1-sol")],
 )
 def test_openai_actual_service_controls_usage_and_price(
-    tier: str, expected: str, *, model_catalog: ModelCatalog
+    tier: str, expected: str, loguru_records: LogRecords, *, model_catalog: ModelCatalog
 ) -> None:
     message = AIMessage(
         content="answer",
@@ -85,23 +87,24 @@ def test_openai_actual_service_controls_usage_and_price(
         usage_metadata={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
     )
     assert usage_model(message, "gpt-6.1-sol-fast", catalog=model_catalog) == expected
-    result = log_usage_from_message(
+    log_usage_from_message(
         message,
         "gpt-6.1-sol-fast",
         catalog=model_catalog,
         now=datetime(2026, 10, 7, 12, tzinfo=UTC),
     )
-    assert result is not None
-    assert result[1] == pytest.approx(0.0003 if tier == "default" else 0.0006)
+    [row] = loguru_records.extras(event="llm_usage")
+    assert row["cost_usd"] == pytest.approx(0.0003 if tier == "default" else 0.0006)
 
 
-def test_fast_accounting_rejects_a_missing_receipt(*, model_catalog: ModelCatalog) -> None:
-    with pytest.raises(ValueError):
-        usage_model(
-            AIMessage(content="answer", response_metadata={}),
-            "gpt-6.1-sol-fast",
-            catalog=model_catalog,
-        )
+def test_a_fast_call_without_a_receipt_is_unpriced(*, model_catalog: ModelCatalog) -> None:
+    served = usage_model(
+        AIMessage(content="answer", response_metadata={}),
+        "gpt-6.1-sol-fast",
+        catalog=model_catalog,
+    )
+    assert isinstance(served, Unpriced)
+    assert served.cause == "unknown_service"
 
 
 def test_priority_token_details_keep_cache_discount_and_reasoning() -> None:
@@ -118,5 +121,6 @@ def test_priority_token_details_keep_cache_discount_and_reasoning() -> None:
             },
         ),
     )
-    assert tally_tokens([message]) == (100, 40, 80)
+    usage = reported_usage(message, default_ttl="30m")
+    assert (usage.tokens_in, usage.tokens_out, usage.cache_read) == (100, 40, 80)
     assert extract_reasoning_tokens(message.usage_metadata) == 30

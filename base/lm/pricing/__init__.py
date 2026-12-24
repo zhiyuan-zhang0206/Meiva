@@ -5,8 +5,8 @@
 # effective intervals, input-token tiers, recurring UTC windows, and provenance.
 # ``load_price_book`` (``base.lm.pricing.archive``) is the one lookup every reader uses:
 # the Meiva Harness catalog and the Host's accounting quote from the same entries.
-# ``quote`` returns the selected rates with their cost atomically, and
-# ``cost_usd`` remains the compatibility surface for existing readers. Schema v2
+# ``quote`` returns the selected rates with their cost atomically, or ``Unpriced`` with
+# the reason: what a provider reports never raises here. Schema v2
 # requires each catalog entry to identify its vendor; the cross-line contract
 # lives in ``pricing_catalog_schema.md``.
 #
@@ -18,7 +18,7 @@
 # and overestimates total cost by 30-50x — history: the same bug in
 # a batch run once reported $56.38 for a 30-case
 # SWE-bench, actual was $0.8. So the
-# legacy price tuple is `(cache_miss, cache_hit, out)` USD/M; optional cache-write
+# price tuple is `(cache_miss, cache_hit, out)` USD/M; optional cache-write
 # rates separately price creation by TTL without changing that tuple.
 #
 # Every model entry carries its own official source URL and verification date.
@@ -81,6 +81,7 @@ from base.lm.pricing.catalog import (
     CostQuote,
     ModelPrice,
     Rates,
+    Unpriced,
     parse_catalog,
     rates_at,
 )
@@ -91,12 +92,15 @@ __all__ = [
     "ModelPrice",
     "PriceBook",
     "Rates",
-    "cost_usd",
+    "Unpriced",
     "parse_archive",
     "parse_catalog",
     "quote",
     "rates_at",
 ]
+
+_ARCHIVE = "base/lm/pricing/pricing_catalog_archive.json"
+_NO_CACHE = CacheTokens()
 
 
 def parse_archive(data: bytes) -> dict[str, ModelPrice]:
@@ -157,35 +161,39 @@ def _aware_utc(instant: datetime | None) -> datetime | None:
 
 def quote(
     model: str,
-    tok_in: int | None,
-    tok_out: int | None,
-    tok_cached: int | CacheTokens | None = None,
+    tok_in: int,
+    tok_out: int,
+    cache: CacheTokens = _NO_CACHE,
     *,
     at: datetime | None = None,
     prices: PriceBook,
-) -> CostQuote | None:
-    """Price one call, with cache reads/writes included in total input.
+) -> CostQuote | Unpriced:
+    """Price one call, with cache reads and writes included in total input.
 
-    When `tok_cached=None`, fall back to 0 (treats all as cache miss,
-    overestimate but safe); for callers with only old `(in, out)`
-    data. Unknown tokens, models, or effective intervals return ``None``.
+    Counts that cannot all be true, an unknown model and a cache write without a rate each give
+    ``Unpriced``. ``at`` selects the schedule in force; omitting it selects the standing rates.
     """
-    if tok_in is None or tok_out is None:
-        return None
-    cache = (
-        tok_cached
-        if isinstance(tok_cached, CacheTokens)
-        else CacheTokens(read=0 if tok_cached is None else tok_cached)
-    )
     writes = (cache.write_5m, cache.write_1h, cache.write_30m)
     if min(tok_in, tok_out, cache.read, *writes) < 0 or cache.read + sum(writes) > tok_in:
-        raise ValueError("token counts must be non-negative and cached tokens cannot exceed input")
+        return Unpriced(
+            "bad_usage",
+            f"contradictory token counts: in={tok_in} out={tok_out} cache_read={cache.read} "
+            f"cache_write_5m={cache.write_5m} cache_write_1h={cache.write_1h} "
+            f"cache_write_30m={cache.write_30m}",
+        )
     selected = rates_at(model, at, tok_in, prices=prices)
     if selected is None:
-        return None
+        return Unpriced("no_price", f"declare the model in {_ARCHIVE}")
     write_rates = (selected.cache_write_5m, selected.cache_write_1h, selected.cache_write_30m)
-    if any(count and rate is None for count, rate in zip(writes, write_rates, strict=True)):
-        return None
+    missing = [
+        name
+        for name, count, rate in zip(("5m", "1h", "30m"), writes, write_rates, strict=True)
+        if count and rate is None
+    ]
+    if missing:
+        return Unpriced(
+            "no_cache_write_rate", f"declare the {', '.join(missing)} write rate in {_ARCHIVE}"
+        )
     cache_miss = tok_in - cache.read - sum(writes)
     cost = (
         cache_miss * selected.cache_miss
@@ -204,29 +212,3 @@ def _exact_cost(quantities: tuple[int, ...], rates: tuple[float | None, ...]) ->
         (count * Decimal(str(rate or 0)) for count, rate in zip(quantities, rates, strict=True)),
         Decimal(0),
     ).scaleb(-6)
-
-
-def cost_usd(
-    model: str,
-    tok_in: int | None,
-    tok_out: int | None,
-    tok_cached: int | CacheTokens | None = None,
-    *,
-    at: datetime | None = None,
-    prices: PriceBook,
-) -> float | None:
-    """Compatibility wrapper returning only ``quote(...).cost_usd``.
-
-    The original four positional arguments retain their meaning. ``at`` is an
-    optional keyword-only extension for deterministic historical/boundary
-    pricing; omitting it selects the schedule at the current UTC instant.
-    """
-    priced = quote(
-        model,
-        tok_in,
-        tok_out,
-        tok_cached,
-        at=at,
-        prices=prices,
-    )
-    return priced.cost_usd if priced is not None else None

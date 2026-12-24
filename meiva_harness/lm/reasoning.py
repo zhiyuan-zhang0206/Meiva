@@ -26,6 +26,7 @@ from collections.abc import Mapping, Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, UsageMetadata
 
+from base.host.boundary.json_values import token_count
 from meiva_harness.lm.content import ContentBlock, content_blocks
 
 # meiva:note
@@ -48,17 +49,6 @@ def dropped_thinking_model(message: BaseMessage) -> str | None:
 def _text_of(part: dict[str, object]) -> str:
     text = part.get("text")
     return text if isinstance(text, str) else ""
-
-
-# meiva:note
-# A provider's token count as an int: nothing (None, 0, empty) counts as zero, a number or numeric
-# text is converted (non-numeric text raises `ValueError`), any other type is refused naming `key`.
-def _token_count(value: object, key: str) -> int:
-    if not value:
-        return 0
-    if isinstance(value, int | float | str):
-        return int(value)
-    raise TypeError(f"token count {key!r} must be a number, got {type(value).__name__}")
 
 
 def _canonical_block(block: ContentBlock) -> ContentBlock:
@@ -99,7 +89,7 @@ def to_canonical_reasoning(content: str | Sequence[object]) -> str | list[object
 #
 # Primary: read `output_token_details.reasoning` (Anthropic/DeepSeek via
 # ThinkingTokensChatAnthropic) or `output_token_details.reasoning_tokens`
-# (OpenAI). If neither is present, fall back to estimating from the visible
+# (OpenAI). If neither is a token count, fall back to estimating from the visible
 # thinking content.
 def extract_reasoning_tokens(
     usage_metadata: UsageMetadata | None,
@@ -109,12 +99,12 @@ def extract_reasoning_tokens(
     if usage_metadata:
         details: Mapping[str, object] = usage_metadata.get("output_token_details") or {}
         from_details = sum(
-            _token_count(value, key)
+            token_count(value) or 0
             for key, value in details.items()
             if key == "reasoning" or key.endswith("_reasoning")
-        ) or _token_count(details.get("reasoning_tokens"), "reasoning_tokens")
+        ) or token_count(details.get("reasoning_tokens"))
         if from_details:
-            return int(from_details)
+            return from_details
 
         reasoning_chars = count_thinking_chars(content) if content is not None else 0
         if reasoning_chars > 0:

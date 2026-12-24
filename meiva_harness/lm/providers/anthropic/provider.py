@@ -38,9 +38,9 @@ from meiva_harness.lm.providers.anthropic.models import MODELS
 _CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET = 8192
 
 
-def served_speed(metadata: Mapping[str, object]) -> InferenceSpeed:
+def served_speed(metadata: Mapping[str, object]) -> InferenceSpeed | None:
     """Parse the actual speed retained from Anthropic usage by the adapter."""
-    return InferenceSpeed(metadata.get("speed"))
+    return next((speed for speed in InferenceSpeed if speed == metadata.get("speed")), None)
 
 
 def claude_extended_thinking_kwarg(

@@ -67,6 +67,32 @@ async def test_generate_summary_reports_the_compaction_call_as_agent_usage(
     assert (extra["in_total"], extra["out_total"], extra["cache_read"]) == (1_000, 100, 800)
 
 
+async def test_generate_summary_survives_usage_that_cannot_be_priced(
+    model_catalog: ModelCatalog, loguru_records: LogRecords
+) -> None:
+    response = AIMessage(
+        content="a complete summary",
+        usage_metadata={
+            "input_tokens": 100,
+            "output_tokens": 10,
+            "total_tokens": 110,
+            "input_token_details": {"cache_read": 101},
+        },
+    )
+    summary = await generate_summary(
+        [HumanMessage(content="conversation")],
+        make_fake_llm(response=response),
+        pinned_slices({"llm_model": "deepseek-flash"}),
+        agent_id=agent_uuid(211),
+        catalog=model_catalog,
+        now=_now,
+        inputs=TimestampPolicy.off(),
+    )
+    assert summary == "a complete summary"
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["unpriced"], row["unpriced_cause"]) == (1, "bad_usage")
+
+
 async def test_generate_summary_reuses_conversation_prefix_for_cache():
     """compaction request = main conversation + a final instruction — original SystemMessage kept in place (not replaced with compaction-specific system prompt), bind_tools same as main llm node (tools field participates in prefix rendering); the whole conversation is the prefix of the previous main request, combined they hit the backend prefix cache."""
     sys_msg = SystemMessage(content="<real agent sys prompt>")

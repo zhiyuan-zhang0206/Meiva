@@ -1,9 +1,9 @@
-"""cost_usd pricing-table regression lock.
+"""Pricing-table regression lock.
 
-The dashboard / inspector / metrics costs all flow through cost_usd against
+The dashboard / inspector / metrics costs all flow through quote against
 the supplied PriceBook, so a wrong rate or a dropped model silently mis-bills every
 view. These pin period and tier selection, input validation and the unknown-model
-contract (None, not a fabricated $0).
+contract (unpriced, not a fabricated $0).
 """
 
 from __future__ import annotations
@@ -18,9 +18,10 @@ import pytest
 
 from base.lm import pricing
 from base.lm.pricing import (
+    CacheTokens,
     CostQuote,
     Rates,
-    cost_usd,
+    Unpriced,
     parse_catalog,
     quote,
     rates_at,
@@ -67,16 +68,12 @@ def test_parse_catalog_v2_rejects_a_missing_vendor() -> None:
         parse_catalog(raw)
 
 
-def test_cost_usd_unknown_model_is_none() -> None:
-    """A model absent from the supplied PriceBook returns None (unpriced), never a
-    fabricated $0 — the caller counts it as unpriced rather than free."""
+def test_an_unknown_model_is_unpriced() -> None:
+    """A model absent from the supplied PriceBook is unpriced, never a fabricated $0."""
     prices = build_model_catalog(home=meiva_home()).prices
-    assert cost_usd("no-such-model", 1000, 1000, 0, prices=prices) is None
-
-
-def test_cost_usd_none_tokens_is_none() -> None:
-    prices = build_model_catalog(home=meiva_home()).prices
-    assert cost_usd("gpt-5.6-sol", None, None, None, prices=prices) is None
+    priced = quote("no-such-model", 1000, 1000, prices=prices)
+    assert isinstance(priced, Unpriced)
+    assert priced.cause == "no_price"
 
 
 def test_deepseek_v4_effective_interval_boundary(
@@ -135,14 +132,12 @@ def test_quote_returns_cost_and_the_exact_selected_rates(
     deepseek_archive_catalog: pricing.PriceBook,
 ) -> None:
     at = datetime(2026, 8, 17, 1, 0, tzinfo=UTC)
-    result = quote("deepseek-v4-pro", _M, _M, _M, at=at, prices=deepseek_archive_catalog)
-
-    assert result is not None
-    assert result == CostQuote(cost_usd=4.004, rates=Rates(1.32, 0.044, 3.96))
-    assert (
-        cost_usd("deepseek-v4-pro", _M, _M, _M, at=at, prices=deepseek_archive_catalog)
-        == result.cost_usd
+    result = quote(
+        "deepseek-v4-pro", _M, _M, CacheTokens(read=_M), at=at, prices=deepseek_archive_catalog
     )
+
+    assert isinstance(result, CostQuote)
+    assert (result.cost_usd, result.rates) == (4.004, Rates(1.32, 0.044, 3.96))
 
 
 def test_rates_at_rejects_a_naive_instant() -> None:
@@ -157,7 +152,11 @@ def test_rates_at_rejects_a_naive_instant() -> None:
     ("tok_in", "tok_out", "tok_cached"),
     [(-1, 0, 0), (10, 0, 11)],
 )
-def test_quote_rejects_impossible_token_usage(tok_in: int, tok_out: int, tok_cached: int) -> None:
+def test_impossible_token_usage_is_unpriced_with_its_counts(
+    tok_in: int, tok_out: int, tok_cached: int
+) -> None:
     prices = build_model_catalog(home=meiva_home()).prices
-    with pytest.raises(ValueError, match="token"):
-        quote("gpt-5.6-sol", tok_in, tok_out, tok_cached, prices=prices)
+    priced = quote("gpt-5.6-sol", tok_in, tok_out, CacheTokens(read=tok_cached), prices=prices)
+    assert isinstance(priced, Unpriced)
+    assert priced.cause == "bad_usage"
+    assert f"in={tok_in} out={tok_out} cache_read={tok_cached}" in priced.detail

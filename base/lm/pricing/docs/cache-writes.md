@@ -29,8 +29,11 @@ empty set; if it starts reporting writes anyway, the call is unpriced and the al
 
 ## An unpriced call
 
-A call whose class has no declared rate is recorded with its tokens and no cost, and emits
-`llm_usage_unpriced` with the model, cause, missing classes and fix.
+`quote()` returns `Unpriced` instead of a cost for `no_price` (no archive entry),
+`no_cache_write_rate` (a reported class without a rate) and `bad_usage` (counts that contradict each
+other). Readers of a provider's response add `no_usage`, `bad_usage` for a figure that is not a count,
+and `unknown_service` for a Fast call without a receipt. The call is recorded with its tokens and no
+cost, and emits `llm_usage_unpriced` with the model, the cause and a detail: the figures or the fix.
 
 ## Anthropic and history
 

@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from base.api_contracts.agent_contract import harness_billing_of_source
-from base.lm.pricing import CacheTokens, PriceBook, quote
-from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
+from base.lm.pricing import CacheTokens, CostQuote, PriceBook, Unpriced, quote
+from base.lm.pricing.cache_writes import default_write_ttl, writes_at_ttl
 from meiva_meta_harness.domain.model.harness_models import resolve_harness_catalog_model
 
 from .recorded_calls import RecordedCall
@@ -30,7 +30,12 @@ class HostUsageRow:
     cache_write_1h: int
     cache_write_30m: int
     cost_usd: float | None
-    priced: bool
+    # Why a call priced here has no cost. A harness that priced its own call has already said it.
+    unpriced: Unpriced | None = None
+
+    @property
+    def priced(self) -> bool:
+        return self.cost_usd is not None
 
 
 def price_usage_row(
@@ -49,7 +54,6 @@ def price_usage_row(
     cache_write_1h: int,
     cache_write_30m: int,
     prices: PriceBook,
-    has_tokens: bool = True,
 ) -> HostUsageRow:
     billing: BillingMode = (
         "subscription" if harness_billing_of_source(source).value == "subscription" else "api"
@@ -60,10 +64,13 @@ def price_usage_row(
         else ""
     )
     at_utc = _utc(occurred_at)
-    cost_usd: float | None = None
-    priced_flag = False
-    if has_tokens and resolved_model and (tokens_in > 0 or tokens_out > 0):
-        quoted = quote(
+    priced: CostQuote | Unpriced
+    if not resolved_model:
+        priced = Unpriced("no_price", "the record names no model")
+    elif tokens_in <= 0 and tokens_out <= 0:
+        priced = Unpriced("no_usage", "the record has no token counts")
+    else:
+        priced = quote(
             resolved_model,
             tokens_in,
             tokens_out,
@@ -76,9 +83,6 @@ def price_usage_row(
             at=at_utc,
             prices=prices,
         )
-        if quoted is not None:
-            cost_usd = float(quoted.exact_usd if quoted.exact_usd is not None else quoted.cost_usd)
-            priced_flag = True
     return HostUsageRow(
         call_id=call_id,
         turn_inbox_id=turn_inbox_id,
@@ -93,8 +97,8 @@ def price_usage_row(
         cache_write_5m=max(0, cache_write_5m),
         cache_write_1h=max(0, cache_write_1h),
         cache_write_30m=max(0, cache_write_30m),
-        cost_usd=cost_usd,
-        priced=priced_flag,
+        cost_usd=None if isinstance(priced, Unpriced) else float(priced.exact_usd),
+        unpriced=priced if isinstance(priced, Unpriced) else None,
     )
 
 
@@ -106,9 +110,8 @@ def price_recorded_call(
     resolved = resolve_harness_catalog_model(model, prices) if model else ""
     write_5m, write_1h, write_30m = call.cache_write_5m, call.cache_write_1h, 0
     if call.cache_write:
-        write_5m, write_1h, write_30m = cache_write_tokens(
-            {"cache_creation": call.cache_write},
-            default_ttl=default_write_ttl(prices.vendor(resolved)),
+        write_5m, write_1h, write_30m = writes_at_ttl(
+            call.cache_write, default_write_ttl(prices.vendor(resolved))
         )
     return price_usage_row(
         call_id=call.call_id,
