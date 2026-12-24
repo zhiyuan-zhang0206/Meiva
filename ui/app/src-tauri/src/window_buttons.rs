@@ -3,12 +3,15 @@
 //! again, for reasons that cannot be listed (a resize, an appearance change, the
 //! window-sharing indicator), so the views themselves are watched: whenever one
 //! of their frames changes, they are placed again on the spot, before that layout
-//! is drawn. Tauri can only set a position when it builds the window.
+//! is drawn. `AppKit` silently refuses some of those writes while its layout is
+//! still running, so each time they are also checked once more when the run loop
+//! comes round. Tauri can only set a position when it builds the window.
 
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use block2::RcBlock;
+use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::{ns_string, NSNotification, NSNotificationCenter, NSPoint, NSRect};
@@ -31,6 +34,9 @@ static PLACING: AtomicBool = AtomicBool::new(false);
 static CHANGED: AtomicBool = AtomicBool::new(false);
 /// Enough for `AppKit` to settle, and an end to it if it keeps moving them back.
 const PASSES: usize = 5;
+
+/// Set while a check is waiting for the run loop.
+static CHECKING: AtomicBool = AtomicBool::new(false);
 
 /// Place the buttons now and keep them there. Call once per window.
 pub fn follow(window: &WebviewWindow) {
@@ -140,11 +146,44 @@ unsafe fn title_bar(ns_window: &AnyObject) -> Option<TitleBar<'_>> {
     })
 }
 
-/// Place the buttons, and again for as long as frames change while doing so.
+/// Place the buttons now, and check them again when the run loop comes round.
 ///
 /// # Safety
 /// `ns_window` is an `NSWindow`, and this runs on the main thread.
 unsafe fn place(ns_window: &AnyObject) {
+    write_until_still(ns_window);
+    check_later(ns_window);
+}
+
+/// Place what `AppKit` moved back, or refused to move, once it is done.
+///
+/// # Safety
+/// As for `place`.
+unsafe fn check_later(ns_window: &AnyObject) {
+    if CHECKING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(window) = Retained::retain(std::ptr::from_ref(ns_window).cast_mut()) else {
+        CHECKING.store(false, Ordering::Relaxed);
+        return;
+    };
+    let check = RcBlock::new(move || {
+        CHECKING.store(false, Ordering::Relaxed);
+        // SAFETY: the run loop is the main one, and the block keeps the window alive.
+        unsafe { write_until_still(&window) };
+    });
+    // The common modes include the one a live resize runs in.
+    let modes: &AnyObject =
+        msg_send![class!(NSArray), arrayWithObject: ns_string!("kCFRunLoopCommonModes")];
+    let main: &AnyObject = msg_send![class!(NSRunLoop), mainRunLoop];
+    let () = msg_send![main, performInModes: modes, block: &*check];
+}
+
+/// Write the frames, and again for as long as frames change while doing so.
+///
+/// # Safety
+/// As for `place`.
+unsafe fn write_until_still(ns_window: &AnyObject) {
     // In full screen the buttons live in a bar that AppKit shows and hides itself.
     let style: usize = msg_send![ns_window, styleMask];
     if style & (1 << 14) != 0 {
@@ -156,16 +195,10 @@ unsafe fn place(ns_window: &AnyObject) {
         CHANGED.store(true, Ordering::Relaxed);
         return;
     }
-    let mut passes = 0;
-    loop {
+    for _ in 0..PASSES {
         CHANGED.store(false, Ordering::Relaxed);
         write_frames(ns_window);
-        passes += 1;
         if !CHANGED.load(Ordering::Relaxed) {
-            break;
-        }
-        if passes == PASSES {
-            log::warn!("the window buttons did not settle after {PASSES} passes");
             break;
         }
     }
