@@ -21,8 +21,16 @@ const LEADING: f64 = 12.0;
 /// Height of the console's bar as `f64` bits; zero when none is reported.
 static BAR: AtomicU64 = AtomicU64::new(0);
 
-/// Set while `place` writes frames, so its own changes do not call it again.
+/// Distance between neighbouring buttons as `f64` bits, as the system lays them
+/// out; zero until read. It is read once, before they are first moved: `AppKit`
+/// moves them one at a time, so their positions cannot say it later.
+static STEP: AtomicU64 = AtomicU64::new(0);
+
+/// Set while `place` writes frames; a change seen meanwhile only sets `CHANGED`.
 static PLACING: AtomicBool = AtomicBool::new(false);
+static CHANGED: AtomicBool = AtomicBool::new(false);
+/// Enough for `AppKit` to settle, and an end to it if it keeps moving them back.
+const PASSES: usize = 5;
 
 /// Place the buttons now and keep them there. Call once per window.
 pub fn follow(window: &WebviewWindow) {
@@ -132,7 +140,7 @@ unsafe fn title_bar(ns_window: &AnyObject) -> Option<TitleBar<'_>> {
     })
 }
 
-/// Write only what differs, so that placed buttons change no frame.
+/// Place the buttons, and again for as long as frames change while doing so.
 ///
 /// # Safety
 /// `ns_window` is an `NSWindow`, and this runs on the main thread.
@@ -142,6 +150,33 @@ unsafe fn place(ns_window: &AnyObject) {
     if style & (1 << 14) != 0 {
         return;
     }
+    // Writing a frame calls this again before returning, as does a layout that
+    // AppKit runs meanwhile. Either is left to the pass that follows.
+    if PLACING.swap(true, Ordering::Relaxed) {
+        CHANGED.store(true, Ordering::Relaxed);
+        return;
+    }
+    let mut passes = 0;
+    loop {
+        CHANGED.store(false, Ordering::Relaxed);
+        write_frames(ns_window);
+        passes += 1;
+        if !CHANGED.load(Ordering::Relaxed) {
+            break;
+        }
+        if passes == PASSES {
+            log::warn!("the window buttons did not settle after {PASSES} passes");
+            break;
+        }
+    }
+    PLACING.store(false, Ordering::Relaxed);
+}
+
+/// Write only what differs, so that placed buttons change no frame.
+///
+/// # Safety
+/// As for `place`.
+unsafe fn write_frames(ns_window: &AnyObject) {
     let reported = f64::from_bits(BAR.load(Ordering::Relaxed));
     let bar = if reported > 0.0 { reported } else { NATIVE_BAR };
     let Some(TitleBar {
@@ -151,8 +186,12 @@ unsafe fn place(ns_window: &AnyObject) {
     else {
         return;
     };
-    if PLACING.swap(true, Ordering::Relaxed) {
-        return;
+    let first: NSRect = msg_send![close, frame];
+    let mut step = f64::from_bits(STEP.load(Ordering::Relaxed));
+    if step <= 0.0 {
+        let second: NSRect = msg_send![minimize, frame];
+        step = second.origin.x - first.origin.x;
+        STEP.store(step.to_bits(), Ordering::Relaxed);
     }
     let differs = |a: f64, b: f64| (a - b).abs() > 0.5;
     let window_frame: NSRect = msg_send![ns_window, frame];
@@ -163,9 +202,6 @@ unsafe fn place(ns_window: &AnyObject) {
         frame.origin.y = top;
         let () = msg_send![container, setFrame: frame];
     }
-    let first: NSRect = msg_send![close, frame];
-    let second: NSRect = msg_send![minimize, frame];
-    let step = second.origin.x - first.origin.x;
     for (index, button) in [(0.0, close), (1.0, minimize), (2.0, zoom)] {
         let origin = NSPoint::new(LEADING + index * step, (bar - first.size.height) / 2.0);
         let current: NSRect = msg_send![button, frame];
@@ -173,5 +209,4 @@ unsafe fn place(ns_window: &AnyObject) {
             let () = msg_send![button, setFrameOrigin: origin];
         }
     }
-    PLACING.store(false, Ordering::Relaxed);
 }
