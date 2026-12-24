@@ -8,7 +8,7 @@
   const strip = document.createElement("div");
   strip.setAttribute("data-tauri-drag-region", "");
   // As tall as a native title bar. Low, so that whatever a page raises above its content
-  // (dialogs, toasts, the update banner) keeps its clicks.
+  // (dialogs, toasts) keeps its clicks.
   strip.style.cssText = "position:fixed;top:0;left:0;right:0;height:28px;z-index:1";
   let running = false;
   let requested = false;

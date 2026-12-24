@@ -134,7 +134,7 @@ change keeps the content's size, so it would move the window's top edge, and one
 in full screen would leave the window shorter. A page with no such header (the bundled
 screens, sign-in) gets a clear drag strip as tall as a native title bar from the
 injected script. The strip covers the page's own content there, so bundled screens keep
-that height clear and the console's update banner is raised above it.
+that height clear.
 
 The buttons are centred in that row. The injected script reports the height of the
 header it was given (`app_set_titlebar_height`), so the served console alone decides
