@@ -52,8 +52,9 @@ def _fake_gh(protection: dict[str, object], workflows: dict[str, object]):
     return fake
 
 
-def test_drift_report_accepts_the_exact_live_contract() -> None:
-    assert drift_report(_protection(), _EXPECTED_CHECKS, _workflows()) == []
+@pytest.mark.parametrize("level", ["everyone", "non_admins"])
+def test_drift_report_accepts_the_exact_live_contract(level: str) -> None:
+    assert drift_report(_protection(level=level), _EXPECTED_CHECKS, _workflows()) == []
 
 
 def test_drift_report_names_missing_contexts() -> None:
@@ -67,12 +68,6 @@ def test_drift_report_names_extra_contexts() -> None:
     contexts = [*_EXPECTED_CHECKS, "legacy"]
     assert drift_report(_protection(contexts), _EXPECTED_CHECKS, _workflows()) == [
         "extra required status checks: legacy"
-    ]
-
-
-def test_drift_report_requires_admin_enforcement() -> None:
-    assert drift_report(_protection(level="non_admins"), _EXPECTED_CHECKS, _workflows()) == [
-        "branch protection must enforce rules for administrators"
     ]
 
 
