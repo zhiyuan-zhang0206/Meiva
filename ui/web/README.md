@@ -31,8 +31,11 @@ The public entry signs in with that token
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm run dev        # http://localhost:3000
+MEIVA_NODE_GATEWAY_URL=http://127.0.0.1:<browser_port> pnpm run dev  # http://localhost:3000
 ```
+
+`<browser_port>` is `deploy.browser_port` of the Host's `host.json`. Without the variable nothing
+forwards `/api`. Start that Host with `--browser-origin http://localhost:3000`.
 
 Repo rules (AGENTS.md, repo root) apply — layout-contract classes must go
 through `src/lib/layout/layout.ts` primitives (eslint-enforced).
