@@ -148,6 +148,21 @@ async def test_an_agent_can_move_back(tmp_path: Path) -> None:
         assert beta.registry.entry(AGENT) is None
 
 
+async def test_an_inactive_agent_can_move_on_from_where_it_arrived(tmp_path: Path) -> None:
+    async with two_hosts(tmp_path) as (alpha, beta):
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None and await alpha.workers.release(AGENT)
+        alpha.registry.remove(AGENT)
+        alpha.registry.register(entry.model_copy(update={"activate": False}))
+
+        await alpha.source.move(AGENT, "beta", "there", Direct(beta.target), lambda _: None)
+        assert AGENT in beta.workers.workspaces and AGENT not in beta.workers.active
+        await beta.source.move(AGENT, "alpha", "and back", Direct(alpha.target), lambda _: None)
+
+        assert alpha.registry.entry(AGENT) is not None
+        assert beta.registry.entry(AGENT) is None
+
+
 @pytest.mark.parametrize(
     ("call", "after"), [("check", False), ("receive", False), ("receive", True)]
 )

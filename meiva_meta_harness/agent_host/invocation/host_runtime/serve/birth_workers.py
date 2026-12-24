@@ -79,6 +79,11 @@ class BirthWorkers:
         _ = self.workspaces.pop(agent, None)
         self.harness.forget(agent)
 
+    def know(self, entry: AgentConfig) -> None:
+        """What the Host holds of each registered Agent, also one that does not run."""
+        self.harness.store.entries[entry.agent] = entry
+        self.workspaces[entry.agent] = entry.workspace
+
     async def register(self, entry: AgentConfig) -> None:
         if entry.agent in self.active:
             return
