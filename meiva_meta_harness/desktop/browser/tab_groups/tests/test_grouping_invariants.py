@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +19,7 @@ import pytest
 from base.clock import SYSTEM_TIMERS
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
+    UNGROUP_TIMEOUT_S,
     AgentTabGroups,
     ExtensionWorker,
 )
@@ -178,25 +179,56 @@ async def test_release_target_serializes_behind_in_flight_grouping(
     assert _warnings(loguru_records) == []
 
 
+# meiva:note
+# A loop whose clock stands still unless the test moves it.
+class _HeldClock(asyncio.SelectorEventLoop):
+    now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+
+# meiva:note
+# The clock moves only by the time that a grouping takes, so no bound runs out on a slow machine, and
+# the wait is longer than the ungroup budget on a fast one.
 # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
-async def test_a_close_waits_for_a_grouping_slower_than_the_ungroup_budget(
+def test_a_close_waits_for_a_grouping_slower_than_the_ungroup_budget(
     loguru_records: list[dict[str, Any]],
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
 ) -> None:
+    asyncio.run(_close_during_slow_groupings(), loop_factory=_HeldClock)
+    assert _warnings(loguru_records) == []
+
+
+async def _close_during_slow_groupings() -> None:
+    loop = asyncio.get_running_loop()
+    assert isinstance(loop, _HeldClock)
     model = ChromeModel(loaded=True, worker=SHIPPED_WORKER)
     handlers = model.handlers()
     answer = handlers["Runtime.evaluate"]
+    asked: asyncio.Queue[asyncio.Event] = asyncio.Queue()
 
-    async def slowly(outcome: object) -> object:
-        await asyncio.sleep(0.3)
+    async def when_released(outcome: object) -> object:
+        release = asyncio.Event()
+        asked.put_nowait(release)
+        _ = await release.wait()
         return outcome
 
     def evaluate(params: dict[str, Any]) -> object:
         outcome = answer(params)
-        return slowly(outcome) if params["expression"].startswith("meivaGroup(") else outcome
+        grouping = params["expression"].startswith("meivaGroup(")
+        return when_released(outcome) if grouping else outcome
+
+    async def during_a_slow_grouping[T](close: Coroutine[Any, Any, T]) -> T:
+        closing = asyncio.create_task(close)
+        release = await asked.get()
+        loop.now += UNGROUP_TIMEOUT_S + 1
+        for _ in range(3):  # A bound that covered the wait would run out here.
+            await asyncio.sleep(0)
+        release.set()
+        return await closing
 
     handlers["Runtime.evaluate"] = evaluate
-    chrome = await chrome_factory(handlers)
+    chrome = await FakeChrome.start(handlers)
     chrome.listings.extend(
         [
             [_page("T1"), _page("T2")],
@@ -207,13 +239,11 @@ async def test_a_close_waits_for_a_grouping_slower_than_the_ungroup_budget(
     )
     async with asyncio.TaskGroup() as tasks:
         worker = ExtensionWorker(chrome.port, timers=SYSTEM_TIMERS)
-        groups = AgentTabGroups(chrome.port, tasks, worker=worker, ungroup_timeout_s=0.1)
+        groups = AgentTabGroups(chrome.port, tasks, worker=worker)
         await groups.group_new_page(agent_uuid(42), frozenset({"T1"}))
-        await asyncio.sleep(0)
-        await groups.release_target("T2")
+        await during_a_slow_grouping(groups.release_target("T2"))
         await groups.group_new_page(agent_uuid(42), frozenset({"T1", "T2"}))
-        await asyncio.sleep(0)
-        assert await groups.close_target("T3") is True
+        assert await during_a_slow_grouping(groups.close_target("T3")) is True
 
     calls = [e for e in model.expressions if e.startswith(("meivaGroup(", "meivaUngroupLast("))]
     assert calls == [
@@ -222,4 +252,4 @@ async def test_a_close_waits_for_a_grouping_slower_than_the_ungroup_budget(
         f'meivaGroup("T3", "Meiva #{agent_uuid(42)}")',
         'meivaUngroupLast("T3")',
     ]
-    assert _warnings(loguru_records) == []
+    await chrome.close()

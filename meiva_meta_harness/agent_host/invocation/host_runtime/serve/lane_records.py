@@ -25,6 +25,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     require_host_runner,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_interrupt,
     record_delivery_batch,
@@ -299,6 +300,7 @@ class LaneRecords:
         item: TimelineItem,
         *,
         turn_id: str,
+        provider_turn: ProviderTurn,
         harness: Harness,
     ) -> TimelineItemV4 | None:
         """Save one step of a turn. None when it is final or refused."""
@@ -313,11 +315,19 @@ class LaneRecords:
             parent_item_id=None,
             status=status,
             harness=harness,
+            session_id=provider_turn.session_id,
+            provider_turn_id=provider_turn.provider_turn_id,
         )
         return await self._write(agent, lambda conn: show_step(conn, row))
 
     async def open_reply(
-        self, agent: UUID, item_id: str, *, turn_id: str, harness: Harness
+        self,
+        agent: UUID,
+        item_id: str,
+        *,
+        turn_id: str,
+        provider_turn: ProviderTurn,
+        harness: Harness,
     ) -> TimelineItemV4 | None:
         """The empty row that a streamed reply grows in; None when the text cannot be watched.
 
@@ -332,7 +342,12 @@ class LaneRecords:
             payload="",
             created_at=at,
             started_at=at,
-            meta=TimelineItemMeta(harness=harness, reply_mode="naive"),
+            meta=TimelineItemMeta(
+                harness=harness,
+                session_id=provider_turn.session_id,
+                provider_turn_id=provider_turn.provider_turn_id,
+                reply_mode="naive",
+            ),
         )
 
         def save(conn: Connection) -> TimelineItemV4 | None:

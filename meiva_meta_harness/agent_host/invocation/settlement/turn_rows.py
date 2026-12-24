@@ -6,8 +6,9 @@ again from the turn and its record, and writing them twice changes nothing.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
@@ -21,11 +22,12 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemV4,
 )
 from base.api_contracts.harness.values import TimelineItem
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
     ProjectionGap,
+    ProviderTurn,
     normalize_projected_timestamp,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
@@ -83,33 +85,104 @@ def _turn_reply_item_id(turn: ProjectedTurn, source_key: str) -> str:
     return f"turn:{turn.turn_key}:reply:{sha256(source_key.encode()).hexdigest()[:16]}"
 
 
-def later_turn_place(conn: Connection, turn_key: str, ended_at: str | None) -> int | None:
-    """The first timeline row of the turns that ended after this one, if there are any.
+@dataclass(frozen=True, slots=True)
+class BridgeRows:
+    """The rows of an attached session. Their names say so, and not their `meta`."""
 
-    A turn first read after a later one is history: its rows belong before that row."""
-    ended = normalize_projected_timestamp(ended_at, "ended_at")
-    if ended is None:
+    prefix: str
+    session_id: str
+
+
+def later_turns(conn: Connection, turn_key: str) -> tuple[ProviderTurn, ...]:
+    """The turns that came after a recorded one, with the one that runs now.
+
+    Turns do not overlap, so one time of each tells their order, and a turn that starts at the time
+    at which another ends comes after it. The order in which the Host recorded them decides only
+    when their times do not."""
+    rows = conn.execute(
+        """
+        WITH turns AS (
+            SELECT turn_key, rowid AS place, json_extract(result_json, '$.session_id') AS session,
+                json_extract(result_json, '$.provider_turn_id') AS turn,
+                COALESCE(started_at, ended_at) AS began, COALESCE(ended_at, started_at) AS ended,
+                started_at IS NOT NULL AS starts
+            FROM host_projected_turns
+        ),
+        own AS (SELECT * FROM turns WHERE turn_key = ?)
+        SELECT t.session, t.turn FROM turns AS t, own
+        WHERE CASE
+            WHEN (t.began, t.ended, t.starts) > (own.began, own.ended, own.starts) THEN 1
+            WHEN (t.began, t.ended, t.starts) < (own.began, own.ended, own.starts) THEN 0
+            ELSE t.place > own.place END
+        UNION ALL
+        SELECT session_id, provider_turn_id FROM host_open_turn WHERE EXISTS (SELECT 1 FROM own)
+        """,
+        (turn_key,),
+    )
+    turns: list[ProviderTurn] = []
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case ((str() | None) as session, str() as turn):
+                turns.append(ProviderTurn(session, turn))
+            case _:
+                raise ValueError("Malformed projected turn")
+    return tuple(turns)
+
+
+def first_row_of(
+    conn: Connection,
+    turns: Sequence[ProviderTurn],
+    *,
+    after_seq: int,
+    bridge: BridgeRows | None = None,
+) -> int | None:
+    """The first row of these turns that stands after `after_seq`.
+
+    A row counts when it names its turn and its session, or is an input that such a turn took, and
+    when it has its place: an input that still waits gets one when a turn takes it."""
+    if not turns:
         return None
     found = conn.execute(
         """
-        WITH later AS MATERIALIZED (
-            SELECT turn_key FROM host_projected_turns
-            WHERE COALESCE(ended_at, started_at) > ? AND turn_key <> ?
+        WITH turns AS MATERIALIZED (
+            SELECT json_extract(value, '$[0]') AS session, json_extract(value, '$[1]') AS turn
+            FROM json_each(?)
+        ),
+        inputs AS MATERIALIZED (
+            SELECT i.inbox_id FROM turns JOIN host_projected_turns AS t
+                ON json_extract(t.result_json, '$.provider_turn_id') = turns.turn
+                AND json_extract(t.result_json, '$.session_id') = turns.session
+            JOIN host_projected_turn_inputs AS i USING (turn_key)
+            UNION SELECT i.value FROM turns JOIN host_open_turn AS o
+                ON o.provider_turn_id = turns.turn AND o.session_id IS turns.session,
+                json_each(o.inbox_ids) AS i
         )
-        SELECT MIN(seq) FROM timeline_items
-        WHERE turn_id IN (SELECT turn_key FROM later) OR inbox_id IN (
-            SELECT i.inbox_id FROM host_projected_turn_inputs i JOIN later USING (turn_key)
+        SELECT seq FROM timeline_items
+        WHERE seq > ? AND status <> 'pending' AND (
+            inbox_id IN inputs OR (
+                COALESCE(
+                    json_extract(meta_json, '$.session_id'),
+                    CASE WHEN COALESCE(source_key, item_id) GLOB ? THEN ? END
+                ),
+                json_extract(meta_json, '$.provider_turn_id')
+            ) IN turns
         )
+        ORDER BY seq LIMIT 1
         """,
-        (ended, turn_key),
+        (
+            json.dumps([(turn.session_id, turn.provider_turn_id) for turn in turns]),
+            after_seq,
+            None if bridge is None else f"{bridge.prefix}*",
+            None if bridge is None else bridge.session_id,
+        ),
     )
     match object_of(found.fetchone):
-        case (None,):
+        case None:
             return None
         case (int() as seq,):
             return seq
         case _:
-            raise RuntimeError("Malformed timeline_items seq")
+            raise ValueError("Malformed timeline place")
 
 
 def write_status_row(conn: Connection, stored: ProjectedTurn, before_seq: int | None) -> None:
@@ -157,9 +230,9 @@ def write_status_row(conn: Connection, stored: ProjectedTurn, before_seq: int | 
 
 def write_input_rows(
     conn: Connection, stored: ProjectedTurn, inbox_ids: Sequence[int], before_seq: int | None
-) -> int | None:
-    """Close the input rows of a turn. One that still waited goes to the end, or before the row at
-    `before_seq`; returns where that row is then."""
+) -> None:
+    """Close the input rows of a turn. One that still waited goes to the end, or directly before
+    the row at `before_seq`."""
     successor = None if before_seq is None else _STORE.get_item_by_seq(conn, before_seq)
     target = (
         TimelineItemStatus.COMPLETED
@@ -184,12 +257,10 @@ def write_input_rows(
                 status=target,
                 ended_at=stored.ended_at or existing.ended_at,
             ),
-            promote_to_tail=successor is None and existing.status is TimelineItemStatus.PENDING,
+            promote_to_tail=existing.status is TimelineItemStatus.PENDING,
         )
         if successor is not None and existing.status is TimelineItemStatus.PENDING:
             _STORE.move_before(conn, existing.item_id, successor.item_id)
-    moved = None if successor is None else _STORE.get_item(conn, successor.item_id)
-    return None if moved is None else int(moved.seq)
 
 
 def _item_v4_to_write(
@@ -251,12 +322,24 @@ def _with_measured_span(conn: Connection, item: TimelineItem, item_id: str) -> T
     return item.model_copy(update={"started_at": live.started_at, "ended_at": live.ended_at})
 
 
+def step_rows(
+    conn: Connection, turn: ProjectedTurn, steps: Sequence[TimelineItem]
+) -> tuple[TimelineItemV4 | None, ...]:
+    """The row that each step has, from when the turn ran or from an earlier projection."""
+    return tuple(
+        _STORE.get_item(conn, _step_row_id(conn, turn, step.item_id, step.kind)) for step in steps
+    )
+
+
 def write_step_rows(
     conn: Connection,
     stored: ProjectedTurn,
     work_steps: Sequence[TimelineItem],
     before_seq: int | None,
+    *,
+    only_shown: bool = False,
 ) -> None:
+    """Write the steps of a turn; with `only_shown` just those that have a row."""
     calls_by_suffix: dict[str, str] = {}
     last_call: str | None = None
     harness = _coerce_harness(stored.result.harness)
@@ -285,6 +368,8 @@ def write_step_rows(
             parent_item_id = (
                 calls_by_suffix.get(suffix) if suffix is not None else None
             ) or last_call
+        if only_shown and _STORE.get_item(conn, item_id) is None:
+            continue
         _ = _STORE.upsert_item(
             conn,
             timeline_item_write_from_item(

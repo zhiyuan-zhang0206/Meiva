@@ -231,6 +231,11 @@ class MeivaHarnessSessions:
         lead = await self._input_context.lead(self._given[session], turn, config, _no_record)
         return HarnessInput(turn.key, (TextBlock(lead),) if lead else (), prompt=prompt)
 
+    def session_identity(self, session: HarnessSession) -> str:
+        if not isinstance(session, MeivaHarnessSession):
+            raise TypeError("Not a session of the Meiva Harness")
+        return session.session_id
+
     def withdraw_input(self, session: HarnessSession, key: str) -> None:
         self._input_context.withdraw(self._given[session], key)
 

@@ -13,6 +13,7 @@ from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.events import ArpEvent, TurnStarted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.log import logger
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import (
     ProviderWorkSteps,
@@ -28,6 +29,7 @@ class TurnView:
 
     turn: TurnStarted
     selection: str
+    provider_turn: ProviderTurn
     harness: Harness
     steps: ProviderWorkSteps
     drafts: ProviderReplyDrafts
@@ -62,7 +64,14 @@ class LiveTimeline:
             with _only_shown(agent):
                 self.timeline_changed(agent)
 
-    def begin(self, agent: UUID, turn: TurnStarted, selection: str, harness: Harness) -> TurnView:
+    def begin(
+        self,
+        agent: UUID,
+        turn: TurnStarted,
+        selection: str,
+        provider_turn: ProviderTurn,
+        harness: Harness,
+    ) -> TurnView:
         async def publish(item: TimelineItem) -> None:
             await self._publish_step(agent, view, item)
 
@@ -72,6 +81,7 @@ class LiveTimeline:
         view = TurnView(
             turn,
             selection,
+            provider_turn,
             harness,
             ProviderWorkSteps(publish, clock=self.now),
             ProviderReplyDrafts(harness, draft),
@@ -120,7 +130,11 @@ class LiveTimeline:
             return
         if item_id not in view.stream_revs:
             stored = await self.records.open_reply(
-                agent, item_id, turn_id=view.selection, harness=view.harness
+                agent,
+                item_id,
+                turn_id=view.selection,
+                provider_turn=view.provider_turn,
+                harness=view.harness,
             )
             view.stream_revs[item_id] = None if stored is None else stored.rev
             if stored is not None:
@@ -141,7 +155,11 @@ class LiveTimeline:
                 self.publish_delta(agent, item.item_id, rev, appended)
             return
         stored = await self.records.save_step(
-            agent, item, turn_id=view.selection, harness=view.harness
+            agent,
+            item,
+            turn_id=view.selection,
+            provider_turn=view.provider_turn,
+            harness=view.harness,
         )
         if item.activity_pending:
             view.stream_revs[item.item_id] = None if stored is None else stored.rev

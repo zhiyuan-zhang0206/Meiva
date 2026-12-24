@@ -238,6 +238,10 @@ class GapDriver:
         del agent, session
         return HarnessInput(batch.key, (TextBlock("prompt"),))
 
+    def session_identity(self, session: HarnessSession) -> str:
+        del session
+        return "session"
+
     async def broken_by_update(self, session: HarnessSession) -> bool:
         del session
         return False

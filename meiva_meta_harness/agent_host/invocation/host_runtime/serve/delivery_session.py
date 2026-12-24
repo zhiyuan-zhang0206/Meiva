@@ -16,6 +16,7 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.system_note import CONTEXT_WINDOW_KEY_PREFIX
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn, TurnStop
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
@@ -67,6 +68,10 @@ class SessionDriver(Protocol):
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession: ...
 
+    def session_identity(self, session: HarnessSession) -> str:
+        """The session ID that the record of `session` has."""
+        ...
+
     async def broken_by_update(self, session: HarnessSession) -> bool:
         """Whether an update of its CLI broke the running session."""
         ...
@@ -109,6 +114,8 @@ class LiveTurn:
     turn: TurnStarted
     selection: str
     started: datetime
+    # None for a turn without a session; it shows nothing while it runs.
+    session_id: str | None
     keys: set[str] = field(default_factory=set)
     members: dict[int, HostInboundFact] = field(default_factory=dict)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
@@ -124,10 +131,14 @@ class LiveTurn:
     def provider_turn_id(self) -> str:
         return self.turn.provider_turn_id or self.turn.turn_id
 
+    @property
+    def provider_turn(self) -> ProviderTurn:
+        return ProviderTurn(self.session_id, self.provider_turn_id)
+
     def open_turn(self, session: HarnessSession | None, at: str) -> OpenTurn:
         return OpenTurn(
             "meiva" if session is None else Harness(session.harness).value,
-            None,
+            self.session_id,
             self.provider_turn_id,
             at,
             at,

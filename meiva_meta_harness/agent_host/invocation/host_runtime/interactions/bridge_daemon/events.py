@@ -10,7 +10,6 @@ record cannot be written is refused and sent again. The timeline only shows the 
 refuses is accepted, noted there as missing, and shown when the Bridge reads the record again.
 """
 
-import json
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -36,6 +35,7 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     projected_harness,
     read_open_turn,
@@ -46,6 +46,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import
     note_missing,
     note_shown,
     show,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
+    BridgeRows,
+    first_row_of,
+    later_turns,
 )
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
@@ -284,30 +289,6 @@ def _non_negative_span(
     return started_at, ended_at
 
 
-def _later_turns(conn: Connection, turn_key: str) -> tuple[str, ...]:
-    """The provider turns that came after this one. The order in which the Host recorded them
-    decides when their start times do not."""
-    rows = conn.execute(
-        """
-        WITH own AS (SELECT started_at, rowid AS place FROM host_projected_turns WHERE turn_key = ?)
-        SELECT json_extract(t.result_json, '$.provider_turn_id')
-        FROM host_projected_turns AS t, own
-        WHERE CASE WHEN t.started_at <> own.started_at
-            THEN t.started_at > own.started_at ELSE t.rowid > own.place END
-        UNION ALL SELECT provider_turn_id FROM host_open_turn WHERE EXISTS (SELECT 1 FROM own)
-        """,
-        (turn_key,),
-    )
-    turns: list[str] = []
-    for row in object_sequence(rows.fetchall()):
-        match row:
-            case (str() as turn,):
-                turns.append(turn)
-            case _:
-                raise ValueError("Malformed projected turn")
-    return tuple(turns)
-
-
 def _seq_of(conn: Connection, item_id: str) -> int | None:
     """Where a record item ends: at its own row or the input row it was joined to, or at the note
     that a part of it is missing."""
@@ -327,28 +308,18 @@ def _place_in_record(
     belongs, the turn ends with this one."""
     if (noted := missing_place(conn, item_id)) is not None:
         return noted
-    turns = _later_turns(conn, projected_turn_key(binding, item.provider_turn_id))
+    turns = later_turns(conn, projected_turn_key(binding, item.provider_turn_id))
     after = _seq_of(conn, item_id)
     if after is None:
         after = 0 if item.follows is None else _seq_of(conn, _record_item_id(binding, item.follows))
     if after is not None:
-        turns = (item.provider_turn_id, *turns)
-    if not turns:
-        return None
-    row = object_of(
-        conn.execute(
-            "SELECT seq FROM timeline_items WHERE seq > ? AND json_extract(meta_json, "
-            "'$.provider_turn_id') IN (SELECT value FROM json_each(?)) ORDER BY seq LIMIT 1",
-            (after or 0, json.dumps(turns)),
-        ).fetchone
+        turns = (ProviderTurn(binding.native_session_id, item.provider_turn_id), *turns)
+    return first_row_of(
+        conn,
+        turns,
+        after_seq=after or 0,
+        bridge=BridgeRows(_record_prefix(binding), binding.native_session_id),
     )
-    match row:
-        case None:
-            return None
-        case (int() as seq,):
-            return seq
-        case _:
-            raise ValueError("Malformed timeline place")
 
 
 def _write_item(
@@ -383,12 +354,16 @@ def _write_item(
     )
 
 
+def _record_prefix(binding: BridgeBinding) -> str:
+    return f"br:{binding.binding_id}:"
+
+
 def _record_item_id(binding: BridgeBinding, item: BridgeProjection | BridgeItemRef) -> str:
     """Claude and Antigravity item ids are places in the record, so they name the item alone:
     the turn can differ between two readings. A Codex item id is unique within its turn."""
     if binding.provider == "codex":
-        return f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
-    return f"br:{binding.binding_id}:{item.provider_item_id}"
+        return f"{_record_prefix(binding)}{item.provider_turn_id}:{item.provider_item_id}"
+    return f"{_record_prefix(binding)}{item.provider_item_id}"
 
 
 def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProjection) -> None:
@@ -412,7 +387,7 @@ def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProj
             item_id,
             "Part of this turn is not shown yet. It is saved and will appear after the Bridge "
             "restarts.",
-            provider_turn_id=item.provider_turn_id,
+            provider_turn=ProviderTurn(binding.native_session_id, item.provider_turn_id),
             created_at=item.item.created_at,
             place=place,
         )
@@ -468,7 +443,7 @@ def _apply(conn: Connection, binding: BridgeBinding, payload: BridgePayload) -> 
                 """,
                 (binding.binding_id, projected, _BACKGROUND.dump_json(list(background)).decode()),
             )
-            observe_status(conn, projected)
+            observe_status(conn, binding, projected)
 
 
 def _payload_identity(payload: BridgePayload) -> str:

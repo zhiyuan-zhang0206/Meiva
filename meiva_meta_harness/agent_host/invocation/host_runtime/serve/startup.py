@@ -64,7 +64,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
 from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
     close_open_rows,
-    has_open_row,
+    open_rows,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import record_projection_gap
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -254,7 +254,7 @@ def _unshown(writes: HostLocalWrites, agent: UUID) -> tuple[bool, tuple[Projecte
     with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
         if hosted.runner is not Runner.HOST:
             return False, ()
-        unfinished = has_open_row(conn) or bool(settled_inputs_shown_as_waiting(conn))
+        unfinished = bool(open_rows(conn)) or bool(settled_inputs_shown_as_waiting(conn))
         return unfinished, unpublished_turns(conn)
 
 
