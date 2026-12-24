@@ -130,11 +130,11 @@ def _find_replaced(entries: Sequence[_Entry]) -> list[Replaced]:
 # The existing callables a file left pointing at a different object than when it began.
 #
 # `ModuleWatch` compares dict sizes, so it cannot see an EXISTING name handed a new object: the size
-# does not move. That shape is real (a fixture stand-in replaced `start_serving.is_serving`
-# and the file never put the function back; every later test in the process read the stand-in, and
-# the red one was elsewhere). Both `open` and `close` stay in C-level bulk passes (`map`, `compress`,
-# `chain`, `operator.is_`) so coverage tracing pays no Python frame per module or attribute on clean
-# file moves; only newly imported or mutated modules re-index their callables.
+# does not move. That shape is real (a fixture stand-in replaced `start_serving.is_serving` and the
+# file never put the function back; every later test in the process read the stand-in, and the red
+# one was elsewhere). Both `open` and `close` stay in C-level bulk passes (`map`, `compress`,
+# `chain`, `operator.is_`) so a clean file move enters no Python frame per module or attribute; only
+# newly imported or mutated modules re-index their callables.
 class FileIdentities:
     __slots__ = (
         "_all_keys",

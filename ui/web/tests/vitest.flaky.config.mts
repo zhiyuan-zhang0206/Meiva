@@ -39,8 +39,5 @@ export default defineConfig({
     include: ["src/**/flaky/**/*.test.{ts,tsx}"],
     // An empty quarantine is healthy after files are de-quarantined.
     passWithNoTests: true,
-    // No coverage from flaky tests — coverage gate is satisfied by the
-    // parallel stable run.
-    coverage: { enabled: false },
   },
 });

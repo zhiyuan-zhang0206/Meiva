@@ -36,7 +36,7 @@ Validation ownership across hooks and CI: [Test CI integration](test-ci.md).
 ## Entry points
 
 - `.venv/bin/pytest tests/components/agent/test_<subject>.py -q` — run the relevant subject
-- Full-suite and coverage execution belong to CI, not local development
+- Full-suite execution belongs to CI, not local development
 
 ## Notes
 

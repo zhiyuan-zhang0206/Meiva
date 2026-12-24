@@ -10,9 +10,6 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
-/coverage
-
 # next.js
 # no trailing slash: also ignore .next as a symlink/file, not only as a
 # directory (a committed self-referencing .next symlink once broke the prod

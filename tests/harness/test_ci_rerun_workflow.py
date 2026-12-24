@@ -104,7 +104,7 @@ def run_retry(
         "HEAD_REPO": REPO,
         "PR_NUMBER": "42",
         "PR_RESPONSE": f"open\t{SHA}\t{REPO}\t{REPO}",
-        "JOBS": "543\tDownload shard coverage",
+        "JOBS": "543\tPublish static shard pass",
         "JOB_LOG": "##[error]artifact service returned HTTP 503",
         "NEWEST_RUN": "100",
         "CALL_LOG": str(call_log),
@@ -151,7 +151,9 @@ def test_runner_loss_has_a_single_retry(tmp_path: Path) -> None:
 def test_test_failures_are_not_retried_even_when_an_artifact_fault_also_occurred(
     tmp_path: Path,
 ) -> None:
-    result, calls = run_retry(tmp_path, JOBS="543\tDownload shard coverage\n544\tRun pytest shard")
+    result, calls = run_retry(
+        tmp_path, JOBS="543\tPublish static shard pass\n544\tRun pytest shard"
+    )
     assert result.returncode == 0, result.stderr
     assert not any("POST" in call for call in calls)
 

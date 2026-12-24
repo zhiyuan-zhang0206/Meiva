@@ -85,13 +85,11 @@ class Suite:
 
 
 def _child_env(mode: str | None) -> dict[str, str]:
-    # The child must not inherit this run's pytest/coverage plumbing, nor an opinion about the guard.
+    # The child must not inherit this run's pytest plumbing, nor an opinion about the guard.
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(
-            ("PYTEST_", "COV_CORE_", "COVERAGE_", "MEIVA_LEAK_GUARD", "GITHUB_ACTIONS")
-        )
+        if not k.startswith(("PYTEST_", "MEIVA_LEAK_GUARD", "GITHUB_ACTIONS"))
     }
     env["PYTHONPATH"] = str(
         _REPO_ROOT

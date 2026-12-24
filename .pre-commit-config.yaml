@@ -445,7 +445,7 @@ repos:
       # parallel worktrees — made concurrent sessions squeeze
       # each other into connection-timeout false failures. Kernel-style
       # layering instead: while developing, run the tests for the scope you
-      # touched; the full suite + e2e + coverage run in CI, the merge gate.
+      # touched; the full suite + e2e run in CI, the merge gate.
 
       # Frontend TypeScript typecheck — `tsc --noEmit` runs across the whole
       # project to catch type drift / missed union updates / cross-file type
@@ -486,7 +486,7 @@ repos:
         always_run: true
         pass_filenames: false
 
-      # Branch-owned frontend tests only. Full-suite coverage belongs to CI.
+      # Branch-owned frontend tests only. The full suite belongs to CI.
       # The selector includes existing disk consumers outside the import graph.
       - id: frontend-vitest
         name: frontend vitest run

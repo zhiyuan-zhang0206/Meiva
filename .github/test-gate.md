@@ -5,13 +5,13 @@
 Structure lint runs for every eligible change class, including documentation and
 frontend-only diffs. Its non-success result reaches the required
 `backend (pytest + pyright)` check even when no backend suite was requested;
-the verifier fails before dependency installation or coverage processing. A
+the verifier then fails. A
 non-backend diff with successful structure retains the skipped backend check.
 Draft eligibility and the frontend/backend side selection remain owned by `classify`.
 
 The independent `backend-static-tests` job owns static pytest execution (5 shards
 of the whole static population) and its
-JUnit, counts and coverage artifacts. It uses the same static population and
+JUnit and counts artifacts. It uses the same static population and
 process guards without installing the native toolchain. The required backend
 aggregator rejects its failure, cancellation or unexpected skip alongside the
 native/type job; non-backend changes retain their existing admission policy.

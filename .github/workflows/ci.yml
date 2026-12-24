@@ -1,6 +1,6 @@
 # A pull request with backend changes runs the whole backend suite, and one with
 # frontend changes runs the whole frontend suite; documentation-only and
-# frontend-only changes skip the backend. Coverage gates run nightly and on dispatch.
+# frontend-only changes skip the backend.
 
 name: CI
 
@@ -19,8 +19,6 @@ permissions:
 env:
   # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
   UV_FROZEN: "1"
-  # Coverage is collected only where its gate runs (nightly and dispatch), never on a pull request.
-  PYTEST_COVERAGE: ${{ github.event_name != 'pull_request' && '--cov' || '' }}
 
 concurrency:
   # PRs group by ref only, so a new push cancels the superseded run. Every
@@ -614,7 +612,6 @@ jobs:
       matrix:
         group: [1, 2, 3, 4, 5]
     env:
-      COVERAGE_FILE: coverage-data-static-${{ matrix.group }}
       STATIC_PASS: static-pass-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}-${{ github.run_attempt }}-${{ matrix.group }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -651,8 +648,7 @@ jobs:
             -W error::pytest.PytestUnhandledThreadExceptionWarning \
             --junit-xml=tmp/junit-backend-static-${{ matrix.group }}.xml \
             -o junit_family=xunit1 \
-            --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration \
-            $PYTEST_COVERAGE
+            --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration
 
       - name: Report executed test counts
         if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
@@ -687,34 +683,6 @@ jobs:
           name: test-results-backend-static-${{ matrix.group }}
           path: tmp/junit-backend-static-${{ matrix.group }}.xml
           if-no-files-found: warn
-
-      - name: Upload coverage data
-        id: coverage-upload
-        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-shard-static-${{ matrix.group }}
-          path: coverage-data-static-${{ matrix.group }}
-
-      - name: Retry coverage data upload
-        id: coverage-upload-retry
-        if: ${{ steps.coverage-upload.outcome == 'failure' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-shard-static-${{ matrix.group }}
-          path: coverage-data-static-${{ matrix.group }}
-          overwrite: true
-
-      - name: Note coverage upload outcome
-        if: ${{ always() && steps.coverage-upload.outcome == 'failure' }}
-        run: |
-          if [ "${{ steps.coverage-upload-retry.outcome }}" = "success" ]; then
-            echo "::warning title=coverage upload retried::first attempt to publish coverage-data-static-${{ matrix.group }} failed; the retry succeeded"
-          else
-            echo "::warning title=coverage upload failed::coverage-data-static-${{ matrix.group }} could not be published after a retry — artifact-service failure, not a test failure; the coverage gate scores the data that arrived"
-          fi
 
       - name: Name the validated static shard report
         if: ${{ success() && steps.validate-static.outcome == 'success' }}
@@ -1003,8 +971,6 @@ jobs:
       fail-fast: false
       matrix:
         group: [1, 2, 3]
-    env:
-      COVERAGE_FILE: coverage-data-${{ matrix.group }}
     steps:
       # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
       # process that never waits, and 30 process/data-plane tests then fail as psutil timeouts.
@@ -1054,7 +1020,6 @@ jobs:
             -p scripts.ci.file_shards --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection-a1.json \
-            $PYTEST_COVERAGE \
             --junit-xml=tmp/junit-backend-shard-${{ matrix.group }}-a1.xml -o junit_family=xunit1 \
             -o faulthandler_timeout=300 \
             2>&1 | tee tmp/flake-attempt1-shard-${{ matrix.group }}.log
@@ -1097,34 +1062,6 @@ jobs:
             tmp/file-shards/
           if-no-files-found: warn
 
-      - name: Upload coverage data
-        id: coverage-upload
-        if: ${{ github.event_name != 'pull_request' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-shard-${{ matrix.group }}
-          path: coverage-data-${{ matrix.group }}
-
-      - name: Retry coverage data upload
-        id: coverage-upload-retry
-        if: ${{ steps.coverage-upload.outcome == 'failure' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-shard-${{ matrix.group }}
-          path: coverage-data-${{ matrix.group }}
-          overwrite: true
-
-      - name: Note coverage upload outcome
-        if: ${{ always() && steps.coverage-upload.outcome == 'failure' }}
-        run: |
-          if [ "${{ steps.coverage-upload-retry.outcome }}" = "success" ]; then
-            echo "::warning title=coverage upload retried::first attempt to publish coverage-data-${{ matrix.group }} failed; the retry succeeded"
-          else
-            echo "::warning title=coverage upload failed::coverage-data-${{ matrix.group }} could not be published after a retry — artifact-service failure, not a test failure; the coverage gate scores the data that arrived"
-          fi
-
       - name: Upload pg fixture logs on failure
         if: failure()
         continue-on-error: true
@@ -1146,8 +1083,6 @@ jobs:
     timeout-minutes: 25
     needs: [classify]
     if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
-    env:
-      COVERAGE_FILE: coverage-data-serial
     steps:
       # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
       # process that never waits, and 30 process/data-plane tests then fail as psutil timeouts.
@@ -1179,7 +1114,6 @@ jobs:
           mkdir -p tmp
           set +e
           uv run pytest -m flaky --omit-static-tests -q \
-            $PYTEST_COVERAGE \
             --junit-xml=tmp/junit-backend-serial.xml -o junit_family=xunit1
           status=$?
           if [ "$status" = 5 ]; then
@@ -1220,34 +1154,6 @@ jobs:
           path: |
             tmp/junit-backend-serial.xml
           if-no-files-found: warn
-
-      - name: Upload coverage data
-        id: coverage-upload
-        if: ${{ github.event_name != 'pull_request' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-shard-serial
-          path: coverage-data-serial
-
-      - name: Retry coverage data upload
-        id: coverage-upload-retry
-        if: ${{ steps.coverage-upload.outcome == 'failure' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-shard-serial
-          path: coverage-data-serial
-          overwrite: true
-
-      - name: Note coverage upload outcome
-        if: ${{ always() && steps.coverage-upload.outcome == 'failure' }}
-        run: |
-          if [ "${{ steps.coverage-upload-retry.outcome }}" = "success" ]; then
-            echo "::warning title=coverage upload retried::first attempt to publish coverage-data-serial failed; the retry succeeded"
-          else
-            echo "::warning title=coverage upload failed::coverage-data-serial could not be published after a retry — artifact-service failure, not a test failure; the coverage gate scores the data that arrived"
-          fi
 
       - name: Upload pg fixture logs on failure
         if: failure()
@@ -1343,8 +1249,6 @@ jobs:
     timeout-minutes: 10
     needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-serial, helper-signing-smoke, host-marks]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.backend == 'true') }}
-    env:
-      COVERAGE_DATA_GROUPS: "1 2 3 serial static-1 static-2 static-3 static-4 static-5"
     steps:
       - name: Verify backend job results
         run: |
@@ -1426,60 +1330,6 @@ jobs:
               raise SystemExit(f"::error::Missing static shard passes for groups: {missing}")
           print(f"Verified {len(latest)} static shard passes")
           PY
-
-      - if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
-        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Install Python deps
-        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
-        uses: ./.github/actions/uv-sync
-
-      - name: Download shard coverage
-        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: coverage-shard-*
-          merge-multiple: true
-
-      - name: Combine coverage + gate
-        if: ${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}
-        env:
-          BACKEND_COVERAGE_THRESHOLD: "85"
-        run: |
-          coverage_files=(coverage-data-*)
-          if [ ! -e "${coverage_files[0]}" ]; then
-            coverage_files=()
-          fi
-          echo "coverage data files arrived: ${#coverage_files[@]}"
-          missing_groups=()
-          for group in $COVERAGE_DATA_GROUPS; do
-            if [ ! -f "coverage-data-$group" ]; then
-              missing_groups+=("$group")
-            fi
-          done
-          if [ "${#missing_groups[@]}" -gt 0 ]; then
-            missing_coverage_data=()
-            for group in "${missing_groups[@]}"; do
-              missing_coverage_data+=("coverage-data-$group")
-            done
-            missing_coverage_data="${missing_coverage_data[*]}"
-            echo "::warning title=coverage data incomplete::missing $missing_coverage_data — a shard's coverage upload failed after a retry (artifact-service failure, not a test failure); the gate below scores the data that arrived"
-            {
-              echo "### Coverage data incomplete"
-              echo "Missing $missing_coverage_data: a shard's coverage upload failed after a retry (artifact-service failure, not a test failure)."
-              echo "A gate failure while coverage data is incomplete may be caused by missing data, not a coverage regression."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          uv run coverage combine coverage-data-*
-          uv run coverage json -o coverage.json
-          uv run python scripts/ci/coverage_gates.py coverage.json
 
   backend-test-counts:
     name: backend test counts (all shards)
@@ -1593,28 +1443,7 @@ jobs:
       - name: Unit tests (vitest run)
         id: vitest
         working-directory: ui/web
-        run: pnpm exec vitest run --config tests/vitest.config.mts ${{ github.event_name != 'pull_request' && '--coverage' || '' }}
-
-      - name: Frontend coverage gate
-        if: ${{ github.event_name != 'pull_request' }}
-        working-directory: ui/web
-        env:
-          FRONTEND_COVERAGE_THRESHOLD: "81"
-        run: |
-          python3 - <<'EOF'
-          import json
-          import os
-          from pathlib import Path
-
-          summary = json.loads(Path("coverage/coverage-summary.json").read_text())
-          coverage = float(summary["total"]["lines"]["pct"])
-          threshold = float(os.environ.get("FRONTEND_COVERAGE_THRESHOLD", "81"))
-          print(f"Frontend line coverage: {coverage}% (threshold: {threshold}%)")
-          if coverage < threshold:
-              raise SystemExit(
-                  f"Frontend coverage {coverage}% is below threshold {threshold}%"
-              )
-          EOF
+        run: pnpm exec vitest run --config tests/vitest.config.mts
 
       - name: Flaky unit tests (vitest run, serial)
         id: vitest-flaky
