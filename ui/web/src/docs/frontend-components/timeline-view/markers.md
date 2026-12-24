@@ -46,6 +46,12 @@ card. A `status:failed` note says why the user got no answer and what to do abou
 `classifyItem` makes it primary: its card stands in the conversation between Work Blocks and
 starts expanded.
 
+The Host also writes a `status:failed` note where something is missing: a turn, a Bridge item or a
+notice that the timeline refused
+(`meiva_meta_harness/agent_host/invocation/settlement/timeline_display.py`). Once the missing part
+is shown, the note gets the source `now_shown`, and `isSilentMarker` hides it. The row itself stays,
+because the change feed cannot tell a client to drop one.
+
 The source `harness_switch` marks a harness epoch's start. It is
 classified by source before the `NoteTag` check, so it renders whether or not the
 generated vocabulary lists it, as a `Harness switch` (`ArrowLeftRight`) card.

@@ -34,6 +34,7 @@ from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from base.lm.pricing.archive import load_price_book
+from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,
@@ -352,23 +353,35 @@ async def test_a_joined_record_row_without_an_input_id_stays_joined(tmp_path: Pa
     assert [tuple(row) for row in rows] == [(f"inbox:{inbox_id}",)]
 
 
-async def test_a_rejected_payload_is_logged_by_its_ids_without_its_content(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+async def test_an_item_the_timeline_refuses_is_accepted_and_logged_without_its_content(
+    tmp_path: Path,
 ) -> None:
-    client, *_ = _fixture(tmp_path)
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    lines: list[str] = []
+    sink = logger.add(lines.append, level="ERROR", diagnose=False)
 
     def projection(kind: TimelineItemKind, text: str) -> BridgeProjection:
         item = TimelineItem(item_id="item-1", kind=kind.value, payload=text)
         return BridgeProjection(provider_turn_id="turn-1", provider_item_id="item-1", item=item)
 
-    async with client:
-        first = projection(TimelineItemKind.ASSISTANT_MESSAGE, "private one")
-        assert (await _events(client, first)).status_code == 204
-        changed = projection(TimelineItemKind.REASONING, "private two")
-        assert (await _events(client, changed)).status_code == 409
-    assert f"binding={_SCOPE.binding_id} session={_SCOPE.native_session_id}" in caplog.text
-    assert "item kind=reasoning turn=turn-1 item=item-1 (ItemConflictError)" in caplog.text
-    assert "private" not in caplog.text
+    try:
+        async with client:
+            first = projection(TimelineItemKind.ASSISTANT_MESSAGE, "private one")
+            assert (await _events(client, first)).status_code == 204
+            changed = projection(TimelineItemKind.REASONING, "private two")
+            following = _assistant_projection("turn-1", "item-2", "the next one")
+            assert (await _events(client, changed, following)).status_code == 204
+    finally:
+        logger.remove(sink)
+    assert [kind for _, kind in _timeline_order(writes)] == [
+        "assistant_message",
+        "system_note",
+        "assistant_message",
+    ]
+    logged = "".join(lines)
+    assert "item kind=reasoning turn=turn-1 item=item-1" in logged
+    assert "ItemConflictError" in logged
+    assert "private" not in logged
 
 
 async def test_stream_reports_the_inbox_watermark_and_stops_after_revoke(tmp_path: Path) -> None:

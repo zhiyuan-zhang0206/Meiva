@@ -1,7 +1,7 @@
 """What the Bridge has read of one Codex thread and not yet handed to the Host.
 
 All of it is in memory. After a restart it is read again from the thread's history, starting at
-the newest turn the Host already holds.
+the turn that the Host names.
 """
 
 from dataclasses import dataclass, field
@@ -25,7 +25,7 @@ class CodexReading:
     turns: dict[str, TurnView] = field(default_factory=dict)
     # The history cursor of the newest turn read; None until the first read.
     anchor: str | None = None
-    # The newest turn the Host held when this process started following the thread.
+    # The turn the Host said to read on from when this process started following the thread.
     host_turn: str | None = None
     # The status last reported to the Host.
     status: str = ""

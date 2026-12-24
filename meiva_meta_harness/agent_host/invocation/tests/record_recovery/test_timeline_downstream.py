@@ -28,6 +28,7 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import CommittedTurn, TurnRef
 from base.api_contracts.harness.values import work_item_id
 from base.clock.tests.fakes import system_clock
+from base.log import logger
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
@@ -41,7 +42,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import 
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.stop_fixture import (
     killed_during_a_turn,
     killed_record,
-    not_rerun,
     start_next_host,
     stop_notes,
 )
@@ -106,10 +106,9 @@ def _rows(writes: HostLocalWrites) -> tuple[TimelineItemV4, ...]:
         return TimelineStoreV4().read_page(conn, limit=100).items
 
 
-def _missing(writes: HostLocalWrites) -> int:
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        (count,) = conn.execute("SELECT count(*) FROM host_timeline_backlog").fetchone()
-    return count
+def _not_shown(writes: HostLocalWrites) -> list[str]:
+    """What the timeline says that it lacks."""
+    return [row.item_id for row in _rows(writes) if row.source == "status:failed"]
 
 
 def _revision(writes: HostLocalWrites) -> int:
@@ -117,12 +116,10 @@ def _revision(writes: HostLocalWrites) -> int:
         return TimelineStoreV4().head_cursor(conn)[1]
 
 
-def _not_shown_notes(writes: HostLocalWrites) -> list[tuple[TimelineItemStatus, str]]:
-    return [
-        (row.status, row.payload)
-        for row in _rows(writes)
-        if row.item_id.startswith("turn:") and row.item_id.endswith(":not-shown")
-    ]
+def _not_shown_text(writes: HostLocalWrites) -> str:
+    [note] = [row for row in _rows(writes) if row.source == "status:failed"]
+    assert note.item_id.endswith(":not-shown")
+    return note.payload
 
 
 class _Lane:
@@ -185,7 +182,6 @@ async def test_a_live_step_that_cannot_be_saved_does_not_end_the_session(
         ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
         until=lambda: "tool_call_output" in _kinds(lane.writes),
     )
-    assert _missing(lane.writes) == 1
     assert work_item_id("tool_call", "call") in lane.published
 
 
@@ -238,14 +234,15 @@ async def test_a_turn_whose_rows_are_refused_is_settled_and_shown_later(tmp_path
     assert turn is not None and turn.status is ProjectedTurnStatus.COMPLETED
     assert turn.reply_item_id is None
     assert said(writes) == ["First"]
-    [(status, text)] = _not_shown_notes(writes)
-    assert status is TimelineItemStatus.INTERRUPTED
-    assert "the timeline is refused" in text
+    # The user is told what matters to them; the reason is in the log.
+    assert _not_shown_text(writes) == (
+        "Part of this turn is not shown yet. It is saved and will appear after the next turn."
+    )
 
     # Nothing changes while the fault lasts.
     before = _revision(writes)
     _ = await recover(writes, config)
-    assert (_revision(writes), _missing(writes)) == (before, 1)
+    assert _revision(writes) == before
 
     # The next Host shows the turn at its place, before the turn that came after it.
     _accept_writes(writes)
@@ -253,12 +250,14 @@ async def test_a_turn_whose_rows_are_refused_is_settled_and_shown_later(tmp_path
     write_turn(record_path(config), later, "Later", at=record_time() + timedelta(minutes=5))
     _ = await recover(writes, config)
     assert said(writes) == ["First", "First reply", "Later", "Later reply"]
-    assert _missing(writes) == 0
+    assert _not_shown(writes) == []
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         shown = read_projected_turn_for_inbox(conn, inbox_id)
     assert shown is not None and shown.reply_item_id is not None
-    [(status, _)] = _not_shown_notes(writes)
-    assert status is TimelineItemStatus.COMPLETED
+    # Clients cannot drop a row, so the note stays with a source that they hide.
+    assert [row.source for row in _rows(writes) if row.item_id.endswith(":not-shown")] == [
+        "now_shown"
+    ]
 
     after = _revision(writes)
     _ = await recover(writes, config)
@@ -292,11 +291,11 @@ async def test_a_turn_is_shown_once_its_record_can_be_read_again(tmp_path: Path)
     _accept_writes(writes)
     away = record.rename(home / "away.jsonl")
     _ = await recover(writes, config)
-    assert (said(writes), _missing(writes)) == (["First"], 1)
+    assert (said(writes), len(_not_shown(writes))) == (["First"], 1)
 
     _ = away.rename(record)
     _ = await recover(writes, config)
-    assert (said(writes), _missing(writes)) == (["First", "First reply"], 0)
+    assert (said(writes), _not_shown(writes)) == (["First", "First reply"], [])
 
 
 async def test_an_input_is_settled_when_its_row_cannot_change(tmp_path: Path) -> None:
@@ -318,24 +317,79 @@ async def test_an_input_is_settled_when_its_row_cannot_change(tmp_path: Path) ->
     ]
 
 
-async def test_a_note_that_cannot_be_written_is_kept_until_it_can(tmp_path: Path) -> None:
+async def test_a_notice_that_cannot_be_written_leaves_a_word_in_its_place(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes, config = record_host(home, QueuedLane()), record_config(home)
+    writes = record_host(home, QueuedLane())
     inbox_id = writes.accept(from_user("Unclear")).receipt.inbox_id
-    _refuse(writes, "NEW.kind = 'system_note'")
-
+    _refuse(writes, "NEW.kind = 'system_note' AND NEW.item_id NOT LIKE '%:not-shown'")
     lane = LaneRecords(writes, record_time)
-    await lane.settle_uncertain(AGENT, frozenset({inbox_id}), undecided=frozenset())
-    # An error text can hold what SQLite cannot store as text.
-    await lane.note_refusal(AGENT, ValueError("bad \udcff path"))
 
+    async def say() -> None:
+        await lane.settle_uncertain(AGENT, frozenset({inbox_id}), undecided=frozenset())
+        # An error text can hold what SQLite cannot store as text.
+        await lane.note_refusal(AGENT, ValueError("bad \udcff path"))
+
+    await say()
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert is_settled(conn, inbox_id)
-    assert (not_rerun(writes), _missing(writes)) == ([], 2)
+    assert [row.payload for row in _rows(writes) if row.source == "status:failed"] == [
+        "A notice from the host could not be shown here."
+    ] * 2
+
+    # Said again, as for a session that is refused again, it takes the word's place.
+    _accept_writes(writes)
+    await lane.note_refusal(AGENT, ValueError("bad \udcff path"))
+    assert [name.split(":")[0] for name in _not_shown(writes)] == [
+        "input-not-rerun",
+        "session-refused",
+    ]
+    assert [name.endswith(":not-shown") for name in _not_shown(writes)] == [True, False]
+
+
+async def test_a_notice_is_logged_when_not_even_a_word_can_be_written(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = record_host(home, QueuedLane())
+    inbox_id = writes.accept(from_user("Unclear")).receipt.inbox_id
+    _refuse(writes, "NEW.kind = 'system_note'")
+    lane = LaneRecords(writes, record_time)
+    logged: list[str] = []
+    sink = logger.add(logged.append, level="ERROR", format="{message}")
+    try:
+        await lane.settle_uncertain(AGENT, frozenset({inbox_id}), undecided=frozenset())
+    finally:
+        logger.remove(sink)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert is_settled(conn, inbox_id)
+    assert _not_shown(writes) == []
+    assert any(f"input-not-rerun:{inbox_id}" in message for message in logged)
+
+
+async def test_a_turn_is_shown_by_the_next_host_when_nothing_could_be_written(
+    tmp_path: Path,
+) -> None:
+    """Not even the note about it: then the recorded turns say what is missing."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    record = record_path(config)
+    _, first = accept_batch(writes, from_user("First"))
+    write_turn(record, first, "First")
+    _ = await recover(writes, config)
+    for minutes, text in ((5, "Second"), (10, "Third")):
+        _, key = accept_batch(writes, from_user(text))
+        write_turn(record, key, text, at=record_time() + timedelta(minutes=minutes))
+    _refuse(writes, "1")
+    _ = await recover(writes, config)
+    assert said(writes) == ["First", "First reply", "Second", "Third"]
+    assert _not_shown(writes) == []
+
     _accept_writes(writes)
     _ = await recover(writes, config)
-    [note] = not_rerun(writes)
-    assert f"inbox #{inbox_id}: Unclear" in note
+    assert said(writes) == [
+        *("First", "First reply", "Second", "Second reply", "Third", "Third reply")
+    ]
+    after = _revision(writes)
+    _ = await recover(writes, config)
+    assert _revision(writes) == after
 
 
 async def test_a_stop_is_told_when_the_last_tool_call_cannot_be_read(tmp_path: Path) -> None:
@@ -397,10 +451,9 @@ async def test_a_turn_whose_record_cannot_be_read_is_settled_and_shown_later(
 
     assert commit.gaps == ()
     assert [turn.inbox_ids for turn in commit.turns] == [(inbox_id,)]
-    [(status, text)] = _not_shown_notes(writes)
-    assert status is TimelineItemStatus.INTERRUPTED and "the record is away" in text
+    assert "the record is away" not in _not_shown_text(writes)
     _ = await recover(writes, config)
-    assert (said(writes), _missing(writes)) == (["First", "First reply"], 0)
+    assert (said(writes), _not_shown(writes)) == (["First", "First reply"], [])
 
 
 async def test_a_turn_that_cannot_be_recorded_is_neither_settled_nor_shown(tmp_path: Path) -> None:
@@ -420,24 +473,29 @@ async def test_a_turn_that_cannot_be_recorded_is_neither_settled_nor_shown(tmp_p
 
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert not is_settled(conn, inbox_id)
-    assert (said(writes), _missing(writes)) == (["First"], 0)
+    assert (said(writes), _not_shown(writes)) == (["First"], [])
 
 
-async def test_a_gap_of_the_record_that_cannot_be_written_is_kept(tmp_path: Path) -> None:
+async def test_a_gap_of_the_record_that_cannot_be_written_leaves_a_word(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes, config = record_host(home, QueuedLane()), record_config(home)
+    writes = record_host(home, QueuedLane())
     gap = projection_gap(
         "claude_code", SESSION, "record:1", "a damaged row", record_time(), input_keys=()
     )
     _refuse(writes, "NEW.source = 'projection_gap'")
-    _ = await record_observations(
-        writes, system_clock(), lambda _agent, _harness: None, AGENT, (), (gap,)
-    )
-    assert _missing(writes) == 1
+
+    async def report() -> None:
+        _ = await record_observations(
+            writes, system_clock(), lambda _agent, _harness: None, AGENT, (), (gap,)
+        )
+
+    await report()
+    assert _not_shown_text(writes) == "A notice from the host could not be shown here."
+    # Every read of the record reports the gap again.
     _accept_writes(writes)
-    _ = await recover(writes, config)
-    assert [row.payload for row in _rows(writes) if row.source == "projection_gap"] != []
-    assert _missing(writes) == 0
+    await report()
+    assert _not_shown(writes) == []
+    assert "projection_gap" in {row.source for row in _rows(writes)}
 
 
 # Answers as `meiva-harness --records` for one committed turn.
@@ -478,7 +536,7 @@ async def test_a_turn_is_shown_from_the_record_of_the_harness_that_ran_it(tmp_pa
         (observe_meiva_turn(turn),),
         (),
     )
-    assert (said(writes), _missing(writes)) == ([], 1)
+    assert (said(writes), len(_not_shown(writes))) == ([], 1)
     _accept_writes(writes)
 
     executable = home / "meiva-harness"
@@ -492,4 +550,4 @@ async def test_a_turn_is_shown_from_the_record_of_the_harness_that_ran_it(tmp_pa
     )
     _ = await driver.startup(AGENT)
 
-    assert (said(writes), _missing(writes)) == (["from the Meiva Harness"], 0)
+    assert (said(writes), _not_shown(writes)) == (["from the Meiva Harness"], [])

@@ -29,9 +29,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_v
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_11 import (
     downgrade_to_version_11,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_13 import (
-    downgrade_to_version_13,
-)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     read_delivery_batches,
@@ -61,7 +58,6 @@ _TABLES = frozenset(
         "host_question_operations",
         "host_questions",
         "host_stopped_input",
-        "host_timeline_backlog",
         "publication_read_state",
         "schedules",
         "user_agent_label",
@@ -142,7 +138,6 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
         downgrade_to_version_9,
         downgrade_to_version_10,
         downgrade_to_version_11,
-        downgrade_to_version_13,
     ],
 )
 def test_an_earlier_database_migrates_to_the_fresh_schema(

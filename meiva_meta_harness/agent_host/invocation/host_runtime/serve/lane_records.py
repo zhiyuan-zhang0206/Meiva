@@ -49,11 +49,12 @@ from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     settle_without_record,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import settle_stop
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
     has_final_row,
     show,
-    show_item,
+    show_notice,
+    show_step,
 )
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import (
@@ -273,7 +274,7 @@ class LaneRecords:
         at = self.now()
 
         def publish(conn: Connection) -> None:
-            _ = show_item(
+            _ = show_notice(
                 conn,
                 publication_item_write(
                     item_id=f"pub:{key}", source_key=key, content=message, created_at=at
@@ -300,7 +301,7 @@ class LaneRecords:
         turn_id: str,
         harness: Harness,
     ) -> TimelineItemV4 | None:
-        """Save one step of a turn. None when it is final, or waits in the backlog."""
+        """Save one step of a turn. None when it is final or refused."""
         status = (
             TimelineItemStatus.STREAMING if item.activity_pending else TimelineItemStatus.COMPLETED
         )
@@ -313,7 +314,7 @@ class LaneRecords:
             status=status,
             harness=harness,
         )
-        return await self._write(agent, lambda conn: show_item(conn, row))
+        return await self._write(agent, lambda conn: show_step(conn, row))
 
     async def open_reply(
         self, agent: UUID, item_id: str, *, turn_id: str, harness: Harness

@@ -17,8 +17,7 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
 )
 
 _BEFORE_ONE_RECORD: Final[int] = 12
-_BEFORE_THE_BACKLOG: Final[int] = 13
-AGENT_DB_VERSION: Final[int] = 14
+AGENT_DB_VERSION: Final[int] = 13
 
 # The turn record's open part, and the index that dates an Agent by its turns.
 _OPEN_TURN_DDL: Final[tuple[str, ...]] = (
@@ -174,26 +173,6 @@ def _no_placement_copy(conn: Connection) -> None:
         _ = conn.execute(f"DROP TABLE {table}")
 
 
-# What the timeline does not show yet: a settled turn, whose rows come from its record again, or a
-# single item, which has no other record and is kept here whole.
-_TIMELINE_BACKLOG_DDL: Final[str] = """
-CREATE TABLE host_timeline_backlog (
-    id INTEGER PRIMARY KEY,
-    turn_key TEXT UNIQUE REFERENCES host_projected_turns (turn_key),
-    item_id TEXT UNIQUE,
-    item_json TEXT CHECK (json_valid(item_json)),
-    reason TEXT NOT NULL,
-    CHECK ((turn_key IS NULL) = (item_id IS NOT NULL)),
-    CHECK ((item_id IS NULL) = (item_json IS NULL))
-) STRICT
-"""
-
-
-def _timeline_backlog(conn: Connection) -> None:
-    """Version 13 to 14: what the timeline could not show is kept until it can."""
-    _ = conn.execute(_TIMELINE_BACKLOG_DDL)
-
-
 _DDL: Final[str] = f"""
 {HOST_INBOX_DDL}
 CREATE TABLE host_delivery_batch (
@@ -246,8 +225,6 @@ CREATE TABLE host_projected_turn_inputs (
 ) STRICT;
 
 {_STOPPED_INPUT_DDL};
-
-{_TIMELINE_BACKLOG_DDL};
 
 {_HARNESS_PROCESS_DDL};
 
@@ -319,7 +296,6 @@ AGENT_DB: Final[SqliteSchema] = SqliteSchema(
         (9, 10, _open_turn_names_its_inputs),
         (10, 11, _any_harness_process),
         (11, _BEFORE_ONE_RECORD, _stopped_inputs_are_kept),
-        (_BEFORE_ONE_RECORD, _BEFORE_THE_BACKLOG, _no_placement_copy),
-        (_BEFORE_THE_BACKLOG, AGENT_DB_VERSION, _timeline_backlog),
+        (_BEFORE_ONE_RECORD, AGENT_DB_VERSION, _no_placement_copy),
     ),
 )

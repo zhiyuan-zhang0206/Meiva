@@ -11,7 +11,8 @@ checks that binding under the same commit gate as revocation.
   `limit` (1 through 100). Follow `next_cursor` while present and restart from
   0 on the next sweep. The Host offers pending Inbox rows in order. A running
   session's queue stays held beyond the last steer row. `last_turn_id` is the
-  newest provider turn whose items the Host holds.
+  provider turn to read on from after a restart: the oldest one with an item that the timeline
+  lacks, else the newest one whose items the Host holds.
 - `POST /bridge/v1/inbox/ack` takes `inbox_id`, `operation_id` and the
   provider's `receipt`. The Host commits consumption and native admission
   together. Replaying the exact ACK returns `already_acked: true`.
@@ -28,8 +29,9 @@ checks that binding under the same commit gate as revocation.
 
 Errors include `code` and `message`. A malformed request returns 400, an
 invalid token 401, and a binding that is not active 403. A conflicting ACK, a
-cursor past the Inbox (`cursor_gap`) and an event the Host cannot apply
-(`event_rejected`) return 409. On `cursor_gap`, restart the sweep from 0.
+cursor past the Inbox (`cursor_gap`) and an event whose turn, receipt or status
+the Host cannot record (`event_rejected`) return 409. An item that only the timeline
+refuses is accepted: the chat says that it is missing, and sending it again shows it. On `cursor_gap`, restart the sweep from 0.
 
 ## Admission and revocation
 

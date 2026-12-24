@@ -31,9 +31,9 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     has_final_row,
-    show_item,
+    show_notice,
 )
 from meiva_meta_harness.domain.timeline.mapping import (
     projection_gap_item_write,
@@ -376,7 +376,7 @@ def record_projection_gap(conn: Connection, gap: ProjectionGap) -> None:
         f"Part of the {gap.harness} record could not be used, so a reply may be missing here. "
         f"The record itself was not changed. Reason: {gap.detail}"
     )
-    _ = show_item(
+    _ = show_notice(
         conn,
         projection_gap_item_write(
             gap_key=gap_key,

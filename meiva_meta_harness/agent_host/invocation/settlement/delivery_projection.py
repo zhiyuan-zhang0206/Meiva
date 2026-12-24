@@ -15,7 +15,6 @@ from pathlib import Path
 from sqlite3 import Connection
 
 from base.agents.messages.reply_intent import invalid_reply_text
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.harness.values import TimelineItem
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
@@ -52,12 +51,12 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_inputs,
     write_projected_turn,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
-    forget_missing_turn,
-    record_missing_turn,
+    missing_place,
+    note_missing,
+    note_shown,
     show,
-    show_item,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
     attach_projected_reply_publication,
@@ -67,7 +66,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
     write_status_row,
     write_step_rows,
 )
-from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.timeline.visibility import (
     evaluate_assistant_payload_visibility,
     evaluate_item_visibility,
@@ -93,8 +92,8 @@ class TurnEvidencePlan:
     reply_mode: ReplyMode
     reply_text: str | None = None
     invalid_visibility: bool = False
-    # Why the record does not tell what there is to show.
-    missing: NotShown | None = None
+    # The record does not tell now what there is to show.
+    missing: bool = False
 
 
 # A turn that did not complete keeps the steps that were shown live.
@@ -183,16 +182,16 @@ def _select_stored_reply(raw: Sequence[str], reply: str | None) -> tuple[ReplyMo
 def plan_turn_evidence(
     turn: ProjectedTurn, read: Callable[[], TurnEvidencePlan]
 ) -> TurnEvidencePlan:
-    """What there is to show of `turn`, or why its record does not tell now."""
+    """What there is to show of `turn`, or that its record does not tell now."""
     if turn.status is not ProjectedTurnStatus.COMPLETED:
         return NO_EVIDENCE
     try:
         return read()
     except Exception as error:
-        logger.opt(exception=error).warning(
+        logger.opt(exception=error).error(
             "Projected turn {} evidence unavailable: {}", turn.turn_key, type(error).__name__
         )
-        return replace(NO_EVIDENCE, missing=NotShown.because(error))
+        return replace(NO_EVIDENCE, missing=True)
 
 
 def _split_published_reply(
@@ -241,17 +240,27 @@ def write_projection(
 def show_turn(
     conn: Connection, turn: ProjectedTurn, evidence: TurnEvidencePlan, *, now: datetime
 ) -> ProjectedTurn:
-    """Write the timeline rows of a recorded turn; what fails is left to the backlog."""
-    shown = evidence.missing or show(
-        conn, f"turn {turn.turn_key}", lambda: _write_rows(conn, turn, evidence, now)
+    """Write the timeline rows of a recorded turn, or a note that they are missing."""
+    shown = (
+        NotShown()
+        if evidence.missing
+        else show(conn, f"turn {turn.turn_key}", lambda: _write_rows(conn, turn, evidence, now))
     )
     if isinstance(shown, NotShown):
-        record_missing_turn(conn, turn.turn_key, shown)
-        _ = show_item(conn, _missing_note(turn, shown))
+        note_missing(
+            conn,
+            _missing_id(turn),
+            "Part of this turn is not shown yet. It is saved and will appear after the next turn.",
+            turn_id=turn.turn_key,
+            created_at=turn.ended_at,
+        )
         return turn
-    if forget_missing_turn(conn, turn.turn_key):
-        _ = show_item(conn, _missing_note(turn, None))
+    note_shown(conn, _missing_id(turn))
     return shown
+
+
+def _missing_id(turn: ProjectedTurn) -> str:
+    return f"turn:{turn.turn_key}"
 
 
 def _write_rows(
@@ -268,9 +277,8 @@ def _write_rows(
             reply = matched
     # New rows go at the end, or directly before the turns that ended after this one.
     # A turn that was missing goes where the note about it is, also when a later turn still runs.
-    note = TimelineStoreV4().get_item(conn, _note_id(turn))
     later = later_turn_place(conn, turn.turn_key, turn.ended_at)
-    places = (later, None if note is None else int(note.seq))
+    places = (later, missing_place(conn, _missing_id(turn)))
     place = min((seq for seq in places if seq is not None), default=None)
     if place is not None:
         # One row for each step, and one more for a reply that is no step or for the status note.
@@ -291,37 +299,6 @@ def _write_rows(
         )
     order_projected_rows(conn, turn, evidence.work_steps, reply_step_id)
     return turn
-
-
-def _note_id(turn: ProjectedTurn) -> str:
-    return f"turn:{turn.turn_key}:not-shown"
-
-
-def _missing_note(turn: ProjectedTurn, missing: NotShown | None) -> TimelineItemWrite:
-    """Say that a turn is not shown in full, and later that it is."""
-    ended = "" if turn.ended_at is None else f" that ended at {turn.ended_at}"
-    if missing is None:
-        status, source = TimelineItemStatus.COMPLETED, "turn_shown"
-        text = f"Part of the turn{ended} was missing here for a while. It is shown now."
-    else:
-        # The user may miss a reply, so this stands in the conversation as other failures do. The
-        # status stays open, because `failed` could not become `completed` later.
-        status, source = TimelineItemStatus.INTERRUPTED, "status:failed"
-        text = (
-            f"Part of the turn{ended} is missing here, so a reply may not be shown. The turn "
-            "itself is recorded. The host tries to show it again after the next turn and when it "
-            f"starts. Reason: {missing.reason}"
-        )
-    return TimelineItemWrite(
-        item_id=_note_id(turn),
-        kind=TimelineItemKind.SYSTEM_NOTE,
-        status=status,
-        note_type="platform_notice",
-        source=source,
-        show_timestamp=True,
-        payload=text,
-        created_at=turn.ended_at,
-    )
 
 
 __all__ = [

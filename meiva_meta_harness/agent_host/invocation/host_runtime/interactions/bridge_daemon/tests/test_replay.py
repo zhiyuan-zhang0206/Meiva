@@ -1,4 +1,7 @@
-"""The Bridge may send any payload again: each kind leaves the Host as one send does."""
+"""The Bridge may send any payload again: each kind leaves the Host as one send does, and shows
+what the timeline refused before.
+
+The faults are triggers inside `agent.db`, so SQLite itself refuses the write."""
 
 from pathlib import Path
 from threading import Lock
@@ -19,8 +22,10 @@ from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,
+    turn_to_read_from,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -144,3 +149,109 @@ def test_an_older_streaming_copy_does_not_reopen_a_finished_item(tmp_path: Path)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         rows = conn.execute("SELECT status, payload FROM timeline_items").fetchall()
     assert rows == [("completed", "partial and complete")]
+
+
+def _refuse(writes: HostLocalWrites, table: str, condition: str, *, on: str = "INSERT") -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute(
+            f"CREATE TRIGGER refused BEFORE {on} ON {table} WHEN {condition} "
+            "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+
+
+def _apply(writes: HostLocalWrites, *batch: BridgePayload) -> str | None:
+    """Apply a batch; the turn that a Bridge would read from after it."""
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        apply_events(conn, _SCOPE, batch)
+        return turn_to_read_from(conn, _SCOPE.binding_id)
+
+
+def _accept_writes(writes: HostLocalWrites) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("DROP TRIGGER refused")
+
+
+def _shown(writes: HostLocalWrites) -> list[object]:
+    """The rows in order, without the notes that clients hide."""
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return conn.execute(
+            "SELECT payload, status FROM timeline_items WHERE source IS NOT 'now_shown' ORDER BY seq"
+        ).fetchall()
+
+
+_MISSING = (
+    "Part of this turn is not shown yet. It is saved and will appear after the Bridge restarts."
+)
+
+
+def test_an_item_the_timeline_refuses_holds_up_nothing_and_is_shown_by_a_replay(
+    tmp_path: Path,
+) -> None:
+    writes = _writes(tmp_path)
+    first = [_STARTED, _item("thought", "reasoning"), _item("reply", "assistant_message")]
+    later = _item("later", "assistant_message").model_copy(update={"provider_turn_id": "t2"})
+    _refuse(writes, "timeline_items", "NEW.kind = 'reasoning'")
+
+    assert _apply(writes, *first, _COMPLETED) == "t1"
+    # A Bridge that starts again reads from the turn that lacks an item, not from the newest one.
+    assert _apply(writes, later) == "t1"
+    assert _shown(writes) == [
+        (_MISSING, "interrupted"),
+        ("reply", "completed"),
+        ("later", "completed"),
+    ]
+    [(turn_status,)] = _statuses(writes)
+    assert turn_status == "completed"
+
+    _accept_writes(writes)
+    assert _apply(writes, *first, _COMPLETED, later) == "t2"
+    assert _shown(writes) == [
+        ("thought", "completed"),
+        ("reply", "completed"),
+        ("later", "completed"),
+    ]
+    once = _records(writes)
+    _ = _apply(writes, *first, _COMPLETED, later)
+    assert _records(writes) == once
+
+
+def _statuses(writes: HostLocalWrites) -> list[tuple[str]]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return conn.execute(
+            "SELECT status FROM host_projected_turns WHERE turn_key LIKE '%t1%'"
+        ).fetchall()
+
+
+def test_an_input_is_acknowledged_when_its_row_cannot_change(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    receipt = writes.accept(
+        InboundRequest(AGENT, OriginPrincipal("user"), OperationKey("op"), InboxKind.USER, "hi")
+    ).receipt
+    recorded = _item("input", "user_message").model_copy(
+        update={"input_key": receipt.inbox_operation_id}
+    )
+    _refuse(writes, "timeline_items", "OLD.inbox_id IS NOT NULL", on="UPDATE")
+    _ = _apply(writes, recorded)
+    assert len(_records(writes)["host_client_inbox_ack"]) == 1
+    assert _shown(writes) == [("hi", "pending"), (_MISSING, "interrupted")]
+
+    _accept_writes(writes)
+    _ = _apply(writes, recorded)
+    assert _shown(writes) == [("hi", "completed")]
+
+
+@pytest.mark.parametrize("table", ["host_open_turn", "host_client_inbox_ack"])
+def test_an_event_whose_record_cannot_be_written_is_refused(tmp_path: Path, table: str) -> None:
+    """Only the timeline may fail quietly: the Bridge sends again what decides a turn or an input."""
+    writes = _writes(tmp_path)
+    receipt = writes.accept(
+        InboundRequest(AGENT, OriginPrincipal("user"), OperationKey("op"), InboxKind.USER, "hi")
+    ).receipt
+    recorded = _item("input", "user_message").model_copy(
+        update={"input_key": receipt.inbox_operation_id}
+    )
+    _refuse(writes, table, "1")
+    with pytest.raises(BridgeRequestError) as refused:
+        _ = _apply(writes, recorded)
+    assert refused.value.code == "event_rejected"
+    assert _shown(writes) == [("hi", "pending")]

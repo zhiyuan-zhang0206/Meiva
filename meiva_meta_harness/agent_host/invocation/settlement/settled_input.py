@@ -14,7 +14,7 @@ from uuid import UUID
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.host.boundary.untyped import object_of, object_sequence
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import show, show_item
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import show, show_notice
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.timeline.mapping import normalize_utc_iso
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
@@ -153,7 +153,7 @@ def _listed(conn: Connection, agent: UUID, inbox_ids: Collection[int]) -> str:
 
 
 def _write_note(conn: Connection, item_id: str, text: str, at: str | None) -> None:
-    _ = show_item(
+    _ = show_notice(
         conn,
         TimelineItemWrite(
             item_id=item_id,

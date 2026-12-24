@@ -14,7 +14,10 @@ from base.lm.harness.session.failure import (
     HarnessStillRunningError,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import mask_keys
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import show_item, storable
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
+    show_notice,
+    storable,
+)
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite
 
 from .stop_note import MAX_STOP_NOTES_IN_A_ROW
@@ -80,7 +83,7 @@ def record_session_refusal(conn: Connection, error: Exception, at: datetime) -> 
 
 
 def _write_failure(conn: Connection, item_id: str, payload: str, at: datetime) -> bool:
-    shown = show_item(
+    return show_notice(
         conn,
         TimelineItemWrite(
             item_id=item_id,
@@ -93,4 +96,3 @@ def _write_failure(conn: Connection, item_id: str, payload: str, at: datetime) -
             created_at=at.isoformat(),
         ),
     )
-    return shown is not None

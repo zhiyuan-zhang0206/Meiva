@@ -4,6 +4,10 @@ The Bridge reads the CLI's own record and may send any part of it again: after a
 response, and from the start after it restarts. Every payload here is keyed (timeline items by
 item id, usage by call id, turns by provider turn id, status by binding), so a repeat changes
 nothing.
+
+The turn, the receipt of an input and the status decide what the Host does next, so an event whose
+record cannot be written is refused and sent again. The timeline only shows the items: one that it
+refuses is accepted, noted there as missing, and shown when the Bridge reads the record again.
 """
 
 import logging
@@ -30,6 +34,14 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
+    NotShown,
+    missing_place,
+    note_missing,
+    note_shown,
+    oldest_missing,
+    show,
+)
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
@@ -100,14 +112,19 @@ def latest_applied_model(
     return updated
 
 
-def last_recorded_turn(conn: Connection, binding_id: str) -> str | None:
-    """The provider turn of the newest timeline item that this binding's session added."""
+def turn_to_read_from(conn: Connection, binding_id: str) -> str | None:
+    """The provider turn from which a restarted Bridge reads on: the oldest one with an item that
+    the timeline lacks, else the one of the newest item that this binding's session added."""
+    items = (f"br:{binding_id}:", f"br:{binding_id};")
+    missing = oldest_missing(conn, *items)
+    if missing is not None:
+        return missing.meta.provider_turn_id
     row = object_of(
         conn.execute(
             # `+item_id` makes SQLite walk back from the newest row instead of sorting them all.
             "SELECT json_extract(meta_json, '$.provider_turn_id') FROM timeline_items "
             "WHERE +item_id >= ? AND +item_id < ? ORDER BY seq DESC LIMIT 1",
-            (f"br:{binding_id}:", f"br:{binding_id};"),
+            items,
         ).fetchone
     )
     match row:
@@ -161,16 +178,36 @@ def _unlinked_input(
     return None
 
 
+def _acknowledge_input(
+    conn: Connection, binding: BridgeBinding, item: BridgeProjection
+) -> int | None:
+    """Record that the session took the message this item shows: the record proves it.
+
+    Returns the Inbox id while the message's row is not joined to the item."""
+    if item.item.kind != TimelineItemKind.USER_MESSAGE.value or item.input_key is None:
+        return None
+    matched = _unlinked_input(conn, binding, item.input_key)
+    if matched is None:
+        return None
+    inbox_id, operation = matched
+    _ = conn.execute(
+        "INSERT INTO host_client_inbox_ack "
+        "(inbox_id, binding_id, operation_id, provider, native_key) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT DO NOTHING",
+        (inbox_id, binding.binding_id, operation, binding.provider, operation),
+    )
+    return inbox_id
+
+
 def _join_input(
-    conn: Connection, binding: BridgeBinding, item: BridgeProjection, item_id: str
+    conn: Connection, item: BridgeProjection, item_id: str, inbox_id: int | None
 ) -> bool:
     """Complete the `inbox:<id>` row that a recorded user message came from.
 
     A record shows every input the Bridge delivered as user-role text, including the
     `<system_note>` envelope of a peer, schedule or platform note. Who sent it is known only to
     the Inbox row, so the record completes that row (keeping its kind, note type and source)
-    instead of becoming a second, human-looking `user_message`. The record also proves that the
-    session took the message, so this is its receipt.
+    instead of becoming a second, human-looking `user_message`.
 
     Returns whether it was one of those; such an item adds no `br:...` row.
     """
@@ -181,21 +218,9 @@ def _join_input(
     # Joined before; not every joined record row names an input id.
     if _STORE.get_item_by_source_key(conn, item_id) is not None:
         return True
-    if item.input_key is None:
-        return False
-    matched = _unlinked_input(conn, binding, item.input_key)
-    if matched is None:
-        return False
-    inbox_id, operation = matched
-    existing = _STORE.get_item_by_inbox_id(conn, inbox_id)
+    existing = None if inbox_id is None else _STORE.get_item_by_inbox_id(conn, inbox_id)
     if existing is None:
         return False
-    _ = conn.execute(
-        "INSERT INTO host_client_inbox_ack "
-        "(inbox_id, binding_id, operation_id, provider, native_key) VALUES (?, ?, ?, ?, ?) "
-        "ON CONFLICT DO NOTHING",
-        (inbox_id, binding.binding_id, operation, binding.provider, operation),
-    )
     meta = (
         existing.meta.model_copy(update={"provider_turn_id": item.provider_turn_id})
         if existing.meta.provider_turn_id is None
@@ -242,7 +267,13 @@ def _write_item(conn: Connection, write: TimelineItemWrite) -> TimelineItemV4:
     existing = _STORE.get_item(conn, write.item_id)
     if existing is None:
         started_at, ended_at = _non_negative_span(write.started_at, write.ended_at)
-        return _STORE.upsert_item(conn, replace(write, started_at=started_at, ended_at=ended_at))
+        # An item that was missing goes where the note about it is.
+        place = missing_place(conn, write.item_id)
+        return _STORE.upsert_item(
+            conn,
+            replace(write, started_at=started_at, ended_at=ended_at),
+            before_seq=None if place is None else _STORE.make_room(conn, place, 1),
+        )
     if (
         existing.status is TimelineItemStatus.COMPLETED
         and write.status is TimelineItemStatus.STREAMING
@@ -272,10 +303,36 @@ def _record_item_id(binding: BridgeBinding, item: BridgeProjection) -> str:
 
 def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProjection) -> None:
     observe_projection(conn, binding, item)
+    inbox_id = _acknowledge_input(conn, binding, item)
     if item.item.kind not in {k.value for k in TimelineItemKind}:
         return
     item_id = _record_item_id(binding, item)
-    if _join_input(conn, binding, item, item_id):
+    shown = show(
+        conn,
+        f"Bridge {_payload_identity(item)} of binding {binding.binding_id}",
+        lambda: _write_row(conn, binding, item, item_id, inbox_id),
+    )
+    if isinstance(shown, NotShown):
+        note_missing(
+            conn,
+            item_id,
+            "Part of this turn is not shown yet. It is saved and will appear after the Bridge "
+            "restarts.",
+            created_at=item.item.created_at,
+            provider_turn_id=item.provider_turn_id,
+        )
+    else:
+        note_shown(conn, item_id)
+
+
+def _write_row(
+    conn: Connection,
+    binding: BridgeBinding,
+    item: BridgeProjection,
+    item_id: str,
+    inbox_id: int | None,
+) -> None:
+    if _join_input(conn, item, item_id, inbox_id):
         return
     status = (
         TimelineItemStatus.STREAMING if item.item.activity_pending else TimelineItemStatus.COMPLETED

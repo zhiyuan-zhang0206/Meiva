@@ -56,11 +56,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     settled_inputs_shown_as_waiting,
     show_settled_inputs,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
-    has_missing_items,
-    missing_turns,
-    show_missing_items,
-)
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import missing_turns
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import record_projection_gap
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -226,16 +222,15 @@ def catch_up_timeline(
 ) -> None:
     """Show what the timeline could not show before.
 
-    What is still refused stays in the backlog, so this can run any number of times."""
+    What is still refused stays missing, so this can run any number of times."""
     with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
         if hosted.runner is not Runner.HOST:
             return
-        items = has_missing_items(conn) or bool(settled_inputs_shown_as_waiting(conn))
+        waiting = settled_inputs_shown_as_waiting(conn)
         found = (read_projected_turn(conn, key) for key in missing_turns(conn))
         turns = tuple(turn for turn in found if turn is not None)
-    if items:
+    if waiting:
         with writes.local_turn_transaction(agent, write=True) as (conn, _):
-            show_missing_items(conn)
             show_settled_inputs(conn, now)
     for turn in turns:
         read = partial(evidence_of, turn, partial(_input_keys, writes, agent))

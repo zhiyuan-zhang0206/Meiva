@@ -63,18 +63,25 @@ what happened. `timeline_items` only shows it, and no turn, settlement or harnes
 what it holds or on whether it can be written
 ([decision](../../../../docs/decisions/runtime/processes/2026-12-24-the-timeline-is-downstream.md)).
 
-- **Settlement.** Every write that shows something goes through `show` or `show_item` in
-  [`timeline_backlog.py`](../settlement/timeline_backlog.py). It runs in a savepoint of the
+- **Settlement.** Every write that shows something goes through `show` in
+  [`timeline_display.py`](../settlement/timeline_display.py). It runs in a savepoint of the
   transaction that settles. When it fails, only the rows are undone, with their `seq` and `rev`.
   An error that ends the whole transaction, such as a full disk, still fails the settlement.
-- **What is missing.** `host_timeline_backlog` names it in the same transaction: a turn, or a whole
-  item that is recorded nowhere else, such as a note or a live step. A turn whose record cannot be
-  read is settled and named there too. The log has the error, and a note on the timeline says that
-  part of the turn is missing and why.
+- **What is missing.** The log has the error, and a note `<id>:not-shown` with the source
+  `status:failed` takes the place of what was refused. For a turn its `turn_id` names the turn. A
+  turn whose record cannot be read is settled and noted too. When not even the note can be written,
+  `missing_turns` finds the turn: it took an input, no row names it, and it ended after every turn
+  that a row does name. A notice of the Host is recorded nowhere else, so a short note says that one
+  is missing, and it is not written later.
 - **Catching up.** The Host tries again when it starts, after each turn and when a session ends. It
   reads a missing turn again from the record of the harness that ran it, which need not be the
   current one, and writes its rows where the note about it is. Writing the same rows again changes
-  no `rev`. Clients get the rows as any other change after their last `rev`.
+  no `rev`. Clients get the rows as any other change after their last `rev`. The note then gets the
+  source `now_shown`, which clients hide, because the change feed cannot remove a row.
+- **Attached sessions.** The Bridge's events follow the same rule: the turn, the receipt of an input
+  and the status are recorded or refused with a 409, and an item that the timeline refuses is
+  accepted and noted. `last_turn_id` then names the oldest turn that lacks an item, and a Bridge that
+  starts sends it again.
 - **Live steps.** [`LiveTimeline`](../host_runtime/serve/live_timeline.py) shows a running turn. None
   of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
   itself records the open turn.

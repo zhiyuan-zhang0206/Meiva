@@ -31,10 +31,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     is_stopped,
     named_inputs,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_backlog import (
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
     show,
-    show_item,
+    show_notice,
 )
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -228,7 +228,7 @@ def _notes_since_a_completed_turn(conn: Connection) -> int:
 
 
 def _say_the_agent_stays_idle(conn: Connection, inputs: tuple[int, ...], at: str) -> None:
-    _ = show_item(
+    _ = show_notice(
         conn,
         TimelineItemWrite(
             item_id=f"{_ENDED_ITEM}{inputs[0]}",

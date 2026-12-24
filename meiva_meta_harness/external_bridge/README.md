@@ -162,8 +162,9 @@ items on a session that is not running repeats the status, which closes a turn
 that began and ended between two sweeps.
 
 A first connection reads the newest turn. After a restart the Bridge pages the
-history back to the last turn the Host holds, which the Inbox pull reports as
-`last_turn_id`, and resends from there under the same turn and item IDs.
+history back to the turn that the Inbox pull reports as `last_turn_id`, and
+resends from there under the same turn and item IDs. That is the last turn the Host
+holds, or an earlier one of which it could not show an item.
 
 ### The ChatGPT app
 

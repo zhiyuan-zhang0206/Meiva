@@ -108,7 +108,8 @@ class BridgeAttachmentWindow(AttachmentInfo):
 class BridgePage(BridgeWire):
     items: Annotated[list[BridgeInboxItem], Field(max_length=MAX_BRIDGE_BATCH)]
     next_cursor: PositiveSeq | None
-    # The newest provider turn whose items the Host holds, where a restarted Bridge reads on.
+    # Where a restarted Bridge reads on: the oldest provider turn with an item that the timeline
+    # lacks, else the newest one whose items the Host holds.
     last_turn_id: NativeKey | None = None
 
 
