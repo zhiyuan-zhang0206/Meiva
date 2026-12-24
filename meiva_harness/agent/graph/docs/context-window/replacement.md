@@ -14,7 +14,7 @@ Framework lifecycle markers may follow the summary. RemoveMessage operations are
 
 Nobody waits for an answer to `/compact`, so the model is asked for the summary and for nothing else. The claim lays down the new window and idles the agent (`_decide.py:_compact_outcome`); the next message opens it, behind the standing context MMH puts in front of that message. The same holds when the request failed, when there was no conversation to compact, and when the agent's last process died inside a turn. In the first two cases the window stays as it was and the Host is told why (`CompactionFailed`). A compaction inside a turn, automatic or through `meiva.self.compact`, goes on with the turn.
 
-The session reports the new window's occupancy with the command's completion. No provider call has read that window yet, so the reading is the chars/4 estimate (`context_budget.py:context_occupancy`).
+The session reports the new window's occupancy with the command's completion. No provider call has read that window yet, so the reading is an estimate (`messages/occupancy.py:context_occupancy`).
 
 ## Unanswered questions after a compaction
 

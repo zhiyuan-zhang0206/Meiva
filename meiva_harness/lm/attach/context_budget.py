@@ -36,7 +36,7 @@ unreachable on a 200K-window model, so compaction never fired and the model
 overflowed. The ceiling here is per-model and paired with the fraction, so a
 small-window model can never lose its threshold to it.)
 
-``latest_input_tokens`` reads context occupancy as the provider truth (the most
+``messages/occupancy.py`` reads context occupancy as the provider truth (the most
 recent LLM call's ``input_tokens``), the unit the frontend gauge already shows —
 so the compact trigger, the gauge, and the reported thresholds are all one unit
 (the ``Option Y`` caliber unification: this shifts when compaction fires from a
@@ -46,10 +46,7 @@ chars/4 estimate of the *current* context to the real token count measured on th
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
-
-from langchain_core.messages import AIMessage, BaseMessage
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
 from meiva_harness.lm.catalog import ModelCatalog
@@ -127,34 +124,4 @@ def resolve_context_budget(model: str, *, catalog: ModelCatalog) -> ContextBudge
         max_context_tokens=window,
         soft_compact_tokens=soft_tokens,
         hard_compact_tokens=hard_tokens,
-    )
-
-
-def latest_input_tokens(messages: Sequence[BaseMessage]) -> int | None:
-    """The ``input_tokens`` of the most recent ``AIMessage`` carrying
-    ``usage_metadata`` — the provider-truth measure of context-window
-    occupancy — scanning newest-first.
-
-    Returns ``None`` when no LLM call has completed yet (a just-spawned agent's
-    first turn, or immediately after a compaction removed the prior AIMessages):
-    the caller falls back to a chars/4 estimate, which only matters while the
-    context is trivially small.
-    """
-    for msg in reversed(messages):
-        if isinstance(msg, AIMessage):
-            usage = msg.usage_metadata
-            if usage:
-                return usage["input_tokens"]
-    return None
-
-
-def context_occupancy(messages: Sequence[BaseMessage]) -> int:
-    """How full the window is: the provider's last reading, or chars/4 when no call has read this
-    window yet, as right after a compaction."""
-    tokens = latest_input_tokens(messages)
-    if tokens is not None:
-        return tokens
-    return (
-        sum(len(m.content) if isinstance(m.content, str) else len(str(m.content)) for m in messages)
-        // 4
     )

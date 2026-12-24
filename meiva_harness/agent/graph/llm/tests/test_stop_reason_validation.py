@@ -6,7 +6,6 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from base.paths import meiva_home
 from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
 from meiva_harness.agent.llm.errors import (
-    FatalLLMStreamError,
     LLMStreamCorruptedError,
     LLMStreamTruncatedError,
     LLMStreamUnexpectedStopReasonError,
@@ -79,16 +78,15 @@ def test_gemini_max_tokens_truncated() -> None:
         validate_stop_reason(msg, catalog=build_model_catalog(home=meiva_home()))
 
 
-def test_assemble_final_message_end_turn_without_usage_metadata_raises_corrupted() -> None:
-    chunks = [
-        AIMessageChunk(
-            content="hello",
-            response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
+def test_a_whole_reply_without_usage_is_kept_and_a_cut_one_is_not() -> None:
+    catalog = build_model_catalog(home=meiva_home())
+    whole = {"model_provider": "openai", "finish_reason": "stop"}
+    reply = assemble_final_message(
+        [AIMessageChunk(content="hello", response_metadata=whole)], catalog=catalog
+    )
+    assert (reply.text, reply.usage_metadata) == ("hello", None)
+    with pytest.raises(LLMStreamCorruptedError, match="terminal reason missing"):
+        assemble_final_message(
+            [AIMessageChunk(content="hel", response_metadata={"model_provider": "openai"})],
+            catalog=catalog,
         )
-    ]
-    with pytest.raises(
-        LLMStreamCorruptedError,
-        match=r"final_msg\.usage_metadata is None.*additional_kwargs=.*response_metadata=.*content_len=5.*tool_calls=0",
-    ) as exc_info:
-        assemble_final_message(chunks, catalog=build_model_catalog(home=meiva_home()))
-    assert isinstance(exc_info.value, FatalLLMStreamError)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import AgentSlices
@@ -66,3 +66,23 @@ def test_a_raised_force_threshold_is_what_keeps_a_long_conversation_going() -> N
     state = _state()
     assert auto_compact_will_fire(state, _agent(), catalog=_catalog(hard=_TINY_FRACTION))
     assert not auto_compact_will_fire(state, _agent(), catalog=_catalog(hard=0.9))
+
+
+def test_replies_without_usage_do_not_hold_compaction_back() -> None:
+    read = AIMessage(
+        content="read",
+        usage_metadata={"input_tokens": 100, "output_tokens": 9, "total_tokens": 109},
+    )
+    growth: list[AnyMessage] = [
+        message
+        for _ in range(5)
+        for message in (HumanMessage(content="x" * 1000), AIMessage(content="no usage"))
+    ]
+    catalog = _catalog(ceiling=1_000)
+    question = HumanMessage(content="hi")
+    assert not auto_compact_will_fire(
+        AgentState(messages=[question, read]), _agent(), catalog=catalog
+    )
+    assert auto_compact_will_fire(
+        AgentState(messages=[question, read, *growth]), _agent(), catalog=catalog
+    )

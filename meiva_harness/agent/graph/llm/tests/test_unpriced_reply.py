@@ -62,3 +62,21 @@ async def test_a_reply_with_unpriceable_usage_is_kept(
     [warning] = loguru_records.extras(event="llm_usage_unpriced", level="WARNING")
     assert warning["cause"] == cause
     assert warning["usage"] == chunk.usage_metadata
+
+
+async def test_a_whole_reply_without_usage_is_kept_and_booked_unpriced(
+    model_catalog: ModelCatalog, loguru_records: LogRecords
+) -> None:
+    chunk = AIMessageChunk(
+        content="the paid answer",
+        response_metadata={"model_provider": "openai", "finish_reason": "stop"},
+    )
+    result = await llm_node(
+        AgentState(messages=[HumanMessage(content="hi")], halted=False),
+        llm_runtime(ScriptedModel(scripts=[[chunk]]), model_catalog=model_catalog),
+        {"configurable": {"thread_id": "1"}},
+        rng=random.Random(0),  # noqa: S311
+    )
+    assert command_messages(result)[0].text.endswith("the paid answer")
+    [row] = loguru_records.extras(event="llm_usage")
+    assert (row["unpriced"], row["unpriced_cause"]) == (1, "no_usage")

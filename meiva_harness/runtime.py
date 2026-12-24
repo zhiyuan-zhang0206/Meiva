@@ -76,9 +76,9 @@ from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.agent.turn.runloop import graph_config
 from meiva_harness.features.registry import builtin_registry
 from meiva_harness.history.live_events import MessageEvents
-from meiva_harness.lm.attach.context_budget import context_occupancy
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.messages.kwargs import read_meiva_kwargs
+from meiva_harness.messages.occupancy import context_occupancy
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.record import (
     ConsumedInput,
