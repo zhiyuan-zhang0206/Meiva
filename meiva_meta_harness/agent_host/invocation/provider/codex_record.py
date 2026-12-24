@@ -15,7 +15,7 @@ from typing import BinaryIO, Literal, NamedTuple
 import zstandard
 
 from base.api_contracts.harness.values import TimelineItem
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness import TurnOrigin
 from base.lm.harness.codex.transcript.rollout import RolloutReader
 from base.lm.harness.codex.transcript.window import compressed_file, session_file
@@ -43,7 +43,7 @@ from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,
     normalized_stamp,
 )
-from base.lm.system_note import window_note_key
+from base.lm.system_note import is_context_window_key
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
@@ -466,18 +466,8 @@ def _validate_owned_items(rows: Sequence[RecordRow], keys: tuple[str, ...]) -> N
         if observed is None:
             continue
         _, item = observed
-        if item.get("client_id") in keys:
-            continue
-        blocks = item.get("content")
-        if (
-            is_object_list(blocks)
-            and len(blocks) == 1
-            and is_object_dict(block := blocks[0])
-            and block.get("type") == "text"
-            and isinstance(text := block.get("text"), str)
-            and (note_key := window_note_key(keys[0], text)) is not None
-            and item.get("client_id") == note_key
-        ):
+        key = item.get("client_id")
+        if key in keys or (isinstance(key, str) and is_context_window_key(key, keys[0])):
             continue
         raise CodexHostRecordError("Codex turn has an unknown submitted user item")
 

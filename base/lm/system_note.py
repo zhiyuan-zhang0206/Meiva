@@ -25,8 +25,8 @@ __all__ = [
     "context_window_key",
     "context_window_note",
     "has_standing_context",
+    "is_context_window_key",
     "unwrap_system_note",
-    "window_note_key",
     "wrap_system_note",
 ]
 
@@ -68,6 +68,11 @@ def context_window_key(root_key: str, revision: int) -> str:
     return f"{CONTEXT_WINDOW_KEY_PREFIX}{revision}:{root_key}"
 
 
+def is_context_window_key(key: str, root_key: str) -> bool:
+    """Whether MMH made `key` to refresh the standing context of the turn `root_key` opened."""
+    return key.startswith(CONTEXT_WINDOW_KEY_PREFIX) and key.endswith(f":{root_key}")
+
+
 def has_standing_context(text: str) -> bool:
     """Recognize standing context in the leading notes of a recorded input."""
     while text.startswith(SYSTEM_NOTE_LEAD):
@@ -82,14 +87,6 @@ def has_standing_context(text: str) -> bool:
             return True
         text = text.lstrip()
     return False
-
-
-def window_note_key(root_key: str, text: str) -> str | None:
-    """Recover the expected steering key from a standalone context-window note."""
-    if not (text.startswith(SYSTEM_NOTE_LEAD) and text.endswith(SYSTEM_NOTE_TRAIL)):
-        return None
-    revision = _window_revision(unwrap_system_note(text))
-    return context_window_key(root_key, revision) if revision is not None else None
 
 
 def _window_revision(body: str) -> int | None:
