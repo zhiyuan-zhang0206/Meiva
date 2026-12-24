@@ -21,6 +21,11 @@ changed a definition, a launch script or the set of sidecars got it one update l
   other service whose definition cannot be made is left as it is and listed as degraded, by a start and
   by an update
   ([only the core can fail a Host](../processes/startup/2026-12-24-only-the-core-can-fail-a-host.md)).
+- **An operation goes by one reading of `host.json`.** The Host reads the file itself when it starts, and
+  an update may first wait minutes for turns to end. An activation therefore compares the file again
+  before it stops the first service, and refuses if it was edited. Once the Host answers, a start and an
+  activation check that it does so on the port they rendered and that the file is still the same; if not,
+  they fail and ask for a stop and a start.
 - **What is installed says itself whose it is.** A service belongs to this Host if its definition runs a
   launch script of this Host home. A stop, a start, an activation and the status look for these every
   time; none of them derives a label or a port from `host.json`, and the root keeps no record of what it
@@ -53,11 +58,15 @@ changed a definition, a launch script or the set of sidecars got it one update l
   definitions already say, and can be half written.
 - **Restarting services whose settings changed on `meiva start`.** A start would end running turns.
 - **Watching `host.json`.** A half-edited file would restart a host.
+- **Handing the Host the settings that the operation read.** Closes the gap below, with a second way for
+  settings to reach a Host that launchd's own restarts would not use.
 
 ## Consequences
 
 - An edit of `host.json` takes `meiva stop` and `meiva start`. An edit alone changes nothing, also after a
   reboot, when launchd loads what is installed.
+- An edit that is undone between the start of the Host and its first answer, and that kept the port, is
+  not noticed: the Host then runs with what the file said for that moment, until its next start.
 - The root's own definition is written by `meiva root install` only: replacing it means unloading the
   process that does it.
 - A release from before this decision gives no such answer. A newer root refuses to start or activate

@@ -21,6 +21,7 @@ from typing import Literal, override
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.host.health import HostHealth
 from base.api_contracts.host.root import (
     RootActivateReply,
     RootActivateRequest,
@@ -80,12 +81,14 @@ class _Steps:
         self.at = 0
         self.fault: _Fault | None = None
         self.end_next = False
+        # What someone else does right after a step was ordered.
+        self.after: dict[str, Callable[[], None]] = {}
 
     def arm(self, under: Path, at: int, fault: _Fault | None) -> None:
         self.seen, self.under, self.at, self.fault, self.end_next = [], under, at, fault, False
 
     def disarm(self) -> list[str]:
-        self.under, self.fault, self.end_next = None, None, False
+        self.under, self.fault, self.end_next, self.after = None, None, False, {}
         return self.seen
 
     def step(self, name: str) -> None:
@@ -103,6 +106,7 @@ class _Steps:
             self.fault == "fails from then on" and number >= self.at
         ):
             raise OSError(f"injected at {name}")
+        self.after.get(name, lambda: None)()
 
     def on_audit(self, event: str, args: tuple[object, ...]) -> None:
         if self.under is None or event not in {"os.rename", "os.remove"}:
@@ -225,6 +229,9 @@ class _Machine:
             "meiva_harness_executable": str(self.harness_link / "bin" / "meiva-harness"),
             "deploy": deploy,
         }
+        self.save(document)
+
+    def save(self, document: Mapping[str, object]) -> None:
         _ = (self.home / "host.json").write_text(json.dumps(document))
 
     def restart_root(self) -> None:
@@ -240,10 +247,9 @@ class _Machine:
     def stop(self) -> RootLifecycleReply:
         return stop_services(self.root, RootLifecycleRequest(), effects=self.effects)
 
-    def activate(self) -> RootActivateReply:
-        return activate_release(
-            self.root, RootActivateRequest(release_id="rel-new"), effects=self.effects
-        )
+    def activate(self, *, force: bool = False) -> RootActivateReply:
+        request = RootActivateRequest(release_id="rel-new", force=force)
+        return activate_release(self.root, request, effects=self.effects)
 
     def do(self, operation: _Operation) -> RootLifecycleReply | RootActivateReply:
         operations: dict[_Operation, Callable[[], RootLifecycleReply | RootActivateReply]] = {
@@ -328,6 +334,13 @@ def _reply_is_true(
     expected = [] if operation == "stop" else [machine.layout.current_link.resolve()]
     assert [one.release for one in machine.supervisor.hosts()] == expected, where
     assert reply.degraded or not fault.startswith("fails"), where
+    if operation == "stop":
+        return
+    host, wanted = machine.supervisor.host(), machine.root.wanted()
+    assert host.service.label == wanted.deploy.host_label, where
+    assert host.ports[-1] == wanted.local_port, where
+    if not reply.degraded:
+        machine.runs_what_it_should()
 
 
 def _start_leads_to_the_active_release(machine: _Machine, where: str) -> None:
@@ -398,3 +411,102 @@ def test_a_host_that_does_not_stop_keeps_the_new_one_from_starting(tmp_path: Pat
     assert [one.service.label for one in machine.supervisor.hosts()] == ["meiva.host.now"]
     assert parse_definition((machine.agents / "meiva.host.now.plist").read_bytes())
     assert not (machine.agents / "meiva.host.renamed.plist").exists()
+
+
+def test_an_edit_while_turns_end_is_found_before_a_service_is_stopped(tmp_path: Path) -> None:
+    machine = _prepared(tmp_path, "activate")
+    before = machine.supervisor.alive()
+    # The step after the request to end turns would be the first to stop something.
+    _STEPS.after = {"ask to end turns": partial(machine.write, "later", 21481)}
+    reply = machine.activate()
+    assert not reply.ok and reply.error == (
+        f"{machine.home}/host.json was edited while this ran. rel-now is active and its Host was "
+        "asked to stop; run `meiva stop`, then `meiva start`"
+    )
+    assert machine.supervisor.alive() == before and reply.restarted_services == ()
+    machine.status_is_true()
+    _start_leads_to_the_active_release(machine, "after the edit")
+
+
+def test_an_edit_refuses_a_forced_activation_that_has_asked_nothing_of_the_host(
+    tmp_path: Path,
+) -> None:
+    machine = _prepared(tmp_path, "activate")
+    status = machine.supervisor.status
+
+    class _EditedOnALook(_Services):
+        @override
+        def status(self, service: ServiceRef) -> ProcessStatus:
+            if service.label == "meiva.host.now":
+                machine.write("later", 21481)
+            return status(service)
+
+    looked_at = _EditedOnALook(machine.home)
+    looked_at.__dict__.update(machine.supervisor.__dict__)
+    machine.effects = replace(machine.effects, supervisor=looked_at)
+    reply = machine.activate(force=True)
+    assert not reply.ok and reply.error == (
+        f"{machine.home}/host.json was edited while this ran. rel-now is active"
+    )
+    assert not machine.supervisor.host().quiescing
+
+
+@pytest.mark.parametrize("put_back", [False, True])
+@pytest.mark.parametrize("operation", ["start", "activate"])
+def test_settings_that_only_the_host_has_read_are_not_reported_as_applied(
+    tmp_path: Path, operation: _Operation, put_back: bool
+) -> None:
+    machine = _prepared(tmp_path, operation)
+    probe = machine.effects.probe_health
+
+    def probed(url: str, timeout: float) -> HostHealth | None:
+        if put_back and "21481" in url:
+            machine.write("renamed", 21381)
+        return probe(url, timeout)
+
+    machine.effects = replace(machine.effects, probe_health=probed)
+    # The definition is in its place, and the Host reads `host.json` once it is loaded.
+    _STEPS.after = {"load meiva.host.renamed": partial(machine.write, "later", 21481)}
+    reply = machine.do(operation)
+    assert machine.supervisor.host().ports[-1] == 21481
+    assert not reply.ok and reply.error is not None
+    assert "host.json was edited while this ran: the Host answers on port 21481" in reply.error
+    assert "Run `meiva stop`, then `meiva start`" in reply.error
+    _STEPS.after = {}
+    _start_leads_to_the_active_release(machine, "after the edit")
+
+
+@pytest.mark.parametrize("operation", ["start", "activate"])
+def test_an_edit_that_keeps_the_port_is_found_once_the_host_answers(
+    tmp_path: Path, operation: _Operation
+) -> None:
+    machine = _prepared(tmp_path, operation)
+    _STEPS.after = {"load meiva.host.renamed": partial(machine.write, "later", 21381)}
+    reply = machine.do(operation)
+    assert not reply.ok and "host.json was edited while this ran" in (reply.error or "")
+    _STEPS.after = {}
+    _start_leads_to_the_active_release(machine, "after the edit")
+
+
+@pytest.mark.parametrize("ours", [False, True])
+def test_a_web_server_without_a_label_in_host_json_is_the_one_of_this_host(
+    tmp_path: Path, ours: bool
+) -> None:
+    machine = _Machine(tmp_path)
+    usual = "meiva.web.mini"
+    document = json.loads((machine.home / "host.json").read_text())
+    if ours:
+        document["deploy"]["web_label"] = usual
+        machine.save(document)
+        assert machine.stop().ok and machine.start().ok
+    else:
+        someone_elses = {"Label": usual, "ProgramArguments": ["/usr/bin/true"]}
+        _ = (machine.agents / f"{usual}.plist").write_bytes(plistlib.dumps(someone_elses))
+    before = (machine.agents / f"{usual}.plist").read_bytes()
+    del document["deploy"]["web_label"]
+    machine.save(document)
+    assert machine.stop().ok
+    reply = machine.start()
+    assert reply.ok and reply.degraded == (), reply
+    assert (usual in reply.stopped_or_started) is ours
+    assert (machine.agents / f"{usual}.plist").read_bytes() == before

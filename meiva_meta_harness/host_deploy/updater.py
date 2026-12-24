@@ -47,7 +47,7 @@ from .fs_ops import (
     read_symlink_target,
     write_deploy_status,
 )
-from .host_check import AnsweringHost, answering_host, require_updated
+from .host_check import AnsweringHost, SettingsRead, answering_host, require_updated
 from .host_units import HostUnits, remove_replaced
 from .installed import InstalledServices
 from .launchd import (
@@ -131,6 +131,8 @@ class ActivateSpec:
     units: HostUnits
     # The services installed before.
     installed: InstalledServices
+    # What `units` are made from.
+    settings: SettingsRead
     # The Meiva Harness of this release, `<harness root>/releases/<commit>`, when the host has one.
     harness_release: Path | None = None
     launch_agents_dir: str | None = None
@@ -269,6 +271,7 @@ class _Activation:
         self.restarted.append("host")
         self.host_state = HostState.STARTED
         self.wait_host_healthy()
+        self.spec.settings.require_used_by(self.answering(self.host.service))
         self.beside.expect("host", self.host_services_down)
         for kind, unit in self.units.items():
             if kind == "host":
@@ -290,10 +293,13 @@ class _Activation:
         running = [
             one for one in hosts if self.supervisor.status(one).state is ServiceState.RUNNING
         ]
+        for service in () if self.spec.force else running:
+            self.host_state = HostState.ASKED_TO_STOP
+            self.quiesce(service)
+        # The turns may have taken long to end.
+        self.spec.settings.require_unedited()
         if running:
             self.host_state = HostState.ASKED_TO_STOP
-        for service in () if self.spec.force else running:
-            self.quiesce(service)
         for service in hosts:
             self.supervisor.stop(service, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
         self.host_state = HostState.STOPPED

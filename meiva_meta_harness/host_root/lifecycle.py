@@ -65,6 +65,7 @@ from meiva_meta_harness.host_deploy import (
 )
 from meiva_meta_harness.host_deploy.host_check import (
     AnsweringHost,
+    SettingsRead,
     answering_host,
     require_release,
     require_updated,
@@ -498,9 +499,17 @@ def _require_nothing_at_odds(
         raise RuntimeError(f"{'; '.join(found)}. Run `meiva stop`, then `meiva start`")
 
 
-def _made_by(
-    release: Path, host: RootHost, effects: RootEffects
-) -> tuple[RootConfig, HostUnits, InstalledServices]:
+@dataclass(frozen=True, slots=True)
+class _Made:
+    """What one operation goes by from its first step to its last."""
+
+    settings: SettingsRead
+    config: RootConfig
+    units: HostUnits
+    installed: InstalledServices
+
+
+def _made_by(release: Path, host: RootHost, effects: RootEffects) -> _Made:
     """The settings, the services that `release` makes of them, and those installed now. Raises
     before anything is changed when they cannot be installed here."""
     path = resolve_host_config_path(host.host_home)
@@ -516,7 +525,7 @@ def _made_by(
         )
     installed = _find_installed(host, effects)
     require_free_labels(units.values(), installed, effects.supervisor)
-    return config, made, installed
+    return _Made(SettingsRead(path, before, config.local_port), config, made, installed)
 
 
 def start_services(
@@ -534,7 +543,8 @@ def start_services(
     try:
         release = _current_release(layout)
         commit = _release_commit(release)
-        config, made, installed = _made_by(release, host, effects)
+        read = _made_by(release, host, effects)
+        config, made, installed = read.config, read.units, read.installed
         _require_nothing_at_odds(host, config, made, installed, release=release, effects=effects)
         harness = _harness_release(config, commit)
         if harness is not None:
@@ -547,6 +557,7 @@ def start_services(
             unit = units[kind]
             if kind == "host":
                 _start_host(host, unit, commit, timeout_s=req.health_timeout_s, effects=effects)
+                read.settings.require_used_by(_answering(host, core, effects))
                 beside.expect("host", partial(_host_services_down, host, core, effects))
                 started.append(unit.service.label)
                 continue
@@ -623,15 +634,14 @@ def _activate_bridges(
 
 
 def _build_activate_spec(
-    config: RootConfig,
+    made: _Made,
     req: RootActivateRequest,
     *,
     release_id: str,
     commit_sha: str,
-    units: HostUnits,
-    installed: InstalledServices,
     uid: int,
 ) -> ActivateSpec:
+    config = made.config
     return ActivateSpec(
         release_id=release_id,
         commit_sha=commit_sha,
@@ -639,8 +649,9 @@ def _build_activate_spec(
         user_home=str(config.user_home),
         uid=uid,
         web_port=config.deploy.web_port,
-        units=units,
-        installed=installed,
+        units=made.units,
+        installed=made.installed,
+        settings=made.settings,
         harness_release=_harness_release(config, commit_sha),
         launch_agents_dir=str(config.agents_dir),
         drain_timeout_s=req.drain_timeout_s,
@@ -703,15 +714,14 @@ def activate_release(
     release_id = req.release_id
     try:
         release_id, commit_sha = _load_staged_release(layout, req)
-        config, units, installed = _made_by(layout.releases_dir / release_id, host, effects)
+        made = _made_by(layout.releases_dir / release_id, host, effects)
+        config = made.config
         found = discover_bridges(host.agents_dir) if req.include_bridges else DiscoveredBridges()
         spec = _build_activate_spec(
-            config,
+            made,
             req,
             release_id=release_id,
             commit_sha=commit_sha,
-            units=units,
-            installed=installed,
             uid=effects.uid,
         )
         result, restarted_services = effects.activate_host(spec, effects)

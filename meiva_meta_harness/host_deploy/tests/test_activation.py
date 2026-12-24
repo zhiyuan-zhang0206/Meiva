@@ -23,9 +23,11 @@ from meiva_meta_harness.host_deploy.fs_ops import (
     atomic_symlink,
     read_deploy_status,
 )
+from meiva_meta_harness.host_deploy.host_check import SettingsRead
 from meiva_meta_harness.host_deploy.installed import find_installed
 from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
 from meiva_meta_harness.host_deploy.tests.service_fixture import (
+    DEFAULT_PORT,
     RunningServices,
     install_and_run,
     write_host_json,
@@ -118,6 +120,7 @@ def _spec(tmp_path: Path, *, force: bool = True) -> tuple[ActivateSpec, RunningS
         web_port=8290,
         units=units_of(deploy, home=home, user_home=tmp_path / "user", agents=agents),
         installed=find_installed(agents, home, uid=501),
+        settings=SettingsRead(home / "host.json", (home / "host.json").read_bytes(), DEFAULT_PORT),
         keep_releases=1,
         force=force,
         health_timeout_s=0.5,

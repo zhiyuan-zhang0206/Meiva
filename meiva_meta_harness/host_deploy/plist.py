@@ -27,7 +27,7 @@ from .config import (
     SidecarDeployConfig,
 )
 from .contracts import validate_node_name
-from .installed import NODE_ENTRY, WEB_ENTRY
+from .installed import NODE_ENTRY, WEB_ENTRY, parse_definition, service_kind
 
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
@@ -47,6 +47,21 @@ def sidecar_plist_label(node_name: str, kind: str) -> str:
 
 def web_plist_label(node_name: str) -> str:
     return f"meiva.web.{validate_node_name(node_name)}"
+
+
+def effective_web_label(
+    deploy: LocalDeployConfig, *, node: str, agents_dir: Path, home: Path
+) -> str | None:
+    """The label in `host.json`. Without one, the usual label if the web server of `home` is
+    installed under it."""
+    if deploy.web_label is not None or not node.strip():
+        return deploy.web_label
+    label = web_plist_label(node)
+    try:
+        definition = parse_definition((agents_dir / f"{label}.plist").read_bytes())
+    except (OSError, ValueError):
+        return None
+    return label if service_kind(definition, home) == "web" else None
 
 
 def _normalize_executable_path(executable: Path) -> Path:
@@ -87,13 +102,7 @@ def make_unit_context(
     resolved_user = user_home.resolve()
     resolved_host = host_home.resolve()
     meiva_home = deploy.meiva_home_for(user_home=resolved_user).resolve()
-    web_label = deploy.web_label
-    if (
-        web_label is None
-        and node.strip()
-        and (agents_dir / f"{web_plist_label(node)}.plist").is_file()
-    ):
-        web_label = web_plist_label(node)
+    web_label = effective_web_label(deploy, node=node, agents_dir=agents_dir, home=resolved_host)
     return UnitSpecContext(
         host_home=resolved_host,
         user_home=resolved_user,

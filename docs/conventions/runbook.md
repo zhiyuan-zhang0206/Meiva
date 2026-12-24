@@ -335,15 +335,18 @@ field it does not know, and reports a Host that serves as `unreachable` or faile
 go back to the content of the release before, commit that content again (a revert) and
 update to the new commit.
 
-Manual recovery is an out-of-repo procedure on the failed Host. Read
-`state/deploy-runs/<release>.json` for the `previous` release, then in this order:
+Manual recovery is an out-of-repo procedure on the failed Host. It goes back to the release that was
+active before the update, so note that before every update: `readlink <host_home>/current`. The
+`previous` link is no substitute: until an update has switched `current`, it names a release before that
+one. Without a note, read `state/deploy-runs/<release>.json`: the release to go back to is its `previous`
+if its `current` is the new release, and its `current` otherwise. Then in this order:
 
 1. `meiva stop --force`: a failed update can leave some services of either release running.
-2. Point `current` back at the `previous` release, and `<MEIVA_HOME>/harness/current` at the
-   matching harness release.
+2. Point `current` at the release from before the update, if it is not there still, and
+   `<MEIVA_HOME>/harness/current` at the matching harness release.
 3. Restart the root from it: `launchctl kickstart -k gui/<uid>/meiva.root.<node>`.
 4. In every `meiva.bridge.*` plist, point the interpreter back at
-   `<MEIVA_HOME>/bridge/releases/<previous>/.venv/bin/python`, then `launchctl bootout` and `bootstrap`
+   `<MEIVA_HOME>/bridge/releases/<that release>/.venv/bin/python`, then `launchctl bootout` and `bootstrap`
    it. Only an update does this by itself, and a Bridge cannot talk to a Host of another release.
 5. `meiva start` with the CLI of that release. It has the release make its definitions and launch
    scripts, and removes the sidecars it does not contain.
@@ -352,9 +355,14 @@ A release from before
 [that decision](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md) starts
 what is installed, and only its own root can start it. A newer root refuses to start or activate it and
 changes nothing, so an update cannot go back to it either. What is installed is by then what the newer
-release made. Before the update, copy `~/Library/LaunchAgents/meiva.host.<node>*.plist`,
-`meiva.web.<node>.plist`, `<host_home>/bin/` and `host.json`. After step 1, remove the installed
-definitions of this Host and put the copies back, then go on with step 2.
+release made. Before the update, copy `<host_home>/bin/`, `host.json` and the installed definitions of
+this Host. Labels can be chosen in `host.json`, so find the definitions by what they run:
+
+```bash
+grep -lE '<host_home>/bin/(node|web)_entry\.py' ~/Library/LaunchAgents/*.plist
+```
+
+After step 1, remove what the same command finds then, put the copies back and go on with step 2.
 
 A schema-changing release needs the
 matching database copy taken before the update; see
@@ -380,8 +388,14 @@ service definitions from `host.json` as it is then
   now or from another release than the active one, or the Host was already asked to stop, the start
   changes nothing, names it and asks for `meiva stop` first. After an update that was interrupted,
   `meiva stop` and `meiva start` therefore lead to the active release.
+- Do not edit the file while a start or an update runs. An update that finds an edit before it stops
+  anything goes no further. After the Host has started, an edit since the beginning fails the update or
+  the start, because the Host may have read something else than its services were made from. `meiva stop`
+  and `meiva start` apply the file as it is then.
 - A stop, a start and an update touch only services whose installed definition runs a launch script of
-  this Host home. A label in `host.json` that any other service has is refused.
+  this Host home. A label in `host.json` that any other service has is refused. Without
+  `deploy.web_label`, the web server is the one of this Host home that is installed as
+  `meiva.web.<node>`, if there is one.
 - `deploy.root_port`, `peer.host` and `deploy.env` also belong to the root itself, whose own definition
   only `meiva root install` writes: run that too after changing one of them.
 - After a reboot launchd loads the installed definitions, so an edit without a stop and a start does

@@ -23,6 +23,30 @@ class AnsweringHost:
     health: HostHealth
 
 
+@dataclass(frozen=True, slots=True)
+class SettingsRead:
+    """`host.json` as an operation read it at its beginning. The Host reads the file itself when it
+    starts, which can be long after that."""
+
+    path: Path
+    content: bytes
+    port: int
+
+    def require_unedited(self) -> None:
+        if self.path.read_bytes() != self.content:
+            raise RuntimeError(f"{self.path} was edited while this ran")
+
+    def require_used_by(self, host: AnsweringHost | None) -> None:
+        """The Host that was started has read the same as the operation."""
+        port = require_answer(host).port
+        if port != self.port or self.path.read_bytes() != self.content:
+            raise RuntimeError(
+                f"{self.path} was edited while this ran: the Host answers on port {port}, and the "
+                f"services were made for port {self.port} and what else the file said before. "
+                "Run `meiva stop`, then `meiva start`"
+            )
+
+
 def answering_host(
     pid: int | None, *, home: Path, run_subprocess: SubprocessRunner, probe: HealthProbe
 ) -> AnsweringHost | None:
@@ -38,17 +62,17 @@ def answering_host(
     return None
 
 
-def require_serving(health: HostHealth | None) -> HostHealth:
-    """The Host at the end of an operation. One that ended meanwhile fails the operation: the core
-    is never merely degraded."""
-    if health is None:
+def require_answer[T](answer: T | None) -> T:
+    """What a started Host answers. One that ended meanwhile fails the operation: the core is never
+    merely degraded."""
+    if answer is None:
         raise RuntimeError("the Host stopped serving after it had started")
-    return health
+    return answer
 
 
 def require_release(health: HostHealth | None, commit_sha: str) -> HostHealth:
     """A Host that serves `commit_sha` and takes turns."""
-    serving = require_serving(health)
+    serving = require_answer(health)
     if serving.sha != commit_sha:
         raise RuntimeError(f"the Host serves commit {serving.sha}, not {commit_sha}")
     if serving.quiescing:

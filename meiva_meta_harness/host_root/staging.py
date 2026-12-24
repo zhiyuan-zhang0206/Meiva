@@ -20,6 +20,7 @@ from meiva_meta_harness.host_deploy import (
     HostUnits,
     SubprocessRunner,
     default_disk_free_bytes,
+    effective_web_label,
     ensure_disk_headroom,
     ensure_shared_node_modules,
     ensure_web_build,
@@ -31,7 +32,6 @@ from meiva_meta_harness.host_deploy import (
     run_harness_preflight,
     safe_extract_tar_gz,
     validate_release_id,
-    web_plist_label,
     write_release_entry,
 )
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
@@ -128,10 +128,10 @@ def _default_stage_harness(
 
 
 def _web_enabled(config: RootConfig) -> bool:
-    return (
-        config.deploy.web_label is not None
-        or (config.agents_dir / f"{web_plist_label(config.node)}.plist").is_file()
+    label = effective_web_label(
+        config.deploy, node=config.node, agents_dir=config.agents_dir, home=config.host_home
     )
+    return label is not None
 
 
 def _default_stage_web_pools(
