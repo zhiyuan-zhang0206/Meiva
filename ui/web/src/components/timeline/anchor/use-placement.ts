@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
@@ -61,7 +61,8 @@ export interface Placement {
   // A row the window must mount for a placement in flight.
   pin: RowRef | null;
   // meiva:note
-  // Place the reader at a row once it is mounted (quote, the arrow).
+  // Take the reader where they asked to go (quote, send, the arrow, closing a turn), whatever opening
+  // place is still being resolved.
   request: (anchor: ViewAnchor, options?: { smooth?: boolean }) => void;
   onAnchorChange: (anchor: ViewAnchor, cause: AnchorChangeCause) => void;
   onUnresolved: (row: RowRef) => void;
@@ -101,13 +102,12 @@ export function usePlacement({
   });
 
   // meiva:note
-  // A search whose page never answers ends at its time bound even without another commit. The rows
-  // are a dependency because a page that lands can start that bound again.
+  // A search whose page never answers ends at its time bound even without another commit.
   useEffect(() => {
-    if (!snapshot.searching) return;
+    if (!snapshot.waiting) return;
     const timer = setTimeout(() => machine.step(current(), effects), BOUNDS.timeoutMs);
     return () => clearTimeout(timer);
-  }, [current, effects, items, machine, snapshot.searching]);
+  }, [current, effects, machine, snapshot.waiting]);
 
   // meiva:note
   // The anchor row's identity is captured while the row is loaded: a snapshot gap can remove it, and
@@ -187,8 +187,12 @@ export function usePlacement({
 
   const onFree = useCallback(() => machine.readerMoved(current(), null), [current, machine]);
 
+  // meiva:note
+  // A request lands in the layout pass of the commit it causes.
+  const [, commit] = useReducer((count: number) => count + 1, 0);
   const request = useCallback((target: ViewAnchor, options: { smooth?: boolean } = {}) => {
     machine.request(target, current(), options);
+    commit();
   }, [current, machine]);
 
   return {

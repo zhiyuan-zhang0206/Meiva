@@ -5,7 +5,7 @@ import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
 // meiva:note
 // Bounds on the older pages read to find a saved row, or the first unread one. The page and item
 // bounds hold for a row whose position is unknown. A row with a `seq` is read back to
-// however far it lies, and the time bound then runs from the last page that arrived.
+// however far it lies. The time bound is on the whole search.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export const RELOAD_RESTORE_MAX_OLDER_PAGES = 5;
 export const RELOAD_RESTORE_MAX_OLDER_ITEMS = 250;

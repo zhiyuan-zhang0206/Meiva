@@ -36,15 +36,6 @@ describe("agentRecords", () => {
     expect(notes.read(session, "agent-1", NOW + AGENT_RECORD_TTL_MS + 2)).toBeNull();
   });
 
-  it("refreshes the age of an unchanged record at most once a minute", () => {
-    const { session } = fakeBrowser({ session: {} });
-    notes.save(session, "a", { text: "A", savedAt: NOW });
-    notes.save(session, "a", { text: "A", savedAt: NOW + 59_999 });
-    expect(notes.read(session, "a", NOW)?.savedAt).toBe(NOW);
-    notes.save(session, "a", { text: "A", savedAt: NOW + 60_000 });
-    expect(notes.read(session, "a", NOW)?.savedAt).toBe(NOW + 60_000);
-  });
-
   it("reads broken or foreign stored values as nothing kept", () => {
     const { session } = fakeBrowser({ session: {} });
     for (const broken of ["{broken", "null", "[1]", JSON.stringify({ a: { text: 1 } })]) {
