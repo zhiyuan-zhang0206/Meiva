@@ -77,6 +77,7 @@ class Coverage(TypedDict):
     failed_agents: list[Failure]
     unknown_agents: list[str]
     agents_read: int
+    inactive_agents: int
     test_agents_excluded: int
     incomplete_bodies: int
 
@@ -139,19 +140,22 @@ def _names(subject: Subject) -> set[str]:
     return {subject.agent, str(subject.alias)}
 
 
-def _choose(
-    agents: Sequence[Listed], start: datetime, wanted: set[str]
-) -> tuple[list[Subject], int]:
-    """The agents to read, and how many test agents were left out."""
+class Chosen(NamedTuple):
+    agents: list[Subject]
+    inactive: int
+    test: int
+
+
+def _choose(agents: Sequence[Listed], start: datetime, wanted: set[str]) -> Chosen:
+    """Every Host records every Agent's turns, so no turn since `start` means nothing to collect."""
+    asked = [listed for listed in agents if not wanted or wanted & _names(listed.subject)]
     active = [
         listed.subject
-        for listed in agents
-        if listed.last_active_at is None or listed.last_active_at >= start
+        for listed in asked
+        if listed.last_active_at is not None and listed.last_active_at >= start
     ]
-    if wanted:
-        return [subject for subject in active if wanted & _names(subject)], 0
-    real = [s for s in active if not (s.label_text or "").startswith(TEST_PREFIX)]
-    return real, len(active) - len(real)
+    real = [s for s in active if wanted or not (s.label_text or "").startswith(TEST_PREFIX)]
+    return Chosen(real, len(asked) - len(active), len(active) - len(real))
 
 
 def collect(
@@ -168,12 +172,15 @@ def collect(
         failed_agents=[],
         unknown_agents=sorted(wanted - named),
         agents_read=0,
+        inactive_agents=0,
         test_agents_excluded=0,
         incomplete_bodies=0,
     )
     records: list[Record] = []
-    chosen, coverage["test_agents_excluded"] = _choose(roster.agents, start, wanted)
-    for subject in chosen:
+    chosen = _choose(roster.agents, start, wanted)
+    coverage["inactive_agents"] = chosen.inactive
+    coverage["test_agents_excluded"] = chosen.test
+    for subject in chosen.agents:
         try:
             items = read_timeline(meiva, subject.agent)
         # One unreadable Agent is a gap to report, not a reason to lose the others.
