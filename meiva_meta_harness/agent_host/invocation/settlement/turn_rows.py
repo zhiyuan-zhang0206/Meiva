@@ -185,6 +185,18 @@ def first_row_of(
             raise ValueError("Malformed timeline place")
 
 
+def _status_row_id(turn: ProjectedTurn) -> str:
+    return f"turn:{turn.turn_key}:status"
+
+
+def lacks_status_row(conn: Connection, turn: ProjectedTurn) -> bool:
+    """Whether the row of `write_status_row` is still to be written."""
+    return (
+        turn.status is not ProjectedTurnStatus.COMPLETED
+        and _STORE.get_item(conn, _status_row_id(turn)) is None
+    )
+
+
 def write_status_row(conn: Connection, stored: ProjectedTurn, before_seq: int | None) -> None:
     """Say how a turn ended that did not complete."""
     if stored.status is ProjectedTurnStatus.COMPLETED:
@@ -210,7 +222,7 @@ def write_status_row(conn: Connection, stored: ProjectedTurn, before_seq: int | 
     _ = _STORE.upsert_item(
         conn,
         TimelineItemWrite(
-            item_id=f"turn:{stored.turn_key}:status",
+            item_id=_status_row_id(stored),
             turn_id=stored.turn_key,
             kind=TimelineItemKind.SYSTEM_NOTE,
             status=status,

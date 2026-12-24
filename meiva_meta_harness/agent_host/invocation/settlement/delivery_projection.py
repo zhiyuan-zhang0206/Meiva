@@ -69,6 +69,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
     attach_projected_reply_publication,
     first_row_of,
+    lacks_status_row,
     later_turns,
     order_projected_rows,
     step_rows,
@@ -366,7 +367,9 @@ def _write_rows(
         )
 
     def write_all() -> ProjectedTurn:
-        place = _make_place(conn, turn, evidence.work_steps, reply_step_id)
+        # A reply that is no step has a row of its own.
+        own_reply = publish and reply_step_id is None and turn.reply_item_id is None
+        place = _make_place(conn, turn, evidence.work_steps, own_reply=own_reply)
         write_status_row(conn, turn, place)
         write_step_rows(conn, turn, steps, place)
         shown = write_reply(place) if publish else turn
@@ -388,9 +391,13 @@ def _make_place(
     conn: Connection,
     turn: ProjectedTurn,
     steps: Sequence[TimelineItem],
-    reply_step_id: str | None,
+    *,
+    own_reply: bool,
 ) -> int | None:
-    """Close the inputs of a turn, and make room for the rows that it lacks; where they go."""
+    """Close the inputs of a turn, and make room for the rows that it lacks; where they go.
+
+    `own_reply` says that its reply needs a row that is none of the steps. A turn that lacks no row
+    moves none, however often it is shown: each row that moves goes out to the clients again."""
     rows = step_rows(conn, turn, steps)
     first = min((int(row.seq) for row in rows if row is not None), default=None)
     write_input_rows(
@@ -400,10 +407,10 @@ def _make_place(
         _place_in_record(conn, turn, steps) if first is None else first,
     )
     place = _place_in_record(conn, turn, steps)
-    # A reply that is no step has a row of its own, and so has the way in which a turn failed.
-    if place is None or (None not in rows and reply_step_id is not None):
+    lacking = rows.count(None) + own_reply + lacks_status_row(conn, turn)
+    if place is None or lacking == 0:
         return place
-    return TimelineStoreV4().make_room(conn, place, len(steps) + 1)
+    return TimelineStoreV4().make_room(conn, place, lacking)
 
 
 def _place_in_record(

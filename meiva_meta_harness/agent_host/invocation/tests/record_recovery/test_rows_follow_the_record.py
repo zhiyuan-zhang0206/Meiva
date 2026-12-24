@@ -1,5 +1,6 @@
 """Whatever a turn showed while it ran, its projection ends in the order of the record."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import product
 from pathlib import Path
@@ -16,11 +17,13 @@ from base.api_contracts.harness.values import TimelineItem
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
+    ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
     TurnObservation,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    NO_EVIDENCE,
     TurnEvidencePlan,
     show_turn,
     write_projection,
@@ -262,3 +265,51 @@ async def test_a_step_stays_behind_the_input_that_the_next_turn_takes_up_again(
         _ = _show_live(conn, "t2", "later")
         _project(conn, "t1", 2, *_PARTS, key=key)
         assert _shown(conn) == ["asked", *_PARTS, "later"]
+
+
+def _ended(status: ProjectedTurnStatus) -> TurnObservation:
+    return TurnObservation(
+        ProjectedTurnResult(harness="antigravity", session_id="session", provider_turn_id="t1"),
+        status,
+        origin="harness",
+        failure_reason=(
+            ProjectedTurnFailure.PROVIDER_FAILED if status is ProjectedTurnStatus.FAILED else None
+        ),
+        started_at=_at(2).isoformat(),
+        ended_at=_at(3).isoformat(),
+    )
+
+
+_AGAIN = {
+    "a reply that is a step": (ProjectedTurnStatus.COMPLETED, _evidence(*_PARTS)),
+    "a reply that is no step": (
+        ProjectedTurnStatus.COMPLETED,
+        replace(_evidence(*_PARTS), reply_text="another"),
+    ),
+    "no reply": (ProjectedTurnStatus.COMPLETED, replace(_evidence(*_PARTS), has_reply=False)),
+    "a failure": (ProjectedTurnStatus.FAILED, NO_EVIDENCE),
+    "an interruption": (ProjectedTurnStatus.INTERRUPTED, NO_EVIDENCE),
+}
+
+
+@pytest.mark.parametrize("next_turn", ["none", "over", "runs"])
+@pytest.mark.parametrize("live", [(), ("thought", "aside"), _PARTS], ids=["none", "some", "all"])
+@pytest.mark.parametrize("ended", _AGAIN)
+async def test_a_turn_that_is_shown_again_moves_no_row(
+    tmp_path: Path, ended: str, live: tuple[str, ...], next_turn: str
+) -> None:
+    """A turn that left the user without a reply is shown once more when it is looked into."""
+    status, evidence = _AGAIN[ended]
+    writes = record_host(tmp_path.resolve(), QueuedLane())
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _project(conn, "t0", 0, "before")
+        for name in live:
+            _ = _show_live(conn, "t1", name)
+        _ = _begin_next(conn, next_turn)
+        turn = write_projection(conn, _ended(status), evidence, now=_at(3))
+        assert isinstance(turn, ProjectedTurn)
+        rows = _rows(conn)
+
+        assert show_turn(conn, turn, evidence, now=_at(9)) == turn
+
+        assert _rows(conn) == rows
