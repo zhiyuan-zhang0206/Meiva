@@ -183,11 +183,11 @@ evaluator access, recovery and cost scope from effectiveness claims.
 
 Each host serves its control plane as an MCP server over Streamable HTTP at `/mcp`, so a
 coding agent can run the fleet: start agents, message them and read what they did.
-Register a host once
-(setup: [`docs/conventions/extensions/mcp-client-access.md`](conventions/extensions/mcp-client-access.md)) —
+Register a host once, on the host's own computer (from another computer, use the HTTPS
+address configured for MCP; setup: [`docs/conventions/extensions/mcp-client-access.md`](conventions/extensions/mcp-client-access.md)) —
 
 ```bash
-claude mcp add --transport http meiva http://<host-address>:8280/mcp \
+claude mcp add --transport http meiva http://127.0.0.1:8280/mcp \
   --header "Authorization: Bearer <contents of meiva.token>"
 ```
 
@@ -237,7 +237,7 @@ Every machine runs the same stack, and any host's web console shows the whole cl
 ```mermaid
 flowchart LR
     Browser([Browser / app]) -->|HTTP + SSE :8290| W1
-    User([CLI / MCP client]) -->|HTTP + SSE :8280| H1
+    User([CLI / MCP client]) -->|HTTP + SSE 127.0.0.1:8280| H1
     subgraph A[Machine A]
         W1[Web console<br/>Next.js :8290] -->|forwards /api| H1[Agent host]
         H1 <-->|only writer| D1[(SQLite<br/>host.db + one agent.db per agent)]
@@ -247,7 +247,7 @@ flowchart LR
         H2[Agent host] <-->|only writer| D2[(SQLite)]
         H2 <-->|Agent Runtime Protocol| R2[Harness]
     end
-    H1 <-->|authenticated HTTP| H2
+    H1 <-->|authenticated HTTP, peer listeners| H2
 ```
 
 1. A message reaches any host, which routes it to the host that owns the agent.
