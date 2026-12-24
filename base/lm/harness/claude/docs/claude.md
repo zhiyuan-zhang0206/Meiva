@@ -33,7 +33,7 @@ exports come from `base.lm.harness.claude.session`, so the door itself stays `st
 
 1. **Start / resume the session.** `ClaudeSession.start()` opens the session and
    writes the CLI's own working surface: no system-prompt override, no approval
-   callback, no MCP servers of ours. `resume` comes from the caller or from the
+   callback, and the MCP servers the caller names. `resume` comes from the caller or from the
    registry.
 2. **The handoff rides the first input.** The bridge puts the rendered handoff in
    front of the first input of a fresh session; a resumed session gets none, its
@@ -48,7 +48,8 @@ exports come from `base.lm.harness.claude.session`, so the door itself stays `st
 |---|---|---|
 | `model` | `claude-sonnet-5-6` | full id from the bundled CLI's model table; an alias would let an upgrade change the model |
 | `tools` | `None` | retain the complete native CLI tool set; an explicit tuple restricts it |
-| `allowed_tools` | empty tuple | preapprove named tools without changing the available tool set. Scoped local MCP approvals join `--allowedTools` and `--mcp-config`. |
+| `allowed_tools` | empty tuple | preapprove named tools without changing the available tool set |
+| `mcp_servers` | empty tuple | stdio servers added through `--mcp-config`; their `env` is on the command line, so it holds no secret |
 | `permission_mode` | `bypassPermissions` | headless session with no approval layer: the CLI must not park on a prompt nobody can answer. The workspace is the boundary. |
 | `cancel_settle_seconds` | 5 | reaping is normally far faster; 5s tolerates load without hiding a leak |
 | `compact_boundary_seconds` | 5 | grace after the slash-command result confirms compaction for `compact_boundary` to reach the stream; the two facts can arrive in either order and a missing boundary after the grace raises `HarnessCompactError` |
@@ -57,8 +58,10 @@ exports come from `base.lm.harness.claude.session`, so the door itself stays `st
 
 Native user, project and local settings remain enabled, including CLAUDE.md,
 skills, hooks, plugins and configured MCP servers. The adapter does not set
-`setting_sources=[]` or strict MCP isolation. It adds no Meiva MCP configuration
-and never overrides the provider system prompt. Model/effort selections override
+`setting_sources=[]` or strict MCP isolation, which would also drop the user's own
+connectors. It adds only `mcp_servers` (a Host turn names the
+[shared Chrome tools](../../../../../meiva_builtins/mcps/docs/chrome/chrome.md#one-shared-chrome)),
+passes `--no-chrome`, and never overrides the provider system prompt. Model/effort selections override
 only those execution choices; authentication still follows the credential boundary.
 
 ## Background tasks

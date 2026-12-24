@@ -29,27 +29,26 @@ def build_cli_args(
         "--output-format",
         "stream-json",
         "--verbose",
+        # Claude in Chrome drives the user's own daily Chrome.
+        "--no-chrome",
     ]
     if config.system_prompt_append is not None:
         args.extend(["--append-system-prompt", config.system_prompt_append])
     if config.tools is not None:
         args.extend(["--tools", ",".join(config.tools)])
-    allowed = list(config.allowed_tools)
-    if (local := config.local_mcp) is not None:
-        mcp_config = {
-            "mcpServers": {
-                local.name: {
-                    "type": "stdio",
-                    "command": str(local.command),
-                    "args": list(local.arguments),
-                    "env": dict(local.environment),
-                }
+    if config.mcp_servers:
+        servers = {
+            server.name: {
+                "type": "stdio",
+                "command": str(server.command),
+                "args": list(server.args),
+                "env": dict(server.env),
             }
+            for server in config.mcp_servers
         }
-        args.extend(["--mcp-config", json.dumps(mcp_config)])
-        allowed.extend(f"mcp__{local.name}__{tool}" for tool in local.allowed)
-    if allowed:
-        args.extend(["--allowedTools", ",".join(allowed)])
+        args.extend(["--mcp-config", json.dumps({"mcpServers": servers})])
+    if config.allowed_tools:
+        args.extend(["--allowedTools", ",".join(config.allowed_tools)])
     args.extend(["--model", config.model])
     args.extend(["--permission-mode", config.permission_mode])
     if resume is not None:

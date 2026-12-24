@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.transport import AgyTransport
-from base.lm.harness.session.acp.transport import StdioMcpServer
+from base.lm.harness.session.mcp_server import StdioMcpServer
 
 FIXTURE = b"isolated Antigravity MCP fixture\n"
 PEER = Path(__file__).with_name("peer.py")

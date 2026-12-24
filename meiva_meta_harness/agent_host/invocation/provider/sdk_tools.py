@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.harness_binaries import meiva_python_env
@@ -13,6 +14,7 @@ from base.host.env.harness_binaries import meiva_python_env
 class HostToolLaunch:
     socket_path: Path
     python: Path
+    agent_id: UUID
     register: Callable[[int | None], AbstractContextManager[None]]
     may_spawn: bool = False
     may_identify: bool = True

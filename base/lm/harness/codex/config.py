@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.lm.harness.session.mcp_server import StdioMcpServer
+
 DEFAULT_BINARY = "codex"
 SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 APPROVAL_POLICIES = ("never", "untrusted", "on-request")
@@ -46,6 +48,7 @@ class CodexConfig:
     max_buffered_events: int = 256
     oom_score_adj: int | None = None
     developer_instructions: str | None = None
+    mcp_servers: tuple[StdioMcpServer, ...] = ()
 
     def __post_init__(self) -> None:
         if self.oom_score_adj is not None and (

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import stat
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
+from uuid import UUID
 
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
@@ -15,7 +17,8 @@ from base.host.env.agent_env import (
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
-from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
+from base.lm.harness.session.acp.transport import StdioMcpToolScope
+from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.paths import (
     chrome_mcp_socket,
     chrome_mcp_socket_candidates,
@@ -91,69 +94,65 @@ def desktop_mcp_environment(socket_path: Path | None, environ: Mapping[str, str]
     return env
 
 
-def _bridge_scope(
+def desktop_mcp_servers(
     *,
-    name: str,
-    module: str,
-    python: Path,
+    python: Path | None,
+    agent_id: UUID,
+    socket_path: Path | None,
     environ: Mapping[str, str],
-    facts: Mapping[str, str],
-) -> StdioMcpToolScope:
-    env = process_environment(
-        ProcessKind.MCP_WRAPPER,
-        environ=environ,
-        homes=ProcessHomes.from_environment(environ, user_home=Path(environ["HOME"])),
-        launch_facts=facts,
+) -> tuple[StdioMcpServer, ...]:
+    """The desktop tools a harness CLI mounts: the one list every provider format starts from.
+
+    `env` holds only socket paths and the Agent id, so a provider may put it on a command line.
+    """
+    if python is None or not python.is_absolute():
+        return ()
+    run_dir = resolve_run_dir(socket_path, environ)
+    shared_facts = {AGENT_ID_ENV: str(agent_id)}
+    if host_sock := host_sdk_socket_from(environ):
+        shared_facts[HOST_SDK_SOCKET_ENV] = host_sock
+    candidates = (
+        ("chrome", "browser", CHROME_MCP_SOCKET_ENV, _resolve_chrome_socket(run_dir, environ)),
+        (
+            "computer-use",
+            "computer",
+            COMPUTER_MCP_SOCKET_ENV,
+            _resolve_computer_socket(run_dir, environ),
+        ),
     )
-    server = StdioMcpServer(
-        name=name,
-        command=python,
-        args=("-m", module),
-        env=tuple(env.items()),
-    )
-    return StdioMcpToolScope(
-        server=server,
-        name=f"mcp_{name.replace('-', '_')}",
-        permission_input=(),
-        authorize=lambda _pid, _session: False,
+    return tuple(
+        StdioMcpServer(
+            name=name,
+            command=python,
+            args=("-m", f"meiva_meta_harness.desktop.{package}.mcp_wrapper"),
+            env=tuple({**shared_facts, socket_env: str(sock)}.items()),
+        )
+        for name, package, socket_env, sock in candidates
+        if sock is not None and is_active_socket(sock)
     )
 
 
 def desktop_mcp_scopes(
-    *,
-    python: Path | None,
-    socket_path: Path | None,
-    environ: Mapping[str, str],
+    servers: tuple[StdioMcpServer, ...], *, environ: Mapping[str, str]
 ) -> tuple[StdioMcpToolScope, ...]:
-    if python is None or not python.is_absolute():
-        return ()
-    run_dir = resolve_run_dir(socket_path, environ)
-    chrome_sock = _resolve_chrome_socket(run_dir, environ)
-    computer_sock = _resolve_computer_socket(run_dir, environ)
-    shared_facts: dict[str, str] = {}
-    if host_sock := host_sdk_socket_from(environ):
-        shared_facts[HOST_SDK_SOCKET_ENV] = host_sock
-    if agent_id := environ.get(AGENT_ID_ENV):
-        shared_facts[AGENT_ID_ENV] = agent_id
-    scopes: list[StdioMcpToolScope] = []
-    if is_active_socket(chrome_sock) and chrome_sock is not None:
-        scopes.append(
-            _bridge_scope(
-                name="chrome",
-                module="meiva_meta_harness.desktop.browser.mcp_wrapper",
-                python=python,
-                environ=environ,
-                facts={**shared_facts, CHROME_MCP_SOCKET_ENV: str(chrome_sock)},
-            )
+    """The Antigravity form: ACP takes each server with its whole closed environment."""
+    homes = ProcessHomes.from_environment(environ, user_home=Path(environ["HOME"]))
+    return tuple(
+        StdioMcpToolScope(
+            server=replace(
+                server,
+                env=tuple(
+                    process_environment(
+                        ProcessKind.MCP_WRAPPER,
+                        environ=environ,
+                        homes=homes,
+                        launch_facts=dict(server.env),
+                    ).items()
+                ),
+            ),
+            name=f"mcp_{server.name.replace('-', '_')}",
+            permission_input=(),
+            authorize=lambda _pid, _session: False,
         )
-    if is_active_socket(computer_sock) and computer_sock is not None:
-        scopes.append(
-            _bridge_scope(
-                name="computer-use",
-                module="meiva_meta_harness.desktop.computer.mcp_wrapper",
-                python=python,
-                environ=environ,
-                facts={**shared_facts, COMPUTER_MCP_SOCKET_ENV: str(computer_sock)},
-            )
-        )
-    return tuple(scopes)
+        for server in servers
+    )

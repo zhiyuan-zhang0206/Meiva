@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from typing import Protocol
 from uuid import UUID
 
 from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
+from base.api_contracts.host.shared_chrome import shared_chrome_rule
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import closed_cli_environment, with_launch_facts
@@ -20,10 +21,11 @@ from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.session import ResumeIdentityMismatchError
+from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.lm.harness.wiring import cli_timezone, open_antigravity_session
 from base.lm.system_note import wrap_system_note
 
-from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
+from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes, desktop_mcp_servers
 from .sdk_tools import HostToolLaunch
 from .session_config import HostHarnessConfig
 
@@ -63,10 +65,31 @@ def _closed_environment(config: HostHarnessConfig) -> dict[str, str]:
     return closed_cli_environment(config.harness.value, recipe=_provider_environment(config))
 
 
+def _desktop_servers(
+    config: HostHarnessConfig, environ: Mapping[str, str]
+) -> tuple[StdioMcpServer, ...]:
+    if config.tools is None:
+        return ()
+    return desktop_mcp_servers(
+        python=config.tools.python,
+        agent_id=config.tools.agent_id,
+        socket_path=config.tools.socket_path,
+        environ=environ,
+    )
+
+
+# Codex keeps its own computer use for desktop apps, so it gets this instead of Meiva's.
+_CODEX_BROWSER_RULE = (
+    " Do not use your built-in browser; your built-in computer use is fine for desktop apps, "
+    "but not for web pages."
+)
+
+
 def provider_instructions(
     tools: HostToolLaunch | None,
     *,
     display_to_user: bool = True,
+    browser_rule_suffix: str = "",
 ) -> str | None:
     parts: list[str] = []
     if tools is not None and tools.enabled:
@@ -97,7 +120,7 @@ def provider_instructions(
         methods = "\n".join(f"- `{example}`" for enabled, example in examples if enabled)
         parts.append(
             "Meiva Python SDK (CodeAct)\n"
-            "Meiva capabilities are not exposed as MCP tools. From your shell/command tool, run "
+            "The Meiva Python SDK is not exposed as MCP tools. From your shell/command tool, run "
             + """`"$MEIVA_PYTHON" -c 'import meiva; meiva.help()'`. """
             + "Use the same pattern for the enabled calls below. Supply your own arguments "
             "and reuse the operation key when retrying the same send, interrupt, or ask.\n"
@@ -105,6 +128,8 @@ def provider_instructions(
         )
         if show_steps:
             parts.append(USER_MESSAGE_STEPS_REMINDER)
+    if tools is not None:
+        parts.append(f"Shared Chrome\n{shared_chrome_rule('chrome')}{browser_rule_suffix}")
     return "\n\n".join(parts) or None
 
 
@@ -129,7 +154,7 @@ def open_host_claude_session(
         permission_mode="bypassPermissions" if bypass else "default",
         allowed_tools=(),
         new_session_id=fresh,
-        local_mcp=None,
+        mcp_servers=_desktop_servers(config, environ),
         system_prompt_append=provider_instructions(
             config.tools, display_to_user=config.display_to_user
         ),
@@ -146,9 +171,14 @@ def open_host_claude_session(
 
 def open_host_codex_session(config: HostHarnessConfig, clock: SessionClock) -> CodexSession:
     full_access = config.harness_skip_permissions
+    environ = _provider_environment(config)
     settings = CodexConfig(
+        # Chrome only: Codex keeps its built-in computer use (see `_CODEX_BROWSER_RULE`).
+        mcp_servers=tuple(s for s in _desktop_servers(config, environ) if s.name == "chrome"),
         developer_instructions=provider_instructions(
-            config.tools, display_to_user=config.display_to_user
+            config.tools,
+            display_to_user=config.display_to_user,
+            browser_rule_suffix=_CODEX_BROWSER_RULE,
         ),
         cwd=config.workspace,
         binary=str(config.executable),
@@ -160,7 +190,10 @@ def open_host_codex_session(config: HostHarnessConfig, clock: SessionClock) -> C
         extra_args=("-c", 'web_search="live"') if full_access else (),
     )
     return CodexSession(
-        settings, environ=_closed_environment(config), binding=SessionBinding(), clock=clock
+        settings,
+        environ=closed_cli_environment(config.harness.value, recipe=environ),
+        binding=SessionBinding(),
+        clock=clock,
     )
 
 
@@ -181,11 +214,7 @@ def open_host_agy_session(
         settings = replace(
             settings, model=resolve_antigravity_cli_model(config.model, config.reasoning_effort)
         )
-    desktop_scopes = desktop_mcp_scopes(
-        python=None if config.tools is None else config.tools.python,
-        socket_path=None if config.tools is None else config.tools.socket_path,
-        environ=environ,
-    )
+    desktop_scopes = desktop_mcp_scopes(_desktop_servers(config, environ), environ=environ)
     return open_antigravity_session(
         settings,
         environ=_closed_environment(config),

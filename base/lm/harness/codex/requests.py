@@ -47,11 +47,18 @@ def initialize_request() -> tuple[str, JsonObject]:
 # network and strips inherited environment variables. `model` is omitted rather than sent empty: an unset model means the account's default, not a request for
 # no model.
 def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, JsonObject]:
+    overrides: JsonObject = {"shell_environment_policy": {"inherit": "all"}}
+    for server in config.mcp_servers:
+        overrides[f"mcp_servers.{server.name}"] = {
+            "command": str(server.command),
+            "args": list(server.args),
+            "env": dict(server.env),
+        }
     params: JsonObject = {
         "cwd": str(config.cwd),
         "approvalPolicy": config.approval_policy,
         "sandbox": config.sandbox,
-        "config": {"shell_environment_policy": {"inherit": "all"}},
+        "config": overrides,
     }
     if config.model:
         params["model"] = config.model

@@ -42,7 +42,7 @@ the operating choices below do not redefine either component.
 - **Page TTL survives restarts**: every page the agents' browser calls create has a
   record (owner, deadline, 24h default `page_lifecycle.DEFAULT_PAGE_TTL_SECONDS`) in
   `<home>/run/browser-pages.json`, keyed by CDP target id and written at creation
-  (isolated-context pages too), so a daemon restart (every cluster update, every
+  so a daemon restart (every cluster update, every
   upstream `chrome-devtools-mcp` death) loses none. The record is the basis for
   closing; the `Meiva #<uuid>` tab group only checks that the user has not taken the
   page (a page that was in its owner's group and no longer is stays open and loses its

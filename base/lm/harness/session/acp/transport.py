@@ -35,6 +35,7 @@ from base.lm.harness.process import (
 )
 from base.lm.harness.session import ResumeIdentityMismatchError, SessionClosedError
 from base.lm.harness.session.acp.frames import validate_envelope
+from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 
 # meiva:link base/lm/harness/session/acp/README.md
@@ -65,26 +66,6 @@ async def close_after_exit(
     with contextlib.suppress(TimeoutError):
         _ = await asyncio.wait_for(process.wait(), timeout=timeout_s)
     io.close()
-
-
-@dataclass(frozen=True, slots=True)
-class StdioMcpServer:
-    name: str
-    command: Path
-    args: tuple[str, ...] = ()
-    env: tuple[tuple[str, str], ...] = ()
-
-    def __post_init__(self) -> None:
-        if not self.name or not self.command.is_absolute():
-            raise ValueError("ACP stdio MCP requires a name and an absolute executable path")
-
-    def as_wire(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "command": str(self.command),
-            "args": list(self.args),
-            "env": [{"name": name, "value": value} for name, value in self.env],
-        }
 
 
 @dataclass(frozen=True, slots=True)

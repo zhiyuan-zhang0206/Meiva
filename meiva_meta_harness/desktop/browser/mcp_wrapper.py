@@ -24,13 +24,16 @@ import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import (
+    AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
@@ -58,13 +61,14 @@ class Link(SocketLink):
         writer: asyncio.StreamWriter,
         *,
         timeout_reader: Callable[[], float],
+        agent_id: UUID | None = None,
     ) -> None:
         super().__init__(
             reader,
             writer,
             service_label="chrome MCP daemon",
             timeout_reader=timeout_reader,
-            extra_fields={},
+            extra_fields={} if agent_id is None else {"agent_id": str(agent_id)},
         )
 
 
@@ -90,13 +94,16 @@ class ReconnectingSocketLink(ReconnectingLink):
         *,
         socket_path: Path,
         timeout_reader: Callable[[], float],
+        agent_id: UUID | None = None,
         max_retries: int = 5,
         base_delay: float = 1.0,
         asleep: Callable[[float], Awaitable[None]] = retry_asleep,
     ) -> None:
         super().__init__(
             _connector(socket_path, asleep=asleep),
-            lambda reader, writer: Link(reader, writer, timeout_reader=timeout_reader),
+            lambda reader, writer: Link(
+                reader, writer, timeout_reader=timeout_reader, agent_id=agent_id
+            ),
             max_attempts=max_retries + 1,
             base_delay=base_delay,
             rejection_message=_UPSTREAM_DOWN_MSG,
@@ -105,8 +112,12 @@ class ReconnectingSocketLink(ReconnectingLink):
         )
 
 
-async def _serve(*, socket_path: Path, timeout_reader: Callable[[], float]) -> None:
-    link = ReconnectingSocketLink(socket_path=socket_path, timeout_reader=timeout_reader)
+async def _serve(
+    *, socket_path: Path, timeout_reader: Callable[[], float], agent_id: UUID | None
+) -> None:
+    link = ReconnectingSocketLink(
+        socket_path=socket_path, timeout_reader=timeout_reader, agent_id=agent_id
+    )
 
     async def _list_tools(
         _ctx: object, _params: types.PaginatedRequestParams | None
@@ -183,7 +194,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         if direct_sock is not None
         else chrome_mcp_socket(meiva_home(), FIXED_PORTS["browser"])
     )
-    asyncio.run(_serve(socket_path=sock, timeout_reader=lambda: CONNECT_TIMEOUT_S))
+    # With an Agent id the daemon files this Agent's pages in its tab group and gives them a TTL.
+    raw_agent = os.environ.get(AGENT_ID_ENV)
+    agent_id = parse_agent_uuid(raw_agent) if raw_agent else None
+    asyncio.run(
+        _serve(socket_path=sock, timeout_reader=lambda: CONNECT_TIMEOUT_S, agent_id=agent_id)
+    )
 
 
 if __name__ == "__main__":

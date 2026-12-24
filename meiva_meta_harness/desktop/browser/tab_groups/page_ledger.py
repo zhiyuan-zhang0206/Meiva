@@ -9,11 +9,11 @@
 # -- live in ``page_lifecycle``; this module only decides.
 #
 # The record is the one basis for closing a page, and it is written when the stack
-# CREATES the page (an isolated-context page too). The ``Meiva #<uuid>`` tab group is
+# CREATES the page. The ``Meiva #<uuid>`` tab group is
 # only the check that the user has not taken the page: a record is ``grouped`` once
 # Chrome has shown the page in its owner's group, and from then on a page that is
 # no longer in that group was taken by the user -- its record is dropped and the
-# page is never closed. A record that never became grouped (an isolated context, a
+# page is never closed. A record that never became grouped (a
 # grouping that failed) is closed at its deadline.
 #
 # A page in an agent group with no record is never closed: the tab-group worker

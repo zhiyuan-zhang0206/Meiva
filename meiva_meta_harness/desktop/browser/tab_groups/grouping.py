@@ -557,7 +557,7 @@ class AgentTabGroups:
         *,
         on_grouped: Callable[[str], None] | None = None,
     ) -> str | None:
-        target_id = await self.new_target(agent_id, before)
+        target_id = await self._identified_target(agent_id, before)
         if target_id is None:
             return None
         task = self._task_group.create_task(
@@ -570,9 +570,8 @@ class AgentTabGroups:
     # meiva:note
     # The CDP target of the page created since `before` (the matching
     # `snapshot()`), or None -- with a WARNING -- when it cannot be told from a
-    # tab someone else opened meanwhile. It does not group: the page ledger uses it
-    # for a page that is not grouped too (an isolated browser context).
-    async def new_target(self, agent_id: UUID, before: frozenset[str] | None) -> str | None:
+    # tab someone else opened meanwhile.
+    async def _identified_target(self, agent_id: UUID, before: frozenset[str] | None) -> str | None:
         if before is None:
             return None
         try:

@@ -111,10 +111,18 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
     _ = exe.write_text("#!/bin/sh\nexit 0\n")
     exe.chmod(0o755)
     disabled = HostToolLaunch(
-        tmp_path / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
+        tmp_path / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_set_steps=False,
     )
     enabled = HostToolLaunch(
-        tmp_path / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
+        tmp_path / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_set_steps=True,
     )
     clock = system_clock()
     cfg_disabled = HostHarnessConfig(
@@ -169,10 +177,18 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
 
 def test_provider_instructions_advertise_set_steps_without_native_bridging(tmp_path: Path) -> None:
     disabled = HostToolLaunch(
-        tmp_path / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
+        tmp_path / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_set_steps=False,
     )
     enabled = HostToolLaunch(
-        tmp_path / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
+        tmp_path / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_set_steps=True,
     )
     # Provider instructions (used by Claude Code, Codex, and Antigravity) advertise only
     # meiva.ui.set_steps when enabled and visible, never native TodoWrite/update_steps bridging.
@@ -207,7 +223,11 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         )
 
     tools = HostToolLaunch(
-        home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
+        home / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_set_steps=True,
     )
     visible_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
@@ -259,7 +279,11 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             now=_T0,
         )
     tools = HostToolLaunch(
-        home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
+        home / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_set_steps=True,
     )
     visible_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
@@ -322,7 +346,11 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
     await _assert_session_guidance_is_not_repeated(writes, visible_cfg, user_req, prompt_peer)
 
     disabled_tools = HostToolLaunch(
-        home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
+        home / "sdk.sock",
+        Path(sys.executable),
+        UUID(int=1),
+        lambda _: nullcontext(),
+        may_set_steps=False,
     )
     disabled_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,

@@ -11,6 +11,7 @@ from base.lm.harness.codex.requests import (
     answer_request,
     open_thread_request,
 )
+from base.lm.harness.session.mcp_server import StdioMcpServer
 
 
 def test_a_recorded_thread_resumes_with_the_selected_model() -> None:
@@ -119,3 +120,20 @@ def test_a_resume_that_names_no_id_keeps_the_one_it_resumed() -> None:
         "configured",
         "/workspace",
     )
+
+
+def test_a_thread_mounts_the_callers_mcp_servers_beside_its_own_config() -> None:
+    server = StdioMcpServer("chrome", Path("/usr/bin/python3"), ("-m", "x"), (("SOCKET", "/s"),))
+    for resume in (None, "thread-old"):
+        _, params = open_thread_request(
+            resume, CodexConfig(cwd=Path("/workspace"), mcp_servers=(server,))
+        )
+        # A dotted key adds one server; a `mcp_servers` table would replace the user's own.
+        assert params["config"] == {
+            "shell_environment_policy": {"inherit": "all"},
+            "mcp_servers.chrome": {
+                "command": "/usr/bin/python3",
+                "args": ["-m", "x"],
+                "env": {"SOCKET": "/s"},
+            },
+        }

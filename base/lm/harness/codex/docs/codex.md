@@ -11,6 +11,11 @@ symbols in the binary. The ACP packages in the ecosystem are third-party
 adapters that lag the CLI, so the bridge speaks the app-server protocol
 directly: the uniform surface is this adapter, not a shared wire protocol.
 
+MCP servers a caller names (`CodexConfig.mcp_servers`) go in the `config` of `thread/start` and
+`thread/resume`, one `mcp_servers.<name>` key each, so the user's own servers stay and nothing is on
+the command line. A Host turn names the
+[shared Chrome tools](../../../../../meiva_builtins/mcps/docs/chrome/chrome.md#one-shared-chrome).
+
 ## Three responsibilities
 
 1. **Open the thread.** `CodexSession.start()` spawns `codex app-server --listen
