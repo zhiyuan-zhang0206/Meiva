@@ -1,8 +1,8 @@
 """Read every model call an external CLI wrote to its session record, sub-agents included.
 
 A call is one row (Claude Code: one message id) with its own token counts, whatever became of the
-turn around it. Each record file only grows, so a `CallReader` reads what a file gained since the
-last confirmed read.
+turn around it. A record file grows at its end, so a `CallReader` reads what a file gained since the
+last confirmed read, and the whole file when it was changed in another way.
 """
 
 from __future__ import annotations
@@ -37,6 +37,8 @@ from base.lm.harness.codex.transcript.window import (
 from base.lm.harness.session.transcript.record_file import stamp_of
 from base.log import logger
 
+from .record_reading import ReadMark
+
 type Row = Mapping[str, object]
 
 
@@ -66,8 +68,8 @@ class RecordHome:
 
 @dataclass(frozen=True, slots=True)
 class _Cursor:
-    file: tuple[int, int, int]
-    offset: int
+    # Of a packed file only its state is kept: it is read whole.
+    mark: ReadMark
     model: str | None = None
 
 
@@ -214,6 +216,12 @@ def _opened(path: Path) -> Generator[tuple[BinaryIO, stat_result]]:
             yield BufferedReader(stream), info
 
 
+def _fits(mark: ReadMark, stream: BinaryIO, info: stat_result, *, packed: bool) -> bool:
+    if packed:
+        return mark.may_hold(info)
+    return mark.tail_if_unchanged(stream, info) is not None
+
+
 def _claude_files(home: RecordHome, session_id: str) -> Iterator[Path]:
     # Resumed in another folder, a session goes on in a file there. Some of them start as a copy.
     for main in sorted((home.provider_home / "projects").glob(f"*/{session_id}.jsonl")):
@@ -297,18 +305,16 @@ class CallReader:
         read_row, marks = _READERS[harness]
         saved = self._cursors.get(path)
         with _opened(path) as (stream, info):
-            identity = (info.st_dev, info.st_ino, info.st_size)
-            if saved is not None and saved.file == identity:
+            packed = path.suffix == ".zst"
+            if saved is not None and not _fits(saved.mark, stream, info, packed=packed):
+                saved = None
+            if saved is not None and info.st_size == saved.mark.info.st_size:
                 return _File(session_id, saved.model)
-            grown = saved is not None and (
-                saved.file[:2] == identity[:2] and info.st_size > saved.file[2]
-            )
-            if saved is None or not grown or path.suffix == ".zst":
-                saved = _Cursor(identity, 0)
-            else:
-                _ = stream.seek(saved.offset)
-            file = _File(session_id, saved.model)
-            offset = saved.offset
+            file, offset = _File(session_id, None), 0
+            if not packed:
+                if saved is not None:
+                    file.model, offset = saved.model, saved.mark.end
+                _ = stream.seek(offset)
             for line in stream:
                 if not line.endswith(b"\n"):
                     break
@@ -320,5 +326,6 @@ class CallReader:
                     if is_object_dict(row):
                         read_row(file, row, offset)
                 offset += len(line)
-            cursors[path] = _Cursor(identity, offset, file.model)
+            tail = b"" if packed else ReadMark.tail_before(stream, offset)
+            cursors[path] = _Cursor(ReadMark.of(info, offset, tail), file.model)
         return file

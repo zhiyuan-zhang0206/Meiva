@@ -49,7 +49,8 @@ from base.lm.harness.session.transcript.entries import (
 # `informational` and `stop_hook_summary` system subtypes and the context attachments of the second list below.
 # Seen in the records of real sessions (by a count of row kinds, key names and value types that read no content) and
 # ignored on purpose as well: `system/api_error`, the notice of a request that failed and is being retried (`retryAttempt`,
-# `maxRetries`; a request that failed for good is the `isApiErrorMessage` row), and the `auto_mode` attachment.
+# `maxRetries`; a request that failed for good is the `isApiErrorMessage` row), and the attachments `auto_mode`,
+# `critical_system_reminder` (the CLI's own reminder to the model) and `invoked_skills` (the skills already loaded).
 # Not read: any other `system` subtype and the attachment types of newer CLIs are anomalies, which the reader reports
 # once for each kind; hook output has no sample.
 # meiva:link base/lm/harness/docs/transcript-projection.md
@@ -108,6 +109,8 @@ _CONTEXT_ATTACHMENTS = frozenset(
         "nested_memory",
         "read_truncation_notice",
         "auto_mode",
+        "critical_system_reminder",
+        "invoked_skills",
     }
 )
 _IGNORED_SYSTEM = frozenset({"informational", "stop_hook_summary", "api_error"})

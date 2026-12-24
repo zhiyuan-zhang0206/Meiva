@@ -53,7 +53,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysisBatch,
-    load_record_analysis,
+    RecordReadings,
 )
 from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
@@ -105,6 +105,7 @@ class HostDrivers:
     meiva: MeivaHarnessSessions
     recorded_calls: RecordedCallBooks
     profile_for: ProfileFor
+    readings: RecordReadings = field(default_factory=RecordReadings)
     auth_halts: dict[UUID, Harness] = field(default_factory=dict)
     # meiva:note
     # The configuration a session refused, per Agent. Admission stays closed while the Agent still
@@ -216,6 +217,7 @@ class HostDrivers:
                     session_id=turn.result.session_id,
                     turn_key=turn.turn_key,
                     now=self.harness.clock.now(),
+                    analyses=RecordAnalysisBatch(self.readings.load),
                 )
             except (OSError, RuntimeError, ValueError) as error:
                 raise HarnessConfigurationError(str(error)) from error
@@ -459,7 +461,7 @@ class HostDrivers:
             observation = observe_meiva_turn(event.committed)
             scan = RecordScan((observation,))
             return event.committed.ref.session_id, scan, await self._commit(agent, scan)
-        analyses = RecordAnalysisBatch(load_record_analysis)
+        analyses = RecordAnalysisBatch(self.readings.load)
         session_id, scan = await self._scan(
             agent, session, writer_alive=writer_alive, analyses=analyses
         )
@@ -537,7 +539,7 @@ class HostDrivers:
             return frozenset()
         undecided: frozenset[int] = frozenset()
         if await asyncio.to_thread(self._unsettled, agent):
-            analyses = RecordAnalysisBatch(load_record_analysis)
+            analyses = RecordAnalysisBatch(self.readings.load)
             scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
             undecided = await self.recover(agent, scan, analyses)
         await self._book_known_sessions(agent)
@@ -549,7 +551,7 @@ class HostDrivers:
             keys = await asyncio.to_thread(startup_keys, self.writes, agent)
             if keys is None:
                 return RecordDrain(frozenset(), undecided=undecided)
-            analyses = RecordAnalysisBatch(load_record_analysis)
+            analyses = RecordAnalysisBatch(self.readings.load)
             scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
             committed = await self._commit(agent, scan, analyses)
             unread = replace(scan, gaps=committed.gaps)

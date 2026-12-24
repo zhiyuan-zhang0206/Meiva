@@ -599,6 +599,44 @@ class TurnLedger:
         return replace(self, turns=(*self.turns[:-1], ended))
 
 
+# meiva:note
+# The ledger of a record that is read in pieces. It equals one fold of the whole projection, and adding a piece costs
+# what the piece holds. A turn's end settles it whether it is folded before or after the next turn began, so the
+# pieces can be folded as they come. Only an input taken before the record named any turn waits: it belongs to the
+# last turn there is.
+# meiva:link base/lm/harness/docs/transcript-projection.md
+class GrowingLedger:
+    def __init__(self) -> None:
+        self._turns: dict[str, LedgerTurn] = {}
+        self._order: list[str] = []
+        self._early: list[Delivery] = []
+        self._redelivered: list[Redelivery] = []
+
+    def add(self, piece: Projection) -> None:
+        for observed in piece.turns_observed:
+            _observe(self._turns, self._order, observed)
+        for delivery in piece.deliveries:
+            if delivery.turn in self._turns:
+                _deliver(self._turns, self._order, delivery)
+            else:
+                self._early.append(delivery)
+        for closed in piece.turns_closed:
+            _close(self._turns, closed)
+        self._redelivered.extend(piece.redelivered)
+
+    def ledger(self) -> TurnLedger:
+        kept = tuple(self._turns[name] for name in self._order[-LEDGER_TURNS_LIMIT:])
+        ledger = TurnLedger(kept, tuple(self._redelivered))
+        if not self._early:
+            return ledger
+        if not ledger.turns:
+            raise ValueError("A delivery precedes every turn of the record")
+        # They were taken before every other input of that turn.
+        early = tuple(delivery.input_key for delivery in self._early)
+        last = replace(ledger.turns[-1], inputs=(*early, *ledger.turns[-1].inputs))
+        return replace(ledger, turns=(*ledger.turns[:-1], last))
+
+
 def _observe(turns: dict[str, LedgerTurn], order: list[str], observed: TurnObserved) -> None:
     current = turns.get(observed.turn)
     if current is not None:

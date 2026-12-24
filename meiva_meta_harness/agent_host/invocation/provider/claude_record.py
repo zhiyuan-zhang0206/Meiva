@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,22 +13,21 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.claude.transcript.window import transcript_path
 from base.lm.harness.session.evidence.record import RecordRow
-from base.lm.harness.session.transcript.drafts import InboundPart, SentInput
 from base.lm.harness.session.transcript.entries import (
     AgentText,
     AnyEntry,
     Failure,
     HumanInput,
+    Interrupt,
     TurnEnd,
 )
 from base.lm.harness.session.transcript.projection import (
     LedgerTurn,
-    Projector,
     TurnLedger,
 )
 from base.lm.harness.session.transcript.record_file import (
     FileRow,
-    RecordFile,
+    decoded_rows,
     normalized_stamp,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -43,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     projection_gap,
 )
 
+from .record_reading import FollowedRecord, Span, SpanRows, TurnReading, file_span, follow_record
 from .work_record import project_work_record
 
 # meiva:link base/lm/harness/docs/host-turn.md
@@ -62,28 +61,6 @@ def _assistant_message(fields: Mapping[str, object]) -> str | None:
         return None
     identifier = message.get("id")
     return identifier if isinstance(identifier, str) and identifier else None
-
-
-def _ends_turn(row: RecordRow, session: str) -> bool:
-    fields = row.fields
-    if fields.get("sessionId") != session or fields.get("isSidechain") is not False:
-        return False
-    _, entries = parse_row(ParseState(), fields, line=row.offset)
-    return any(isinstance(entry, TurnEnd) for entry in entries)
-
-
-def _stop_message(stop: RecordRow, session_id: str, stop_id: str | None = None) -> str:
-    message = stop.fields.get("message")
-    _, entries = parse_row(ParseState(), stop.fields, line=stop.offset)
-    if (
-        (stop_id is not None and stop.fields.get("uuid") != stop_id)
-        or stop.fields.get("sessionId") != session_id
-        or not is_object_dict(message)
-        or not isinstance(message_id := message.get("id"), str)
-        or not any(isinstance(entry, TurnEnd) for entry in entries)
-    ):
-        raise ClaudeHostRecordError("Claude reply record has an unexpected closing row")
-    return message_id
 
 
 def _reply_text(
@@ -121,77 +98,142 @@ def _reply_row(fields: Mapping[str, object], session_id: str, message_id: str) -
 
 
 @dataclass(frozen=True, slots=True)
+class _Opening:
+    offset: int
+    uuid: object
+    at: object
+
+
+@dataclass(frozen=True, slots=True)
+class _Closing:
+    """A row that can end a turn; `message` is set when it is a block of a model message."""
+
+    span: Span
+    uuid: object
+    at: object
+    message: str | None
+    # Whether the row states, for this session's main conversation, that the turn ended.
+    ends_turn: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ClaudeRecordContext:
     session_id: str
-    record_rows: tuple[RecordRow, ...]
-    row_offsets: tuple[int, ...]
-    record_rows_by_offset: Mapping[int, RecordRow]
+    rows: SpanRows
     ledger: TurnLedger
     turns_by_id: Mapping[str, LedgerTurn]
-    last_blocks: Mapping[str, RecordRow]
-    openings: Mapping[str, FileRow]
+    openings: Mapping[str, _Opening]
+    closings: Mapping[int, _Closing]
+    last_blocks: Mapping[str, _Closing]
     failures: Mapping[str, str]
+
+
+class ClaudeRecordReader:
+    """What the rows read so far say about the session's turns."""
+
+    def __init__(self, session_id: str, keys: tuple[str, ...]) -> None:
+        self._session = session_id
+        self._turns = TurnReading(keys, key_uuid)
+        self._state = ParseState()
+        self._current: str | None = None
+        self._openings: dict[str, _Opening] = {}
+        self._closings: dict[int, _Closing] = {}
+        self._last_blocks: dict[str, _Closing] = {}
+        self._failures: dict[str, str] = {}
+
+    def extend(self, keys: tuple[str, ...]) -> bool:
+        return self._turns.extend(keys)
+
+    def take(self, start: int, data: bytes) -> None:
+        entries: list[AnyEntry] = []
+        for row in decoded_rows(start, data):
+            self._state, parsed = parse_row(self._state, row.row, line=row.offset)
+            entries.extend(parsed)
+            for entry in parsed:
+                self._note_turn(row, entry)
+            self._note_closing(row, parsed)
+        self._turns.take(entries)
+
+    def _note_turn(self, row: FileRow, entry: AnyEntry) -> None:
+        if isinstance(entry, HumanInput) and not entry.joined_running_turn:
+            name = entry.turn if isinstance(entry.turn, str) else f"{entry.record}:{entry.key}"
+            self._current = name
+            opening = _Opening(row.offset, row.row.get("uuid"), row.row.get("timestamp"))
+            _ = self._openings.setdefault(name, opening)
+        elif isinstance(entry, Failure) and self._current is not None:
+            self._failures[self._current] = entry.message
+
+    def _note_closing(self, row: FileRow, parsed: Sequence[AnyEntry]) -> None:
+        fields = row.row
+        message = _assistant_message(fields)
+        closes = any(isinstance(entry, (Failure, Interrupt, TurnEnd)) for entry in parsed)
+        if not closes and message not in self._last_blocks:
+            return
+        main = fields.get("isSidechain") is False
+        closing = _Closing(
+            Span(row.offset, row.end),
+            fields.get("uuid"),
+            fields.get("timestamp"),
+            message,
+            main
+            and fields.get("sessionId") == self._session
+            and any(isinstance(entry, TurnEnd) for entry in parsed),
+        )
+        if closes:
+            self._closings[row.offset] = closing
+        if main and message is not None:
+            self._last_blocks[message] = closing
+
+    def context(self, rows: SpanRows) -> ClaudeRecordContext:
+        ledger = self._turns.ledger()
+        return ClaudeRecordContext(
+            self._session,
+            rows,
+            ledger,
+            {
+                claude_turn_identity(self._session, turn): turn
+                for turn in reversed(ledger.turns)
+                if turn.origin is TurnOrigin.HARNESS or turn.inputs
+            },
+            dict(self._openings),
+            dict(self._closings),
+            dict(self._last_blocks),
+            dict(self._failures),
+        )
+
+
+type ClaudeReading = FollowedRecord[ClaudeRecordReader]
+
+
+def _record_rows(start: int, data: bytes) -> tuple[RecordRow, ...]:
+    return tuple(RecordRow(row.offset, row.end, row.row) for row in decoded_rows(start, data))
+
+
+def follow_claude_record(
+    home: Path,
+    workspace: Path,
+    session_id: str,
+    input_keys: Sequence[str],
+    held: ClaudeReading | None = None,
+) -> tuple[ClaudeRecordContext, ClaudeReading] | None:
+    """The record as it is now, read on from `held` when that still fits it."""
+    path = transcript_path(home, workspace, session_id)
+    if path is None:
+        return None
+    keys = tuple(dict.fromkeys(input_keys))
+    with path.open("rb") as handle:
+        reading = follow_record(
+            held, path, handle, keys, lambda: ClaudeRecordReader(session_id, keys)
+        )
+    rows = SpanRows(file_span(path, reading.mark.info), _record_rows)
+    return reading.reader.context(rows), reading
 
 
 def load_claude_context(
     home: Path, workspace: Path, session_id: str, input_keys: Sequence[str]
 ) -> ClaudeRecordContext | None:
-    path = transcript_path(home, workspace, session_id)
-    if path is None:
-        return None
-    rows = RecordFile(path).rows_after(0).rows
-    projector = Projector()
-    for key in input_keys:
-        projector.register(
-            SentInput(key=key, wire_id=key_uuid(key), text="", parts=(InboundPart(key, ""),))
-        )
-    state = ParseState()
-    entries: list[AnyEntry] = []
-    openings: dict[str, FileRow] = {}
-    failures: dict[str, str] = {}
-    current: str | None = None
-    for row in rows:
-        state, parsed = parse_row(state, row.row, line=row.offset)
-        entries.extend(parsed)
-        for entry in parsed:
-            if isinstance(entry, HumanInput) and not entry.joined_running_turn:
-                name = entry.turn if isinstance(entry.turn, str) else f"{entry.record}:{entry.key}"
-                current = name
-                _ = openings.setdefault(name, row)
-            elif isinstance(entry, Failure) and current is not None:
-                failures[current] = entry.message
-    ledger = TurnLedger().fold(projector.feed(entries, release_held=True))
-    return _indexed_context(session_id, rows, ledger, openings, failures)
-
-
-def _indexed_context(
-    session_id: str,
-    rows: Sequence[FileRow],
-    ledger: TurnLedger,
-    openings: Mapping[str, FileRow],
-    failures: Mapping[str, str],
-) -> ClaudeRecordContext:
-    record_rows = tuple(RecordRow(row.offset, row.end, row.row) for row in rows)
-    return ClaudeRecordContext(
-        session_id,
-        record_rows,
-        tuple(row.offset for row in record_rows),
-        {row.offset: row for row in record_rows},
-        ledger,
-        {
-            claude_turn_identity(session_id, turn): turn
-            for turn in reversed(ledger.turns)
-            if turn.origin is TurnOrigin.HARNESS or turn.inputs
-        },
-        {
-            message: row
-            for row in record_rows
-            if row.fields.get("isSidechain") is False
-            and (message := _assistant_message(row.fields)) is not None
-        },
-        openings,
-        failures,
-    )
+    read = follow_claude_record(home, workspace, session_id, input_keys)
+    return None if read is None else read[0]
 
 
 def claude_turn_identity(session: str, turn: LedgerTurn) -> str:
@@ -211,49 +253,45 @@ def claude_turn_for_identity(context: ClaudeRecordContext, turn_id: str) -> Ledg
 
 @dataclass(frozen=True, slots=True)
 class _ClaudeTurnView:
-    opening: FileRow
-    rows: tuple[RecordRow, ...]
+    span: Span
     message_id: str
 
 
-def _closing_row(context: ClaudeRecordContext, closed_at: int | None) -> tuple[RecordRow, str]:
-    stop = None if closed_at is None else context.record_rows_by_offset.get(closed_at)
+def _closing_row(context: ClaudeRecordContext, closed_at: int | None) -> _Closing:
+    stop = None if closed_at is None else context.closings.get(closed_at)
     if stop is None:
         raise ClaudeHostRecordError("Claude closing row has no identity")
     # The CLI writes one row per model message block, each with the stop reason.
     # Include the last block so the closing message's text is inside the proved span.
-    message = _assistant_message(stop.fields)
-    last = None if message is None else context.last_blocks.get(message)
-    if last is not None and last.offset >= stop.offset:
+    last = None if stop.message is None else context.last_blocks.get(stop.message)
+    if last is not None and last.span.offset >= stop.span.offset:
         stop = last
-    uuid = stop.fields.get("uuid")
-    if not isinstance(uuid, str) or not uuid or not _ends_turn(stop, context.session_id):
+    if not isinstance(stop.uuid, str) or not stop.uuid or not stop.ends_turn:
         raise ClaudeHostRecordError("Claude closing row has no identity")
-    return stop, uuid
+    return stop
 
 
 def _claude_turn_view(context: ClaudeRecordContext, turn: LedgerTurn) -> _ClaudeTurnView:
     opening = context.openings.get(turn.turn)
     if opening is None:
         raise ClaudeHostRecordError("Claude record turn has no opening row")
-    stop, stop_id = _closing_row(context, turn.closed_at)
+    stop = _closing_row(context, turn.closed_at)
     if turn.origin is not TurnOrigin.HARNESS and (
-        not turn.inputs or opening.row.get("uuid") != key_uuid(turn.inputs[0])
+        not turn.inputs or opening.uuid != key_uuid(turn.inputs[0])
     ):
         raise ClaudeHostRecordError("Claude record does not prove this turn's input")
-    start_index = bisect_left(context.row_offsets, opening.offset)
-    end_index = bisect_right(context.row_offsets, stop.offset, lo=start_index)
-    rows = context.record_rows[start_index:end_index]
-    if not rows:
+    if stop.message is None:
+        raise ClaudeHostRecordError("Claude reply record has an unexpected closing row")
+    if opening.offset > stop.span.offset:
         raise ClaudeHostRecordError("Claude turn record span is empty")
-    return _ClaudeTurnView(opening, rows, _stop_message(stop, context.session_id, stop_id))
+    return _ClaudeTurnView(Span(opening.offset, stop.span.end), stop.message)
 
 
 def _claude_reply_text(
     context: ClaudeRecordContext, turn: LedgerTurn, view: _ClaudeTurnView
 ) -> str:
     return _reply_text(
-        view.rows,
+        context.rows.read(view.span),
         session_id=context.session_id,
         origin="harness" if turn.origin is TurnOrigin.HARNESS else "input",
         turn_id=claude_turn_identity(context.session_id, turn),
@@ -282,7 +320,7 @@ def read_claude_turn_reply_with_work(
         None if turn.origin is TurnOrigin.HARNESS else turn.inputs[0],
         tuple(
             row
-            for row in view.rows
+            for row in context.rows.read(view.span)
             if row.fields.get("sessionId") == context.session_id
             and row.fields.get("isSidechain") is False
         ),
@@ -297,9 +335,7 @@ def _claude_observation(
     status: ProjectedTurnStatus,
 ) -> TurnObservation:
     opening = context.openings.get(turn.turn)
-    closing = (
-        context.record_rows_by_offset.get(turn.closed_at) if turn.closed_at is not None else None
-    )
+    closing = None if turn.closed_at is None else context.closings.get(turn.closed_at)
     if status is ProjectedTurnStatus.COMPLETED:
         _ = _claude_turn_view(context, turn)
     failure_reason = (
@@ -319,8 +355,8 @@ def _claude_observation(
         status,
         turn.inputs,
         origin,
-        normalized_stamp(None if opening is None else opening.row.get("timestamp"), "started_at"),
-        normalized_stamp(None if closing is None else closing.fields.get("timestamp"), "ended_at"),
+        normalized_stamp(None if opening is None else opening.at, "started_at"),
+        normalized_stamp(None if closing is None else closing.at, "ended_at"),
         failure_reason,
         detail if status is ProjectedTurnStatus.FAILED else None,
     )

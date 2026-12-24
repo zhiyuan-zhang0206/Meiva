@@ -87,9 +87,10 @@ class RolloutReader:
         self._links = NoticeLinks()
 
     def entries(self, lines: Iterable[object]) -> list[AnyEntry]:
-        return self._links.entries(self._read(line) for line in lines)
+        return self._links.entries(self.read(line) for line in lines)
 
-    def _read(self, line: object) -> list[AnyEntry]:
+    # One line's entries, without the call a sub-agent's notice belongs to.
+    def read(self, line: object) -> list[AnyEntry]:
         read = parse_rollout_line(line, record=self._record, input_turns=self._opened)
         remember_inputs(read, self._opened)
         return read
