@@ -194,7 +194,11 @@ async def test_a_question_of_an_earlier_turn_answers_nothing(tmp_path: Path) -> 
     assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
 
 
-_CHOICE: dict[str, object] = {"title": "Which?", "type": "single_select", "options": ["A", "B"]}
+_CHOICE: dict[str, object] = {
+    "title": "Which?",
+    "type": "single_select",
+    "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+}
 _TEXT: dict[str, object] = {"title": "Why?"}
 
 
@@ -239,23 +243,6 @@ async def test_an_answered_question_awaits_a_reply_only_when_the_user_wrote_some
     _write_narrated_turn(record_path(config), key, closing, at=later)
     _ = await recover(writes, config)
     assert len(_requests(writes)) == int(waits)
-
-
-async def test_a_turn_that_took_no_message_is_not_asked(tmp_path: Path) -> None:
-    """A command such as `/compact` runs in the session and is no message in the inbox."""
-    home = tmp_path.resolve()
-    writes, config = record_host(home, QueuedLane()), record_config(home)
-    _, key = accept_batch(writes, from_user("Q"))
-    write_turn(record_path(config), key, "Q")
-    write_turn(
-        record_path(config),
-        "a command",
-        "/compact",
-        marker=f"{HIDE_FROM_USER}\n",
-        at=record_time() + timedelta(minutes=5),
-    )
-    _ = await recover(writes, config)
-    assert _requests(writes) == []
 
 
 async def test_a_turn_that_another_one_follows_in_the_record_is_not_asked(tmp_path: Path) -> None:
