@@ -587,7 +587,7 @@ async def _run_live_services(
             send_schedule_message=HostScheduleSink(delivery, asyncio.get_running_loop()).from_node,
             lifecycle=lifecycle,
             workspaces=registry.workspaces,
-            chrome_home=process.homes.meiva_home,
+            chrome_home=process.homes.meiva_home if config.has_shared_browser else None,
         )
         inherited, ancestor_peer = compose_inherited_memory(
             process,
