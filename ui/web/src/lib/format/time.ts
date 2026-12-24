@@ -196,7 +196,7 @@ export function formatUpcoming(
 }
 
 // meiva:note
-// formatMessageTime renders a chat message card's stamp: `Just now` under a minute (including a future instant under 60 seconds from clock skew), `N minute(s) ago` from one to 59 minutes, then the viewer-local calendar form `14:05` today, `Yesterday 14:05` on the previous local date, `Mon, Dec 15 14:05` on an earlier local date in the same year, and `Mon, Dec 15, 2025 14:05` in another year. Relative wording wins under an hour even across midnight, and day boundaries use local calendar dates like formatUpcoming, so a DST day counts as one day. A future instant 60 seconds or more ahead takes the calendar form by its local date, never `in 3m`. An unparseable input yields an em dash.
+// formatMessageTime renders a chat message card's stamp: `Just now` under a minute (including a future instant under 60 seconds from clock skew), `N minute(s) ago` from one to 59 minutes, then the viewer-local calendar form `14:05` today, `Yesterday 14:05` on the previous local date, `2 days ago, Mon, Dec 15 14:05` two or more local dates back in the same year, and `1 year ago, Mon, Dec 15, 2025 14:05` in another year. The leading span of a dated stamp counts local calendar dates (see `calendarSpanAgo`). Relative wording wins under an hour even across midnight, and day boundaries use local calendar dates like formatUpcoming, so a DST day counts as one day. A future instant 60 seconds or more ahead takes the calendar form by its local date, with no leading span and never `in 3m`. An unparseable input yields an em dash.
 // meiva:link ui/web/src/lib/format/docs/time.md
 export function formatMessageTime(
   iso: string,
@@ -211,7 +211,7 @@ export function formatMessageTime(
   if (Math.abs(elapsedMs) < MS_PER_MINUTE) return "Just now";
   if (elapsedMs >= MS_PER_MINUTE && elapsedMs < MS_PER_HOUR) {
     const minutes = Math.floor(elapsedMs / MS_PER_MINUTE);
-    return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
+    return `${countLabel(minutes, "minute")} ago`;
   }
 
   const targetDate = localDateFields(target, zone);
@@ -221,7 +221,9 @@ export function formatMessageTime(
   if (days === 0) return clock;
   if (days === 1) return `Yesterday ${clock}`;
   const date = monthDayLabel(target, zone, targetDate.year !== nowDate.year);
-  return `${weekdayLabel(target, zone)}, ${date} ${clock}`;
+  const stamp = `${weekdayLabel(target, zone)}, ${date} ${clock}`;
+  // A future date (clock skew) has no "ago".
+  return days > 0 ? `${calendarSpanAgo(targetDate, nowDate)}, ${stamp}` : stamp;
 }
 
 interface LocalDateFields {
@@ -275,6 +277,24 @@ function localDateFields(d: Date, timeZone?: string): LocalDateFields {
 
 function dayOrdinal({ year, month, day }: LocalDateFields): number {
   return Math.round(Date.UTC(year, month - 1, day) / MS_PER_DAY);
+}
+
+function countLabel(count: number, unit: string): string {
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+// meiva:note
+// calendarSpanAgo words how far back a local date lies: days until one full calendar month has passed, then whole months, then years with the leftover months (omitted when zero). A month completes on the same day number, or on the last day of a month too short to have it, so Jan 31 is `1 month ago` on Feb 28.
+// meiva:link ui/web/src/lib/format/docs/time.md
+function calendarSpanAgo(from: LocalDateFields, to: LocalDateFields): string {
+  const monthLength = new Date(Date.UTC(to.year, to.month, 0)).getUTCDate();
+  const incomplete = to.day < Math.min(from.day, monthLength) ? 1 : 0;
+  const months = (to.year - from.year) * 12 + (to.month - from.month) - incomplete;
+  if (months === 0) return `${countLabel(dayOrdinal(to) - dayOrdinal(from), "day")} ago`;
+  if (months < 12) return `${countLabel(months, "month")} ago`;
+  const years = countLabel(Math.floor(months / 12), "year");
+  const rest = months % 12;
+  return rest ? `${years} ${countLabel(rest, "month")} ago` : `${years} ago`;
 }
 
 function clockLabel(d: Date, timeZone: string | undefined, clockFormat: ClockFormat): string {

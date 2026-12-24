@@ -17,7 +17,7 @@ agent hover cards and schedules. A chat message stamp has room for fuller wordin
 and needs day context, so it uses `formatMessageTime` instead: `3 minutes ago`
 reads naturally in a message footer, while `3m ago` alone would be a second
 notation for the same stamp, and compact rows have no room for `Yesterday 14:05`
-or `Mon, Dec 15 14:05`.
+or `2 days ago, Mon, Dec 15 14:05`.
 
 `formatAbsolute` always includes the abbreviated weekday (`2026-12-19 Sat
 18:44:03`); the old weekday option and its setting are gone.
@@ -57,9 +57,23 @@ day:
 | 1–59 minutes ago | `1 minute ago`, `3 minutes ago` (full word, singular at 1) |
 | 60 minutes or more ago, same local date | `14:05` |
 | previous local date | `Yesterday 14:05` |
-| two or more local dates back, same year | `Mon, Dec 15 14:05` |
-| a different year | `Mon, Dec 15, 2025 14:05` |
+| two or more local dates back, same year | `2 days ago, Mon, Dec 15 14:05` |
+| two or more local dates back, a different year | `1 year 2 months ago, Mon, Dec 15, 2025 14:05` |
 | a future instant 60 s or more ahead (skew) | the calendar form by its local date (same day: `14:05`), never `in 3m` |
+
+The span before a dated stamp counts the viewer's local calendar dates, not
+elapsed 24-hour periods, so a date two calendar days back is `2 days ago` at any
+hour:
+
+| Span between the local dates | Leading text |
+| --- | --- |
+| less than one calendar month | `2 days ago` … `30 days ago` |
+| 1–11 full calendar months | `1 month ago`, `3 months ago` |
+| 12 or more full calendar months | `1 year ago`, `1 year 2 months ago`, `2 years ago` |
+
+A month completes on the same day number, or on the last day of a month too short
+to have it: Jan 31 is `1 month ago` on Feb 28, and Nov 24 is `1 month ago` on
+Dec 24.
 
 Under one hour the relative form wins even across midnight (23:58 seen at 00:01
 is `3 minutes ago`). The visible stamp lost precision, so it renders a `<time
