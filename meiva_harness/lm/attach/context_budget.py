@@ -52,7 +52,9 @@ from dataclasses import dataclass
 from langchain_core.messages import AIMessage, BaseMessage
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.usage_reading import usage_of
 
 
 class UnknownModelWindowError(ValueError):
@@ -132,7 +134,7 @@ def resolve_context_budget(model: str, *, catalog: ModelCatalog) -> ContextBudge
 
 def latest_input_tokens(messages: Sequence[BaseMessage]) -> int | None:
     """The ``input_tokens`` of the most recent ``AIMessage`` carrying
-    ``usage_metadata`` — the provider-truth measure of context-window
+    a readable ``usage_metadata`` — the provider-truth measure of context-window
     occupancy — scanning newest-first.
 
     Returns ``None`` when no LLM call has completed yet (a just-spawned agent's
@@ -142,9 +144,9 @@ def latest_input_tokens(messages: Sequence[BaseMessage]) -> int | None:
     """
     for msg in reversed(messages):
         if isinstance(msg, AIMessage):
-            usage = msg.usage_metadata
-            if usage:
-                return usage["input_tokens"]
+            usage = usage_of(msg)
+            if isinstance(usage, UsageReading):
+                return usage.tokens_in
     return None
 
 

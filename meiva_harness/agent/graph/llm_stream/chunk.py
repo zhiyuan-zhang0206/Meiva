@@ -6,6 +6,7 @@ from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AIMessageChunk, message_chunk_to_message
 
+from base.lm.usage.reading import UsageReading
 from base.log import logger
 from meiva_harness.agent.llm.errors import (
     LLMStreamCorruptedError,
@@ -14,6 +15,7 @@ from meiva_harness.agent.llm.errors import (
 )
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.reasoning import content_blocks
+from meiva_harness.lm.usage_reading import usage_of
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
@@ -54,7 +56,8 @@ def validate_stop_reason(final_msg: AIMessage, *, catalog: ModelCatalog) -> None
     from meiva_harness.lm.compat.stop import StopCategory, classify_stop
 
     category, raw = classify_stop(final_msg, stops=catalog.stops)
-    output_tokens = (final_msg.usage_metadata or {}).get("output_tokens", 0)  # pyright: ignore[reportUnknownMemberType]
+    usage = usage_of(final_msg)
+    output_tokens = usage.tokens_out if isinstance(usage, UsageReading) else 0
     if category is StopCategory.CORRUPTED:
         raise LLMStreamCorruptedError(
             f"final_msg terminal reason missing (metadata keys={list((final_msg.response_metadata or {}).keys())!r}). "  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]

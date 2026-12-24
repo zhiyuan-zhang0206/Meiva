@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, UsageMetadata
 
 from meiva_harness.lm.attach.context_budget import (
     UnknownModelWindowError,
@@ -75,3 +75,12 @@ def test_latest_input_tokens_reads_most_recent_usage() -> None:
         ),
     ]
     assert latest_input_tokens(messages) == 250
+
+
+def test_an_unreadable_count_is_no_reading_of_the_window() -> None:
+    def reply(tokens_in: int) -> AIMessage:
+        usage = UsageMetadata(input_tokens=tokens_in, output_tokens=1, total_tokens=tokens_in + 1)
+        return AIMessage(content="x", usage_metadata=usage)
+
+    assert latest_input_tokens([reply(250), HumanMessage(content="y"), reply(-9)]) == 250
+    assert latest_input_tokens([reply(-9)]) is None

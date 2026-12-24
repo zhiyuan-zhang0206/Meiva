@@ -22,12 +22,13 @@ message native.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
-from langchain_core.messages import AIMessage, BaseMessage, UsageMetadata
+from langchain_core.messages import AIMessage, BaseMessage
 
-from base.host.boundary.json_values import token_count
-from meiva_harness.lm.content import ContentBlock, content_blocks
+from base.lm.usage.reading import UsageReading
+from meiva_harness.lm.content import ContentBlock, content_blocks, message_content
+from meiva_harness.lm.usage_reading import usage_of
 
 # meiva:note
 # `response_metadata` key on an AI reply whose provider dropped earlier thinking from the request it
@@ -85,31 +86,15 @@ def to_canonical_reasoning(content: str | Sequence[object]) -> str | list[object
 
 
 # meiva:note
-# Extract reasoning token count from usage_metadata, with content fallback.
-#
-# Primary: read `output_token_details.reasoning` (Anthropic/DeepSeek via
-# ThinkingTokensChatAnthropic) or `output_token_details.reasoning_tokens`
-# (OpenAI). If neither is a token count, fall back to estimating from the visible
-# thinking content.
-def extract_reasoning_tokens(
-    usage_metadata: UsageMetadata | None,
-    *,
-    content: str | Sequence[object] | None = None,
-) -> int:
-    if usage_metadata:
-        details: Mapping[str, object] = usage_metadata.get("output_token_details") or {}
-        from_details = sum(
-            token_count(value) or 0
-            for key, value in details.items()
-            if key == "reasoning" or key.endswith("_reasoning")
-        ) or token_count(details.get("reasoning_tokens"))
-        if from_details:
-            return from_details
-
-        reasoning_chars = count_thinking_chars(content) if content is not None else 0
-        if reasoning_chars > 0:
-            return max(1, reasoning_chars // 3)
-    return 0
+# The reasoning tokens the provider counted, else an estimate from the visible thinking content.
+def reasoning_tokens(message: AIMessage) -> int:
+    usage = usage_of(message)
+    if isinstance(usage, UsageReading) and usage.tokens_reasoning:
+        return usage.tokens_reasoning
+    if not message.usage_metadata:
+        return 0
+    chars = count_thinking_chars(message_content(message))
+    return max(1, chars // 3) if chars else 0
 
 
 # meiva:note

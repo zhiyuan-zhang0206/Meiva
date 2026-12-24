@@ -23,15 +23,9 @@ position, whatever becomes of the turn.
 - `turn_inbox_id` is 0 on these rows. Nothing reads it, and a call of a sub-agent or of a turn the CLI
   started has no inbox message.
 - A row is replaced only by one with more output tokens: Claude Code writes a message's first row before
-  its reply is complete.
-- The Host books calls from this change on. Older missed calls are added by
-  `python -m meiva_meta_harness.deploy_tools.usage_backfill`, once per Host, each at the time it was made.
-  The command also drops rows that two Agents hold and fills in prices that were never set. The three
-  are separate switches, because each changes past figures and can be approved alone. Without a switch
-  it only reads; before a write it saves the database and the SQL that restores the ledger.
-- Of a call that two Agents hold, the Agent with a turn in its session keeps the row. The other can get it from
-  a startup scan that takes a stranger's session for its own.
-- A model without a published price has no cost. The report says so and does not count it as $0.
+  its reply is complete. A row without any count is also replaced by one that has them.
+- The Host books calls from this change on. Past figures are not changed.
+- A model without a published price has no cost, and is not counted as $0.
 
 ## Alternatives rejected
 
@@ -50,5 +44,4 @@ position, whatever becomes of the turn.
 
 - The ledger shows an external call while its turn is still running.
 - The figures of an Agent that uses sub-agents rise, possibly to several times the earlier cost.
-- The backfill starts at the first day a Host ran external turns. The Postgres ledger it
-  replaced counted the earlier calls.
+- Calls that the earlier rule missed stay missing.

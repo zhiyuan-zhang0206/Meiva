@@ -59,6 +59,8 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.db.sqlite.schema import SchemaVersionError
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
@@ -889,6 +891,20 @@ async def test_a_damaged_call_journal_hides_no_turn(tmp_path: Path, damage: str)
     assert batch.calls == (() if damage == "the file" else whole.calls)
     assert [turn.input_keys for turn in batch.turns] == [(key,)]
     assert batch.unreadable == () and batch.missing_input_keys == (absent,)
+
+
+async def test_a_journal_that_cannot_be_opened_does_not_cost_the_turn(
+    tmp_path: Path, loguru_records: LogRecords
+) -> None:
+    spec, key = make_launch_spec(tmp_path), "a" * 64
+    call_journal_path(spec.meiva_home, spec.agent).mkdir(parents=True)
+
+    await _run_one_turn(spec, key)
+
+    batch = _read_records(spec, key)
+    assert [turn.input_keys for turn in batch.turns] == [(key,)]
+    errors = [record["message"] for record in loguru_records if record["level"].name == "ERROR"]
+    assert any("call journal cannot be opened" in message for message in errors)
 
 
 async def _run_one_turn(spec: HarnessLaunchSpec, key: str) -> None:

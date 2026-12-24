@@ -439,11 +439,9 @@ def ai_message_items(
     explicit_visibility = bool(kwargs.get("meiva_explicit_visibility"))
     delivery_mode = kwargs.get("meiva_user_delivery_mode")
     reasoning_ms_by_block = kwargs.get("meiva_reasoning_ms_by_block")
-    from meiva_harness.lm.reasoning import extract_reasoning_tokens
+    from meiva_harness.lm.reasoning import reasoning_tokens as counted_reasoning_tokens
 
-    reasoning_tokens = (
-        extract_reasoning_tokens(msg.usage_metadata, content=message_content(msg)) or None
-    )
+    reasoning_tokens = counted_reasoning_tokens(msg) or None
     reasoning_attached = False
     blocks = ai_source_blocks(msg)
     block_ctx = _AiBlockContext(

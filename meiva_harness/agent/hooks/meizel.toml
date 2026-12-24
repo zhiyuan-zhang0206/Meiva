@@ -4,7 +4,7 @@ exports = ["compact_anchor.py", "history_dump.py", "repair.py", "tests"]
 "__init__.py" = ["_registry.py"]
 "history_dump.py" = ["dump_name.py"]
 "repair.py" = ["_registry.py"]
-"tests" = ["__init__.py", "dump_name.py"]
+"tests" = ["__init__.py", "compact_anchor.py", "dump_name.py"]
 
 [purity]
 "dump_name.py" = "strict"

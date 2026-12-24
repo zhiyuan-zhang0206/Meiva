@@ -1,4 +1,4 @@
-exports = ["attach", "call.py", "catalog", "compat", "content.py", "errors.py", "factory.py", "hosted_model.py", "provider_api.py", "providers", "reasoning.py", "tests", "usage"]
+exports = ["attach", "call.py", "catalog", "compat", "content.py", "errors.py", "factory.py", "hosted_model.py", "provider_api.py", "providers", "reasoning.py", "tests", "usage", "usage_reading.py"]
 
 [dynamic-attrs]
 "factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is user input"
@@ -6,13 +6,14 @@ exports = ["attach", "call.py", "catalog", "compat", "content.py", "errors.py", 
 [purity]
 "content.py" = "strict"
 "reasoning.py" = "strict"
+"usage_reading.py" = "strict"
 
 [external]
 "factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
 
 [uses]
 "hosted_model.py" = ["catalog", "factory.py"]
-"attach" = ["catalog"]
+"attach" = ["catalog", "usage_reading.py"]
 "call.py" = ["catalog", "errors.py", "usage"]
 "catalog" = ["compat"]
 "compat" = ["content.py"]
@@ -20,6 +21,6 @@ exports = ["attach", "call.py", "catalog", "compat", "content.py", "errors.py", 
 "factory.py" = ["catalog", "provider_api.py", "usage"]
 "provider_api.py" = ["catalog"]
 "providers" = ["catalog", "compat", "provider_api.py", "reasoning.py"]
-"reasoning.py" = ["content.py"]
-"tests" = ["attach", "call.py", "catalog", "compat", "content.py", "errors.py", "factory.py", "provider_api.py", "providers", "reasoning.py", "usage"]
-"usage" = ["catalog", "content.py", "reasoning.py"]
+"reasoning.py" = ["content.py", "usage_reading.py"]
+"tests" = ["attach", "call.py", "catalog", "compat", "content.py", "errors.py", "factory.py", "provider_api.py", "providers", "reasoning.py", "usage", "usage_reading.py"]
+"usage" = ["catalog", "content.py", "reasoning.py", "usage_reading.py"]

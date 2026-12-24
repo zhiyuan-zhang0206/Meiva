@@ -75,7 +75,7 @@ def _events(message: dict[str, object]) -> str:
         {
             "type": "message_delta",
             "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-            "usage": {"output_tokens": 1},
+            "usage": {"input_tokens": 1, "output_tokens": 1},
         },
         {"type": "message_stop"},
     ]

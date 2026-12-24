@@ -86,8 +86,9 @@ carries the stamp, so the same response cannot be booked twice.
   measured miss; absence is N/A, never an inferred miss.
 - Cache-write counts (`cache_write_5m`, `cache_write_1h`, `cache_write_30m`) are included in `in_total`,
   so they are deducted from ordinary input and priced once.
-- What a provider reports about a call never raises. A call it reported nothing about, or counts that
-  cannot be read or contradict each other, is booked with the counts that could be read and no cost
+- What a provider reports about a call never raises. A call it reported nothing about, or whose counts
+  are missing, malformed or contradict each other, is booked with no counts and no cost. `usage_of()` is
+  the one reader of a reply's usage, for prices and for context occupancy alike
   ([decision](../../../docs/decisions/llm/2026-12-24-pricing-answers-instead-of-raising.md)).
 - For a requested Fast ID, `usage_model()` reads the provider's actual service receipt before pricing:
   OpenAI `fast` / legacy `priority` and Claude `fast` keep the Fast ID; OpenAI `default` / Claude

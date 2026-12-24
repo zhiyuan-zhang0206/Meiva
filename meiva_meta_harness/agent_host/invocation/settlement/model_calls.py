@@ -17,6 +17,7 @@ from uuid import UUID
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.host.boundary.untyped import object_sequence
 from base.lm.pricing import PriceBook
+from base.lm.usage.reading import UsageReading
 from base.lm.usage.unpriced import warn_unpriced
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
@@ -72,7 +73,7 @@ async def book_reported_calls(
 
 
 # Until this time the Host booked an external CLI's calls by completed turn. The calls that rule missed
-# are booked by `deploy_tools/usage_backfill.py`, which the user approves; the Host leaves them alone.
+# stay out of the ledger: past figures are not changed.
 # meiva:link docs/decisions/llm/2026-12-23-external-calls-are-booked-from-the-record.md
 BOOKED_PER_CALL_FROM: Final = datetime(2026, 12, 23, tzinfo=UTC)
 
@@ -96,24 +97,30 @@ def call_key(call_id: str) -> str:
 def unbooked_calls(
     conn: Connection, home: RecordHome, calls: Iterable[RecordedCall]
 ) -> tuple[RecordedCall, ...]:
-    """The calls the ledger lacks, or holds with a smaller reply than the record has now."""
-    booked: dict[str, tuple[str, int]] = {}
+    """The calls the ledger lacks, holds with a smaller reply than the record has now, or holds
+    without a count although the record can be read now."""
+    booked: dict[str, tuple[str, int, int]] = {}
     for row in object_sequence(
         conn.execute(
-            "SELECT call_id, tokens_out FROM host_llm_usage_ledger "
+            "SELECT call_id, tokens_in, tokens_out FROM host_llm_usage_ledger "
             "WHERE call_id >= ? AND call_id < ?",
             _LEDGER_IDS[home.harness],
         ).fetchall()
     ):
         match row:
-            case (str() as call_id, int() as tokens_out):
-                booked[call_key(call_id)] = (call_id, tokens_out)
+            case (str() as call_id, int() as tokens_in, int() as tokens_out):
+                booked[call_key(call_id)] = (call_id, tokens_in, tokens_out)
             case _:
                 raise ValueError("Malformed usage ledger row")
     wanted: list[RecordedCall] = []
     for call in calls:
-        call_id, tokens_out = booked.get(call_key(call.call_id), (call.call_id, -1))
-        if call_id == call.call_id and call.tokens_out > tokens_out:
+        known = booked.get(call_key(call.call_id))
+        if known is None:
+            wanted.append(call)
+            continue
+        call_id, tokens_in, tokens_out = known
+        counted_now = not (tokens_in or tokens_out) and isinstance(call.usage, UsageReading)
+        if call_id == call.call_id and (counted_now or call.tokens_out > tokens_out):
             wanted.append(call)
     return tuple(wanted)
 

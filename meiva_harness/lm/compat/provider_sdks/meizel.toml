@@ -1,6 +1,7 @@
-exports = ["anthropic_sdk.py", "genai_sdk.py", "openai_sdk.py"]
+exports = ["anthropic_sdk.py", "genai_sdk.py", "openai_sdk.py", "usage_frames.py"]
 
 [purity]
 "anthropic_sdk.py" = "strict"
 "genai_sdk.py" = { mode = "off", why = "importing `google.genai` loads a client library; this module exists to be the one place that does it" }
 "openai_sdk.py" = { mode = "off", why = "importing `openai` loads a client library; this module exists to be the one place that does it" }
+"usage_frames.py" = { mode = "off", why = "it replaces the decode methods of live SDK clients, synchronous and asynchronous, and logs each usage report it cannot pass on" }

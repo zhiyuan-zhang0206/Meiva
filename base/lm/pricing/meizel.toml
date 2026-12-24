@@ -3,7 +3,6 @@ exports = ["archive.py", "cache_writes.py", "catalog.py"]
 [uses]
 "__init__.py" = ["catalog.py"]
 "archive.py" = ["__init__.py"]
-"cache_writes.py" = ["catalog.py"]
 
 [purity]
 "__init__.py" = "strict"
