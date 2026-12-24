@@ -42,7 +42,7 @@ interface Args {
   onReaderInRunway?: () => void;
   // meiva:note
   // How far the composer dock rises over the timeline's bottom edge. The slack below the log is
-  // never shorter, so the tail always clears the dock.
+  // as tall, so the tail always ends right above the dock.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
   overlayHeight?: number;
   thresholds: StickyThresholds;
@@ -157,24 +157,21 @@ export function useViewportAnchor({
   }, [runwayHeight]);
 
   // meiva:note
-  // The slack below the log is the dock's height, or the empty band the reader is looking at below
-  // the last row if that is taller and was already slack. A growing dock therefore lifts a reader on
-  // the tail by its growth, and a shrinking dock leaves the rows where they are: the band it frees
-  // stays until new rows fill it or the reader scrolls away from it. Under an open runway the log
-  // and its slack fill at least the viewport, so the tail of a short log never shows the runway.
+  // The slack below the log is as tall as the dock's rise, so the tail moves with the dock both ways:
+  // up as it grows and back down as it shrinks. Under an open runway the log and its slack fill at
+  // least the viewport, so the tail of a short log never shows the runway.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
   const sizeSlack = useCallback((vp: HTMLElement, underRunway: boolean) => {
     const slack = overlaySlackRef?.current;
     if (!slack) return;
-    const band = vp.scrollTop + vp.clientHeight - contentEnd(vp);
     const fill = underRunway ? Math.ceil(vp.clientHeight - (contentRef.current?.getBoundingClientRect().height ?? 0)) : 0;
-    const next = Math.max(fill, latest.current.overlayHeight, Math.min(slack.offsetHeight, Math.ceil(band)));
+    const next = Math.max(fill, latest.current.overlayHeight);
     if (Math.abs(next - slack.offsetHeight) >= 0.5) slack.style.setProperty("height", `${next}px`);
-  }, [contentEnd, contentRef, overlaySlackRef]);
+  }, [contentRef, overlaySlackRef]);
 
   // meiva:note
   // Both bands around the log take their size before the writer holds the anchor, so the hold
-  // covers their change. The slack reads the band below the log before the runway moves it.
+  // covers their change.
   const sizeBands = useCallback((vp: HTMLElement) => {
     const runway = holds() ? runwayFor(vp) : runwayHeight();
     sizeSlack(vp, runway > 0);

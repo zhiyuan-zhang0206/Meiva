@@ -4,6 +4,7 @@ import type { ChatQuote } from "@/lib/contracts/types";
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
+import { flushSync } from "react-dom";
 
 import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-sidebar";
 import { ErrorBoundary } from "@/components/connection/error-boundary";
@@ -340,26 +341,22 @@ function HomeContent({
   const dockSlotRef = useRef<HTMLDivElement>(null);
   const bottomDockRef = useRef<HTMLDivElement>(null);
   const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);
-  const measureBottomOverlayHeight = useCallback(() => {
-    const slot = dockSlotRef.current;
-    const dock = bottomDockRef.current;
-    return slot && dock ? overlayHeight(dock, slot) : 0;
-  }, []);
   useLayoutEffect(() => {
     const slot = dockSlotRef.current;
     const dock = bottomDockRef.current;
     if (!slot || !dock) return;
-    const sync = () => {
-      const next = measureBottomOverlayHeight();
-      setBottomOverlayHeight((prev) => (prev === next ? prev : next));
-    };
+    const sync = () => setBottomOverlayHeight(overlayHeight(dock, slot));
     sync();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(sync);
+    // meiva:note
+    // The observer runs after layout and before paint. Flushing the render there moves the messages
+    // in the frame that shows the dock's new height; a render left for later comes a frame behind.
+    // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
+    const observer = new ResizeObserver(() => flushSync(sync));
     observer.observe(slot);
     observer.observe(dock);
     return () => observer.disconnect();
-  }, [measureBottomOverlayHeight]);
+  }, []);
 
   const unavailableHosts = liveRoster?.unavailableHosts ?? [];
   const notice = liveRoster?.failure ? (

@@ -117,10 +117,9 @@ describe("a send", () => {
 });
 
 // meiva:note
-// The composer dock rises over the timeline's bottom edge. The slack below the log is never shorter
-// than the dock, so the tail always clears it: a growing dock lifts a reader on the tail by its
-// growth, and a shrinking dock leaves the rows where they are until new rows fill the freed band or
-// the reader scrolls away from it.
+// The composer dock rises over the timeline's bottom edge. The slack below the log is the dock's
+// rise, so the last row of a reader on the tail stays right above the dock as it grows and shrinks,
+// and a reader in history keeps their row through both.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
 const VIEWPORT = 600;
 const lastRowBottom = (model: ReturnType<typeof timelineLayout>, id: string, height: number) => model.rowTop(id) + height;
@@ -141,43 +140,55 @@ describe("the composer dock over the timeline's bottom edge", () => {
     view.unmount();
   });
 
-  it("a shrinking dock leaves the rows where they are until new rows fill the freed band", () => {
+  it("a shrinking dock brings a reader on the tail back down with it, leaving no blank band", () => {
     const model = layout();
-    const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={180} />);
-    const lifted = model.top();
-    const liftedRowTop = model.rowTop("2.0");
+    const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
+    const restingTail = model.top();
+    const restingRowTop = model.rowTop("2.0");
 
-    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(lifted);
-    expect(model.rowTop("2.0")).toBe(liftedRowTop);
-    expect(model.max()).toBe(lifted);
-    expect(arrow()).toBeNull();
+    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={180} />);
+    // Part of the way down (one panel for a shorter one), then all of it.
+    for (const height of [70, 0]) {
+      view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={height} />);
+      expect(model.slack()).toBe(height);
+      expect(model.top()).toBe(restingTail + height);
+      expect(model.rowTop("2.0")).toBe(restingRowTop - height);
+      expect(model.top()).toBe(model.max());
+      expect(arrow()).toBeNull();
+    }
 
-    // The 100px reply and its 12px gap fit inside the freed 180px band: nothing moves.
+    // Still following: the next reply stays in view.
     view.rerender(<TimelineView items={[earlier, sent, reply]} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(lifted);
-    expect(model.rowTop("2.0")).toBe(liftedRowTop);
-    expect(model.slack()).toBe(68);
-
-    // Once the reply outgrows the band, the reader follows the tail again.
     model.grow("3.0", 500);
-    expect(model.slack()).toBe(0);
     expect(model.top()).toBe(model.naturalEnd());
-    expect(model.top()).toBe(model.max());
     view.unmount();
   });
 
-  it("releases the freed band once the reader scrolls away from it", () => {
+  it("keeps a reader in history on their row while the dock opens and closes", () => {
     const model = layout();
-    const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={180} />);
-    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    const held = model.top();
+    const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
+    model.scrollTo(120);
+    const rowTop = model.rowTop("1.0");
+    for (const height of [260, 0]) {
+      view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={height} />);
+      expect(model.rowTop("1.0")).toBe(rowTop);
+      expect(arrow()).not.toBeNull();
+    }
+    view.unmount();
+  });
 
-    model.scrollTo(held - 300);
+  it("stops a reader just above an open dock's tail at the end when the dock closes, and gives the row back", () => {
+    const model = layout();
+    const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={260} />);
+    model.scrollTo(model.naturalEnd() - 100);
+    const rowTop = model.rowTop("1.0");
+
     view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(held - 300);
-    expect(model.slack()).toBe(0);
-    expect(model.max()).toBe(model.naturalEnd());
+    expect(model.top()).toBe(model.naturalEnd());
+    expect(arrow()).toBeNull();
+
+    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={260} />);
+    expect(model.rowTop("1.0")).toBe(rowTop);
     view.unmount();
   });
 
@@ -231,7 +242,7 @@ describe("the composer dock over the timeline's bottom edge", () => {
     view.unmount();
   });
 
-  it("follows a delivered message taller than the band freed in the same commit", () => {
+  it("follows a delivered message that lands as the dock shrinks", () => {
     const model = layout();
     const view = render(<TimelineView items={[earlier]} bottomOverlayHeight={60} />);
     expect(model.top()).toBe(model.max());
@@ -246,7 +257,7 @@ describe("the composer dock over the timeline's bottom edge", () => {
     view.unmount();
   });
 
-  it("lifts a short conversation only as far as the dock needs and keeps it there when the dock shrinks", () => {
+  it("lifts a short conversation only as far as the dock needs and lowers it again when the dock shrinks", () => {
     const model = timelineLayout({ viewportHeight: VIEWPORT, rowHeight: 200 });
     const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
     expect(model.top()).toBe(0);
@@ -260,12 +271,12 @@ describe("the composer dock over the timeline's bottom edge", () => {
     expect(lastRowBottom(model, "2.0", 200)).toBeLessThanOrEqual(VIEWPORT - 250);
 
     view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(lifted);
-    expect(model.rowTop("2.0")).toBe(restingRowTop - lifted);
+    expect(model.top()).toBe(0);
+    expect(model.rowTop("2.0")).toBe(restingRowTop);
     view.unmount();
   });
 
-  it("collapses a turn to the tail above the dock and keeps that place when the dock shrinks", () => {
+  it("collapses a turn to the tail above the dock and stays on the tail when the dock shrinks", () => {
     const workItems = [
       earlier,
       makeItem({ item_id: "2.0", kind: "reasoning", payload: "step 1" }),
@@ -288,7 +299,8 @@ describe("the composer dock over the timeline's bottom edge", () => {
 
     const settled = model.top();
     view.rerender(<TimelineView items={workItems} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(settled);
+    expect(model.top()).toBe(settled - 100);
+    expect(model.top()).toBe(model.naturalEnd());
     view.unmount();
   });
 
