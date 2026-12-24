@@ -7,26 +7,19 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
-from threading import Lock
 from typing import override
 from uuid import UUID, uuid5
 
 import pytest
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.claude.delivery import key_uuid
-from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.paths import harness_sessions_dir
-from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
-from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     read_discovery_key_scope,
@@ -34,13 +27,11 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
-    HostLocalNode,
     HostLocalWrites,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import RecordDrain
-from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     ScriptedDriver,
     ScriptedSession,
@@ -52,7 +43,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.stop_fi
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     read_chat_view,
 )
-from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
@@ -64,7 +54,6 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     load_record_analysis,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
@@ -82,144 +71,34 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     write_projected_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.settled_input import is_settled
-from meiva_meta_harness.domain.inbox.host_write import (
-    InboundRequest,
-    OperationKey,
-    OriginPrincipal,
+from meiva_meta_harness.agent_host.invocation.tests.claude_record_fixture import (
+    SESSION,
+    QueuedLane,
+    accept_batch,
+    from_peer,
+    from_user,
+    record_config,
+    record_driver,
+    record_host,
+    record_path,
+    record_row,
+    record_time,
+    recover,
+    said,
+    write_turn,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
-    CLUSTER,
-    OTHER_AGENT,
 )
 from meiva_meta_harness.domain.timeline.user_view import write_user_choice
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.delivery.read_state import (
     AdvanceSeen,
     apply_read_state,
-    read_state,
 )
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import timeline_head_seq
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
-
-_SESSION = "00000000-0000-4000-b000-00000000f028"
-
-
-def _now() -> datetime:
-    return datetime(2026, 12, 16, tzinfo=UTC)
-
-
-class _Wake:
-    def __init__(self) -> None:
-        self.event = asyncio.Event()
-        self.loop = asyncio.get_running_loop()
-
-    def wake(self, agent: UUID) -> None:
-        assert agent == AGENT
-        _ = self.loop.call_soon_threadsafe(self.event.set)
-
-
-def _host(path: Path, wake: _Wake) -> HostLocalWrites:
-    (path / str(AGENT)).mkdir(exist_ok=True)
-    node = HostLocalNode(
-        path, path / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
-    )
-    writes = HostLocalWrites(node, lambda _, target: target == AGENT, wake)
-    writes.activate(AGENT)
-    record_hosted(writes.node.host_db, AGENT)
-    return writes
-
-
-def _inbound(text: str) -> InboundRequest:
-    return InboundRequest(
-        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), InboxKind.PEER, text
-    )
-
-
-def _from_user(text: str) -> InboundRequest:
-    return InboundRequest(
-        AGENT, OriginPrincipal("user:fixture"), OperationKey(text), InboxKind.USER, text
-    )
-
-
-def _record_row(
-    kind: str,
-    uuid: str,
-    parent: str | None,
-    content: object,
-    *,
-    message_id: str,
-    stop_reason: str | None = None,
-    block: int = 0,
-    at: datetime | None = None,
-) -> dict[str, object]:
-    stamp = (at or _now()).isoformat()
-    common = {"sessionId": _SESSION, "isSidechain": False, "timestamp": stamp}
-    message: dict[str, object] = {
-        "role": "assistant" if kind == "assistant" else "user",
-        "content": content,
-    }
-    if kind == "assistant":
-        message |= {
-            "id": message_id,
-            "model": "claude-fixture",
-            "stop_reason": stop_reason,
-        }
-    row: dict[str, object] = {
-        **common,
-        "type": kind,
-        "uuid": uuid,
-        "parentUuid": parent,
-        "message": message,
-    }
-    if kind == "assistant":
-        row["apiBlockIndex"] = block
-    return row
-
-
-def _write_turn(
-    path: Path,
-    input_key: str,
-    text: str,
-    *,
-    closed: bool = True,
-    marker: str = f"{DISPLAY_TO_USER}\n",
-    at: datetime | None = None,
-) -> None:
-    input_id = key_uuid(input_key)
-    rows: list[dict[str, object]] = [
-        _record_row("user", input_id, None, [{"type": "text", "text": text}], message_id="", at=at)
-    ]
-    if closed:
-        final_id, end_id = (str(uuid5(UUID(input_id), suffix)) for suffix in ("final", "end"))
-        message_id = f"msg_{final_id}"
-        rows.extend(
-            (
-                _record_row(
-                    "assistant",
-                    final_id,
-                    input_id,
-                    [{"type": "text", "text": f"{marker}{text} reply"}],
-                    message_id=message_id,
-                    at=at,
-                ),
-                _record_row(
-                    "assistant",
-                    end_id,
-                    final_id,
-                    [{"type": "thinking", "thinking": "private"}],
-                    message_id=message_id,
-                    stop_reason="end_turn",
-                    block=1,
-                    at=at,
-                ),
-            )
-        )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
-        for row in rows:
-            _ = stream.write(json.dumps(row) + "\n")
 
 
 def _startup_observations(
@@ -237,7 +116,7 @@ def _startup_observations(
             source,
             keys,
             known,
-            now=_now(),
+            now=record_time(),
             analyses=analyses,
             agent=agent,
             scoped_keys=scoped_keys,
@@ -246,58 +125,29 @@ def _startup_observations(
     return startup_observations
 
 
-def _driver(writes: HostLocalWrites, config: HostHarnessConfig) -> HostDrivers:
-    clock = system_clock()
-    adapter = HostHarnessAdapter(
-        {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
-    )
-    return external_driver(writes, clock, adapter, config)
-
-
-async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozenset[int]:
-    return await _driver(writes, config).startup(AGENT)
-
-
-def _config(home: Path) -> HostHarnessConfig:
-    provider, workspace = home / "claude", home / "workspace"
-    provider.mkdir()
-    workspace.mkdir()
-    return HostHarnessConfig(
-        Harness.CLAUDE_CODE,
-        workspace,
-        {"HOME": str(home)},
-        home / "never-launch",
-        provider,
-        meiva_home=Path("/meiva-home"),
-        settings=prompt_settings(),
-    )
-
-
-def _record_path(config: HostHarnessConfig) -> Path:
-    return project_record_path(config.provider_home, config.workspace, _SESSION)
-
-
 async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    wake = _Wake()
-    writes = _host(home, wake)
-    config = _config(home)
-    inbox_id = writes.accept(_inbound("Completed before the host crashed")).receipt.inbox_id
+    wake = QueuedLane()
+    writes = record_host(home, wake)
+    config = record_config(home)
+    inbox_id = writes.accept(from_peer("Completed before the host crashed")).receipt.inbox_id
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         key = combined_input_key(AGENT, [inbox_id])
-        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=_now().isoformat())
-    _write_turn(_record_path(config), key, "Completed before the host crashed")
+        record_delivery_batch(
+            conn, key, [inbox_id], agent=AGENT, created_at=record_time().isoformat()
+        )
+    write_turn(record_path(config), key, "Completed before the host crashed")
 
     # Recover after a new host starts: no running worker yet.
-    await _recover(writes, config)
+    await recover(writes, config)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         turn = read_projected_turn_for_inbox(conn, inbox_id)
     assert turn is not None and turn.status is ProjectedTurnStatus.COMPLETED
-    assert turn.result.session_id == _SESSION
+    assert turn.result.session_id == SESSION
     assert turn.reply_item_id is not None
-    await _recover(writes, config)
+    await recover(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_projected_turn_for_inbox(conn, inbox_id) == turn
         assert conn.execute(
@@ -309,16 +159,18 @@ async def test_startup_projects_consumed_open_input_as_interrupted(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    wake = _Wake()
-    writes = _host(home, wake)
-    config = _config(home)
-    inbox_id = writes.accept(_inbound("Crashed mid-turn")).receipt.inbox_id
+    wake = QueuedLane()
+    writes = record_host(home, wake)
+    config = record_config(home)
+    inbox_id = writes.accept(from_peer("Crashed mid-turn")).receipt.inbox_id
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         key = combined_input_key(AGENT, [inbox_id])
-        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=_now().isoformat())
-    _write_turn(_record_path(config), key, "Crashed mid-turn", closed=False)
+        record_delivery_batch(
+            conn, key, [inbox_id], agent=AGENT, created_at=record_time().isoformat()
+        )
+    write_turn(record_path(config), key, "Crashed mid-turn", closed=False)
 
-    await _recover(writes, config)
+    await recover(writes, config)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         turn = read_projected_turn_for_inbox(conn, inbox_id)
     assert turn is not None
@@ -331,17 +183,17 @@ async def test_the_next_host_reads_the_real_record_of_a_killed_turn(
     tmp_path: Path, completed: bool
 ) -> None:
     home = tmp_path.resolve()
-    writes = _host(home, _Wake())
-    config = _config(home)
-    inbox_id = writes.accept(_inbound("Killed mid-turn")).receipt.inbox_id
-    at = _now().isoformat()
+    writes = record_host(home, QueuedLane())
+    config = record_config(home)
+    inbox_id = writes.accept(from_peer("Killed mid-turn")).receipt.inbox_id
+    at = record_time().isoformat()
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         key = combined_input_key(AGENT, [inbox_id])
         record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=at)
         record_open_turn(conn, OpenTurn("claude_code", None, "live", at, at, (inbox_id,)))
-    _write_turn(_record_path(config), key, "Killed mid-turn", closed=completed)
+    write_turn(record_path(config), key, "Killed mid-turn", closed=completed)
 
-    await _recover(writes, config)
+    await recover(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_open_turn(conn) is None
         later = read_inbound_facts(conn, AGENT, after_id=inbox_id, limit=8)
@@ -356,38 +208,40 @@ def _deliver(
     """Accept each batch's messages, record its delivery batch and write its closed record turn."""
     delivered: list[tuple[int, ...]] = []
     for texts in batches:
-        inbox_ids = tuple(writes.accept(_inbound(text)).receipt.inbox_id for text in texts)
+        inbox_ids = tuple(writes.accept(from_peer(text)).receipt.inbox_id for text in texts)
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
             key = combined_input_key(AGENT, inbox_ids)
-            record_delivery_batch(conn, key, inbox_ids, agent=AGENT, created_at=_now().isoformat())
-        _write_turn(_record_path(config), key, " / ".join(texts))
+            record_delivery_batch(
+                conn, key, inbox_ids, agent=AGENT, created_at=record_time().isoformat()
+            )
+        write_turn(record_path(config), key, " / ".join(texts))
         delivered.append(inbox_ids)
     return delivered
 
 
-@pytest.mark.parametrize("bound", [_SESSION, "00000000-0000-4000-b000-00000000f029", None])
+@pytest.mark.parametrize("bound", [SESSION, "00000000-0000-4000-b000-00000000f029", None])
 async def test_only_the_unreadable_record_of_the_bound_session_holds_the_last_inputs(
     tmp_path: Path, bound: str | None
 ) -> None:
     """An older session keeps its unreadable record for good; no later input was handed to it."""
     home = tmp_path.resolve()
-    writes, config = _host(home, _Wake()), _config(home)
+    writes, config = record_host(home, QueuedLane()), record_config(home)
     _ = _deliver(writes, config, ("Answered in the first session",))
-    await _recover(writes, config)
+    await recover(writes, config)
     # A directory in its place fails to read for every user, root included.
-    _record_path(config).unlink()
-    _record_path(config).mkdir()
-    at = _now().isoformat()
+    record_path(config).unlink()
+    record_path(config).mkdir()
+    at = record_time().isoformat()
     if bound is not None:
         FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
             SessionRecord(AGENT.int, bound, str(config.workspace), "", at, at, "claude_code")
         )
-    inbox_id = writes.accept(_inbound("Handed over, never read")).receipt.inbox_id
+    inbox_id = writes.accept(from_peer("Handed over, never read")).receipt.inbox_id
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         key = combined_input_key(AGENT, [inbox_id])
         record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=at)
-    waiting = await _recover(writes, config)
-    assert waiting == (frozenset({inbox_id}) if bound == _SESSION else frozenset())
+    waiting = await recover(writes, config)
+    assert waiting == (frozenset({inbox_id}) if bound == SESSION else frozenset())
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert not is_settled(conn, inbox_id)
 
@@ -420,18 +274,18 @@ class _RecordReadingDriver(ScriptedDriver):
 async def test_an_input_waits_until_the_record_can_be_read(tmp_path: Path, found: str) -> None:
     """A record that cannot be read tells nothing of the last input. A newer one does not wait."""
     home = tmp_path.resolve()
-    writes, config = _host(home, _Wake()), _config(home)
-    record = _record_path(config)
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    record = record_path(config)
     record.mkdir(parents=True)
-    at = _now().isoformat()
+    at = record_time().isoformat()
     FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
-        SessionRecord(AGENT.int, _SESSION, str(config.workspace), "", at, at, "claude_code")
+        SessionRecord(AGENT.int, SESSION, str(config.workspace), "", at, at, "claude_code")
     )
-    last = writes.accept(_inbound("Handed over before the stop")).receipt.inbox_id
+    last = writes.accept(from_peer("Handed over before the stop")).receipt.inbox_id
     key = combined_input_key(AGENT, [last])
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         record_delivery_batch(conn, key, [last], agent=AGENT, created_at=at)
-    driver = _RecordReadingDriver(_driver(writes, config))
+    driver = _RecordReadingDriver(record_driver(writes, config))
     service = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "selection")
     wake, stop = asyncio.Event(), asyncio.Event()
     worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))
@@ -443,10 +297,10 @@ async def test_an_input_waits_until_the_record_can_be_read(tmp_path: Path, found
         assert driver.offered == []
         if found != "never readable":
             record.rmdir()
-            _write_turn(record, "another input", "Earlier")
+            write_turn(record, "another input", "Earlier")
         if found == "answered":
-            _write_turn(record, key, "Handed over before the stop")
-        newer = writes.accept(_inbound("Newer")).receipt.inbox_id
+            write_turn(record, key, "Handed over before the stop")
+        newer = writes.accept(from_peer("Newer")).receipt.inbox_id
         wake.set()
         while newer not in service.running_inputs(AGENT):
             await asyncio.sleep(0.01)
@@ -497,26 +351,17 @@ def _gap_details(writes: HostLocalWrites) -> list[str]:
 
 async def test_startup_replays_a_reply_at_its_record_time(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes = _host(home, _Wake())
-    config = _config(home)
+    writes = record_host(home, QueuedLane())
+    config = record_config(home)
     _ = _deliver(writes, config, ("Answered last week",))
 
-    await _recover(writes, config)
+    await recover(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         created: list[tuple[str]] = conn.execute(
             "SELECT created_at FROM timeline_items "
             "WHERE kind = 'assistant_message' AND source_key IS NOT NULL"
         ).fetchall()
-    assert [datetime.fromisoformat(at) for (at,) in created] == [_now()]
-
-
-def _accept_batch(writes: HostLocalWrites, request: InboundRequest) -> tuple[int, str]:
-    inbox_id = writes.accept(request).receipt.inbox_id
-    key = combined_input_key(AGENT, [inbox_id])
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=_now().isoformat())
-        _ = TimelineStoreV4().mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
-    return inbox_id, key
+    assert [datetime.fromisoformat(at) for (at,) in created] == [record_time()]
 
 
 def _mark_seen(writes: HostLocalWrites, item: str | None = None) -> None:
@@ -531,39 +376,26 @@ async def _read_late(writes: HostLocalWrites, config: HostHarnessConfig, marker:
     """Read the turn "Skipped" after "Later", whose messages the caller has marked as seen or not.
 
     An upgrade can teach the reader a turn that an older Host skipped."""
-    record = _record_path(config)
+    record = record_path(config)
     known = record.read_text(encoding="utf-8")
     record.unlink()
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         first = read_inbound_facts(conn, AGENT, after_id=0, limit=1)[0].receipt.inbox_id
-    _write_turn(record, combined_input_key(AGENT, [first]), "Skipped", marker=marker)
+    write_turn(record, combined_input_key(AGENT, [first]), "Skipped", marker=marker)
     with record.open("a", encoding="utf-8") as stream:
         _ = stream.write(known)
-    await _recover(writes, config)
+    await recover(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_projected_turn_for_inbox(conn, first) is not None
 
 
 async def _later_turn_read(home: Path) -> tuple[HostLocalWrites, HostHarnessConfig]:
-    writes, config = _host(home, _Wake()), _config(home)
-    _ = _accept_batch(writes, _from_user("Skipped"))
-    _, later = _accept_batch(writes, _from_user("Later"))
-    _write_turn(_record_path(config), later, "Later", at=_now() + timedelta(minutes=5))
-    await _recover(writes, config)
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    _ = accept_batch(writes, from_user("Skipped"))
+    _, later = accept_batch(writes, from_user("Later"))
+    write_turn(record_path(config), later, "Later", at=record_time() + timedelta(minutes=5))
+    await recover(writes, config)
     return writes, config
-
-
-def _said(writes: HostLocalWrites, *, unread: bool = False) -> list[str]:
-    """The messages of the chat in order, or only the ones the user has not read."""
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        seen = read_state(conn).seen_seq if unread else 0
-        rows = TimelineStoreV4().read_page(conn, limit=20).items
-    kinds = {TimelineItemKind.USER_MESSAGE, TimelineItemKind.ASSISTANT_MESSAGE}
-    return [
-        row.payload.removeprefix(f"{DISPLAY_TO_USER}\n")
-        for row in rows
-        if row.kind in kinds and int(row.seq) > seen
-    ]
 
 
 @pytest.mark.parametrize("marker", [f"{DISPLAY_TO_USER}\n", ""])
@@ -575,7 +407,7 @@ async def test_a_turn_read_after_a_later_one_is_history(tmp_path: Path, marker: 
 
     await _read_late(writes, config, marker)
 
-    assert _said(writes) == ["Skipped", "Skipped reply", "Later", "Later reply"]
+    assert said(writes) == ["Skipped", "Skipped reply", "Later", "Later reply"]
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         view = read_chat_view(conn, born_displayed=True)
         inbox = read_inbound_facts(conn, AGENT, after_id=0, limit=8)
@@ -583,7 +415,7 @@ async def test_a_turn_read_after_a_later_one_is_history(tmp_path: Path, marker: 
     assert (view.unread, view.hidden) == (False, True)
     # Nor is the Agent asked to say an old reply again.
     assert [fact.content for fact in inbox] == ["Skipped", "Later"]
-    await _recover(writes, config)
+    await recover(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert TimelineStoreV4().head_cursor(conn)[1] == revision
 
@@ -591,11 +423,11 @@ async def test_a_turn_read_after_a_later_one_is_history(tmp_path: Path, marker: 
 async def test_a_turn_read_late_leaves_an_unread_reply_unread(tmp_path: Path) -> None:
     writes, config = await _later_turn_read(tmp_path.resolve())
     _mark_seen(writes, "Later")
-    assert _said(writes, unread=True) == ["Later reply"]
+    assert said(writes, unread=True) == ["Later reply"]
 
     await _read_late(writes, config, f"{DISPLAY_TO_USER}\n")
 
-    assert _said(writes, unread=True) == ["Later reply"]
+    assert said(writes, unread=True) == ["Later reply"]
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_chat_view(conn, born_displayed=True).unread
 
@@ -604,21 +436,21 @@ async def test_a_reply_after_a_turn_read_late_is_unread(tmp_path: Path) -> None:
     writes, config = await _later_turn_read(tmp_path.resolve())
     _mark_seen(writes)
     await _read_late(writes, config, f"{DISPLAY_TO_USER}\n")
-    _, key = _accept_batch(writes, _from_user("New"))
+    _, key = accept_batch(writes, from_user("New"))
     _mark_seen(writes)
 
-    _write_turn(_record_path(config), key, "New", at=_now() + timedelta(minutes=9))
-    await _recover(writes, config)
+    write_turn(record_path(config), key, "New", at=record_time() + timedelta(minutes=9))
+    await recover(writes, config)
 
-    assert _said(writes, unread=True) == ["New reply"]
+    assert said(writes, unread=True) == ["New reply"]
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_chat_view(conn, born_displayed=True).unread
 
 
 def _write_interrupted(path: Path, input_key: str, text: str, at: datetime) -> None:
-    _write_turn(path, input_key, text, closed=False, at=at)
+    write_turn(path, input_key, text, closed=False, at=at)
     input_id = key_uuid(input_key)
-    stop = _record_row(
+    stop = record_row(
         "user",
         str(uuid5(UUID(input_id), "stop")),
         input_id,
@@ -641,15 +473,15 @@ class _Session:
 
     def record(self, *, skip: int | None = None, moved: int | None = None) -> None:
         """Write the record, without the interrupted turn `skip`, or with another end of `moved`."""
-        path = _record_path(self.config)
+        path = record_path(self.config)
         path.unlink(missing_ok=True)
         for number, key in enumerate(self.interrupted):
             if number != skip:
-                at = _now() + timedelta(minutes=number, seconds=5 if number == moved else 0)
+                at = record_time() + timedelta(minutes=number, seconds=5 if number == moved else 0)
                 _write_interrupted(path, key, f"Stopped {number}", at)
         for number, key in enumerate(self.later):
-            at = _now() + timedelta(hours=1, minutes=number)
-            _write_turn(path, key, f"Later {number} {'x' * 2000}", at=at)
+            at = record_time() + timedelta(hours=1, minutes=number)
+            write_turn(path, key, f"Later {number} {'x' * 2000}", at=at)
 
     async def read(self) -> tuple[int, int]:
         """Read the record: how many rows and how many bytes that wrote."""
@@ -659,7 +491,7 @@ class _Session:
         with AGENT_DB.read(database, timeout_s=2) as conn:
             _, revision = TimelineStoreV4().head_cursor(conn)
             size = log.stat().st_size
-            _ = await _driver(self.writes, self.config).decide(AGENT, frozenset())
+            _ = await record_driver(self.writes, self.config).decide(AGENT, frozenset())
             written = log.stat().st_size - size
         return self.head()[1] - revision, written
 
@@ -674,9 +506,9 @@ class _Session:
 
 def _session(home: Path, *, interrupted: int, later: int) -> _Session:
     home.mkdir()
-    writes, config = _host(home, _Wake()), _config(home)
-    stopped = [_accept_batch(writes, _from_user(f"Stopped {n}"))[1] for n in range(interrupted)]
-    after = [_accept_batch(writes, _from_user(f"Later {n}"))[1] for n in range(later)]
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    stopped = [accept_batch(writes, from_user(f"Stopped {n}"))[1] for n in range(interrupted)]
+    after = [accept_batch(writes, from_user(f"Later {n}"))[1] for n in range(later)]
     return _Session(writes, config, tuple(stopped), tuple(after))
 
 
@@ -718,10 +550,10 @@ async def test_a_new_turn_writes_no_more_in_a_long_session_than_in_a_short_one(
         session = _session(tmp_path.resolve() / str(later), interrupted=4, later=later)
         session.record()
         _ = await session.read()
-        _, key = _accept_batch(session.writes, _from_user("New"))
-        _write_turn(_record_path(session.config), key, "New", at=_now() + timedelta(hours=9))
+        _, key = accept_batch(session.writes, from_user("New"))
+        write_turn(record_path(session.config), key, "New", at=record_time() + timedelta(hours=9))
         written = await session.read()
-        assert _said(session.writes)[-1] == "New reply"
+        assert said(session.writes)[-1] == "New reply"
         return written
 
     short_rows, short_bytes = await next_turn(60)
@@ -751,8 +583,8 @@ async def test_startup_keeps_a_batch_with_its_canonical_turn_when_the_record_spl
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _host(home, _Wake())
-    config = _config(home)
+    writes = record_host(home, QueuedLane())
+    config = record_config(home)
     (first,), (steered,) = _deliver(writes, config, ("Start the task",), ("Steer it",))
     observed = _observe(writes, config)
     assert len(observed) == 2
@@ -760,7 +592,7 @@ async def test_startup_keeps_a_batch_with_its_canonical_turn_when_the_record_spl
     # The live projection absorbed the steered input into the running turn.
     _seed_canonical(writes, canonical, (first, steered))
 
-    await _recover(writes, config)
+    await recover(writes, config)
     assert _gap_details(writes) == []
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         owner = read_projected_turn_for_inbox(conn, steered)
@@ -772,8 +604,8 @@ async def test_startup_records_gaps_for_inputs_no_canonical_turn_accounts_for(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _host(home, _Wake())
-    config = _config(home)
+    writes = record_host(home, QueuedLane())
+    config = record_config(home)
     (first,), (steered, unclaimed) = _deliver(
         writes, config, ("Start the task",), ("Steer it", "Unclaimed follow-up")
     )
@@ -781,7 +613,7 @@ async def test_startup_records_gaps_for_inputs_no_canonical_turn_accounts_for(
     # The canonical turn claims an input its record turn never named and misses its own.
     _seed_canonical(writes, canonical, (steered,))
 
-    await _recover(writes, config)
+    await recover(writes, config)
     details = _gap_details(writes)
     assert all(text.startswith("Part of the claude_code record could not be") for text in details)
     assert sorted(text.partition("Reason: ")[2] for text in details) == [
