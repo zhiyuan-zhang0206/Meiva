@@ -21,25 +21,30 @@
         requested = false;
         const shouldForce = forceSync;
         forceSync = false;
-        const eligible = headers.size > 0 && desktop.matches;
-        const enabled = eligible && !(await invoke("plugin:window|is_fullscreen"));
+        // Whether the page has a top bar decides the window style. Full screen only decides whether
+        // that bar leaves room for the window buttons: a style change keeps the content's size, so
+        // one made in full screen leaves the window a title bar shorter after it comes back.
+        const headed = headers.size > 0 && desktop.matches;
+        const fullscreen = headed && (await invoke("plugin:window|is_fullscreen"));
         if (requested) {
           if (shouldForce) forceSync = true;
           continue;
         }
-        if (enabled !== overlay || shouldForce) {
-          await invoke("plugin:window|set_title_bar_style", { value: enabled ? "Overlay" : "Transparent" });
-          overlay = enabled;
+        if (headed !== overlay || shouldForce) {
+          await invoke("plugin:window|set_title_bar_style", { value: headed ? "Overlay" : "Transparent" });
+          overlay = headed;
           if (overlay) everEnabled = true;
         }
-        document.documentElement.toggleAttribute("data-mac-titlebar", overlay);
+        const inset = headed && !fullscreen;
+        document.documentElement.toggleAttribute("data-mac-titlebar", inset);
         for (const header of headers) {
-          if (overlay) header.setAttribute("data-tauri-drag-region", "deep");
+          if (inset) header.setAttribute("data-tauri-drag-region", "deep");
           else header.removeAttribute("data-tauri-drag-region");
         }
-        // The window buttons are centred in the bar as this console draws it.
+        // The window buttons are centred in the bar as this console draws it. It is reported in
+        // full screen too, so they are in place the moment the window comes back.
         const bar = Array.from(headers, (header) => header.getBoundingClientRect().height).find((height) => height > 0);
-        await invoke("app_set_titlebar_height", { height: overlay && bar ? bar : null });
+        await invoke("app_set_titlebar_height", { height: headed && bar ? bar : null });
       } while (requested);
     } catch (error) {
       console.error("[meiva-app] could not update the macOS title bar", error);
@@ -52,9 +57,9 @@
     void update(false);
   }
 
-  window.addEventListener("meiva-window-fullscreen", function (event) {
+  window.addEventListener("meiva-window-fullscreen", function () {
     if (headers.size === 0 && !overlay && !everEnabled) return;
-    void update(Boolean(event && event.detail && event.detail.force));
+    void update(false);
   });
 
   window.addEventListener("pageshow", function (event) {

@@ -95,7 +95,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 (async function () {
-  window.dispatch("meiva-window-fullscreen", { detail: { force: true } });
+  window.dispatch("meiva-window-fullscreen", {});
   window.dispatch("pageshow", { persisted: true });
   await tick();
   const callsBeforeAttach = invocations.length;
@@ -143,18 +143,19 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   await tick();
 
   fullscreen = true;
-  window.dispatch("meiva-window-fullscreen", { detail: { force: true } });
+  window.dispatch("meiva-window-fullscreen", {});
   await tick();
   const inFullscreen = {
     overlayAttr: document.documentElement.hasAttribute("data-mac-titlebar"),
     dragA: headerA.getAttribute("data-tauri-drag-region"),
     bar: barHeights.at(-1),
+    style: styles.at(-1),
   };
 
   detachA();
   await tick();
   fullscreen = false;
-  window.dispatch("meiva-window-fullscreen", { detail: { force: true } });
+  window.dispatch("meiva-window-fullscreen", {});
   await tick();
 
   process.stdout.write(JSON.stringify({
@@ -226,13 +227,18 @@ def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> Non
     assert result["stylesAfterFreshPageshow"] == ["Overlay"]
     assert result["stylesAfterBfcacheRestore"] == ["Overlay", "Overlay"]
     assert result["narrow"] == {"overlayAttr": False, "dragA": None}
-    assert result["inFullscreen"] == {"overlayAttr": False, "dragA": None, "bar": None}
+    # Full screen only gives the bar its left edge back: the style and the reported bar stay.
+    assert result["inFullscreen"] == {
+        "overlayAttr": False,
+        "dragA": None,
+        "bar": 44,
+        "style": "Overlay",
+    }
     assert result["styles"] == [
         "Overlay",
         "Overlay",
         "Transparent",
         "Overlay",
-        "Transparent",
         "Transparent",
     ]
     assert result["afterExitAttr"] is False

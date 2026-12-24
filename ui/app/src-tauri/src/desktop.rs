@@ -56,9 +56,8 @@ pub fn attach_window_behavior(window: &WebviewWindow) {
                 if last_fullscreen.swap(fullscreen, std::sync::atomic::Ordering::Relaxed)
                     != fullscreen
                 {
-                    let _ = handle.eval(
-                        "window.dispatchEvent(new CustomEvent('meiva-window-fullscreen', { detail: { force: true } }));",
-                    );
+                    let _ =
+                        handle.eval("window.dispatchEvent(new Event('meiva-window-fullscreen'));");
                 }
             }
         }
