@@ -55,12 +55,27 @@ describe("formatMessageTime", () => {
       format("2026-03-07T12:00:00-05:00", new Date("2026-03-09T12:00:00-04:00"), {
         timeZone: NEW_YORK,
       }),
-    ).toBe("Sat, Mar 7 12:00");
+    ).toBe("2 days ago, Sat, Mar 7 12:00");
     expect(
       format("2026-03-07T20:00:00-05:00", new Date("2026-03-08T20:30:00-04:00"), {
         timeZone: NEW_YORK,
       }),
     ).toBe("Yesterday 20:00");
+  });
+
+  it.each([
+    ["2026-12-22", "2026-12-24", "2 days ago, Tue, Dec 22 23:00"],
+    ["2026-11-25", "2026-12-24", "29 days ago, Wed, Nov 25 23:00"],
+    ["2026-11-24", "2026-12-24", "1 month ago, Tue, Nov 24 23:00"],
+    ["2026-01-31", "2026-02-27", "27 days ago, Sat, Jan 31 23:00"],
+    ["2026-01-31", "2026-02-28", "1 month ago, Sat, Jan 31 23:00"],
+    ["2026-01-31", "2026-03-01", "1 month ago, Sat, Jan 31 23:00"],
+    ["2025-12-24", "2026-12-23", "11 months ago, Wed, Dec 24, 2025 23:00"],
+    ["2025-12-24", "2026-12-24", "1 year ago, Wed, Dec 24, 2025 23:00"],
+    ["2025-10-24", "2026-12-24", "1 year 2 months ago, Fri, Oct 24, 2025 23:00"],
+    ["2024-12-24", "2026-12-24", "2 years ago, Tue, Dec 24, 2024 23:00"],
+  ])("words how long ago %s was on %s by calendar date", (day, today, expected) => {
+    expect(format(`${day}T23:00:00Z`, new Date(`${today}T01:00:00Z`))).toBe(expected);
   });
 
   it("shows Just now for a future instant under 60 seconds (clock skew)", () => {

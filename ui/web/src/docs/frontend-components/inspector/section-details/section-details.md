@@ -44,7 +44,7 @@ never duplicated inside the Inspector scroll body.
 verdicts, duration precision and retained-source notes are machinery that go to
 the background log and alert episodes instead of the UI; unavailable metrics never become zero cost, zero throughput or a
 verdict, and the fleet Alerts block is not part of the inspector. Formatting helpers are shared (`formatTokens`, `formatRelative` /
-`formatAbsolute` / `formatShort` / `formatUpcoming` / `formatUptime`), so tests
+`formatAbsolute` / `formatUpcoming` / `formatUptime`), so tests
 assert against the shared helper's own output rather than re-deriving it. The
 day-context table this section quotes is owned by
 [Timestamp display](../../../../lib/format/docs/time.md).

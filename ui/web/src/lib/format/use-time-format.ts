@@ -9,17 +9,14 @@ import { useMemo } from "react";
 import {
   DEFAULT_CLOCK_FORMAT,
   formatAbsolute,
-  formatShort,
   formatUpcoming,
   type ClockFormat,
-  type FormatShortOptions,
   type FormatUpcomingOptions,
 } from "./time";
 
 export interface TimeFormat {
   clockFormat: ClockFormat;
   formatAbsolute: (iso: string) => string;
-  formatShort: (iso: string, opts?: Omit<FormatShortOptions, "clockFormat">) => string;
   formatUpcoming: (
     iso: string | Date,
     now: Date,
@@ -35,7 +32,6 @@ export function useTimeFormat(): TimeFormat {
     () => ({
       clockFormat,
       formatAbsolute: (iso) => formatAbsolute(iso, { clockFormat }),
-      formatShort: (iso, opts = {}) => formatShort(iso, { ...opts, clockFormat }),
       formatUpcoming: (iso, now, opts = {}) =>
         formatUpcoming(iso, now, { ...opts, clockFormat }),
       formatFuture: (iso, now) => formatUpcoming(iso, now, { clockFormat }),

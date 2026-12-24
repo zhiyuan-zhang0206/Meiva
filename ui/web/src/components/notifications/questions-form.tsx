@@ -4,11 +4,11 @@ import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ChatMarkdown } from "@/components/content/markdown";
+import { ItemTimestamp } from "@/components/timeline/timestamp";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { errMsg } from "@/lib/contracts/errors";
 import type { AnswerQuestions, QuestionDisplay } from "@/lib/contracts/types";
-import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { FLEX, MIN_W_0, QUESTION_REGION_MAX_HEIGHT_CLASS } from "@/lib/layout/layout";
 import { newOperationKey } from "@/lib/transport/operation-key";
@@ -41,7 +41,6 @@ export interface QuestionBatchState<T extends QuestionDisplay> {
   readonly answerable: boolean;
   readonly error: string | null;
   readonly changed: boolean;
-  readonly askedAt: string;
   readonly feedback?: QuestionSubmitFeedback;
   readonly submit: () => Promise<void>;
   readonly enter: () => void;
@@ -62,7 +61,6 @@ export function useQuestionBatch<T extends QuestionDisplay>({
   preservedDraftIds?: readonly number[];
   rootRef: React.RefObject<HTMLDivElement | null>;
 }): QuestionBatchState<T> {
-  const { formatAbsolute } = useTimeFormat();
   const ordered = useMemo(() => [...questions].sort((a, b) => a.id - b.id), [questions]);
   const drafts = useStore((st) => st.questionDrafts[agentId]);
   const setQuestionDraft = useStore((st) => st.setQuestionDraft);
@@ -99,7 +97,6 @@ export function useQuestionBatch<T extends QuestionDisplay>({
 
   const nextQuestion = ordered.at(index + 1);
   const draft = question ? draftOf(question.id) : EMPTY_DRAFT;
-  const askedAt = question ? `Asked ${formatAbsolute(question.created_at)}` : "";
 
   const submit = async () => {
     if (!question || !answerable || nextQuestion || inFlight.current) return;
@@ -161,7 +158,6 @@ export function useQuestionBatch<T extends QuestionDisplay>({
     answerable,
     error,
     changed,
-    askedAt,
     feedback,
     submit,
     enter,
@@ -179,8 +175,7 @@ export function QuestionBatchBody<T extends QuestionDisplay>({
   batch: QuestionBatchState<T>;
   showAskedAt?: boolean;
 }) {
-  const { formatShort } = useTimeFormat();
-  const { question, draft, pending, answerable, enter, setDraft, changed, error, feedback, askedAt } = batch;
+  const { question, draft, pending, answerable, enter, setDraft, changed, error, feedback } = batch;
   if (!question) return null;
   return (
     <>
@@ -195,7 +190,7 @@ export function QuestionBatchBody<T extends QuestionDisplay>({
           pending={pending || !answerable}
           onEnter={enter}
           onDraftChange={setDraft}
-          askedAt={showAskedAt ? { label: askedAt, short: formatShort(question.created_at) } : undefined}
+          showAskedAt={showAskedAt}
         />
       </ScrollArea>
       {(changed || feedback?.changed === true) && <p role="status" className="px-4 pb-2 text-xs text-muted-foreground">The questions changed. Review them and submit again.</p>}
@@ -266,29 +261,26 @@ function QuestionRow({
   pending,
   onDraftChange,
   onEnter,
-  askedAt,
+  showAskedAt,
 }: {
   question: QuestionDisplay;
   draft: QuestionDraft;
   pending: boolean;
   onDraftChange: (draft: QuestionDraft) => void;
   onEnter: () => void;
-  askedAt?: { readonly label: string; readonly short: string };
+  showAskedAt: boolean;
 }) {
   return (
     <article aria-label={question.title} className="space-y-3 px-4 pb-3 pt-4">
       <div className="space-y-1.5">
-        <div className={cn("items-baseline justify-between gap-3", FLEX)}>
+        <div className={cn("flex-wrap items-baseline justify-between gap-x-3", FLEX)}>
           <h4 className={cn("text-[15px] font-medium leading-snug break-words", MIN_W_0)}><ChatMarkdown content={question.title} inline /></h4>
-          {askedAt && (
-            <time
-              dateTime={question.created_at}
-              title={askedAt.label}
-              className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
-            >
-              <span className="sr-only">{askedAt.label}</span>
-              <span aria-hidden="true">{askedAt.short}</span>
-            </time>
+          {showAskedAt && (
+            <ItemTimestamp
+              iso={question.created_at}
+              prefix="Asked "
+              className="ml-auto whitespace-nowrap font-sans text-xs leading-normal text-muted-foreground"
+            />
           )}
         </div>
         {question.content && (
