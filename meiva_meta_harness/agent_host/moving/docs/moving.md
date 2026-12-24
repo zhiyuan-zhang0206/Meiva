@@ -5,8 +5,7 @@ from the machine it runs on to another one. The command can be given on any mach
 the Host the Agent is leaving. It either succeeds or says why not. Dropping the command does not
 stop the move.
 
-The web app does the same from an Agent's menu, **Move to another Host…**: its browser route
-`POST /api/agents/<agent>/move` hands the request to the same command and streams its reply.
+The command line is the only way to move an Agent; the web app has no control for it.
 Until a move is finished, the roster lists the Agent on the Host it is leaving, with `moving_to`.
 
 ## What moves
@@ -48,9 +47,9 @@ not run the Agent, also across restarts, until the move is finished or cancelled
 ## A move that is committed but not finished
 
 The command says so, and the CLI prints the command that finishes it; the source Host logs it
-when it starts. Run that, or choose **Finish the move** in the web app; both use the message the
-move was committed with. It is safe to repeat: a target that already has the Agent answers that, and
-touches no file.
+when it starts. Run that: it takes the message the move was committed with, so `--message` is not
+needed. It is safe to repeat: a target that already has the Agent answers that, and touches no
+file.
 
 If it keeps answering that the target "has neither the Agent nor the transfer", the target
 refused earlier and that reply was lost, or what was sent has been removed. The Agent can then
@@ -73,6 +72,6 @@ on; an Agent registered there counts as accepted too.
 
 ## Code
 
-The browser route is `browser_http/host_move.py`. `agent_host/moving` holds both sides (`source.py`, `target.py`) behind the `Target` protocol of
+`agent_host/moving` holds both sides (`source.py`, `target.py`) behind the `Target` protocol of
 `contracts.py`; `fleet/moving.py` carries it between Hosts and serves the command;
 `deploy_tools/composition/moves.py` wires it into the Host.

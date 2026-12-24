@@ -25,11 +25,9 @@ from base.api_contracts.runtime_event import AgentAlias
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import (
     LabelSubmission,
-    MoveSubmission,
     NestSubmission,
     QuestionSubmission,
 )
-from base.daemon.http_transport import ServedRoute
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.routes import (
     AGENT_ACTIVITY,
@@ -43,7 +41,6 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     AGENT_FILES,
     AGENT_INBOX,
     AGENT_LABEL,
-    AGENT_MOVE,
     AGENT_NEST,
     AGENT_QUESTION_ANSWERS,
     AGENT_QUESTIONS,
@@ -66,7 +63,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import Attachmen
 
 from .chat_view import node_chat_view_router
 from .file_media import OpenFileStream, stream_file
-from .host_move import stream_move
 from .live_chat import (
     OpenConversationStream,
     OpenRosterStream,
@@ -164,7 +160,6 @@ def _agent_routes(
     call_host: CallHost,
     updating: asyncio.Event,
     open_conversation: OpenConversationStream | None,
-    move_command: ServedRoute | None,
 ) -> APIRouter:
     router = APIRouter(dependencies=[Depends(sessions.authenticate)])
 
@@ -312,10 +307,6 @@ def _agent_routes(
     async def nest(agent: TargetRef, submission: NestSubmission) -> Response:
         return await invoke("nest", agent, submission.model_dump(mode="json"))
 
-    @router.post(AGENT_MOVE)
-    async def move(agent: AgentRef, submission: MoveSubmission) -> Response:
-        return await stream_move(move_command, agent, submission, updating)
-
     @router.post(AGENT_INBOX, name="agent_inbox")
     async def inbox(agent: TargetRef, submission: InboxSubmission) -> Response:
         if submission.attachment_ids:
@@ -404,7 +395,6 @@ def build_browser_fastapi_app(
     open_conversation: OpenConversationStream | None = None,
     open_roster: OpenRosterStream | None = None,
     open_file: OpenFileStream | None = None,
-    move_command: ServedRoute | None = None,
     local_entry: bool = False,
 ) -> FastAPI:
     """One browser entry: the local one, or (the default) one that always requires a login."""
@@ -435,7 +425,6 @@ def build_browser_fastapi_app(
             call_host,
             updating,
             open_conversation,
-            move_command,
         )
     )
     app.include_router(node_chat_view_router(sessions, call_host))

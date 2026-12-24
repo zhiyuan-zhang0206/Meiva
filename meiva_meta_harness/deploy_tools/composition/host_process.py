@@ -763,7 +763,6 @@ async def _run_live_services(
             open_conversation=(conversation or local_conversation).open,
             open_roster=roster_streams.open,
             open_file=files.open,
-            move_command=moves.command,
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         _start_host_background(

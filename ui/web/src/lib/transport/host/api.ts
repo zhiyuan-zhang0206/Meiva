@@ -1,6 +1,5 @@
 import {
   AGENT_CREATE_OPTIONS,
-  AGENT_MOVE,
   AGENTS,
   ATTENTION_FOCUS,
   AUTH_CHECK,
@@ -12,7 +11,6 @@ import {
   STATUS_USAGE,
 } from "@/lib/contracts/constants-generated";
 import type {
-  AgentUuid,
   AttentionFocusIn,
   CreateAgentOptionsSnapshot,
   CreateAgentResult,
@@ -29,7 +27,6 @@ import { readNodeBalances, readNodeUsage } from "./status";
 import { createNodeSchedulesClient, type NodeSchedulesClient } from "./schedules";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
-import { fillRoute, record } from "./wire-values";
 import type { AgentList } from "./live-wire";
 
 import {
@@ -122,44 +119,6 @@ export interface AgentCreationClient {
   create(submission: CreateAgentSubmission): Promise<CreateAgentResult>;
 }
 
-/** Move an Agent to Host `to` because of `message`; finish a committed move (`to` alone), or cancel it. */
-export interface MoveSubmission {
-  readonly to?: string;
-  readonly message?: string;
-  readonly cancel?: boolean;
-}
-
-function readMoveLine(text: string, report: (line: string) => void): boolean {
-  const said: unknown = JSON.parse(text);
-  if (!record(said)) throw new ApiError(502, "Invalid move progress.");
-  if (typeof said.error === "string") throw new ApiError(409, said.error);
-  if (typeof said.line === "string" && said.line !== "") report(said.line);
-  return said.done === true;
-}
-
-// meiva:note
-// The command answers with one JSON object per line as the move runs, with blank lines in
-// between to keep the connection alive. Only a `done` line says that it happened.
-async function readMoveLines(response: Response, report: (line: string) => void): Promise<void> {
-  if (!response.ok) {
-    const issue: unknown = await response.json().catch(() => null);
-    const reason = record(issue) && typeof issue.error === "string" ? issue.error : `The move failed (${response.status}).`;
-    throw new ApiError(response.status, reason);
-  }
-  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
-  let waiting = "";
-  while (reader) {
-    const piece = await reader.read();
-    if (piece.done) break;
-    const texts = (waiting + piece.value).split("\n");
-    waiting = texts.pop() ?? "";
-    for (const text of texts) {
-      if (text.trim() !== "" && readMoveLine(text, report)) return;
-    }
-  }
-  throw new ApiError(502, "The connection ended before the move did.");
-}
-
 export interface NodeStatusClient {
   usage(hours: LiveHostUsage["window_hours"], signal?: AbortSignal): Promise<LiveHostUsage>;
   balances(signal?: AbortSignal): Promise<LiveSubscriptionBalances>;
@@ -172,8 +131,6 @@ export interface NodeStatusClient {
 export interface Api {
   readonly agentCreation: AgentCreationClient;
   readonly liveChat: LiveChatClient;
-  /** The Host's move command: reports its progress, throws its refusal. */
-  moveAgent(agent: AgentUuid, submission: MoveSubmission, report: (line: string) => void, signal: AbortSignal): Promise<void>;
   readonly nodeSchedules: NodeSchedulesClient;
   readonly nodeStatus: NodeStatusClient;
   readonly notificationSnapshot: (signal: AbortSignal) => Promise<NotificationSnapshotWire>;
@@ -228,15 +185,6 @@ export function createHostApi(
     }, undefined, onActivity);
   }
 
-  async function moveAgent(agent: AgentUuid, submission: MoveSubmission, report: (line: string) => void, signal: AbortSignal) {
-    const current = authorized();
-    const response = await transport.fetch(fillRoute(AGENT_MOVE, { agent }), {
-      method: "POST", signal, headers: { [BROWSER_ORIGIN]: current.origin, "Content-Type": "application/json" },
-      body: JSON.stringify(submission), cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
-    });
-    await readMoveLines(response, report);
-  }
-
   const liveChat = createLiveChatClient(authorized, requestLive, watchLive, openStream);
   const nodeSchedules = createNodeSchedulesClient(requestLive);
 
@@ -280,7 +228,6 @@ export function createHostApi(
       },
     },
     liveChat,
-    moveAgent,
     async notificationSnapshot(signal) {
       const snapshot = await requestLive(NOTIFICATIONS, signal);
       if (!validateNotificationSnapshot(snapshot)) {

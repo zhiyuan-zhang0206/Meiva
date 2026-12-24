@@ -61,17 +61,6 @@ class QuestionSubmission(BaseModel):
     answers: AnswerQuestions
 
 
-class MoveSubmission(BaseModel):
-    """Move an Agent to another Host, or finish or cancel an unfinished move."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    to: Annotated[str, Field(min_length=1, max_length=128)] | None = None
-    message: Annotated[str, Field(min_length=1, max_length=4000)] | None = None
-    """Why it moves; omitted to finish a committed move with the one it was committed with."""
-    cancel: bool = False
-
-
 class NestSubmission(BaseModel):
     """Nest an Agent under another; null puts it back where it was born."""
 

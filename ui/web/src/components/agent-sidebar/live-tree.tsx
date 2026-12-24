@@ -4,18 +4,16 @@ import type { InspectorActivitySection } from "@/lib/state/store";
 import type { ReactNode } from "react";
 
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowRightLeft, CornerDownRight, CornerLeftUp, Eye, EyeOff, Mail, Pencil } from "lucide-react";
+import { CornerDownRight, CornerLeftUp, Eye, EyeOff, Mail, Pencil } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRow, AgentRowName, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { RowActivity } from "@/components/agents/row-activity";
-import { MoveDialog } from "@/components/agent-sidebar/move-dialog";
 import { NestDialog } from "@/components/agent-sidebar/nest-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { type LiveNode } from "@/lib/agents/live-tree";
 import {
   isAgentWorking,
-  isExternalAgent,
   liveConversationAddress,
   liveConversationLabel,
   MAX_LABEL_LENGTH,
@@ -49,8 +47,6 @@ interface TreeActions {
 export function LiveAgentTree({ rows, ...actions }: TreeActions & {
   rows: readonly LiveNode[];
 }) {
-  // The dialog outlives the row: a moving Agent leaves this list and joins it again.
-  const [moving, setMoving] = useState<LiveConversationLink | null>(null);
   const [nesting, setNesting] = useState<LiveConversationLink | null>(null);
   const live = useLiveChatView();
   const agents = live?.agents;
@@ -62,12 +58,11 @@ export function LiveAgentTree({ rows, ...actions }: TreeActions & {
     });
   }, [nest, showToast]);
   const render = (node: LiveNode, depth: number) => (
-    <LiveSidebarRow key={node.link.agent} node={node} depth={depth} renderChild={render} onMove={setMoving} onNest={nest && setNesting} onUnnest={nest && setNestedUnder} {...actions} />
+    <LiveSidebarRow key={node.link.agent} node={node} depth={depth} renderChild={render} onNest={nest && setNesting} onUnnest={nest && setNestedUnder} {...actions} />
   );
   return (
     <>
       {rows.map((node) => render(node, 0))}
-      {moving && <MoveDialog link={agents?.find((row) => row.agent === moving.agent) ?? moving} onClose={() => setMoving(null)} />}
       {nesting && <NestDialog link={nesting} agents={agents ?? []} onPick={(under) => setNestedUnder(nesting.agent, under)} onClose={() => setNesting(null)} />}
     </>
   );
@@ -103,8 +98,7 @@ export function useSelectLiveRow() {
   }, [beginReading, showToast, updateView]);
 }
 
-function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
-  onMove: (link: LiveConversationLink) => void;
+function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
   onNest?: (link: LiveConversationLink) => void;
   onUnnest?: (agent: AgentUuid, under: null) => void;
   node: LiveNode;
@@ -132,11 +126,9 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
   const working = isAgentWorking(link);
   const rowState = working ? STATUS_WORKING : null;
   const mayRename = Boolean(setLabel);
-  // A cloud client or an attached session is not the Host's to move.
-  const mayMove = link.node !== undefined && !isExternalAgent(link);
   // Its Host records the nesting.
   const mayNest = link.node !== undefined && Boolean(onNest);
-  const hasMenu = mayRename || mayMove || mayNest || (Boolean(updateView) && Boolean(view));
+  const hasMenu = mayRename || mayNest || (Boolean(updateView) && Boolean(view));
   const attention = attentionStatus(view);
 
   useEffect(() => {
@@ -342,11 +334,6 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
             {mayNest && link.nested_under && (
               <ContextMenuItem onSelect={() => onUnnest?.(link.agent, null)}>
                 <CornerLeftUp /> {"Unnest"}
-              </ContextMenuItem>
-            )}
-            {mayMove && (
-              <ContextMenuItem onSelect={() => { dismissHover(); onMove(link); }}>
-                <ArrowRightLeft /> {"Move to another Host…"}
               </ContextMenuItem>
             )}
           </ContextMenuContent>
