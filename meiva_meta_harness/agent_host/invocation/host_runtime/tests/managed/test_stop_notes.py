@@ -37,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import settle_without_record
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
     settle_stop,
@@ -154,6 +155,35 @@ async def test_a_turn_the_user_stopped_is_not_resumed(tmp_path: Path) -> None:
     # A Host killed right after the user's stop finds no input to resume either.
     [kept] = recorded
     assert kept is not None and kept.inbox_ids == ()
+
+
+async def test_a_turn_the_user_stopped_was_interrupted_whatever_error_it_recorded(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "unwanted work")
+    driver = RecordedDriver(writes, RecordedSession("antigravity", "on interrupt"))
+    driver.fails = True
+
+    async def user_stops(service: DeliveryService) -> None:
+        selected = service.running_turn_id(AGENT)
+        assert selected is not None
+        assert await service.request_cancel(AGENT, turn_id=selected)
+
+    await stop_during_a_turn(writes, driver, before_stop=user_stops)
+    assert stop_notes(writes) == []
+    assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.INTERRUPTED, "Turn interrupted.")
+
+
+async def test_a_turn_that_fails_after_a_stopped_one_failed(tmp_path: Path) -> None:
+    """Its record names the stopped input too."""
+    writes = fixture_host(tmp_path)
+    stopped, inbox_id = submit_chat(writes, "unwanted work"), submit_chat(writes, "next work")
+    failed = failed_turn("antigravity", offer_input(writes, stopped, inbox_id))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        settle_without_record(conn, (stopped,), AT)
+        _ = write_projection(conn, failed, NO_EVIDENCE, now=datetime.fromisoformat(AT))
+    assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.FAILED, "context canceled")
 
 
 @pytest.mark.parametrize("message", ["Do something else", None])

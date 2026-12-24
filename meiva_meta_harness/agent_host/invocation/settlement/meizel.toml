@@ -1,7 +1,7 @@
 exports = ["delivery_projection.py", "delivery_store.py", "model_calls.py", "open_turn.py", "projection_store.py", "refusal_note.py", "settled_input.py", "stop_note.py", "timeline_display.py", "turn_rows.py", "usage_rows.py"]
 
 [uses]
-"delivery_projection.py" = ["delivery_store.py", "open_turn.py", "projection_store.py", "timeline_display.py", "turn_rows.py"]
+"delivery_projection.py" = ["delivery_store.py", "open_turn.py", "projection_store.py", "settled_input.py", "timeline_display.py", "turn_rows.py"]
 "model_calls.py" = ["usage_rows.py"]
 "projection_store.py" = ["delivery_store.py", "open_turn.py"]
 "refusal_note.py" = ["stop_note.py", "timeline_display.py"]

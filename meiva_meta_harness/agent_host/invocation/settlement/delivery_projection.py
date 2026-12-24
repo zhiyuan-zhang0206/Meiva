@@ -60,6 +60,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_inputs,
     write_projected_turn,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.settled_input import is_stopped
 from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
     around_open_rows,
@@ -286,15 +287,24 @@ def observed_turn(observation: TurnObservation) -> ProjectedTurn:
     )
 
 
+def _cut_short(conn: Connection, inbox_ids: Collection[int]) -> bool:
+    """Whether the Host ended the turn of these inputs while it ran, for the user or for itself."""
+    running = read_open_turn(conn)
+    if running is not None and running.stop is not None and set(running.inbox_ids) & set(inbox_ids):
+        return True
+    # A record can fold a stopped input into the next turn, which then has inputs of its own.
+    return bool(inbox_ids) and all(is_stopped(conn, inbox_id) for inbox_id in inbox_ids)
+
+
 def settled_turn(
     conn: Connection, observation: TurnObservation, inbox_ids: Collection[int]
 ) -> ProjectedTurn:
     """The turn as the store is to hold it: its record says how it ended, unless a stop cut it short.
 
     A harness whose turn is cut off can write that as an error, the same as one of its provider. So
-    the Host goes by its own record: a turn that still ran when the stop began was interrupted,
-    whatever the harness says of its failure. Once stored that stands for every later reading of the
-    same record, also when the stop is settled and forgotten."""
+    the Host goes by its own record: a turn that still ran when the user or the Host stopped it was
+    interrupted, whatever the harness says of its failure. Once stored that stands for every later
+    reading of the same record, also when the stop is settled and forgotten."""
     turn = observed_turn(observation)
     if turn.status is not ProjectedTurnStatus.FAILED:
         return turn
@@ -306,8 +316,7 @@ def settled_turn(
     )
     if read_projected_turn(conn, turn.turn_key) == cut_short:
         return cut_short
-    running = read_open_turn(conn)
-    if running is None or running.stop is None or not set(running.inbox_ids) & set(inbox_ids):
+    if not _cut_short(conn, inbox_ids):
         return turn
     logger.info(
         "A stop cut turn {} short; its harness recorded: {}",
