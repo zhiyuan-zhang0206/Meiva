@@ -1,5 +1,6 @@
 """The shared Chrome's tools on the local MCP surface, forwarded to the browser daemon."""
 
+import asyncio
 import logging
 from collections.abc import Sequence
 from functools import partial
@@ -24,6 +25,7 @@ _DAEMON = "chrome MCP daemon"
 # The daemon lists under the lock that runs its browser calls, and a client gives up on a server
 # that is slow to list, taking every other tool with it.
 LIST_TIMEOUT_S = 5.0
+_LIST_RETRY_S = 0.25
 _CALLER: dict[str, object] = {
     "type": "string",
     "description": "The agent_uuid claim_identity returned to this session.",
@@ -86,11 +88,29 @@ class SharedChromeTools:
             link.close()
 
     async def descriptors(self) -> Sequence[dict[str, object]]:
-        """What the daemon publishes now, else what it last published here (none before that)."""
+        """What the daemon publishes now, else what it last published here (none before that).
+
+        Until the daemon has published once, a failed listing is retried within the same time
+        limit: a starting daemon answers before its browser session is up, and a client that
+        got no tools does not ask again.
+        """
+        failure: Exception | None = None
         try:
-            listed = await self._ask({"method": "list_tools"}, timeout_s=self._list_timeout_s)
+            async with asyncio.timeout(self._list_timeout_s):
+                while True:
+                    try:
+                        listed = await self._ask(
+                            {"method": "list_tools"}, timeout_s=self._list_timeout_s
+                        )
+                        break
+                    except (OSError, RuntimeError) as exc:
+                        if self._last_listed:
+                            raise
+                        failure = exc
+                    await asyncio.sleep(_LIST_RETRY_S)
         except (OSError, TimeoutError, RuntimeError) as exc:
-            _log.warning("Shared Chrome tools not listed: %s: %s", type(exc).__name__, exc)
+            reason = failure or exc
+            _log.warning("Shared Chrome tools not listed: %s: %s", type(reason).__name__, reason)
             return self._last_listed
         if not is_object_list(listed):
             raise TypeError(
