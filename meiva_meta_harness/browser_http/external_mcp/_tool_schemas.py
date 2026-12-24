@@ -7,7 +7,13 @@ from base.api_contracts.host.self_capability import (
     InboxMessageEvent,
     InboxMessageEventTarget,
 )
+from base.api_contracts.host.shared_chrome import shared_chrome_rule
 
+# A bridged session runs in a client that brings browser tools of its own.
+BRIDGED_CHROME_RULE: Final[str] = (
+    shared_chrome_rule("chrome_*")
+    + " Do not use your client's built-in browser or browser extension."
+)
 IDENTITY_INSTRUCTIONS: Final[str] = (
     "Each conversation is its own Meiva agent. The user provisions its UUID before connecting; "
     "reuse that UUID, and pass it as caller on every call that acts as you. "
@@ -26,6 +32,7 @@ LOCAL_BRIDGE_INSTRUCTIONS: Final[str] = (
     "`caller` on every call that acts as you. "
     "The returned workspace is your dedicated Meiva workspace for Shared Context (to_user.md), "
     "uploads/ and the Files panel, separate from the repository this session works in. "
+    f"{BRIDGED_CHROME_RULE} "
     "Messages: the machine's Bridge puts them into this session and acknowledges them; answer "
     "what they ask, and do not poll get_inbox. "
     "Shared cluster memory is read-only via memory_search and memory_read. "

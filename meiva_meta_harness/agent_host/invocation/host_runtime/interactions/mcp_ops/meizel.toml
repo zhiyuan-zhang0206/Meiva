@@ -1,4 +1,7 @@
-exports = ["attached_status.py", "bridge_routes.py", "external_host_state.py", "external_oauth.py", "client_inbox.py"]
+exports = ["attached_status.py", "bridge_routes.py", "external_host_state.py", "external_oauth.py", "client_inbox.py", "chrome_tools.py"]
+
+[uses]
+"bridge_routes.py" = ["chrome_tools.py"]
 
 [purity]
 "__init__.py" = "strict"

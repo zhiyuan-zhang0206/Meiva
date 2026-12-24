@@ -73,6 +73,28 @@ and `ack_inbox`. The machine's [Bridge](../../external_bridge/README.md)
 delivers messages and projects the session over `/bridge/v1` with the same
 token.
 
+### Shared Chrome
+
+`/mcp/local` also serves the shared Chrome's tools, each named `chrome_` plus the
+tool's own name and each with a required `caller`: the claimed UUID owns its
+page and tab group. The Host forwards a call to the browser daemon's socket and
+returns the daemon's result unchanged, images included.
+[Chrome MCP](../../../meiva_builtins/mcps/docs/chrome/chrome.md) describes the
+browser itself. A bridged session is told to use these tools for web work, a
+headless browser only for isolated, signed-out or test pages, and no other
+window, debugging port, client browser or extension. Its client's own browser
+tools stay installed.
+
+The list comes from the daemon each time a client asks. While the daemon cannot
+answer (stopped, or busy with a call for more than five seconds), the Host lists
+what it last got and a call fails at once with the reason. A Host that has not
+reached the daemon since it started lists no Chrome tools, and the surface has no
+channel to announce them: the client gets them the next time it lists, which is
+when it reconnects.
+
+`/mcp` has none of these tools: the service gives them to the local principal
+only, and only this computer's router is built with them.
+
 ## Collaboration
 
 Use `display_to_user` for durable human-facing updates and final answers,

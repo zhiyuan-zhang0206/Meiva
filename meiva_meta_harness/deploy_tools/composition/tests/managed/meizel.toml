@@ -1,1 +1,4 @@
 exports = ["test_external_mcp_bridge.py"]
+
+[uses]
+"test_external_mcp_bridge.py" = ["chrome_boundary.py"]

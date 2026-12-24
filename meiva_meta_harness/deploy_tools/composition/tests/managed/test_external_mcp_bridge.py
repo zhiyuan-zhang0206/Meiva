@@ -14,6 +14,7 @@ from uuid import UUID
 
 import httpx
 import jsonschema
+import pytest
 from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
 from pydantic import TypeAdapter
@@ -59,6 +60,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.tests.chrome_daemon import (
+    fake_chrome_daemon,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
@@ -94,6 +98,10 @@ from meiva_meta_harness.deploy_tools.composition.host_runtime import (
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
+)
+from meiva_meta_harness.deploy_tools.composition.tests.managed.chrome_boundary import (
+    assert_chrome_is_this_computer_only,
+    short_chrome_home,
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
@@ -753,7 +761,9 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
         await _assert_invalid_operation_arguments(client, schedule_id)
 
 
-async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
+async def test_issuer_url_config_and_router_wiring(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
     _, _, cfg = _build_config(tmp_path / "cfg")
     cfg = cfg.model_copy(update={"memory_search_uri": "http://127.0.0.1:8290"})
     over = apply_external_runtime_overrides(
@@ -771,6 +781,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         "http://127.0.0.1:8290",
     )
     sub_tmp = tmp_path / "b"
+    chrome_home, chrome_socket = short_chrome_home(request)
     workspaces: dict[UUID, Path] = {}
     _app, bridge, registered = setup_bridge_app(sub_tmp, workspaces=workspaces)
     sequence = count()
@@ -803,14 +814,18 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         workspaces=workspaces,
         birth_service=bridge.birth_service,
         message_delivery=bridge.message_delivery,
+        chrome_home=chrome_home,
     )
     assert b2.hub.allow_fake_ip_webhooks is True
     browser = build_browser_listener(
         host="127.0.0.1",
         port=8280,
         token_digest=_TOKEN_DIGEST,
-        mint_session=lambda: "unused",
+        mint_session=lambda: "fixture-web-session-0000000000000001",
         session_db_path=tmp_path / "sessions.sqlite3",
+        # One name serving the web page and external MCP: a signed-in browser reaches `/mcp`.
+        browser_origins=(_PUBLIC,),
+        external_mcp_issuer_url=_PUBLIC,
     )
     app = build_browser_listener_app(
         browser, {}, mcp_router=router, local_mcp_router=local_router, clock=system_clock()
@@ -842,6 +857,15 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         assert (await tool_call(client, "list_agents", {"query": "305"}))["agents"] == [
             {"uuid": str(AGENT), "alias": 305, "label": None}
         ]
+        async with fake_chrome_daemon(chrome_socket):
+            await assert_chrome_is_this_computer_only(
+                app,
+                client,
+                public_origin=_PUBLIC,
+                bearer={"Authorization": f"Bearer {_TOKEN}"},
+                local_bearer=_LOCAL_AUTH,
+                caller=AGENT,
+            )
 
     async with app.router.lifespan_context(app), mcp_client(app) as client:
         await _exercise_local_sessions(client, bridge, registered)
@@ -849,6 +873,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
 
 
 _LOCAL_AUTH = {"Authorization": f"Bearer {_LOCAL_TOKEN}"}
+_PUBLIC = "https://mini.example.ts.net"
 _SESSIONS = ("00000000-0000-4000-b000-00000000f020", "00000000-0000-4000-a000-00000000f027")
 
 

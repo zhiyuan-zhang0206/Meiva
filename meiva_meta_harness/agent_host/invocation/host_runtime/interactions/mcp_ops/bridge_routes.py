@@ -14,6 +14,7 @@ from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, 
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
 from meiva_meta_harness.browser_http.contracts.routes import BRIDGE_ADMIN_REVOKE
 from meiva_meta_harness.browser_http.external_mcp import (
+    BRIDGED_CHROME_RULE,
     EventHub,
     McpService,
     create_local_mcp_router,
@@ -30,6 +31,7 @@ from ...capabilities.service import HostCapabilityService
 from ...host_db.bridge_contracts import BridgeClaim, BridgeClaimResult, RevokeBridgeBinding
 from ...host_db.bridge_identity import BridgeIdentityError, BridgeIdentityStore
 from ..bridge_daemon.service import HostBridgeProtocol
+from .chrome_tools import SharedChromeTools
 
 type ClaimIdentity = Callable[[BridgeClaim], Awaitable[BridgeClaimResult]]
 
@@ -98,6 +100,7 @@ def session_claims(
                 **binding.model_dump(),
                 "agent_alias": alias_for(agent),
                 "workspace": str(workspace),
+                "instructions": BRIDGED_CHROME_RULE,
             }
         )
 
@@ -131,7 +134,10 @@ def bridge_routes(
     service: HostBridgeProtocol,
     hub: EventHub,
     notify: Callable[[UUID], None],
+    chrome_socket: Path | None = None,
 ) -> APIRouter:
+    """The routes of this computer only; `chrome_socket` adds the shared Chrome to its MCP."""
+
     def changed(agent: UUID) -> None:
         hub.nudge(bridge_hint_key(agent))
         notify(agent)
@@ -146,6 +152,7 @@ def bridge_routes(
         backend,
         tools=local_mcp_tools(capabilities, _claim_tool(claim)),
         require_claimed=require_claimed,
+        local_tools=None if chrome_socket is None else SharedChromeTools(chrome_socket),
     )
     router = APIRouter()
     router.include_router(_admin_router(store, gateway_digest, changed))

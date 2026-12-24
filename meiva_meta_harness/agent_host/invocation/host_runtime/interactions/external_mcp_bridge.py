@@ -20,8 +20,10 @@ from fastapi import APIRouter
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
 from base.api_contracts.identity import try_parse_agent_alias
+from base.host.env.port_table import FIXED_PORTS
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
+from base.paths import chrome_mcp_socket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import PeerDelivery
@@ -288,6 +290,7 @@ def build_external_mcp_router(
     user: UserAccess | None = None,
     workspaces: Mapping[UUID, Path] | None = None,
     claim_alias: Callable[[UUID], Awaitable[int]] | None = None,
+    chrome_home: Path | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter, APIRouter]:
     """The bridge, the router other computers may reach, and the one only this computer may."""
     hub = hub or EventHub(
@@ -374,6 +377,9 @@ def build_external_mcp_router(
                 service=service,
                 hub=hub,
                 notify=bridge._notify_snapshot,
+                chrome_socket=None
+                if chrome_home is None
+                else chrome_mcp_socket(chrome_home, FIXED_PORTS["browser"]),
             )
         )
     return bridge, router, local_router
