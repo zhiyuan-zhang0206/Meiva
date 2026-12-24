@@ -122,8 +122,11 @@ A weekly schedule (plus manual dispatch) runs
 `scripts/audit/branch_protection.py` with the workflow's own token, which reads
 the live branch state and the workflow registry. The script compares them with
 the canonical required-check contract in `scripts/audit/analysis/protection.py`:
-the exact required contexts, enforcement for administrators, and an active
-`ci.yml`.
+the exact required contexts and an active `ci.yml`.
+
+The audit does not check whether the rules also bind administrators
+(`enforce_admins`). They do not: an administrator can merge past the required
+checks. This is the user's decision.
 
 The audit does not check whether a branch must be up to date before it merges
 (`strict`): only an administrator's token can read that setting. If it is turned

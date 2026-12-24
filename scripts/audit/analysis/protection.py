@@ -127,8 +127,9 @@ def _string_set(value: object, location: str) -> frozenset[str]:
 # meiva:note
 # The branch resource (`GET /repos/{repo}/branches/{branch}`) is what a token without administration
 # access can read. It names the required checks and whom they bind: `everyone`, `non_admins`
-# (administrators may merge past them) or `off`. It does not carry the "branch must be up to date"
-# setting, so the audit does not check that one; turning it on only makes merging slower.
+# (administrators may merge past them) or `off`. The user decided that administrators may, so both
+# of the first two pass. The resource does not carry the "branch must be up to date" setting, so
+# the audit does not check that one; turning it on only makes merging slower.
 def _required_check_findings(
     branch_payload: Mapping[str, object], expected: frozenset[str]
 ) -> list[str]:
@@ -148,8 +149,6 @@ def _required_check_findings(
         findings.append("missing required status checks: " + ", ".join(sorted(missing)))
     if extra:
         findings.append("extra required status checks: " + ", ".join(sorted(extra)))
-    if level != "everyone":
-        findings.append("branch protection must enforce rules for administrators")
     return findings
 
 
