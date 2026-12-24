@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 from base.host.system.launchd import write_launchd_plist
 from base.native_process.stop_timing import STOP_UNIT_GRACE_S
@@ -20,7 +19,6 @@ from meiva_meta_harness.host.system.process_supervisor import (
 
 from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe
 
-_log = logging.getLogger(__name__)
 _DEFAULT_POLL_S: Final[float] = 0.25
 # launchd kills a job's process at the unit's `ExitTimeOut`, `STOP_UNIT_GRACE_S` after it asked it to
 # end. The same time again is for launchd to do so and to let go of the job. Only a process that not
@@ -68,12 +66,17 @@ class LaunchdSupervisor:
         *,
         unit_path: Path | None = None,
     ) -> None:
-        self._graceful_restart(
-            service,
-            unit_path=unit_path,
-            graceful_timeout_s=0.0,
-            restart_running=False,
-        )
+        target = _target(service)
+        code, output = self.run_subprocess(["launchctl", "print", target], None)
+        if code != 0 and unit_path is not None:
+            step = ["bootstrap", _domain(service), str(unit_path)]
+        elif code != 0 or parse_launchctl_pid(output) is None:
+            step = ["kickstart", target]
+        else:
+            return
+        code, output = self.run_subprocess(["launchctl", *step], None)
+        if code != 0:
+            raise RuntimeError(f"launchctl {step[0]} failed for {target}: {output.strip()}")
 
     def stop(self, service: ServiceRef) -> None:
         _ = self._unload(service)
@@ -107,20 +110,6 @@ class LaunchdSupervisor:
         if pid is not None and self.run_subprocess(["kill", "-0", str(pid)], None)[0] == 0:
             return True
         return self.run_subprocess(["launchctl", "print", target], None)[0] != _NO_SUCH_SERVICE
-
-    def restart(
-        self,
-        service: ServiceRef,
-        *,
-        timeout_s: float,
-        unit_path: Path | None = None,
-    ) -> None:
-        self._graceful_restart(
-            service,
-            unit_path=unit_path,
-            graceful_timeout_s=timeout_s,
-            restart_running=True,
-        )
 
     def reload(self, unit: UnitSpec) -> int | None:
         """Unload the job, write its definition, and bootstrap it again.
@@ -163,89 +152,6 @@ class LaunchdSupervisor:
         if unit_path is not None:
             unit_path.unlink(missing_ok=True)
         _ = self.run_subprocess(["launchctl", "bootout", _target(service)], None)
-
-    def _query_pid(self, service: ServiceRef) -> int | None:
-        code, output = self.run_subprocess(["launchctl", "print", _target(service)], None)
-        if code != 0:
-            return None
-        return parse_launchctl_pid(output)
-
-    def _graceful_restart(
-        self,
-        service: ServiceRef,
-        *,
-        unit_path: Path | None,
-        graceful_timeout_s: float,
-        restart_running: bool,
-    ) -> None:
-        target = _target(service)
-        code, output = self.run_subprocess(["launchctl", "print", target], None)
-        if code != 0 and unit_path is not None:
-            self._bootstrap_job(target, unit_path)
-            return
-        old_pid = parse_launchctl_pid(output) if code == 0 else None
-        if old_pid is None:
-            self._run_kickstart(target, kill=False)
-            return
-        if not restart_running:
-            return
-        kill_code, kill_output = self.run_subprocess(["launchctl", "kill", "SIGTERM", target], None)
-        if kill_code != 0:
-            _log.warning(
-                "launchctl kill SIGTERM failed for %s (exit=%d): %s",
-                target,
-                kill_code,
-                kill_output.strip(),
-            )
-        outcome = self._await_service_exit(
-            service,
-            old_pid,
-            graceful_timeout_s=graceful_timeout_s,
-        )
-        if outcome == "restarted":
-            return
-        self._run_kickstart(target, kill=outcome == "kickstart_kill")
-
-    def _await_service_exit(
-        self,
-        service: ServiceRef,
-        old_pid: int,
-        *,
-        graceful_timeout_s: float,
-    ) -> Literal["restarted", "kickstart", "kickstart_kill"]:
-        deadline = self.monotonic() + max(0.0, graceful_timeout_s)
-        while True:
-            current_pid = self._query_pid(service)
-            if current_pid is None:
-                return "kickstart"
-            if current_pid != old_pid:
-                return "restarted"
-            if self.monotonic() >= deadline:
-                _log.warning(
-                    "Service %s (pid=%d) did not exit within %.1fs after SIGTERM; "
-                    "falling back to launchctl kickstart -k",
-                    _target(service),
-                    old_pid,
-                    graceful_timeout_s,
-                )
-                return "kickstart_kill"
-            self.sleep(_DEFAULT_POLL_S)
-
-    def _bootstrap_job(self, target: str, plist_path: Path) -> None:
-        domain = target.rsplit("/", 1)[0]
-        code, output = self.run_subprocess(
-            ["launchctl", "bootstrap", domain, str(plist_path)], None
-        )
-        if code != 0:
-            raise RuntimeError(f"launchctl bootstrap failed for {target}: {output.strip()}")
-
-    def _run_kickstart(self, target: str, *, kill: bool) -> None:
-        cmd = (
-            ["launchctl", "kickstart", "-k", target] if kill else ["launchctl", "kickstart", target]
-        )
-        code, output = self.run_subprocess(cmd, None)
-        if code != 0:
-            raise RuntimeError(f"launchctl kickstart failed for {target}: {output.strip()}")
 
 
 def process_release(pid: int, releases_dir: Path, run_subprocess: SubprocessRunner) -> str | None:

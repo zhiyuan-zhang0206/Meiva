@@ -21,7 +21,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
     UnitSpec,
 )
 
-SupervisorAction = Literal["start", "stop", "restart", "reload", "remove"]
+SupervisorAction = Literal["start", "stop", "reload", "remove"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,34 +96,6 @@ class FakeProcessSupervisor:
         old_pid = self.current(service).pid
         self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)
         self.calls.append(SupervisorCall("stop", service, old_pid=old_pid))
-
-    def restart(
-        self,
-        service: ServiceRef,
-        *,
-        timeout_s: float,
-        unit_path: Path | None = None,
-    ) -> None:
-        del timeout_s
-        status = self.current(service)
-        old_pid = status.pid
-        if (
-            status.state in (ServiceState.NOT_LOADED, ServiceState.UNKNOWN)
-            and unit_path is not None
-        ) or old_pid is None:
-            _ = self._start(service, unit_path)
-        else:
-            self._states[service] = ProcessStatus(ServiceState.STOPPED)
-            _ = self._start(service, unit_path)
-        self.calls.append(
-            SupervisorCall(
-                "restart",
-                service,
-                unit_path=unit_path,
-                old_pid=old_pid,
-                pid=self.current(service).pid,
-            )
-        )
 
     def reload(self, unit: UnitSpec) -> int | None:
         service, unit_path = unit.service, unit.path

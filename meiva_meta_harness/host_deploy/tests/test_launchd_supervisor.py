@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import stat
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -92,46 +91,6 @@ def test_launchd_supervisor_status_command_lines() -> None:
     assert status_supervisor.status(_SERVICE) == ProcessStatus(ServiceState.RUNNING, 4242)
 
 
-def test_launchd_supervisor_restart_command_lines() -> None:
-    ticker = _Ticker()
-
-    restart_cmds = _Commands(
-        (0, "\tstate = running\n\tpid = 123\n"),
-        (0, ""),
-        (0, "\tstate = running\n\tpid = 123\n"),
-        (0, "\tstate = not running\n"),
-        (0, ""),
-    )
-    LaunchdSupervisor(restart_cmds, ticker.sleep, ticker.monotonic).restart(
-        _SERVICE, timeout_s=30.0
-    )
-    assert restart_cmds.calls == [
-        ["launchctl", "print", _TARGET],
-        ["launchctl", "kill", "SIGTERM", _TARGET],
-        ["launchctl", "print", _TARGET],
-        ["launchctl", "print", _TARGET],
-        ["launchctl", "kickstart", _TARGET],
-    ]
-    respawn = _Commands(
-        (0, "\tstate = running\n\tpid = 1\n"),
-        (0, ""),
-        (0, "\tstate = running\n\tpid = 2\n"),
-    )
-    LaunchdSupervisor(respawn, ticker.sleep, ticker.monotonic).restart(_SERVICE, timeout_s=1.0)
-    assert respawn.calls[-1] == ["launchctl", "print", _TARGET]
-    timeout = _Commands(
-        (0, "\tstate = running\n\tpid = 1\n"),
-        (0, ""),
-        lambda _args: (0, "\tstate = running\n\tpid = 1\n"),
-        (0, ""),
-        (0, "\tstate = running\n\tpid = 1\n"),
-        (0, ""),
-        (0, ""),
-    )
-    LaunchdSupervisor(timeout, ticker.sleep, ticker.monotonic).restart(_SERVICE, timeout_s=0.0)
-    assert timeout.calls[-1] == ["launchctl", "kickstart", "-k", _TARGET]
-
-
 def test_launchd_supervisor_start_bootstraps_kickstarts_or_keeps_running(
     tmp_path: Path,
 ) -> None:
@@ -216,9 +175,7 @@ def test_launchd_supervisor_stop_reports_errors_and_timeout() -> None:
     assert ticker.value - asked > STOP_UNIT_GRACE_S
 
 
-def test_launchd_supervisor_kickstart_failure_and_restart_timeout_warning(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_launchd_supervisor_start_reports_a_failed_kickstart() -> None:
     ticker = _Ticker()
     kickstart_failure = _Commands(
         (0, "\tstate = not running\n"),
@@ -230,25 +187,6 @@ def test_launchd_supervisor_kickstart_failure_and_restart_timeout_warning(
         ["launchctl", "print", _TARGET],
         ["launchctl", "kickstart", _TARGET],
     ]
-
-    timeout_ticker = _Ticker()
-    timeout_cmds = _Commands(
-        (0, "\tstate = running\n\tpid = 1\n"),
-        (0, ""),
-        lambda _args: (0, "\tstate = running\n\tpid = 1\n"),
-        lambda _args: (0, "\tstate = running\n\tpid = 1\n"),
-        lambda _args: (0, "\tstate = running\n\tpid = 1\n"),
-        (0, ""),
-    )
-    with caplog.at_level(logging.WARNING):
-        LaunchdSupervisor(timeout_cmds, timeout_ticker.sleep, timeout_ticker.monotonic).restart(
-            _SERVICE, timeout_s=0.5
-        )
-    assert timeout_ticker.sleeps == [0.25, 0.25]
-    assert any(
-        "falling back to launchctl kickstart -k" in record.message for record in caplog.records
-    )
-    assert timeout_cmds.calls[-1] == ["launchctl", "kickstart", "-k", _TARGET]
 
 
 def test_launchd_supervisor_stop_reload_and_remove_command_lines(tmp_path: Path) -> None:

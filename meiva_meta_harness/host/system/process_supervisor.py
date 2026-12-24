@@ -1,6 +1,6 @@
 """`ProcessSupervisor`: the port that installs and controls supervised host services.
 
-A component that writes a service definition or starts, stops, restarts, queries or removes a
+A component that writes a service definition or starts, stops, reloads, queries or removes a
 supervised service takes `supervisor: ProcessSupervisor` as a required argument. The composition
 root passes the host's implementation (`LaunchdSupervisor` on macOS today); a test passes
 `FakeProcessSupervisor` from `meiva_meta_harness/host/system/tests/fake_process_supervisor.py`.
@@ -78,16 +78,6 @@ class ProcessSupervisor(Protocol):
         The service manager kills a process that does not end by itself, so how long this can take
         is for the implementation to know. A process that is left even then raises `TimeoutError`.
         """
-        ...
-
-    def restart(
-        self,
-        service: ServiceRef,
-        *,
-        timeout_s: float,
-        unit_path: Path | None = None,
-    ) -> None:
-        """Gracefully restart `service`, bootstrapping from `unit_path` when it is not loaded."""
         ...
 
     def reload(self, unit: UnitSpec) -> int | None:
