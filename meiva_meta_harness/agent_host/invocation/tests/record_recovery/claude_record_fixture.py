@@ -177,7 +177,7 @@ async def recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozens
     """What a lane does first: settle what the previous Host left, and then show what is missing."""
     driver = record_driver(writes, config)
     undecided = await driver.startup(AGENT)
-    _ = await driver.catch_up(AGENT)
+    _ = await driver.catch_up(AGENT, lambda: False)
     return undecided
 
 

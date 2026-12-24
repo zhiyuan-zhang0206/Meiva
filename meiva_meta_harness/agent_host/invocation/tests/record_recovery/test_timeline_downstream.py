@@ -31,6 +31,7 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import CommittedTurn, TurnRef
 from base.api_contracts.harness.values import work_item_id
 from base.clock.tests.fakes import system_clock
+from base.lm.harness.protocol import HarnessSession
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
@@ -38,8 +39,12 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     scan_external_record,
 )
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+    RecordDrain,
+    Terminal,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.stop_fixture import (
@@ -131,6 +136,10 @@ def _not_shown_text(writes: HostLocalWrites) -> str:
     [note] = [row for row in _rows(writes) if row.source == "status:failed"]
     assert note.item_id.endswith(":not-shown")
     return note.payload
+
+
+def _nobody_publishes() -> bool:
+    return False
 
 
 class _Lane:
@@ -558,7 +567,7 @@ async def test_a_turn_is_shown_from_the_record_of_the_harness_that_ran_it(tmp_pa
     driver.meiva = MeivaHarnessSessions(
         lambda _agent: meiva, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    _ = await driver.catch_up(AGENT)
+    _ = await driver.catch_up(AGENT, _nobody_publishes)
 
     assert (said(writes), _not_shown(writes)) == (["from the Meiva Harness"], [])
 
@@ -653,20 +662,51 @@ async def test_a_running_reply_keeps_its_revision_while_an_older_turn_is_missing
     at = record_time().isoformat()
     turn = OpenTurn("claude_code", None, "running", at, at)
     await lane.open_turn(AGENT, turn)
-    assert await driver.catch_up(AGENT)
+    assert await driver.catch_up(AGENT, _nobody_publishes)
     assert said(writes) == ["First"]
 
     live = await lane.open_reply(AGENT, "live", turn_id="running", harness=Harness.CLAUDE_CODE)
     assert live is not None
     # A record that is read meanwhile can already close the turn on whose reply text still comes.
     await lane.end_turn(AGENT, "running")
-    assert await driver.catch_up(AGENT)
+    assert await driver.catch_up(AGENT, lambda: True)
     assert [row for row in _rows(writes) if row.item_id == "live"] == [live]
 
-    _ = await lane.close_steps(AGENT, None)
-    assert await driver.catch_up(AGENT)
+    assert await driver.catch_up(AGENT, _nobody_publishes)
     assert said(writes)[:2] == ["First", "First reply"]
-    assert not await driver.catch_up(AGENT)
+    assert not await driver.catch_up(AGENT, _nobody_publishes)
+
+
+async def test_a_row_that_nobody_publishes_any_more_holds_nothing_up(tmp_path: Path) -> None:
+    """The draft of a reply stayed open: its turn could not be shown and its steps not closed."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    first_id, key = accept_batch(writes, from_user("First"))
+    lane = LaneRecords(writes, record_time)
+    left = await lane.open_reply(AGENT, "left", turn_id="ended", harness=Harness.CLAUDE_CODE)
+    assert left is not None
+    write_turn(record_path(config), key, "First")
+    driver = record_driver(writes, config)
+    for on in ("INSERT", "UPDATE"):
+        _refuse(writes, "1", on=on)
+    _ = await driver.startup(AGENT)
+    with pytest.raises(IntegrityError, match="the timeline is refused"):
+        _ = await lane.close_steps(AGENT, None)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert is_settled(conn, first_id)
+    # It cannot be closed yet, which is no error either.
+    assert await driver.catch_up(AGENT, _nobody_publishes)
+    for on in ("INSERT", "UPDATE"):
+        _accept_writes(writes, on=on)
+
+    assert await driver.catch_up(AGENT, lambda: True)
+    assert [row for row in _rows(writes) if row.item_id == "left"] == [left]
+    assert await driver.catch_up(AGENT, _nobody_publishes)
+    # The draft stands where it was opened, before the reply that is only shown now.
+    assert said(writes) == ["First", "", "First reply"]
+    [closed] = [row for row in _rows(writes) if row.item_id == "left"]
+    assert closed.status is TimelineItemStatus.INTERRUPTED
+    assert not await driver.catch_up(AGENT, _nobody_publishes)
 
 
 async def test_a_turn_is_settled_while_the_record_of_an_older_one_is_read(tmp_path: Path) -> None:
@@ -680,7 +720,7 @@ async def test_a_turn_is_settled_while_the_record_of_an_older_one_is_read(tmp_pa
         return profile_for(agent, harness)
 
     driver.profile_for = slow
-    late = asyncio.create_task(driver.catch_up(AGENT))
+    late = asyncio.create_task(driver.catch_up(AGENT, _nobody_publishes))
     try:
         assert await asyncio.to_thread(reading.wait, 5)
         later_id, later = accept_batch(writes, from_user("Later"))
@@ -701,10 +741,11 @@ class _HangingCatchUp(OrderDriver):
     def __init__(self, session: GapSession) -> None:
         super().__init__(session)
         self.begun = 0
+        self.publishing: Callable[[], bool] = _nobody_publishes
 
     @override
-    async def catch_up(self, agent: UUID) -> bool:
-        self.begun += 1
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        self.begun, self.publishing = self.begun + 1, publishing
         await asyncio.Event().wait()
         return True
 
@@ -717,8 +758,11 @@ async def test_a_lane_never_waits_for_its_timeline_to_catch_up(tmp_path: Path) -
     worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))
     try:
         await wait_for(lambda: driver.begun == 1, "The timeline did not begin to catch up")
+        assert not driver.publishing()
         _ = accept(writes, "go", InboxDelivery.STEER)
         await wait_for(lambda: bool(session.delivered_keys), "The turn waited")
+        await session.confirm_in_context(_TURN, session.delivered_keys)
+        await wait_for(driver.publishing, "The timeline does not learn of the running turn")
         # What a switch of the harness waits for.
         await asyncio.wait_for(service.quiesce(AGENT), 5)
     finally:
@@ -728,19 +772,36 @@ async def test_a_lane_never_waits_for_its_timeline_to_catch_up(tmp_path: Path) -
     assert driver.begun == 1
 
 
-async def test_a_lane_catches_up_after_each_turn_and_not_during_one(tmp_path: Path) -> None:
-    looks: list[bool] = []
+async def test_a_lane_catches_up_once_the_record_of_a_turn_is_projected(tmp_path: Path) -> None:
+    """Until then the rows that the turn left open are still its own."""
+    seen: list[tuple[str, bool]] = []
 
     class _Looks(OrderDriver):
         @override
-        async def catch_up(self, agent: UUID) -> bool:
-            looks.append(lane.service.busy(agent))
+        async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+            seen.append(("look", lane.service.busy(agent) or publishing()))
             return False
+
+        @override
+        async def project(
+            self,
+            agent: UUID,
+            session: HarnessSession,
+            *,
+            writer_alive: bool,
+            terminal: Terminal | None,
+            submitted: tuple[HarnessTurn, ...],
+        ) -> RecordDrain:
+            await asyncio.sleep(0.05)
+            seen.append(("project", lane.service._lane(agent).publishing))
+            return await super().project(
+                agent, session, writer_alive=writer_alive, terminal=terminal, submitted=submitted
+            )
 
     lane = _Lane(tmp_path.resolve(), _Looks)
     await lane.run(
         ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
         TurnFaulted(turn_id=_TURN, error="ended"),
-        until=lambda: len(looks) > 1,
+        until=lambda: ("look", False) in seen,
     )
-    assert not any(looks)
+    assert seen[:2] == [("project", True), ("look", False)]

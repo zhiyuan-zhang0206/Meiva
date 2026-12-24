@@ -79,14 +79,16 @@ what it holds or on whether it can be written
 - **Catching up.** The lane looks for unpublished turns after it started, after each turn and when a
   session ends, on a task of its own that nothing waits for. It reads such a turn again from the
   record of the harness that ran it, which need not be the current one. It writes the rows where the
-  note is, in one short transaction, and only while no turn runs and no row grows (`turn_runs`):
-  rows that move get a new `rev`, and a running reply appends to the one it has. Writing the same rows again changes
-  no `rev`. Clients get the rows as any other change after their last `rev`. The note then gets the
+  note is, in one short transaction, and only while no turn runs and the lane adds to no row
+  (`AgentLane.publishing`): rows that move get a new `rev`, and a running reply appends to the one it
+  has. A row that is still open then was left over, and is closed first. Writing the same rows again
+  changes no `rev`. Clients get the rows as any other change after their last `rev`. The note then gets the
   source `now_shown`, which clients hide, because the change feed cannot remove a row.
 - **Attached sessions.** The Bridge's events follow the same rule: the turn, the receipt of an input
   and the status are recorded or refused with a 409, and an item that the timeline refuses is
-  accepted and noted. `last_turn_id` names the first turn of the session that the Host recorded, and
-  a Bridge that starts sends everything from there again.
+  accepted and noted. `read_from_turn_id` names the first turn of the session that the Host
+  recorded, and a Bridge that starts sends everything from there again. An item says which one it
+  `follows` in the record, and a new row goes there, whatever its time and whenever it arrives.
 - **Live steps.** [`LiveTimeline`](../host_runtime/serve/live_timeline.py) shows a running turn. None
   of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
   itself records the open turn.

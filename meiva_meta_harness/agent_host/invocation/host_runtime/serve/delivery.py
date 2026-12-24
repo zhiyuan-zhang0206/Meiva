@@ -618,14 +618,15 @@ class DeliveryService(SessionEvents):
     # turn asks for it again.
     def _start_catch_up(self, agent: UUID, state: AgentLane) -> None:
         running = state.catch_up is not None and not state.catch_up.done()
-        if state.unshown and not running and not state.busy and not self._blocked():
+        idle = not state.busy and not state.publishing
+        if state.unshown and not running and idle and not self._blocked():
             state.unshown = False
             state.catch_up = state.task_group.create_task(self._catch_up(agent, state))
 
     async def _catch_up(self, agent: UUID, state: AgentLane) -> None:
         lacked = False
         try:
-            lacked = await self._driver.catch_up(agent)
+            lacked = await self._driver.catch_up(agent, lambda: state.publishing)
         except Exception:
             logger.opt(exception=True).error("The timeline of agent {} did not catch up", agent)
         if lacked:

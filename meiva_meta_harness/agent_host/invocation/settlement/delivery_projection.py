@@ -16,7 +16,6 @@ from sqlite3 import Connection
 
 from base.agents.messages.reply_intent import invalid_reply_text
 from base.api_contracts.harness.values import TimelineItem
-from base.host.boundary.untyped import object_of
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -56,6 +55,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 )
 from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
     NotShown,
+    has_open_row,
     missing_place,
     note_missing,
     note_shown,
@@ -265,18 +265,6 @@ def show_turn(
     return shown if evidence.invalid_visibility else mark_published(conn, shown)
 
 
-def turn_runs(conn: Connection) -> bool:
-    """Whether a turn runs or a row still grows.
-
-    Whoever watches such a row appends to the revision they have, so no other row may move it."""
-    # The first condition is the one of `idx_timeline_items_active`.
-    growing = conn.execute(
-        "SELECT 1 FROM timeline_items "
-        "WHERE status IN ('pending', 'streaming') AND status = 'streaming' LIMIT 1"
-    )
-    return read_open_turn(conn) is not None or object_of(growing.fetchone) is not None
-
-
 def _missing_id(turn: ProjectedTurn) -> str:
     return f"turn:{turn.turn_key}"
 
@@ -298,8 +286,10 @@ def _write_rows(
     later = later_turn_place(conn, turn.turn_key, turn.ended_at)
     places = (later, missing_place(conn, _missing_id(turn)))
     place = min((seq for seq in places if seq is not None), default=None)
-    if place is not None and turn_runs(conn):
-        return NotShown()  # Room for the rows of a past turn is made between two turns.
+    if place is not None and (read_open_turn(conn) is not None or has_open_row(conn)):
+        # Whoever watches a row grow appends to the revision they have, so nothing may move it. A
+        # row that only looks open is closed between two turns, and this turn is shown then too.
+        return NotShown()
     place = write_input_rows(conn, turn, read_projected_turn_inputs(conn, turn.turn_key), place)
     if place is not None:
         # One row for each step, and one more for a reply that is no step or for the status note.
@@ -330,6 +320,5 @@ __all__ = [
     "observed_turn",
     "plan_turn_evidence",
     "show_turn",
-    "turn_runs",
     "write_projection",
 ]

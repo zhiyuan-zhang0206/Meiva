@@ -41,13 +41,13 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     observed_turn,
     plan_turn_evidence,
     show_turn,
-    turn_runs,
     write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     delivered_members,
     resolve_members,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import read_open_turn
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     has_later_turn,
     mark_published,
@@ -61,7 +61,11 @@ from meiva_meta_harness.agent_host.invocation.settlement.settled_input import (
     settled_inputs_shown_as_waiting,
     show_settled_inputs,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import NotShown
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
+    NotShown,
+    close_open_rows,
+    has_open_row,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import record_projection_gap
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -233,18 +237,25 @@ def _commit_projection(
 
 
 @contextmanager
-def _between_turns(writes: HostLocalWrites, agent: UUID) -> Generator[Connection | None]:
-    """A write transaction for rows of the past, or None while a turn runs."""
+def _between_turns(
+    writes: HostLocalWrites, agent: UUID, publishing: Callable[[], bool]
+) -> Generator[Connection | None]:
+    """A write transaction for rows of the past, or None while a turn runs.
+
+    The row of a turn that begins meanwhile is only written after this transaction."""
     with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
-        yield conn if hosted.runner is Runner.HOST and not turn_runs(conn) else None
+        between = hosted.runner is Runner.HOST and not publishing() and read_open_turn(conn) is None
+        yield conn if between else None
 
 
 def _unshown(writes: HostLocalWrites, agent: UUID) -> tuple[bool, tuple[ProjectedTurn, ...]]:
-    """Whether settled inputs are shown as waiting, and the turns with something to publish."""
+    """Whether a row shows as open or waiting what may be over, and the turns with something to
+    publish."""
     with writes.local_turn_transaction(agent, write=False) as (conn, hosted):
         if hosted.runner is not Runner.HOST:
             return False, ()
-        return bool(settled_inputs_shown_as_waiting(conn)), unpublished_turns(conn)
+        unfinished = has_open_row(conn) or bool(settled_inputs_shown_as_waiting(conn))
+        return unfinished, unpublished_turns(conn)
 
 
 def _publish_late(
@@ -253,9 +264,10 @@ def _publish_late(
     now: datetime,
     turn: ProjectedTurn,
     evidence: TurnEvidencePlan,
+    publishing: Callable[[], bool],
 ) -> bool:
     """Show one turn from evidence read before; False when a turn runs meanwhile."""
-    with _between_turns(writes, agent) as conn:
+    with _between_turns(writes, agent, publishing) as conn:
         if conn is None:
             return False
         current = read_projected_turn(conn, turn.turn_key)
@@ -272,28 +284,32 @@ async def catch_up_timeline(
     clock: Clock,
     agent: UUID,
     evidence_of: Callable[[ProjectedTurn, Callable[[], tuple[str, ...]]], TurnEvidencePlan],
+    publishing: Callable[[], bool],
 ) -> bool:
     """Publish what the recorded turns still lack; whether there was anything.
 
     Reading a record can be slow, so it holds no transaction. Only the short write needs the time
     between two turns: when the next one has begun, the rest waits until that ends. What is refused
     again stays recorded as lacking, so this can run any number of times."""
-    waiting, turns = await asyncio.to_thread(_unshown, writes, agent)
+    unfinished, turns = await asyncio.to_thread(_unshown, writes, agent)
     now = clock.now()
 
-    def show_inputs() -> None:
-        with _between_turns(writes, agent) as conn:
+    def finish_rows() -> None:
+        with _between_turns(writes, agent, publishing) as conn:
             if conn is not None:
+                close_open_rows(conn)
                 show_settled_inputs(conn, now)
 
-    if waiting:
-        await asyncio.to_thread(show_inputs)
+    if unfinished:
+        await asyncio.to_thread(finish_rows)
     for turn in turns:
         read = partial(evidence_of, turn, partial(_input_keys, writes, agent))
         evidence = await asyncio.to_thread(plan_turn_evidence, turn, read)
-        if not await asyncio.to_thread(_publish_late, writes, agent, now, turn, evidence):
+        if not await asyncio.to_thread(
+            _publish_late, writes, agent, now, turn, evidence, publishing
+        ):
             break
-    return waiting or bool(turns)
+    return unfinished or bool(turns)
 
 
 def _input_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...]:

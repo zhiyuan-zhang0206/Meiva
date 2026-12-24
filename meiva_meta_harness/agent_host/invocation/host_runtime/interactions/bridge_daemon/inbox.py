@@ -181,7 +181,7 @@ def read_inbox_page(conn: Connection, body: BridgePull, lookup: SenderLookup | N
     return BridgePage(
         items=items,
         next_cursor=items[-1].inbox_id if len(ids) > body.limit else None,
-        last_turn_id=turn_to_read_from(conn, body),
+        read_from_turn_id=turn_to_read_from(conn, body),
     )
 
 

@@ -110,7 +110,7 @@ class BridgePage(BridgeWire):
     next_cursor: PositiveSeq | None
     # Where a restarted Bridge reads again: the first provider turn of its session that the Host
     # recorded. No later one is safe, as the timeline may lack an item without a trace.
-    last_turn_id: NativeKey | None = None
+    read_from_turn_id: NativeKey | None = None
 
 
 class BridgeAck(BridgeBinding):
@@ -128,13 +128,27 @@ class BridgeArp(BridgeWire):
     event: TaggedArpEvent
 
 
+class BridgeItemRef(BridgeWire):
+    provider_turn_id: NativeKey
+    provider_item_id: NativeKey
+
+
 class BridgeProjection(BridgeWire):
     kind: Literal["projection"] = "projection"
     provider_turn_id: NativeKey
     provider_item_id: NativeKey
+    # The item before this one in the record, or None for the first that the Bridge read. The Host
+    # places an item by it: updates of earlier items arrive in between, and times can be equal.
+    follows: BridgeItemRef | None
     item: TimelineItem
     # The id that the CLI's record carries for a user message: what the Host matches an Inbox row by.
     input_key: NativeKey | None = Field(default=None, exclude_if=_unset)
+
+    @property
+    def ref(self) -> BridgeItemRef:
+        return BridgeItemRef(
+            provider_turn_id=self.provider_turn_id, provider_item_id=self.provider_item_id
+        )
 
 
 type BackgroundItemKind = Literal["command", "agent", "turn", "cron", "wakeup", "schedule"]

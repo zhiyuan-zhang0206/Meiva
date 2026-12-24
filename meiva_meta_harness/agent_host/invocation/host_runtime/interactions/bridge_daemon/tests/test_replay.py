@@ -24,6 +24,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
     apply_events,
     turn_to_read_from,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.tests.record_order_fixture import (
+    in_order,
+)
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -70,10 +73,11 @@ def _records(writes: HostLocalWrites) -> dict[str, list[object]]:
         }
 
 
-def _item(item_id: str, kind: str, **fields: object) -> BridgeProjection:
+def _item(item_id: str, kind: str, *, turn: str = "t1", **fields: object) -> BridgeProjection:
     return BridgeProjection(
-        provider_turn_id="t1",
+        provider_turn_id=turn,
         provider_item_id=item_id,
+        follows=None,
         item=TimelineItem.model_validate(
             {"item_id": item_id, "kind": kind, "payload": item_id, **fields}
         ),
@@ -159,11 +163,16 @@ def _refuse(writes: HostLocalWrites, table: str, condition: str, *, on: str = "I
         )
 
 
-def _apply(writes: HostLocalWrites, *batch: BridgePayload) -> str | None:
+def _send(writes: HostLocalWrites, *batch: BridgePayload) -> str | None:
     """Apply a batch; the turn that a Bridge would read from after it."""
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         apply_events(conn, _SCOPE, batch)
         return turn_to_read_from(conn, _SCOPE)
+
+
+def _apply(writes: HostLocalWrites, *record: BridgePayload) -> str | None:
+    """Send a record as a Bridge does that reads it from the start."""
+    return _send(writes, *in_order(record))
 
 
 def _accept_writes(writes: HostLocalWrites) -> None:
@@ -171,7 +180,7 @@ def _accept_writes(writes: HostLocalWrites) -> None:
         _ = conn.execute("DROP TRIGGER refused")
 
 
-def _shown(writes: HostLocalWrites) -> list[object]:
+def _shown(writes: HostLocalWrites) -> list[tuple[str, str]]:
     """The rows in order, without the notes that clients hide."""
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         return conn.execute(
@@ -189,7 +198,7 @@ def test_an_item_the_timeline_refuses_holds_up_nothing_and_is_shown_by_a_replay(
 ) -> None:
     writes = _writes(tmp_path)
     first = [_STARTED, _item("thought", "reasoning"), _item("reply", "assistant_message")]
-    later = _item("later", "assistant_message").model_copy(update={"provider_turn_id": "t2"})
+    later = _item("later", "assistant_message", turn="t2")
     _refuse(writes, "timeline_items", "NEW.kind = 'reasoning'")
 
     _ = _apply(writes, *first, _COMPLETED)
@@ -226,9 +235,7 @@ def test_an_item_is_shown_by_a_replay_when_not_even_its_note_could_be_written(
         _item("reply", "assistant_message", created_at="2026-12-21T10:01:00+00:00"),
         _COMPLETED,
     ]
-    later = _item("later", "assistant_message", created_at="2026-12-21T10:02:00+00:00").model_copy(
-        update={"provider_turn_id": "t2"}
-    )
+    later = _item("later", "assistant_message", turn="t2", created_at="2026-12-21T10:02:00+00:00")
     _refuse(writes, "timeline_items", "NEW.item_id LIKE '%:t1:%'")
     assert _apply(writes, *first, later) == "t1"
     assert _shown(writes) == [("later", "completed")]
@@ -240,6 +247,146 @@ def test_an_item_is_shown_by_a_replay_when_not_even_its_note_could_be_written(
         ("reply", "completed"),
         ("later", "completed"),
     ]
+
+
+_TIMES = {
+    "in order": ("10:00", "10:01", "10:02", "10:03", "10:04"),
+    "equal": ("10:00", "10:00", "10:00", "10:00", "10:00"),
+    "missing": (None, None, None, None, None),
+}
+
+
+@pytest.mark.parametrize("times", _TIMES.values(), ids=_TIMES)
+@pytest.mark.parametrize("lacking", ["asked", "thought", "reply"])
+def test_a_replayed_item_goes_where_the_record_has_it(
+    tmp_path: Path, lacking: str, times: tuple[str | None, ...]
+) -> None:
+    """Not even a note says that it is missing. The order of the record places it, not its time."""
+    writes = _writes(tmp_path)
+    at = [None if time is None else f"2026-12-21T{time}:00+00:00" for time in times]
+    first = [
+        _STARTED,
+        _item("asked", "user_message", created_at=at[0]),
+        _item("thought", "reasoning", created_at=at[1]),
+        _item("reply", "assistant_message", created_at=at[2]),
+        _COMPLETED,
+    ]
+    later = [
+        _item("later", "assistant_message", turn="t2", created_at=at[3]),
+        _item("last", "assistant_message", turn="t3", created_at=at[4]),
+    ]
+    names = ("asked", "thought", "reply", "later", "last")
+    _refuse(writes, "timeline_items", f"NEW.item_id LIKE '%:t1:{lacking}%'")
+    _ = _apply(writes, *first, *later)
+    assert _shown(writes) == [(name, "completed") for name in names if name != lacking]
+
+    _accept_writes(writes)
+    _ = _apply(writes, *first, *later)
+    assert _shown(writes) == [(name, "completed") for name in names]
+    once = _records(writes)
+    _ = _apply(writes, *first, *later)
+    assert _records(writes) == once
+
+
+def test_a_turn_that_is_first_read_after_later_ones_goes_before_them(tmp_path: Path) -> None:
+    """A newer release can read a kind of turn that an older one passed over."""
+    writes = _writes(tmp_path)
+    earlier, *later = [
+        _item(name, "assistant_message", turn=turn, created_at=f"2026-12-21T10:0{turn[1]}:00+00:00")
+        for name, turn in (("earlier", "t1"), ("later", "t2"), ("last", "t3"))
+    ]
+    _ = _apply(writes, *later)
+    _ = _apply(writes, earlier, *later)
+    assert [payload for payload, _status in _shown(writes)] == ["earlier", "later", "last"]
+
+
+def test_an_item_that_is_refused_again_does_not_misplace_the_next(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    record = [
+        _item(name, kind)
+        for name, kind in (
+            ("asked", "user_message"),
+            ("thought", "reasoning"),
+            ("aside", "assistant_message"),
+            ("reply", "assistant_message"),
+        )
+    ]
+    _refuse(writes, "timeline_items", "NEW.item_id GLOB '*:t1:thought*' OR NEW.payload = 'aside'")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute(
+            "CREATE TRIGGER no_note BEFORE INSERT ON timeline_items "
+            "WHEN NEW.item_id GLOB '*:not-shown' BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+    _ = _apply(writes, *record)
+    assert _shown(writes) == [("asked", "completed"), ("reply", "completed")]
+
+    _accept_writes(writes)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("DROP TRIGGER no_note")
+    _refuse(writes, "timeline_items", "NEW.kind = 'reasoning'")
+    _ = _apply(writes, *record)
+    assert _shown(writes) == [
+        ("asked", "completed"),
+        (_MISSING, "interrupted"),
+        ("aside", "completed"),
+        ("reply", "completed"),
+    ]
+
+
+def test_an_update_of_an_earlier_step_does_not_place_a_new_one(tmp_path: Path) -> None:
+    """Two calls run at once: the first ends after the second began, maybe in the same batch."""
+    writes = _writes(tmp_path)
+    running, second = in_order(
+        [
+            _item("first", "tool_call_output", activity_pending=True),
+            _item("second", "tool_call_output", activity_pending=True),
+        ]
+    )
+    _ = _send(writes, running)
+    _ = _send(writes, second, _item("first", "tool_call_output"))
+    assert _shown(writes) == [("first", "completed"), ("second", "streaming")]
+
+
+def test_an_input_that_is_joined_by_a_replay_stands_before_its_reply(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    receipt = writes.accept(
+        InboundRequest(AGENT, OriginPrincipal("user"), OperationKey("op"), InboxKind.USER, "hi")
+    ).receipt
+    # It waited while an earlier turn still ran.
+    record = [
+        _item("before", "assistant_message", turn="t0"),
+        _item("input", "user_message").model_copy(update={"input_key": receipt.inbox_operation_id}),
+        _item("reply", "assistant_message"),
+    ]
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for on in ("UPDATE", "INSERT"):
+            _ = conn.execute(
+                f"CREATE TRIGGER refused_{on} BEFORE {on} ON timeline_items "
+                "WHEN NEW.inbox_id IS NOT NULL OR NEW.item_id GLOB '*:not-shown' "
+                "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            )
+    _ = _apply(writes, *record)
+    assert _shown(writes) == [("hi", "pending"), ("before", "completed"), ("reply", "completed")]
+
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for on in ("UPDATE", "INSERT"):
+            _ = conn.execute(f"DROP TRIGGER refused_{on}")
+    _ = _apply(writes, *record)
+    assert _shown(writes) == [("before", "completed"), ("hi", "completed"), ("reply", "completed")]
+
+
+def test_a_new_turn_goes_to_the_end_when_the_session_was_away(tmp_path: Path) -> None:
+    """Another session worked for the Agent in between."""
+    writes = _writes(tmp_path)
+    before, after = in_order(
+        [_item("before", "assistant_message"), _item("after", "assistant_message", turn="t3")]
+    )
+    _ = _send(writes, before)
+    other = _SCOPE.model_copy(update={"native_session_id": "thread-2", "binding_id": "b" * 32})
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        apply_events(conn, other, [_item("between", "assistant_message", turn="t2")])
+    _ = _send(writes, after)
+    assert [payload for payload, _status in _shown(writes)] == ["before", "between", "after"]
 
 
 def test_a_bridge_reads_only_the_turns_of_its_own_session(tmp_path: Path) -> None:

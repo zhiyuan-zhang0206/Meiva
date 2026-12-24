@@ -19,6 +19,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemStatus,
     TimelineItemV4,
 )
+from base.host.boundary.untyped import object_of
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
@@ -70,6 +71,23 @@ def has_final_row(conn: Connection, item_id: str) -> bool:
     )
 
 
+def has_open_row(conn: Connection) -> bool:
+    """Whether a row shows a step or a reply that still runs."""
+    # The first condition is the one of `idx_timeline_items_active`.
+    found = conn.execute(
+        "SELECT 1 FROM timeline_items "
+        "WHERE status IN ('pending', 'streaming') AND status = 'streaming' LIMIT 1"
+    )
+    return object_of(found.fetchone) is not None
+
+
+def close_open_rows(conn: Connection) -> None:
+    """Close the rows that a turn left open, for a caller who knows that no turn runs."""
+    _ = show(
+        conn, "that steps are over", lambda: _STORE.interrupt_streaming(conn, running_turn=None)
+    )
+
+
 def show_step(conn: Connection, item: TimelineItemWrite) -> TimelineItemV4 | None:
     """Write a step of the running turn. None when its row is already final, or when the timeline
     refuses it: the record shows it when the turn has completed."""
@@ -110,13 +128,17 @@ def note_missing(
     *,
     turn_id: str | None = None,
     created_at: str | None = None,
+    place: Callable[[], int | None] = lambda: None,
 ) -> None:
-    """Say on the timeline that something is missing here, once for each `missing_id`."""
+    """Say on the timeline that something is missing here, once for each `missing_id`.
+
+    A new note goes directly before the row at `place`, or to the end."""
 
     def write() -> None:
         existing = _STORE.get_item(conn, _note_id(missing_id))
         if existing is not None and existing.source == _NOT_SHOWN:
             return
+        before = None if existing is not None else place()
         _ = _STORE.upsert_item(
             conn,
             TimelineItemWrite(
@@ -131,6 +153,7 @@ def note_missing(
                 payload=text,
                 created_at=created_at,
             ),
+            before_seq=None if before is None else _STORE.make_room(conn, before, 1),
         )
 
     _ = show(conn, f"the note that {missing_id} is missing", write)

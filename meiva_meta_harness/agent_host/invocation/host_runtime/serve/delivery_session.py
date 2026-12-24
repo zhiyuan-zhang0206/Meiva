@@ -58,9 +58,11 @@ class SessionDriver(Protocol):
         """Read the record again for inputs that it could not decide about. No session is open."""
         ...
 
-    async def catch_up(self, agent: UUID) -> bool:
-        """Show what the timeline of `agent` lacks, as far as no turn runs; whether it lacked
-        anything. Nothing may wait for this."""
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        """Show what the timeline of `agent` lacks; whether it lacked anything.
+
+        It changes no row while a turn runs or `publishing` says that the lane still adds to one.
+        Nothing may wait for this."""
         ...
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession: ...
@@ -258,6 +260,13 @@ class AgentLane:
     @property
     def busy(self) -> bool:
         return self.active is not None or self.opening is not None or self.compacting
+
+    @property
+    def publishing(self) -> bool:
+        """Whether an open row on the timeline can still grow: its turn runs, or has ended and its
+        record is not projected yet. An open row without this was left over."""
+        projecting = self.projection is not None and not self.projection.done()
+        return self.active is not None or bool(self.terminals) or projecting
 
     def turn_to_stop(self, selection: str | None) -> StoppedTurn | None:
         """What a stop of `selection` stops; None when that turn is over."""

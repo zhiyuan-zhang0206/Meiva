@@ -162,7 +162,7 @@ items on a session that is not running repeats the status, which closes a turn
 that began and ended between two sweeps.
 
 A first connection reads the newest turn. After a restart the Bridge pages the
-history back to the turn that the Inbox pull reports as `last_turn_id`, and
+history back to the turn that the Inbox pull reports as `read_from_turn_id`, and
 resends from there under the same turn and item IDs. That is the first turn of this
 session that the Host recorded. What the Host shows already does not change.
 

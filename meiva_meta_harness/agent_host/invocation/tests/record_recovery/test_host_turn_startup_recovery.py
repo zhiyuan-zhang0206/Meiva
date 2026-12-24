@@ -259,8 +259,8 @@ class _RecordReadingDriver(ScriptedDriver):
         return await self.reader.startup(agent)
 
     @override
-    async def catch_up(self, agent: UUID) -> bool:
-        return await self.reader.catch_up(agent)
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        return await self.reader.catch_up(agent, publishing)
 
     @override
     async def decide(self, agent: UUID, undecided: frozenset[int]) -> RecordDrain:

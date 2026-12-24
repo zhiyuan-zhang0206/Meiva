@@ -342,11 +342,13 @@ class HostDrivers:
             analyses=analyses,
         )
 
-    async def catch_up(self, agent: UUID) -> bool:
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
         async with self._catching_up:
             analyses = RecordAnalysisBatch(self.readings.load)
             evidence_of = partial(self._evidence_of, agent, analyses)
-            return await catch_up_timeline(self.writes, self.harness.clock, agent, evidence_of)
+            return await catch_up_timeline(
+                self.writes, self.harness.clock, agent, evidence_of, publishing
+            )
 
     def _evidence_of(
         self,
