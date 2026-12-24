@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from base.native_process.loaded_commit import LoadedCommit
@@ -24,7 +25,7 @@ from meiva_meta_harness.host_deploy import (
 )
 
 from .app import build_server
-from .config import load_root_config
+from .config import LiveConfig, load_root_config
 from .lifecycle import RootEffects
 
 
@@ -55,7 +56,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.host_home is None
         else args.host_home
     ).resolve()
-    config = load_root_config(resolved_host, user_home=resolved_user)
+    read_config = partial(load_root_config, resolved_host, user_home=resolved_user)
+    config = read_config()
     supervisor = select_deployment(
         platform=Platform.current().system,
         run_subprocess=default_run_subprocess,
@@ -74,7 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sleep=time.sleep,
     )
     server = build_server(
-        config,
+        LiveConfig(config, read_config),
         effects=effects,
         root_pid=os.getpid(),
         root_sha=LoadedCommit.capture().sha,

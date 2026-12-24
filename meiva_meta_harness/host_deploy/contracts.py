@@ -14,8 +14,6 @@ from base.api_contracts.host.health import HostHealth
 from base.host.env.process_lifecycle import DeployOperation
 from meiva_meta_harness.host.host_bootstrap import host_config_path
 
-from .config import LocalDeployConfig
-
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -118,32 +116,6 @@ class PruneResult:
     removed: tuple[str, ...]
     protected: tuple[str, ...]
     dry_run: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ActivateSpec:
-    """One unified release activation for the installed release services."""
-
-    release_id: str
-    commit_sha: str
-    host_home: str
-    config_path: str
-    user_home: str
-    uid: int
-    port: int
-    web_port: int
-    host_label: str
-    web_label: str | None
-    node_name: str = ""
-    launch_agents_dir: str | None = None
-    drain_timeout_s: float = 120.0
-    health_timeout_s: float = 30.0
-    web_health_timeout_s: float = 30.0
-    keep_releases: int = 2
-    force: bool = False
-    credentials_file: str | None = None
-    deploy: LocalDeployConfig | None = None
-    memory_search_uri: str | None = None
 
 
 def validate_node_name(node_name: str) -> str:

@@ -19,7 +19,6 @@ from base.host.system.launchd import render_unit_plist
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host.net.browser_origins import local_browser_origins
-from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSpec
 
 from .config import (
     LocalDeployConfig,
@@ -149,7 +148,7 @@ def selected_unit_kinds(context: UnitSpecContext) -> tuple[str, ...]:
 
 @dataclass(frozen=True, slots=True)
 class UnitLaunch:
-    """One rendered unit launch before it becomes a plist or a `UnitSpec`."""
+    """One rendered unit launch before it becomes a plist."""
 
     label: str
     program_arguments: tuple[str, ...]
@@ -464,7 +463,7 @@ def _lifecycle_kind(kind: str) -> tuple[ProcessKind, SidecarKind | None]:
     raise ValueError(f"Unknown unit kind: {kind}")
 
 
-def _unit_label(kind: str, context: UnitSpecContext) -> str:
+def unit_label(kind: str, context: UnitSpecContext) -> str:
     if kind == "host":
         return context.deploy.host_label
     if kind == "web":
@@ -492,16 +491,4 @@ def render_unit_content(kind: str, context: UnitSpecContext) -> bytes:
         stderr_path=launch.stderr_path,
         environment=launch.environment,
         lifecycle=unit_lifecycle(process_kind, sidecar=sidecar),
-    )
-
-
-def render_unit_spec(kind: str, context: UnitSpecContext, *, uid: int) -> UnitSpec:
-    """Render and install-target one unit spec through the `ProcessSupervisor` port shape."""
-    content = render_unit_content(kind, context)
-    label = _unit_label(kind, context)
-    return UnitSpec(
-        ServiceRef(label, uid),
-        context.agents_dir / f"{label}.plist",
-        content,
-        mode=0o600,
     )

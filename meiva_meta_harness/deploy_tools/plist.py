@@ -1,9 +1,9 @@
-"""Prepare's host preflight: render and validate every unit from the typed deploy owner.
+"""The services this release runs on a host, made from `host.json` and checked.
 
-`python -m meiva_meta_harness.deploy_tools host preflight --home <H> --out <plist>` runs with the
-staged release's own venv and source, so the host, web and sidecar command lines are validated by
-the target release's real parsers before activation. It writes the rendered host plist to `--out`
-for activation to install; no installed plist's arguments or environment are carried forward.
+`python -m meiva_meta_harness.deploy_tools host preflight --home <H> --out <file>` runs with the
+release's own interpreter and code, so every command line is one that its real parsers accept.
+Nothing is carried forward from an installed plist, and nothing is installed here
+(`host_deploy.host_units`).
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import argparse
 import os
 import plistlib
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 
 from pydantic import TypeAdapter
@@ -22,7 +23,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args imp
 from meiva_meta_harness.entrypoints import web_entry
 from meiva_meta_harness.host_deploy import web_plist_label as web_plist_label
 from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path
-from meiva_meta_harness.host_deploy.fs_ops import write_bytes_atomic
+from meiva_meta_harness.host_deploy.host_units import HostUnits, RenderedUnit
 from meiva_meta_harness.host_deploy.plist import (
     SIDECAR_MODULES,
     UnitSpecContext,
@@ -30,6 +31,7 @@ from meiva_meta_harness.host_deploy.plist import (
     render_unit_content,
     selected_unit_kinds,
     unit_interpreter,
+    unit_label,
 )
 
 __all__ = [
@@ -43,18 +45,14 @@ def _require_executable(path: Path, *, what: str) -> None:
         raise ValueError(f"{what} is not an executable file: {path}")
 
 
-def _validate_interpreters(context: UnitSpecContext, kinds: tuple[str, ...]) -> None:
-    deploy = context.deploy
-    for kind in kinds:
-        interpreter = unit_interpreter(context, kind)
-        _require_executable(interpreter, what=f"{kind} unit interpreter")
-    if "web" in kinds:
-        if deploy.node_bin is not None:
-            _require_executable(deploy.node_bin, what="web node binary")
-        if deploy.pnpm_bin is not None:
-            _require_executable(deploy.pnpm_bin, what="deploy pnpm binary")
+def _validate_interpreters(context: UnitSpecContext, kind: str) -> None:
+    _require_executable(unit_interpreter(context, kind), what=f"{kind} unit interpreter")
+    if kind == "web" and context.deploy.node_bin is not None:
+        _require_executable(context.deploy.node_bin, what="web node binary")
 
 
+# The stdlib-only scripts every unit runs.
+_LAUNCHERS = ("node_entry.py", "web_entry.py")
 _PLIST_OBJECT = TypeAdapter(dict[str, object])
 _PLIST_ARGS = TypeAdapter(list[str])
 
@@ -141,14 +139,16 @@ def _validate_rendered_unit(kind: str, raw: bytes, context: UnitSpecContext, *, 
         raise ValueError(f"Unknown unit kind: {kind}")
 
 
-def run_host_preflight(
-    home: Path,
-    out: Path,
-    *,
-    user_home: Path,
-    uid: int,
-) -> dict[str, object]:
-    """Render and validate the host and every unit spec, then write the host plist to `out`."""
+def _render(kind: str, context: UnitSpecContext, *, uid: int) -> RenderedUnit:
+    _validate_interpreters(context, kind)
+    content = render_unit_content(kind, context)
+    _validate_rendered_unit(kind, content, context, uid=uid)
+    return RenderedUnit(kind=kind, label=unit_label(kind, context), plist=content.decode())
+
+
+def run_host_preflight(home: Path, *, user_home: Path, uid: int) -> HostUnits:
+    """Make and check the unit of every service. A Host that could not run raises; what is wrong
+    with another service is in the result."""
     resolved = home.resolve()
     user = user_home.resolve()
     config_path = resolve_host_config_path(resolved).resolve()
@@ -161,29 +161,26 @@ def run_host_preflight(
     credentials_file = (
         None if config.credentials_file is None else (resolved / config.credentials_file).resolve()
     )
-    agents_dir = user / "Library" / "LaunchAgents"
     context = make_unit_context(
         host_home=resolved,
         user_home=user,
         config_path=config_path,
         node=config.node,
         deploy=config.deploy,
-        agents_dir=agents_dir,
+        agents_dir=user / "Library" / "LaunchAgents",
         credentials_file=credentials_file,
         credentials=credentials,
         memory_search_uri=config.memory_search_uri,
     )
-    kinds = selected_unit_kinds(context)
-    _validate_interpreters(context, kinds)
-    rendered: dict[str, bytes] = {}
-    for kind in kinds:
-        content = render_unit_content(kind, context)
-        _validate_rendered_unit(kind, content, context, uid=uid)
-        rendered[kind] = content
-    host_content = rendered["host"]
-    write_bytes_atomic(out, host_content, mode=0o600)
-    return {
-        "host_plist": {"label": config.deploy.host_label},
-        "units": list(kinds),
-        "out": str(out),
-    }
+    units: list[RenderedUnit] = []
+    problems: dict[str, str] = {}
+    for kind in selected_unit_kinds(context):
+        try:
+            units.append(_render(kind, context, uid=uid))
+        except (ValueError, TypeError) as error:
+            if kind == "host":
+                raise
+            problems[kind] = str(error)
+    scripts = files("meiva_meta_harness.entrypoints")
+    launchers = {name: scripts.joinpath(name).read_text("utf-8") for name in _LAUNCHERS}
+    return HostUnits(units=tuple(units), launchers=launchers, problems=problems)

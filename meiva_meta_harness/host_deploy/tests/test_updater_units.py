@@ -4,7 +4,6 @@ import json
 import plistlib
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from importlib.resources import files
 from pathlib import Path
 from typing import override
 from uuid import UUID
@@ -33,32 +32,26 @@ from meiva_meta_harness.host_deploy.config import (
     LocalDeployConfig,
     SidecarsConfig,
 )
-from meiva_meta_harness.host_deploy.contracts import ActivateSpec, DeployResult, HostLayout
+from meiva_meta_harness.host_deploy.contracts import DeployResult, HostLayout
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
-from meiva_meta_harness.host_deploy.plist import SIDECAR_MODULES, sidecar_plist_label
-from meiva_meta_harness.host_deploy.updater import run_transient_update
+from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
+from meiva_meta_harness.host_deploy.tests.unit_fixture import LAUNCHERS, units_of
+from meiva_meta_harness.host_deploy.updater import ActivateSpec, run_transient_update
 
 _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 _OBJ = TypeAdapter(dict[str, object])
 _OLD, _NEW = "1" * 40, "2" * 40
 _HOST = "meiva.host.mini"
 _BRIDGE = "meiva.bridge.antigravity.18"
-_ENTRY_SOURCE = Path("meiva_meta_harness") / "entrypoints"
-
-
-def _source_of(kind: str) -> str:
-    return f"{SIDECAR_MODULES[kind].replace('.', '/')}.py"
 
 
 def _release(layout: HostLayout, release_id: str, commit: str) -> Path:
     release = layout.releases_dir / release_id
-    (release / _ENTRY_SOURCE).mkdir(parents=True)
+    release.mkdir(parents=True)
     _ = (release / RELEASE_RECORD).write_text(
         ReleaseRecord(commit=commit, code_version=1, committed_at=_NOW.isoformat()).to_json(),
         encoding="utf-8",
     )
-    for name in ("node_entry.py", "web_entry.py"):
-        _ = (release / _ENTRY_SOURCE / name).write_text(f"# {release_id}\n", encoding="utf-8")
     return release
 
 
@@ -72,18 +65,13 @@ def _activate(
     pruned: list[str] | None = None,
     sidecars: Mapping[str, object] | None = None,
     installed: Sequence[str] = (),
-    contained: Sequence[str] = (),
 ) -> tuple[HostLayout, Path, FakeProcessSupervisor, DeployResult]:
     home, user_home = tmp_path / "host", tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
     layout = HostLayout(home)
     _ = _release(layout, "rel-old", _OLD)
-    release = _release(layout, "rel-new", _NEW)
-    for kind in contained:
-        module = release / ".venv/lib/python3.12/site-packages" / _source_of(kind)
-        module.parent.mkdir(parents=True, exist_ok=True)
-        module.touch()
+    _ = _release(layout, "rel-new", _NEW)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-old")
     layout.bin_dir.mkdir(parents=True)
     _ = (layout.bin_dir / "node_entry.py").write_text("# installed\n", encoding="utf-8")
@@ -104,18 +92,19 @@ def _activate(
         release_id="rel-new",
         commit_sha=_NEW,
         host_home=str(home),
-        config_path=str(config),
         user_home=str(user_home),
-        node_name="mini",
         launch_agents_dir=str(agents),
         uid=501,
         port=18281,
         web_port=8290,
-        host_label=_HOST,
-        web_label=None,
+        units=units_of(deploy, home=home, user_home=user_home, agents=agents),
+        installed={
+            "host": _HOST,
+            **{kind: sidecar_plist_label("mini", kind) for kind in installed},
+        },
+        running_port=18281,
         health_timeout_s=0.5,
         force=True,
-        deploy=deploy,
     )
     bridge = ServiceRef(_BRIDGE, 501)
     _ = (agents / f"{_BRIDGE}.plist").write_bytes(b"<independent bridge definition/>")
@@ -186,9 +175,7 @@ def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_
     assert not [call for call in supervisor.calls if call.action == "restart"]
     rendered = _OBJ.validate_python(plistlib.loads(plist.read_bytes()))
     assert rendered["Label"] == _HOST
-    assert (layout.bin_dir / "node_entry.py").read_bytes() == files(
-        "meiva_meta_harness.entrypoints"
-    ).joinpath("node_entry.py").read_bytes()
+    assert (layout.bin_dir / "node_entry.py").read_text() == LAUNCHERS["node_entry.py"]
     assert (layout.bin_dir / "web_entry.py").is_file()
 
 
@@ -201,9 +188,7 @@ def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-old").resolve()
     rendered = _OBJ.validate_python(plistlib.loads(plist.read_bytes()))
     assert rendered["Label"] == _HOST
-    assert (layout.bin_dir / "node_entry.py").read_bytes() == files(
-        "meiva_meta_harness.entrypoints"
-    ).joinpath("node_entry.py").read_bytes()
+    assert (layout.bin_dir / "node_entry.py").read_text() == LAUNCHERS["node_entry.py"]
     assert len(_reloads(supervisor, _HOST)) == 1
     assert (layout.releases_dir / "rel-old").is_dir()
     doc = json.loads((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
@@ -237,7 +222,7 @@ def test_what_the_host_reports_beside_its_core_is_listed_on_an_active_update(
 
 
 def test_a_host_that_ends_after_its_first_answer_fails_the_update(tmp_path: Path) -> None:
-    layout, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, ends=True)
+    layout, _, _, result = _activate(tmp_path, healthy=True, ends=True)
     assert result.status == "failed"
     assert result.message == "the Host stopped serving after it had started"
     doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_bytes())
@@ -250,7 +235,7 @@ def test_a_release_that_opens_no_agents_database_fails_the_update(tmp_path: Path
         unstarted_agents=(UnstartedAgent(agent=agent, reason="its database did not open"),),
         no_agent_database_opens=True,
     )
-    _, _, _, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, beside=beside)
+    _, _, _, result = _activate(tmp_path, healthy=True, beside=beside)
     assert result.status == "failed"
     assert "opens the database of no Agent here" in result.message
     assert f"agent {agent}: its database did not open" in result.message
@@ -265,9 +250,7 @@ class _RefusesPtyUnit(FakeProcessSupervisor):
 
 
 def test_a_sidecar_that_cannot_be_installed_is_listed_and_the_others_start(tmp_path: Path) -> None:
-    _, _, supervisor, result = _activate(
-        tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, supervised=_RefusesPtyUnit
-    )
+    _, _, supervisor, result = _activate(tmp_path, healthy=True, supervised=_RefusesPtyUnit)
     assert result.status == "active"
     assert result.degraded == ("pty-sessions: unit file not writable",)
     others = set(_DEFAULT_SIDECARS) - {"pty-sessions"}
@@ -275,9 +258,7 @@ def test_a_sidecar_that_cannot_be_installed_is_listed_and_the_others_start(tmp_p
 
 
 def test_a_sidecar_that_does_not_stay_up_is_listed(tmp_path: Path) -> None:
-    _, _, _, result = _activate(
-        tmp_path, healthy=True, contained=_DEFAULT_SIDECARS, supervised=_PtyEndsAtOnce
-    )
+    _, _, _, result = _activate(tmp_path, healthy=True, supervised=_PtyEndsAtOnce)
     assert result.status == "active"
     assert result.degraded == ("pty-sessions: it is not running after its restart",)
 
@@ -313,7 +294,7 @@ def _installed(host_plist: Path) -> set[str]:
 
 
 def test_a_first_update_installs_and_starts_every_default_sidecar(tmp_path: Path) -> None:
-    _, plist, supervisor, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS)
+    _, plist, supervisor, result = _activate(tmp_path, healthy=True)
     assert result.status == "active"
     labels = {sidecar_plist_label("mini", kind) for kind in _DEFAULT_SIDECARS}
     assert _installed(plist) == {_HOST, _BRIDGE, *labels}
@@ -328,7 +309,6 @@ def test_a_sidecar_without_configuration_is_stopped_and_removed(tmp_path: Path) 
         healthy=True,
         sidecars={"mcp-daemon": None},
         installed=("mcp-daemon", "memory-search"),
-        contained=tuple(SIDECAR_MODULES),
     )
     assert result.status == "active"
     kept = {sidecar_plist_label("mini", kind) for kind in ("browser", "computer-mcp")}
@@ -343,17 +323,3 @@ def test_a_sidecar_without_configuration_is_stopped_and_removed(tmp_path: Path) 
     assert supervisor.status(ServiceRef(_BRIDGE, 501)).pid == 101
     doc = json.loads((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
     assert doc["removed_services"] == ["mcp-daemon", "memory-search"]
-
-
-# meiva:note
-# Going back to a release from before a sidecar existed: its unit would start a module that is not there, over and over.
-def test_a_release_without_a_sidecars_module_has_that_sidecar_removed(tmp_path: Path) -> None:
-    _, plist, supervisor, result = _activate(
-        tmp_path,
-        healthy=True,
-        installed=("browser", "mcp-daemon"),
-        contained=("browser",),
-    )
-    assert result.status == "active"
-    assert _installed(plist) == {_HOST, _BRIDGE, sidecar_plist_label("mini", "browser")}
-    assert _state(supervisor, "mcp-daemon") is ServiceState.NOT_LOADED

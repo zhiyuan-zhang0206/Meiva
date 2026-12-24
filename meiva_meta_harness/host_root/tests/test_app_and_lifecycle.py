@@ -53,7 +53,9 @@ from meiva_meta_harness.host_deploy import (
     DeployResult,
     HostLayout,
     HostUnitConfig,
+    HostUnits,
     LocalDeployConfig,
+    RenderedUnit,
     atomic_symlink,
     sidecar_plist_label,
 )
@@ -65,7 +67,7 @@ from meiva_meta_harness.host_root.bridges import (
     prune_bridge_releases,
     retarget_bridge_plist,
 )
-from meiva_meta_harness.host_root.config import RootConfig
+from meiva_meta_harness.host_root.config import LiveConfig, RootConfig
 from meiva_meta_harness.host_root.lifecycle import (
     RootEffects,
     activate_release,
@@ -210,6 +212,23 @@ class _Harness:
             / "bin"
             / "meiva-harness",
         )
+        self.live = LiveConfig(self.config, lambda: self.config)
+        self.units = HostUnits(
+            units=tuple(
+                RenderedUnit(
+                    kind=kind,
+                    label=label,
+                    plist=(self.agents_dir / f"{label}.plist").read_text(encoding="utf-8"),
+                )
+                for kind, label in (
+                    ("host", _HOST_LABEL),
+                    ("web", _WEB_LABEL),
+                    ("pty-sessions", _SIDE_LABEL),
+                )
+            ),
+            launchers={"node_entry.py": "# launcher\n"},
+            problems={},
+        )
         initial: dict[ServiceRef, ProcessStatus] = {
             ServiceRef(_HOST_LABEL, _UID): ProcessStatus(ServiceState.RUNNING, 100),
             ServiceRef(_WEB_LABEL, _UID): ProcessStatus(ServiceState.RUNNING, 101),
@@ -246,6 +265,7 @@ class _Harness:
             sleep=lambda s: self.mono.__setitem__(0, self.mono[0] + s),
             activate_host=self._activate_host,
             stage_steps=steps,
+            render_units=lambda _config, _release, _run: self.units,
         )
 
     def _run_subprocess(
@@ -389,7 +409,7 @@ def _auth_headers(token: str = _TOKEN) -> dict[str, str]:
 async def test_auth_fails_closed_and_tracks_token_rotation(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
     app = build_app(
-        harness.config,
+        harness.live,
         effects=harness.effects,
         root_pid=777,
         root_sha=_OLD_SHA,
@@ -529,7 +549,7 @@ async def _assert_stop_without_bridges_and_start(
 async def test_full_maintenance_lifecycle_stop_stage_activate_start(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
     app = build_app(
-        harness.config,
+        harness.live,
         effects=harness.effects,
         root_pid=777,
         root_sha=_OLD_SHA,
@@ -556,7 +576,7 @@ def test_a_start_lists_what_is_down_beside_the_host_and_goes_on(tmp_path: Path) 
     harness = _Harness(tmp_path)
     _ = stop_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
     browser = _degrade(harness)
-    reply = start_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    reply = start_services(harness.live, RootLifecycleRequest(), effects=harness.effects)
     assert reply.ok is True
     assert reply.stopped_or_started == (_HOST_LABEL, _SIDE_LABEL, _WEB_LABEL, _BRIDGE_LABEL)
     port = harness.config.deploy.web_port
@@ -571,7 +591,7 @@ def test_a_start_fails_when_the_host_itself_does_not_serve(tmp_path: Path) -> No
         return None
 
     effects = replace(harness.effects, probe_health=silent)
-    reply = start_services(harness.config, RootLifecycleRequest(), effects=effects)
+    reply = start_services(harness.live, RootLifecycleRequest(), effects=effects)
     assert reply.ok is False and reply.error == "host health probe failed after start"
     assert reply.stopped_or_started == ()
 
@@ -585,20 +605,20 @@ def test_a_start_fails_when_the_host_ends_after_its_first_answer(tmp_path: Path)
         return next(answers, None)
 
     reply = start_services(
-        harness.config,
+        harness.live,
         RootLifecycleRequest(web_health_timeout_s=0.25),
         effects=replace(harness.effects, probe_health=once),
     )
     assert reply.ok is False and reply.error == "the Host stopped serving after it had started"
 
 
-def test_a_start_fails_when_no_host_is_installed(tmp_path: Path) -> None:
+def test_a_start_fails_when_no_release_is_active(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
     _ = stop_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
-    (harness.agents_dir / f"{_HOST_LABEL}.plist").unlink()
-    reply = start_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    harness.layout.current_link.unlink()
+    reply = start_services(harness.live, RootLifecycleRequest(), effects=harness.effects)
     assert reply.ok is False and reply.stopped_or_started == ()
-    assert reply.error is not None and "the Host is not installed" in reply.error
+    assert reply.error is not None and "no release is active" in reply.error
 
 
 def test_status_lists_the_hosts_own_reports_and_units_that_are_down(tmp_path: Path) -> None:
@@ -641,7 +661,7 @@ def test_a_release_is_active_without_the_bridges_it_cannot_move(tmp_path: Path) 
     before = harness.bridge_plist.read_bytes()
 
     reply = activate_release(
-        harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
+        harness.live, RootActivateRequest(release_id="rel-new"), effects=harness.effects
     )
 
     assert reply.ok is True and reply.restarted_bridges == ()
@@ -658,7 +678,7 @@ def test_an_activation_fails_when_another_release_serves_after_its_bridges(tmp_p
     _stage_bridge_python(harness)
     harness.host_health = harness.serving(_OLD_SHA)
     reply = activate_release(
-        harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
+        harness.live, RootActivateRequest(release_id="rel-new"), effects=harness.effects
     )
     assert reply.ok is False
     assert reply.error == f"the Host serves commit {_OLD_SHA}, not {_NEW_SHA}"
@@ -676,14 +696,14 @@ def test_an_activation_fails_when_no_agents_database_opens_after_its_bridges(
         update={"unstarted_agents": (left_out,), "no_agent_database_opens": True}
     )
     reply = activate_release(
-        harness.config, RootActivateRequest(release_id="rel-new"), effects=harness.effects
+        harness.live, RootActivateRequest(release_id="rel-new"), effects=harness.effects
     )
     assert reply.ok is False and reply.error is not None
     assert "opens the database of no Agent here" in reply.error
     assert f"agent {left_out.agent}: its database did not open" in reply.error
 
     # A start asks only for the core.
-    started = start_services(harness.config, RootLifecycleRequest(), effects=harness.effects)
+    started = start_services(harness.live, RootLifecycleRequest(), effects=harness.effects)
     assert started.ok is True
     assert f"agent {left_out.agent}: its database did not open" in started.degraded
 
@@ -699,7 +719,7 @@ def test_a_bridge_that_cannot_be_moved_leaves_the_activation_active(tmp_path: Pa
             raise OSError("unit file not writable")
 
     reply = activate_release(
-        harness.config,
+        harness.live,
         RootActivateRequest(release_id="rel-new"),
         effects=replace(harness.effects, supervisor=_Refuses()),
     )
@@ -713,7 +733,7 @@ async def test_concurrent_lock_returns_409_while_status_stays_open(tmp_path: Pat
     harness.stage_entered = threading.Event()
     harness.stage_block = threading.Event()
     app = build_app(
-        harness.config,
+        harness.live,
         effects=harness.effects,
         root_pid=777,
         root_sha=_OLD_SHA,
@@ -750,7 +770,7 @@ async def test_concurrent_lock_returns_409_while_status_stays_open(tmp_path: Pat
 async def test_stage_rejects_traversal_symlink_mismatch_and_oversize(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
     app = build_app(
-        harness.config,
+        harness.live,
         effects=harness.effects,
         root_pid=777,
         root_sha=_OLD_SHA,
@@ -845,7 +865,7 @@ async def test_a_failed_host_leaves_the_bridges_as_they_were(tmp_path: Path) -> 
         encoding="utf-8",
     )
     app = build_app(
-        harness.config,
+        harness.live,
         effects=harness.effects,
         root_pid=777,
         root_sha=_OLD_SHA,
@@ -919,7 +939,7 @@ async def test_server_exits_after_answering_an_activation_of_another_commit(
         encoding="utf-8",
     )
     server = build_server(
-        harness.config,
+        harness.live,
         effects=harness.effects,
         root_pid=777,
         root_sha=root_sha,

@@ -11,7 +11,6 @@ from .config import (
     LocalDeployConfig,
 )
 from .contracts import (
-    ActivateSpec,
     Clock,
     DeploymentMode,
     DeployResult,
@@ -44,6 +43,7 @@ from .fs_ops import (
     write_deploy_status,
     write_text_atomic,
 )
+from .host_units import HostUnits, RenderedUnit, remove_replaced
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,
@@ -52,11 +52,10 @@ from .meiva_entry import write_release_entry
 from .node_deploy import (
     HttpPost,
     default_http_post,
-    host_plist_path,
     read_local_token,
+    render_host_units,
     run_backend_preflight,
     run_harness_preflight,
-    run_host_preflight,
 )
 from .plist import (
     SIDECAR_MODULES,
@@ -68,7 +67,6 @@ from .plist import (
     installed_sidecar_kinds,
     make_unit_context,
     render_unit_content,
-    render_unit_spec,
     selected_unit_kinds,
     sidecar_plist_label,
     unit_interpreter,
@@ -83,6 +81,7 @@ from .shared_pools import (
 )
 from .staging import ensure_disk_headroom
 from .updater import (
+    ActivateSpec,
     run_transient_update,
     select_deployment,
 )
@@ -103,6 +102,7 @@ __all__ = [
     "HealthProbe",
     "HostLayout",
     "HostUnitConfig",
+    "HostUnits",
     "HttpPost",
     "ImmutableOciRelease",
     "LaunchdSupervisor",
@@ -110,6 +110,7 @@ __all__ = [
     "Monotonic",
     "PruneFn",
     "PruneResult",
+    "RenderedUnit",
     "Sleep",
     "SubprocessRunner",
     "SystemdSupervisor",
@@ -127,7 +128,6 @@ __all__ = [
     "ensure_disk_headroom",
     "ensure_shared_node_modules",
     "ensure_web_build",
-    "host_plist_path",
     "install_unit_venv",
     "install_web_output",
     "installed_sidecar_kinds",
@@ -137,12 +137,12 @@ __all__ = [
     "read_deploy_status",
     "read_local_token",
     "read_symlink_target",
+    "remove_replaced",
+    "render_host_units",
     "render_unit_content",
-    "render_unit_spec",
     "resolve_host_config_path",
     "run_backend_preflight",
     "run_harness_preflight",
-    "run_host_preflight",
     "run_transient_update",
     "safe_extract_tar_gz",
     "select_deployment",

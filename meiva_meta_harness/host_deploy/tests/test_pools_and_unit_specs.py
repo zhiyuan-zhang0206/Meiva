@@ -23,7 +23,6 @@ from meiva_meta_harness.host_deploy.plist import (
     discover_installed_services,
     make_unit_context,
     render_unit_content,
-    render_unit_spec,
     sidecar_plist_label,
 )
 
@@ -286,7 +285,7 @@ def test_credential_sidecar_specs_render_key_switch_from_file(tmp_path: Path) ->
     assert "--credentials-file" in no_key_args and "--require-api-key" not in no_key_args
 
 
-def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: Path) -> None:
+def test_the_unit_spec_table_covers_every_sidecar(tmp_path: Path) -> None:
     context = _unit_context(tmp_path)
     for kind in SIDECAR_MODULES:
         raw = render_unit_content(kind, context)
@@ -298,10 +297,6 @@ def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: 
         assert env["MEIVA_HOME"] == str((tmp_path / "user" / ".meiva").resolve())
         assert env["HTTPS_PROXY"] == "http://proxy.invalid:8080"
         assert "fixture-secret" not in env.values()
-    spec = render_unit_spec("browser", context, uid=501)
-    assert spec.service.label == sidecar_plist_label("n1", "browser")
-    assert spec.path == context.agents_dir / f"{spec.service.label}.plist"
-    assert spec.mode == 0o600
 
 
 def _proxy_environment() -> dict[str, str]:

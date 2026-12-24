@@ -110,6 +110,8 @@ meiva agents send 42 "Check in" --source user --client-message-id check-in-01
   `meiva update` packs one deterministic `.tar.gz` archive, stages all targets in parallel
   (fail-closed: aborts without activating any host if any stage fails) and activates remote
   hosts before the local host. It works both while running and while stopped.
+  `meiva start` runs the services as `host.json` describes them now; after an edit, stop first
+  ([runbook](../../../../docs/conventions/runbook.md#changing-hostjson)).
 - `meiva fleet status [--hosts ...] [--json]`: health and releases of local and peer hosts. It shows the release each host runs
   and says when they differ.
 - `meiva logs rotate`: top-level copytruncate rotation for service stdout and

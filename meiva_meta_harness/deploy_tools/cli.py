@@ -1,12 +1,12 @@
-"""`python -m meiva_meta_harness.deploy_tools host preflight`, run by staging.
+"""`python -m meiva_meta_harness.deploy_tools host preflight`, run by staging, activation and start.
 
-The command name and flags are the contract with the release that stages this one.
+The command name, its flags and `HostUnits` in `--out` are the contract with the `meiva-root` that
+runs it, which may be of an older release.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from collections.abc import Sequence
@@ -15,6 +15,7 @@ from pathlib import Path
 from base.paths.home import user_home as resolve_user_home
 from base.paths.host_home import host_home
 from meiva_meta_harness.deploy_tools.plist import run_host_preflight
+from meiva_meta_harness.host_deploy import write_bytes_atomic
 
 
 class _CliArgs(argparse.Namespace):
@@ -28,7 +29,7 @@ def main(argv: Sequence[str]) -> int:
     host = parser.add_subparsers(dest="command", required=True).add_parser("host")
     preflight = host.add_subparsers(dest="subcommand", required=True).add_parser(
         "preflight",
-        help="Derive and validate the host plist inside the staged release during prepare.",
+        help="Make and check the units of every service from host.json; install nothing.",
     )
     _ = preflight.add_argument(
         "--home",
@@ -41,12 +42,14 @@ def main(argv: Sequence[str]) -> int:
     args = _CliArgs()
     _ = parser.parse_args(list(argv), namespace=args)
     try:
-        report = run_host_preflight(args.home, args.out, user_home=user_home, uid=os.geteuid())
+        units = run_host_preflight(args.home, user_home=user_home, uid=os.geteuid())
+        write_bytes_atomic(args.out, units.model_dump_json().encode(), mode=0o600)
     except (ValueError, RuntimeError) as exc:
-        # Prepare reports the last line as its failure.
+        # The caller reports the last line as its failure.
         _ = sys.stderr.write(f"{exc}\n")
         return 1
-    _ = sys.stdout.write(json.dumps(report, indent=2) + "\n")
+    for line in (*(f"{unit.kind}: {unit.label}" for unit in units.units), *units.problem_lines()):
+        _ = sys.stdout.write(f"{line}\n")
     return 0
 
 

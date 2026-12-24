@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import partial
-from importlib.resources import files
 from pathlib import Path
 from typing import Literal, overload
 
@@ -13,7 +13,6 @@ from pydantic import ValidationError
 
 from base.api_contracts.host.health import HostHealth
 from base.native_process.os_platform import file_lock
-from meiva.support.credentials import NO_CREDENTIALS, read_credentials_file
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
     HostQuiesceReply,
@@ -29,7 +28,6 @@ from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
 from .beside_core import BesideCore
 from .contracts import (
-    ActivateSpec,
     Clock,
     DeploymentMode,
     DeployResult,
@@ -47,10 +45,10 @@ from .fs_ops import (
     default_probe_url,
     default_run_subprocess,
     read_symlink_target,
-    write_bytes_atomic,
     write_deploy_status,
 )
 from .host_check import host_health, require_updated
+from .host_units import HostUnits, remove_replaced
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,
@@ -61,22 +59,11 @@ from .node_deploy import (
     default_http_post,
     read_local_token,
 )
-from .plist import (
-    SIDECAR_MODULES,
-    UnitSpecContext,
-    installed_sidecar_kinds,
-    make_unit_context,
-    render_unit_spec,
-    selected_unit_kinds,
-    sidecar_plist_label,
-)
 from .release_build import ImmutableOciRelease
 
 _log = logging.getLogger(__name__)
 
 _RELOAD_EXIT_TIMEOUT_S = 60.0
-
-# The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 
 
 @overload
@@ -129,11 +116,28 @@ def select_deployment(
     return SystemdSupervisor()
 
 
-def _contains_module(release: Path, module: str) -> bool:
-    source = Path(*module.split(".")).with_suffix(".py")
-    return any(
-        (site / source).is_file() for site in release.glob(".venv/lib/python*/site-packages")
-    )
+@dataclass(frozen=True, slots=True)
+class ActivateSpec:
+    """One unified release activation for the installed release services."""
+
+    release_id: str
+    commit_sha: str
+    host_home: str
+    user_home: str
+    uid: int
+    # Where the Host and the web server of this release answer.
+    port: int
+    web_port: int
+    units: HostUnits
+    # The services installed before, by kind, and the port of their Host.
+    installed: Mapping[str, str]
+    running_port: int
+    launch_agents_dir: str | None = None
+    drain_timeout_s: float = 120.0
+    health_timeout_s: float = 30.0
+    web_health_timeout_s: float = 30.0
+    keep_releases: int = 2
+    force: bool = False
 
 
 class _Activation:
@@ -172,78 +176,11 @@ class _Activation:
             return Path(spec.launch_agents_dir)
         return Path(spec.user_home) / "Library" / "LaunchAgents"
 
-    def _replace(self, path: Path, data: bytes, *, mode: int) -> None:
-        if path.is_file() and path.read_bytes() == data:
-            return
-        write_bytes_atomic(path, data, mode=mode)
-
-    def _unit_context(self) -> UnitSpecContext:
-        spec = self.spec
-        deploy = spec.deploy
-        if deploy is None:
-            raise ValueError("activation spec has no typed deploy configuration")
-        home = Path(spec.host_home).resolve()
-        config_path = Path(spec.config_path).resolve()
-        user_home = Path(spec.user_home).resolve()
-        node = spec.node_name.strip()
-        if not node:
-            raise ValueError("activation spec has no node name")
-        credentials = NO_CREDENTIALS
-        credentials_file: Path | None = None
-        if spec.credentials_file is not None:
-            credentials_file = Path(spec.credentials_file).resolve()
-            credentials = read_credentials_file(credentials_file, uid=spec.uid)
-        return make_unit_context(
-            host_home=home,
-            user_home=user_home,
-            config_path=config_path,
-            node=node,
-            deploy=deploy,
-            agents_dir=self.agents_dir(),
-            credentials_file=credentials_file,
-            credentials=credentials,
-            memory_search_uri=spec.memory_search_uri,
-        )
-
-    def _rendered_units(self, release: Path) -> dict[str, UnitSpec]:
-        """The units this host runs on `release`, by kind.
-
-        A sidecar that `release` does not contain is left out: going back to an older release
-        would otherwise leave launchd restarting a module that is not there.
-        """
-        context = self._unit_context()
-        return {
-            kind: render_unit_spec(kind, context, uid=self.spec.uid)
-            for kind in selected_unit_kinds(context)
-            if kind not in SIDECAR_MODULES or _contains_module(release, SIDECAR_MODULES[kind])
-        }
-
-    def remove_other_sidecars(self, units: Mapping[str, UnitSpec]) -> list[str]:
-        """Stop and remove every sidecar of this host that is installed and not in `units`."""
-        removed: list[str] = []
-        for kind in installed_sidecar_kinds(self.agents_dir(), self.spec.node_name):
-            if kind in units:
-                continue
-            label = sidecar_plist_label(self.spec.node_name, kind)
-            service = ServiceRef(label, self.spec.uid)
-            with self.beside.step(f"removing {kind}"):
-                self.supervisor.stop(service, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
-                self.supervisor.remove(service, unit_path=self.agents_dir() / f"{label}.plist")
-                removed.append(kind)
-        return removed
-
-    def install_entrypoints(self) -> None:
-        resources = files("meiva_meta_harness.entrypoints")
-        for name in ("node_entry.py", "web_entry.py"):
-            self._replace(
-                self.layout.bin_dir / name, resources.joinpath(name).read_bytes(), mode=0o755
-            )
-
     def quiesce(self) -> None:
         """Ask the local host to stop admitting turns before activation."""
         spec = self.spec
-        token = read_local_token(Path(spec.config_path))
-        url = f"http://127.0.0.1:{spec.port}{HOST_QUIESCE_PATH}"
+        token = read_local_token(self.layout.config_path)
+        url = f"http://127.0.0.1:{spec.running_port}{HOST_QUIESCE_PATH}"
         request = HostQuiesceRequest(timeout_s=spec.drain_timeout_s)
         status, body = self.http_post(
             url,
@@ -308,7 +245,7 @@ class _Activation:
     def start_units(self, units: Mapping[str, UnitSpec], release: Path) -> tuple[str, ...]:
         """Install and restart the Host, then everything beside it. Raises when the Host's core does
         not serve; returns what else does not work."""
-        self.install_entrypoints()
+        self.spec.units.install_launchers(self.layout)
         host = units["host"]
         self.supervisor.install(host)
         self.restarted.append("host")
@@ -327,7 +264,7 @@ class _Activation:
                 self.beside.expect(kind, partial(self._down, kind, label, release))
         degraded = self.beside.settle(self.spec.web_health_timeout_s)
         health = require_updated(self.host_health(), self.spec.commit_sha)
-        return (*degraded, *health.agents_left_out())
+        return (*self.spec.units.problem_lines(), *degraded, *health.agents_left_out())
 
     def stop_admitting(self) -> None:
         """Quiesce the host unless forced."""
@@ -349,13 +286,20 @@ class _Activation:
         if not release_dir.is_dir():
             raise FileNotFoundError(f"Staged release not found: {release_dir}")
         prior = read_symlink_target(layout.current_link)
-        units = self._rendered_units(release_dir)
+        units = spec.units.specs(self.agents_dir(), uid=spec.uid)
         self.stop_admitting()
         if prior is not None and prior != release_dir:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)
         self.point_cli_entry()
-        removed = self.remove_other_sidecars(units)
+        removed = remove_replaced(
+            spec.installed,
+            spec.units,
+            agents_dir=self.agents_dir(),
+            uid=spec.uid,
+            supervisor=self.supervisor,
+            beside=self.beside,
+        )
         degraded = self.start_units(units, release_dir)
         message = f"Activated release {spec.release_id}"
         if degraded:

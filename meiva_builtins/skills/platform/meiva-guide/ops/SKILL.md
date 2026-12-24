@@ -23,7 +23,7 @@ Hold this mental model once and the commands stop looking arbitrary.
   startup configuration), `state/` (`host.db`, `agents/<uuid>/agent.db`,
   `deploy-runs/`) and `logs/` (`host.jsonl`, the host's log, and `agent-host.err.log`, its crash
   output). The agent host runs as a launchd
-  LaunchAgent whose plist the deployer renders.
+  LaunchAgent whose plist the active release makes from `host.json` at every start.
 - A **machine** is a named box. Every agent records the machine it lives on
   (the machine column of `meiva agents ls`); when a task needs a capability your
   box lacks, spawn a peer on a machine that has it.
@@ -34,7 +34,8 @@ Hold this mental model once and the commands stop looking arbitrary.
 `meiva stop`, `meiva start` and `meiva update` go through each Host's resident `meiva-root`.
 They act on this Host unless `--hosts` or `--all` names others. `stop` and `start` cover the
 Host, Web, sidecars and Bridges (`--skip-bridges` leaves Bridges alone) and `start` waits for
-the health checks.
+the health checks. `start` applies `host.json` as it is then: after editing it, stop and start. A file
+that cannot be used is refused with the reason and leaves running services alone.
 
 ```bash
 meiva fleet status

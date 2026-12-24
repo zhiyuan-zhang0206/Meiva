@@ -39,6 +39,7 @@ from meiva_meta_harness.host_deploy import (
     DeployResult,
     HealthProbe,
     HostLayout,
+    HostUnits,
     HttpPost,
     Monotonic,
     PruneFn,
@@ -50,6 +51,7 @@ from meiva_meta_harness.host_deploy import (
     prune_superseded,
     read_deploy_status,
     read_symlink_target,
+    remove_replaced,
     run_transient_update,
     validate_release_id,
 )
@@ -67,14 +69,17 @@ from .bridges import (
     prune_bridge_releases,
     retarget_bridge_plist,
 )
-from .config import RootConfig, read_bearer_token
-from .staging import StageOutcome, StageSteps, stage_release
+from .config import LiveConfig, RootConfig, read_bearer_token
+from .staging import StageOutcome, StageSteps, render_release_units, stage_release
 
 _log = logging.getLogger(__name__)
 _POLL_INTERVAL_S = 0.25
 _BRIDGE_RELOAD_TIMEOUT_S = 60.0
 
+_UNIT_RELOAD_TIMEOUT_S = 60.0
+
 StageFn = Callable[..., StageOutcome]
+type RenderUnitsFn = Callable[[RootConfig, Path, SubprocessRunner], HostUnits]
 
 
 def _default_activate_host(
@@ -122,6 +127,7 @@ class RootEffects:
     activate_host: ActivateHostFn = _default_activate_host
     stage_steps: StageSteps | None = None
     stage_fn: StageFn = stage_release
+    render_units: RenderUnitsFn = render_release_units
 
 
 def _service_state(name: str, label: str, *, effects: RootEffects) -> RootServiceState:
@@ -146,14 +152,6 @@ def _host_health(config: RootConfig, effects: RootEffects) -> HostHealth | None:
 def _host_services_down(config: RootConfig, effects: RootEffects) -> tuple[str, ...]:
     health = _host_health(config, effects)
     return ("host: it does not answer",) if health is None else health.services_down()
-
-
-def _require_installed_host(services: Mapping[str, str], config: RootConfig) -> None:
-    if "host" not in services:
-        raise RuntimeError(
-            f"the Host is not installed: {config.agents_dir} has no "
-            f"{config.deploy.host_label}.plist; run `meiva update`"
-        )
 
 
 def _not_running(name: str, ref: ServiceRef, effects: RootEffects) -> tuple[str, ...]:
@@ -322,72 +320,135 @@ def stop_services(
     )
 
 
-def _start_unit(label: str, config: RootConfig, effects: RootEffects) -> ServiceRef:
-    ref = ServiceRef(label, effects.uid)
-    effects.supervisor.start(ref, unit_path=config.agents_dir / f"{label}.plist")
-    return ref
+def _start_unit(unit: UnitSpec, effects: RootEffects) -> None:
+    """Make a service that does not run run `unit`; one that runs is left alone. launchd keeps the
+    definition a job was loaded with, so the job is loaded anew."""
+    if effects.supervisor.status(unit.service).state is ServiceState.RUNNING:
+        return
+    effects.supervisor.install(unit)
+    _ = effects.supervisor.reload(
+        unit.service, unit_path=unit.path, timeout_s=_UNIT_RELOAD_TIMEOUT_S
+    )
 
 
-def _start_host(label: str, config: RootConfig, *, timeout_s: float, effects: RootEffects) -> None:
-    _ = _start_unit(label, config, effects)
+def _start_host(
+    unit: UnitSpec, config: RootConfig, *, timeout_s: float, effects: RootEffects
+) -> None:
+    _start_unit(unit, effects)
     if not _wait_until(
         lambda: _host_health(config, effects) is not None, timeout_s=timeout_s, effects=effects
     ):
         raise RuntimeError("host health probe failed after start")
 
 
-def _start_order(
-    services: dict[str, str], bridges: tuple[BridgeUnit, ...]
-) -> list[tuple[str, str]]:
-    ordered: list[tuple[str, str]] = []
-    if "host" in services:
-        ordered.append(("host", services["host"]))
-    for kind, label in services.items():
-        if kind not in {"host", "web"}:
-            ordered.append((kind, label))
-    if "web" in services:
-        ordered.append(("web", services["web"]))
-    for unit in bridges:
-        ordered.append(("bridge", unit.label))
-    return ordered
+def _start_order(units: Mapping[str, UnitSpec]) -> list[str]:
+    beside = [kind for kind in units if kind not in {"host", "web"}]
+    return ["host", *beside, *(["web"] if "web" in units else [])]
+
+
+def _current_release(config: RootConfig) -> Path:
+    release = read_symlink_target(HostLayout(config.host_home).current_link)
+    if release is None:
+        raise RuntimeError("no release is active on this host; run `meiva update`")
+    return release
+
+
+def _runs_as_defined(unit: UnitSpec, label: str) -> bool:
+    try:
+        return unit.service.label == label and unit.path.read_bytes() == unit.content
+    except OSError:
+        return False
+
+
+# meiva:note
+# A start never touches a service that runs, so it cannot give it other settings. Going on beside it
+# would leave a host that is partly on the old and partly on the new `host.json`, with nobody told.
+def _require_no_other_settings(
+    running: RootConfig,
+    config: RootConfig,
+    installed: Mapping[str, str],
+    units: Mapping[str, UnitSpec],
+    effects: RootEffects,
+) -> None:
+    others = [
+        kind
+        for kind, label in installed.items()
+        if effects.supervisor.status(ServiceRef(label, effects.uid)).state is ServiceState.RUNNING
+        and not (
+            kind in units
+            and _runs_as_defined(units[kind], label)
+            and (kind != "host" or running.local_port == config.local_port)
+        )
+    ]
+    if others:
+        raise RuntimeError(
+            f"{', '.join(others)}: running with other settings than host.json has now; "
+            "run `meiva stop`, then `meiva start`"
+        )
 
 
 def start_services(
-    config: RootConfig,
+    live: LiveConfig,
     req: RootLifecycleRequest,
     *,
     effects: RootEffects,
 ) -> RootLifecycleReply:
-    """Start the Host, then sidecars, web and optional bridges. It fails when the Host's core does
-    not serve; what else does not work is in `degraded`."""
+    """Start the Host, then sidecars, web and optional bridges, as the active release makes them from
+    `host.json` now. It fails when the Host's core does not serve; what else does not work is in
+    `degraded`."""
     started: list[str] = []
     beside = BesideCore(effects.monotonic, effects.sleep)
     try:
-        services = _discover_services(config)
-        _require_installed_host(services, config)
-        found = discover_bridges(config.agents_dir) if req.include_bridges else DiscoveredBridges()
-        for kind, label in _start_order(services, found.units):
+        config = live.wanted()
+        made = effects.render_units(config, _current_release(config), effects.run_subprocess)
+        units = made.specs(config.agents_dir, uid=effects.uid)
+        installed = _discover_services(live.running)
+        made_now = {kind: name for kind, name in installed.items() if kind not in made.problems}
+        _require_no_other_settings(live.running, config, made_now, units, effects)
+        live.running = config
+        made.install_launchers(HostLayout(config.host_home))
+        _ = remove_replaced(
+            installed,
+            made,
+            agents_dir=config.agents_dir,
+            uid=effects.uid,
+            supervisor=effects.supervisor,
+            beside=beside,
+        )
+        for kind in _start_order(units):
+            unit = units[kind]
             if kind == "host":
-                _start_host(label, config, timeout_s=req.health_timeout_s, effects=effects)
+                _start_host(unit, config, timeout_s=req.health_timeout_s, effects=effects)
                 beside.expect("host", partial(_host_services_down, config, effects))
-                started.append(label)
+                started.append(unit.service.label)
                 continue
-            name = label if kind == "bridge" else kind
-            with beside.step(name):
-                ref = _start_unit(label, config, effects)
-                started.append(label)
+            with beside.step(kind):
+                _start_unit(unit, effects)
+                started.append(unit.service.label)
                 beside.expect(
-                    name,
+                    kind,
                     partial(_web_down, config, effects)
                     if kind == "web"
-                    else partial(_not_running, name, ref, effects),
+                    else partial(_not_running, kind, unit.service, effects),
                 )
+        found = discover_bridges(config.agents_dir) if req.include_bridges else DiscoveredBridges()
+        for bridge in found.units:
+            with beside.step(bridge.label):
+                ref = ServiceRef(bridge.label, effects.uid)
+                effects.supervisor.start(ref, unit_path=bridge.plist_path)
+                started.append(bridge.label)
+                beside.expect(bridge.label, partial(_not_running, bridge.label, ref, effects))
         waited = beside.settle(req.web_health_timeout_s)
         serving = require_serving(_host_health(config, effects))
-        degraded = (*found.unreadable, *waited, *serving.agents_left_out())
+        degraded = (
+            *made.problem_lines(),
+            *found.unreadable,
+            *waited,
+            *serving.agents_left_out(),
+        )
     except Exception as exc:
         return RootLifecycleReply(
-            node=config.node,
+            node=live.running.node,
             ok=False,
             action="start",
             stopped_or_started=tuple(started),
@@ -437,11 +498,13 @@ def _activate_bridges(
 
 
 def _build_activate_spec(
+    running: RootConfig,
     config: RootConfig,
     req: RootActivateRequest,
     *,
     release_id: str,
     commit_sha: str,
+    units: HostUnits,
     effective_force: bool,
     uid: int,
 ) -> ActivateSpec:
@@ -449,23 +512,19 @@ def _build_activate_spec(
         release_id=release_id,
         commit_sha=commit_sha,
         host_home=str(config.host_home),
-        config_path=str(config.config_path),
         user_home=str(config.user_home),
         uid=uid,
         port=config.local_port,
         web_port=config.deploy.web_port,
-        host_label=config.deploy.host_label,
-        web_label=config.deploy.web_label,
-        node_name=config.node,
+        units=units,
+        installed=_discover_services(running),
+        running_port=running.local_port,
         launch_agents_dir=str(config.agents_dir),
         drain_timeout_s=req.drain_timeout_s,
         health_timeout_s=req.health_timeout_s,
         web_health_timeout_s=req.web_health_timeout_s,
         keep_releases=config.deploy.keep_releases,
         force=effective_force,
-        deploy=config.deploy,
-        credentials_file=None if config.credentials_file is None else str(config.credentials_file),
-        memory_search_uri=config.memory_search_uri,
     )
 
 
@@ -502,46 +561,56 @@ def _load_staged_release(
 
 
 def _run_host_activation(
+    live: LiveConfig,
+    config: RootConfig,
     spec: ActivateSpec,
     effects: RootEffects,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The services restarted, and what of them does not work."""
     result, restarted_services = effects.activate_host(spec, effects)
+    if restarted_services:
+        live.running = config
     if result.status != "active":
         raise RuntimeError(result.message)
     return restarted_services, result.degraded
 
 
 def activate_release(
-    config: RootConfig,
+    live: LiveConfig,
     req: RootActivateRequest,
     *,
     effects: RootEffects,
 ) -> RootActivateReply:
     """Activate a staged release across harness, host/web/sidecars, and optional bridges."""
-    layout = HostLayout(config.host_home)
+    layout = HostLayout(live.running.host_home)
     restarted_services: tuple[str, ...] = ()
     restarted_bridges: tuple[str, ...] = ()
     beside = BesideCore(effects.monotonic, effects.sleep)
     release_id = req.release_id
     try:
         release_id, commit_sha = _load_staged_release(layout, req)
+        config = live.wanted()
+        units = effects.render_units(
+            config, layout.releases_dir / release_id, effects.run_subprocess
+        )
         found = discover_bridges(config.agents_dir) if req.include_bridges else DiscoveredBridges()
         host_running = (
-            effects.supervisor.status(ServiceRef(config.deploy.host_label, effects.uid)).state
+            effects.supervisor.status(ServiceRef(live.running.deploy.host_label, effects.uid)).state
             is ServiceState.RUNNING
         )
         effective_force = req.force or not host_running
         _switch_harness_current(config, commit_sha)
         spec = _build_activate_spec(
+            live.running,
             config,
             req,
             release_id=release_id,
             commit_sha=commit_sha,
+            units=units,
             effective_force=effective_force,
             uid=effects.uid,
         )
-        restarted_services, degraded = _run_host_activation(spec, effects)
+        restarted_services, degraded = _run_host_activation(live, config, spec, effects)
         degraded = (*degraded, *found.unreadable)
         if found.units:
             restarted_bridges = _activate_bridges(
@@ -561,7 +630,7 @@ def activate_release(
         _maybe_remove_staging(layout, release_id)
     except Exception as exc:
         return RootActivateReply(
-            node=config.node,
+            node=live.running.node,
             ok=False,
             release_id=release_id,
             current_release=_link_name(layout.current_link),

@@ -285,16 +285,20 @@ or the Bridges included, ends the update here, with nothing stopped or switched.
 refuses a release that `current` or `previous` selects, clears leftover `deploy-staging`
 entries (keeping the uploaded archive), and requires `deploy.min_free_mb` of free disk. It then builds the
 release, checks that the Host bootstrap and Agent registry can be read, and runs
-the staged release's `host preflight` to derive and validate the Host plist.
+the staged release's `host preflight`, which makes the definition of every service from `host.json`
+and checks it. When the Host's own cannot be made, the update ends here.
 Agent provider settings are checked by the Host runtime. An external Agent with
 an unavailable executable, workspace or provider home stays offline and logs the
 cause. Preflight commands have 60 s and uv/pnpm build stages have 1800 s. An
 update is staged and activated by the code `meiva-root` loaded before it, so a new
-safeguard applies from the following update.
+safeguard applies from the following update. The service definitions, the launch scripts in `bin/`
+and the choice of sidecars are the new release's own, made by its code, and apply with it.
 
-Activation drains running turns, switches `current` and reloads the installed
-release LaunchAgents (Agent Host, Web and repo-backed sidecars) on every release,
-including a release with no service source changes. Open tool connections can be
+Activation has the release make its definitions once more, from `host.json` as it is then, and changes
+nothing if the Host's cannot be made. It drains running turns, switches `current`, removes the services
+`host.json` no longer names and installs and reloads the others (Agent Host, Web and repo-backed
+sidecars) on every release, including a release with no service source changes. A sidecar or Web whose
+definition cannot be made stays as it is and is listed as degraded. Open tool connections can be
 interrupted and PTY sessions end on update. The update fails only when the Host's
 core does not serve the expected commit on its control port, or when the Agents here have
 databases and the release opens none of them. Everything beside the
@@ -330,15 +334,23 @@ field it does not know, and reports a Host that serves as `unreachable` or faile
 go back to the content of the release before, commit that content again (a revert) and
 update to the new commit.
 
-Manual recovery is an out-of-repo procedure on the failed Host: read
-`state/deploy-runs/<release>.json`, point `current` back at the `previous` release,
-point `<MEIVA_HOME>/harness/current` back at the matching harness release, restore
-`bin/*_entry.py` and the derived Host plist
-(`state/deploy-runs/<previous>.host.plist`) from that release, reload each unit
-with `launchctl bootout` and `bootstrap`, and restart the Host process (a failed
-update can leave the old Host quiesced). Unload and delete the plist of any sidecar
-that the previous release does not contain, or launchd keeps restarting it. A
-schema-changing release needs the
+Manual recovery is an out-of-repo procedure on the failed Host. Read
+`state/deploy-runs/<release>.json` for the `previous` release, then in this order:
+
+1. `meiva stop --force`: a failed update can leave the old Host quiesced.
+2. Point `current` back at the `previous` release, and `<MEIVA_HOME>/harness/current` at the
+   matching harness release.
+3. Restart the root from it: `launchctl kickstart -k gui/<uid>/meiva.root.<node>`.
+4. In every `meiva.bridge.*` plist, point the interpreter back at
+   `<MEIVA_HOME>/bridge/releases/<previous>/.venv/bin/python`, then `launchctl bootout` and `bootstrap`
+   it. Only an update does this by itself, and a Bridge cannot talk to a Host of another release.
+5. `meiva start` with the CLI of that release. It has the release make its definitions and launch
+   scripts, and removes the sidecars it does not contain.
+
+A release from before
+[that decision](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md) starts
+what is installed, and only its own root can start it. A newer root refuses to start or activate it and
+changes nothing, so an update cannot go back to it either. A schema-changing release needs the
 matching database copy taken before the update; see
 [disaster recovery](data/disaster-recovery.md). If stage runs out of space, free space outside the
 release tree and try again.
@@ -348,6 +360,21 @@ Merging a PR does not deploy it.
 Use `meiva stop` to stop the local host, sidecars, web, and optional bridges
 via `meiva-root` while keeping `meiva-root` running. `meiva start` starts them
 back through `meiva-root` and verifies health endpoints.
+
+### Changing `host.json`
+
+Edit the file, then run `meiva stop` and `meiva start`. Every start has the active release make the
+service definitions from `host.json` as it is then
+([why](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md)).
+
+- A file that cannot be read, or that gives no Host that could run, fails the start with the reason.
+  Services that run go on as they are, and `meiva stop` and `meiva fleet status` still work.
+- `meiva start` leaves a running service alone. If one runs with other settings than `host.json` has
+  now, the start changes nothing, names it and asks for `meiva stop` first.
+- `deploy.root_port`, `peer.host` and `deploy.env` also belong to the root itself, whose own definition
+  only `meiva root install` writes: run that too after changing one of them.
+- After a reboot launchd loads the installed definitions, so an edit without a stop and a start does
+  not reach them.
 
 ### Installing Meiva Harness locally
 

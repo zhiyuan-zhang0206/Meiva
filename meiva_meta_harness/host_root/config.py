@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -37,6 +37,25 @@ class RootConfig:
     memory_search_uri: str | None
     meiva_harness_executable: Path | None
     peer_endpoints: Mapping[str, str] = field(default_factory=dict[str, str])
+
+
+@dataclass(slots=True)
+class LiveConfig:
+    """`running` is what the services were started with: a stop and a status reading keep to it,
+    whatever `host.json` says by now. `wanted` reads `host.json`; a start, a staging and an
+    activation go by that, and have it in full before they change anything."""
+
+    running: RootConfig
+    read: Callable[[], RootConfig]
+
+    def wanted(self) -> RootConfig:
+        config = self.read()
+        if config.node != self.running.node:
+            raise ValueError(
+                f"host.json names this host {config.node}, but its services and meiva-root were "
+                f"installed as {self.running.node}"
+            )
+        return config
 
 
 def validate_host_name(raw: str) -> str:
@@ -116,6 +135,7 @@ def read_bearer_token(host_home: Path) -> str | None:
 
 
 __all__ = [
+    "LiveConfig",
     "RootConfig",
     "load_root_config",
     "read_bearer_token",
