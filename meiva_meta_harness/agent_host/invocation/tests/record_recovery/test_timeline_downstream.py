@@ -714,7 +714,7 @@ async def test_a_running_reply_keeps_its_revision_while_an_older_turn_is_missing
     )
     assert live is not None
     # A record that is read meanwhile can already close the turn on whose reply text still comes.
-    await lane.end_turn(AGENT, "running")
+    await lane.end_turn(AGENT, turn.provider_turn)
     assert await driver.catch_up(AGENT, lambda: True)
     assert [row for row in _rows(writes) if row.item_id == "live"] == [live]
 

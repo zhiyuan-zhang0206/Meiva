@@ -1,29 +1,22 @@
 # UI App — remaining distribution work
 
-The cross-platform app itself lives in `ui/app/` and is current-state
-documented in [`app.md`](../ui/app/docs/app.md). The old Electron
-package is gone. This file tracks work that cannot be completed by source code
-alone.
+The app lives in `ui/app/` and is documented in [`app.md`](../ui/app/docs/app.md). This file tracks what is left.
 
 ## Signing and store distribution
 
-- Provision Apple Developer ID/notarization credentials and an Android upload
-  keystore as GitHub secrets. Tag releases
-  fail closed until every group exists; manual dispatch keeps unsigned
-  validation builds available without publishing them.
-- Exercise a real `app-v*` tag with every signing group present, then verify
-  installation and updater replacement on clean macOS machines.
+- **Apple Developer ID and notarization.** Provision the credentials. Until then `release-client.yml` publishes a macOS
+  app that is signed ad hoc, and an `app-v*` tag release fails.
+- With them in place, verify a first installation and an update on a clean Mac.
 - Decide whether the Android APK remains a direct GitHub Release download or is
-  distributed through a store. Android's `specialUse` foreground-service type
-  requires an explicit use-case declaration during store review.
+  distributed through a store.
 
 ## Android closed-app notifications
 
-The current bridge polls the host's `GET /api/notifications` snapshot while the
+The app polls the Host's `GET /api/notifications` snapshot while the
 app's webview is running; there is no persistent foreground service and no
 delivery log to replay. Force-stop/suspended-app delivery is impossible without
 a push path. If that user experience becomes required, design it as a separate
-gateway-to-push-provider system (device registration, credential rotation,
+Host-to-push-provider system (device registration, credential rotation,
 payload privacy, opt-out), not as a larger retry loop in the app.
 
 ## Network hardening

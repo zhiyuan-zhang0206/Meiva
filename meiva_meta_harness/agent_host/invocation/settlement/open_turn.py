@@ -20,7 +20,7 @@ from uuid import UUID
 
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedHarness
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedHarness, ProviderTurn
 
 
 class StopCause(StrEnum):
@@ -46,6 +46,10 @@ class OpenTurn:
     active_at: str | None
     inbox_ids: tuple[int, ...] = ()
     stop: TurnStop | None = None
+
+    @property
+    def provider_turn(self) -> ProviderTurn:
+        return ProviderTurn(self.session_id, self.provider_turn_id)
 
 
 def projected_harness(value: str) -> ProjectedHarness:
@@ -115,7 +119,7 @@ def record_open_turn(conn: Connection, turn: OpenTurn) -> None:
         _ = conn.execute("UPDATE host_open_turn SET inbox_ids = ?", (json.dumps(inputs),))
         return
     started, active = turn.started_at, turn.active_at
-    if current is not None and current.provider_turn_id == turn.provider_turn_id:
+    if current is not None and current.provider_turn == turn.provider_turn:
         started = min(filter(None, (current.started_at, started)), default=None)
         active = max(filter(None, (current.active_at, active)), default=None)
     _ = conn.execute(
@@ -165,29 +169,17 @@ def drop_stopped_turn(conn: Connection) -> None:
     _ = conn.execute("DELETE FROM host_open_turn WHERE stop_cause IS NOT NULL")
 
 
-def clear_open_turn(conn: Connection, provider_turn_id: str) -> None:
-    """The managed harness reported the end of `provider_turn_id`.
+def close_open_turn(conn: Connection, turn: ProviderTurn) -> None:
+    """`turn` is over, so it is no longer the open one. A stopped turn waits for `settle_stop`.
 
-    Its record can be projected before the start event is read, so writing the closed turn
-    alone does not remove the row.
-    """
-    _ = conn.execute(
-        "DELETE FROM host_open_turn WHERE provider_turn_id = ? AND stop_cause IS NULL",
-        (provider_turn_id,),
-    )
-
-
-def settle_open_turn(conn: Connection, provider_turn_id: str, ended_at: str | None) -> None:
-    """A closed turn was written: drop the open row it covers.
-
-    A managed harness may name a turn differently in its record than on its event stream, and
-    its record is projected after the next turn can already have opened. The row goes when it
-    names this turn or began before this turn ended.
+    Its closed record says so, and for a managed harness also its lane: the record may name the turn
+    differently than the event stream, and it can be read before the turn opens. No time tells it,
+    because the next turn can open before that record is read.
     """
     _ = conn.execute(
         "DELETE FROM host_open_turn "
-        "WHERE stop_cause IS NULL AND (provider_turn_id = ? OR started_at <= ?)",
-        (provider_turn_id, ended_at),
+        "WHERE stop_cause IS NULL AND session_id IS ? AND provider_turn_id = ?",
+        (turn.session_id, turn.provider_turn_id),
     )
 
 

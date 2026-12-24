@@ -116,7 +116,7 @@ def _observe(conn: Connection, binding: BridgeBinding, turn: OpenTurn) -> None:
         widen_projected_turn(conn, key, turn.started_at, turn.active_at)
         return
     current = read_open_turn(conn)
-    if current is None or current.provider_turn_id != turn.provider_turn_id:
+    if current is None or current.provider_turn != turn.provider_turn:
         latest = latest_turn_start(conn)
         if turn.active_at is not None and latest is not None and turn.active_at < latest:
             _close(conn, binding, turn, ProjectedTurnStatus.COMPLETED)
@@ -161,10 +161,10 @@ def observe_turn_event(conn: Connection, binding: BridgeBinding, event: ArpEvent
             status = ProjectedTurnStatus.FAILED
         case _:
             return
-    current = read_open_turn(conn)
-    if current is None or current.provider_turn_id != event.turn_id:
-        current = _bridge_turn(binding, event.turn_id)
-    _close(conn, binding, current, status)
+    ended, current = _bridge_turn(binding, event.turn_id), read_open_turn(conn)
+    if current is not None and current.provider_turn == ended.provider_turn:
+        ended = current
+    _close(conn, binding, ended, status)
 
 
 def observe_status(conn: Connection, binding: BridgeBinding, status: AttachedRunStatus) -> None:

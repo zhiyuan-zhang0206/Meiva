@@ -20,12 +20,13 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
+    ProviderTurn,
     normalize_projected_timestamp,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.open_turn import settle_open_turn
+from meiva_meta_harness.agent_host.invocation.settlement.open_turn import close_open_turn
 
 # `projection_version` of a turn that still has something to publish, and of one that has not. Older
 # releases wrote 1 or 2, always in one transaction with the rows of the turn.
@@ -144,7 +145,8 @@ def write_projected_turn(
     if stored.origin == "input" and not inbox_ids:
         raise ValueError("An input-origin turn needs at least one inbox input")
     _validate_inputs(conn, stored.turn_key, inbox_ids)
-    settle_open_turn(conn, stored.result.provider_turn_id, stored.ended_at)
+    result = stored.result
+    close_open_turn(conn, ProviderTurn(result.session_id, result.provider_turn_id))
     existing = read_projected_turn(conn, stored.turn_key)
     if existing is None:
         _insert_turn(conn, stored)

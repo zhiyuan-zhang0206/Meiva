@@ -1,59 +1,35 @@
-# Docker isolation — a disposable containerized cluster
+# Docker isolation — a disposable containerized Host
 
-Today `execute_code` lands directly in the agent process and `meiva.shell`
-subprocesses spawn straight onto the bare host — no isolation. The isolation
-this needs is **not** a per-agent micro-sandbox; it is a **whole disposable Meiva
-cluster running inside one Docker** — a complete gateway + Redis + agent-runner +
-a set of agents, throwaway.
+`execute_code` runs in a child process of the agent's harness, and `meiva.shell` commands run on the bare host. Nothing
+isolates them. The isolation this item needs is **not** a small sandbox around each agent. It is **a whole disposable
+Meiva inside one container**: a Host, its web server, the harnesses and a few agents, thrown away afterwards.
 
-## Why this framing, and why it is basically there
+## Why this unit
 
-Run an eval task or a self_evolution run inside a containerized cluster, grade
-it, throw the container away. A destructive task ("buy this", "rm -rf") or a bad
-self-code-change cannot escape to the host or to the real prod cluster — the
-blast radius is the container. That is exactly the boundary the deferred work
-needs, and it is the *natural* unit because an Meiva deployment is a cluster, not a
-lone process.
+Run an evaluation task or a self-evolution run inside the container, grade it, and discard the container. A destructive
+task ("buy this", `rm -rf`) or a bad change to Meiva's own code cannot reach the machine or the real Host. A Meiva
+deployment is a Host with its own home, so the container boundary falls where the product already has one.
 
-The important update vs. the earlier "#1 unbuilt gap" framing: **this is mostly
-already built.** The multi-host test rig (`../infra/multihost-test-rig-followups.md`,
-landed) already brings up a full agent-runner + agent spawn inside a
-container, validated live. So the substrate exists; this is a reuse, not a
-from-scratch sandbox.
+## What is left
 
-## What's actually left
+1. **The container itself.** The repository has a CI image (`.github/ci-image/`) and no image that starts a Host. An
+   earlier multi-host test rig did this for the previous architecture and is gone. A Host keeps everything in SQLite
+   files under its home, so the image needs no other service. What needs work is the supervisor: `meiva-root` drives
+   launchd, and Linux units are a reserved interface.
+2. **A way to run a task in it**: start a clean container, deliver the task, collect the record, remove the container.
+3. **Promotion on pass.** A change that passes inside the container ships through the normal path: pull request, CI,
+   merge, `meiva update`. The container is where it is tried.
 
-1. **Wire the throwaway cluster as the eval / self_evolution substrate** — spin
-   up a clean containerized cluster, run the task/run inside it, tear it down.
-   The bring-up exists (test rig); making it a first-class eval/self_evolution
-   primitive is the work.
-2. **The promote-on-pass path** — a self-code-change (or any candidate) that
-   passes its eval *inside the container* is what gets promoted to the real
-   cluster via the normal PR -> CI -> merge -> fleet update loop. The
-   container is where it is *tried*; the existing rollout is how it *ships*.
+## Scope
 
-## Scope nuance (kept honest)
+A container protects the machine and the real Host. It does not isolate one agent from another inside it, and these uses
+do not need that.
 
-Cluster-in-a-container protects the **host** and the **prod cluster** — that is
-what eval, self_evolution, and destructive-task isolation actually require. It
-does **not** isolate one agent from another *within* the same container; that
-finer boundary is not needed for these use cases and is not in scope.
+## What it unblocks
 
-## What it unblocks (the fuse)
-
-1. **Permissions / approval model** — gains real teeth once code is confined to
-   the container; ship them with this. Likely shape: container-level capability
-   boundaries, not per-tool allow/deny prompts.
-2. **Autonomous self-code-evolution** ([`self-code-evolution.md`](self-code-evolution.md))
-   — the disposable cluster is the safe place to let it rewrite + test itself
-   before anything is promoted.
-3. **Arbitrary write-on-peer-machine** — the documented non-goal "until a
-   sandbox boundary lands"; the container is that boundary.
-
-## Reconcile the charter note
-
-[`non-goals.md`](../../docs/conventions/non-goals.md) lists sandbox as a V1 non-goal ("runs bare on the
-host") while the small-core charter lists sandbox as explicitly **not**
-removable ("safety is never free"). This item resolves that: the boundary is
-the disposable containerized cluster, and it is close, not far — most of it
-already runs in the test rig.
+1. **Permissions and approvals** gain force once code is confined. The likely shape is a boundary per container, not a
+   prompt per tool.
+2. **Self-code-evolution** ([`self-code-evolution.md`](self-code-evolution.md)): a safe place for Meiva to rewrite and
+   test itself.
+3. **Writing on a peer's machine**, which [`non-goals.md`](../../docs/conventions/non-goals.md) defers until there is a
+   sandbox boundary.

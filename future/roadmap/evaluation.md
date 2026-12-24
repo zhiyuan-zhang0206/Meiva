@@ -1,67 +1,28 @@
 # Evaluation — the hard prerequisite
 
-A big, hard, **separate** topic. It earns a roadmap entry for two reasons: it
-gates the north star (autonomous self-code-evolution cannot run without an
-objective scorecard — [`self-code-evolution.md`](self-code-evolution.md)), and
-it is itself a major build, not a checkbox.
+Evaluation gates the north star: self-code-evolution cannot run without an objective scorecard
+([`self-code-evolution.md`](self-code-evolution.md)). It is a large build of its own.
 
-## What exists today
+## What exists
 
-The containerized substrate a coding scorecard would run on is
-[`docker-sandbox.md`](docker-sandbox.md). The scorecard itself (SWE-bench or
-similar) is not wired in this repo — it is part of the build this entry
-scopes.
+- The `meiva-workflow` skill turns a raw task into a scoped one with a checkable result: `align` settles what the task
+  is, `define-goal` states the outcome and its evidence, `evaluate` checks it.
+- The `meiva-self-evolution` skill builds a dataset from real runs and compares two versions of a skill on replay-safe
+  tasks.
 
-## The hard part: task sourcing beyond SWE-bench
+Neither gives an absolute score, and nothing runs a benchmark such as SWE-bench.
 
-The unsolved, high-value problem is **where the tasks come from**:
+## What is left
 
-- **Coding tasks** — SWE-bench gives a stream; other coding-task *types* are an
-  open sourcing problem.
-- **Life-helper tasks have no benchmark at all.** Real tasks (digest these
-  people, book this appointment, buy this thing) come from a user's own daily
-  life.
+1. **A standing set of cases.** Store a captured task with its success criterion, so that it can be run again later.
+   Today the criterion stays in the conversation where it was agreed.
+2. **Task sources beyond coding.** SWE-bench gives a stream of coding tasks. Tasks from daily life (digest these people,
+   book this appointment, buy this thing) have no benchmark. They come from a user's own days, which is why capture
+   matters.
+3. **A clean place to run a case.** A task that buys things or changes Meiva's own code cannot run on the bare host, and a
+   grade is not repeatable without isolation. This and [Docker isolation](docker-sandbox.md) land together.
 
-## Task capture = a task-intake skill (simpler than it first looks)
+## Why it matters
 
-The capture mechanism is not a harvesting machine — it is **a skill** (general,
-read by Claude Code *and* the Meiva agent alike, not repo-specific). When the user
-brings a raw task, the skill makes the agent:
-
-1. **brainstorm with the user first** — align on what the task actually is
-   (build on the existing superpowers `brainstorming` skill, don't start from
-   scratch);
-2. **search for existing solutions** and surface a few candidate paths;
-3. **think divergently about scope** — should this task be widened or narrowed;
-4. **pin a success criterion** — a checkable outcome / end-state.
-
-Step 4 is the load-bearing addition for *eval*: it is what turns a well-scoped
-task into an **eval-ready** one. Without it we accumulate tasks that are
-understood but not gradeable. With it, every captured task arrives with its own
-"how we'll know it was done well," which is exactly the rubric the autonomous
-loop grades against.
-
-## Real evaluation is coupled to Docker isolation
-
-Real autonomous eval — run a task, grade the outcome, repeatably — needs the
-exec sandbox ([`docker-sandbox.md`](docker-sandbox.md)). You cannot safely run a
-"buy things" or "modify your own code" task on the bare host, and you cannot get
-a clean repeatable grade without isolation. So **real evaluation and Docker
-isolation are one coupled topic**, not two independent items: they land
-together, and together they unblock self-code-evolution.
-
-## Why it matters (the money thesis)
-
-The eval is the measurement substrate for the entire ambition. The application
-north star — a system that autonomously runs an online business — only converges
-if there is an objective scorecard for "did the agent actually do the task well."
-No scorecard, and the autonomous loop optimizes nothing and silently regresses.
-
-## Open question
-
-With the intake skill carrying the capture + success-criterion, the remaining
-piece is lighter: collecting the resulting task specs into a **standing,
-replayable** eval set (store the spec + its criterion, replay it later in a
-clean containerized cluster). That is plumbing on top of the skill, not an
-unsolved research problem — the hard judgement (what the task is, how it's
-graded) has been pushed into the conversation where the human is anyway.
+A system that runs an online business by itself converges only if something says objectively whether a task was done
+well. Without that score the loop optimizes nothing and can regress unseen.

@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.harness.arp.events import SessionClosed
+from base.api_contracts.harness.arp.events import SessionClosed, TurnFaulted
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.protocol import HarnessSession
@@ -64,10 +64,12 @@ class _Driver(ScriptedDriver):
         self.opened: list[_Session] = []
         self.offered: list[tuple[str, ...]] = []
         self.known: set[HarnessSession] = set()
+        self.before_open: Callable[[], None] = lambda: None
 
     @override
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         assert first is not None
+        self.before_open()
         self.offered.append(tuple(fact.content for fact in first.members))
         session = _Session()
         self.opened.append(session)
@@ -188,6 +190,23 @@ async def test_a_close_that_could_not_be_recorded_is_finished_later(
         await lane.until(lambda: len(lane.driver.opened) == 2)
         [note] = lane.notes()
         assert lane.driver.offered == [("first",), (note,)]
+
+
+async def test_a_turn_whose_end_could_not_be_recorded_goes_with_its_session(tmp_path: Path) -> None:
+    async with _running(tmp_path) as lane:
+        [first] = lane.driver.opened
+        left: list[OpenTurn | None] = []
+        lane.driver.before_open = lambda: left.append(lane.open_turn())
+        first.close_error = OSError("not before the database accepts writes again")
+        lane.refuse(_SETTLE)
+        first.stream.put_nowait(TurnFaulted("input", "the turn failed"))
+        await lane.until(lambda: first.closes >= 1)
+        assert lane.open_turn() is not None, "the one write that failed"
+        _ = lane.writes.accept(inbound_request("second", InboxDelivery.QUEUE))
+        lane.allow()
+        first.close_error = None
+        await lane.until(lambda: len(lane.driver.opened) == 2)
+        assert left == [None]
 
 
 async def test_a_stop_that_cannot_close_the_session_leaves_the_host_running(
