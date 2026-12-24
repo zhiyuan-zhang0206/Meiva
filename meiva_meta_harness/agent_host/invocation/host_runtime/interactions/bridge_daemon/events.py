@@ -309,10 +309,11 @@ def _later_turns(conn: Connection, turn_key: str) -> tuple[str, ...]:
 
 
 def _seq_of(conn: Connection, item_id: str) -> int | None:
-    """Where a record item stands: its own row, the input row it was joined to, or the note that
-    it is missing."""
+    """Where a record item ends: at its own row or the input row it was joined to, or at the note
+    that a part of it is missing."""
     row = _STORE.get_item(conn, item_id) or _STORE.get_item_by_source_key(conn, item_id)
-    return missing_place(conn, item_id) if row is None else int(row.seq)
+    places = (None if row is None else int(row.seq), missing_place(conn, item_id))
+    return max((seq for seq in places if seq is not None), default=None)
 
 
 def _place_in_record(
@@ -320,9 +321,10 @@ def _place_in_record(
 ) -> int | None:
     """The row that a new row for this item goes directly before; None for the end.
 
-    An item that was missing goes where the note about it is. Else it is the first row of this turn,
-    or of a later one, that stands after the item before this one in the record. When nothing shows
-    where that item belongs, the turn ends with this one."""
+    It is the first row that follows in the record: the first of this turn, or of a later one, that
+    stands after the item before this one. The note about a missing item counts as its row, and the
+    item takes the place of its own note. When nothing shows where the item before this one
+    belongs, the turn ends with this one."""
     if (noted := missing_place(conn, item_id)) is not None:
         return noted
     turns = _later_turns(conn, projected_turn_key(binding, item.provider_turn_id))
@@ -410,6 +412,7 @@ def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProj
             item_id,
             "Part of this turn is not shown yet. It is saved and will appear after the Bridge "
             "restarts.",
+            provider_turn_id=item.provider_turn_id,
             created_at=item.item.created_at,
             place=place,
         )

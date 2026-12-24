@@ -43,12 +43,14 @@ The timeline shows what an Agent did. Four paths also made it a condition for th
 7. **The Bridge reads its session again from the first turn it did here,** when it starts. The Host
    accepts an item that the timeline refuses. What is shown already does not change. A turn, a receipt
    or a status that cannot be recorded is still refused with a 409.
-8. **A repaired part goes where it belongs.** The note that says it is missing holds its place.
-   Without that note, a turn goes before the first row of the turns that ended after it. An input
-   that a turn took goes with that turn. One that was settled without a turn stays where it is.
+8. **A repaired part goes where it belongs.** The note that says it is missing stands for it: it
+   belongs to the same turn, and the part takes its place. Without that note, a turn goes before the
+   first row of the turns that ended after it. An input that a turn took goes with that turn. One
+   that was settled without a turn stays where it is.
 9. **An item of the Bridge goes where the record has it.** Each item names the one before it in the
    record. The Host puts a new row before the first row of the same or a later turn that stands after
-   that item. The time of an item decides nothing: two can have the same one, or none.
+   that item. A note counts as a row of its item here. The time of an item decides nothing: two can
+   have the same one, or none.
 10. **A missing part is visible:** the log has the error, and the note tells the user in one sentence.
    Once the part is shown, clients hide the note.
 11. **A notice of the Host has no other record.** When the timeline refuses it, a short note says that

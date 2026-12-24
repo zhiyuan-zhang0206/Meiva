@@ -3,6 +3,7 @@ what the timeline refused before.
 
 The faults are triggers inside `agent.db`, so SQLite itself refuses the write."""
 
+from itertools import product
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -285,6 +286,46 @@ def test_a_replayed_item_goes_where_the_record_has_it(
     assert _shown(writes) == [(name, "completed") for name in names]
     once = _records(writes)
     _ = _apply(writes, *first, *later)
+    assert _records(writes) == once
+
+
+_RECORD = (
+    _item("before", "assistant_message", turn="t0"),
+    _item("asked", "user_message"),
+    _item("thought", "reasoning"),
+    _item("call", "tool_call"),
+    _item("reply", "assistant_message"),
+    _item("later", "assistant_message", turn="t2"),
+)
+_PARTS = ("asked", "thought", "call", "reply")
+
+
+@pytest.mark.parametrize("outcomes", product(("shown", "noted", "nothing"), repeat=len(_PARTS)))
+def test_a_replay_restores_the_record_whatever_was_refused(
+    tmp_path: Path, outcomes: tuple[str, ...]
+) -> None:
+    """Of each item of a turn its row was written, or only the note that it is missing, or neither."""
+    writes = _writes(tmp_path)
+    refused = [
+        f"NEW.item_id GLOB '*:t1:{part}{suffix}'"
+        for part, outcome in zip(_PARTS, outcomes, strict=True)
+        for suffix in {"shown": (), "noted": ("",), "nothing": ("", ":not-shown")}[outcome]
+    ]
+    _refuse(writes, "timeline_items", " OR ".join(refused) or "0")
+    _ = _apply(writes, *_RECORD)
+    parts = [
+        part if outcome == "shown" else _MISSING
+        for part, outcome in zip(_PARTS, outcomes, strict=True)
+        if outcome != "nothing"
+    ]
+    assert [payload for payload, _status in _shown(writes)] == ["before", *parts, "later"]
+
+    _accept_writes(writes)
+    _ = _apply(writes, *_RECORD)
+    # `_shown` leaves out what clients hide, so this also says that no note is left.
+    assert [payload for payload, _status in _shown(writes)] == ["before", *_PARTS, "later"]
+    once = _records(writes)
+    _ = _apply(writes, *_RECORD)
     assert _records(writes) == once
 
 

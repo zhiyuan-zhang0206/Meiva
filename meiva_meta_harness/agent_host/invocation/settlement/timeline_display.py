@@ -16,6 +16,7 @@ from typing import Final
 
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
+    TimelineItemMeta,
     TimelineItemStatus,
     TimelineItemV4,
 )
@@ -127,12 +128,14 @@ def note_missing(
     text: str,
     *,
     turn_id: str | None = None,
+    provider_turn_id: str | None = None,
     created_at: str | None = None,
     place: Callable[[], int | None] = lambda: None,
 ) -> None:
     """Say on the timeline that something is missing here, once for each `missing_id`.
 
-    A new note goes directly before the row at `place`, or to the end."""
+    The note holds the place of what is missing, so it belongs to the same turn. A new one goes
+    directly before the row at `place`, or to the end."""
 
     def write() -> None:
         existing = _STORE.get_item(conn, _note_id(missing_id))
@@ -152,6 +155,7 @@ def note_missing(
                 show_timestamp=True,
                 payload=text,
                 created_at=created_at,
+                meta=TimelineItemMeta(provider_turn_id=provider_turn_id),
             ),
             before_seq=None if before is None else _STORE.make_room(conn, before, 1),
         )

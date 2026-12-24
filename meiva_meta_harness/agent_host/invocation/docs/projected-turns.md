@@ -69,8 +69,7 @@ what it holds or on whether it can be written
   transaction that settles. When it fails, only the rows are undone, with their `seq` and `rev`.
   An error that ends the whole transaction, such as a full disk, still fails the settlement.
 - **What is missing.** The log has the error, and a note `<id>:not-shown` with the source
-  `status:failed` takes the place of what was refused. For a turn its `turn_id` names the turn. A
-  turn whose record cannot be read is settled and noted too. The note is only for the reader: the
+  `status:failed` takes the place of what was refused, with the turn it belongs to. A turn whose record cannot be read is settled and noted too. The note is only for the reader: the
   turn itself is recorded as not published until its rows are written, and `unpublished_turns` reads
   that. A notice of the Host is recorded nowhere else, so a short note says that one
   is missing, and it is not written later.
@@ -89,6 +88,8 @@ what it holds or on whether it can be written
   accepted and noted. `read_from_turn_id` names the first turn of the session that the Host
   recorded, and a Bridge that starts sends everything from there again. An item says which one it
   `follows` in the record, and a new row goes there, whatever its time and whenever it arrives.
+  There is one rule for this: before the first row that follows in the record, where the note about
+  a missing item counts as its row. The item itself takes the place of its own note.
 - **Live steps.** [`LiveTimeline`](../host_runtime/serve/live_timeline.py) shows a running turn. None
   of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
   itself records the open turn.

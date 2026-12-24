@@ -240,6 +240,22 @@ async def test_the_open_turn_is_recorded_when_no_step_can_be_saved(tmp_path: Pat
         await lane.run(until=advanced.is_set)
 
 
+async def test_the_note_about_a_turn_belongs_to_that_turn(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    inbox_id, key = accept_batch(writes, from_user("First"))
+    write_turn(record_path(config), key, "First")
+    _refuse(writes, "NEW.kind = 'assistant_message'")
+    _ = await recover(writes, config)
+
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+    assert turn is not None and turn.result.provider_turn_id is not None
+    [note] = [row for row in _rows(writes) if row.source == "status:failed"]
+    assert note.turn_id == turn.turn_key
+    assert note.meta.provider_turn_id == turn.result.provider_turn_id
+
+
 async def test_a_turn_whose_rows_are_refused_is_settled_and_shown_later(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
