@@ -47,8 +47,6 @@ pub fn attach_window_behavior(window: &WebviewWindow) {
         }
         tauri::WindowEvent::ThemeChanged(theme) => {
             let _ = handle.set_background_color(Some(window::theme_background_color(*theme)));
-            #[cfg(target_os = "macos")]
-            crate::window_buttons::reapply(&handle);
         }
         #[cfg(target_os = "macos")]
         tauri::WindowEvent::Resized(_) => {

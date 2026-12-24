@@ -134,9 +134,10 @@ re-synchronize the style.
 
 The buttons are centred in that row. The injected script reports the height of the
 header it was given (`app_set_titlebar_height`), so the served console alone decides
-how tall the bar is; `src-tauri/src/window_buttons.rs` places the buttons and places
-them again after a resize, a full-screen exit, a theme change and a new page. A screen
-that reports no bar keeps them where a native title bar has them.
+how tall the bar is; `src-tauri/src/window_buttons.rs` places the buttons and, since
+AppKit lays the title bar out again for reasons of its own, places them again whenever
+the frame of a button or of its holders changes. A screen that reports no bar keeps them
+where a native title bar has them.
 
 The shell and the served console update independently. Both opt into the overlay:
 an older app, an older console, and bundled or sign-in screens retain their ordinary

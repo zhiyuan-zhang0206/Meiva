@@ -1,14 +1,16 @@
 //! Where the three macOS window buttons sit: centred in the bar the console says
 //! is under them. `AppKit` moves them back whenever it lays the title bar out
-//! again, so they are placed again on the spot, before that layout is drawn.
-//! Tauri can only set a position when it builds the window.
+//! again, for reasons that cannot be listed (a resize, an appearance change, the
+//! window-sharing indicator), so the views themselves are watched: whenever one
+//! of their frames changes, they are placed again on the spot, before that layout
+//! is drawn. Tauri can only set a position when it builds the window.
 
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use block2::RcBlock;
-use objc2::msg_send;
 use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
 use objc2_foundation::{ns_string, NSNotification, NSNotificationCenter, NSPoint, NSRect};
 use tauri::WebviewWindow;
 
@@ -19,42 +21,52 @@ const LEADING: f64 = 12.0;
 /// Height of the console's bar as `f64` bits; zero when none is reported.
 static BAR: AtomicU64 = AtomicU64::new(0);
 
-/// Place the buttons now and again after every resize and full-screen exit.
-/// Call once per window.
+/// Set while `place` writes frames, so its own changes do not call it again.
+static PLACING: AtomicBool = AtomicBool::new(false);
+
+/// Place the buttons now and keep them there. Call once per window.
 pub fn follow(window: &WebviewWindow) {
     on_ns_window(window, |ns_window| {
-        let again = RcBlock::new(|notification: NonNull<NSNotification>| {
+        let watched = std::ptr::from_ref(ns_window) as usize;
+        // Every view posts this unless told not to. All of them are heard, not the
+        // current buttons alone, so that views `AppKit` swaps in are watched too.
+        let moved = RcBlock::new(move |notification: NonNull<NSNotification>| {
+            // SAFETY: the centre passes a live notification.
+            if let Some(view) = unsafe { notification.as_ref() }.object() {
+                unsafe { place_if_title_bar_view(&view, watched) };
+            }
+        });
+        // Leaving full screen brings the title bar back into the window, which can
+        // happen without any frame changing afterwards.
+        let left_full_screen = RcBlock::new(|notification: NonNull<NSNotification>| {
             // SAFETY: the centre passes a live notification, posted by the window on the main thread.
             if let Some(ns_window) = unsafe { notification.as_ref() }.object() {
                 unsafe { place(&ns_window) };
             }
         });
-        for name in [
-            ns_string!("NSWindowDidResizeNotification"),
-            ns_string!("NSWindowDidExitFullScreenNotification"),
-        ] {
-            // SAFETY: the block takes the notification the centre passes and captures nothing.
-            unsafe {
-                NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-                    Some(name),
-                    Some(ns_window),
-                    None,
-                    &again,
-                );
-            }
+        let centre = NSNotificationCenter::defaultCenter();
+        // SAFETY: both blocks take the notification the centre passes and own what they capture.
+        unsafe {
+            centre.addObserverForName_object_queue_usingBlock(
+                Some(ns_string!("NSViewFrameDidChangeNotification")),
+                None,
+                None,
+                &moved,
+            );
+            centre.addObserverForName_object_queue_usingBlock(
+                Some(ns_string!("NSWindowDidExitFullScreenNotification")),
+                Some(ns_window),
+                None,
+                &left_full_screen,
+            );
+            place(ns_window);
         }
-        unsafe { place(ns_window) };
     });
 }
 
 /// Centre the buttons in a bar of this height, or restore their usual place.
 pub fn set_bar(window: &WebviewWindow, height: Option<f64>) {
     BAR.store(height.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
-    reapply(window);
-}
-
-/// For a change of the title bar that posts neither notification.
-pub fn reapply(window: &WebviewWindow) {
     on_ns_window(window, |ns_window| unsafe { place(ns_window) });
 }
 
@@ -70,6 +82,58 @@ fn on_ns_window(window: &WebviewWindow, run: impl FnOnce(&AnyObject) + Send + 's
     }
 }
 
+/// Place the buttons if `view` is one of the watched window's buttons, or one of
+/// the two views holding them.
+///
+/// # Safety
+/// `view` is an `NSView`. `watched` is only compared, never followed.
+unsafe fn place_if_title_bar_view(view: &AnyObject, watched: usize) {
+    let main_thread: bool = msg_send![class!(NSThread), isMainThread];
+    if !main_thread {
+        return;
+    }
+    let ns_window: Option<&AnyObject> = msg_send![view, window];
+    let Some(ns_window) = ns_window.filter(|w| std::ptr::from_ref(*w) as usize == watched) else {
+        return;
+    };
+    let Some(TitleBar { buttons, holders }) = title_bar(ns_window) else {
+        return;
+    };
+    if buttons
+        .iter()
+        .chain(&holders)
+        .any(|part| std::ptr::eq(*part, view))
+    {
+        place(ns_window);
+    }
+}
+
+struct TitleBar<'a> {
+    /// Close, minimise, zoom.
+    buttons: [&'a AnyObject; 3],
+    /// The title bar view and its container.
+    holders: [&'a AnyObject; 2],
+}
+
+/// # Safety
+/// `ns_window` is an `NSWindow`, and this runs on the main thread.
+unsafe fn title_bar(ns_window: &AnyObject) -> Option<TitleBar<'_>> {
+    let found: [Option<&AnyObject>; 3] =
+        [0_usize, 1, 2].map(|kind| msg_send![ns_window, standardWindowButton: kind]);
+    let [Some(close), Some(minimize), Some(zoom)] = found else {
+        return None;
+    };
+    let title_bar: Option<&AnyObject> = msg_send![close, superview];
+    let title_bar = title_bar?;
+    let container: Option<&AnyObject> = msg_send![title_bar, superview];
+    Some(TitleBar {
+        buttons: [close, minimize, zoom],
+        holders: [title_bar, container?],
+    })
+}
+
+/// Write only what differs, so that placed buttons change no frame.
+///
 /// # Safety
 /// `ns_window` is an `NSWindow`, and this runs on the main thread.
 unsafe fn place(ns_window: &AnyObject) {
@@ -80,26 +144,34 @@ unsafe fn place(ns_window: &AnyObject) {
     }
     let reported = f64::from_bits(BAR.load(Ordering::Relaxed));
     let bar = if reported > 0.0 { reported } else { NATIVE_BAR };
-    let buttons: [Option<&AnyObject>; 3] =
-        [0_usize, 1, 2].map(|kind| msg_send![ns_window, standardWindowButton: kind]);
-    let [Some(close), Some(minimize), Some(zoom)] = buttons else {
+    let Some(TitleBar {
+        buttons: [close, minimize, zoom],
+        holders: [_, container],
+    }) = title_bar(ns_window)
+    else {
         return;
     };
-    let title_bar: Option<&AnyObject> = msg_send![close, superview];
-    let container: Option<&AnyObject> = title_bar.and_then(|view| msg_send![view, superview]);
-    let Some(container) = container else {
+    if PLACING.swap(true, Ordering::Relaxed) {
         return;
-    };
+    }
+    let differs = |a: f64, b: f64| (a - b).abs() > 0.5;
     let window_frame: NSRect = msg_send![ns_window, frame];
     let mut frame: NSRect = msg_send![container, frame];
-    frame.size.height = bar;
-    frame.origin.y = window_frame.size.height - bar;
-    let () = msg_send![container, setFrame: frame];
+    let top = window_frame.size.height - bar;
+    if differs(frame.size.height, bar) || differs(frame.origin.y, top) {
+        frame.size.height = bar;
+        frame.origin.y = top;
+        let () = msg_send![container, setFrame: frame];
+    }
     let first: NSRect = msg_send![close, frame];
     let second: NSRect = msg_send![minimize, frame];
     let step = second.origin.x - first.origin.x;
     for (index, button) in [(0.0, close), (1.0, minimize), (2.0, zoom)] {
         let origin = NSPoint::new(LEADING + index * step, (bar - first.size.height) / 2.0);
-        let () = msg_send![button, setFrameOrigin: origin];
+        let current: NSRect = msg_send![button, frame];
+        if differs(current.origin.x, origin.x) || differs(current.origin.y, origin.y) {
+            let () = msg_send![button, setFrameOrigin: origin];
+        }
     }
+    PLACING.store(false, Ordering::Relaxed);
 }
