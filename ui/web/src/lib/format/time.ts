@@ -1,5 +1,5 @@
 // meiva:note
-// This module is the single owner of turning an ISO instant into text a person reads; it replaced nine drifting implementations at the tz audit. Views see BROWSER-LOCAL time, a deliberate divergence from the host system zone an agent sees — consistency means one wording scheme per audience, not one clock for every audience. Each shape has one job: `formatAbsolute` (full precision with the weekday) for a dedicated "when exactly" slot and exact-time hover titles, `formatShort` (compact) for space-constrained rows, `formatRelative` (one signed compact wording, `in 4m` / `5m ago` / `just now`) for every compact relative-time surface, and `formatMessageTime` (long relative/calendar wording) for chat message stamps, which have room for `3 minutes ago` and a full date.
+// This module is the single owner of turning an ISO instant into text a person reads; it replaced nine drifting implementations at the tz audit. Views see BROWSER-LOCAL time, a deliberate divergence from the host system zone an agent sees — consistency means one wording scheme per audience, not one clock for every audience. Each shape has one job: `formatAbsolute` (full precision with the weekday) for a dedicated "when exactly" slot and exact-time hover titles, `formatRelative` (one signed compact wording, `in 4m` / `5m ago` / `just now`) for every compact relative-time surface, and `formatMessageTime` (long relative/calendar wording) for chat message and question stamps, which have room for `3 minutes ago` and a full date.
 // meiva:link ui/web/src/lib/format/docs/time.md
 
 // meiva:note
@@ -71,28 +71,6 @@ export function formatAbsolute(iso: string, opts: FormatAbsoluteOptions = {}): s
   const weekdayPart = ` ${get("weekday")}`;
   const timePart = formatClockText(d, { clockFormat, seconds: true });
   return `${datePart}${weekdayPart} ${timePart}`;
-}
-
-// meiva:note
-// FormatShortOptions: `includeDate` prefixes `M/D` (default true; false gives a bare clock cell for a time today), and `clockFormat` chooses 24- or 12-hour (default 24).
-// meiva:link ui/web/src/lib/format/docs/time.md
-export interface FormatShortOptions {
-  includeDate?: boolean;
-  clockFormat?: ClockFormat;
-}
-
-// meiva:note
-// formatShort renders the compact form `7/12 15:45` (`1:45 PM` on the 12-hour clock), or a bare wall-clock cell with `includeDate: false`, for space-constrained rows where the viewer's own clock is implied. An unparseable iso string yields an em dash.
-// meiva:link ui/web/src/lib/format/docs/time.md
-export function formatShort(iso: string, opts: FormatShortOptions = {}): string {
-  const { includeDate = true, clockFormat = DEFAULT_CLOCK_FORMAT } = opts;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const clock = formatClockText(d, { clockFormat });
-  if (!includeDate) return clock;
-  const mo = d.getMonth() + 1;
-  const day = d.getDate();
-  return `${mo}/${day} ${clock}`;
 }
 
 /** Compact elapsed span, floors: `45s` / `2h 14m` / `24d 3h` (the day tier

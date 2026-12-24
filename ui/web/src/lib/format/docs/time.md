@@ -4,9 +4,9 @@
 reads. Views see browser-local time — the viewer's zone, deliberately unlike the
 cluster timezone an agent sees. Each shape has one job: `formatAbsolute` (full
 precision in local time with the abbreviated weekday, without appending a
-timezone name), `formatShort` (compact rows), `formatRelative` (compact signed
+timezone name), `formatRelative` (compact signed
 wording, `in 4m` / `5m ago` / `just now`), `formatMessageTime` (long relative or
-calendar wording for chat message stamps) and `formatUpcoming` (an upcoming
+calendar wording for chat message and question stamps) and `formatUpcoming` (an upcoming
 instant with its day context). `formatResetCountdown` is the one exception to
 `formatRelative`: the quota "resets in …" span in the sidebar Status panel, which
 keeps the hours below two days (`59m` / `23h` / `1d 23h`, then `2d`) so a bare
@@ -36,7 +36,7 @@ value and a second, smaller relative line, because a bare span cannot say which
 day it lands on.
 
 `formatClockText` owns the 12/24-hour choice for the viewer's local zone;
-`formatShort` composes it. `formatUpcoming`
+`formatAbsolute` composes it. `formatUpcoming`
 renders through `Intl` because it accepts an explicit zone, and takes the same
 `clockFormat`; `formatMessageTime` uses the same calendar helpers and clock
 choice. Components read the clock format through `useTimeFormat` — a literal
@@ -45,7 +45,9 @@ never appended to timestamps.
 
 ## Message stamps
 
-Chat message cards stamp their footer through `ItemTimestamp`. The visible text
+Chat message cards stamp their footer through `ItemTimestamp`, and an open
+question shows when it was asked through the same component, its title and
+accessible label starting with `Asked`. The visible text
 is viewer-local and uses the 24-hour clock (`14:05`; the formatter still accepts
 `clockFormat`, but the viewer has no 12/24-hour setting); day boundaries are
 local midnights and use calendar-date arithmetic, so a DST day counts as one
@@ -126,7 +128,7 @@ emits a plain space, so asserting it through a rendered clock would pass with th
 normalization deleted.
 
 Consumers: timeline card stamps (`formatMessageTime`, with `formatItemTime` /
-`formatAbsolute` as the exact hover title), the Inspector's birth cell, question
-details, sidebar absolute times, and alert hover titles. The Inspector's
+`formatAbsolute` as the exact hover title), question stamps, the Inspector's birth
+cell, sidebar absolute times, and alert hover titles. The Inspector's
 Liveness cells are the first `formatUpcoming` consumer; see
 [Inspector section details](../../../docs/frontend-components/inspector/section-details/section-details.md).
