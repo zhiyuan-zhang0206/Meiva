@@ -25,6 +25,11 @@ A reading needs an input and an output count that are given and valid. These fie
 | Gemini `thoughtsTokenCount` or `candidatesTokenCount`, not both | none of that kind | `google/genai/types.py`: "if applicable"; a reply can be all thought or have none |
 | Gemini `cachedContentTokenCount`, `toolUsePromptTokenCount` | none | `google/genai/types.py`: `Optional` |
 
+The service receipt counts only beside the usage that counts. OpenAI gives `service_tier` on the
+response: the one of an opening event is not evidence of what ran, and a final one that is absent or
+malformed is no receipt, since the SDK documents no meaning for its absence. Anthropic gives `speed`
+in the usage itself, so it joins as the counts do.
+
 `output_tokens` on Anthropic's `message_start` counts a reply that has only begun, so it is left out:
 without the final count there is no reading.
 """
@@ -33,7 +38,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, Self, TypeGuard
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -107,8 +112,8 @@ def _gemini_counts(usage: Mapping[str, object]) -> ReportedCounts:
 
 @dataclass(frozen=True, slots=True)
 class _Billing:
-    """What one frame says about billing. `amends`: its fields replace those of earlier frames one by
-    one; otherwise it replaces them as a whole."""
+    """What one frame says about billing. `amends`: what it gives replaces what earlier frames gave,
+    field by field; otherwise it replaces them as a whole."""
 
     usage: object
     counts: _Counts
@@ -121,29 +126,28 @@ class UsageReport:
 
     def __init__(self) -> None:
         self._last: _Billing | None = None
-        self._service: str | None = None
 
     def add(self, part: _Billing) -> None:
-        if isinstance(part.service, str):
-            self._service = part.service
-        usage, last = part.usage, self._last
+        usage, service, last = part.usage, part.service, self._last
         if usage is None:
             return
+        if part.amends and service is None and last:
+            service = last.service
         if part.amends and is_object_dict(usage) and last and is_object_dict(last.usage):
             usage = last.usage | {key: value for key, value in usage.items() if value is not None}
-        self._last = _Billing(usage, part.counts)
+        self._last = replace(part, usage=usage, service=service)
 
     def kwargs(self) -> dict[str, object]:
         """The `additional_kwargs` that keep the reading on the reply; none without a report."""
         if self._last is None:
             return {}
-        usage = self._last.usage
+        usage, service = self._last.usage, self._last.service
         reading = (
             read_usage(usage, self._last.counts(usage))
             if is_object_dict(usage)
             else Unpriced("bad_usage", f"the usage report is not an object: {usage!r}")
         )
-        return reading_kwargs(reading, service=self._service)
+        return reading_kwargs(reading, service=service if isinstance(service, str) else None)
 
 
 def _without(frame: _Frame, *keys: str) -> _Frame:

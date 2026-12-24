@@ -392,6 +392,52 @@ async def test_a_fast_call_is_billed_by_its_receipt(
     assert billed == served or (served is None and isinstance(billed, Unpriced))
 
 
+@pytest.mark.parametrize(
+    ("final", "served"),
+    [
+        ({"service_tier": "priority"}, "gpt-6.1-sol-fast"),
+        ({"service_tier": "default"}, "gpt-6.1-sol"),
+        ({"service_tier": []}, None),
+        ({"service_tier": None}, None),
+        ({}, None),
+    ],
+)
+async def test_a_responses_receipt_counts_only_beside_the_final_usage(
+    final: dict[str, object], served: str | None, model_catalog: ModelCatalog
+) -> None:
+    begun: dict[str, object] = {"id": "r1", "object": "response", "created_at": 1, "model": "m"}
+    opened = {**begun, "status": "in_progress", "output": list[object](), "usage": None}
+    created = {"type": "response.created", "sequence_number": 0}
+    body = _sse({**created, "response": {**opened, "service_tier": "priority"}}) + str(
+        _responses(_READ, True, **final)
+    )
+    model = "gpt-6.1-sol-fast"
+    reply = await _reply(_answering(model, model_catalog, body, stream=True), stream=True)
+    billed = usage_model(reply, model, catalog=model_catalog)
+    assert (reply.text, usage_of(reply)) == ("kept", UsageReading(100, 10))
+    assert billed == served or (served is None and isinstance(billed, Unpriced))
+
+
+@pytest.mark.parametrize(
+    ("final", "served"),
+    [
+        ({}, "claude-opus-5-5-fast"),
+        ({"speed": "standard"}, "claude-opus-5-5"),
+        ({"speed": []}, None),
+    ],
+)
+async def test_an_anthropic_speed_is_joined_like_the_counts(
+    final: dict[str, object], served: str | None, model_catalog: ModelCatalog
+) -> None:
+    body = str(_anthropic({"output_tokens": 10, **final}, True)).replace(
+        '"output_tokens": 1}', '"output_tokens": 1, "speed": "fast"}'
+    )
+    model = "claude-opus-5-5-fast"
+    llm = _answering(model, model_catalog, body, stream=True, anthropic=True)
+    billed = usage_model(await _reply(llm, stream=True), model, catalog=model_catalog)
+    assert billed == served or (served is None and isinstance(billed, Unpriced))
+
+
 @pytest.mark.parametrize("model", [*_CHAT, *_RESPONSES, *_ANTHROPIC])
 @pytest.mark.parametrize("stream", [True, False])
 def test_a_synchronous_call_is_read_too(
