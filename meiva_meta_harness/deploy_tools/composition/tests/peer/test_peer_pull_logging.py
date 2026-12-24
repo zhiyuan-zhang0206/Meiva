@@ -36,14 +36,15 @@ async def test_every_unanswered_peer_is_warned_with_its_name_elapsed_time_and_re
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     nodes = frozenset({"slow", "down", "failing", "impostor", "healthy"})
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_answer)) as client:
-        exchange = AgentMessagePeerExchange(
-            client, lambda node: httpx.URL(f"http://{node}"), bearer_token=_BEARER
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"http://{node}"),
+        bearer_token=_BEARER,
+        transport=httpx.MockTransport(_answer),
+    )
+    with caplog.at_level(logging.DEBUG, logger="meiva_meta_harness.fleet.ask"):
+        read = await ask_all(
+            exchange, nodes, "/peer/roster", b"{}", _decode, limit=1024, timeout=0.5
         )
-        with caplog.at_level(logging.DEBUG, logger="meiva_meta_harness.fleet.ask"):
-            read = await ask_all(
-                exchange, nodes, "/peer/roster", b"{}", _decode, limit=1024, timeout=0.5
-            )
 
     assert list(read.replies) == ["healthy"]
     assert read.unavailable_hosts == ("down", "failing", "impostor", "slow")

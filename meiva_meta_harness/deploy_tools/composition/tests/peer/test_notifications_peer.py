@@ -226,7 +226,6 @@ class _Host:
             endpoints=self.endpoints,
         )
         worker = await start_peer_worker(
-            stack,
             peer_config,
             self.writes,
             self.home,
@@ -678,14 +677,11 @@ async def test_peer_notifications_show_one_of_two_claims_to_a_tag(
             node: await stack.enter_async_context(_stub_peer(tmp_path, port, handler_for(node)))
             for node, port in ports.items()
         }
-        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
-            exchange = AgentMessagePeerExchange(
-                client, lambda node: httpx.URL(urls[node]), bearer_token=_TOKEN
-            )
-            relay = _bare_relay(
-                writes, exchange, peer_nodes=frozenset({"air", "mini", "laptop-air"})
-            )
-            read = await relay.peer_notifications()
+        exchange = AgentMessagePeerExchange(
+            lambda node: httpx.URL(urls[node]), bearer_token=_TOKEN, timeout_s=2.0
+        )
+        relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini", "laptop-air"}))
+        read = await relay.peer_notifications()
     assert set(seen) == {"laptop-air", "mini"}
     assert read[1] == ()
     assert [snapshot.notifications[0].subject for snapshot in read[0]] == [
@@ -747,12 +743,9 @@ async def test_peer_notifications_have_no_stale_rows_and_reject_oversized_replie
         )
 
     port = unused_tcp_port_factory()
-    async with (
-        _stub_peer(tmp_path, port, handler) as url,
-        httpx.AsyncClient(timeout=2.0, trust_env=False) as client,
-    ):
+    async with _stub_peer(tmp_path, port, handler) as url:
         exchange = AgentMessagePeerExchange(
-            client, lambda _node: httpx.URL(url), bearer_token=_TOKEN
+            lambda _node: httpx.URL(url), bearer_token=_TOKEN, timeout_s=2.0
         )
         relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini"}))
         never = await relay.peer_notifications()
@@ -800,7 +793,9 @@ async def test_receive_notifications_refuses_a_reply_over_the_limit(
 
     port = unused_tcp_port_factory()
     async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
-        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("http://127.0.0.1"))
+        exchange = AgentMessagePeerExchange(
+            lambda _node: httpx.URL("http://127.0.0.1"), timeout_s=2.0
+        )
         relay = _bare_relay(
             writes,
             exchange,

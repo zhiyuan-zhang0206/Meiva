@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import ssl
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from meiva_meta_harness.host.net.peer_exchange import (
     PeerUnreachableError,
     classified_send,
     open_peer_stream,
+    peer_client,
     post_peer_bytes,
 )
 
@@ -54,10 +56,14 @@ def _admit_member(delivery: AgentMessageDelivery, packet: AgentMessagePacket) ->
 
 @dataclass(frozen=True, slots=True)
 class AgentMessagePeerExchange:
-    client: httpx.AsyncClient
     endpoint_for: Callable[[str], httpx.URL]
     resolve_endpoint: Callable[[httpx.URL], Awaitable[httpx.URL]] | None = None
     bearer_token: str | None = None
+    timeout_s: float = 5.0
+    # Loaded once for the https peers; a plaintext fleet has none.
+    tls: ssl.SSLContext | None = None
+    # What a test answers requests with; None is the network.
+    transport: httpx.AsyncBaseTransport | None = None
 
     async def __call__(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         """Send one packet to the Host it names; fails as `classified_send` says."""
@@ -88,9 +94,10 @@ class AgentMessagePeerExchange:
     async def stream_peer(
         self, node: str, path: str, payload: bytes, *, statuses: frozenset[int] = frozenset({200})
     ) -> AbstractAsyncContextManager[httpx.Response]:
+        url = await self._url(node, path)
         return open_peer_stream(
-            self.client,
-            await self._url(node, path),
+            peer_client(url, self.timeout_s, self.tls, self.transport),
+            url,
             payload,
             self.bearer_token,
             statuses=statuses,
@@ -108,7 +115,7 @@ class AgentMessagePeerExchange:
         url = await self._url(node, path)
         try:
             return await post_peer_bytes(
-                self.client,
+                peer_client(url, self.timeout_s, self.tls, self.transport),
                 url,
                 payload,
                 limit=limit,

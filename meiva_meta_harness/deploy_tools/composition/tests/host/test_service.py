@@ -232,8 +232,7 @@ def _schedule_exchange(
 ) -> AgentMessagePeerExchange:
     transport = httpx.MockTransport(handler)
     return AgentMessagePeerExchange(
-        httpx.AsyncClient(transport=transport, trust_env=False),
-        lambda _node: httpx.URL("http://air.ts.net:8280"),
+        lambda _node: httpx.URL("http://air.ts.net:8280"), transport=transport
     )
 
 
@@ -243,33 +242,28 @@ async def test_peer_route_rejects_malformed_and_oversized_requests(
     exchange = _schedule_exchange(lambda _request: httpx.Response(500))
     _, peer = bind_schedule_peers(service, exchange, frozenset({"mini", "air"}))
     assert peer is not None
-    try:
-        status, body, _ = await peer.receive(b"x" * 20_000)
-        assert (status, PeerErrorReply.model_validate_json(body)) == (
-            413,
-            PeerErrorReply(error="schedule request exceeds its limit"),
-        )
-        status, body, _ = await peer.receive(b'{"action":"list","extra":1}')
-        assert (status, PeerErrorReply.model_validate_json(body)) == (
-            400,
-            PeerErrorReply(error="invalid host schedule peer request"),
-        )
-        status, body, _ = await peer.receive(
-            b'{"action":"list","target":{"host":"mini","scope":"machine","id":1}}'
-        )
-        assert status == 400
-        assert PeerErrorReply.model_validate_json(body).error == (
-            "invalid host schedule peer request"
-        )
-        for sender in ("mini", "removed"):
-            assert (await peer.receive(_peer_payload("get", sender_host=sender)))[0] == 403
-        status, body, _ = await peer.receive(_peer_payload("get", host="air"))
-        assert status == 400
-        assert PeerErrorReply.model_validate_json(body).error == (
-            "schedule request targets another host"
-        )
-    finally:
-        await exchange.client.aclose()
+    status, body, _ = await peer.receive(b"x" * 20_000)
+    assert (status, PeerErrorReply.model_validate_json(body)) == (
+        413,
+        PeerErrorReply(error="schedule request exceeds its limit"),
+    )
+    status, body, _ = await peer.receive(b'{"action":"list","extra":1}')
+    assert (status, PeerErrorReply.model_validate_json(body)) == (
+        400,
+        PeerErrorReply(error="invalid host schedule peer request"),
+    )
+    status, body, _ = await peer.receive(
+        b'{"action":"list","target":{"host":"mini","scope":"machine","id":1}}'
+    )
+    assert status == 400
+    assert PeerErrorReply.model_validate_json(body).error == ("invalid host schedule peer request")
+    for sender in ("mini", "removed"):
+        assert (await peer.receive(_peer_payload("get", sender_host=sender)))[0] == 403
+    status, body, _ = await peer.receive(_peer_payload("get", host="air"))
+    assert status == 400
+    assert PeerErrorReply.model_validate_json(body).error == (
+        "schedule request targets another host"
+    )
 
 
 async def test_peer_route_returns_owner_replies_for_every_action(
@@ -278,25 +272,22 @@ async def test_peer_route_returns_owner_replies_for_every_action(
     exchange = _schedule_exchange(lambda _request: httpx.Response(500))
     _, peer = bind_schedule_peers(service, exchange, frozenset({"mini", "air"}))
     assert peer is not None
-    try:
-        status, body, _ = await peer.receive(_peer_payload("list"))
-        assert status == 200 and PeerSchedulesSnapshot.model_validate_json(body).schedules
-        status, body, _ = await peer.receive(_peer_payload("get"))
-        assert status == 200 and HostScheduleEntry.model_validate_json(body).id == 1
-        status, body, _ = await peer.receive(_peer_payload("runs"))
-        assert status == 200
-        assert TypeAdapter(tuple[ScheduleRunView, ...]).validate_json(body) == ()
-        status, body, _ = await peer.receive(_peer_payload("logs"))
-        assert status == 200 and ScheduleLogsView.model_validate_json(body).source == "none"
-        status, body, _ = await peer.receive(_peer_payload("get", schedule_id=999))
-        assert (status, PeerErrorReply.model_validate_json(body).error) == (
-            404,
-            "Unknown schedule_id: 999",
-        )
-        status, body, _ = await peer.receive(_peer_payload("delete"))
-        assert status == 200 and ScheduleDeleteReply.model_validate_json(body).status == "deleted"
-    finally:
-        await exchange.client.aclose()
+    status, body, _ = await peer.receive(_peer_payload("list"))
+    assert status == 200 and PeerSchedulesSnapshot.model_validate_json(body).schedules
+    status, body, _ = await peer.receive(_peer_payload("get"))
+    assert status == 200 and HostScheduleEntry.model_validate_json(body).id == 1
+    status, body, _ = await peer.receive(_peer_payload("runs"))
+    assert status == 200
+    assert TypeAdapter(tuple[ScheduleRunView, ...]).validate_json(body) == ()
+    status, body, _ = await peer.receive(_peer_payload("logs"))
+    assert status == 200 and ScheduleLogsView.model_validate_json(body).source == "none"
+    status, body, _ = await peer.receive(_peer_payload("get", schedule_id=999))
+    assert (status, PeerErrorReply.model_validate_json(body).error) == (
+        404,
+        "Unknown schedule_id: 999",
+    )
+    status, body, _ = await peer.receive(_peer_payload("delete"))
+    assert status == 200 and ScheduleDeleteReply.model_validate_json(body).status == "deleted"
 
 
 @pytest.mark.parametrize(
@@ -311,12 +302,9 @@ async def test_peer_route_maps_local_engine_failures(
         exchange,
         frozenset({"air"}),
     )
-    try:
-        status, body, _ = await peer.receive(_peer_payload("get"))
-        assert status == expected
-        assert PeerErrorReply.model_validate_json(body).error
-    finally:
-        await exchange.client.aclose()
+    status, body, _ = await peer.receive(_peer_payload("get"))
+    assert status == expected
+    assert PeerErrorReply.model_validate_json(body).error
 
 
 async def test_peer_forward_preserves_remote_status_and_validates_replies(
@@ -336,11 +324,8 @@ async def test_peer_forward_preserves_remote_status_and_validates_replies(
         exchange = _schedule_exchange(respond)
         local, _ = bind_schedule_peers(service, exchange, frozenset({"mini", "air"}))
         assert local.peer is not None
-        try:
-            status, body, _ = await local.peer.forward("air", _peer_request("get"))
-            assert (status, body) == (remote_status, error_body)
-        finally:
-            await exchange.client.aclose()
+        status, body, _ = await local.peer.forward("air", _peer_request("get"))
+        assert (status, body) == (remote_status, error_body)
 
     def refused(request: httpx.Request) -> httpx.Response:
         del request
@@ -349,8 +334,5 @@ async def test_peer_forward_preserves_remote_status_and_validates_replies(
     exchange = _schedule_exchange(refused)
     local, _ = bind_schedule_peers(service, exchange, frozenset({"mini", "air"}))
     assert local.peer is not None
-    try:
-        status, body, _ = await local.peer.forward("air", _peer_request("get"))
-        assert status == 503 and PeerErrorReply.model_validate_json(body).error
-    finally:
-        await exchange.client.aclose()
+    status, body, _ = await local.peer.forward("air", _peer_request("get"))
+    assert status == 503 and PeerErrorReply.model_validate_json(body).error

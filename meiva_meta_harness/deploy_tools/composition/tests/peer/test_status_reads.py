@@ -154,8 +154,8 @@ async def _wire(
             url = httpx.URL(f"http://{bound}:{port}")
         case _:
             raise AssertionError("fixture server did not bind IPv4")
-    async with server, httpx.AsyncClient(timeout=http_timeout, trust_env=False) as http:
-        transmission = AgentMessagePeerExchange(http, lambda _node: url)
+    async with server:
+        transmission = AgentMessagePeerExchange(lambda _node: url, timeout_s=http_timeout)
         yield transmission, server
 
 

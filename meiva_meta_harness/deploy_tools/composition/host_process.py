@@ -320,7 +320,6 @@ async def serve_host(
     client_run = provisioned.bridge_agents | provisioned.cloud_agents
     async with AsyncExitStack() as serving:
         peer = await start_peer_worker(
-            serving,
             peer_config,
             writes,
             home,

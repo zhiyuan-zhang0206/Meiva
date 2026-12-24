@@ -171,7 +171,7 @@ async def _serve(delivery: AgentMessageDelivery, *, port: int = 0) -> AsyncGener
 
 def _over_http(client: httpx.AsyncClient, port: int) -> AgentMessagePeerExchange:
     url = httpx.URL(f"http://127.0.0.1:{port}")
-    return AgentMessagePeerExchange(client, lambda _node: url)
+    return AgentMessagePeerExchange(lambda _node: url)
 
 
 async def _send(
@@ -361,10 +361,10 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
         b'{"agent":"' + str(AGENT).encode() + b'","operation_key":"k",'
         b'"kind":"peer","content":"hi","payload_json":null}'
     )
-    async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
+    async with _serve(target) as listener:
         port = _port(listener)
         exchange = AgentMessagePeerExchange(
-            client, lambda _node: httpx.URL(f"http://127.0.0.1:{port}")
+            lambda _node: httpx.URL(f"http://127.0.0.1:{port}"), timeout_s=2
         )
         for sender, audience in (
             ("laptop-air", "air"),
@@ -389,9 +389,9 @@ async def test_an_agent_that_is_not_here_refuses_the_message(tmp_path: Path, act
     origin = OTHER_AGENT if action == INBOX_ACCEPT else AGENT
     kind = InboxKind.PEER if action == INBOX_ACCEPT else InboxKind.SCHEDULE
     packet = AgentMessagePacket("mini", "air", origin, action, _inbound("absent", kind))
-    async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
+    async with _serve(target) as listener:
         url = httpx.URL(f"http://127.0.0.1:{_port(listener)}")
-        exchange = AgentMessagePeerExchange(client, lambda _node: url)
+        exchange = AgentMessagePeerExchange(lambda _node: url, timeout_s=2)
         with pytest.raises(PeerHTTPStatusError) as refused:
             _ = await exchange(packet)
         assert refused.value.status == 503

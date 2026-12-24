@@ -152,9 +152,9 @@ async def _peer(delivery: AgentMessageDelivery) -> AsyncGenerator[AgentMessagePe
         extra_routes={route: agent_message_peer_route(delivery)},
         body_limits={route: MAX_AGENT_MESSAGE_PACKET_BYTES},
     )
-    async with server, httpx.AsyncClient(timeout=2, trust_env=False) as client:
+    async with server:
         url = httpx.URL(f"http://127.0.0.1:{_port(server)}")
-        yield AgentMessagePeerExchange(client, lambda _node: url)
+        yield AgentMessagePeerExchange(lambda _node: url, timeout_s=2)
 
 
 async def test_a_node_message_schedule_reaches_a_remote_agent_through_the_peer(

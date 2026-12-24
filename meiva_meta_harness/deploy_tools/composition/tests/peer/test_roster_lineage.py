@@ -311,33 +311,34 @@ async def test_a_chain_through_an_unlisted_agent_on_another_host_is_asked_for_wh
         status, body, _ = await route.handler(request.content)
         return httpx.Response(status, stream=httpx.ByteStream(body))
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(peer)) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
-        for node, one in hosts.items():
-            relays[node] = UserRelay(one.api, exchange, frozenset(hosts))
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"https://{node}"), transport=httpx.MockTransport(peer)
+    )
+    for node, one in hosts.items():
+        relays[node] = UserRelay(one.api, exchange, frozenset(hosts))
 
-        async def parents() -> dict[str, str | None]:
-            answering = [one.api for node, one in hosts.items() if node not in {"air", *offline}]
-            status, body, _ = await read_list(relays["air"], *answering)
-            assert status == 200
-            return _parents(_ROSTER.validate_json(body)["agents"])
+    async def parents() -> dict[str, str | None]:
+        answering = [one.api for node, one in hosts.items() if node not in {"air", *offline}]
+        status, body, _ = await read_list(relays["air"], *answering)
+        assert status == 200
+        return _parents(_ROSTER.validate_json(body)["agents"])
 
-        answer = (await hosts["mini"].api.read_roster())[0]
-        assert [row.agent for row in answer.agents] == [root]
-        assert not {finished, its_worker} & {*named_agents((), answer.workers), *answer.parents}
+    answer = (await hosts["mini"].api.read_roster())[0]
+    assert [row.agent for row in answer.agents] == [root]
+    assert not {finished, its_worker} & {*named_agents((), answer.workers), *answer.parents}
 
-        expected = {str(_A): str(_C), str(_C): None, str(root): None}
-        assert await parents() == expected
+    expected = {str(_A): str(_C), str(_C): None, str(root): None}
+    assert await parents() == expected
 
-        offline.add("mini")
-        assert (await parents())[str(_A)] == str(_C)
-        offline.clear()
+    offline.add("mini")
+    assert (await parents())[str(_A)] == str(_C)
+    offline.clear()
 
-        # A nesting changes, so it is not remembered the way a birth is.
-        await hosts["mini"].nest(middle, root)
-        assert await parents() == expected | {str(_A): str(root)}
-        await hosts["mini"].nest(middle, None)
-        assert await parents() == expected
+    # A nesting changes, so it is not remembered the way a birth is.
+    await hosts["mini"].nest(middle, root)
+    assert await parents() == expected | {str(_A): str(root)}
+    await hosts["mini"].nest(middle, None)
+    assert await parents() == expected
 
 
 async def test_a_parent_no_host_knows_is_asked_for_until_every_host_has_answered(
@@ -359,27 +360,27 @@ async def test_a_parent_no_host_knows_is_asked_for_until_every_host_has_answered
         status, body, _ = await route.handler(request.content)
         return httpx.Response(status, stream=httpx.ByteStream(body))
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(peer)) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
-        hosts = frozenset({"air", "mini"})
-        relays = {
-            node: UserRelay(one.api, exchange, hosts)
-            for node, one in (("air", air), ("mini", mini))
-        }
-        await air.nest(_A, lost)
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"https://{node}"), transport=httpx.MockTransport(peer)
+    )
+    hosts = frozenset({"air", "mini"})
+    relays = {
+        node: UserRelay(one.api, exchange, hosts) for node, one in (("air", air), ("mini", mini))
+    }
+    await air.nest(_A, lost)
 
-        async def read() -> int:
-            asked.clear()
-            status, _, _ = await read_list(relays["air"], mini.api)
-            assert status == 200
-            return len(asked)
+    async def read() -> int:
+        asked.clear()
+        status, _, _ = await read_list(relays["air"], mini.api)
+        assert status == 200
+        return len(asked)
 
-        assert await read() == 1
-        # The rounds after the roster get what is left of its deadline, not a new one.
-        assert asked[0] < PULL_TIMEOUT_S
-        failing = False
-        assert await read() == 1
-        assert await read() == 0
+    assert await read() == 1
+    # The rounds after the roster get what is left of its deadline, not a new one.
+    assert asked[0] < PULL_TIMEOUT_S
+    failing = False
+    assert await read() == 1
+    assert await read() == 0
 
 
 async def test_taking_a_nesting_off_returns_the_agent_to_where_it_was_born(tmp_path: Path) -> None:

@@ -347,8 +347,8 @@ async def test_peer_listener_serves_host_local_routes_only(
     port = unused_tcp_port_factory()
     peer_cfg = _peer_config(port, tmp_path)
     exchange = AgentMessagePeerExchange(
-        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(404))),
         endpoint_for=lambda _n: httpx.URL("http://127.0.0.1:9999"),
+        transport=httpx.MockTransport(lambda _r: httpx.Response(404)),
     )
     status_peer = HostStatusPeer("mini", frozenset({"air"}), exchange, lambda: now)
     assert {r.path for r in status_peer.routes()} == {
@@ -382,7 +382,6 @@ async def test_peer_listener_serves_host_local_routes_only(
         stop.set()
         with suppress(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5.0)
-        await exchange.client.aclose()
 
 
 def test_fleet_bootstrap_rejects_root_port_collisions(tmp_path: Path) -> None:

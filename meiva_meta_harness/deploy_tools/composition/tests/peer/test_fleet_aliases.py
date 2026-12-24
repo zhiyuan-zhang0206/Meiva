@@ -40,7 +40,7 @@ class _Fleet:
         # (host, request kind) pairs the network loses.
         self.deaf: set[tuple[str, str]] = set()
         self.unnamed: dict[str, list[UUID]] = {name: [] for name in names}
-        self._client = httpx.AsyncClient(transport=httpx.MockTransport(self._handle))
+        self._transport = httpx.MockTransport(self._handle)
         self.hosts = {name: self._host(root, name, names) for name in names}
 
     def _host(self, root: Path, name: str, names: Sequence[str]) -> FleetAliasSync:
@@ -53,7 +53,7 @@ class _Fleet:
         return FleetAliasSync(
             store,
             exchange=AgentMessagePeerExchange(
-                self._client, lambda node: httpx.URL(f"http://{node}")
+                lambda node: httpx.URL(f"http://{node}"), transport=self._transport
             ),
             peers=frozenset(names) - {name},
             unnamed=unnamed,
