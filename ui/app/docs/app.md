@@ -20,7 +20,9 @@ and the scoped remote IPC capability live in their own node:
 ## Desktop
 
 `src-tauri/src/desktop.rs` provides one-instance behavior, tray open/quit,
-close-to-tray, launch-at-login, and Tauri updater checks. On macOS the bundle
+close-to-tray (closing hides the window; the tray icon brings it back, and on
+macOS so does the Dock icon or opening the app again), launch-at-login, and
+Tauri updater checks. On macOS the bundle
 ships a macOS 26+ Icon Composer adaptive app icon (`src-tauri/icons/AppIcon.icon/`,
 pure white `#FFFFFF` Light / Coal Black `#292824` Dark plates with the `#ED8755`
 brand `M`) compiled into `Contents/Resources/Assets.car` by `macos/bundle_icons.py`
