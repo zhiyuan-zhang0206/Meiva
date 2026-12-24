@@ -1,9 +1,11 @@
+import type { CSSProperties } from "react";
+
 export const BAR_HEIGHT_PX = 44;
 export const BAR_STICKY_TOP_GAP_PX = 8;
 // meiva:note
 // Tailwind reads class names from the source text, so a class cannot be built from the numbers
 // above. The root element publishes them as custom properties and every class reads those.
-export const BAR_SIZE_STYLE = {
+export const BAR_SIZE_STYLE: CSSProperties & Record<`--${string}`, string> = {
   "--bar-height": `${BAR_HEIGHT_PX}px`,
   "--bar-clearance": `${BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX}px`,
 };

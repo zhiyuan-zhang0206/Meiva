@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { Inter, Geist_Mono } from "next/font/google";
 import { connection } from "next/server";
-import type { CSSProperties } from "react";
 
 import { AppShell } from "./app-shell";
 import "./globals.css";
@@ -76,7 +75,7 @@ export default async function RootLayout({
       lang="en"
       suppressHydrationWarning
       className={`${inter.variable} ${geistMono.variable} h-full antialiased`}
-      style={BAR_SIZE_STYLE as CSSProperties}
+      style={BAR_SIZE_STYLE}
     >
       <body
         // Devtools extensions like Kapture add classes (e.g.
