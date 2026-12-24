@@ -29,7 +29,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import host_json_document
 from meiva_meta_harness.agent_host.moving.contracts import MOVE_PATH, MoveLine
-from meiva_meta_harness.browser_http.contracts.receipts import SendReceipt
+from meiva_meta_harness.browser_http.contracts.receipts import CompactQueuedReceipt, SendReceipt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.host.host_bootstrap import (
     DEFAULT_HOST_PORT,
@@ -53,6 +53,10 @@ GATEWAY_TIMEOUT_S = 10.0
 # Longer than a configure waits for another machine to check the model against its catalogue.
 _CONFIGURE_TIMEOUT_S = 30.0
 _NODE_ERROR = TypeAdapter(dict[str, object])
+# `/compact` queues a compaction instead of a message.
+_SEND_RECEIPT: TypeAdapter[SendReceipt | CompactQueuedReceipt] = TypeAdapter(
+    SendReceipt | CompactQueuedReceipt
+)
 
 
 @dataclass(frozen=True)
@@ -261,7 +265,7 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
                 file=sys.stderr,
             )
         raise
-    receipt = SendReceipt.model_validate_json(response.content)
+    receipt = _SEND_RECEIPT.validate_json(response.content)
     if receipt.operation_key != key:
         raise ValueError("host returned a receipt for another operation")
     print(response.text)

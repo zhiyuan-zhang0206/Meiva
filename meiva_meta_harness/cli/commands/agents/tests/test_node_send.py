@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -10,11 +9,13 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
+from meiva_meta_harness.browser_http.contracts.receipts import CompactQueuedReceipt, SendReceipt
 from meiva_meta_harness.cli.commands.agents.node_client import run_node_command
 from meiva_meta_harness.cli.commands.agents.node_questions import node_operation_key
 from meiva_meta_harness.cli.commands.agents.parsers import add_agents_parser
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
+_AGENT = UUID("0190a000-0000-7000-8000-000000000001")
 _OBJECT: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
 
 
@@ -37,17 +38,23 @@ def _serve(
         def do_POST(self) -> None:
             body = _OBJECT.validate_json(self.rfile.read(int(self.headers["Content-Length"])))
             received.append((self.path, body))
-            reply = {
-                "agent": "0190a000-0000-7000-8000-000000000001",
-                "operation_key": body["operation_key"],
-                "digest": "a" * 64,
-                "inbox_id": 7,
-                "inbox_operation_id": "b" * 64,
-                "inserted": True,
-            }
-            self.send_response(200)
+            key = str(body["operation_key"])
+            compact = body["content"] == "/compact"
+            reply = (
+                CompactQueuedReceipt(kind="compact_queued", agent=_AGENT, operation_key=key)
+                if compact
+                else SendReceipt(
+                    agent=_AGENT,
+                    operation_key=key,
+                    digest="a" * 64,
+                    inbox_id=7,
+                    inbox_operation_id="b" * 64,
+                    inserted=True,
+                )
+            )
+            self.send_response(202 if compact else 200)
             self.end_headers()
-            _ = self.wfile.write(json.dumps(reply).encode())
+            _ = self.wfile.write(reply.model_dump_json().encode())
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     runner = Thread(target=server.serve_forever)
@@ -79,6 +86,23 @@ def test_agents_send_defaults_to_steer_and_queue_flag_requests_queue(tmp_path: P
             {"operation_key": "op-1", "content": "hello", "delivery": "queue"},
         ),
     ]
+
+
+def test_a_compact_command_is_reported_as_queued(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server, runner, connection = _serve(tmp_path, [])
+    try:
+        args = _parse(
+            ["agents", "send", "42", "/compact", "--client-message-id", "op-1"], connection
+        )
+        args.node_operation_id = None
+        assert run_node_command(args) == 0
+    finally:
+        server.shutdown()
+        runner.join(5)
+    printed = CompactQueuedReceipt.model_validate_json(capsys.readouterr().out)
+    assert (printed.agent, printed.operation_key) == (_AGENT, "op-1")
 
 
 def test_a_send_that_does_not_finish_names_the_key_to_try_again(
