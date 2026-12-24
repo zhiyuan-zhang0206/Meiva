@@ -196,7 +196,7 @@ selects that Agent, closes the mobile drawer when present and focuses Schedules
 in the Inspector. Receiving a machine schedule's work does not add a clock.
 On the sidebar row itself, a pending visual in Sunset Orange
 (`--meiva-sunset-orange`, `#ED8755`) says why the row asks for the user: an open
-question renders a regular-weight sans-serif "?", stretched `1.1` vertically
+question renders a drawn `7.8px × 13px` question mark with the bar's round ends, on the bar's axis
 (`data-testid="attention-question"`), and otherwise an unread conversation renders a `2.5px × 14px` vertical bar
 (`data-testid="attention-bar"`). A row never shows both. Either mark is positioned
 out of flow (`absolute` against the `relative` `.agent-row-item`), in the `18px`

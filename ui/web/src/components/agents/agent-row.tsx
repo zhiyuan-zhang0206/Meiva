@@ -99,6 +99,17 @@ function AgentRowWorkingSlot({ working, barRoom }: { working: boolean; barRoom: 
 // slot's 8px margin, the pill's 6px padding and the row item's 4px padding.
 const ATTENTION_CLASS = "pointer-events-none absolute top-1/2 -translate-y-1/2";
 
+// Drawn to sit beside the bar: the same round ends, on the same axis (both centers are 9.25px from
+// the row item's right edge), and 13px high because a round top level with the bar's looks taller.
+function QuestionGlyph() {
+  return (
+    <svg aria-hidden width="7.8" height="13" viewBox="0 0 7.8 13" fill="none" className="block">
+      <path d="M1 3.9a2.9 2.9 0 0 1 5.8 0c0 2.75-2.9 2.75-2.9 4v.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="3.9" cy="11.8" r="1.2" fill="currentColor" />
+    </svg>
+  );
+}
+
 /** Why a row asks for the user: a question mark for an open question, a bar for anything else. */
 export function AttentionMark({ question, label }: { question: boolean; label: string }) {
   return (
@@ -109,10 +120,10 @@ export function AttentionMark({ question, label }: { question: boolean; label: s
       data-testid={question ? "attention-question" : "attention-bar"}
       className={cn(
         ATTENTION_CLASS,
-        question ? "right-1 w-2.5 scale-y-110 text-center font-sans text-[14px] leading-none text-meiva-sunset-orange" : "right-[8px] h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange",
+        question ? "right-[5.35px] text-meiva-sunset-orange" : "right-[8px] h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange",
       )}
     >
-      {question ? "?" : null}
+      {question ? <QuestionGlyph /> : null}
     </span>
   );
 }
