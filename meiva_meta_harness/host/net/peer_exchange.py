@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 from collections.abc import AsyncGenerator, Generator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from typing import Annotated, Final
@@ -121,6 +122,23 @@ async def read_peer_error_body(response: httpx.Response, limit: int) -> bytes:
     return bytes(raw)
 
 
+# meiva:note
+# One client, and so one connection, per request to another Host. A pool shared between requests
+# loses a connection when a native `task.cancel()` lands in httpcore's cleanup (its anyio shield
+# does not hold those off), and a full pool stalls every later request. Closing a request's own
+# client reaches the socket before it can suspend.
+def peer_client(
+    url: httpx.URL,
+    timeout_s: float,
+    tls: ssl.SSLContext | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> httpx.AsyncClient:
+    """The client of one request, for `post_peer_bytes` or `open_peer_stream` to close."""
+    # A plaintext request has no certificate to load. An https one without `tls` loads its own.
+    verify = tls if tls is not None else url.scheme == "https"
+    return httpx.AsyncClient(timeout=timeout_s, transport=transport, trust_env=False, verify=verify)
+
+
 async def post_peer_bytes(
     client: httpx.AsyncClient,
     url: httpx.URL,
@@ -133,18 +151,21 @@ async def post_peer_bytes(
     """`timeout_s` replaces the client's own timeout for a reply that is known to be slow."""
     raw = bytearray()
     try:
-        async with client.stream(
-            "POST",
-            url,
-            content=payload,
-            headers=peer_headers(bearer_token),
-            follow_redirects=False,
-            timeout=USE_CLIENT_DEFAULT
-            if timeout_s is None
-            # Connecting gives up first, so a caller's deadline of `timeout_s` cannot turn
-            # "no connection" into "maybe delivered".
-            else httpx.Timeout(5, connect=min(5.0, 0.75 * timeout_s), read=timeout_s),
-        ) as response:
+        async with (
+            client,
+            client.stream(
+                "POST",
+                url,
+                content=payload,
+                headers=peer_headers(bearer_token),
+                follow_redirects=False,
+                timeout=USE_CLIENT_DEFAULT
+                if timeout_s is None
+                # Connecting gives up first, so a caller's deadline of `timeout_s` cannot turn
+                # "no connection" into "maybe delivered".
+                else httpx.Timeout(5, connect=min(5.0, 0.75 * timeout_s), read=timeout_s),
+            ) as response,
+        ):
             if response.status_code != 200:
                 body = await read_peer_error_body(response, limit)
                 raise PeerHTTPStatusError(response.status_code, body)
@@ -172,6 +193,7 @@ async def open_peer_stream(
 ) -> AsyncGenerator[httpx.Response]:
     try:
         async with AsyncExitStack() as stack:
+            _ = await stack.enter_async_context(client)
             async with asyncio.timeout(5):
                 response = await stack.enter_async_context(
                     client.stream(

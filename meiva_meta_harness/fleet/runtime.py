@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -58,12 +57,10 @@ class PeerWorker:
     directory: PeerDirectory
     status: HostStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
-    http_client: httpx.AsyncClient | None = None
     endpoints: Mapping[str, httpx.URL] | None = None
 
 
 async def start_peer_worker(
-    serving: AsyncExitStack,
     peer: PeerConfig | None,
     writes: HostLocalWrites,
     home: Path,
@@ -74,15 +71,16 @@ async def start_peer_worker(
     if peer is None:
         return None
     endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
-    client = await serving.enter_async_context(
-        httpx.AsyncClient(timeout=timeout_s, trust_env=False)
-    )
     bearer_token = read_cluster_token(home)
+    tls = None
+    if any(url.scheme == "https" for url in endpoints.values()):
+        tls = await asyncio.to_thread(httpx.create_ssl_context, trust_env=False)
     exchange = AgentMessagePeerExchange(
-        client,
         endpoints.__getitem__,
         partial(resolve_peer_endpoint, peer),
         bearer_token=bearer_token,
+        timeout_s=timeout_s,
+        tls=tls,
     )
     directory = PeerDirectory(exchange, writes.node.local_node, writes.node.known_hosts)
     delivery = AgentMessageDelivery(writes, directory, exchange)
@@ -101,7 +99,6 @@ async def start_peer_worker(
         bearer_token,
         directory,
         status,
-        http_client=client,
         endpoints=endpoints,
     )
 

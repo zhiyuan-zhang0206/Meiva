@@ -108,11 +108,12 @@ async def _endpoint(
     peers = _Peers(hosts)
     entry = _Here(here, peers.asked)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(peers.answer)) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}"))
-        relay = SimpleNamespace(local=entry, peer_nodes=frozenset(hosts), exchange=exchange)
-        local = LocalFileStreams(cast("HostLocalWrites", entry), {AGENT: workspace})
-        yield FileEndpoint(local, _nowhere, cast("UserRelay", relay)), peers
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"http://{node}"), transport=httpx.MockTransport(peers.answer)
+    )
+    relay = SimpleNamespace(local=entry, peer_nodes=frozenset(hosts), exchange=exchange)
+    local = LocalFileStreams(cast("HostLocalWrites", entry), {AGENT: workspace})
+    yield FileEndpoint(local, _nowhere, cast("UserRelay", relay)), peers
 
 
 async def _read(endpoint: FileEndpoint) -> tuple[int, bytes]:

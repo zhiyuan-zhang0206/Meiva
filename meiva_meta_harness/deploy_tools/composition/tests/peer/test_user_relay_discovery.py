@@ -178,10 +178,9 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
     ingress = _node(tmp_path / "air", "air")
     ingress_routes = _routes(ingress, {})
     async with AsyncExitStack() as stack:
-        client = await stack.enter_async_context(
-            httpx.AsyncClient(transport=httpx.MockTransport(peer))
+        exchange = AgentMessagePeerExchange(
+            lambda _node: httpx.URL("https://mini.local"), transport=httpx.MockTransport(peer)
         )
-        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("https://mini.local"))
         ingress_relay = _relay(ingress, ingress_routes, [], exchange, frozenset({"mini"}))
         app = build_browser_fastapi_app(
             local_route_caller(local_user_routes(ingress_routes, None, ingress_relay)),
@@ -360,32 +359,33 @@ async def test_user_relay_forward_preserves_statuses_and_sends_once(
             return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
         raise AssertionError(f"unexpected scenario {kind!r}")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("http://mini.ts.net"))
+    exchange = AgentMessagePeerExchange(
+        lambda _node: httpx.URL("http://mini.ts.net"), transport=httpx.MockTransport(respond)
+    )
 
-        relay = _relay(writes, routes, [], exchange, frozenset({"mini"}))
+    relay = _relay(writes, routes, [], exchange, frozenset({"mini"}))
 
-        async def run(kind: str) -> tuple[int, dict[str, object], int, int]:
-            scenario.kind = kind
-            directory_before, peer_before = directory_requests, peer_requests
-            answer = await relay.forward("steps", _SPAWNED, b"{}")
-            assert answer is not None
-            status, body, _ = answer
-            return (
-                status,
-                _JSON.validate_json(body),
-                directory_requests - directory_before,
-                peer_requests - peer_before,
-            )
-
-        assert await run("wrapped") == (413, {"error": "too big"}, 1, 1)
-        assert await run("http") == (413, {"error": "peer too big"}, 1, 1)
-        assert await run("not_here") == (
-            404,
-            {"error": "agent is not hosted on this node"},
-            1,
-            1,
+    async def run(kind: str) -> tuple[int, dict[str, object], int, int]:
+        scenario.kind = kind
+        directory_before, peer_before = directory_requests, peer_requests
+        answer = await relay.forward("steps", _SPAWNED, b"{}")
+        assert answer is not None
+        status, body, _ = answer
+        return (
+            status,
+            _JSON.validate_json(body),
+            directory_requests - directory_before,
+            peer_requests - peer_before,
         )
+
+    assert await run("wrapped") == (413, {"error": "too big"}, 1, 1)
+    assert await run("http") == (413, {"error": "peer too big"}, 1, 1)
+    assert await run("not_here") == (
+        404,
+        {"error": "agent is not hosted on this node"},
+        1,
+        1,
+    )
 
 
 async def test_the_hinted_host_is_asked_first_and_others_only_after_it_refuses(
@@ -418,32 +418,33 @@ async def test_the_hinted_host_is_asked_first_and_others_only_after_it_refuses(
             reply = UserReply(status=404, values=refusal, not_hosted=True)
         return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
-        relay = _relay(writes, _routes(writes, {}), [], exchange, frozenset({"mini", "other"}))
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"https://{node}"), transport=httpx.MockTransport(respond)
+    )
+    relay = _relay(writes, _routes(writes, {}), [], exchange, frozenset({"mini", "other"}))
 
-        async def send(hint: str | None) -> tuple[int, list[str], int]:
-            """The status, the Hosts that got the call, and how many were asked for the Agent."""
-            asked.clear()
-            call: dict[str, object] = {
-                "action": "steps",
-                "agent": str(_SPAWNED),
-                "values": {"agent": str(_SPAWNED)},
-            }
-            if hint is not None:
-                call["host"] = hint
-            status, _, _ = await relay.scoped(canonical_json(call))
-            calls = [node for node, path in asked if path == USER_PEER_PATH]
-            return status, calls, len(asked) - len(calls)
+    async def send(hint: str | None) -> tuple[int, list[str], int]:
+        """The status, the Hosts that got the call, and how many were asked for the Agent."""
+        asked.clear()
+        call: dict[str, object] = {
+            "action": "steps",
+            "agent": str(_SPAWNED),
+            "values": {"agent": str(_SPAWNED)},
+        }
+        if hint is not None:
+            call["host"] = hint
+        status, _, _ = await relay.scoped(canonical_json(call))
+        calls = [node for node, path in asked if path == USER_PEER_PATH]
+        return status, calls, len(asked) - len(calls)
 
-        assert await send("mini") == (200, ["mini"], 0)
-        # The owner's own 404 is an answer, not "not here": the call is never made twice.
-        answer = UserReply(status=404, values={"error": "agent is not hosted on this node"})
-        assert await send("mini") == (404, ["mini"], 0)
+    assert await send("mini") == (200, ["mini"], 0)
+    # The owner's own 404 is an answer, not "not here": the call is never made twice.
+    answer = UserReply(status=404, values={"error": "agent is not hosted on this node"})
+    assert await send("mini") == (404, ["mini"], 0)
 
-        answer, owner = UserReply(status=200, values={}), "other"
-        status, calls, lookups = await send("mini")
-        assert (status, calls) == (200, ["mini", "other"]) and lookups
+    answer, owner = UserReply(status=200, values={}), "other"
+    status, calls, lookups = await send("mini")
+    assert (status, calls) == (200, ["mini", "other"]) and lookups
 
-        status, calls, lookups = await send(None)
-        assert (status, calls) == (200, ["other"]) and lookups
+    status, calls, lookups = await send(None)
+    assert (status, calls) == (200, ["other"]) and lookups

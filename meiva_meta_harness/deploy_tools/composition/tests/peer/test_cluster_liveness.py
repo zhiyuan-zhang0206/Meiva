@@ -143,9 +143,10 @@ async def _cluster(
         return httpx.Response(status, content=body, headers={"Content-Type": content_type})
 
     peers = frozenset({"air", "vps"} if silent else {"air"})
-    async with httpx.AsyncClient(transport=httpx.MockTransport(peer)) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}.local"))
-        yield writes, UserRelay(mini, exchange, peers), air
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"https://{node}.local"), transport=httpx.MockTransport(peer)
+    )
+    yield writes, UserRelay(mini, exchange, peers), air
 
 
 async def _roster(relay: UserRelay, *peers: HostLocalAPI) -> dict[str, object]:

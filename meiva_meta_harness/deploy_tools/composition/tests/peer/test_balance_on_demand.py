@@ -42,16 +42,17 @@ async def test_a_host_that_cannot_be_reached_hands_the_probe_to_the_next(tmp_pat
         )
         return httpx.Response(200, content=reply.model_dump_json())
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        exchange = AgentMessagePeerExchange(client, lambda host: httpx.URL(f"http://{host}"))
-        peer = HostStatusPeer("here", holders, exchange, lambda: _NOW)
-        status = HostStatusService("here", holders, lambda: _NOW, peer)
-        stop = asyncio.Event()
-        async with asyncio.TaskGroup() as tasks:
-            _ = tasks.create_task(status.run(stop))
-            assert (await status.read_balances())[0] == 200
-            await _until(lambda: len(probes) == 2)
-            stop.set()
+    exchange = AgentMessagePeerExchange(
+        lambda host: httpx.URL(f"http://{host}"), transport=httpx.MockTransport(handle)
+    )
+    peer = HostStatusPeer("here", holders, exchange, lambda: _NOW)
+    status = HostStatusService("here", holders, lambda: _NOW, peer)
+    stop = asyncio.Event()
+    async with asyncio.TaskGroup() as tasks:
+        _ = tasks.create_task(status.run(stop))
+        assert (await status.read_balances())[0] == 200
+        await _until(lambda: len(probes) == 2)
+        stop.set()
 
     assert sorted(probes) == ["one", "two"]
 
@@ -68,31 +69,30 @@ def _recording_refresh(
 
 async def test_nothing_is_probed_while_no_page_is_read() -> None:
     calls: list[SubscriptionProvider] = []
-    async with httpx.AsyncClient() as client:
-        exchange = AgentMessagePeerExchange(client, lambda _host: httpx.URL("http://peer"))
-        peer = HostStatusPeer(
-            "here",
-            frozenset(),
-            exchange,
-            lambda: _NOW,
-            local_offers=lambda: (_OFFER,),
-            local_refresh=_recording_refresh(calls),
-        )
-        status = HostStatusService(
-            "here",
-            frozenset({"here"}),
-            lambda: _NOW,
-            peer,
-            local_offers=lambda: (_OFFER,),
-            local_refresh=_recording_refresh(calls),
-        )
-        stop = asyncio.Event()
-        async with asyncio.TaskGroup() as tasks:
-            _ = tasks.create_task(status.run(stop))
-            # Another Host listing this one's accounts is not a probe either.
-            assert (await peer.receive_balances(b"{}"))[0] == 200
-            await asyncio.sleep(0.05)
-            stop.set()
+    exchange = AgentMessagePeerExchange(lambda _host: httpx.URL("http://peer"))
+    peer = HostStatusPeer(
+        "here",
+        frozenset(),
+        exchange,
+        lambda: _NOW,
+        local_offers=lambda: (_OFFER,),
+        local_refresh=_recording_refresh(calls),
+    )
+    status = HostStatusService(
+        "here",
+        frozenset({"here"}),
+        lambda: _NOW,
+        peer,
+        local_offers=lambda: (_OFFER,),
+        local_refresh=_recording_refresh(calls),
+    )
+    stop = asyncio.Event()
+    async with asyncio.TaskGroup() as tasks:
+        _ = tasks.create_task(status.run(stop))
+        # Another Host listing this one's accounts is not a probe either.
+        assert (await peer.receive_balances(b"{}"))[0] == 200
+        await asyncio.sleep(0.05)
+        stop.set()
 
     assert calls == []
 

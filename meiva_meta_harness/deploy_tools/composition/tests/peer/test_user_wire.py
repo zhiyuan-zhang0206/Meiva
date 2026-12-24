@@ -264,10 +264,9 @@ async def _relay_http(
         )
 
     async with AsyncExitStack() as stack:
-        client = await stack.enter_async_context(
-            httpx.AsyncClient(transport=httpx.MockTransport(peer_handler))
+        exchange = AgentMessagePeerExchange(
+            lambda node: httpx.URL(f"https://{node}"), transport=httpx.MockTransport(peer_handler)
         )
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
         routes_a = LocalRoutes(
             writes_a,
             _NoDelivery(),
@@ -478,11 +477,12 @@ async def test_peer_inventory_refuses_the_whole_malformed_host_snapshot(
         )
         return httpx.Response(200, stream=httpx.ByteStream(reply))
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as client:
-        exchange = AgentMessagePeerExchange(client, lambda target: httpx.URL(f"http://{target}"))
-        peers, failed = await replace(
-            relay, peer_nodes=frozenset({node}), exchange=exchange
-        ).peer_agent_rows()
+    exchange = AgentMessagePeerExchange(
+        lambda target: httpx.URL(f"http://{target}"), transport=httpx.MockTransport(respond)
+    )
+    peers, failed = await replace(
+        relay, peer_nodes=frozenset({node}), exchange=exchange
+    ).peer_agent_rows()
     assert peers == {}
     assert failed == {"air"}
 
@@ -606,11 +606,9 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         )
 
     async with AsyncExitStack() as stack:
-        peer_client = await stack.enter_async_context(
-            httpx.AsyncClient(transport=httpx.MockTransport(peer_handler))
-        )
         exchange_a = AgentMessagePeerExchange(
-            peer_client, lambda _node: httpx.URL("https://mini.local")
+            lambda _node: httpx.URL("https://mini.local"),
+            transport=httpx.MockTransport(peer_handler),
         )
         routes_a = LocalRoutes(
             writes_a,

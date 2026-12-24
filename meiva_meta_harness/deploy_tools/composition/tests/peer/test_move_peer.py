@@ -67,9 +67,7 @@ async def _networked(
     ports = {"alpha": port(), "beta": port()}
     async with httpx.AsyncClient(trust_env=False) as client:
         exchange = AgentMessagePeerExchange(
-            client,
-            lambda node: httpx.URL(f"http://127.0.0.1:{ports[node]}"),
-            bearer_token=_TOKEN,
+            lambda node: httpx.URL(f"http://127.0.0.1:{ports[node]}"), bearer_token=_TOKEN
         )
         async with (
             _listening(alpha, ports["alpha"], exchange) as on_alpha,

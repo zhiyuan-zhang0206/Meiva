@@ -283,28 +283,29 @@ async def test_read_balances_has_one_deadline_and_drops_unreachable_peer_data() 
         return httpx.Response(503)
 
     nodes = frozenset({"air", "laptop-air"})
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
-        exchange = AgentMessagePeerExchange(http, lambda node: httpx.URL(f"http://{node}"))
-        status = HostStatusService(
-            "mini",
-            nodes,
-            lambda: now,
-            HostStatusPeer("mini", nodes, exchange, lambda: now),
-            lambda: (local_codex,),
-        )
-        async with asyncio.timeout(SNAPSHOT_TIMEOUT_S + 1.0):
-            code, body, _ = await status.read_balances()
-        assert code == 200
-        first = LiveSubscriptionBalances.model_validate_json(body)
-        assert first.entries == (peer_claude, local_codex)
-        assert first.unavailable_hosts == ("laptop-air",)
-        air_online = False
-        blocked.set()
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"http://{node}"), transport=httpx.MockTransport(transport)
+    )
+    status = HostStatusService(
+        "mini",
+        nodes,
+        lambda: now,
+        HostStatusPeer("mini", nodes, exchange, lambda: now),
+        lambda: (local_codex,),
+    )
+    async with asyncio.timeout(SNAPSHOT_TIMEOUT_S + 1.0):
         code, body, _ = await status.read_balances()
-        assert code == 200
-        second = LiveSubscriptionBalances.model_validate_json(body)
-        assert second.entries == (local_codex,)
-        assert second.unavailable_hosts == ("air", "laptop-air")
+    assert code == 200
+    first = LiveSubscriptionBalances.model_validate_json(body)
+    assert first.entries == (peer_claude, local_codex)
+    assert first.unavailable_hosts == ("laptop-air",)
+    air_online = False
+    blocked.set()
+    code, body, _ = await status.read_balances()
+    assert code == 200
+    second = LiveSubscriptionBalances.model_validate_json(body)
+    assert second.entries == (local_codex,)
+    assert second.unavailable_hosts == ("air", "laptop-air")
 
 
 def test_expired_host_only_balance_keeps_its_own_account() -> None:
@@ -658,41 +659,42 @@ async def test_host_status_peer_routes_validate_requests_replies_and_failures() 
         seen_headers.append({k.lower(): v for k, v in request.headers.items()})
         return httpx.Response(200, content=reply_body[0])
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
-        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("http://air.ts.net"))
-        peer = HostStatusPeer(
-            "mini",
-            frozenset({"air"}),
-            exchange,
-            lambda: now,
-            local_balances=lambda: (_ for _ in ()).throw(OSError("gone")),
-        )
-        observation = await peer.observations(frozenset({"air"}))
-        assert observation.replies["air"].harnesses == (Harness.MEIVA,)
-        assert "x-meiva-peer-host" not in seen_headers[0]
+    exchange = AgentMessagePeerExchange(
+        lambda _node: httpx.URL("http://air.ts.net"), transport=httpx.MockTransport(handler)
+    )
+    peer = HostStatusPeer(
+        "mini",
+        frozenset({"air"}),
+        exchange,
+        lambda: now,
+        local_balances=lambda: (_ for _ in ()).throw(OSError("gone")),
+    )
+    observation = await peer.observations(frozenset({"air"}))
+    assert observation.replies["air"].harnesses == (Harness.MEIVA,)
+    assert "x-meiva-peer-host" not in seen_headers[0]
 
-        for bad in (b'{"ok":false}', b"{}"):
-            reply_body[0] = bad
-            assert (await peer.observations(frozenset({"air"}))).unavailable_hosts == ("air",)
-        for sender in ("mini", "removed"):
-            raw = json.dumps({"sender_host": sender}).encode()
-            assert (await peer.receive(raw))[0] == 400
-            assert (await peer.receive_balances(raw))[0] == 400
+    for bad in (b'{"ok":false}', b"{}"):
+        reply_body[0] = bad
+        assert (await peer.observations(frozenset({"air"}))).unavailable_hosts == ("air",)
+    for sender in ("mini", "removed"):
+        raw = json.dumps({"sender_host": sender}).encode()
+        assert (await peer.receive(raw))[0] == 400
+        assert (await peer.receive_balances(raw))[0] == 400
 
-        status, body, _ = await peer.receive(b"{}")
-        assert status == 200 and HostStatusAck.model_validate_json(body).ok is True
-        status, body, _ = await peer.receive(b"nope")
-        assert (status, PeerErrorReply.model_validate_json(body)) == (
-            400,
-            PeerErrorReply(error="invalid host status request"),
-        )
-        status, body, _ = await peer.receive_balances(b"nope")
-        assert (status, PeerErrorReply.model_validate_json(body)) == (
-            400,
-            PeerErrorReply(error="invalid host status request"),
-        )
-        status, body, _ = await peer.receive_balances(b"{}")
-        assert (status, PeerErrorReply.model_validate_json(body)) == (
-            503,
-            PeerErrorReply(error="subscription balances are unavailable"),
-        )
+    status, body, _ = await peer.receive(b"{}")
+    assert status == 200 and HostStatusAck.model_validate_json(body).ok is True
+    status, body, _ = await peer.receive(b"nope")
+    assert (status, PeerErrorReply.model_validate_json(body)) == (
+        400,
+        PeerErrorReply(error="invalid host status request"),
+    )
+    status, body, _ = await peer.receive_balances(b"nope")
+    assert (status, PeerErrorReply.model_validate_json(body)) == (
+        400,
+        PeerErrorReply(error="invalid host status request"),
+    )
+    status, body, _ = await peer.receive_balances(b"{}")
+    assert (status, PeerErrorReply.model_validate_json(body)) == (
+        503,
+        PeerErrorReply(error="subscription balances are unavailable"),
+    )

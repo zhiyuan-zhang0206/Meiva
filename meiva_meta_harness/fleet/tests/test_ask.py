@@ -33,8 +33,9 @@ type _Handle = Callable[[httpx.Request], Coroutine[None, None, httpx.Response]]
 
 @asynccontextmanager
 async def _exchange(handle: _Handle) -> AsyncGenerator[AgentMessagePeerExchange]:
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        yield AgentMessagePeerExchange(client, lambda host: httpx.URL(f"http://{host}"))
+    yield AgentMessagePeerExchange(
+        lambda host: httpx.URL(f"http://{host}"), transport=httpx.MockTransport(handle)
+    )
 
 
 @dataclass

@@ -506,8 +506,7 @@ async def two_node_birth_cluster(
     now = datetime(2026, 12, 13, tzinfo=UTC)
     urls: dict[str, httpx.URL] = {}
     async with AsyncExitStack() as stack:
-        http = await stack.enter_async_context(httpx.AsyncClient(timeout=5, trust_env=False))
-        exchange = AgentMessagePeerExchange(http, urls.__getitem__)
+        exchange = AgentMessagePeerExchange(urls.__getitem__)
         mini = await _start_peer_node(
             stack,
             tmp_path,

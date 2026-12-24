@@ -217,12 +217,11 @@ async def _fleet(
             _ = stack.enter_context(host.writes.changes.hear_commits(home))
             hosts.append(host)
         here, there = hosts
-        client = await stack.enter_async_context(
-            httpx.AsyncClient(transport=httpx.MockTransport(network), trust_env=False)
-        )
         relay = UserRelay(
             here.api,
-            exchange=AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}")),
+            exchange=AgentMessagePeerExchange(
+                lambda node: httpx.URL(f"http://{node}"), transport=httpx.MockTransport(network)
+            ),
             peer_nodes=frozenset({_THERE}),
         )
         network.far = RosterStreams(
