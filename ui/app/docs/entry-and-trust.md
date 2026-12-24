@@ -126,11 +126,15 @@ menu. The sidebar reserves their leading space; its restore button, maximized
 context-panel bar, and compact-desktop context overlay header take that space into
 account when they own the leading edge. Every attached desktop header bar can drag
 the window while buttons, tabs, scrollbar tracks, links and other interactive
-descendants keep their usual actions. Whether the page has such a header decides the
-native title bar style; full screen keeps the style and only gives the row's leading
-space back to content, because a style change made in full screen would leave the
-window a title bar shorter afterwards. WebKit back-forward cache restores
-re-synchronize the style.
+descendants keep their usual actions. Full screen gives the row's leading space back
+to content.
+
+The window is built with the title bar over the page and keeps that style: a style
+change keeps the content's size, so it would move the window's top edge, and one made
+in full screen would leave the window shorter. A page with no such header (the bundled
+screens, sign-in) gets a clear drag strip as tall as a native title bar from the
+injected script. The strip covers the page's own content there, so bundled screens keep
+that height clear and the console's update banner is raised above it.
 
 The buttons are centred in that row. The injected script reports the height of the
 header it was given (`app_set_titlebar_height`), so the served console alone decides
@@ -139,6 +143,7 @@ AppKit lays the title bar out again for reasons of its own, places them again wh
 the frame of a button or of its holders changes. A screen that reports no bar keeps them
 where a native title bar has them.
 
-The shell and the served console update independently. Both opt into the overlay:
-an older app, an older console, and bundled or sign-in screens retain their ordinary
-layout. Only the configured console origin receives the macOS window permissions.
+The shell and the served console update independently. An older app keeps its native
+title bar; under an older console the window has the drag strip. The macOS window
+permissions go to the configured console origin, and the drag permission alone to the
+bundled screens.

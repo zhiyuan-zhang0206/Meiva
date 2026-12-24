@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "macos-titlebar",
+  "description": "The title bar lies over the page, so the app's own pages drag the window by the strip the injected script puts there.",
+  "local": true,
+  "windows": ["main"],
+  "platforms": ["macOS"],
+  "permissions": ["core:window:allow-start-dragging"]
+}

@@ -196,7 +196,6 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
         .on_page_load(move |window, _payload| {
             #[cfg(target_os = "macos")]
             if _payload.event() == tauri::webview::PageLoadEvent::Started {
-                let _ = window.set_title_bar_style(tauri::TitleBarStyle::Transparent);
                 // The new document has reported no bar yet, and a bundled screen never will.
                 crate::window_buttons::set_bar(&window, None);
             }
@@ -213,7 +212,9 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
     {
         builder = builder
             .hidden_title(true)
-            .title_bar_style(tauri::TitleBarStyle::Transparent)
+            // Never changed afterwards: a style change keeps the content's size, so it moves the
+            // window's top edge, and one made in full screen leaves the window shorter.
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
             .initialization_script(include_str!("../scripts/macos-titlebar.js"));
     }
 
@@ -302,7 +303,6 @@ fn grant_remote_ipc(app: &AppHandle, entry: &Url) {
     {
         capability = capability
             .permission("core:window:allow-is-fullscreen")
-            .permission("core:window:allow-set-title-bar-style")
             .permission("core:window:allow-start-dragging")
             .permission("core:window:allow-internal-toggle-maximize");
     }
