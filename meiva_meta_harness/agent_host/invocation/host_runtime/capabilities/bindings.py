@@ -341,7 +341,9 @@ MANAGE_SCHEDULE = OperationBinding(
 LIST_SCHEDULES = OperationBinding(
     key="list_schedules",
     family="schedules",
-    description=("List this host's schedules, including completed, cancelled, and disabled rows."),
+    description=(
+        "List schedules, including stopped (disabled) rows; a cancelled schedule is removed."
+    ),
     sdk=sdk_binding(
         ReadScheduleDirectory,
         result=ScheduleDirectoryRead,

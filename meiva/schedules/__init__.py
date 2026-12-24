@@ -161,7 +161,10 @@ def every(
 
 
 def list() -> builtins.list[Schedule]:
-    """List all schedules, including completed, cancelled, and disabled rows."""
+    """List the calling agent's own schedules, including stopped (disabled) ones.
+
+    A cancelled schedule is removed and is not listed.
+    """
     host = attachment_transport.require_host_client(_SDK)
     return builtins.list(host.read_schedules())
 
