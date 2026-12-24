@@ -35,7 +35,11 @@ class ExternalCaller:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleProcessCaller:
-    """A schedule script run the engine still lists as running; it names no Agent."""
+    """A schedule script run the engine still lists as running: the Agent that owns the schedule,
+    or None for the machine's, and the operation key of the run."""
+
+    owner: UUID | None = None
+    run_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)

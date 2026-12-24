@@ -15,8 +15,10 @@ from .engine import (
     MessageSink,
     ScheduleDatabases,
     ScheduleNotFoundError,
+    ScheduleRun,
     ScheduleScope,
     ScriptLaunch,
+    operation_key,
 )
 from .service import HostSchedulesService
 from .store import NewSchedule, ScheduleRow
@@ -40,7 +42,9 @@ __all__ = [
     "ScheduleDatabases",
     "ScheduleNotFoundError",
     "ScheduleRow",
+    "ScheduleRun",
     "ScheduleScope",
     "ScriptLaunch",
+    "operation_key",
     "reconcile_builtins",
 ]

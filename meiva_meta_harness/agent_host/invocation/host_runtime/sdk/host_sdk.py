@@ -8,7 +8,6 @@ import asyncio
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Error
@@ -28,10 +27,12 @@ from meiva.support.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
+    SendFromSchedule,
     SpawnAgent,
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleRun, operation_key
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -92,7 +93,9 @@ def _refusal(exc: Exception) -> HostSDKRefusal | None:
 
 
 class ScheduleSlots(Protocol):
-    def running_slot(self, pid: int) -> tuple[int, datetime] | None: ...
+    def running_slot(self, pid: int) -> ScheduleRun | None: ...
+
+    def workspace(self, owner: UUID) -> Path: ...
 
 
 class HostSDKServer:
@@ -199,7 +202,7 @@ class HostSDKServer:
         self._require_capability_service()
         self._slots = slots
 
-    def register_schedule_process(self, pid: int, schedule_id: int, nominal: datetime) -> None:
+    def register_schedule_process(self, pid: int, run: ScheduleRun) -> None:
         self._require_capability_service()
         try:
             process = self._child_identity(pid)
@@ -211,7 +214,7 @@ class HostSDKServer:
                 slots is None or slots.running_slot(known) is None
             ):
                 _ = self._launched.pop(known, None)
-        self._launched[pid] = ScheduleProcess(process, schedule_id, nominal)
+        self._launched[pid] = ScheduleProcess(process, run)
 
     def _require_schedule_slot(self, launch: ScheduleProcess) -> None:
         slots = self._slots
@@ -219,7 +222,7 @@ class HostSDKServer:
         if (
             slots is None
             or self._launched.get(pid) is not launch
-            or slots.running_slot(pid) != (launch.schedule_id, launch.nominal)
+            or slots.running_slot(pid) != launch.run
         ):
             _ = self._launched.pop(pid, None)
             raise UnverifiedCallerError("Schedule process is no longer a running schedule")
@@ -241,14 +244,15 @@ class HostSDKServer:
     ) -> HostSDKResult | HostSDKRefusal:
         bridge = self._external_bridge
         caller: SdkCaller
+        alias_for = None if bridge is None else bridge.fleet.alias
         if isinstance(launch, LaunchSession):
-            caller = AgentCaller(
-                agent=launch.agent,
-                workspace=launch.workspace,
-                alias_for=None if bridge is None else bridge.fleet.alias,
-            )
+            caller = AgentCaller(launch.agent, launch.workspace, alias_for)
+        elif launch.run.owner is None or isinstance(request, SendFromSchedule):
+            caller = ScheduleProcessCaller(launch.run.owner, operation_key(*launch.run))
         else:
-            caller = ScheduleProcessCaller()
+            # Its messages name the schedule; for the rest an Agent's script is its owner.
+            workspace = None if self._slots is None else self._slots.workspace(launch.run.owner)
+            caller = AgentCaller(launch.run.owner, workspace, alias_for)
         await asyncio.to_thread(self._require_entry, launch)
         return await sdk_routes.dispatch(
             bridge.capabilities if bridge is not None else None, caller, request
@@ -258,6 +262,8 @@ class HostSDKServer:
         """Admit an identified caller once: its Agent is writable here, or its run is current."""
         if isinstance(launch, ScheduleProcess):
             self._require_schedule_slot(launch)
+            if launch.run.owner is not None:
+                _ = self._writes.require_active(launch.run.owner)
             return
         _ = self._writes.require_active(launch.agent)
 

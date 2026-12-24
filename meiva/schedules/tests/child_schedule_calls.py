@@ -14,5 +14,8 @@ schedules.at(
 uuid = "0190a000-0000-7000-8000-000000000009"
 for target in (uuid, UUID(uuid), "9"):
     schedules.every(60, name="named", message="Check CI.", target_agent_id=target)
+schedules.every(60, name="poll", script="print(1)")
+schedules.cron("0 3 * * *", name="nightly-poll", script="print(2)")
+schedules.at(datetime(2026, 12, 18, 9, tzinfo=UTC), name="once-poll", script="print(3)")
 for act in (schedules.disable, schedules.enable, schedules.run_now, schedules.cancel):
     act(7)

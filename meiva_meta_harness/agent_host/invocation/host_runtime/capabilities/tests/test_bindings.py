@@ -297,16 +297,23 @@ def test_mcp_schedule_run_at_requires_an_aware_one_shot() -> None:
             )
 
 
+def test_only_the_sdk_schedules_a_script() -> None:
+    assert "script" in CreateSchedule.model_fields
+    assert "script" not in CreateScheduleQuery.model_fields
+    assert CreateScheduleQuery.model_fields["message"].is_required()
+
+
 def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
     create_renames = {"target": "target_agent"}
-    sdk_create = set(CreateSchedule.model_fields) - {"action"}
+    # With a script, which only the SDK takes, the message is optional there.
+    sdk_create = set(CreateSchedule.model_fields) - {"action", "script"}
     mcp_create = set(CreateScheduleQuery.model_fields) - {"caller"}
     assert {create_renames.get(name, name) for name in sdk_create} == mcp_create
     assert CreateScheduleQuery.model_fields["target_agent"].is_required()
     assert not CreateSchedule.model_fields["target"].is_required()
     sdk_properties = CreateSchedule.model_json_schema()["properties"]
     mcp_properties = CreateScheduleQuery.model_json_schema()["properties"]
-    for sdk_name in sdk_create - {"target", "run_at"}:
+    for sdk_name in sdk_create - {"target", "run_at", "message"}:
         mcp_name = create_renames.get(sdk_name, sdk_name)
         sdk_field = CreateSchedule.model_fields[sdk_name]
         mcp_field = CreateScheduleQuery.model_fields[mcp_name]

@@ -170,6 +170,7 @@ def recorded_schedule_engine(
             homes=ProcessHomes(root, root, root),
             node="mini",
             sdk_socket=root / "schedule.sock",
+            agent_workspace=lambda agent: root / "workspaces" / str(agent),
         ),
         now,
         timers=SYSTEM_TIMERS,

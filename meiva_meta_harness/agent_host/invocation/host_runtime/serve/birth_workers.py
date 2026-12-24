@@ -42,6 +42,8 @@ class BirthWorkers:
     workers: dict[UUID, WorkerIdentity]
     workspaces: dict[UUID, Path]
     bridge_agents: MutableSet[UUID]
+    # Ends an Agent's schedules here; the Host sets it once its schedule engine exists.
+    release_schedules: Callable[[UUID], None] = field(default=lambda _agent: None, repr=False)
     lanes: dict[UUID, asyncio.Task[None]] = field(default_factory=dict[UUID, asyncio.Task[None]])
 
     def start_active(self, client_run: frozenset[UUID]) -> None:
@@ -54,9 +56,10 @@ class BirthWorkers:
         )
 
     async def release(self, agent: UUID) -> bool:
-        """Stop running this Agent here: no new schedules, then its lane and CLI are closed.
+        """Stop running this Agent here: its schedules, then its lane and CLI are closed.
         False if the CLI could not be closed."""
         self.active.discard(agent)
+        await asyncio.to_thread(self.release_schedules, agent)
         task = self.lanes.pop(agent, None)
         if task is None:
             return True

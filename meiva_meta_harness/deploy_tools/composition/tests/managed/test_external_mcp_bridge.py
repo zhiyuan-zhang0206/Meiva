@@ -477,8 +477,11 @@ async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path:
             expect_error=True,
         )
         bad = {"name": "bad", "trigger_kind": "every", "interval_seconds": 60}
-        bad |= {"script": "print(1)", "target_agent": 305}
-        _ = await tool_call(client, "create_schedule", bad, expect_error=True)
+        # A script runs any code as the user, so no MCP client may leave one here.
+        for script in ({"message": "Tick", "target_agent": 305}, {"target_agent": 305}, {}):
+            refused = bad | script | {"script": "print(1)"}
+            _ = await tool_call(client, "create_schedule", refused, expect_error=True)
+        assert await _call_rows(client, "list_schedules", {}, "schedules") == []
         mismatched = await tool_call(
             client,
             "create_schedule",

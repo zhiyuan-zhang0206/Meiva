@@ -70,6 +70,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedDirectory,
+    RecordedSink,
     RecordedTurns,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
@@ -88,6 +89,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket i
     host_sdk_socket_path,
     serve_host_sdk,
 )
+from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleRun
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
     drop_hosted,
@@ -498,10 +500,13 @@ async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
 
 @dataclass
 class _Slots:
-    running: dict[int, tuple[int, datetime]]
+    running: dict[int, ScheduleRun]
 
-    def running_slot(self, pid: int) -> tuple[int, datetime] | None:
+    def running_slot(self, pid: int) -> ScheduleRun | None:
         return self.running.get(pid)
+
+    def workspace(self, owner: UUID) -> Path:
+        return Path("/workspaces") / str(owner)
 
 
 async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_with_a_bridge(
@@ -526,7 +531,7 @@ async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_wit
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
-        sdk.register_schedule_process(caller.pid, 3, nominal)
+        sdk.register_schedule_process(caller.pid, ScheduleRun(None, 3, nominal))
         for wire in (
             b'{"action":"read_agents"}',
             b'{"action":"agent_status","target":42}',
@@ -588,12 +593,12 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
         await _reject_unauthorized(caller, b"schedule-send")
-        sdk.register_schedule_process(caller.pid, 3, nominal)
+        sdk.register_schedule_process(caller.pid, ScheduleRun(None, 3, nominal))
         await _reject_unauthorized(caller, b"list")
         await _reject_unauthorized(caller, b"schedule-send")
         # A refused call forgets the process; the engine registers it again on its next run.
-        sdk.register_schedule_process(caller.pid, 3, nominal)
-        slots.running[caller.pid] = (3, nominal)
+        sdk.register_schedule_process(caller.pid, ScheduleRun(None, 3, nominal))
+        slots.running[caller.pid] = ScheduleRun(None, 3, nominal)
         for wire in (
             b'{"action":"schedule_send","target":"42","operation_key":"k","content":"tick"}',
             b'{"action":"schedule_send","target":42,"operation_key":"","content":"tick"}',
@@ -622,6 +627,37 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         assert len(sent) == 2
 
 
+async def test_the_script_of_an_agent_calls_as_its_owner_while_its_run_lasts(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, pending=False)
+    fleet = fixture_fleet(home / "state", (AGENT, 42))
+    run = ScheduleRun(AGENT, 3, datetime(2026, 12, 18, 10, 0, tzinfo=UTC))
+    slots = _Slots({})
+    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), fleet)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(bridge)
+        sdk.bind_schedules(slots)
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        await _reject_unauthorized(caller, b"list")
+        slots.running[caller.pid] = run
+        sdk.register_schedule_process(caller.pid, run)
+        listed = await _request(caller, b'wire:{"action":"read_schedules"}')
+        assert object_of(json.loads, listed) == {"result": "schedule_directory", "rows": []}
+        assert await _request(caller, b"schedule-send") == "delivered"
+        sink = bridge.schedule_engine.sink
+        assert isinstance(sink, RecordedSink)
+        [(sender, target, key, content)] = sink.sent
+        assert (sender, target, content) == (str(AGENT), AGENT, "tick")
+        assert key.startswith(f"schedule:{AGENT}:3:2026-12-18T10:00:00Z:")
+        slots.running.clear()
+        await _reject_unauthorized(caller, b"schedule-send")
+
+
 async def test_a_schedule_process_send_without_a_sink_is_unavailable(
     tmp_path: Path,
 ) -> None:
@@ -646,8 +682,8 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
         sdk.bind_schedules(slots)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
-        sdk.register_schedule_process(caller.pid, 3, nominal)
-        slots.running[caller.pid] = (3, nominal)
+        sdk.register_schedule_process(caller.pid, ScheduleRun(None, 3, nominal))
+        slots.running[caller.pid] = ScheduleRun(None, 3, nominal)
         assert object_of(
             json.loads,
             await _request(

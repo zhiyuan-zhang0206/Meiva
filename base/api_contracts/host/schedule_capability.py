@@ -121,6 +121,12 @@ class CapabilityScheduleRow(BaseModel):
     read_only: bool
 
 
+class AgentScheduleRow(CapabilityScheduleRow):
+    """An agent's own schedule: only its owner, through the SDK, is shown the script."""
+
+    script: str | None
+
+
 class CapabilityScheduleActionRow(CapabilityScheduleRow):
     """A managed schedule row with the action that was applied."""
 
@@ -143,6 +149,7 @@ class Schedule(BaseModel):
     id: int
     name: str
     description: str | None
+    script: str | None
     message: str | None
     enabled: bool
     status: str

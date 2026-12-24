@@ -322,8 +322,8 @@ async def manage_schedule_sdk(
         )
     except ScheduleNotFoundError:
         return HostSDKRefusal(reason="schedule_not_found")
-    managed = CapabilityScheduleActionRow.model_validate(row)
-    return ScheduleWritten(row=sdk_schedule_row(managed.model_dump(exclude={"action"})))
+    fields = {name: value for name, value in row.items() if name != "action"}
+    return ScheduleWritten(row=sdk_schedule_row(fields))
 
 
 async def manage_schedule_mcp(
@@ -393,10 +393,12 @@ async def read_memory_mcp(
 
 
 async def send_from_schedule_sdk(
-    service: HostCapabilityService, _caller: ScheduleProcessCaller, request: SendFromSchedule
+    service: HostCapabilityService, caller: ScheduleProcessCaller, request: SendFromSchedule
 ) -> HostSDKResult | HostSDKRefusal:
     try:
-        await service.send_from_schedule(request.target, request.content, request.operation_key)
+        await service.send_from_schedule(
+            request.target, request.content, request.operation_key, caller
+        )
     except UnknownAgentError:
         return HostSDKRefusal(reason="unknown_alias")
     except MessageNotDeliveredError as error:

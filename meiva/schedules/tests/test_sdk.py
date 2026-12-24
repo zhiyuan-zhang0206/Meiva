@@ -29,6 +29,7 @@ def _row() -> schedules.Schedule:
         id=7,
         name="nightly",
         description=None,
+        script=None,
         message="Check CI.",
         enabled=True,
         status="scheduled",
@@ -71,7 +72,8 @@ def test_create_and_lifecycle_calls_are_host_requests() -> None:
     with host_sdk_stub(_answer) as stub:
         done = _run(stub.environ)
     assert done.returncode == 0, done.stderr
-    create, once, by_text, by_uuid, by_alias_text, *actions = stub.requests
+    create, once, by_text, by_uuid, by_alias_text, *scripts, a, b, c, d = stub.requests
+    actions = (a, b, c, d)
     assert create == CreateSchedule(
         name="nightly", trigger_kind="every", message="Check CI.", interval_seconds=60
     )
@@ -84,6 +86,11 @@ def test_create_and_lifecycle_calls_are_host_requests() -> None:
         named,
         named,
         9,
+    ]
+    assert [(r.trigger_kind, r.script) for r in scripts if isinstance(r, CreateSchedule)] == [
+        ("every", "print(1)"),
+        ("cron", "print(2)"),
+        ("at", "print(3)"),
     ]
     assert [(a.schedule_id, a.operation) for a in actions if isinstance(a, ManageSchedule)] == [
         (7, "disable"),
@@ -102,6 +109,11 @@ def test_a_process_without_a_host_connection_is_refused() -> None:
 def test_sdk_rejects_invalid_local_inputs_before_transport() -> None:
     with pytest.raises(ValueError, match="at least 30"):
         _ = schedules.every(29, name="too-fast", message="wake")
+    for script, message in ((None, None), ("print(1)", "wake")):
+        with pytest.raises(ValueError, match="exactly one of script or message"):
+            _ = schedules.every(60, name="unclear", script=script, message=message)
+    with pytest.raises(ValueError, match="names its own targets"):
+        _ = schedules.every(60, name="aimed", script="print(1)", target_agent_id=9)
     with pytest.raises(ValueError, match="timezone-aware"):
         _ = schedules.at(
             datetime(2026, 11, 17),  # noqa: DTZ001 — the naive instant is the input under test

@@ -105,6 +105,7 @@ def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
             homes=ProcessHomes(work, work, work),
             node="mini",
             sdk_socket=work / "schedule.sock",
+            agent_workspace=lambda agent: work / "workspaces" / str(agent),
         ),
         lambda: _NOW,
         timers=SYSTEM_TIMERS,

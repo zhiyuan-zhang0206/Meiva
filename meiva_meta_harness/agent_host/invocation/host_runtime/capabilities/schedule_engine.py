@@ -61,6 +61,7 @@ def script_launch(
     launch: ScheduleLaunch,
     *,
     sdk_socket: Path,
+    agent_workspace: Callable[[UUID], Path],
     builtins: Sequence[BuiltinSchedule] = (),
 ) -> ScriptLaunch:
     scripts = launch.source_root / _MANIFEST.parent
@@ -70,6 +71,7 @@ def script_launch(
         homes=launch.homes,
         node=launch.node,
         sdk_socket=sdk_socket,
+        agent_workspace=agent_workspace,
         work_root=launch.homes.host_home / "state" / WORK_DIRECTORY,
         builtins={builtin.name: scripts / builtin.script for builtin in builtins},
     )
@@ -226,7 +228,6 @@ def build_schedule_service(
     writes: HostLocalWrites,
     node: str,
     engine: HostScheduleEngine,
-    home: Path,
     now: Callable[[], datetime],
     *,
     agents: Callable[[], Sequence[UUID]],
@@ -238,7 +239,6 @@ def build_schedule_service(
         clock=now,
         engine=engine,
         agent_state_dir=writes.node.agent_state_dir,
-        work_root=home / "state" / WORK_DIRECTORY,
         agents=agents,
         agent_alias=agent_alias,
     )

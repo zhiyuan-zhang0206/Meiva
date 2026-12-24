@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
 from base.native_process.ownership import OwnedProcess
+from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleRun
 
 
 class UnverifiedCallerError(PermissionError): ...
@@ -31,5 +31,4 @@ class LaunchSession:
 @dataclass(frozen=True, slots=True)
 class ScheduleProcess:
     process: OwnedProcess
-    schedule_id: int
-    nominal: datetime
+    run: ScheduleRun

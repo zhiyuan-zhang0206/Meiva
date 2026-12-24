@@ -90,6 +90,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
     HarnessRestarts,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import complete_codex
+from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleRun
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import (
     drop_hosted,
     record_hosted,
@@ -223,11 +224,14 @@ def _refusal(raw: str) -> str:
 
 
 class _Slots:
-    def __init__(self, running: dict[int, tuple[int, datetime]]) -> None:
+    def __init__(self, running: dict[int, ScheduleRun]) -> None:
         self.running = running
 
-    def running_slot(self, pid: int) -> tuple[int, datetime] | None:
+    def running_slot(self, pid: int) -> ScheduleRun | None:
         return self.running.get(pid)
+
+    def workspace(self, owner: UUID) -> Path:
+        return Path("/workspaces") / str(owner)
 
 
 def _config(home: Path) -> HostHarnessConfig:
@@ -529,8 +533,8 @@ async def test_socket_lifecycle_and_shell_rows_enforce_principal_refusals(
         schedule = await lifetime.enter_async_context(_caller(path, nested=True))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
         nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
-        sdk.bind_schedules(_Slots({schedule.pid: (3, nominal)}))
-        sdk.register_schedule_process(schedule.pid, 3, nominal)
+        sdk.bind_schedules(_Slots({schedule.pid: ScheduleRun(None, 3, nominal)}))
+        sdk.register_schedule_process(schedule.pid, ScheduleRun(None, 3, nominal))
         restart_request = RestartSelf(
             message="m",
             config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m"),

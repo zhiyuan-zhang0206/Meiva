@@ -287,6 +287,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of the user relay across agent_host, the peer contract, host.db and browser_http",
     ),
+    "tests/integration/browser_http/test_node_agent_scripts.py": (
+        "integration",
+        "real-process proof of an agent's script schedules across the meiva SDK, agent_host, agent.db, the CLI and browser_http",
+    ),
     "tests/integration/browser_http/test_node_schedules.py": (
         "integration",
         "real-process proof of node schedules API across agent_host, host_db, and browser_http",

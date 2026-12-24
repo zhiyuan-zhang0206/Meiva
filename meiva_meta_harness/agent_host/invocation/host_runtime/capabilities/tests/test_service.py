@@ -11,6 +11,10 @@ import pytest
 
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.host_capability_wire import BornAncestor
+from meiva_meta_harness.agent_host.invocation.host_local import inbound_schedule_id
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
+    ScheduleProcessCaller,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,
 )
@@ -29,6 +33,8 @@ from .service_fixture import (
     RecordedPeer,
     capability_host,
 )
+
+_MACHINE = ScheduleProcessCaller()
 
 
 @pytest.fixture
@@ -141,21 +147,47 @@ async def test_cancel_removes_the_schedule_and_unknown_ones_are_refused(
 async def test_a_schedule_send_is_keyed_by_the_clients_operation_key(
     host: CapabilityHost,
 ) -> None:
-    await host.service.send_from_schedule(305, "tick", "one")
-    await host.service.send_from_schedule(305, "tick", "one")
+    await host.service.send_from_schedule(305, "tick", "one", _MACHINE)
+    await host.service.send_from_schedule(305, "tick", "one", _MACHINE)
     assert host.sink.sent == [("node", ROOT, "schedule-sdk:one", "tick")] * 2
-    await host.service.send_from_schedule(GRANDCHILD, "tick", "two")
+    await host.service.send_from_schedule(GRANDCHILD, "tick", "two", _MACHINE)
     assert host.sink.sent[-1] == ("node", GRANDCHILD, "schedule-sdk:two", "tick")
+
+
+async def test_the_script_of_an_agent_sends_as_its_owner_and_names_the_schedule(
+    host: CapabilityHost,
+) -> None:
+    caller = ScheduleProcessCaller(CHILD, f"schedule:{CHILD}:7:2026-12-24T10:00:00Z")
+    await host.service.send_from_schedule(305, "tick", "one", caller)
+    [(sender, target, key, content)] = host.sink.sent
+    assert (sender, target, content) == (str(CHILD), ROOT, "tick")
+    assert inbound_schedule_id(key, owner=str(CHILD)) == "7"
+
+
+async def test_an_agent_creates_a_script_schedule_and_reads_its_script_back(
+    host: CapabilityHost,
+) -> None:
+    spec = _every(message=None, script="print(1)")
+    row = await host.service.create_schedule(spec, creator=CHILD)
+    assert (row["script"], row["message"], row["target_agent_uuid"]) == ("print(1)", None, None)
+    assert await host.service.list_schedules(CHILD) == [row]
+
+
+async def test_only_an_agent_of_this_host_creates_a_script_schedule(host: CapabilityHost) -> None:
+    spec = _every(message=None, script="print(1)")
+    with pytest.raises(ValueError, match="only an agent of this host"):
+        _ = await host.service.create_schedule(spec, creator=None, external=str(CHILD))
+    assert await host.service.list_schedules(None) == []
 
 
 async def test_a_schedule_send_refuses_unknown_targets_and_a_missing_sink(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
     with pytest.raises(LookupError, match="Unknown agent: 999"):
-        await host.service.send_from_schedule(999, "tick", "one")
+        await host.service.send_from_schedule(999, "tick", "one", _MACHINE)
     assert host.sink.sent == []
     unavailable = capability_host(tmp_path / "unavailable", with_sender=False)
     with pytest.raises(NotCurrentHostError, match="cannot deliver schedule messages"):
-        await unavailable.service.send_from_schedule(305, "tick", "one")
+        await unavailable.service.send_from_schedule(305, "tick", "one", _MACHINE)
 
 
 def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHost) -> None:
