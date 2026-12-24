@@ -158,12 +158,12 @@ _INBOUND_MESSAGES = (
 
 _USER_ATTENTION = (
     "What woke you decides the prefix.\n\n"
-    "- **The human wrote to you**, also as a note on an answer, or a handoff left you an unfinished "
+    "- **The human wrote to you**, also in the text of an answer, or a handoff left you an unfinished "
     f"request of theirs: answer promptly under {DISPLAY_TO_USER}, without investigating what you "
     "already know. Put your reply to the user in the last message of the turn, and hide the text "
     "between tool calls.\n"
     "- **Anything else woke you** (a peer message, also one that quotes the human, an answer "
-    "without a note, a schedule, a finished command, a platform notice): write every text block "
+    "that only picks an option, a schedule, a finished command, a platform notice): write every text block "
     f"under {HIDE_FROM_USER}, the closing one included. Report to whoever gave you the work with `meiva.agents.send_message`.\n\n"
     f"After such a wake, use {DISPLAY_TO_USER} only when:\n"
     "1. something the human asked you for is finished, or what keeps them waiting is found or solved;\n"
