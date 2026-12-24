@@ -1,4 +1,5 @@
-"""Turns that queue, stream and are read late in any mix end in the order in which they ran.
+"""Turns that queue, stream and are read late in any mix end in the order in which they ran, and to
+show them again changes nothing.
 
 Each session counts its turns anew, and a turn can begin in the moment in which the last one ended.
 One known case is left out, as the decision on the timeline says: a turn is projected before the next
@@ -34,7 +35,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_batch,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn
-from meiva_meta_harness.agent_host.invocation.settlement.projection_store import unpublished_turns
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn,
+    unpublished_turns,
+)
 from meiva_meta_harness.agent_host.invocation.tests.record_recovery.claude_record_fixture import (
     QueuedLane,
     from_user,
@@ -57,6 +61,7 @@ class _Turn:
     ended: int
     steps: tuple[str, ...]
     takes_input: bool
+    replies: bool
     known_times: tuple[bool, bool]
     inbox_id: int | None = None
     key: str | None = None
@@ -74,7 +79,10 @@ class _Turn:
             for step in self.steps
         )
         return TurnEvidencePlan(
-            steps, has_reply=True, reply_mode="naive", reply_text=self.steps[-1]
+            steps,
+            has_reply=self.replies,
+            reply_mode="naive",
+            reply_text=self.steps[-1] if self.replies else None,
         )
 
     def observation(self) -> TurnObservation:
@@ -104,6 +112,7 @@ def _turns(random: Random) -> list[_Turn]:
                 random.choice((5, 10)),
                 tuple(f"step {number}.{step}" for step in range(random.randint(1, 3))),
                 takes_input=random.random() < 0.7,
+                replies=random.random() < 0.7,
                 known_times=random.choice(_KNOWN_TIMES),
             )
         )
@@ -184,6 +193,11 @@ class _History:
                 _ = show_turn(conn, turn, evidence[name], now=_ENDED)
             assert not unpublished_turns(conn)
             rows = TimelineStoreV4().read_page(conn, limit=100).items
+            for turn in turns:
+                projected = read_projected_turn(conn, turn.observation().turn_key)
+                assert projected is not None
+                assert show_turn(conn, projected, turn.evidence(), now=_ENDED) == projected
+            assert TimelineStoreV4().read_page(conn, limit=100).items == rows
         return [row.payload for row in rows if row.source != "now_shown"]
 
 
