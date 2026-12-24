@@ -17,6 +17,7 @@ from base.api_contracts.harness.arp.jsonl import ModelFacts
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import host_schedule_sdk_socket_from
 from base.paths.expand import expand_home
+from base.paths.home import home_from_env, user_home
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.pure.media.attach.attach_model import running_model
 from meiva.sdk_surface.pure.media.attach.attach_plan import (
@@ -123,6 +124,15 @@ def host_client() -> HostSDKClient | None:
 # schedule an agent launches builds one from the id in its environment.
 def is_external_tool_process() -> bool:
     return process_context.ambient_context() is None and host_client() is not None
+
+
+# meiva:note
+# The Meiva home a tool process of an external harness works in, which its environment names;
+# `None` in any other process, whose bound context carries the home.
+def external_tool_home() -> Path | None:
+    if not is_external_tool_process():
+        return None
+    return home_from_env(host_process_environ(), user_home=user_home())
 
 
 # meiva:note

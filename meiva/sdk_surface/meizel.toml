@@ -26,7 +26,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "sdk_disable.py" = "applies the user's MEIVA_SDK_DISABLE entries by name, and DisabledSDKModule is a sentinel that answers any attribute with the disable error"
 
 [roots]
-"attachment_transport.py" = { kinds = ["environ"], why = "The Node SDK client reads the private host socket address established by its own provider launch, before any legacy bootstrap" }
+"attachment_transport.py" = { kinds = ["environ", "home"], why = "The Node SDK client reads the private host socket address established by its own provider launch, before any legacy bootstrap; the shell of an external harness binds no context, so its Meiva home is resolved here from the same environment and the account's home" }
 "help.py" = { kinds = ["home"], why = "_home_relative reads Path.home() to normalize user home prefixes in rendered SDK constant defaults" }
 
 [purity]
