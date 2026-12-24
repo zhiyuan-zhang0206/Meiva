@@ -9,7 +9,7 @@ joins them as each protocol means them and reads them once (`read_usage`).
 | Protocol | Usage arrives | How the parts join |
 | --- | --- | --- |
 | Chat Completions | on the last chunk; Moonshot: on its choice | the last one counts |
-| Responses | on the response, in the terminal event | the last one counts |
+| Responses | on the response, in the terminal event | only that one counts |
 | Anthropic | on `message_start`, then on `message_delta` | a field of a later one replaces the earlier |
 | Gemini | on every chunk, cumulative | the last one counts |
 
@@ -26,12 +26,13 @@ A reading needs an input and an output count that are given and valid. These fie
 | Gemini `cachedContentTokenCount`, `toolUsePromptTokenCount` | none | `google/genai/types.py`: `Optional` |
 
 A report is final only when no more of the reply follows it: text, thoughts or tool arguments that
-arrive after the last report leave the call unpriced, since no count covers them.
+arrive in a later frame than the last report leave the call unpriced, since no count covers them.
 
 The service receipt counts only beside the usage that counts. OpenAI gives `service_tier` on the
 response: the one of an opening event is not evidence of what ran, and a final one that is absent or
 malformed is no receipt, since the SDK documents no meaning for its absence. Anthropic gives `speed`
-in the usage itself, so it joins as the counts do.
+in the usage itself, so it joins as the counts do: null is the same as absent (`Optional` in
+`anthropic/types/beta/beta_usage.py`), and any other unknown value is no receipt.
 
 `output_tokens` on Anthropic's `message_start` counts a reply that has only begun, so it is left out:
 without the final count there is no reading.
@@ -51,6 +52,13 @@ from base.lm.usage.reading import ReportedCounts, added, read_usage
 from meiva_harness.lm.usage_reading import reading_kwargs
 
 type _Frame = dict[str, object]
+# meiva:note
+# The events whose usage is a receipt; usage in any other event is removed and not read. "message" is
+# a whole Anthropic reply or the one inside `message_start`. Chat Completions and Gemini have one
+# kind of frame.
+_RESPONSES_RECEIPTS = ("response.completed", "response.incomplete", "response.failed")
+_ANTHROPIC_RECEIPTS = ("message", "message_delta")
+
 type _Counts = Callable[[Mapping[str, object]], ReportedCounts]
 
 
@@ -169,27 +177,45 @@ def _says_more(part: object, *labels: str) -> bool:
     return is_object_dict(part) and any(value for key, value in part.items() if key not in labels)
 
 
-def _is_delta(frame: _Frame) -> bool:
+def _kind(frame: _Frame) -> str:
     kind = frame.get("type")
-    return isinstance(kind, str) and kind.endswith("delta") and kind != "message_delta"
+    return kind if isinstance(kind, str) else ""
+
+
+def _take_response(response: _Frame, report: UsageReport) -> _Frame:
+    tier = response.get("service_tier")
+    report.add(_Billing(response.get("usage"), _responses_counts, service=tier))
+    return _without(response, "usage", "service_tier")
 
 
 def _take_openai(frame: _Frame, report: UsageReport) -> _Frame:
+    if frame.get("object") == "response":
+        return _take_response(frame, report)
+    if not _kind(frame).startswith("response."):
+        return _take_chat(frame, report)
+    final = _kind(frame) in _RESPONSES_RECEIPTS
+    if not final:
+        report.add(_Billing(None, _responses_counts), grows=True)
     response = frame.get("response")
-    if is_object_dict(response):
-        rest = _take_openai({**response, "object": "response"}, report)
-        return {**frame, "response": rest}
-    counts = _responses_counts if frame.get("object") == "response" else _chat_counts
-    report.add(
-        _Billing(frame.get("usage"), counts, service=frame.get("service_tier")),
-        grows=_is_delta(frame) or _says_more(frame.get("delta"), "role"),
-    )
+    if not is_object_dict(response):
+        return frame
+    return {**frame, "response": _take_response(response, report if final else UsageReport())}
+
+
+def _take_chat(frame: _Frame, report: UsageReport) -> _Frame:
     rest = _without(frame, "usage", "service_tier")
-    choices = rest.get("choices")
+    usage, grows = frame.get("usage"), False
+    choices = frame.get("choices")
     if is_object_list(choices):
+        for choice in choices:
+            if is_object_dict(choice):
+                grows = grows or _says_more(choice.get("delta"), "role")
+                usage = choice.get("usage") if usage is None else usage
         rest["choices"] = [
-            _take_openai(choice, report) if is_object_dict(choice) else choice for choice in choices
+            _without(choice, "usage") if is_object_dict(choice) else choice for choice in choices
         ]
+    billing = _Billing(usage, _chat_counts, service=frame.get("service_tier"))
+    report.add(billing, grows=grows)
     return rest
 
 
@@ -201,9 +227,12 @@ def _take_anthropic(frame: _Frame, report: UsageReport) -> _Frame:
             message = {**message, "usage": _without(begun, "output_tokens")}
         return {**frame, "message": _take_anthropic(message, report)}
     usage = frame.get("usage")
+    if _kind(frame) not in _ANTHROPIC_RECEIPTS:
+        usage = None
     speed = usage.get("speed") if is_object_dict(usage) else None
     report.add(
-        _Billing(usage, _anthropic_counts, service=speed, amends=True), grows=_is_delta(frame)
+        _Billing(usage, _anthropic_counts, service=speed, amends=True),
+        grows=_kind(frame) in ("content_block_start", "content_block_delta"),
     )
     return _without(frame, "usage")
 
@@ -271,13 +300,13 @@ class _GeminiApi(Protocol):
 
 
 def _gemini_says_more(payload: _Frame) -> bool:
-    candidates = payload.get("candidates")
+    candidates, says_more = payload.get("candidates"), False
     for candidate in candidates if is_object_list(candidates) else ():
         content = candidate.get("content") if is_object_dict(candidate) else None
         parts = content.get("parts") if is_object_dict(content) else None
         if is_object_list(parts):
-            return any(_says_more(part, "thought", "thoughtSignature") for part in parts)
-    return False
+            says_more |= any(_says_more(part, "thought", "thoughtSignature") for part in parts)
+    return says_more
 
 
 class ReportingGeminiApi:
