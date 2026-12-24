@@ -29,7 +29,7 @@ import { cn } from "@/lib/format/utils";
 import { FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
-import { attentionStatus, hostNotAnswering, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
+import { attentionStatus, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
 
 export { validateLabelDraft };
 
@@ -129,9 +129,8 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
   const focusFrameRef = useRef<number | null>(null);
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(link.agent, editing);
   const view = link.chat_view;
-  const unanswered = link.node !== undefined && live?.unavailableHosts?.includes(link.node) === true;
-  const working = !unanswered && isAgentWorking(link);
-  const rowState = unanswered ? hostNotAnswering(link.node) : working ? STATUS_WORKING : null;
+  const working = isAgentWorking(link);
+  const rowState = working ? STATUS_WORKING : null;
   const mayRename = Boolean(setLabel);
   // A cloud client or an attached session is not the Host's to move.
   const mayMove = link.node !== undefined && !isExternalAgent(link);
@@ -229,7 +228,6 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
                 active={selected}
                 editing={editing}
                 working={working}
-                unanswered={unanswered}
                 attentionBar={attention !== null ? (
                   <span
                     role="img"
@@ -301,7 +299,7 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
                     onDoubleClick={mayRename ? () => startRename(false) : undefined}
                     onMouseEnter={onMouseEnter}
                     onMouseLeave={onMouseLeave}
-                    dimmed={unanswered || view?.hidden}
+                    dimmed={view?.hidden}
                     state={rowState}
                   >
                     {label}
@@ -355,7 +353,7 @@ function LiveSidebarRow({ node, depth, renderChild, onMove, onNest, onUnnest, ac
         </ContextMenu>
         {hoverOpen && (
           <AgentHoverDetails value={hoverDetails}>
-            <CurrentAgentHoverCard agent={unanswered ? { ...link, liveness: "unavailable" } : link} displayLabel={label} />
+            <CurrentAgentHoverCard agent={link} displayLabel={label} />
           </AgentHoverDetails>
         )}
       </Popover.Root>

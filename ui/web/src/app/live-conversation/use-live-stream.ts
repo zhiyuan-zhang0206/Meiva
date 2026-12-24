@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
+import type { WatchedFile } from "@/lib/context/watched-files";
 import { usePageVisible } from "@/lib/transport/page-visible";
 import type { PageHandle } from "@/lib/transport/transport";
 
@@ -11,18 +12,26 @@ export function reconnectDelay(attempt: number): number {
   return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)];
 }
 
+const NO_FILES: readonly WatchedFile[] = [];
+
+export type ConversationFrame = Exclude<LiveChatFrame, { type: "file_changed" }>;
+
 export function useLiveStream(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
   page: PageHandle,
   afterRev: string | undefined,
-  onFrame: (frame: LiveChatFrame) => void,
+  onFrame: (frame: ConversationFrame) => void,
   onResync: () => void,
+  files: readonly WatchedFile[] = NO_FILES,
+  onFileChanged: (file: WatchedFile) => void = () => undefined,
 ) {
-  const callbacks = useRef({ onFrame, onResync });
+  const callbacks = useRef({ onFrame, onResync, onFileChanged });
   useEffect(() => {
-    callbacks.current = { onFrame, onResync };
-  }, [onFrame, onResync]);
+    callbacks.current = { onFrame, onResync, onFileChanged };
+  }, [onFrame, onResync, onFileChanged]);
+  // Other files on show reopen the stream, which continues from the last revision seen.
+  const watching = JSON.stringify(files);
 
   const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
   const lastRevRef = useRef<string | undefined>(afterRev);
@@ -40,6 +49,7 @@ export function useLiveStream(
     let attempt = 0;
     let abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const watched = files;
 
     // A stream that ends without an error ends here too: a Host that stops closes it normally.
     const reconnect = () => {
@@ -62,6 +72,11 @@ export function useLiveStream(
             abort.abort();
             return;
           }
+          if (frame.type === "file_changed") {
+            const file = watched.at(frame.watch);
+            if (file) callbacks.current.onFileChanged(file);
+            return;
+          }
           if (frame.type === "item_upsert") {
             const current = lastRevRef.current;
             if (current === undefined || BigInt(frame.item.rev) > BigInt(current)) {
@@ -74,6 +89,7 @@ export function useLiveStream(
           attempt = 0;
         },
         lastRevRef.current ?? afterRev,
+        watched.map((file) => file.target),
       ).then(reconnect, reconnect);
     };
 
@@ -84,5 +100,5 @@ export function useLiveStream(
       abort.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, scope, afterRev, visible]);
+  }, [client, scope, afterRev, visible, watching]);
 }

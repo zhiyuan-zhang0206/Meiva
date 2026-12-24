@@ -10,7 +10,6 @@
 
 import {
   Bot,
-  Clock,
   Sparkles,
   Terminal,
   User,
@@ -26,7 +25,7 @@ import { markerVisual } from "./markers";
 import { resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker } from "./model/marker-classify";
 import { inboundKind } from "./model/runs";
-import { externalAgentName, inboundAgentSender } from "@/lib/format/inbound-source";
+import { agentSenderName, externalAgentName, type SenderRoster } from "@/lib/format/inbound-source";
 import { isLiveCode, isLiveExecution, isLiveReasoning, LiveClockGate, useNow } from "./model/reasoning-clock";
 import {
   CARD_STICKY_TOP_CLASS,
@@ -63,26 +62,22 @@ export interface CardConfig {
 
 export function inboundChatAuthor(
   item: BackendTimelineItem,
-  roster?: Parameters<typeof inboundAgentSender>[1],
+  roster?: SenderRoster,
 ): string | null {
   if (item.kind === "user_message") return "Human";
   if (item.kind === "system_note" && item.note_type === "peer_message") {
     const kind = inboundKind(item.source);
-    if (kind === "agent") {
-      const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
-      if (label) return alias ? `${label} (#${alias})` : label;
-      return `Agent ${alias ? `#${alias}` : id}`;
-    }
+    if (kind === "agent") return agentSenderName(item.source ?? "", roster, item.input_sender_alias);
     if (kind === "external_agent") {
       return `External agent ${externalAgentName(item.source ?? "")}`;
     }
-    return item.input_sender_label ?? item.source ?? "Peer";
+    return item.source ?? "Peer";
   }
   return null;
 }
 
 export function messageCardConfig(
-  item: BackendTimelineItem, _roster?: Parameters<typeof inboundAgentSender>[1],
+  item: BackendTimelineItem, roster?: SenderRoster,
 ): CardConfig | null {
   switch (item.kind) {
     case "reasoning":
@@ -132,7 +127,7 @@ export function messageCardConfig(
       };
     case "system_note": {
       if (item.note_type && item.note_type !== "platform_notice") {
-        const visual = resolveSystemNoteVisual(item);
+        const visual = resolveSystemNoteVisual(item, roster);
         return {
           rich: null,
           icon: visual.icon,
@@ -182,21 +177,6 @@ export function MessageCard({
   children: ReactNode;
 }) {
   return <div className="relative rounded-md">{children}</div>;
-}
-
-export function QueuedBadge({ className }: { readonly className?: string }) {
-  return (
-    <span
-      data-testid="queued-message"
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground",
-        className,
-      )}
-    >
-      <Clock aria-hidden="true" className="size-3" />
-      Queued
-    </span>
-  );
 }
 
 function cardTitle(config: CardConfig): string {
@@ -249,7 +229,6 @@ export const CardHeader = memo(function CardHeader({
               <span className={DISCLOSURE_TITLE_CLS}>{cardTitle(config)}</span>
             </>
           )}
-          {item.queued ? <QueuedBadge /> : null}
           <DisclosureChevron expanded={expanded} />
         </span>
       </button>

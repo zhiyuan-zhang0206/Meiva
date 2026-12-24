@@ -64,7 +64,6 @@ class HostStatusPeer:
     local_offers: Callable[[], tuple[BalanceOffer, ...]] = tuple
     local_refresh: Callable[[SubscriptionProvider], Awaitable[bool]] | None = None
     harnesses: tuple[Harness, ...] = ()
-    release: str | None = None
 
     def routes(self) -> tuple[PeerRoute, ...]:
         return (
@@ -140,7 +139,7 @@ class HostStatusPeer:
             return refusal
         return (
             200,
-            HostStatusAck(ok=True, node=self.node, harnesses=self.harnesses, release=self.release)
+            HostStatusAck(ok=True, node=self.node, harnesses=self.harnesses)
             .model_dump_json()
             .encode("utf-8"),
             _JSON,

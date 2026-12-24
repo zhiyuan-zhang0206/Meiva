@@ -7,7 +7,6 @@
 // highlighting, but it stole focus visually; the active row's background highlight is
 // already distinctive enough).
 
-import { CloudOff } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "@/lib/format/utils";
@@ -86,13 +85,12 @@ export function AgentRowName({ dimmed = false, state, className, children, onCli
 // ring lights inside it. A list that marks attention keeps room right of the slot for the bar
 // (`ATTENTION_BAR_CLASS`), so the row's right edge reads: activity icons, ring, attention bar.
 // Starting or stopping work moves nothing: titles, activity icons and the bar keep their place,
-// and the rings of all working rows share one column. A row whose Host does not answer shows that
-// in the same slot instead: whether its Agent works is not known.
+// and the rings of all working rows share one column.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-function AgentRowWorkingSlot({ working, unanswered, barRoom }: { working: boolean; unanswered: boolean; barRoom: boolean }) {
+function AgentRowWorkingSlot({ working, barRoom }: { working: boolean; barRoom: boolean }) {
   return (
     <span aria-hidden data-testid="working-slot" className={cn("ml-1 grid size-3 shrink-0 place-items-center text-muted-foreground", barRoom && "mr-2")}>
-      {unanswered ? <CloudOff data-testid="unanswered-mark" className="size-3" /> : working ? <WorkingRing className="size-3" /> : null}
+      {working ? <WorkingRing className="size-3" /> : null}
     </span>
   );
 }
@@ -112,7 +110,6 @@ export function AgentRow({
   editing = false,
   activity,
   working,
-  unanswered = false,
   attentionBar,
   className,
   children,
@@ -123,7 +120,6 @@ export function AgentRow({
   editing?: boolean;
   activity?: ReactNode;
   working: boolean;
-  unanswered?: boolean;
   attentionBar?: ReactNode;
 }) {
   const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
@@ -140,7 +136,7 @@ export function AgentRow({
       >
         {children}
         {activity}
-        <AgentRowWorkingSlot working={working} unanswered={unanswered} barRoom={attentionBar !== undefined} />
+        <AgentRowWorkingSlot working={working} barRoom={attentionBar !== undefined} />
         {attentionBar}
       </div>
     </div>

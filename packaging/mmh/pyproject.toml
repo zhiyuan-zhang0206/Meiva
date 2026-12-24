@@ -8,6 +8,7 @@ dependencies = [
     "meiva-sdk",
     "fastapi>=0.120",
     "uvicorn[standard]>=0.40",
+    "watchfiles>=1.2",
     "websockets>=15.0.1",
     "cryptography>=42.0.0",
     "starlette>=1.6.0",

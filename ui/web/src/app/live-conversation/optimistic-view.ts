@@ -1,9 +1,11 @@
 import type { AgentUuid, LiveChatViewChange, LiveChatViewState } from "@/lib/contracts/types";
+import type { AppliedAt } from "@/lib/transport/host/live-wire";
 
 export interface SettledField<T> {
   readonly value: T;
   readonly mutationId: number;
-  readonly settledAtSeq: number;
+  /** Where the write landed: the list shows it once that Host's rows reach this far. */
+  readonly at: AppliedAt;
 }
 
 export interface SettledClearedManualRevision extends SettledField<string> {
@@ -81,7 +83,7 @@ function mergeSettledChange(
   prev: SettledChatViewOverride | undefined,
   entry: PendingChatViewMutation,
   confirmed: LiveChatViewState | null,
-  settledAtSeq: number,
+  at: AppliedAt,
 ): SettledChatViewOverride | undefined {
   let hidden = prev?.hidden;
   let seenSeqAtLeast = prev?.seenSeqAtLeast;
@@ -90,13 +92,13 @@ function mergeSettledChange(
   let answeredQuestions = prev?.answeredQuestions;
 
   if (entry.change.action === "answer_questions") {
-    answeredQuestions = { value: true, mutationId: entry.id, settledAtSeq };
+    answeredQuestions = { value: true, mutationId: entry.id, at };
   } else if (confirmed === null) {
     throw new Error("A view write settles with the confirmed view.");
   } else switch (entry.change.action) {
     case "set_chat_visibility":
       if (!hidden || entry.id >= hidden.mutationId) {
-        hidden = { value: confirmed.hidden, mutationId: entry.id, settledAtSeq };
+        hidden = { value: confirmed.hidden, mutationId: entry.id, at };
       }
       break;
     case "advance_chat_seen": {
@@ -104,7 +106,7 @@ function mergeSettledChange(
         ? maxSeq(seenSeqAtLeast.value, confirmed.seen_seq)
         : confirmed.seen_seq;
       if (!seenSeqAtLeast || BigInt(target) > BigInt(seenSeqAtLeast.value)) {
-        seenSeqAtLeast = { value: target, mutationId: entry.id, settledAtSeq };
+        seenSeqAtLeast = { value: target, mutationId: entry.id, at };
       }
       break;
     }
@@ -116,7 +118,7 @@ function mergeSettledChange(
           clearedManualRevision = {
             value: observed,
             mutationId: entry.id,
-            settledAtSeq,
+            at,
             confirmedUnread: confirmed.unread,
           };
         }
@@ -134,7 +136,7 @@ function mergeSettledChange(
       const confirmedRev = confirmed.manual_unread_revision;
       if (confirmedRev !== null) {
         if (!markedUnread || entry.id >= markedUnread.mutationId) {
-          markedUnread = { value: confirmedRev, mutationId: entry.id, settledAtSeq };
+          markedUnread = { value: confirmedRev, mutationId: entry.id, at };
         }
         if (clearedManualRevision && BigInt(clearedManualRevision.value) < BigInt(confirmedRev)) {
           clearedManualRevision = undefined;
@@ -151,12 +153,12 @@ export function settlePendingChatView(
   state: OptimisticChatViewState,
   id: number,
   confirmed: LiveChatViewState | null,
-  settledAtSeq: number,
+  at: AppliedAt,
 ): OptimisticChatViewState {
   const entry = state.pending.find((candidate) => candidate.id === id);
   if (!entry) return state;
   const pending = state.pending.filter((candidate) => candidate.id !== id);
-  const nextOverride = mergeSettledChange(state.settled.get(entry.agent), entry, confirmed, settledAtSeq);
+  const nextOverride = mergeSettledChange(state.settled.get(entry.agent), entry, confirmed, at);
   const settled = new Map(state.settled);
   if (nextOverride) settled.set(entry.agent, nextOverride);
   else settled.delete(entry.agent);
@@ -164,77 +166,21 @@ export function settlePendingChatView(
 }
 
 // meiva:note
-// Each settled field converges independently instead of dropping the whole override when an
-// unrelated field updates first. Monotonic fields (seen_seq, cleared manual revision) never
-// drop early; toggle/mark fields (hidden, markedUnread) converge either on matching value or
-// once a roster fetch started strictly after settlement completes.
-function pruneSettledForView(
-  override: SettledChatViewOverride,
-  serverView: LiveChatViewState,
-  pollStartedAtSeq?: number,
-): SettledChatViewOverride | undefined {
-  let changed = false;
-  let hidden = override.hidden;
-  let seenSeqAtLeast = override.seenSeqAtLeast;
-  let clearedManualRevision = override.clearedManualRevision;
-  let markedUnread = override.markedUnread;
-  let answeredQuestions = override.answeredQuestions;
-
-  // Only a read started after the answer was accepted can tell of a question asked since.
-  if (answeredQuestions && pollStartedAtSeq !== undefined && pollStartedAtSeq >= answeredQuestions.settledAtSeq) {
-    answeredQuestions = undefined;
-    changed = true;
-  }
-
-  if (hidden && (
-    serverView.hidden === hidden.value ||
-    (pollStartedAtSeq !== undefined && pollStartedAtSeq >= hidden.settledAtSeq)
-  )) {
-    hidden = undefined;
-    changed = true;
-  }
-
-  if (seenSeqAtLeast && BigInt(serverView.seen_seq) >= BigInt(seenSeqAtLeast.value)) {
-    seenSeqAtLeast = undefined;
-    changed = true;
-  }
-
-  if (clearedManualRevision && (
-    serverView.manual_unread_revision === null ||
-    BigInt(serverView.manual_unread_revision) > BigInt(clearedManualRevision.value)
-  )) {
-    clearedManualRevision = undefined;
-    changed = true;
-  }
-
-  if (markedUnread && (
-    (serverView.manual_unread_revision !== null &&
-      BigInt(serverView.manual_unread_revision) >= BigInt(markedUnread.value)) ||
-    (pollStartedAtSeq !== undefined && pollStartedAtSeq >= markedUnread.settledAtSeq)
-  )) {
-    markedUnread = undefined;
-    changed = true;
-  }
-
-  if (!changed) return override;
-  return settledOverride({ hidden, seenSeqAtLeast, clearedManualRevision, markedUnread, answeredQuestions });
-}
-
-export function pruneSettledRoster(
+// A settled write stands over the rows until they are known to include it: the Host that applied it
+// says how far it had written, and the list says how far each Host's rows go. Values are never
+// compared, so a later write by someone else is not hidden.
+export function pruneSettledView(
   state: OptimisticChatViewState,
-  agents: readonly { readonly agent: AgentUuid; readonly chat_view?: LiveChatViewState | null }[],
-  pollStartedAtSeq?: number,
+  covered: (at: AppliedAt) => boolean,
 ): OptimisticChatViewState {
-  if (state.settled.size === 0) return state;
   let nextSettled: Map<AgentUuid, SettledChatViewOverride> | null = null;
-  for (const row of agents) {
-    const override = state.settled.get(row.agent);
-    if (!override || !row.chat_view) continue;
-    const pruned = pruneSettledForView(override, row.chat_view, pollStartedAtSeq);
-    if (pruned === override) continue;
+  for (const [agent, override] of state.settled) {
+    const fields = Object.entries<SettledField<unknown>>({ ...override });
+    const kept = fields.filter(([, field]) => !covered(field.at));
+    if (kept.length === fields.length) continue;
     nextSettled ??= new Map(state.settled);
-    if (pruned) nextSettled.set(row.agent, pruned);
-    else nextSettled.delete(row.agent);
+    if (kept.length > 0) nextSettled.set(agent, Object.fromEntries(kept));
+    else nextSettled.delete(agent);
   }
   return nextSettled ? { ...state, settled: nextSettled } : state;
 }
@@ -321,11 +267,9 @@ function projectChatView(
   serverView: LiveChatViewState,
   state: OptimisticChatViewState,
   activeReadingAgent: AgentUuid | null = state.readingAgent,
-  pollStartedAtSeq?: number,
 ): LiveChatViewState {
   let view = serverView;
-  const rawSettled = state.settled.get(agent);
-  const settled = rawSettled ? pruneSettledForView(rawSettled, serverView, pollStartedAtSeq) : undefined;
+  const settled = state.settled.get(agent);
   if (settled) {
     view = applySettledOverride(view, settled);
   }
@@ -349,7 +293,6 @@ export function projectRosterAgents<T extends { readonly agent: AgentUuid; reado
   agents: readonly T[],
   state: OptimisticChatViewState,
   activeReadingAgent: AgentUuid | null,
-  pollStartedAtSeq?: number,
 ): readonly T[] {
   if (state.pending.length === 0 && state.settled.size === 0 && activeReadingAgent === null) {
     return agents;
@@ -361,7 +304,7 @@ export function projectRosterAgents<T extends { readonly agent: AgentUuid; reado
       if (projected) projected.push(row);
       continue;
     }
-    const nextView = projectChatView(row.agent, row.chat_view, state, activeReadingAgent, pollStartedAtSeq);
+    const nextView = projectChatView(row.agent, row.chat_view, state, activeReadingAgent);
     if (nextView === row.chat_view) {
       if (projected) projected.push(row);
       continue;

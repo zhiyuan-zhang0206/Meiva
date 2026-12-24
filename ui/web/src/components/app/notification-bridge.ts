@@ -2,13 +2,15 @@ import { isAgentUuid, type NotificationSnapshotWire, type NotificationWire } fro
 
 type Invoke = (command: string, args?: unknown) => Promise<unknown>;
 type ReadSnapshot = (signal: AbortSignal) => Promise<NotificationSnapshotWire>;
+/** Calls `changed` whenever some Host's notifications differ; returns how to stop. */
+export type FollowNotifications = (changed: () => void) => () => void;
 interface View {
   readonly visible: boolean;
   readonly focused: boolean;
   readonly search: string;
 }
 
-const POLL_MS = 15_000;
+const RETRY_MS = 15_000;
 const FETCH_TIMEOUT_MS = 5_000;
 
 function openAgentAddress({ visible, focused, search }: View): string | null {
@@ -33,12 +35,15 @@ export function startNotificationBridge(
   readSnapshot: ReadSnapshot,
   readView: () => View,
   reportError: (message: string, error: unknown) => void,
+  follow: FollowNotifications,
 ): () => void {
   const stop = new AbortController();
   const presented = new Map<string, NotificationWire>();
   let latest: readonly NotificationWire[] | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let polling = false;
+  let reading = false;
+  const untold = { change: false };
+  const changedSinceRead = () => untold.change;
   let checkingClick = false;
 
   function notify(mode: "alert" | "replace" | "retract", item: NotificationWire) {
@@ -85,9 +90,15 @@ export function startNotificationBridge(
     }
   }
 
-  async function poll() {
-    if (polling) return;
-    polling = true;
+  // A change told during a read may not be in it, so it is read again; only a failed read is
+  // repeated on a timer.
+  async function read() {
+    if (reading) {
+      untold.change = true;
+      return;
+    }
+    reading = true;
+    untold.change = false;
     clearTimeout(timer);
     try {
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
@@ -97,10 +108,13 @@ export function startNotificationBridge(
       reconcile();
     } catch (error) {
       latest = undefined;
-      if (!stop.signal.aborted) reportError("[meiva-app] notification snapshot poll failed", error);
+      if (!stop.signal.aborted) {
+        reportError("[meiva-app] notification snapshot read failed", error);
+        timer = setTimeout(wake, RETRY_MS);
+      }
     } finally {
-      polling = false;
-      if (!stop.signal.aborted) timer = setTimeout(wake, POLL_MS);
+      reading = false;
+      if (changedSinceRead() && !stop.signal.aborted) void read();
     }
   }
 
@@ -110,7 +124,7 @@ export function startNotificationBridge(
 
   function wake() {
     void checkClick();
-    void poll();
+    void read();
   }
 
   function visibility() {
@@ -137,10 +151,12 @@ export function startNotificationBridge(
   window.addEventListener("popstate", reconcile);
   window.addEventListener("hashchange", reconcile);
   document.addEventListener("visibilitychange", visibility);
+  const unfollow = follow(() => void read());
   wake();
 
   return () => {
     stop.abort();
+    unfollow();
     clearTimeout(timer);
     if (window.history.pushState === push) window.history.pushState = pushState;
     if (window.history.replaceState === replace) window.history.replaceState = replaceState;

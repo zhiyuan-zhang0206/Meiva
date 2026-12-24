@@ -66,3 +66,12 @@ it("does not use an invisible reply as an unread destination or tail watermark",
   expect(unreadBoundary([before, hidden, later], { itemId: hidden.item_id }, departure, classify).row?.itemId)
     .toBe(later.item_id);
 });
+
+it("opens unread on a reply that no user wake produced, without paging back", () => {
+  const reasoning = makeItem({ kind: "reasoning", item_id: "w.0", payload: "Thought" });
+  const reply = makeItem({ kind: "assistant_message", item_id: "w.1", payload: "Done", non_human_wake: true });
+  expect(unreadBoundary([reasoning, reply], { itemId: reply.item_id }, undefined)).toMatchObject({
+    row: { itemId: reply.item_id },
+    needsOlder: false,
+  });
+});

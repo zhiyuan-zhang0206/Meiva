@@ -278,7 +278,6 @@ def _mounted_status_routes(
 
     turns = RecordedTurns()
     access = UserAccess(
-        status=status_svc.read,
         balances=status_svc.read_balances,
         usage=usage,
     )
@@ -294,7 +293,7 @@ def _mounted_status_routes(
     return route_map, usage_calls
 
 
-_STATUS_PATHS = ("/status", "/balances", "/usage", "/attention-focus")
+_STATUS_PATHS = ("/balances", "/usage", "/attention-focus")
 
 
 def _assert_user_route_paths(route_map: dict[tuple[str, str], RouteHandler]) -> None:
@@ -313,7 +312,6 @@ async def test_status_routes_and_user_wire_serve_host_local_only(tmp_path: Path)
     route_map, usage_calls = _mounted_status_routes(tmp_path, now)
     _assert_user_route_paths(route_map)
 
-    assert (await route_map["POST", "/host-local/status"](b"{}"))[0] == 200
     assert (await route_map["POST", "/host-local/balances"](b"{}"))[0] == 200
     assert (await route_map["POST", "/host-local/usage"](b'{"hours":24}'))[0] == 200
     assert (
@@ -322,7 +320,6 @@ async def test_status_routes_and_user_wire_serve_host_local_only(tmp_path: Path)
         )
     )[0] == 202
 
-    assert (await route_map["POST", "/host-local/status"](b" { } "))[0] == 200
     assert (await route_map["POST", "/host-local/balances"](b" { } "))[0] == 200
     assert usage_calls == [HostUsageRequest(hours=24)]
 
@@ -331,7 +328,7 @@ async def test_status_routes_refuse_malformed_bodies(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
     route_map, usage_calls = _mounted_status_routes(tmp_path, now)
     for path, body in (
-        ("/status", b'{"x":1}'),
+        ("/balances", b'{"x":1}'),
         ("/balances", b"{"),
         ("/usage", b'{"hours":2}'),
         ("/attention-focus", b'{"client_id":"","agent_uuid":null}'),
@@ -378,7 +375,7 @@ async def test_peer_listener_serves_host_local_routes_only(
             await _wait_ready(client, port)
             resp = await client.post(f"http://127.0.0.1:{port}/host-local/status-peer", json={})
             assert resp.status_code == 200
-            assert resp.json() == {"ok": True, "node": "mini", "harnesses": [], "release": None}
+            assert resp.json() == {"ok": True, "node": "mini", "harnesses": []}
             resp = await client.post(f"http://127.0.0.1:{port}/host-local/host-sync", json={})
             assert resp.status_code == 404
     finally:

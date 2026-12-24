@@ -6,6 +6,8 @@ import { OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 import { quoteExcluded, selectionMarkdown } from "./selection-markdown";
 import { inboundChatAuthor, messageCardConfig } from "../../card";
+import { useSenderRoster } from "../../sender-roster";
+import type { SenderRoster } from "@/lib/format/inbound-source";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/contracts/types";
 
@@ -61,7 +63,7 @@ function parentElement(node: Node): Element | null {
 
 // meiva:note
 // Endpoints must share one rendered body; chrome, inputs and multi-row ranges never qualify.
-export function quoteFromRange(range: Range, scope: Element, items: readonly BackendTimelineItem[], agentId: ConversationAddress): ChatQuote | null {
+export function quoteFromRange(range: Range, scope: Element, items: readonly BackendTimelineItem[], agentId: ConversationAddress, roster?: SenderRoster): ChatQuote | null {
   const start = parentElement(range.startContainer);
   const end = parentElement(range.endContainer);
   if (!start || !end) return null;
@@ -86,10 +88,9 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
     }),
     source_item_id: item.item_id,
     ...(item.runtimeSeq ? { source_seq: item.runtimeSeq } : {}),
-    author: isInbound ? (inboundChatAuthor(item) ?? messageCardConfig(item)?.title ?? item.source ?? "User") : "Agent",
+    author: isInbound ? (inboundChatAuthor(item, roster) ?? messageCardConfig(item, roster)?.title ?? item.source ?? "User") : "Agent",
     created_at: item.created_at ?? "", text,
-    source_message_id: item.source_message_id, source_inbound_id: item.source_inbound_id ?? item.inbound_id,
-    source_block_idx: item.source_block_idx,
+    source_inbound_id: item.inbound_id,
   };
 }
 
@@ -148,13 +149,14 @@ export function QuoteSelection({ scope, items, agentId, onQuote, topInset, botto
 }) {
   const browser = useBrowser();
   const popoverRef = useRef<HTMLDivElement>(null);
+  const roster = useSenderRoster();
   const [candidate, setCandidate] = useState<QuoteCandidate | null>(null);
   useEffect(() => {
     const root = scope.current;
     if (!root || !onQuote) return;
     const changed = () => {
       const range = browser.selection.read(root);
-      const quote = range ? quoteFromRange(range, root, items, agentId) : null;
+      const quote = range ? quoteFromRange(range, root, items, agentId, roster) : null;
       setCandidate(range && quote ? { quote, range } : null);
     };
     const dismissOnEscape = (event: KeyboardEvent) => {
@@ -167,7 +169,7 @@ export function QuoteSelection({ scope, items, agentId, onQuote, topInset, botto
       doc.removeEventListener("keydown", dismissOnEscape);
       stopSelection();
     };
-  }, [browser, scope, items, agentId, onQuote]);
+  }, [browser, scope, items, agentId, onQuote, roster]);
   // meiva:note
   // Placement follows the selection's current layout, not the layout it was made in: scrolling
   // never fires `selectionchange`, so any scroll inside the timeline and any resize of it re-place

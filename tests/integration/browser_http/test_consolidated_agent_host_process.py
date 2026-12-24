@@ -21,8 +21,10 @@ from meiva_meta_harness.deploy_tools.composition.tests.watched_host import SLOW_
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
+    LIVE_LIST,
     configure_node,
     get_when,
+    read_agent_list,
     save_node_config,
     serve_fixture,
     start_host,
@@ -148,7 +150,7 @@ async def test_single_process_agent_host_serves_browser_http_sse_and_persists_se
             )
             assert login.status_code == 200
             assert stat.S_IMODE(session_db.stat().st_mode) == 0o600
-            roster = await client.get(f"http://127.0.0.1:{browser_port}/api/chat/live/agents")
+            roster = await read_agent_list(client, f"http://127.0.0.1:{browser_port}{LIVE_LIST}")
             assert roster.status_code == 200
             agents = _VALUES.validate_json(roster.content)["agents"]
             assert isinstance(agents, list)
@@ -162,8 +164,8 @@ async def test_single_process_agent_host_serves_browser_http_sse_and_persists_se
                 lambda r: r.status_code == 200,
             )
             assert check.json() == {"authenticated": True}
-            roster_after = await client.get(
-                f"http://127.0.0.1:{browser_port}/api/chat/live/agents",
+            roster_after = await read_agent_list(
+                client, f"http://127.0.0.1:{browser_port}{LIVE_LIST}"
             )
             assert roster_after.status_code == 200
 

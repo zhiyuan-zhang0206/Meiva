@@ -38,9 +38,29 @@ def _settled(conn: Connection) -> dict[UUID, int]:
     return {UUID(agent): alias for agent, alias, claim in _rows(conn) if claim is None}
 
 
+def record_in(conn: Connection, facts: Mapping[UUID, int]) -> dict[UUID, int]:
+    """Keep aliases settled elsewhere, in the caller's transaction; all that are then settled."""
+    held = _settled(conn)
+    for agent, alias in facts.items():
+        if held.get(agent) == alias:
+            continue
+        if conflicts(held, agent, alias):
+            # Claims cannot produce this: someone edited a table by hand.
+            _log.warning("Alias %s of Agent %s conflicts with this host's", alias, agent)
+            continue
+        _ = conn.execute(
+            "DELETE FROM fleet_aliases WHERE agent_uuid = ? OR alias = ?", (str(agent), alias)
+        )
+        _ = conn.execute(
+            "INSERT INTO fleet_aliases (agent_uuid, alias) VALUES (?, ?)", (str(agent), alias)
+        )
+        held[agent] = alias
+    return held
+
+
 # meiva:note
-# Only the Host process writes this table, through this object, so the cached settled aliases
-# answer every lookup without opening the database. A row with a `claim` is a reservation and
+# Only the Host process writes this table, through this object and `record_in`, so the cached settled aliases
+# answer every lookup without opening the database (`reload` after the latter). A row with a `claim` is a reservation and
 # names nobody; a row without one is settled and is never changed or removed.
 class FleetAliasStore:
     def __init__(
@@ -114,26 +134,13 @@ class FleetAliasStore:
         """Keep aliases settled elsewhere."""
         with self._lock:
             with self._write() as conn:
-                held = _settled(conn)
-                for agent, alias in facts.items():
-                    if held.get(agent) == alias:
-                        continue
-                    if conflicts(held, agent, alias):
-                        # Claims cannot produce this: someone edited a table by hand.
-                        _log.warning(
-                            "Alias %s of Agent %s conflicts with this host's", alias, agent
-                        )
-                        continue
-                    _ = conn.execute(
-                        "DELETE FROM fleet_aliases WHERE agent_uuid = ? OR alias = ?",
-                        (str(agent), alias),
-                    )
-                    _ = conn.execute(
-                        "INSERT INTO fleet_aliases (agent_uuid, alias) VALUES (?, ?)",
-                        (str(agent), alias),
-                    )
-                    held[agent] = alias
+                held = record_in(conn, facts)
             self._cache(held)
+
+    def reload(self) -> None:
+        """Read again what a transaction outside this object has recorded with `record_in`."""
+        with self._lock, HOST_DB.read(self._database, timeout_s=self._timeout_s) as conn:
+            self._cache(_settled(conn))
 
     def _write(self) -> AbstractContextManager[Connection]:
         return HOST_DB.write(self._database, darwin=self._darwin, timeout_s=self._timeout_s)

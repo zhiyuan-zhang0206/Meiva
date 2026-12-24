@@ -35,9 +35,6 @@ export interface BackendTimelineItem {
   readonly browser_send_id?: string | null;
   readonly quote?: ChatQuote | null;
   readonly activity_pending?: boolean | null;
-  readonly source_message_id?: string | null;
-  readonly source_inbound_id?: number | null;
-  readonly source_block_idx?: number | null;
   readonly reasoning_tokens?: number | null;
   readonly images?: string[] | null;
   readonly image_dimensions?: (Schemas["ImageDimensions"] | null)[] | null;
@@ -52,7 +49,6 @@ export interface BackendTimelineItem {
   readonly reply_mode?: "naive" | "prefix" | "bridge" | null;
   readonly non_human_wake?: boolean | null;
   readonly explicit_visibility?: boolean | null;
-  readonly input_sender_label?: string | null;
   readonly input_sender_alias?: string | null;
   readonly tool_name?: string | null;
   readonly tool_use_id?: string | null;
@@ -61,20 +57,6 @@ export interface BackendTimelineItem {
   readonly failure_detail?: string | null;
   readonly partial?: boolean;
   readonly runtimeSeq?: string;
-  readonly runtimePickup?: "pickup" | "steer";
-  readonly runtimeDisplayOpenedAt?: number;
-  readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
-  readonly queued?: true;
-  readonly hostWorkTurn?: {
-    readonly id: string;
-    readonly startedAt: string | null;
-    readonly endedAt: string | null;
-    readonly active: boolean;
-  };
-  readonly llmWaiting?: boolean;
   readonly interrupted?: boolean;
-  readonly execPending?: true;
-  readonly rawChatPayload?: string;
-  readonly nonHumanWake?: boolean;
 }

@@ -1,5 +1,5 @@
 import {
-  validateAgentRoster, validateAttachedSendReceipt, validateCancelTurnReceipt, validateCompactQueuedReceipt,
+  validateAttachedSendReceipt, validateCancelTurnReceipt, validateCompactQueuedReceipt,
   validateLiveRosterAgent, validateSendReceipt, validateTimelineItemV4, validateTimelinePageV4,
   validateWorkspaceDocumentResponse, validateAttachmentInfo, type Validator,
 } from "./wire-validators-generated.cjs";
@@ -92,38 +92,117 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
   };
 }
 
-export interface LiveRosterSnapshot {
-  readonly agents: LiveChatAgent[];
-  readonly unavailableHosts: string[];
+/** The Host that applied a write and how far it had written: the list shows it from there on. */
+export interface AppliedAt {
+  readonly node: string;
+  readonly seq: number;
 }
 
-export function readLiveRosterResult(value: unknown): LiveRosterSnapshot {
-  if (!validateAgentRoster(value)) throw new Error("Invalid live Chat roster.");
-  const agents = value.agents.map((row) => {
-    if (!validateLiveRosterAgent(row) || !validRosterIdentity(row)) throw new Error("Invalid live Chat agent.");
-    return liveAgent(row);
-  });
-  if (new Set(agents.map(({ agent }) => agent)).size !== agents.length || !acyclicLineage(agents)) {
-    throw new Error("Invalid live Chat roster.");
+/** What one Host said last: how far it had written, and the release it runs. */
+export interface ListedHost {
+  readonly seq: number;
+  readonly release: string | null;
+}
+
+/** A frame of the held Agent list: all of it (`reset`), then what differs. */
+export interface ListFrame {
+  readonly reset: boolean;
+  readonly agents: readonly LiveChatAgent[];
+  readonly removed: readonly string[];
+  readonly unavailableHosts: readonly string[];
+  /** Hosts that were asked and have not answered yet. */
+  readonly pendingHosts: readonly string[];
+  readonly hosts: Readonly<Record<string, ListedHost>>;
+}
+
+export type ListEvent =
+  | ({ readonly type: "roster" } & ListFrame)
+  | { readonly type: "changed"; readonly kind: "notifications" | "schedules" | "balances" }
+  | { readonly type: "ping" };
+
+export interface AgentList {
+  readonly agents: readonly LiveChatAgent[];
+  readonly unavailableHosts: readonly string[];
+  readonly pendingHosts: readonly string[];
+  readonly hosts: Readonly<Record<string, ListedHost>>;
+  /** Rows kept from before a reconnect, of Hosts that have not answered this stream yet. */
+  readonly carried: ReadonlySet<AgentUuid>;
+}
+
+function names(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((name) => typeof name === "string");
+}
+
+function listedHosts(value: unknown): Record<string, ListedHost> {
+  if (!record(value)) throw new Error("Invalid Agent list frame.");
+  return Object.fromEntries(Object.entries(value).map(([node, host]) => {
+    if (!record(host) || !Number.isSafeInteger(host.seq) ||
+        (host.release !== null && typeof host.release !== "string")) {
+      throw new Error("Invalid Agent list frame.");
+    }
+    return [node, { seq: Number(host.seq), release: host.release }];
+  }));
+}
+
+function listedAgent(row: unknown): LiveChatAgent {
+  if (!validateLiveRosterAgent(row) || !validRosterIdentity(row)) throw new Error("Invalid live Chat agent.");
+  return liveAgent(row);
+}
+
+export function readListEvent(value: unknown): ListEvent {
+  if (!record(value)) throw new Error("Invalid Agent list frame.");
+  if (value.type === "ping") return { type: "ping" };
+  if (value.type === "changed" &&
+      (value.kind === "notifications" || value.kind === "schedules" || value.kind === "balances")) {
+    return { type: "changed", kind: value.kind };
   }
-  return { agents, unavailableHosts: value.unavailable_hosts };
+  const { type, reset, agents, removed, unavailable_hosts: unavailable, pending_hosts: pending, hosts } = value;
+  if (type !== "roster" || typeof reset !== "boolean" || !Array.isArray(agents) ||
+      !names(removed) || !names(unavailable) || !names(pending)) {
+    throw new Error("Invalid Agent list frame.");
+  }
+  return {
+    type, reset, agents: agents.map(listedAgent), removed,
+    unavailableHosts: unavailable, pendingHosts: pending, hosts: listedHosts(hosts),
+  };
 }
 
 // meiva:note
-// A Host that did not answer this read says nothing about its Agents: the rows this page last had
-// from it stand until it does, over the ones the serving Host remembers without their activity.
-// A row is gone only when the Host that owns it answers without it.
+// A reconnected stream starts over while its own Host may still be asking the others: the rows of
+// a Host that has not answered yet stand until it does. A Host that does not answer is named
+// unavailable instead, and its rows go.
 // meiva:link ui/web/src/docs/frontend-state/api-requests.md
-export function carryUnansweredRows(
-  previous: LiveRosterSnapshot | null,
-  next: LiveRosterSnapshot,
-): LiveRosterSnapshot {
-  const unanswered = new Set(next.unavailableHosts);
-  const answered = new Set(next.agents.filter(({ node }) => !unanswered.has(node)).map(({ agent }) => agent));
-  const carried = previous?.agents.filter(({ agent, node }) => unanswered.has(node) && !answered.has(agent)) ?? [];
-  if (carried.length === 0) return next;
-  const kept = new Set(carried.map(({ agent }) => agent));
-  return { ...next, agents: [...next.agents.filter(({ agent }) => !kept.has(agent)), ...carried] };
+export function applyListFrame(previous: AgentList | null, frame: ListFrame): AgentList {
+  const pending = new Set(frame.pendingHosts);
+  const rows = new Map(frame.reset ? [] : previous?.agents.map((row) => [row.agent, row]));
+  const carried = new Set(frame.reset ? [] : previous?.carried);
+  for (const agent of frame.removed) {
+    if (isAgentUuid(agent)) rows.delete(agent);
+  }
+  for (const row of frame.agents) {
+    rows.set(row.agent, row);
+    carried.delete(row.agent);
+  }
+  if (frame.reset) {
+    for (const row of previous?.agents ?? []) {
+      if (pending.has(row.node) && !rows.has(row.agent)) {
+        rows.set(row.agent, row);
+        carried.add(row.agent);
+      }
+    }
+  }
+  for (const agent of carried) {
+    const node = rows.get(agent)?.node;
+    if (node !== undefined && pending.has(node)) continue;
+    rows.delete(agent);
+    carried.delete(agent);
+  }
+  const agents = [...rows.values()].sort((left, right) => (left.agent < right.agent ? -1 : 1));
+  if (!acyclicLineage(agents)) throw new Error("Invalid live Chat roster.");
+  return {
+    agents, carried, unavailableHosts: frame.unavailableHosts,
+    pendingHosts: frame.pendingHosts, hosts: frame.hosts,
+  };
 }
 
 function problem(validate: Validator<unknown>): string {

@@ -26,6 +26,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
+    agent_list_when,
     get_when,
     read_node_document,
     save_node_config,
@@ -38,7 +39,6 @@ _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _AGENT = f"/api/agents/{AGENT}"
 _TIMELINE = f"{_AGENT}/timeline?limit=256"
-_ROSTER = "/api/chat/live/agents"
 _DUE = datetime(2099, 12, 13, 17, 0, tzinfo=UTC)
 _BYTES = bytes(range(256)) * 4096
 # The names `configure_user_relay` gives: the Agent starts on `mini` and moves to `air`.
@@ -70,7 +70,7 @@ class _Host:
             self.process = await start_host(
                 self.home, self.config, env, log, browser_port=self.browser_port
             )
-        _ = await get_when(self.client, _ROSTER, lambda reply: reply.status_code == 200)
+        _ = await agent_list_when(self.client, lambda reply: reply.status_code == 200)
 
     def _children(self) -> list[psutil.Process]:
         assert self.process is not None
@@ -175,12 +175,18 @@ async def _move(host: _Host, body: dict[str, JsonValue]) -> dict[str, JsonValue]
     return _OBJECT.validate_json([line for line in reply.text.splitlines() if line.strip()][-1])
 
 
-async def _row(host: _Host) -> dict[str, JsonValue]:
-    """The Agent in `host`'s roster, which lists the whole cluster: `node` says who has it."""
-    reply = await host.client.get(_ROSTER)
-    assert reply.status_code == 200, reply.text
-    rows = _ROWS.validate_python(_OBJECT.validate_json(reply.content)["agents"])
-    (row,) = (row for row in rows if row["agent"] == str(AGENT))
+async def _row(host: _Host, ready: Callable[[dict[str, JsonValue]], bool]) -> dict[str, JsonValue]:
+    """The Agent in `host`'s list of the whole cluster, where `node` says who has it, as soon as
+    the list, which follows every change, satisfies `ready`."""
+
+    def rows(reply: httpx.Response) -> list[dict[str, JsonValue]]:
+        agents = _ROWS.validate_python(_OBJECT.validate_json(reply.content)["agents"])
+        return [row for row in agents if row["agent"] == str(AGENT)]
+
+    reply = await agent_list_when(
+        host.client, lambda reply: any(ready(row) for row in rows(reply)), hosts=2
+    )
+    (row,) = rows(reply)
     return row
 
 
@@ -213,8 +219,7 @@ async def _assert_arrived(target: _Host, workspace: Path) -> None:
     moved = target.home / workspace.relative_to(workspace.parents[1])
     assert (moved / "data.bin").read_bytes() == _BYTES
     _ = await get_when(target.client, _TIMELINE, _answered("before the move"))
-    row = await _row(target)
-    assert row["node"] == _TO
+    row = await _row(target, lambda row: row["node"] == _TO and bool(row.get("active_schedules")))
     assert [each["id"] for each in _ROWS.validate_python(row["active_schedules"])] == [17]
     await _exchange(target, "after the move")
 
@@ -254,15 +259,13 @@ async def test_a_killed_source_stays_held_until_the_move_is_cancelled(
         await source.start()
         await target.start()
 
-        row = await _row(source)
-        assert (row["node"], row["moving_to"]) == (_FROM, _TO)
+        _ = await _row(source, lambda row: (row["node"], row.get("moving_to")) == (_FROM, _TO))
         assert (await _send(source, "while held")).status_code != 200
 
         assert await _move(source, {"cancel": True}) == {"done": True}
 
-        row = await _row(source)
-        assert row["node"] == _FROM and "moving_to" not in row
-        assert (await _row(target))["node"] == _FROM
+        _ = await _row(source, lambda row: row["node"] == _FROM and "moving_to" not in row)
+        _ = await _row(target, lambda row: row["node"] == _FROM)
         assert not (target.home / workspace.relative_to(source.home)).exists()
         await _exchange(source, "after the cancel")
 
@@ -286,7 +289,7 @@ async def test_a_killed_target_takes_the_agent_when_the_move_is_run_again(
         await target.start()
 
         assert await _move(source, {"to": _TO}) == {"done": True}
-        assert (await _row(source))["node"] == _TO
+        _ = await _row(source, lambda row: row["node"] == _TO)
         await _assert_arrived(target, workspace)
 
 
@@ -307,6 +310,6 @@ async def test_an_agent_moved_in_the_middle_of_a_turn_goes_on_working(
 
         assert await _move(source, {"to": _TO, "message": "more room"}) == {"done": True}
 
-        assert (await _row(source))["node"] == _TO
+        _ = await _row(source, lambda row: row["node"] == _TO)
         # Nobody sends anything: the Agent is told it moved and takes a turn over it.
         _ = await get_when(target.client, _TIMELINE, _answered(""))

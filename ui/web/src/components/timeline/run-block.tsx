@@ -31,7 +31,6 @@ import {
 } from "@/lib/layout/layout";
 import { WorkingRing } from "@/components/ui/working-ring";
 
-import { QueuedBadge } from "./card";
 import { CallBadge, DisclosureChevron, DISCLOSURE_TITLE_CLS } from "./view/card-summary/card-summary";
 import { useNow } from "./model/reasoning-clock";
 import { formatTurnSummary, turnSummaryEqual, type TurnSummary } from "./model/runs";
@@ -43,12 +42,9 @@ interface TurnBlockProps {
   memberRanks?: readonly string[];
   summary: TurnSummary;
   hasDetails?: boolean;
-  hasHostNote?: boolean;
   expanded: boolean;
   onToggle: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
   turnActive?: boolean;
-  hostTurn?: boolean;
-  queued?: boolean;
   liveWindow?: boolean;
   children?: ReactNode;
   displayRank?: number;
@@ -73,11 +69,8 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.toggleKey === next.toggleKey &&
     prev.expanded === next.expanded &&
     prev.hasDetails === next.hasDetails &&
-    prev.hasHostNote === next.hasHostNote &&
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
-    prev.hostTurn === next.hostTurn &&
-    prev.queued === next.queued &&
     prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
@@ -95,9 +88,6 @@ export const TurnBlock = memo(function TurnBlock({
   memberRanks,
   summary,
   hasDetails = true,
-  hasHostNote = false,
-  hostTurn = false,
-  queued = false,
   expanded,
   onToggle,
   turnActive,
@@ -118,8 +108,7 @@ export const TurnBlock = memo(function TurnBlock({
   const liveStartMs = turnActive ? (summary.startedAtMs ?? activeTurnStartedAtMs) : null;
   const liveNow = useNow(Boolean(turnActive) && liveStartMs !== null);
 
-  const hasHostTiming = hostTurn && summary.startedAtMs !== null && summary.endedAtMs !== null;
-  const hasWork = hasHostTiming || hasHostNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
+  const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
   const elapsedKey = toggleKey ?? id;
   const [liveElapsed, setLiveElapsed] = useState<{ id: string; startMs: number | null; seconds: number } | null>(null);
   const sameElapsedAnchor =
@@ -207,7 +196,6 @@ export const TurnBlock = memo(function TurnBlock({
       <span className={cn(DISCLOSURE_TITLE_CLS, "whitespace-nowrap tabular-nums")}>
         {workedLabel}
       </span>
-      {queued && !expanded ? <QueuedBadge /> : null}
       {hasDetails ? <DisclosureChevron expanded={expanded} /> : null}
     </>
   );

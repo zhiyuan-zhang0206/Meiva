@@ -9,7 +9,7 @@ import {
   type MarkdownMetadataClassifier,
   type TurnSummary,
 } from "./runs";
-import { isLiveExecution, parseServerTimestampMs } from "./reasoning-clock";
+import { isLiveExecution } from "./reasoning-clock";
 
 export interface RankedTimelineItem {
   readonly item: BackendTimelineItem;
@@ -27,7 +27,6 @@ export type RankedTimelineGroup =
       readonly kind: "turn";
       readonly members: readonly RankedTimelineItem[];
       readonly hasDetails: boolean;
-      readonly hostActive: boolean | null;
       readonly summary: TurnSummary;
       readonly prompt: RankedTimelineItem | null;
     };
@@ -44,21 +43,13 @@ export function isHumanMessageGroup(
     inboundKind(group.member.item.source) === "human";
 }
 
-function workSegmentTiming(summary: TurnSummary, after: number | null, before: number | null): TurnSummary {
-  if (after === null && before === null) return summary;
-  return { ...summary, startedAtMs: after ?? summary.startedAtMs, endedAtMs: before ?? summary.endedAtMs };
-}
-
 function isWorkPlaceholder(item: BackendTimelineItem): boolean {
-  if (item.llmWaiting) return true;
   if (item.payload.trim() !== "" || item.images?.length || item.files?.length) return false;
   switch (item.kind) {
     case "reasoning":
       return true;
     case "tool_call":
       return !item.source;
-    case "tool_call_output":
-      return item.execPending === true;
     default:
       return false;
   }
@@ -86,36 +77,24 @@ export function groupTimelineSegments(
   let prompt: RankedTimelineItem | null = null;
   let workIndex = 0;
   let afterReply = false;
-  let pickupAt: number | null = null;
 
-  const flush = (
-    answer?: BackendTimelineItem, pending = false, closesAt: number | null = null,
-  ): RankedTimelineItem | undefined => {
+  const flush = (answer?: BackendTimelineItem, pending = false): RankedTimelineItem | undefined => {
     const promptMember = prompt;
     prompt = null;
-    const visibleRun = run.filter(({ item }) => !item.runtimeTurnBoundary);
-    const hasDetails = visibleRun.some(({ item }) => !isWorkPlaceholder(item));
-    const markersOnly = visibleRun.length === 0 && run.length > 0;
+    const hasDetails = run.some(({ item }) => !isWorkPlaceholder(item));
     const details = run.map((member) => member.item);
-    const hostTurns = [promptMember?.item, ...details].flatMap((item) => item?.hostWorkTurn ?? []);
-    const closedByAnswer = answer !== undefined && !answer.partial;
-    const rawHostActive = hostTurns.length ? hostTurns.some((turn) => turn.active) : null;
-    const hostActive = rawHostActive === null ? null : (!closedByAnswer && rawHostActive);
-    const activeHost = answer === undefined && hostActive === true;
-    const hasLiveItem = visibleRun.some(({ item }) => item.status === "streaming" || item.status === "pending");
-    const showPending = activeHost || (answer === undefined && (hasLiveItem || (pending && (visibleRun.length > 0 || promptMember !== null))));
-    if (markersOnly || (!hasDetails && !showPending)) {
+    const hasLiveItem = run.some(({ item }) => item.status === "streaming" || item.status === "pending");
+    const showPending = answer === undefined && (hasLiveItem || (pending && (run.length > 0 || promptMember !== null)));
+    if (!hasDetails && !showPending) {
       run = [];
       return answer !== undefined ? (promptMember ?? undefined) : undefined;
     }
-    const measured = summarizeTurn(details, promptMember?.item, closedByAnswer);
-    const summary = hostActive === null ? workSegmentTiming(measured, pickupAt, closesAt) : measured;
+    const summary = summarizeTurn(details);
     const members = hasDetails
-      ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item) ||
-        (item.hostWorkTurn?.active && item.activity_pending))
-      : visibleRun;
+      ? run.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item))
+      : run;
     const group: RankedTimelineGroup = {
-      kind: "turn", members, hasDetails, hostActive, summary, prompt: promptMember,
+      kind: "turn", members, hasDetails, summary, prompt: promptMember,
     };
     groups.splice(promptMember ? workIndex : runStartIndex, 0, group);
     run = [];
@@ -124,10 +103,8 @@ export function groupTimelineSegments(
 
   for (const member of ranked) {
     const { item } = member;
-    if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
-    const activeHostInput = item.kind === "user_message" && inboundKind(item.source) === "human" &&
-      item.hostWorkTurn?.active === true;
-    if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
+    if (isSilentTimelineItem(item, isMetadataOnly)) continue;
+    if (classifyItem(item) === "secondary") {
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
       continue;
@@ -137,26 +114,12 @@ export function groupTimelineSegments(
       const slot = flush(item);
       groups.push(slot ? { kind: "single", member, slot } : { kind: "single", member });
       afterReply = true;
-      pickupAt = null;
       continue;
     }
-    const openingBoundary = item.kind === "user_message" && run.at(-1)?.item.runtimeTurnBoundary === "turn_opened"
-      ? run.pop()
-      : undefined;
-    const pickedUpAt = item.runtimePickup === "steer" ? parseServerTimestampMs(item.started_at) : null;
-    if (run.length > 0 || (item.kind === "user_message" && prompt !== null)) {
-      flush(undefined, false, pickedUpAt);
-    }
-    if (pickedUpAt === null || !isHumanMessageGroup(groups.at(-1))) pickupAt = pickedUpAt;
+    if (run.length > 0 || (item.kind === "user_message" && prompt !== null)) flush();
     groups.push({ kind: "single", member });
-    if (openingBoundary !== undefined) {
-      runStartIndex = groups.length;
-      run.push(openingBoundary);
-    }
     afterReply = false;
-    if (item.kind === "user_message" && (
-      (item.source === "user" && Boolean(item.browser_send_id)) || activeHostInput
-    )) {
+    if (item.kind === "user_message" && item.source === "user" && Boolean(item.browser_send_id)) {
       prompt = member;
       workIndex = groups.length;
     } else if (prompt !== null) {

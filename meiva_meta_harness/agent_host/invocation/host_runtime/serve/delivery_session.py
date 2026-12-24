@@ -2,10 +2,10 @@
 
 import asyncio
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, override
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
@@ -183,6 +183,8 @@ class SessionClose:
 
 @dataclass(slots=True)
 class AgentLane:
+    # What the Agent list shows of a lane is `active` and `session`: a write of either counts.
+    changed: Callable[[], None] = field(default=lambda: None)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     # The lane ends: the Host stops, or the Agent moves to another one.
     leaving: asyncio.Event = field(default_factory=asyncio.Event)
@@ -235,6 +237,12 @@ class AgentLane:
     handoff_wake: bool = False
     last_used: float = 0.0
     close_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @override
+    def __setattr__(self, name: str, value: object) -> None:
+        object.__setattr__(self, name, value)  # `slots` replaces the class `super()` names
+        if name in ("active", "session"):
+            self.changed()
 
     @property
     def task_group(self) -> asyncio.TaskGroup:

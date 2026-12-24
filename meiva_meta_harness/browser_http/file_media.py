@@ -16,7 +16,7 @@ from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery
 _log = logging.getLogger(__name__)
 
 type OpenFileStream = Callable[
-    [UUID | int, FileMediaQuery], AbstractAsyncContextManager[FileStream]
+    [UUID | int, FileMediaQuery, str | None], AbstractAsyncContextManager[FileStream]
 ]
 
 
@@ -74,5 +74,7 @@ async def stream_file(
         "if_none_match": ", ".join(request.headers.getlist("if-none-match")) or None,
     }
     async with AsyncExitStack() as stack:
-        stream = await stack.enter_async_context(opener(agent, query.model_copy(update=conditions)))
+        stream = await stack.enter_async_context(
+            opener(agent, query.model_copy(update=conditions), request.query_params.get("host"))
+        )
         return _FileResponse(stream, stack.pop_all())

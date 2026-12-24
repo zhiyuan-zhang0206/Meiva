@@ -14,6 +14,7 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.clock import Clock
+from base.lm.harness.base_session import BaseHarnessSession
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundItem, InputsNotWrittenError
@@ -171,6 +172,8 @@ class DeliveryService(SessionEvents):
         self, agent: UUID, state: AgentLane, batch: HarnessTurn | None
     ) -> HarnessSession:
         session = await self._driver.open_session(agent, batch)
+        if isinstance(session, BaseHarnessSession):
+            session.on_change = self._writes.changes.mark
         state.session = session
         state.last_used = self._clock.monotonic()
         state.reader = state.task_group.create_task(self._read(agent, state, session))

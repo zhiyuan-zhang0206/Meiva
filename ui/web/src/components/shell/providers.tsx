@@ -41,16 +41,14 @@ export function createQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         // Page switches should hit cache, not refetch: a 5min staleTime keeps a
-        // just-visited page's data warm across navigation (polling queries set
-        // their own refetchInterval).
+        // just-visited page's data warm across navigation.
         staleTime: 5 * 60_000,
         // Retain inactive (unobserved) query caches long enough that
         // returning to a page after a detour still hot-hits instead of
         // cold-fetching with a spinner.
         gcTime: 30 * 60_000,
-        // Default-refetch-on-window-focus would add stray GETs; turn it off
-        // and declare refetchInterval explicitly on useQueries that actually
-        // want polling (e.g. status).
+        // Default-refetch-on-window-focus would add stray GETs; turn it off.
+        // Nothing polls: what changes is pushed, and the query is invalidated.
         refetchOnWindowFocus: false,
         retry: (failureCount, error) => {
           if (error instanceof ApiError) {

@@ -13,7 +13,8 @@ Until a move is finished, the roster lists the Agent on the Host it is leaving, 
 
 The Agent's database (conversation, inbox, schedules), its workspace, its harness directory, the
 session records its Claude Code and Codex CLIs keep, and its runtime settings. The Agent keeps
-its UUID. On the target it reads a notice with the old and new workspace paths, the shells that
+its UUID and its [number](../../lifecycle/docs/host-registry.md#fleet-aliases), which the target
+records as it registers the Agent. On the target it reads a notice with the old and new workspace paths, the shells that
 were stopped, and the `--message`.
 
 Shell processes do not move; they are stopped. Browser tabs the Agent opened on the source need
@@ -59,13 +60,16 @@ only stay:
 meiva agents transfer <agent> --cancel
 ```
 
-The source first has the target give up the transfer, so that a late request cannot take the
-Agent. The target removes what it had received, also what it had already put in place, and the
-saved runtime and shell numbering it had written ahead of the registry row. What was changed in
-place since stays, and the command names it. Then the source asks every other Host whether it has
-the Agent. If the target or any other Host has it, or any Host does not answer, the cancel is
-refused and names them: every Host must be online to cancel. Otherwise the source runs the Agent
-again.
+The source asks the target, and only the target. The target records each transfer it accepts,
+in the same transaction that registers the Agent, and keeps that record after the Agent has moved
+on; an Agent registered there counts as accepted too.
+
+- Accepted: the cancel is refused, because the Agent has moved. Run the move again to finish it.
+- Not accepted: the target records that it never will, so a late request cannot take the Agent.
+  It removes what it had received, also what it had already put in place, and the saved runtime
+  and shell numbering it had written ahead of the registry row. What was changed in place since
+  stays, and the command names it. The source then runs the Agent again.
+- The target does not answer: the cancel fails and names it, and nothing changes.
 
 ## Code
 

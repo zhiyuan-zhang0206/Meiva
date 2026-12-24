@@ -23,34 +23,6 @@ from pydantic import (
 from base.api_contracts.runtime_event import UnavailableHosts
 from base.api_contracts.web.statistics import StatsTokens
 
-type LiveHostState = Literal["responding", "unavailable", "unverified"]
-
-
-class LiveHostPeerObservation(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    node: str
-    state: LiveHostState
-    release: str | None = None
-
-
-class LiveHostStatus(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    node: str
-    observed_at: AwareDatetime
-    peers: tuple[LiveHostPeerObservation, ...]
-    unavailable_hosts: UnavailableHosts
-    release: str | None = None
-
-    @model_validator(mode="after")
-    def validate_nodes(self) -> Self:
-        names = {peer.node for peer in self.peers}
-        if not self.node or self.node in names or "" in names or len(names) != len(self.peers):
-            raise ValueError("Host status requires unique enrolled Nodes")
-        return self
-
-
 type HostUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
 HOST_USAGE_WINDOWS: tuple[int, ...] = (0, 1, 6, 24, 72, 168, 720)
 
@@ -194,41 +166,6 @@ class LiveSubscriptionBalances(BaseModel):
         ):
             raise ValueError("Subscription balance observation is in the future")
         return self
-
-
-type NodeObservationState = LiveHostState
-type NodeServiceState = LiveHostState
-type NodeServiceKind = Literal["entry_gateway", "local_agent_host", "agent_host_peer"]
-
-
-class NodeStatusService(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    service: NodeServiceKind
-    state: NodeServiceState
-    observed_at: AwareDatetime
-
-
-class NodeStatusObservation(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    node: str
-    state: NodeObservationState
-    observed_at: AwareDatetime
-    services: tuple[NodeStatusService, ...]
-    release: str | None = None
-    agent_count: None = None
-    up_since_at: None = None
-
-
-class NodeStatusSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    scope: Literal["live_node_hosts"] = "live_node_hosts"
-    observed_at: AwareDatetime
-    nodes: tuple[NodeStatusObservation, ...]
-    unavailable_hosts: UnavailableHosts
-    full_cluster_status: Literal["unavailable"] = "unavailable"
 
 
 class _ComputerWire(BaseModel):

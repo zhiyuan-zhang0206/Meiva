@@ -42,8 +42,8 @@ async def test_api_responses_identify_the_serving_release(tmp_path: Path) -> Non
             ("/api/agents", headers, 200),
             ("/api/agents", {}, 401),
             ("/api/unavailable", {}, 404),
-            ("/api/chat/live/agents?focus=x", headers, 422),
-            ("/api/chat/live/agents", headers, 500),
+            ("/api/chat/live/agents/stream?focus=x", headers, 422),
+            ("/api/agents/create-options", headers, 500),
         ):
             response = await client.get(path, headers=auth)
             assert response.status_code == status
@@ -60,7 +60,10 @@ async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending(tmp_path: 
 
     @asynccontextmanager
     async def open_conversation(
-        _agent: UUID | int, _after_rev: int | None = None
+        _agent: UUID | int,
+        _after_rev: int | None = None,
+        _hint: str | None = None,
+        _watch: object = (),
     ) -> AsyncGenerator[AsyncIterator[bytes]]:
         async def frames() -> AsyncIterator[bytes]:
             yield _ATTACH

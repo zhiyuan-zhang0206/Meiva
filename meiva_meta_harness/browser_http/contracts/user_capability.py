@@ -40,7 +40,6 @@ type HostLocalAction = Literal[
     "create-agent",
     "commands",
     "notifications",
-    "user-live-agents",
     "attention-focus",
     "host-schedules",
     "host-schedules/item",
@@ -50,7 +49,6 @@ type HostLocalAction = Literal[
     "host-schedules/delete",
     "host-schedules/runs",
     "host-schedules/logs",
-    "status",
     "usage",
     "balances",
 ]

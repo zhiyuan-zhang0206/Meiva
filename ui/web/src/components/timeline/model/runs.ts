@@ -67,7 +67,7 @@ export function hasDrawableReplyText(
 ): boolean {
   const text = displayPayloadFor(item);
   if (isMetadataOnly?.(text)) return false;
-  const streaming = Boolean(item.partial) || item.rawChatPayload !== undefined;
+  const streaming = Boolean(item.partial);
   if (!streaming) return text.trim().length > 0;
   if (MARKDOWN_SYNTAX_OR_SPACE.test(text) || FENCE_OPEN_ONLY.test(text)) return false;
   const repaired = repairStreamingMarkdown(text);
@@ -77,7 +77,7 @@ export function hasDrawableReplyText(
 export function isSilentTimelineItem(
   item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier,
 ): boolean {
-  if (item.runtimeTurnBoundary || !isRenderedKind(item.kind)) return true;
+  if (!isRenderedKind(item.kind)) return true;
   if (
     item.kind === "system_note" &&
     (!item.note_type || item.note_type === "platform_notice") &&
@@ -131,8 +131,7 @@ export interface TurnSummary {
   // meiva:note
   // Server wall-clock span of this work block (epoch ms) under definition A:
   // `startedAtMs` is the first non-standing item's `started_at`; `endedAtMs`
-  // is the last non-standing item's `ended_at`. Host blocks span their earliest
-  // known turn start and latest known end, with the end open while any turn is active.
+  // is the last non-standing item's `ended_at`.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   readonly startedAtMs: number | null;
   readonly endedAtMs: number | null;
@@ -144,8 +143,7 @@ function isStandingContextItem(it: BackendTimelineItem): boolean {
 }
 
 function isBlockTimedItem(it: BackendTimelineItem): boolean {
-  return Boolean(it.runtimeTurnBoundary) ||
-    (!it.llmWaiting && !isStandingContextItem(it) && !isEphemeralMarkerId(it.item_id));
+  return !isStandingContextItem(it) && !isEphemeralMarkerId(it.item_id);
 }
 
 interface BlockTiming {
@@ -153,15 +151,13 @@ interface BlockTiming {
   readonly endedAtMs: number | null;
 }
 
-function itemTiming(items: readonly BackendTimelineItem[], hostTurn?: NonNullable<BackendTimelineItem["hostWorkTurn"]>): BlockTiming {
-  let startedAtMs = parseServerTimestampMs(hostTurn?.startedAt);
-  let endedAtMs = parseServerTimestampMs(hostTurn?.endedAt);
-  const deriveEnd = endedAtMs === null;
+function itemTiming(items: readonly BackendTimelineItem[]): BlockTiming {
+  let startedAtMs: number | null = null;
+  let endedAtMs: number | null = null;
   for (const it of items) {
     if (!isBlockTimedItem(it)) continue;
     const start = parseServerTimestampMs(it.started_at);
-    startedAtMs ??= it.runtimeDisplayOpenedAt ?? start;
-    if (!deriveEnd) continue;
+    startedAtMs ??= start;
     const latest = parseServerTimestampMs(it.ended_at) ?? start;
     if (latest !== null && (endedAtMs === null || latest > endedAtMs)) endedAtMs = latest;
   }
@@ -169,41 +165,7 @@ function itemTiming(items: readonly BackendTimelineItem[], hostTurn?: NonNullabl
   return { startedAtMs, endedAtMs };
 }
 
-function summarizeBlockTiming(
-  items: readonly BackendTimelineItem[],
-  prompt?: BackendTimelineItem,
-  closed = false,
-): BlockTiming {
-  const turns = new Map<string, {
-    hostTurn: NonNullable<BackendTimelineItem["hostWorkTurn"]>;
-    steps: BackendTimelineItem[];
-  }>();
-  for (const item of prompt ? [prompt, ...items] : items) {
-    const hostTurn = item.hostWorkTurn;
-    if (!hostTurn) continue;
-    const turn = turns.get(hostTurn.id) ?? { hostTurn, steps: [] };
-    if (item.kind !== "user_message") turn.steps.push(item);
-    turns.set(hostTurn.id, turn);
-  }
-  if (!turns.size) return itemTiming(items);
-
-  let startedAtMs: number | null = null;
-  let endedAtMs: number | null = null;
-  let active = false;
-  for (const { hostTurn, steps } of turns.values()) {
-    const timing = itemTiming(steps, hostTurn);
-    if (timing.startedAtMs !== null) startedAtMs = Math.min(startedAtMs ?? Infinity, timing.startedAtMs);
-    if (timing.endedAtMs !== null) endedAtMs = Math.max(endedAtMs ?? -Infinity, timing.endedAtMs);
-    active ||= hostTurn.active;
-  }
-  return { startedAtMs, endedAtMs: !closed && active ? null : endedAtMs };
-}
-
-export function summarizeTurn(
-  items: readonly BackendTimelineItem[],
-  prompt?: BackendTimelineItem,
-  closed = false,
-): TurnSummary {
+export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {
   let thinking = 0;
   let code = 0;
   let output = 0;
@@ -215,8 +177,6 @@ export function summarizeTurn(
   const sdkCounts = new Map<string, number>();
 
   for (const it of items) {
-    if (it.runtimeTurnBoundary) continue;
-    if (it.llmWaiting) continue;
     if (it.kind === "reasoning") {
       thinking += 1;
     } else if (it.kind === "tool_call") {
@@ -238,8 +198,6 @@ export function summarizeTurn(
       } else {
         systemNotes += 1;
       }
-    } else if (it.kind === "assistant_message" && it.hostWorkTurn) {
-      agentMessages += 1;
     } else {
       systemNotes += 1;
     }
@@ -247,7 +205,7 @@ export function summarizeTurn(
   const sdkCalls = orderSdkCalls(
     [...sdkCounts.entries()].map(([method, count]) => ({ method, count })),
   );
-  const { startedAtMs, endedAtMs } = summarizeBlockTiming(items, prompt, closed);
+  const { startedAtMs, endedAtMs } = itemTiming(items);
 
   return {
     thinking,

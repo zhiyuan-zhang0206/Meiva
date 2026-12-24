@@ -254,6 +254,23 @@ def _read_file(target: Path, shown_path: str, root: FileRoot) -> WorkspaceFileRe
         )
 
 
+def watched_path(
+    workspace: Path, request: HostFileTarget, *, policy: LinkedFilePolicy | None = None
+) -> Path | None:
+    """The real path whose changes show in what reading `request` returns, also while the file
+    is not there; None for one that cannot be read."""
+    try:
+        effective_workspace = workspace if policy is None else policy.target(workspace, ".")
+        target = _resolve_target(effective_workspace, request, policy=policy)
+        try:
+            with FileHold() as file:
+                return _open_regular(target, file)[0]
+        except FileNotFoundError:
+            return target.resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class OpenedFile:
     """An open regular file, in the hold of whoever asked for it."""

@@ -11,6 +11,7 @@ import { ApiProvider } from "@/lib/transport/transport-context";
 
 import { HomePageRoot } from "./page";
 import { cleanupHomePageTest, wrap } from "./page-test-mock";
+import { asListStream, isListPath } from "@/lib/transport/host/tests/agent-list";
 import { LiveChat } from "./live-conversation";
 
 // meiva:note
@@ -24,11 +25,10 @@ const REMOVED_BANNERS = /Could not confirm|Dismiss send error|stop request|Agent
 
 async function open(timeline: () => Response) {
   const requests: string[] = [];
-  const fetch: HttpTransport["fetch"] = (path, init) => {
+  const fetch: HttpTransport["fetch"] = (url, init) => {
+    const path = url.replace(/[?&]host=[^&]*/, "");
     requests.push(path);
-    if (path.startsWith("/api/chat/live/agents?") || path === "/api/chat/live/agents") {
-      return Promise.resolve(Response.json({ agents: [AGENT], unavailable_hosts: [] }));
-    }
+    if (isListPath(path)) return asListStream(Response.json({ agents: [AGENT] }), path, init.signal);
     if (path.includes("/stream")) {
       return Promise.resolve(new Response(new ReadableStream<Uint8Array>({
         start(controller) {

@@ -26,13 +26,15 @@ cluster bearer and checks peer admission and target scope.
    unconfirmed result.
 4. Numeric aliases. A Host claims the smallest free alias with all Hosts, and
    settles it only when every one has reserved it (`aliases.py`); a number never
-   changes. Nothing is claimed while a Host is silent, or while two Hosts are
-   configured with different members: the error names which Host lacks which.
+   changes, and the Host an Agent is on has its number. Nothing is claimed while a
+   Host is silent, or while two Hosts are configured with different members: the
+   error names which Host lacks which.
 5. Subscription balances are read when a page asks. The browser snapshot
    answers from stored readings at once; for each account whose reading is five
    minutes old it then asks one of the Hosts logged into that account, chosen at
    random, to read it, and the next one if that fails. One probe per account is
    in flight at a time. Nothing is probed while no page is read.
+   The Host that stores a new reading says so on the Agent list stream, and the page reads again.
 6. A schedule belongs to the Host it is on. Hosts do not coordinate schedules:
    the same name may be enabled on any number of them.
 
@@ -50,7 +52,7 @@ the listed exceptions (`[single-owner.peer-request]` in `meizel.policy.toml`).
 | Kind | Function | A Host that does not answer | Operations |
 |---|---|---|---|
 | Owner: each Host runs its own | `find_owner`, then `ask_owner` | Matters only if it may be the owner | Messages, status, last message, interrupt, spawn and create on a named Host, the web's reads and writes of one Agent, conversation and file streams, one Host's schedule actions |
-| Gather: ask all, show what arrives | `ask_all` | Named in `unavailable_hosts` | Rosters, Agent directory and search, subtree activity, notifications, schedule list, create-Agent options, usage and attention, Host status, stored balances and the accounts each Host is logged into, copying settled aliases |
+| Gather: ask all, show what arrives | `ask_all` | Named in `unavailable_hosts` | Rosters, Agent directory and search, subtree activity, notifications, schedule list, create-Agent options, usage and attention, stored balances and the accounts each Host is logged into, copying settled aliases (at Host start and when woken, never on a timer) |
 | Any: whoever can | `ask_any` | The next one is asked | Reading one subscription account's balance |
 | All required | `require_all` | The operation is refused and names it | Claiming an alias |
 
@@ -69,6 +71,29 @@ request may have taken effect). Nothing is retried or sent later.
 **Two claims to one thing** are an anomaly. Lists, rosters and notifications show
 one of them, chosen by freshness and content so every Host picks the same, and
 log a warning.
+
+## The held Agent list
+
+`GET /api/chat/live/agents/stream` ([roster_stream](user/roster_stream.py)) is the
+Agent list as a stream that a page keeps open. Each Host owns its own part and is read from
+as such (`stream_owner`), but the reply stays open and says again what changed.
+
+- The first `roster` frame is the whole list (`reset`), later ones carry changed rows and
+  `removed` ones. `hosts` gives each Host's change count and release. For notifications,
+  schedules (their rows and runs) and stored subscription balances the stream only sends
+  `changed`; the page reads them through their own routes.
+- The page's Host holds one stream to every other Host, however many pages are open, and
+  ends them a few seconds after the last page leaves. A peer passes on nobody else's part.
+- What a peer said lasts as long as its stream. A Host that does not answer leaves the
+  list, is named in `unavailable_hosts`, and is dialled again with a growing delay.
+- A Host reads nothing on a schedule. It reads again when one of its databases commits, when
+  an in-memory source of a row changes
+  ([roster_changes](../agent_host/invocation/roster_changes.py)), or when something shown
+  expires. A new in-memory source must report its writes there.
+- Opening a stream to a peer, or receiving one, is how two Hosts learn of each other again,
+  so both ends then retry what waits for a Host, such as an alias.
+- A browser allows six HTTP/1.1 connections to one origin. The list stream holds one of
+  them and an open conversation another, in each tab; a hidden page closes its streams.
 
 ## Delivery semantics
 

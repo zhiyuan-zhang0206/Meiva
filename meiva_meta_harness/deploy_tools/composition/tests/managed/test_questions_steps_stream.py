@@ -25,6 +25,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, H
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
+    LocalFileWatch,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
@@ -111,7 +114,7 @@ async def test_an_open_page_follows_questions_and_steps_and_catches_up_on_reconn
     def idle(_agent: UUID, _conn: Connection, _runner: Runner) -> RunStateFrame:
         return RunStateFrame(run_status="idle")
 
-    conversation = LocalConversation(writes, streams, resolve, idle)
+    conversation = LocalConversation(writes, streams, resolve, idle, LocalFileWatch({}).follow)
 
     async def ask(title: str) -> int:
         [question] = await agent_calls.ask_user(AGENT, parse_ask_items([{"title": title}]), title)

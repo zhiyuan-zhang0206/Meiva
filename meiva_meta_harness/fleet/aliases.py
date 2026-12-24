@@ -1,5 +1,5 @@
 # meiva:link meiva_meta_harness/domain/peer_contract/docs/peer-contract.md
-"""Claim aliases with every host of the fleet, and copy the settled ones between hosts."""
+"""Claim aliases with every host of the fleet, and keep the settled ones."""
 
 from __future__ import annotations
 
@@ -32,7 +32,6 @@ from meiva_meta_harness.fleet.listener import PeerRoute
 from meiva_meta_harness.host.net.peer_exchange import FLEET_ALIASES_PEER_PATH, PeerErrorReply
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
-SYNC_INTERVAL_S = 60.0
 _LIMIT = 4 * 1024 * 1024
 _JSON = "application/json"
 _log = logging.getLogger(__name__)
@@ -57,6 +56,14 @@ type UnnamedAgents = Callable[[], Awaitable[Sequence[UUID]]]
 # when it is CLAIM_TTL_S old, and every reservation of a claim is made within the few seconds in
 # which all hosts must answer it. So A would have to start a CLAIM_TTL_S after B and B a
 # CLAIM_TTL_S after A, which is impossible.
+#
+# Invariant: the Host an Agent is on has its alias, so that asking it by number finds the Agent. A
+# Host claims for its own Agents and settles on itself first, and a move carries the alias, which
+# the target records as it registers the Agent.
+#
+# Nothing polls. A Host reads its peers when it starts and whenever it claims. A claim that found a
+# Host silent is tried again when that Host asks this one something; only two claims that collided
+# wait on a timer.
 class FleetAliasSync:
     """This host's side of the fleet aliases. Build it on the Host's event loop."""
 
@@ -78,16 +85,15 @@ class FleetAliasSync:
         self._refused: str | None = None
         # Two hosts that claim at once can both fail; each retries after its own delay.
         self._retry_s = 1.0 + 2.0 * sorted({store.node, *peers}).index(store.node)
-        self._missing_s = self._retry_s
         self._loop = asyncio.get_running_loop()
 
     def wake(self) -> None:
-        """An Agent may need an alias: sync now instead of at the next interval."""
+        """An Agent may need an alias: sync now."""
         _ = self._loop.call_soon_threadsafe(self._wake.set)
 
     async def alias_at_birth(self, agent: UUID) -> int | None:
-        """A host alone names a newborn at once; with peers the next round does, so no birth
-        waits for another host."""
+        """A host alone names a newborn at once; with peers the sync does, so no birth waits
+        for another host."""
         if not self._peers:
             return await self.claim_alias(agent)
         self.wake()
@@ -101,8 +107,10 @@ class FleetAliasSync:
             return await self._claim(agent)
 
     async def _claim(self, agent: UUID) -> int:
-        replies = await self._every_host(ReadAliases())
+        replies = await self._every_host(ReadAliases(sender=self.store.node))
         self._require_same_members(replies)
+        for reply in replies:
+            await asyncio.to_thread(self.store.record, reply.settled)
         settled, reserved = await asyncio.to_thread(self.store.snapshot)
         for reply in replies:
             settled |= reply.settled
@@ -117,7 +125,9 @@ class FleetAliasSync:
             raise refused
         done = False
         try:
-            votes = await self._every_host(ReserveAlias(agent=agent, alias=alias, claim=claim))
+            votes = await self._every_host(
+                ReserveAlias(sender=self.store.node, agent=agent, alias=alias, claim=claim)
+            )
             if not all(vote.accepted for vote in votes):
                 raise refused
             done = await asyncio.to_thread(self.store.settle, claim)
@@ -132,12 +142,12 @@ class FleetAliasSync:
     async def _withdraw(self, claim: str) -> None:
         # A host that does not hear this keeps the reservation until it is too old.
         await asyncio.to_thread(self.store.release, claim)
-        _ = await self._ask(ReleaseClaim(claim=claim))
+        _ = await self._ask(ReleaseClaim(sender=self.store.node, claim=claim))
 
     async def _spread(self, aliases: dict[UUID, int]) -> None:
-        # Settled is settled: a host that misses this copies it at its next round.
+        # Settled is settled: a host that misses this copies it when it next reads its peers.
         await asyncio.to_thread(self.store.record, aliases)
-        _ = await self._ask(RecordAliases(aliases=aliases))
+        _ = await self._ask(RecordAliases(sender=self.store.node, aliases=aliases))
 
     def _members(self) -> tuple[str, ...]:
         return tuple(sorted({self.store.node, *self._peers}))
@@ -172,6 +182,7 @@ class FleetAliasSync:
                 log_level=logging.DEBUG,
             )
         except SilentHostsError as error:
+            self._lost |= frozenset(error.hosts)
             raise FleetAliasError(f"{', '.join(error.hosts)} did not answer") from error
 
     async def _ask(self, request: FleetAliasRequest) -> PeerRead[FleetAliasReply]:
@@ -185,24 +196,19 @@ class FleetAliasSync:
             log_level=logging.DEBUG,
         )
 
-    async def sync(self) -> float:
+    async def sync(self) -> float | None:
         """Copy what peers have settled, then name the Agents here that wait for an alias.
 
-        Returns the seconds until the next round is due."""
-        read = await self._ask(ReadAliases())
+        Returns the seconds after which to try again, or None to wait for a `wake`."""
+        read = await self._ask(ReadAliases(sender=self.store.node))
         self._report_lost(frozenset(read.unavailable_hosts))
         for reply in read.replies.values():
             await asyncio.to_thread(self.store.record, reply.settled)
         if read.unavailable_hosts:
-            # Hosts that restart together miss each other by seconds, a sleeping laptop is away for
-            # hours: ask again soon, then ever less often.
-            due_s = self._missing_s
-            self._missing_s = min(2 * due_s, SYNC_INTERVAL_S)
-            return due_s
-        self._missing_s = self._retry_s
+            return None
         return await self._name_waiting()
 
-    async def _name_waiting(self) -> float:
+    async def _name_waiting(self) -> float | None:
         try:
             for agent in await self._unnamed():
                 _ = await self.claim_alias(agent)
@@ -214,7 +220,7 @@ class FleetAliasSync:
                 self._refused = str(error)
         else:
             self._refused = None
-        return SYNC_INTERVAL_S
+        return None
 
     def _report_lost(self, lost: frozenset[str]) -> None:
         # A sleeping laptop is normal: say when a peer goes and when it returns, not each time.
@@ -227,15 +233,15 @@ class FleetAliasSync:
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             self._wake.clear()
-            due_s = SYNC_INTERVAL_S
+            due_s = None
             try:
                 due_s = await self.sync()
             except (OSError, RuntimeError, SQLiteError, ValueError):
                 _log.exception("Fleet alias sync failed")
             await self._next_round(stop, due_s)
 
-    async def _next_round(self, stop: asyncio.Event, due_s: float) -> None:
-        """Wait `due_s`, unless the Host stops or an Agent needs an alias first."""
+    async def _next_round(self, stop: asyncio.Event, due_s: float | None) -> None:
+        """Wait for a wake or the Host stopping, at most `due_s` when one is given."""
         async with asyncio.TaskGroup() as group:
             waits = {group.create_task(stop.wait()), group.create_task(self._wake.wait())}
             _ = await asyncio.wait(waits, timeout=due_s, return_when=asyncio.FIRST_COMPLETED)
@@ -252,6 +258,7 @@ class FleetAliasSync:
         except ValueError:
             error = PeerErrorReply(error="invalid fleet alias request")
             return 400, error.model_dump_json().encode(), _JSON
+        await self._heard_from(request.sender)
         accepted = True
         match request:
             case ReserveAlias(agent=agent, alias=alias, claim=claim):
@@ -271,3 +278,12 @@ class FleetAliasSync:
             accepted=accepted,
         )
         return 200, reply.model_dump_json().encode(), _JSON
+
+    async def _heard_from(self, node: str) -> None:
+        """Try again for the Agents that wait, when a Host that had not answered asks."""
+        if node not in self._lost:
+            return
+        self._lost -= {node}
+        _log.info("Fleet aliases: %s answers again", node)
+        if await self._unnamed():
+            self.wake()

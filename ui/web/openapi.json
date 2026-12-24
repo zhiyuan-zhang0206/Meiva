@@ -454,6 +454,26 @@
         "title": "AnswerQuestions",
         "type": "object"
       },
+      "AppliedAt": {
+        "additionalProperties": false,
+        "description": "Which Host applied a write, and its change count after it: the Agent list of that Host\nshows the write once its `seq` reaches this one.",
+        "properties": {
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "seq"
+        ],
+        "title": "AppliedAt",
+        "type": "object"
+      },
       "AttachedSendReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -763,6 +783,16 @@
           },
           "chat_view": {
             "$ref": "#/components/schemas/ChatViewState"
+          },
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedAt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1252,6 +1282,28 @@
           "model"
         ],
         "title": "CreateAgentSubmission",
+        "type": "object"
+      },
+      "FileChangedFrame": {
+        "additionalProperties": false,
+        "description": "One of the files the page asked to watch changed, or may have before the watch stood.\nIt names the file by its place in the request and leaves the content out.",
+        "properties": {
+          "type": {
+            "const": "file_changed",
+            "default": "file_changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "watch": {
+            "minimum": 0,
+            "title": "Watch",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "watch"
+        ],
+        "title": "FileChangedFrame",
         "type": "object"
       },
       "FileRoot": {
@@ -1988,6 +2040,16 @@
               }
             ],
             "title": "Label"
+          },
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedAt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2974,143 +3036,6 @@
         "title": "MarkChatUnread",
         "type": "object"
       },
-      "NodeObservationState": {
-        "enum": [
-          "responding",
-          "unavailable",
-          "unverified"
-        ],
-        "type": "string"
-      },
-      "NodeServiceKind": {
-        "enum": [
-          "entry_gateway",
-          "local_agent_host",
-          "agent_host_peer"
-        ],
-        "type": "string"
-      },
-      "NodeServiceState": {
-        "enum": [
-          "responding",
-          "unavailable",
-          "unverified"
-        ],
-        "type": "string"
-      },
-      "NodeStatusObservation": {
-        "additionalProperties": false,
-        "properties": {
-          "node": {
-            "title": "Node",
-            "type": "string"
-          },
-          "state": {
-            "$ref": "#/components/schemas/NodeObservationState"
-          },
-          "observed_at": {
-            "format": "date-time",
-            "title": "Observed At",
-            "type": "string"
-          },
-          "services": {
-            "items": {
-              "$ref": "#/components/schemas/NodeStatusService"
-            },
-            "title": "Services",
-            "type": "array"
-          },
-          "release": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Release"
-          },
-          "agent_count": {
-            "title": "Agent Count",
-            "type": "null"
-          },
-          "up_since_at": {
-            "title": "Up Since At",
-            "type": "null"
-          }
-        },
-        "required": [
-          "node",
-          "state",
-          "observed_at",
-          "services"
-        ],
-        "title": "NodeStatusObservation",
-        "type": "object"
-      },
-      "NodeStatusService": {
-        "additionalProperties": false,
-        "properties": {
-          "service": {
-            "$ref": "#/components/schemas/NodeServiceKind"
-          },
-          "state": {
-            "$ref": "#/components/schemas/NodeServiceState"
-          },
-          "observed_at": {
-            "format": "date-time",
-            "title": "Observed At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "service",
-          "state",
-          "observed_at"
-        ],
-        "title": "NodeStatusService",
-        "type": "object"
-      },
-      "NodeStatusSnapshot": {
-        "additionalProperties": false,
-        "properties": {
-          "scope": {
-            "const": "live_node_hosts",
-            "default": "live_node_hosts",
-            "title": "Scope",
-            "type": "string"
-          },
-          "observed_at": {
-            "format": "date-time",
-            "title": "Observed At",
-            "type": "string"
-          },
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/NodeStatusObservation"
-            },
-            "title": "Nodes",
-            "type": "array"
-          },
-          "unavailable_hosts": {
-            "$ref": "#/components/schemas/UnavailableHosts"
-          },
-          "full_cluster_status": {
-            "const": "unavailable",
-            "default": "unavailable",
-            "title": "Full Cluster Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "observed_at",
-          "nodes",
-          "unavailable_hosts"
-        ],
-        "title": "NodeStatusSnapshot",
-        "type": "object"
-      },
       "NoteIconKey": {
         "pattern": "^[a-z][a-z0-9-]{0,63}$",
         "type": "string"
@@ -3337,6 +3262,16 @@
           },
           "inbox_id": {
             "$ref": "#/components/schemas/InboxId"
+          },
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedAt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4247,17 +4182,6 @@
             ],
             "title": "Input Origin"
           },
-          "input_sender_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Input Sender Label"
-          },
           "input_sender_alias": {
             "anyOf": [
               {
@@ -4753,6 +4677,7 @@
       "TimelineStreamFrame": {
         "discriminator": {
           "mapping": {
+            "file_changed": "#/components/schemas/FileChangedFrame",
             "item_delta": "#/components/schemas/ItemDeltaFrame",
             "item_upsert": "#/components/schemas/ItemUpsertFrame",
             "questions_steps": "#/components/schemas/QuestionsStepsFrame",
@@ -4776,6 +4701,9 @@
           },
           {
             "$ref": "#/components/schemas/QuestionsStepsFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FileChangedFrame"
           }
         ]
       },

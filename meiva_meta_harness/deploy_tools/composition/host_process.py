@@ -12,7 +12,6 @@ from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.lm.harness.session import BackgroundItem
-from base.native_process.loaded_commit import release_id_of
 from base.paths import memory_dir
 from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import BuiltinSchedule
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -47,7 +46,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.cap
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
@@ -77,6 +76,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
     LocalFileStreams,
+    LocalFileWatch,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
@@ -166,6 +166,11 @@ from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig, maybe_start_browser_server
+from meiva_meta_harness.deploy_tools.composition.roster_streams import (
+    changes_publisher,
+    compose_roster_streams,
+    initial_workspaces,
+)
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.fleet.activity import activity_peer_route, pull_activity
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
@@ -263,26 +268,6 @@ def _attached_displays(
     return displays
 
 
-def _initial_workspaces(
-    agents: list[AgentConfig],
-    provisioned: ProvisionedHost,
-) -> dict[UUID, Path]:
-    return {
-        entry.agent: provisioned.workspaces.get(entry.agent, entry.workspace)
-        for entry in agents
-        if entry.agent not in provisioned.cloud_agents
-    }
-
-
-def _changes_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
-    loop = asyncio.get_running_loop()
-
-    def publish(agent: UUID) -> None:
-        _ = loop.call_soon_threadsafe(watch.changed, agent)
-
-    return publish
-
-
 def _live_extra_routes(
     local_routes: LocalRoutes,
     delivery: AgentMessageDelivery,
@@ -307,7 +292,6 @@ def _wire_user_access(
     create_agent_service: HostCreateAgentService,
 ) -> None:
     user_access.host_schedules = sched_service
-    user_access.status = live_status.read
     user_access.balances = live_status.read_balances
     user_access.create_agent_options = create_agent_service.list_options
     user_access.create_agent = create_agent_service.create
@@ -508,7 +492,7 @@ async def _run_live_services(
 ) -> None:
     config = process.config
     entries = harness.store.entries
-    worker_identities = user_worker_identities(config, provider_roster)
+    worker_identities = user_worker_identities(config, provider_roster, writes.changes.mark)
     async with asyncio.TaskGroup() as tasks, AsyncExitStack() as listeners:
         workers = BirthWorkers(
             tasks,
@@ -522,7 +506,7 @@ async def _run_live_services(
             delivery_service,
             provider_roster,
             worker_identities,
-            _initial_workspaces(config.agents, provisioned),
+            initial_workspaces(writes.changes.mark, config.agents, provisioned),
             clients.signals.bridge_agents,
         )
         alias_sync, birth_service = await start_births(
@@ -574,7 +558,6 @@ async def _run_live_services(
             None if peer is None else peer.status,
             balances,
             writes.node.known_hosts,
-            release=None if process.image.sha is None else release_id_of(process.image.sha),
         )
         create_agent_service, create_agent_peers = compose_create_agent_service(
             process,
@@ -663,7 +646,7 @@ async def _run_live_services(
             mcp_bridge.labels, fleet.alias
         )
         clients.signals.cloud_delivery = mcp_bridge.inbox_committed
-        mcp_bridge.notify = _changes_publisher(watch)
+        mcp_bridge.notify = changes_publisher(watch)
 
         notifications, notifications_link = _host_notifications(
             writes,
@@ -738,9 +721,7 @@ async def _run_live_services(
             peer,
             create_agent_service,
         )
-        moves = await compose_moves(
-            workers, shells, mcp_bridge.resolve_alias, None if peer is None else peer.exchange
-        )
+        moves = await compose_moves(workers, shells, mcp_bridge.resolve_alias, peer, fleet)
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, local_api, quiesce, delivery_service
         )
@@ -756,7 +737,11 @@ async def _run_live_services(
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         local_conversation = LocalConversation(
-            writes, watch, local_routes.agent_by_alias, local_routes.read_run
+            writes,
+            watch,
+            local_routes.agent_by_alias,
+            local_routes.read_run,
+            LocalFileWatch(workers.workspaces, process.linked_files).follow,
         )
         conversation = _relay_conversation(op_relay, local_conversation)
         files = FileEndpoint(
@@ -764,16 +749,19 @@ async def _run_live_services(
             local_routes.agent_by_alias,
             op_relay,
         )
-        browser_cfg = _updating_browser(process, quiesce)
+        roster_streams = compose_roster_streams(
+            listeners, local_api, op_relay, alias_sync.wake, process, balances.read_stored
+        )
         await maybe_start_browser_server(
             tasks,
             listeners,
-            browser_cfg,
+            _updating_browser(process, quiesce),
             extra_routes,
             mcp_router=mcp_router,
             local_mcp_router=local_mcp_router,
             clock=process.clock,
             open_conversation=(conversation or local_conversation).open,
+            open_roster=roster_streams.open,
             open_file=files.open,
             move_command=moves.command,
         )
@@ -808,6 +796,7 @@ async def _run_live_services(
                     alias_sync.route(),
                     *create_agent_peers,
                     conversation.route(),
+                    roster_streams.route(),
                     files.route(),
                     *moves.peer_routes(),
                 ),
@@ -970,8 +959,6 @@ def _host_status(
     peer: HostStatusPeer | None,
     balances: LocalSubscriptionBalances,
     known_hosts: frozenset[str],
-    *,
-    release: str | None,
 ) -> HostStatusService:
     bound = (
         None
@@ -982,7 +969,6 @@ def _host_status(
             local_offers=partial(_balance_offers, balances),
             local_refresh=balances.refresh,
             harnesses=tuple(map(Harness, config.available_harnesses())),
-            release=release,
         )
     )
     return HostStatusService(
@@ -993,5 +979,4 @@ def _host_status(
         balances.read,
         partial(_balance_offers, balances),
         balances.refresh,
-        release,
     )

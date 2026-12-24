@@ -19,7 +19,6 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.host.status import LiveHostState
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from base.native_process.background_work import BackgroundItem
@@ -394,11 +393,11 @@ def _default_uuid() -> UUID:
 @dataclass
 class RecordedPeerStatus:
     endpoints: frozenset[str] = frozenset()
-    states: dict[str, LiveHostState] = field(default_factory=dict[str, LiveHostState])
+    states: dict[str, str] = field(default_factory=dict[str, str])
 
     async def observations(self, nodes: frozenset[str]) -> PeerRead[HostStatusAck]:
         replies = {
-            node: HostStatusAck(node=node, ok=True, harnesses=(Harness.ANTIGRAVITY,), release=None)
+            node: HostStatusAck(node=node, ok=True, harnesses=(Harness.ANTIGRAVITY,))
             for node in nodes & self.endpoints
             if self.states.get(node, "responding") == "responding"
         }

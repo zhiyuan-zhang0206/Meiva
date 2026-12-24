@@ -84,7 +84,6 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
       selectedAddress={selectedAddress}
       liveAgents={live?.agents}
       liveRoster={live ?? undefined}
-      refreshRoster={live?.refreshRoster}
       bfcacheId={bfcacheId}
       sidebar={sidebar}
       contextPanel={contextPanel}

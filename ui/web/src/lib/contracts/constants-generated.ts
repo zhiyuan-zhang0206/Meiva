@@ -84,10 +84,9 @@ export const AGENT_MOVE = "/api/agents/{agent}/move";
 export const AGENT_INBOX = "/api/agents/{agent}/inbox";
 export const AGENT_VIEW = "/api/agents/{agent}/view";
 export const COMMANDS = "/api/commands";
-export const CHAT_LIVE_AGENTS = "/api/chat/live/agents";
+export const CHAT_LIVE_AGENTS_STREAM = "/api/chat/live/agents/stream";
 export const NOTIFICATIONS = "/api/notifications";
 export const ATTENTION_FOCUS = "/api/attention/focus";
-export const STATUS_LIVE = "/api/status/live";
 export const STATUS_USAGE = "/api/status/usage";
 export const STATUS_BALANCES = "/api/status/balances";
 export const SCHEDULES = "/api/schedules";
@@ -112,6 +111,10 @@ export const WEB_PROXY = "/{path:path}";
 
 // meiva:link meiva_meta_harness/domain/upload_delivery/host_attachments.py
 export const ATTACHMENT_PART_BYTES = 262144;
+
+// meiva:link meiva_meta_harness/domain/to_user/file_watch.py
+export const MAX_WATCHED_FILES = 2;
+export const MAX_WATCHED_FILE_CHARS = 8192;
 
 // meiva:link base/api_contracts/web/statistics.py
 export const STATS_WINDOW_HOURS = [

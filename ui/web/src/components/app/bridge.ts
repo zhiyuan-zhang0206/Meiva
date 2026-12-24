@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { useAuth } from "@/lib/auth/auth-context";
 import type { NotificationSnapshotWire } from "@/lib/contracts/types";
+import type { LiveChatClient } from "@/lib/transport/host/live";
 import { startNotificationBridge } from "./notification-bridge";
 
 export interface AppUpdatePrompt {
@@ -85,8 +86,9 @@ function readNotificationInvoke() {
   return host?.platform === "android" || host?.platform === "macos" ? host.invoke ?? null : null;
 }
 
-export function NativeNotifications({ readSnapshot }: {
+export function NativeNotifications({ readSnapshot, followList }: {
   readonly readSnapshot: (signal: AbortSignal) => Promise<NotificationSnapshotWire>;
+  readonly followList: LiveChatClient["followList"];
 }) {
   const { status } = useAuth();
   const invoke = useSyncExternalStore(subscribeAppBridge, readNotificationInvoke, () => null);
@@ -96,8 +98,13 @@ export function NativeNotifications({ readSnapshot }: {
         visible: document.visibilityState === "visible",
         focused: document.hasFocus(),
         search: window.location.search,
-      }), (message, error) => console.error(message, error));
+      }), (message, error) => console.error(message, error), (changed) => {
+        // Notifications arrive while the App is in the background, so this holds the stream then.
+        const held = followList({ changed: (kind) => { if (kind === "notifications") changed(); } });
+        held.update({ open: true });
+        return () => held.close();
+      });
     }
-  }, [status, invoke, readSnapshot]);
+  }, [status, invoke, readSnapshot, followList]);
   return null;
 }

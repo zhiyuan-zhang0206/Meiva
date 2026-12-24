@@ -43,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from meiva_meta_harness.deploy_tools.composition.tests.agent_list_fixture import read_list
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
     birth_fixture,
@@ -142,6 +143,8 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
             apply=_unused_user,
             local_agents=lambda: (parent.agent,),
             activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
             local_children=activity.children,
             workers=identities,
         ),
@@ -219,7 +222,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
 
 
 async def _live_rows(relay: UserRelay) -> list[dict[str, object]]:
-    status, body, _ = await relay.live_roster(b"{}")
+    status, body, _ = await read_list(relay)
     assert status == 200
     payload = TypeAdapter(dict[str, object]).validate_json(body)
     return TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
@@ -263,6 +266,8 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
             apply=unused,
             local_agents=lambda: (parent.agent,),
             activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
             local_children=activity.children,
         ),
         exchange=None,
@@ -301,6 +306,8 @@ async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Pat
             apply=unused,
             local_agents=lambda: (parent.agent,),
             activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
             local_children=activity.children,
         ),
         exchange=None,
@@ -337,6 +344,8 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(tmp_path:
             apply=unused,
             local_agents=lambda: (parent.agent,),
             activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
             local_children=activity.children,
         ),
         exchange=None,
@@ -703,6 +712,8 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
             apply=unused,
             local_agents=lambda: (parent.agent,),
             activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
             local_children=activity.children,
         ),
         exchange=None,

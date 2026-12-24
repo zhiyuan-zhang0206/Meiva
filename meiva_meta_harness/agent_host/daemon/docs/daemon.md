@@ -21,15 +21,7 @@ reaches it 25 s after a stop began (`leave_in_time`).
 
 - [Settings-free daemon HTTP transport](http-transport.md) — Settings-free daemon HTTP transport.
 
-## Loop liveness ownership
-
-`LoopProgress` and `LivenessGroup` require the caller's existing `Timers` port.
-A group shares its timer with every loop it registers. Service composition roots
-supply `SYSTEM_TIMERS`; deterministic tests supply `ManualTimers` and advance it
-between completed units. No default argument captures a monotonic function at
-import time. A completed unit refreshes progress, while a permanent wedge stays
-failed even after another beat. Wall-clock success/error timestamps retain their
-existing owner and are separate from monotonic staleness.
+## Health tests
 
 Endpoint tests read explicit health-port values from their test environment. Health-probe tests serve real loopback HTTP, malformed
 status lines and actual pidfile errors, so the public fail-closed wrapper and

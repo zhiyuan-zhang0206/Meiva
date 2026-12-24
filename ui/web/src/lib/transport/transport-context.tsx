@@ -135,7 +135,8 @@ interface LiveChatView extends LiveRosterState {
   readonly setLabel?: (agent: AgentUuid, label: string) => Promise<void>;
   readonly nest?: (agent: AgentUuid, nestedUnder: AgentUuid | null) => Promise<void>;
   readonly beginReading?: (agent: AgentUuid | null) => void;
-  readonly refreshRoster?: () => Promise<void>;
+  /** The release each Host that answered the list runs. */
+  readonly releases?: Readonly<Record<string, string | null>>;
 }
 
 const LiveChatViewContext = createContext<LiveChatView | null>(null);

@@ -14,8 +14,6 @@ from typing import Protocol, Self
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from base.api_contracts.host.status import (
-    LiveHostPeerObservation,
-    LiveHostStatus,
     LiveSubscriptionBalances,
     SubscriptionBalance,
     SubscriptionProvider,
@@ -79,34 +77,11 @@ class HostStatusService:
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
     local_offers: Callable[[], tuple[BalanceOffer, ...]] = tuple
     local_refresh: Callable[[SubscriptionProvider], Awaitable[bool]] | None = None
-    release: str | None = None
     rng: random.Random = field(default_factory=random.Random)
     # One probe per account at a time, started by a page read and finished after it.
     _probes: dict[tuple[SubscriptionProvider, str], asyncio.Task[None]] = field(
         default_factory=dict[tuple[SubscriptionProvider, str], asyncio.Task[None]], init=False
     )
-
-    async def read(self) -> _Answer:
-        nodes = self.known_hosts - {self.node}
-        snapshot: PeerRead[HostStatusAck] = (
-            PeerRead({}, tuple(sorted(nodes)))
-            if self.peer is None
-            else await self.peer.observations(nodes)
-        )
-        peers = tuple(
-            LiveHostPeerObservation(node=node, state="unavailable")
-            if (reply := snapshot.replies.get(node)) is None
-            else LiveHostPeerObservation(node=node, state="responding", release=reply.release)
-            for node in sorted(nodes)
-        )
-        result = LiveHostStatus(
-            node=self.node,
-            observed_at=self.clock(),
-            peers=peers,
-            unavailable_hosts=snapshot.unavailable_hosts,
-            release=self.release,
-        )
-        return 200, result.model_dump_json().encode(), _JSON
 
     async def run(self, stop: asyncio.Event) -> None:
         """Stop the probes still running when the Host stops."""

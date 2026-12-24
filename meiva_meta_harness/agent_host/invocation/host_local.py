@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Container, Generator, Mapping, Sequence
+import os
+from collections.abc import Callable, Container, Generator, Mapping, MutableSet, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,10 +32,12 @@ from base.packages.skills.names import match_key
 from meiva_meta_harness.agent_host.invocation.hosted.rows import (
     Hosted,
     Runner,
+    read_alias,
     read_hosted,
     read_links,
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
+from meiva_meta_harness.agent_host.invocation.roster_changes import Changes, WatchedSet
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -245,19 +248,22 @@ type _FileStamp = tuple[int, int, int]
 type DatabaseStamp = tuple[_FileStamp, _FileStamp | None]
 
 
-def _file_stamp(path: Path) -> _FileStamp | None:
+def _file_stamp(path: str) -> _FileStamp | None:
     try:
-        st = path.stat()
+        st = os.stat(path)  # noqa: PTH116 (the comment above `_db_stamp`)
     except FileNotFoundError:
         return None
     return st.st_ino, st.st_mtime_ns, st.st_size
 
 
-def _db_stamp(database: Path) -> DatabaseStamp | None:
+# Strings, not `Path`: a roster takes thousands of these in one pass.
+def _db_stamp(database: str) -> DatabaseStamp | None:
     main = _file_stamp(database)
     if main is None:
         return None
-    return main, _file_stamp(database.with_name(f"{database.name}-wal"))
+    wal = _file_stamp(f"{database}-wal")
+    # A reader may create the WAL; an empty one holds nothing.
+    return main, None if wal is None or wal[2] == 0 else wal
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,8 +319,13 @@ class HostLocalWrites:
     waker: HostWake
     hint_client: Callable[[UUID], None] | None = None
     notify_delivery: Callable[[UUID, int], None] | None = None
-    paused: set[UUID] = field(default_factory=set[UUID])
+    paused: MutableSet[UUID] = field(default_factory=set[UUID])
     """Agents being moved to another Host: they stay readable and take no writes."""
+    changes: Changes = field(default_factory=Changes)
+    """What the user's Agent list is built from changed; in memory, so everyone here has it."""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "paused", WatchedSet(self.changes.mark, self.paused))
 
     def pause(self, agent: UUID) -> None:
         # Under the commit gate, so no write is still going when this returns.
@@ -370,22 +381,31 @@ class HostLocalWrites:
         so a roster over thousands of finished workers costs file stats, not database opens.
         `project` must then depend only on the database and on facts fixed for the Agent.
         """
-        if not agents:
-            return
-        rows = self.read_hosted(agents)
+        if agents:
+            for _, row in self.read_keyed(agents, project, cache, self.read_hosted(agents)):
+                yield row
+
+    def read_keyed[Row](
+        self,
+        agents: Sequence[UUID],
+        project: Callable[[UUID, Connection, Hosted], Row | None],
+        cache: RosterCache[Row] | None,
+        rows: Mapping[UUID, Hosted],
+    ) -> Generator[tuple[UUID, Row]]:
+        """`read_roster_snapshots` over registry rows already read, with each Agent's ID."""
+        state = str(self.node.agent_state_dir)
         for agent in agents:
             found = rows.get(agent)
             if found is None:
                 continue
-            database = self._agent_database(agent)
-            stamp = _db_stamp(database)
+            stamp = _db_stamp(f"{state}/{agent}/agent.db")
             if stamp is None:
                 continue
             if cache is not None and (hit := cache.get(agent, stamp)) is not None:
                 row = hit.row
             else:
                 try:
-                    row = self._read_roster_row(agent, database, found, project)
+                    row = self._read_roster_row(agent, self._agent_database(agent), found, project)
                 except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
                     _log.debug(
                         "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
@@ -394,7 +414,7 @@ class HostLocalWrites:
                 if cache is not None:
                     cache.put(agent, stamp, row)
             if row is not None:
-                yield row
+                yield agent, row
 
     def _read_roster_row[Row](
         self,
@@ -501,9 +521,23 @@ class HostLocalWrites:
         if hosted.runner is Runner.BRIDGE:
             validate_client_input(request)
         return DeliveryResult(
-            sqlite_store.insert_inbound(conn, request, digest=decision.digest),
+            sqlite_store.insert_inbound(
+                conn,
+                request,
+                digest=decision.digest,
+                sender_alias=self._sender_alias(request.principal),
+            ),
             inserted=True,
         )
+
+    def _sender_alias(self, principal: OriginPrincipal) -> int | None:
+        """The number of the Agent that sent a message; it is stored with the message, and the
+        sender's name, which can change, is not."""
+        kind, _, sender = principal.value.partition(":")
+        if kind != "agent":
+            return None
+        with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
+            return read_alias(conn, sender)
 
     def _agent_database(self, agent: UUID) -> Path:
         database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"

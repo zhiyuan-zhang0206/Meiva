@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
+import { noAgentList } from "@/lib/transport/host/tests/agent-list";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -64,7 +65,7 @@ function mount() {
   const reads: Read[] = [];
   const streams: Stream[] = [];
   const renders: Frame[] = [];
-  const session = { roster: { agents: [agentA, agentB], unavailableHosts: [] } };
+  const session = { roster: { agents: [agentA, agentB], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
   const client = createLiveChatClient(
     () => session,
     (path) => {
@@ -78,6 +79,7 @@ function mount() {
       streams.push({ path, emit, signal });
       return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
     },
+    noAgentList,
   );
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 

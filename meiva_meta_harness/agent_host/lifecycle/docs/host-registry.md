@@ -14,7 +14,7 @@ The Agent registry lives in `state/host.db`, and that database is its single sou
 | Table | Holds |
 |---|---|
 | `host_agent_registry` | One row per Agent on this host, and no row for any other. `runner` says who runs its turns: `host` (this host runs the harness), `bridge` (the user's own Claude Code, Codex or Antigravity session, attached through the Bridge) or `cloud` (a cloud client, attached through the remote MCP endpoint). `entry_json` is the rest of the validated entry, with the Agent's `parent` (the UUID of the caller that created it), its birth `label` and `display_to_user`; `position` keeps the roster order. A directory under `state/agents/` with no row is unused: the host does not open, migrate or remove it. |
-| `host_registry_documents` | The internal `registry_import` marker. Its presence says the registry is seeded; it records the digest of the `host.json` (or the once imported roster) it was seeded from. |
+| `host_registry_documents` | The internal `registry_import` marker, whose presence says the registry is seeded and which records the digest of the `host.json` (or the once imported roster) it was seeded from; and one `move:<transfer_id>` per [move](../../moving/docs/moving.md) this Host was the target of, `accepted` or `given-up`, written once. |
 | `fleet_aliases` | This host's table of [fleet aliases](#fleet-aliases): `(agent_uuid, alias)`, unique in both directions, plus `claim` and `claimed_at` while an entry is only reserved. The registry does not copy them. |
 
 A Meiva Harness entry's `meiva_harness.thread_id` is present only for an Agent born with a
@@ -50,14 +50,17 @@ settled entry is never changed or removed.
 
 - A new alias is the smallest positive integer no host holds.
 - An Agent shown to the user gets an alias by itself: at birth on a host without peers, otherwise
-  from the host's next round, which runs at once after a birth or after the user shows an Agent. A
-  hidden Agent has none until it calls `claim_alias`.
+  from the host's alias sync, which runs after a birth or after the user shows an Agent. A hidden
+  Agent has none until it calls `claim_alias`.
 - While any host does not answer, `alias` is null for new Agents and `claim_alias` fails with an
-  error that names that host. Everything else runs.
-- Two hosts that claim at the same moment can both fail. `claim_alias` then says so, and the hosts'
-  own rounds retry after one, three, five seconds and so on by their place in the sorted names.
-- Once a minute a host copies the settled entries of its peers, then claims for its own shown Agents
-  that have none. A new host gets the whole table this way.
+  error that names that host. Everything else runs. The waiting Agents are named when that host
+  asks this one something, which it does when it starts.
+- Two hosts that claim at the same moment can both fail. `claim_alias` then says so, and their
+  syncs retry after one, three, five seconds and so on by their place in the sorted names.
+- Nothing polls. A host copies the settled entries of its peers when it starts, when it claims and
+  when its sync is woken. A new host gets the whole table at its first start.
+- The host an Agent is on has its alias: it claims for its own Agents, and a
+  [move](../../moving/docs/moving.md) carries the alias with the Agent.
 - Each `host.json` must list every other host. To remove a host for good, remove it from every peer
   list; an alias that only it held can then be issued again.
 

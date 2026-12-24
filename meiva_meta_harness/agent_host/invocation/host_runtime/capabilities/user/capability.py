@@ -60,7 +60,6 @@ from .contracts import (
     UserCommandsQuery,
     UserEmpty,
     UserLabel,
-    UserLiveRosterQuery,
     UserNest,
     UserSubmit,
     UserTimelinePage,
@@ -130,10 +129,8 @@ class UserAccess:
     files: Callable[[FilesAction, BaseModel, UUID], Awaitable[JSONAnswer]] | None = None
     write_view: Callable[[str, ChatViewSubmission, UUID], Awaitable[JSONAnswer]] | None = None
     local_send: Callable[[AgentSend], Awaitable[JSONAnswer]] | None = None
-    live_roster: Callable[[UserLiveRosterQuery], Awaitable[JSONAnswer]] | None = None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     host_schedules: UserHostSchedules | None = None
-    status: Callable[[], Awaitable[JSONAnswer]] | None = None
     balances: Callable[[], Awaitable[JSONAnswer]] | None = None
     usage: Callable[[HostUsageRequest], Awaitable[JSONAnswer]] | None = None
     create_agent_options: Callable[[], Awaitable[JSONAnswer]] | None = None
@@ -346,13 +343,6 @@ class UserCapability:
             raise _missing("send")
         return await send(request)
 
-    async def live_roster(self, caller: UserCaller, request: UserLiveRosterQuery) -> JSONAnswer:
-        del caller
-        live = self._access.live_roster
-        if live is None:
-            raise _missing("user-live-agents")
-        return await live(request)
-
     async def attention_focus(self, caller: UserCaller, request: AttentionFocusIn) -> JSONAnswer:
         del caller
         focus = self._access.attention_focus
@@ -400,13 +390,6 @@ class UserCapability:
         if schedules is None:
             raise _missing("host-schedules")
         return await schedules.read_logs(request)
-
-    async def status(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
-        del caller
-        status = self._access.status
-        if status is None:
-            raise _missing("status")
-        return await status()
 
     async def balances(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
         del caller
@@ -490,13 +473,6 @@ class UserOperations:
     async def user_local_send(self, caller: UserCaller, request: AgentSend) -> JSONAnswer:
         return await self._user.local_send(caller, request)
 
-    async def user_live_roster(
-        self,
-        caller: UserCaller,
-        request: UserLiveRosterQuery,
-    ) -> JSONAnswer:
-        return await self._user.live_roster(caller, request)
-
     async def user_attention_focus(
         self,
         caller: UserCaller,
@@ -528,9 +504,6 @@ class UserOperations:
         request: HostScheduleLogsQuery,
     ) -> JSONAnswer:
         return await self._user.host_schedule_logs(caller, request)
-
-    async def user_status(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
-        return await self._user.status(caller, request)
 
     async def user_balances(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
         return await self._user.balances(caller, request)

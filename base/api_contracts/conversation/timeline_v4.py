@@ -208,7 +208,6 @@ class TimelineItemMeta(_Wire):
     browser_send_id: BrowserSendId | None = Field(default=None, exclude_if=_omitted)
     delivery: StrictInboxDelivery | None = Field(default=None, exclude_if=_omitted)
     input_origin: str | None = Field(default=None, exclude_if=_omitted)
-    input_sender_label: str | None = Field(default=None, exclude_if=_omitted)
     input_sender_alias: ConfirmedSeq | None = Field(default=None, exclude_if=_omitted)
     suggestions: tuple[str, ...] | None = Field(default=None, exclude_if=_omitted)
     sdk_calls: tuple[SdkCall, ...] | None = Field(default=None, exclude_if=_omitted)
@@ -363,7 +362,20 @@ class QuestionsStepsFrame(_Wire):
     steps_updated_at: AwareDatetime | None
 
 
+class FileChangedFrame(_Wire):
+    """One of the files the page asked to watch changed, or may have before the watch stood.
+    It names the file by its place in the request and leaves the content out."""
+
+    type: Literal["file_changed"] = "file_changed"
+    watch: Annotated[int, Field(ge=0)]
+
+
 type TimelineStreamFrame = Annotated[
-    ItemUpsertFrame | ItemDeltaFrame | ResyncFrame | RunStateFrame | QuestionsStepsFrame,
+    ItemUpsertFrame
+    | ItemDeltaFrame
+    | ResyncFrame
+    | RunStateFrame
+    | QuestionsStepsFrame
+    | FileChangedFrame,
     Field(discriminator="type"),
 ]

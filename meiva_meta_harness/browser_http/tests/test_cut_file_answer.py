@@ -26,7 +26,9 @@ def _app(error: Exception) -> FastAPI:
         raise error
 
     @asynccontextmanager
-    async def opened(_agent: UUID | int, _query: FileMediaQuery) -> AsyncGenerator[FileStream]:
+    async def opened(
+        _agent: UUID | int, _query: FileMediaQuery, _hint: str | None = None
+    ) -> AsyncGenerator[FileStream]:
         yield FileStream(200, "video/mp4", 100, chunks())
 
     @app.get("/media")

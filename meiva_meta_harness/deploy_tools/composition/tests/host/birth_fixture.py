@@ -97,7 +97,6 @@ from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.fleet.user.user_wire import (
     USER_DIRECTORY_PATH,
-    USER_ROSTER_PATH,
 )
 
 CROSS_CHILD_ONE = UUID("0190a000-0000-7000-8000-000000000101")
@@ -456,6 +455,8 @@ async def _start_peer_node(
             apply=no_user,
             local_agents=lambda: tuple(active),
             activity=activity.read,
+            activities=activity.read_many,
+            records=activity.records_of,
             local_children=activity.children,
             workers=identities,
             agent_rows=routes.read_agent_rows,
@@ -472,7 +473,6 @@ async def _start_peer_node(
                 delivery, agent_call=calls.peer_handler()
             ),
             ("POST", USER_DIRECTORY_PATH): relay.receive_directory,
-            ("POST", USER_ROSTER_PATH): relay.receive_roster,
         },
     )
     _ = await stack.enter_async_context(server)

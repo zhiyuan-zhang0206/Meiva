@@ -15,13 +15,25 @@ OpenAPI components as `types-generated.ts`; the transport keeps only semantic
 reducers on top. See
 [Wire contracts and their owners](../../../../../docs/conventions/architecture/wire-contracts.md).
 
-## Live roster
+## The held Agent list
 
-The roster query polls `/api/chat/live/agents` every 5s and refreshes on focus
-and after roster mutations. The selected conversation address is a query input
-so the Host can include a focused hidden agent. The signed transport uses the
-same roster snapshot for scope checks on in-flight reads and writes. Every `item_upsert`,
-`run_state` and `questions_steps` frame of the open conversation also refreshes it.
+A page holds one stream of the Agent list to its own Host, separate from the
+conversation stream (`lib/transport/host/live-list.ts`). Nothing polls. The Host
+asks the others while a page holds the stream
+([Fleet](../../../../../meiva_meta_harness/fleet/README.md)).
+
+- The first frame is the whole list, later ones the changed and removed rows, the
+  Hosts that are unreachable or not heard yet, and each Host's change count and
+  release. `changed` frames say that notifications, schedules or stored
+  subscription balances differ; their readers read them again.
+- The stream is held while some reader wants it: the live view while the page is
+  visible, the schedules section and the balances while they are on screen in a
+  visible page, and the native notification bridge for as long as it runs, hidden or not.
+- A stream that ends or fails is reopened, backing off from 1 to 30 seconds; 25
+  seconds of silence count as a failure. The rows stay until the new whole list
+  arrives, and rows of a Host the new stream has not heard yet stay until it is.
+- A hidden Agent that is open is named on the stream (`?focus=<alias|uuid>`),
+  which reopens it.
 
 ## Selected conversation stream
 
@@ -37,7 +49,16 @@ validator:
   sends it at the same moments as `run_state`. It has no contents, because open questions can be
   larger than a frame may be: the page reads the questions or the steps again when it holds others
   (`app/live-conversation/questions-steps.ts`).
+- `file_changed` names one of the files the stream was asked to watch, by its place in the request,
+  without content; the page reads that file again.
 - `resync` ends the stream. The page reads the tail again and reconnects.
+
+The files on show are named on the stream (`?watch=<JSON>`, at most two: a file target
+`{path, source_item_id, via}` or `{"document":"to-user"}`; `lib/context/watched-files.ts`). The
+Agent's Host resolves each as a read of it would and watches its directory while the stream is
+open; a file it could not read is not watched. Every new stream first reports each watched file
+once, so a change made before the watch stood, or while no stream was open, is not missed. Other
+files on show reopen the stream from the last revision, which leaves the conversation as it is.
 
 When a turn starts or ends, a record is written, or a question or the steps change, the host reads the rows the stream has not
 carried yet from the agent's database and sends those too. No row depends on having been
@@ -54,8 +75,8 @@ Only a visible page holds a stream. Over HTTP/1.1 a browser opens six connection
 its tabs together, so six open streams would leave none for any other request. A page that becomes
 hidden closes its stream. When it is shown again it resumes from the last revision it received, and
 the host sends the changed rows, the text written so far and the current state. System
-notifications do not use the stream (`components/app/notification-bridge.ts` polls). Six windows
-visible at the same time still use all six connections.
+notifications do not use the conversation stream. A visible window holds the list stream as well, so
+three visible windows use all six connections.
 
 ## Retained conversations
 

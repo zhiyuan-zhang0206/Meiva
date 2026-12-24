@@ -57,7 +57,9 @@ def newest_inbox_id(conn: Connection) -> int:
             raise ValueError("Invalid inbox high-water mark")
 
 
-def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) -> DeliveryReceipt:
+def insert_inbound(
+    conn: Connection, request: InboundRequest, *, digest: str, sender_alias: int | None = None
+) -> DeliveryReceipt:
     operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(
         """
@@ -94,6 +96,7 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
             payload_json=request.payload_json,
             delivery=request.delivery,
             received_at=received_at,
+            sender_alias=sender_alias,
         ),
     )
     return DeliveryReceipt(

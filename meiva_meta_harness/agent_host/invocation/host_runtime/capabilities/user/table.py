@@ -31,7 +31,7 @@ from ..mcp_caller import McpCallerRule, validate_mcp_caller_query
 type _SdkOutcome = HostSDKResult | HostSDKRefusal
 type JSONAnswer = tuple[int, bytes, str]
 type UserPlacement = Literal["local", "routed", "scoped"]
-type UserRequirement = Literal["relay", "delivery"]
+type UserRequirement = Literal["delivery"]
 type UserCall = Callable[..., Awaitable[JSONAnswer]]
 
 # The one route that serves the user rows without a host-local path.

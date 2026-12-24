@@ -33,7 +33,7 @@ function frameOf(raw: string): LiveChatFrame | null {
   return value;
 }
 
-async function readWithIdleTimeout(
+export async function readWithIdleTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   idleTimeoutMs: number,
 ): Promise<ReadableStreamReadResult<Uint8Array>> {

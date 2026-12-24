@@ -106,9 +106,8 @@ async def _walk_the_pages(walk: _Walk) -> None:
         entry.AGENT_COMMANDS,
         entry.AGENT_FILES,
         entry.COMMANDS,
-        entry.CHAT_LIVE_AGENTS,
+        entry.CHAT_LIVE_AGENTS_STREAM,
         entry.NOTIFICATIONS,
-        entry.STATUS_LIVE,
         entry.STATUS_BALANCES,
         entry.SCHEDULES,
         entry.HEALTHZ,
@@ -286,9 +285,7 @@ async def _walk_the_control_socket(walk: _Walk) -> None:
     for path in (
         "/roster",
         "/create-agent-options",
-        "/user-live-agents",
         "/notifications",
-        "/status",
         "/balances",
     ):
         _ = await ask(path, {})

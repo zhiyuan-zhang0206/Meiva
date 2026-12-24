@@ -27,17 +27,21 @@ type Steer = Callable[[SteerCommand], Awaitable[bool]]
 class ContextUsageStore:
     """The last context reading each Agent's harness session reported."""
 
-    def __init__(self) -> None:
+    def __init__(self, changed: Callable[[], None] = lambda: None) -> None:
         self._readings: dict[UUID, ContextUsage] = {}
+        self._changed = changed
 
     def record(self, agent: UUID, usage: ContextUsage) -> None:
-        self._readings[agent] = usage
+        if self._readings.get(agent) != usage:
+            self._readings[agent] = usage
+            self._changed()
 
     def get(self, agent: UUID) -> ContextUsage | None:
         return self._readings.get(agent)
 
     def clear(self, agent: UUID) -> None:
-        _ = self._readings.pop(agent, None)
+        if self._readings.pop(agent, None) is not None:
+            self._changed()
 
 
 # meiva:note

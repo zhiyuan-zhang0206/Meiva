@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
@@ -18,7 +18,8 @@ import { errMsg } from "@/lib/contracts/errors";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
-import { useApi } from "@/lib/transport/transport-context";
+import { useApi, usePage } from "@/lib/transport/transport-context";
+import { usePageVisible } from "@/lib/transport/page-visible";
 
 import { useSectionVisible } from "../visibility";
 import { nodeScheduleTarget, ScheduleRow } from "./_schedule_components";
@@ -38,13 +39,26 @@ export function SchedulesPanel() {
   const queryClient = useQueryClient();
   const showToast = useStore((s) => s.showToast);
   const visible = useSectionVisible();
+  const { page } = usePage();
+  const watched = usePageVisible(page) && visible;
 
   const { data: snapshot, isLoading, error } = useQuery({
     queryKey: SCHEDULES_QUERY_KEY,
     queryFn: ({ signal }): Promise<NodeSchedulesSnapshot> => client.nodeSchedules.list(signal),
-    refetchInterval: 15_000,
     enabled: visible,
   });
+
+  // The Hosts say when a schedule changes; a stream that starts over says so too.
+  useEffect(() => {
+    if (!watched) return;
+    const held = client.liveChat.followList({
+      changed(kind) {
+        if (kind === "schedules") void queryClient.invalidateQueries({ queryKey: SCHEDULES_QUERY_KEY });
+      },
+    });
+    held.update({ open: true });
+    return () => held.close();
+  }, [client, queryClient, watched]);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: SCHEDULES_QUERY_KEY });

@@ -48,12 +48,27 @@ def read_document(
     )
 
 
+def workspace_document_path(
+    workspace: Path, kind: WorkspaceDocumentKind, *, max_bytes: int
+) -> Path | None:
+    """The document's path, also while it is not there; None when it cannot be read."""
+    try:
+        _ = read_workspace_document(workspace, kind, max_bytes=max_bytes)
+    except (OSError, ValueError):
+        return None
+    return workspace / _document_name(kind)
+
+
+def _document_name(kind: WorkspaceDocumentKind) -> str:
+    match kind:
+        case "to-user":
+            return DOCUMENT_FILENAME
+
+
 def read_workspace_document(
     workspace: Path, kind: WorkspaceDocumentKind, *, max_bytes: int
 ) -> tuple[str | None, datetime | None]:
-    match kind:
-        case "to-user":
-            name = DOCUMENT_FILENAME
+    name = _document_name(kind)
     with open_workspace_directory(workspace) as directory:
         try:
             content, info = read_regular_at(directory, name, max_bytes, single_link=True)

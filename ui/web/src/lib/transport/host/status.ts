@@ -1,26 +1,15 @@
 import type {
-  LiveHostUsage, LiveSubscriptionBalances, NodeStatusObservation, NodeSystemStatus,
+  LiveHostUsage, LiveSubscriptionBalances,
   SubscriptionBalance, SubscriptionWindow,
 } from "../../contracts/types";
 import { ApiError } from "../api-error";
 import {
   validateLiveHostUsage,
   validateLiveSubscriptionBalances,
-  validateNodeStatusSnapshot,
 } from "./wire-validators-generated.cjs";
 
 function invalid(): never {
   throw new ApiError(502, "The node returned invalid Status data.");
-}
-
-export function readNodeStatus(value: unknown): NodeSystemStatus {
-  if (!validateNodeStatusSnapshot(value)) return invalid();
-  const nodes: NodeStatusObservation[] = value.nodes.map((node) => ({ ...node, agent_count: null, up_since_at: null }));
-  if (new Set(nodes.map(({ node }) => node)).size !== nodes.length) return invalid();
-  for (const node of nodes) {
-    if (new Set(node.services.map(({ service }) => service)).size !== node.services.length) return invalid();
-  }
-  return { scope: value.scope ?? "live_node_hosts", full_cluster_status: value.full_cluster_status ?? "unavailable", observed_at: value.observed_at, nodes, unavailable_hosts: value.unavailable_hosts };
 }
 
 export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours"]): LiveHostUsage {

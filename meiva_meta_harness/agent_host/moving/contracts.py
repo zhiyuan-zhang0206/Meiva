@@ -1,6 +1,6 @@
 """What the two Hosts of a move say to each other."""
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Iterator
 from enum import StrEnum
 from typing import Annotated, Protocol
 from uuid import UUID
@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import Field
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import AgentAlias
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, StrictJSON
 from meiva_meta_harness.agent_host.transfer.manifest import Root
 
@@ -53,6 +54,8 @@ class ActivateRequest(StrictJSON):
     """The registry entry as the target keeps it, with the workspace at its path there."""
     runtime: tuple[str | None, bool] | None = None
     next_shell: int | None = None
+    alias: AgentAlias | None = None
+    """The Agent's number: the Host an Agent is on has it."""
 
 
 class Activation(StrEnum):
@@ -69,20 +72,17 @@ class ActivateReply(StrictJSON):
 
 
 class AbandonRequest(StrictJSON):
-    """Give up a transfer, unless the target already has the Agent."""
+    """Give up a transfer, unless the target has accepted it."""
 
     agent: UUID
     transfer_id: TransferId
 
 
 class AbandonReply(StrictJSON):
-    present: bool
+    accepted: bool
+    """The target took the Agent by this transfer, even if it has since moved on."""
     left: tuple[str, ...] = ()
     """What had been placed there and was changed since: it stays."""
-
-
-# Which of the other Hosts has the Agent; None for one that did not answer.
-type Holders = Callable[[], Awaitable[Mapping[str, bool | None]]]
 
 
 class Target(Protocol):
@@ -97,5 +97,5 @@ class Target(Protocol):
     async def activate(self, request: ActivateRequest) -> ActivateReply: ...
 
     async def abandon(self, request: AbandonRequest) -> AbandonReply:
-        """After a reply that it does not have the Agent, it never will from this transfer."""
+        """After a reply that it has not accepted the transfer, it never will."""
         ...
