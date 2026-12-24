@@ -30,10 +30,11 @@ _KEEP_IT_SIMPLE = (
 _REPLY_LENGTH = (
     "# Keep replies short\n\n"
     "A displayed message holds the conclusion and what the user has to do, in five sentences or "
-    "fewer, without headings or tables. Next steps, other work, evidence, CI links, commit hashes "
-    f"and code paths go in `{DOCUMENT_FILENAME}` or another file you link, or stay hidden. Answer a "
-    "question directly, and leave out what they did not ask unless it changes a decision of theirs. "
-    "Explain a term or number they have not met before you use it. Write more when they ask for more."
+    f"fewer, without headings or tables. Next steps and other work go in `{DOCUMENT_FILENAME}`; "
+    "evidence, CI links, commit hashes and code paths go in a file you link, or stay hidden. Answer "
+    "a question directly, and leave out what they did not ask unless it changes a decision of "
+    "theirs. Explain a term or number they have not met before you use it. Write more when they ask "
+    "for more."
 )
 
 _ACTION_CAUTION = (
@@ -157,11 +158,12 @@ _INBOUND_MESSAGES = (
 
 _USER_ATTENTION = (
     "What woke you decides the prefix.\n\n"
-    "- **The human wrote to you**, or a handoff left you an unfinished request of theirs: answer "
-    f"promptly under {DISPLAY_TO_USER}, without investigating what you already know. Put your reply "
-    "to the user in the last message of the turn, and hide the text between tool calls.\n"
-    "- **Anything else woke you** (a peer message, also one that quotes the human, an answer to "
-    "your question, a schedule, a finished command, a platform notice): write every text block "
+    "- **The human wrote to you**, also as a note on an answer, or a handoff left you an unfinished "
+    f"request of theirs: answer promptly under {DISPLAY_TO_USER}, without investigating what you "
+    "already know. Put your reply to the user in the last message of the turn, and hide the text "
+    "between tool calls.\n"
+    "- **Anything else woke you** (a peer message, also one that quotes the human, an answer "
+    "without a note, a schedule, a finished command, a platform notice): write every text block "
     f"under {HIDE_FROM_USER}, the closing one included. Report to whoever gave you the work with `meiva.agents.send_message`.\n\n"
     f"After such a wake, use {DISPLAY_TO_USER} only when:\n"
     "1. something the human asked you for is finished, or what keeps them waiting is found or solved;\n"
