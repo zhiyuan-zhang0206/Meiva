@@ -203,6 +203,19 @@ def due_schedules(conn: sqlite3.Connection, now: datetime) -> tuple[ScheduleRow,
     )
 
 
+# meiva:note
+# The one-shots that ended in a failure since `since`. A one-shot is stopped with a `last_error`
+# only by its own failure: stopping one by hand while it is being tried clears the error.
+def failed_one_shots(conn: sqlite3.Connection, since: datetime) -> tuple[ScheduleRow, ...]:
+    return _rows(
+        conn.execute(
+            f"SELECT {_COLUMNS} FROM schedules WHERE trigger_kind = 'at' AND enabled = 0 "  # noqa: S608
+            "AND last_error IS NOT NULL AND updated_at >= ? ORDER BY id",
+            (format_instant(since),),
+        )
+    )
+
+
 def insert_schedule(
     conn: sqlite3.Connection,
     new: NewSchedule,
@@ -290,14 +303,16 @@ def set_schedule_enabled(
     next_fire_at: datetime | None,
     now: datetime,
     run_at: datetime | None = None,
+    clear_error: bool = False,
 ) -> None:
     _ = conn.execute(
         "UPDATE schedules SET enabled = ?, next_fire_at = ?, run_at = coalesce(?, run_at), "
-        "updated_at = ? WHERE id = ?",
+        "last_error = iif(?, NULL, last_error), updated_at = ? WHERE id = ?",
         (
             int(next_fire_at is not None),
             None if next_fire_at is None else format_instant(next_fire_at),
             None if run_at is None else format_instant(run_at),
+            int(clear_error),
             format_instant(now),
             schedule_id,
         ),
@@ -371,6 +386,22 @@ def start_run(
         "nominal_fire_at NOT IN (SELECT nominal_fire_at FROM schedule_runs WHERE schedule_id = ? "
         "ORDER BY nominal_fire_at DESC LIMIT ?)",
         (schedule_id, schedule_id, RUNS_KEPT),
+    )
+
+
+def set_run_process(
+    conn: sqlite3.Connection, schedule_id: int, nominal: datetime, *, pgid: int
+) -> None:
+    _ = conn.execute(
+        "UPDATE schedule_runs SET pgid = ? WHERE schedule_id = ? AND nominal_fire_at = ?",
+        (pgid, schedule_id, format_instant(nominal)),
+    )
+
+
+def delete_run(conn: sqlite3.Connection, schedule_id: int, nominal: datetime) -> None:
+    _ = conn.execute(
+        "DELETE FROM schedule_runs WHERE schedule_id = ? AND nominal_fire_at = ?",
+        (schedule_id, format_instant(nominal)),
     )
 
 

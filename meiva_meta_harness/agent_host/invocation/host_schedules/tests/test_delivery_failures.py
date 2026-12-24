@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
+import psutil
 import pytest
 
 from meiva_meta_harness.agent_host.invocation.host_schedules.engine import operation_key
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import (
     RETRY_WINDOW,
+    RunState,
     ScheduleTrigger,
 )
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import NewSchedule
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import NewSchedule, RunRow
 from meiva_meta_harness.domain.inbox.host_write import (
     MessageNotDeliveredError,
     MessageRefusedError,
+    MessageTooLargeError,
 )
 
 from .engine_rig import OWNER, T0, Rig, make_rig
@@ -119,7 +125,7 @@ def test_a_one_shot_is_given_up_after_its_window_and_the_owner_is_told(rig: Rig)
         assert _notices(rig) == []
         _ = _next_try(rig, row.id)
         tries += 1
-    assert RETRY_WINDOW <= rig.clock.at - T0 < RETRY_WINDOW + timedelta(minutes=30)
+    assert rig.clock.at - T0 == RETRY_WINDOW
     assert tries < 60
     [notice] = _notices(rig)
     assert "ping" in notice and str(_TARGET) in notice and "cannot be reached" in notice
@@ -128,7 +134,7 @@ def test_a_one_shot_is_given_up_after_its_window_and_the_owner_is_told(rig: Rig)
 
 
 @pytest.mark.parametrize(
-    "refusal", [MessageRefusedError("Not delivered: refused"), ValueError("the message is empty")]
+    "refusal", [MessageRefusedError("Not delivered: refused"), MessageTooLargeError("too long")]
 )
 def test_a_refused_one_shot_is_not_tried_again(rig: Rig, refusal: Exception) -> None:
     rig.sink.failing[_TARGET] = refusal
@@ -234,3 +240,184 @@ def test_a_machine_schedule_wakes_the_caller_that_created_it(rig: Rig, creator: 
     _ = rig.engine.tick()
     told = [target for _, target, _, _ in rig.sink.sent]
     assert told == ([_CALLER] if creator == f"external:{_CALLER}" else [])
+
+
+_CRASH_AFTER_LAUNCH = """
+import os, sys, time
+from pathlib import Path
+from meiva_meta_harness.agent_host.invocation.host_schedules.tests import (
+    test_delivery_failures as cases,
+)
+
+home, effects = Path(sys.argv[1]), Path(sys.argv[2])
+rig = cases.make_rig(home)
+script = f"with open({str(effects)!r}, 'a') as out: out.write('x')"
+rig.engine.create(cases.OWNER, cases._script(script))
+
+def crash(process):
+    while not effects.exists() or not effects.read_text():
+        time.sleep(0.01)
+    os._exit(73)
+
+cases.psutil.Process = crash  # the first thing the engine asks about a process it started
+rig.engine.tick()
+"""
+
+
+def test_a_script_does_not_run_twice_when_the_host_dies_right_after_its_launch(
+    tmp_path: Path,
+) -> None:
+    effects = tmp_path / "effects"
+    died = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _CRASH_AFTER_LAUNCH, str(tmp_path), str(effects)],
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert died.returncode == 73, died.stderr.decode()
+
+    again = make_rig(tmp_path)
+    _ = again.engine.tick()
+    [run] = again.engine.runs(OWNER, 1, limit=9)
+    assert run.state is RunState.INTERRUPTED
+    assert not again.engine.read(OWNER, 1).enabled
+    assert effects.read_text() == "x"
+
+
+def test_a_script_that_was_never_started_is_tried_again(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, _script("pass"))
+    interpreter = rig.engine.launch.interpreter
+    rig.engine.launch = replace(rig.engine.launch, interpreter=Path("/nonexistent/python"))
+    _ = rig.engine.tick()
+    assert rig.engine.read(OWNER, row.id).enabled
+    assert rig.engine.runs(OWNER, row.id, limit=9) == ()
+
+    rig.engine.launch = replace(rig.engine.launch, interpreter=interpreter)
+    _ = _next_try(rig, row.id)
+    assert _settled(rig, row.id).state is RunState.SUCCEEDED
+
+
+def _settled(rig: Rig, schedule_id: int) -> RunRow:
+    for _ in range(500):
+        _ = rig.engine.tick()
+        [run] = rig.engine.runs(OWNER, schedule_id, limit=9)
+        if run.state is not RunState.RUNNING:
+            return run
+        time.sleep(0.02)
+    raise AssertionError("run did not settle")
+
+
+def test_a_script_stopped_after_its_launch_is_over_and_its_owner_is_told(rig: Rig) -> None:
+    started: list[int] = []
+
+    def refuse(pid: int, _run: object) -> None:
+        started.append(pid)
+        raise RuntimeError("no capability service")
+
+    rig.engine.register_process = refuse
+    row = rig.engine.create(OWNER, _script("import time; time.sleep(60)"))
+    _ = rig.engine.tick()
+    assert not psutil.pid_exists(started[0])
+    assert not rig.engine.read(OWNER, row.id).enabled
+    [run] = rig.engine.runs(OWNER, row.id, limit=9)
+    assert run.state is RunState.FAILED
+    [notice] = _notices(rig)
+    assert "may have run" in notice
+
+
+def test_a_directory_that_cannot_be_written_for_a_while_does_not_end_a_one_shot(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, _script("pass"))
+    directory = rig.engine.log_file(OWNER, row.id).parent
+    directory.mkdir(parents=True)
+    directory.chmod(0o500)
+    try:
+        _ = rig.engine.tick()
+    finally:
+        directory.chmod(0o700)
+    waiting = rig.engine.read(OWNER, row.id)
+    assert waiting.enabled and "PermissionError" in (waiting.last_error or "")
+    _ = _next_try(rig, row.id)
+    assert _settled(rig, row.id).state is RunState.SUCCEEDED
+
+
+def test_the_owner_of_a_failed_one_shot_is_told_once_it_can_be_reached(
+    rig: Rig, tmp_path: Path
+) -> None:
+    row = rig.engine.create(None, replace(_message(), created_by=f"external:{_CALLER}"))
+    rig.sink.failing[_TARGET] = MessageRefusedError("refused")
+    rig.sink.failing[_CALLER] = _AWAY
+    _ = rig.engine.tick()
+    assert not rig.engine.read(None, row.id).enabled
+
+    again = make_rig(tmp_path)
+    again.clock.at = T0 + timedelta(hours=2)
+    again.sink.lose_receipt = True
+    _ = again.engine.tick()
+    again.sink.lose_receipt = False
+    for _ in range(3):
+        again.clock.at += timedelta(hours=1)
+        _ = again.engine.tick()
+    [notice] = _notices(again)
+    assert "refused" in notice
+
+
+def test_a_one_shot_stopped_by_hand_is_no_failure(rig: Rig) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=False)
+    rig.clock.at = T0 + timedelta(hours=2)
+    _ = rig.engine.tick()
+    assert rig.sink.sent == []
+
+
+def test_stopping_and_starting_a_one_shot_that_is_being_tried_keeps_its_key(rig: Rig) -> None:
+    rig.sink.lose_receipt = True
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    rig.sink.lose_receipt = False
+    rig.clock.at = T0 + timedelta(seconds=5)
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=False)
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=True)
+    _ = rig.engine.tick()
+    assert len(rig.sink.sent) == 1
+
+
+def test_starting_a_refused_one_shot_makes_it_due_anew_and_tells_of_a_new_refusal(
+    rig: Rig,
+) -> None:
+    rig.sink.failing[_TARGET] = MessageRefusedError("refused")
+    row = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    rig.clock.at = T0 + timedelta(minutes=1)
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=True)
+    _ = rig.engine.tick()
+    assert rig.engine.read(OWNER, row.id).trigger.run_at == rig.clock.at
+    assert len(_notices(rig)) == 2
+
+
+def test_a_new_outage_is_told_when_nothing_could_be_written_at_the_success(rig: Rig) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    row = rig.engine.create(OWNER, _message(_EVERY))
+    _ = _next_try(rig, row.id)
+    directory = rig.engine.log_file(OWNER, row.id).parent
+    directory.chmod(0o500)
+    try:
+        rig.sink.failing.clear()
+        _ = _next_try(rig, row.id)
+        rig.sink.failing[_TARGET] = _AWAY
+        _ = _next_try(rig, row.id)
+        _ = _next_try(rig, row.id)
+    finally:
+        directory.chmod(0o700)
+    assert len(_notices(rig)) == 2
+
+
+def test_a_notice_whose_receipt_was_lost_is_not_delivered_again(rig: Rig) -> None:
+    rig.sink.failing[_TARGET] = _AWAY
+    rig.sink.lose_receipt = True
+    row = rig.engine.create(OWNER, _message(_EVERY))
+    _ = _next_try(rig, row.id)
+    rig.sink.lose_receipt = False
+    _ = _next_try(rig, row.id)
+    assert len(_notices(rig)) == 1

@@ -14,25 +14,38 @@ failing scripts woke their owner.
   doubles, between 30 seconds and 30 minutes. 30 seconds, because a restarting host or a dropped
   connection is back within a minute or two; 30 minutes, so that a returning machine gets its
   message soon, for about two attempts an hour.
-- **It is given up 24 hours after `run_at`.** That covers a laptop closed overnight. A host that was
+- **It is given up 24 hours after `run_at`**, with the last try at that moment. That covers a laptop closed overnight. A host that was
   itself down for longer still tries once.
 - **No new state.** `next_fire_at` moves to the next try and `run_at` stays. The wait and the end of
   the window follow from `run_at`, so a restarted host goes on where it was. The operation key is
   made from `run_at`, so every try has the same key and the target's inbox takes the message once,
   also when only the receipt was lost.
 - **A refusal is final.** Sending the same message again cannot help when the target's host refuses
-  the message itself (`MessageRefusedError`) or it is invalid. Everything else may pass. "No
+  the message itself or the message is invalid. Delivery names these errors (`MESSAGE_REFUSALS`).
+  Everything else may pass, a local file that cannot be written too. "No
   machine hosts the agent" is not final: an agent that is moving or not started looks the same.
-- **Starting a stopped one-shot whose time has passed makes it due now.** Its `run_at` becomes the
-  current time. With the old one it would keep a key the target has already seen, and an expired
-  window. Starting one that is still being tried only hurries the next try.
+- **Starting a one-shot that is over makes it due anew.** When it was delivered, refused or given
+  up, or its window has passed, `run_at` becomes the current time. With the old one it would keep a
+  key the target has already seen, and an expired window. One that still owes its first fire, also
+  after it was stopped by hand, keeps `run_at` and so its key: the target may already have the
+  message. The row tells the two apart, because stopping a one-shot by hand clears `last_error`.
 - **Scripts follow the same rule up to their start.** A one-shot script that cannot start, or that
-  comes due while a run started by hand is going, is tried again. Once its run is recorded, the
-  slot has fired and is never run twice.
-- **Every schedule that starts to fail wakes its owner once**, as scripts did, until a success or
-  until it is started again. A one-shot tells its owner when it is refused or given up. The owner of
+  comes due while a run started by hand is going, is tried again. The run is recorded before its
+  process starts and taken back only when the start itself failed. A slot with a record may have
+  run and is never run again, also when the host died right after the start.
+- **Every schedule that starts to fail wakes its owner once**, as scripts did, until a success.
+  A one-shot tells its owner when it is refused or given up. The owner of
   a machine schedule is the `/mcp` caller that created it; one the release or a user created has
-  no one to wake and shows `last_error`. The mark stays in `runs.json` of the schedule's directory.
+  no one to wake and shows `last_error`.
+- **An outage has one identity**, the slot of its first failure. `outage.json` in the schedule's
+  directory keeps it and whether the owner was told, and the notice's key is made from it, so a
+  notice whose receipt was lost is not delivered again at the next failure. A later success, or a
+  later `run_at`, ends the outage without anything being cleared, so a failed write cannot hide the
+  next one.
+- **A one-shot's notice is sent until it is taken.** It has no later failure to report. At its start
+  and every five minutes the engine sends the notice of each one-shot that ended in a failure in
+  the last seven days and whose owner does not know, with the same key. Seven days outlast a machine
+  left off over a holiday weekend and end the search for an owner that no longer exists.
 
 Recurring schedules keep their rule: a failed slot is skipped.
 
@@ -46,7 +59,14 @@ Recurring schedules keep their rule: a failed slot is skipped.
 
 ## Consequences
 
+- The release before moved `next_fire_at` of a restarted one-shot but not `run_at`. Such a row that is
+  still waiting when the host is updated would keep the key it was delivered under. This lasts only
+  for the moment between the start and the next tick, so it is checked by hand at the update.
 - A one-shot can arrive up to a day late. A message that is worthless later should say its time.
 - A release before this one opens the same databases. It drops a one-shot at its next failure, as it
   always did, and its key differs, so a message whose receipt was lost could arrive twice.
 - A one-shot script that a host restart interrupts is still not run again.
+- A host that dies between starting a script and claiming its process leaves that process running,
+  as before; it is not started a second time.
+- An owner that was told before this change hears once more of a script that still fails. One-shots
+  the release before dropped in the last seven days are reported too.

@@ -7,7 +7,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Final, Protocol
 
 from base.agents.messages.inbound_images import inbound_image_uploads
 from base.api_contracts.conversation.inbox_delivery import (
@@ -21,6 +21,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 __all__ = [
+    "MESSAGE_REFUSALS",
     "AgentMovingError",
     "DeliveryReceipt",
     "DeliveryResult",
@@ -31,6 +32,7 @@ __all__ = [
     "Insert",
     "MessageNotDeliveredError",
     "MessageRefusedError",
+    "MessageTooLargeError",
     "NotCurrentHostError",
     "OperationKey",
     "OperationKeyConflictError",
@@ -208,6 +210,19 @@ class AgentMovingError(NotCurrentHostError):
 
 
 class PrincipalNotAuthorizedError(PermissionError): ...
+
+
+class MessageTooLargeError(ValueError): ...
+
+
+# What a send raises when the message itself is refused, so that sending it again cannot help.
+MESSAGE_REFUSALS: Final = (
+    MessageRefusedError,
+    MessageTooLargeError,
+    EmptyMessageError,
+    OperationKeyConflictError,
+    PrincipalNotAuthorizedError,
+)
 
 
 def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> None:

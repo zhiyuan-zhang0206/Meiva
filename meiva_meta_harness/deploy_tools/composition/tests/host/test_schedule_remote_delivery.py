@@ -267,3 +267,36 @@ async def test_a_peer_refusal_ends_a_one_shot_unless_the_host_is_unavailable(
     assert engine.read(OTHER_AGENT, row.id).enabled is tried_again
     told = [content for _, content in _inbox(mini, OTHER_AGENT)]
     assert len(told) == (0 if tried_again else 1)
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+async def test_a_one_shot_whose_receipt_was_lost_to_a_5xx_arrives_once(
+    tmp_path: Path, status: int
+) -> None:
+    mini, air = _cluster(tmp_path)
+    clock = _NOW
+    received = agent_message_peer_route(air)
+    answers: list[int] = []
+
+    async def reply(request: httpx.Request) -> httpx.Response:
+        code, body, content_type = await received(request.content)
+        answers.append(code)
+        if len(answers) == 1:
+            return httpx.Response(status, content=b"possible delivery")
+        return httpx.Response(code, content=body, headers={"content-type": content_type})
+
+    exchange = AgentMessagePeerExchange(
+        lambda _node: httpx.URL("http://127.0.0.1:8080"), transport=httpx.MockTransport(reply)
+    )
+    engine = _engine(replace(mini, exchange=exchange), tmp_path, lambda: clock)
+    once = ScheduleTrigger(kind="at", timezone="UTC", run_at=_NOW)
+    new = replace(_message(AGENT, "remind", f"agent:{OTHER_AGENT}"), trigger=once)
+    row = engine.create(OTHER_AGENT, new)
+    _ = await asyncio.to_thread(engine.tick)
+    assert engine.read(OTHER_AGENT, row.id).enabled
+
+    clock = _NOW + timedelta(seconds=30)
+    _ = await asyncio.to_thread(engine.tick)
+    assert answers == [200, 200]
+    assert not engine.read(OTHER_AGENT, row.id).enabled
+    assert _inbox(air, AGENT) == [(f"agent:{OTHER_AGENT}", "remind")]

@@ -109,7 +109,7 @@ meiva.schedules.cancel(poll.id)
 state. `enable(id)` resumes future fires; `disable(id)` stops them; `cancel(id)` ends
 the schedule; `run_now(id)` runs the script or delivers the message immediately. An unknown id
 raises `LookupError`. When a schedule of yours starts to fail, or a one-shot is refused or given up,
-you are woken once; `enable(id)` sends a stopped one-shot again at once. Inspect `last_error` and the status before claiming the
+you are woken once; `enable(id)` sends a one-shot that is over again at once. Inspect `last_error` and the status before claiming the
 work succeeded; for a script also read `schedules/<id>/latest.log`.
 
 ## CLI

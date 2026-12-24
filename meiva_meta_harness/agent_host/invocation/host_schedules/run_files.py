@@ -1,8 +1,8 @@
 # meiva:note
 # What a script run leaves in its schedule's work directory besides the script and its log.
 # `run-claim.json` proves which process a running run is, so a restarted host ends only that
-# process and never one that got its pid later. `runs.json` is an Agent schedule's run history and,
-# for any schedule, whether its owner was already told that it fails. An Agent can write its own directory, so
+# process and never one that got its pid later. `runs.json` is an Agent schedule's run history.
+# `outage.json` is the last outage of any schedule, and whether its owner was told of it. An Agent can write its own directory, so
 # nothing here is trusted: a file that is missing or damaged reads as no claim or no history, and
 # the schedule goes on.
 # meiva:link docs/decisions/agents/scheduling/2026-12-24-agent-script-schedules.md
@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Final
 
 import psutil
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from base.host.atomic_io import write_text_atomic
 from base.native_process.ownership import OwnedProcess
@@ -23,6 +23,7 @@ from .store import RunRow
 
 CLAIM_FILE: Final[str] = "run-claim.json"
 RUNS_FILE: Final[str] = "runs.json"
+OUTAGE_FILE: Final[str] = "outage.json"
 
 _log = logging.getLogger(__name__)
 
@@ -34,12 +35,21 @@ class _Claim(BaseModel):
     process: OwnedProcess
 
 
-class RunHistory(BaseModel):
-    """An Agent schedule's kept runs, the latest first."""
+class Outage(BaseModel):
+    """The failures of a schedule since its last success, named by the slot of the first one."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    owner_told: bool = False
+    since: AwareDatetime
+    told: bool = False
+
+
+class RunHistory(BaseModel):
+    """An Agent schedule's kept runs, the latest first."""
+
+    # An unknown key costs nothing; refusing it would drop the whole history.
+    model_config = ConfigDict(extra="ignore", strict=True, frozen=True)
+
     runs: tuple[RunRow, ...] = ()
 
 
@@ -61,13 +71,13 @@ def write_history(directory: Path, history: RunHistory) -> None:
     write_text_atomic(directory / RUNS_FILE, history.model_dump_json(indent=1), sync_file=False)
 
 
-# Record whether the owner knows that the schedule fails; writes only a change.
-def mark_owner_told(directory: Path, *, told: bool) -> None:
-    history = read_history(directory)
-    if history.owner_told == told:
-        return
+def read_outage(directory: Path) -> Outage | None:
+    return _read(directory / OUTAGE_FILE, Outage)
+
+
+def write_outage(directory: Path, outage: Outage) -> None:
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write_history(directory, history.model_copy(update={"owner_told": told}))
+    write_text_atomic(directory / OUTAGE_FILE, outage.model_dump_json(), sync_file=False)
 
 
 def write_claim(directory: Path, machine: str, process: OwnedProcess) -> None:

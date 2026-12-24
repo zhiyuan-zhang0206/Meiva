@@ -28,10 +28,14 @@ from base.host.env.lifecycle import stop
 from base.host.env.process_lifecycle import ProcessKind, spawn_plan
 from base.host.env.processes import ProcessHomes, process_environment
 from base.native_process.ownership import OwnedProcess
-from meiva_meta_harness.domain.inbox.host_write import MessageRefusedError
+from meiva_meta_harness.domain.inbox.host_write import (
+    MESSAGE_REFUSALS,
+    OperationKeyConflictError,
+)
 
 from .builtins import BUILTIN_PREFIX
 from .plan import (
+    RETRY_WINDOW,
     FireDecision,
     FireFailure,
     RunObservation,
@@ -41,11 +45,12 @@ from .plan import (
     settle_run,
 )
 from .run_files import (
+    Outage,
     claimed_process,
     clear_claim,
-    mark_owner_told,
-    read_history,
+    read_outage,
     write_claim,
+    write_outage,
 )
 from .run_records import AgentRuns, MachineRuns, RunRecords
 from .store import (
@@ -57,6 +62,7 @@ from .store import (
     creator_uuid_of,
     delete_schedule,
     due_schedules,
+    failed_one_shots,
     format_instant,
     insert_schedule,
     next_due,
@@ -103,13 +109,25 @@ class ScheduleDatabases(Protocol):
     def active_agents(self) -> Iterable[UUID]: ...
 
 
-_REFUSALS: Final = (MessageRefusedError, PermissionError, ValueError)
+# meiva:note
+# How long a failed one-shot's owner is still looked for. A week outlasts a machine left off over
+# a holiday weekend, and it ends the search for an owner that no longer exists.
+_NOTICE_WINDOW: Final[timedelta] = timedelta(days=7)
+
+
+# The script was started and then stopped because its process could not be recorded. It may have
+# done part of its work, so its slot is over.
+class ScriptAbandonedError(RuntimeError): ...
+
+
+# After these a fire is not tried again. Any other failure, a local one too, may pass.
+_FINAL: Final = (*MESSAGE_REFUSALS, ScriptAbandonedError)
 
 
 # meiva:note
 # Where a fire's message goes. An AgentSchedule sends as its owner, a NodeSchedule as
 # `machine-schedule:<node>`; each raises when the target's inbox did not take it, with one
-# of `_REFUSALS` when sending the same message again cannot help. Both are idempotent by `key`, so
+# of `MESSAGE_REFUSALS` when sending the same message again cannot help. Both are idempotent by `key`, so
 # a fire that is tried again, or repeated after a crash, delivers once.
 class MessageSink(Protocol):
     def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None: ...
@@ -183,6 +201,18 @@ def _slot(row: ScheduleRow, due: datetime) -> datetime:
     return due if row.trigger.run_at is None else row.trigger.run_at
 
 
+# meiva:note
+# Whether a one-shot that is started still owes its first fire: it is being tried, or was stopped by
+# hand before it was delivered, refused or given up. It keeps its slot and so its operation key,
+# since the target may already have the message. Any other one is made due anew.
+def _is_pending(row: ScheduleRow, now: datetime) -> bool:
+    run_at = row.trigger.run_at
+    if row.enabled or run_at is None:
+        return True
+    fired = row.last_fired_at is not None and row.last_fired_at >= run_at
+    return not fired and row.last_error is None and now - run_at < RETRY_WINDOW
+
+
 def operation_key(scope: ScheduleScope, schedule_id: int, nominal: datetime) -> str:
     owner = "node" if scope is None else str(scope)
     return f"schedule:{owner}:{schedule_id}:{format_instant(nominal)}"
@@ -211,10 +241,8 @@ class HostScheduleEngine:
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
     _paused: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
     _runs: dict[ScheduleRun, _Run] = field(default_factory=dict, init=False)
-    # The failing schedules whose owner was told, also while `runs.json` cannot be written.
-    _told: set[tuple[ScheduleScope, int]] = field(
-        default_factory=set[tuple[ScheduleScope, int]], init=False
-    )
+    # The last outage of a schedule, also while `outage.json` cannot be written.
+    _outages: dict[tuple[ScheduleScope, int], Outage] = field(default_factory=dict, init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
 
     # ---- lifecycle -------------------------------------------------------------------------
@@ -250,8 +278,8 @@ class HostScheduleEngine:
         with self._lock:
             _ = self._due.pop(agent, None)
             self._interrupt([slot for slot in self._runs if slot.owner == agent], "agent moved")
-            # Its directory says whether it was told; it may succeed elsewhere and come back.
-            self._told = {told for told in self._told if told[0] != agent}
+            # Its directory holds its outages; it may succeed elsewhere and come back.
+            self._outages = {key: out for key, out in self._outages.items() if key[0] != agent}
 
     # A run never outlives the host: it ends `interrupted` whatever it was doing, so there is no
     # grace period to wait out.
@@ -293,17 +321,26 @@ class HostScheduleEngine:
         due: dict[ScheduleScope, datetime | None] = {}
         with self.databases.host_transaction(write=False) as conn:
             due[None] = next_due(conn)
+            failed = [(None, row) for row in failed_one_shots(conn, now - _NOTICE_WINDOW)]
         for agent in self.databases.active_agents():
             try:
                 with self.databases.agent_transaction(agent, write=False) as conn:
                     head = next_due(conn)
+                    ended = failed_one_shots(conn, now - _NOTICE_WINDOW)
             except Exception as exc:
                 _log.warning("Schedules of agent %s are unreadable: %s", agent, exc)
                 self._paused[agent] = f"{type(exc).__name__}: {exc}"
                 continue
+            failed += [(agent, row) for row in ended]
             if head is not None:
                 due[agent] = head
         self._due = due
+        # A one-shot has no later failure at which a notice that was not taken is sent again.
+        for scope, row in failed:
+            if row.trigger.run_at is not None and row.last_error is not None:
+                self._tell_owner(
+                    ScheduleRun(scope, row.id, row.trigger.run_at), row, row.last_error
+                )
 
     def _transaction(self, scope: ScheduleScope) -> AbstractContextManager[Connection]:
         if scope is None:
@@ -333,18 +370,15 @@ class HostScheduleEngine:
             return
         failure = self._attempt(slot, row, decision, now)
         upcoming, error = advance(row.trigger, nominal=slot.nominal, now=now), None
-        if failure is None:
-            if row.action == "message":
-                self._forget_told(scope, row.id)
-        else:
+        tell_owner = False
+        if failure is not None:
             error = failure.error
             after = after_failure(failure, run_at=row.trigger.run_at, next_slot=upcoming, now=now)
             upcoming = after.next_fire_at
             if after.retry and upcoming is not None:
                 error = f"{error} (tried again at {format_instant(upcoming)})"
             _log.warning("Schedule %s of %s did not fire: %s", row.id, scope or "node", error)
-            if after.tell_owner:
-                self._tell_owner(slot, row, error)
+            tell_owner = after.tell_owner
         with self._transaction(scope) as conn:
             advance_schedule(
                 conn,
@@ -354,23 +388,36 @@ class HostScheduleEngine:
                 error=error,
                 now=now,
             )
+        if tell_owner and error is not None:
+            self._tell_owner(slot, row, error)
 
     def _attempt(
         self, slot: ScheduleRun, row: ScheduleRow, decision: FireDecision, now: datetime
     ) -> FireFailure | None:
         try:
-            if row.action == "script" and self._was_started(slot):
-                return None  # its run began and only the cursor was not stored
+            started = self._recorded_run(slot) if row.action == "script" else None
+            if started is not None:
+                return self._after_recorded(slot, started)
             if decision is FireDecision.SKIP_OVERRUN:
                 return FireFailure("overrun: the previous run was still running", overrun=True)
             self._deliver(slot.owner, row, slot.nominal, now)
         except Exception as exc:
-            return FireFailure(f"{type(exc).__name__}: {exc}", refused=isinstance(exc, _REFUSALS))
+            return FireFailure(f"{type(exc).__name__}: {exc}", final=isinstance(exc, _FINAL))
         return None
 
-    def _was_started(self, slot: ScheduleRun) -> bool:
+    def _recorded_run(self, slot: ScheduleRun) -> RunRow | None:
         runs = self._records(slot.owner).recent(slot.schedule_id, limit=RUNS_KEPT)
-        return any(run.nominal_fire_at == slot.nominal for run in runs)
+        return next((run for run in runs if run.nominal_fire_at == slot.nominal), None)
+
+    # meiva:note
+    # A run is recorded before its process starts, so a slot with a record may have run and never
+    # runs again. One still recorded as running that this host does not run was left half started.
+    def _after_recorded(self, slot: ScheduleRun, run: RunRow) -> FireFailure | None:
+        if run.state is not RunState.RUNNING or slot in self._runs:
+            return None
+        error = "interrupted while it was started; it may have run"
+        self._finish(slot.owner, run, RunState.INTERRUPTED, error)
+        return FireFailure(error, final=True)
 
     def _deliver(
         self, scope: ScheduleScope, row: ScheduleRow, nominal: datetime, now: datetime
@@ -437,26 +484,39 @@ class HostScheduleEngine:
         _ = (workdir / SCRIPT_FILE).write_text(text, encoding="utf-8")
         # An agent's script may import modules it keeps beside it.
         isolated = ("-I",) if slot.owner is None else ()
+        environment = self._environment(slot, row)
+        records = self._records(slot.owner)
+        # Until there is a process, the record names the host that starts it.
+        record = RunRow(row.id, slot.nominal, RunState.RUNNING, os.getpid(), now, None, None)
         with (workdir / LOG_FILE).open("wb") as log:
-            process = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name
-                [str(self.launch.interpreter), *isolated, "-B", SCRIPT_FILE],
-                cwd=workdir,
-                env=self._environment(slot, row),
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=spawn_plan(ProcessKind.SCHEDULE).start_new_session,
-            )
+            records.start(record)
+            try:
+                process = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name
+                    [str(self.launch.interpreter), *isolated, "-B", SCRIPT_FILE],
+                    cwd=workdir,
+                    env=environment,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=spawn_plan(ProcessKind.SCHEDULE).start_new_session,
+                )
+            except Exception:
+                records.withdraw(record)
+                raise
+        record = replace(record, pgid=process.pid)
         try:
             # A process that is already gone needs no claim.
             with suppress(psutil.NoSuchProcess):
                 birth = OwnedProcess.capture(psutil.Process(process.pid))
                 write_claim(workdir, self.launch.node, birth)
-            record = RunRow(row.id, slot.nominal, RunState.RUNNING, process.pid, now, None, None)
+            records.launched(record)
             if self.register_process is not None:
                 self.register_process(process.pid, slot)
-            # Last, since a recorded run means that its slot has fired.
-            self._records(slot.owner).start(record)
+        except Exception as exc:
+            _ = stop(ProcessKind.SCHEDULE, process, timers=self.timers)
+            error = f"stopped after its start, it may have run: {type(exc).__name__}: {exc}"
+            self._finish(slot.owner, record, RunState.FAILED, error)
+            raise ScriptAbandonedError(error) from exc
         except BaseException:
             _ = stop(ProcessKind.SCHEDULE, process, timers=self.timers)
             raise
@@ -498,8 +558,6 @@ class HostScheduleEngine:
     # Every settled run writes its schedule's row, a success too: the write is what the listings of
     # an `agent.db` notice, since an agent's run itself is recorded in a file.
     def _settle(self, slot: ScheduleRun, error: str | None, now: datetime) -> None:
-        if error is None:
-            self._forget_told(slot.owner, slot.schedule_id)
         try:
             with self._transaction(slot.owner) as conn:
                 set_last_error(conn, slot.schedule_id, error=error, now=now)
@@ -513,38 +571,53 @@ class HostScheduleEngine:
     # meiva:note
     # Wake the owner of a schedule that starts to fail: its message was not delivered, or its script
     # did not start, ran past its time or exited with an error. A schedule of the machine belongs to
-    # the `/mcp` caller that created it; one the release or a user created has no one to wake. Later
-    # failures stay silent until a success, which clears the mark in `runs.json`. A notice its
-    # owner's inbox did not take is sent again at the next failure.
+    # the `/mcp` caller that created it; one the release or a user created has no one to wake. An
+    # outage has one notice under one key. Until the owner's inbox takes it, it is sent again: a
+    # recurring schedule's at its next failure, a one-shot's at each rescan.
     def _tell_owner(self, slot: ScheduleRun, row: ScheduleRow, error: str) -> None:
-        scope, schedule = slot.owner, (slot.owner, slot.schedule_id)
-        creator = creator_uuid_of(row)
-        if schedule in self._told or (scope is None and creator is None):
+        scope, creator = slot.owner, creator_uuid_of(row)
+        if scope is None and creator is None:
             return
-        key = f"{operation_key(scope, slot.schedule_id, slot.nominal)}:failed"
         try:
-            directory = self._directory(scope, slot.schedule_id)
-            if read_history(directory).owner_told:
+            outage = self._outage(slot, row)
+            if outage.told:
                 return
+            self._keep_outage(slot, outage)
+            key = f"{operation_key(scope, slot.schedule_id, outage.since)}:failed"
             if scope is not None:
                 self.sink.from_agent(scope, scope, key, _failure_notice(row, error))
             elif creator is not None:
                 self.sink.from_node(UUID(creator), key, _failure_notice(row, error))
+        except OperationKeyConflictError:
+            _log.info("The owner of %s already has a notice of this outage", slot)
         except Exception as exc:
             _log.warning("The owner of %s was not told that it fails: %s", slot, exc)
             return
-        self._told.add(schedule)
-        self._mark_told(scope, slot.schedule_id, told=True)
+        self._keep_outage(slot, outage.model_copy(update={"told": True}))
 
-    def _forget_told(self, scope: ScheduleScope, schedule_id: int) -> None:
-        self._told.discard((scope, schedule_id))
-        self._mark_told(scope, schedule_id, told=False)
+    # meiva:note
+    # The outage a failure at `slot` belongs to: the recorded one if nothing succeeded since it
+    # began and the one-shot was not made due anew, else a new one. So a success has nothing to
+    # clear.
+    def _outage(self, slot: ScheduleRun, row: ScheduleRow) -> Outage:
+        scope = slot.owner
+        known = self._outages.get((scope, row.id)) or read_outage(self._directory(scope, row.id))
+        ends = [row.trigger.run_at]
+        if row.action == "message":
+            ends.append(row.last_fired_at)
+        else:
+            runs = self._records(scope).recent(row.id, limit=RUNS_KEPT)
+            ends += [run.finished_at for run in runs if run.state is RunState.SUCCEEDED]
+        if known is not None and all(end is None or end <= known.since for end in ends):
+            return known
+        return Outage(since=slot.nominal)
 
-    def _mark_told(self, scope: ScheduleScope, schedule_id: int, *, told: bool) -> None:
+    def _keep_outage(self, slot: ScheduleRun, outage: Outage) -> None:
+        self._outages[slot.owner, slot.schedule_id] = outage
         try:
-            mark_owner_told(self._directory(scope, schedule_id), told=told)
+            write_outage(self._directory(slot.owner, slot.schedule_id), outage)
         except (LookupError, OSError) as exc:
-            _log.warning("Whether the owner of schedule %s was told is lost: %s", schedule_id, exc)
+            _log.warning("The outage of %s is not recorded: %s", slot, exc)
 
     # meiva:note
     # A failed run's error carries the end of what the script printed (its traceback goes to
@@ -627,17 +700,20 @@ class HostScheduleEngine:
             run_at = None
             if upcoming is not None and upcoming < now:
                 upcoming = now
-                # A stopped one-shot is due anew. One still being tried keeps its slot, so that
-                # starting it only hurries the next try.
-                run_at = None if row.enabled else now
-            set_schedule_enabled(conn, schedule_id, next_fire_at=upcoming, now=now, run_at=run_at)
+                run_at = None if _is_pending(row, now) else now
+            set_schedule_enabled(
+                conn,
+                schedule_id,
+                next_fire_at=upcoming,
+                now=now,
+                run_at=run_at,
+                # Its owner or the user ended the tries: it did not end in a failure.
+                clear_error=not enabled and row.enabled and row.trigger.kind == "at",
+            )
             self._due[scope] = next_due(conn)
             updated = read_schedule(conn, schedule_id)
         if updated is None:
             raise RuntimeError("updated schedule is unreadable")
-        if enabled:
-            # Started by its owner or the user: its next failure is news again.
-            self._forget_told(scope, schedule_id)
         self.wake()
         return updated
 

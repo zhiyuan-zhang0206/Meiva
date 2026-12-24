@@ -113,11 +113,11 @@ def decide_fire(*, next_fire_at: datetime | None, running: bool, now: datetime) 
     return FireDecision.FIRE
 
 
-# Why a due schedule did not fire. `refused`: the same fire can never succeed.
+# Why a due schedule did not fire. `final`: it must not be tried again.
 @dataclass(frozen=True, slots=True)
 class FireFailure:
     error: str
-    refused: bool = False
+    final: bool = False
     overrun: bool = False
 
 
@@ -130,8 +130,8 @@ class AfterFailure:
 
 # meiva:note
 # What follows a failed fire. A recurring schedule goes on at `next_slot`; its owner is told unless
-# the slot was only skipped. A one-shot (`run_at`) is tried again until its window has passed, and
-# its owner is told when it is refused or given up. This needs no stored attempt count, so a
+# the slot was only skipped. A one-shot (`run_at`) is tried again, the last time as its window ends, and
+# its owner is told when it is over. This needs no stored attempt count, so a
 # restarted host goes on where it was, and one that was down for longer still tries once.
 def after_failure(
     failure: FireFailure, *, run_at: datetime | None, next_slot: datetime | None, now: datetime
@@ -139,10 +139,11 @@ def after_failure(
     if run_at is None:
         return AfterFailure(next_slot, retry=False, tell_owner=not failure.overrun)
     late = now - run_at
-    if failure.refused or late >= RETRY_WINDOW:
+    if failure.final or late >= RETRY_WINDOW:
         return AfterFailure(None, retry=False, tell_owner=True)
     wait = min(max(late, RETRY_WAIT_MIN), RETRY_WAIT_MAX)
-    return AfterFailure(now + wait, retry=True, tell_owner=False)
+    upcoming = min(now + wait, run_at + RETRY_WINDOW)
+    return AfterFailure(upcoming, retry=True, tell_owner=False)
 
 
 class RunState(StrEnum):

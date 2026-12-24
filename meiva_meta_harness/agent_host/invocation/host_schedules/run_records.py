@@ -15,7 +15,16 @@ from typing import Protocol
 
 from .plan import RunState
 from .run_files import read_history, write_history
-from .store import RUNS_KEPT, RunRow, finish_run, recent_runs, running_runs, start_run
+from .store import (
+    RUNS_KEPT,
+    RunRow,
+    delete_run,
+    finish_run,
+    recent_runs,
+    running_runs,
+    set_run_process,
+    start_run,
+)
 
 
 class HostDatabase(Protocol):
@@ -27,7 +36,12 @@ class RunRecords(Protocol):
     @property
     def root(self) -> Path: ...
 
+    # Record a run that is about to start, then its process; or take back one that never started.
     def start(self, run: RunRow) -> None: ...
+
+    def launched(self, run: RunRow) -> None: ...
+
+    def withdraw(self, run: RunRow) -> None: ...
 
     def finish(self, run: RunRow) -> None: ...
 
@@ -44,6 +58,14 @@ class MachineRuns:
     def start(self, run: RunRow) -> None:
         with self.databases.host_transaction(write=True) as conn:
             start_run(conn, run.schedule_id, run.nominal_fire_at, pgid=run.pgid, now=run.started_at)
+
+    def launched(self, run: RunRow) -> None:
+        with self.databases.host_transaction(write=True) as conn:
+            set_run_process(conn, run.schedule_id, run.nominal_fire_at, pgid=run.pgid)
+
+    def withdraw(self, run: RunRow) -> None:
+        with self.databases.host_transaction(write=True) as conn:
+            delete_run(conn, run.schedule_id, run.nominal_fire_at)
 
     def finish(self, run: RunRow) -> None:
         if run.finished_at is None:
@@ -80,11 +102,22 @@ class AgentRuns:
         runs = (run, *history.runs)[:RUNS_KEPT]
         write_history(directory, history.model_copy(update={"runs": runs}))
 
+    def launched(self, run: RunRow) -> None:
+        self._replace(run, (run,))
+
+    def withdraw(self, run: RunRow) -> None:
+        self._replace(run, ())
+
     def finish(self, run: RunRow) -> None:
+        self._replace(run, (run,))
+
+    def _replace(self, run: RunRow, by: tuple[RunRow, ...]) -> None:
         directory = self._directory(run.schedule_id)
         history = read_history(directory)
         runs = tuple(
-            run if known.nominal_fire_at == run.nominal_fire_at else known for known in history.runs
+            kept
+            for known in history.runs
+            for kept in (by if known.nominal_fire_at == run.nominal_fire_at else (known,))
         )
         write_history(directory, history.model_copy(update={"runs": runs}))
 
