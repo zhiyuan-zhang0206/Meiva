@@ -84,9 +84,6 @@ from .staging import StageOutcome, StageSteps, render_release_units, stage_relea
 
 _log = logging.getLogger(__name__)
 _POLL_INTERVAL_S = 0.25
-_BRIDGE_RELOAD_TIMEOUT_S = 60.0
-
-_UNIT_RELOAD_TIMEOUT_S = 60.0
 _LAUNCH_TIMEOUT_S = 5.0
 
 StageFn = Callable[..., StageOutcome]
@@ -362,9 +359,8 @@ def stop_services(
             degraded += _drain_host_if_running(
                 host, one.service, timeout_s=req.drain_timeout_s, effects=effects
             )
-        stop_timeout_s = max(1.0, req.drain_timeout_s)
         for service in _stop_order(installed, bridges, effects.uid):
-            effects.supervisor.stop(service, timeout_s=stop_timeout_s)
+            effects.supervisor.stop(service)
             stopped.append(service.label)
         degraded += [
             f"{service.label}: it runs, and its definition does not say whether it is of this Host"
@@ -391,7 +387,7 @@ def stop_services(
 def _start_unit(unit: UnitSpec, effects: RootEffects) -> None:
     """Make a service that does not run run `unit`; one that runs is left alone."""
     if effects.supervisor.status(unit.service).state is not ServiceState.RUNNING:
-        _ = effects.supervisor.reload(unit, timeout_s=_UNIT_RELOAD_TIMEOUT_S)
+        _ = effects.supervisor.reload(unit)
 
 
 def _start_host(
@@ -626,7 +622,6 @@ def _activate_bridges(
             updated = retarget_bridge_plist(unit, python_bin=python_bin)
             _ = effects.supervisor.reload(
                 UnitSpec(ref, unit.plist_path, updated, mode=unit.mode),
-                timeout_s=_BRIDGE_RELOAD_TIMEOUT_S,
             )
             restarted.append(unit.label)
             beside.expect(unit.label, partial(_not_running, unit.label, ref, effects))

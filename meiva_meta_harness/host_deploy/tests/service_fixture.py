@@ -73,10 +73,10 @@ class RunningServices(FakeProcessSupervisor):
         self.unwritable: set[str] = set()
 
     @override
-    def reload(self, unit: UnitSpec, *, timeout_s: float) -> int | None:
+    def reload(self, unit: UnitSpec) -> int | None:
         if unit.service.label in self.unwritable:
             raise OSError("unit file not writable")
-        return super().reload(unit, timeout_s=timeout_s)
+        return super().reload(unit)
 
     def _launch(self, service: ServiceRef, pid: int, unit_path: Path | None) -> None:
         if unit_path is None:

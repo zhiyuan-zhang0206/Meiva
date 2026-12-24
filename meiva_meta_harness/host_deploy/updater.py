@@ -64,8 +64,6 @@ from .release_build import ImmutableOciRelease
 
 _log = logging.getLogger(__name__)
 
-_RELOAD_EXIT_TIMEOUT_S = 60.0
-
 
 @overload
 def select_deployment(
@@ -267,7 +265,7 @@ class _Activation:
         """Start the Host, then restart everything beside it. Raises when the Host's core does not
         serve; returns what else does not work."""
         self.spec.units.install_launchers(self.layout)
-        _ = self.supervisor.reload(self.host, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
+        _ = self.supervisor.reload(self.host)
         self.restarted.append("host")
         self.host_state = HostState.STARTED
         self.wait_host_healthy()
@@ -277,7 +275,7 @@ class _Activation:
             if kind == "host":
                 continue
             with self.beside.step(kind):
-                _ = self.supervisor.reload(unit, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
+                _ = self.supervisor.reload(unit)
                 self.restarted.append(kind)
                 self.beside.expect(kind, partial(self._down, kind, unit.service.label, release))
         degraded = self.beside.settle(self.spec.web_health_timeout_s)
@@ -301,7 +299,7 @@ class _Activation:
         if running:
             self.host_state = HostState.ASKED_TO_STOP
         for service in hosts:
-            self.supervisor.stop(service, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
+            self.supervisor.stop(service)
         self.host_state = HostState.STOPPED
 
     def switch_release(self, release: Path) -> None:

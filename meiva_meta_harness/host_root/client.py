@@ -29,11 +29,15 @@ from base.api_contracts.host.root import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 
 from .targets import RootTarget
 
 _UPLOAD_CHUNK_BYTES: Final[int] = 64 * 1024
 _HTTP_OVERHEAD_S: Final[float] = 60.0
+# The services of a Host stop one after another, and launchd kills each `STOP_UNIT_GRACE_S` after it
+# asked it to stop. This is enough for ten that all take that long.
+_STOP_SERVICES_S: Final[float] = 10 * STOP_UNIT_GRACE_S
 _MAX_ERROR_TEXT_CHARS: Final[int] = 400
 
 
@@ -209,7 +213,9 @@ class RootControlClient:
     ) -> RootLifecycleReply:
         """Invoke `POST /root/v1/stop`."""
         effective_timeout = (
-            max(1.0, req.drain_timeout_s) + _HTTP_OVERHEAD_S if timeout_s is None else timeout_s
+            req.drain_timeout_s + _STOP_SERVICES_S + _HTTP_OVERHEAD_S
+            if timeout_s is None
+            else timeout_s
         )
         response = self._send(
             target,
@@ -285,7 +291,11 @@ class RootControlClient:
     ) -> RootActivateReply:
         """Invoke `POST /root/v1/activate`."""
         effective_timeout = (
-            req.drain_timeout_s + req.health_timeout_s + req.web_health_timeout_s + _HTTP_OVERHEAD_S
+            req.drain_timeout_s
+            + _STOP_SERVICES_S
+            + req.health_timeout_s
+            + req.web_health_timeout_s
+            + _HTTP_OVERHEAD_S
             if timeout_s is None
             else timeout_s
         )

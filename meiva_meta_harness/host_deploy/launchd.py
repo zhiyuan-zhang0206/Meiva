@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from base.host.system.launchd import write_launchd_plist
+from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
     ProcessSupervisor,
@@ -21,6 +22,10 @@ from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe
 
 _log = logging.getLogger(__name__)
 _DEFAULT_POLL_S: Final[float] = 0.25
+# launchd kills a job's process at the unit's `ExitTimeOut`, `STOP_UNIT_GRACE_S` after it asked it to
+# end. The same time again is for launchd to do so and to let go of the job. Only a process that not
+# even SIGKILL ends is still there then.
+_EXIT_TIMEOUT_S: Final[float] = 2 * STOP_UNIT_GRACE_S
 # What launchctl exits with: it could not find the service; EINPROGRESS.
 _NO_SUCH_SERVICE: Final = 113
 _IN_PROGRESS: Final = 36
@@ -70,10 +75,10 @@ class LaunchdSupervisor:
             restart_running=False,
         )
 
-    def stop(self, service: ServiceRef, *, timeout_s: float) -> None:
-        _ = self._unload(service, timeout_s=timeout_s)
+    def stop(self, service: ServiceRef) -> None:
+        _ = self._unload(service)
 
-    def _unload(self, service: ServiceRef, *, timeout_s: float) -> int | None:
+    def _unload(self, service: ServiceRef) -> int | None:
         """Boot the job out and wait until launchd has no such job and its process is gone.
 
         The exit status of `bootout` does not settle it: launchctl gives up with EINPROGRESS on a
@@ -89,7 +94,7 @@ class LaunchdSupervisor:
         pid = parse_launchctl_pid(output)
         code, output = self.run_subprocess(["launchctl", "bootout", target], None)
         said = "" if code == 0 else f": {output.strip()}"
-        deadline = self.monotonic() + max(0.0, timeout_s)
+        deadline = self.monotonic() + _EXIT_TIMEOUT_S
         while self._remains(target, pid):
             if code not in (0, _IN_PROGRESS):
                 raise RuntimeError(f"launchctl bootout failed for {target}{said}")
@@ -117,7 +122,7 @@ class LaunchdSupervisor:
             restart_running=True,
         )
 
-    def reload(self, unit: UnitSpec, *, timeout_s: float) -> int | None:
+    def reload(self, unit: UnitSpec) -> int | None:
         """Unload the job, write its definition, and bootstrap it again.
 
         launchd keeps a job's arguments and environment from load time, and a signal restart
@@ -125,7 +130,7 @@ class LaunchdSupervisor:
         now says. Return the original PID, if any, so callers can verify its replacement.
         """
         domain, target = _domain(unit.service), _target(unit.service)
-        old_pid = self._unload(unit.service, timeout_s=timeout_s)
+        old_pid = self._unload(unit.service)
         write_launchd_plist(unit.path, unit.content, mode=unit.mode)
         output = ""
         for attempt in range(10):

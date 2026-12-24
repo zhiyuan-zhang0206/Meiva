@@ -24,6 +24,11 @@ When the host job has been unloaded, activation bootstraps it after switching
 `current` from the host plist rendered by the typed deploy owner in the selected
 release, then waits for health.
 
+`--force`, also on `meiva stop`, skips the wait for turns, not the wait for processes. Whoever stops a
+service waits until its process is gone, for at most 60 s: launchd kills it 30 s after it asked it to end
+(`ExitTimeOut`), and the rest is for launchd to do so. The bound is in `LaunchdSupervisor`, so no caller
+can set a shorter one.
+
 ## What an open Web tab shows
 
 Keep a conversation open on the Host being updated. Its existing SSE stream

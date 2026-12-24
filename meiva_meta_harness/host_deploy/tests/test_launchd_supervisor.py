@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from base.host.env.process_lifecycle import DeployOperation
+from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
     ServiceRef,
@@ -57,6 +58,11 @@ class _Ticker:
     def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
         self.value += seconds
+
+
+def _stays() -> list[_Response]:
+    """What launchctl and kill say of a process that a bootout does not end."""
+    return [(0, "")] * 1000
 
 
 def test_parse_launchctl_outputs() -> None:
@@ -160,20 +166,12 @@ def test_launchd_supervisor_reload_times_out_and_raises_after_bootstrap_exhausti
     ticker = _Ticker()
     unit_path = tmp_path / "meiva.host.mini.plist"
     _ = unit_path.write_bytes(b"<old/>")
-    timeout_cmds = _Commands(
-        (0, "\tstate = running\n\tpid = 7\n"),
-        (0, ""),
-        (0, ""),
-    )
+    timeout_cmds = _Commands((0, "\tstate = running\n\tpid = 7\n"), *_stays())
     with pytest.raises(TimeoutError, match="still runs after bootout"):
         _ = LaunchdSupervisor(timeout_cmds, ticker.sleep, ticker.monotonic).reload(
-            UnitSpec(_SERVICE, unit_path, b"<new/>"), timeout_s=0.0
+            UnitSpec(_SERVICE, unit_path, b"<new/>")
         )
-    assert timeout_cmds.calls == [
-        ["launchctl", "print", _TARGET],
-        ["launchctl", "bootout", _TARGET],
-        ["kill", "-0", "7"],
-    ]
+    assert ["launchctl", "bootstrap", "gui/501", str(unit_path)] not in timeout_cmds.calls
     # The old process may still run, so the definition is still the old one.
     assert unit_path.read_bytes() == b"<old/>"
 
@@ -184,7 +182,7 @@ def test_launchd_supervisor_reload_times_out_and_raises_after_bootstrap_exhausti
     )
     with pytest.raises(RuntimeError, match=r"launchctl bootstrap failed.*bootstrap busy"):
         _ = LaunchdSupervisor(exhaust_cmds, exhaust_ticker.sleep, exhaust_ticker.monotonic).reload(
-            UnitSpec(_SERVICE, unit_path, b"<new/>"), timeout_s=1.0
+            UnitSpec(_SERVICE, unit_path, b"<new/>")
         )
     assert exhaust_ticker.sleeps == [1.0] * 9
     assert exhaust_cmds.calls[-1] == [
@@ -200,9 +198,7 @@ def test_launchd_supervisor_stop_reports_errors_and_timeout() -> None:
     ticker = _Ticker()
     print_failure = _Commands((1, "not permitted"))
     with pytest.raises(RuntimeError, match=r"launchctl print failed.*not permitted"):
-        LaunchdSupervisor(print_failure, ticker.sleep, ticker.monotonic).stop(
-            _SERVICE, timeout_s=1.0
-        )
+        LaunchdSupervisor(print_failure, ticker.sleep, ticker.monotonic).stop(_SERVICE)
 
     bootout_failure = _Commands(
         (0, "\tstate = running\n\tpid = 9\n"),
@@ -210,24 +206,14 @@ def test_launchd_supervisor_stop_reports_errors_and_timeout() -> None:
         (0, ""),
     )
     with pytest.raises(RuntimeError, match=r"launchctl bootout failed.*denied"):
-        LaunchdSupervisor(bootout_failure, ticker.sleep, ticker.monotonic).stop(
-            _SERVICE, timeout_s=1.0
-        )
+        LaunchdSupervisor(bootout_failure, ticker.sleep, ticker.monotonic).stop(_SERVICE)
 
-    stop_timeout = _Commands(
-        (0, "\tstate = running\n\tpid = 9\n"),
-        (0, ""),
-        (0, ""),
-    )
+    stop_timeout = _Commands((0, "\tstate = running\n\tpid = 9\n"), *_stays())
+    asked = ticker.value
     with pytest.raises(TimeoutError, match="still runs after bootout"):
-        LaunchdSupervisor(stop_timeout, ticker.sleep, ticker.monotonic).stop(
-            _SERVICE, timeout_s=0.0
-        )
-    assert stop_timeout.calls == [
-        ["launchctl", "print", _TARGET],
-        ["launchctl", "bootout", _TARGET],
-        ["kill", "-0", "9"],
-    ]
+        LaunchdSupervisor(stop_timeout, ticker.sleep, ticker.monotonic).stop(_SERVICE)
+    # launchd had the time to kill it.
+    assert ticker.value - asked > STOP_UNIT_GRACE_S
 
 
 def test_launchd_supervisor_kickstart_failure_and_restart_timeout_warning(
@@ -278,7 +264,7 @@ def test_launchd_supervisor_stop_reload_and_remove_command_lines(tmp_path: Path)
         (1, ""),
         (113, ""),
     )
-    LaunchdSupervisor(stop_cmds, ticker.sleep, ticker.monotonic).stop(_SERVICE, timeout_s=2.0)
+    LaunchdSupervisor(stop_cmds, ticker.sleep, ticker.monotonic).stop(_SERVICE)
     assert stop_cmds.calls == [
         ["launchctl", "print", _TARGET],
         ["launchctl", "bootout", _TARGET],
@@ -299,7 +285,7 @@ def test_launchd_supervisor_stop_reload_and_remove_command_lines(tmp_path: Path)
         (0, ""),
     )
     old_pid = LaunchdSupervisor(reload_cmds, ticker.sleep, ticker.monotonic).reload(
-        UnitSpec(_SERVICE, unit_path, b"<new/>"), timeout_s=2.0
+        UnitSpec(_SERVICE, unit_path, b"<new/>")
     )
     assert old_pid == 7
     assert unit_path.read_bytes() == b"<new/>"
