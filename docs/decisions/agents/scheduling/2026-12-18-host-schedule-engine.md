@@ -61,6 +61,11 @@ constraints: the system timezone is the authority and a schedule carries its own
   process group id. A host stop or start kills a still-live group and records the run
   `interrupted`. Under the same host a run ends on its exit status: 0 succeeds, anything else
   or a kill at the deadline fails. There is no re-adoption and no outcome file.
+- **A run that does not end holds its schedule.** Its process can survive the kill, for example while
+  it hangs in the kernel. Its claim and its `running` record then stay, its schedule starts no other
+  run, the kill is repeated every second, and `schedules` is degraded and names the process. A
+  restarted host finds the claim and goes on in the same way. An Agent with such a run is not moved,
+  because the other host would start a second run beside it.
 - **Schedule processes.** They reach `HostCapabilityService` over the one host SDK socket as
   `machine-schedule:<node>`.
   - They may message any agent.
@@ -128,4 +133,5 @@ constraints: the system timezone is the authority and a schedule carries its own
 - If usage-balance collection is still needed, it is a separate design. It is not a schedule
   this engine keeps.
 
-Superseded in part on 2026-12-24: [an agent's schedule can run a script again](2026-12-24-agent-script-schedules.md).
+Superseded in part on 2026-12-24: [an agent's schedule can run a script again](2026-12-24-agent-script-schedules.md),
+and [a one-shot is over only once it fired](2026-12-24-one-shot-fires-until-delivered.md).

@@ -22,6 +22,7 @@ from base.clock import SYSTEM_TIMERS
 from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
@@ -110,6 +111,7 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
         ),
         lambda: _SCHEDULE_NOW,
         timers=SYSTEM_TIMERS,
+        process_control=SYSTEM_PROCESS_CONTROL,
     )
     _ = engine.create(
         None,

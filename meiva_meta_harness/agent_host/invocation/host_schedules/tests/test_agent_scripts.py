@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 import time
 from collections.abc import Generator
 from dataclasses import replace
@@ -163,9 +164,9 @@ def test_a_script_that_cannot_start_wakes_the_owner_once(rig: Rig) -> None:
 
 def test_a_notice_that_was_not_taken_is_sent_at_the_next_failure(rig: Rig) -> None:
     row = rig.engine.create(OWNER, _script(_BAD))
-    rig.sink.refuse = True
+    rig.sink.failing[OWNER] = OSError("the inbox is locked")
     _ = _settle(rig, row.id)
-    rig.sink.refuse = False
+    rig.sink.failing.clear()
     _ = _next_round(rig, row.id)
     assert len(rig.sink.sent) == 1
 
@@ -249,9 +250,12 @@ def test_an_agent_that_succeeded_elsewhere_is_told_of_a_new_failure_when_back(
 @pytest.fixture
 def leftover() -> Generator[subprocess.Popen[bytes]]:
     process = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    # The system takes the exit status of a process whose Host is gone; here this process has to.
+    reaper = threading.Thread(target=process.wait)
+    reaper.start()
     yield process
     process.kill()
-    _ = process.wait()
+    reaper.join()
 
 
 def _leave_running(rig: Rig, *, machine: bool, process: subprocess.Popen[bytes]) -> Path:

@@ -11,13 +11,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from base.clock import SYSTEM_TIMERS
+from base.clock import SYSTEM_TIMERS, Timers
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
     HostScheduleEngine,
     ScriptLaunch,
 )
+from meiva_meta_harness.domain.inbox.host_write import MessageNotDeliveredError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -29,6 +31,7 @@ T0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 class Databases:
     root: Path
     frozen: set[UUID] = field(default_factory=set)
+    agents: tuple[UUID, ...] = (OWNER,)
 
     def _path(self, agent: UUID | None) -> Path:
         return self.root / ("host.db" if agent is None else f"{agent}.db")
@@ -53,23 +56,30 @@ class Databases:
         return self._open(self._path(agent))
 
     def active_agents(self) -> Iterable[UUID]:
-        return (OWNER,)
+        return self.agents
 
 
 @dataclass
 class Sink:
     sent: list[tuple[str, UUID, str, str]] = field(default_factory=list)
-    refuse: bool = False
+    # What a send to an agent raises; an agent not named here gets its messages.
+    failing: dict[UUID, Exception] = field(default_factory=dict)
+    # The receipt is lost: the inbox took the message and the sender is told it failed.
+    lose_receipt: bool = False
+
+    def _take(self, sender: str, target: UUID, key: str, content: str) -> None:
+        if target in self.failing:
+            raise self.failing[target]
+        if all((sent[0], sent[2]) != (sender, key) for sent in self.sent):
+            self.sent.append((sender, target, key, content))
+        if self.lose_receipt:
+            raise MessageNotDeliveredError("No receipt from machine air")
 
     def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None:
-        if self.refuse:
-            raise ValueError("target is not active")
-        self.sent.append((str(owner), target, key, content))
+        self._take(str(owner), target, key, content)
 
     def from_node(self, target: UUID, key: str, content: str) -> None:
-        if self.refuse:
-            raise ValueError("target is not active")
-        self.sent.append(("node", target, key, content))
+        self._take("node", target, key, content)
 
 
 @dataclass
@@ -88,10 +98,17 @@ class Rig:
     clock: Clock
 
 
-def make_rig(tmp_path: Path) -> Rig:
-    databases = Databases(tmp_path)
+def make_rig(
+    tmp_path: Path,
+    agents: tuple[UUID, ...] = (OWNER,),
+    *,
+    timers: Timers = SYSTEM_TIMERS,
+    control: ProcessControl = SYSTEM_PROCESS_CONTROL,
+) -> Rig:
+    databases = Databases(tmp_path, agents=agents)
     ensure_database(tmp_path / "host.db", HOST_DB, darwin=False, timeout_s=0)
-    AGENT_DB.ensure(tmp_path / f"{OWNER}.db", darwin=False, timeout_s=0)
+    for agent in agents:
+        AGENT_DB.ensure(tmp_path / f"{agent}.db", darwin=False, timeout_s=0)
     sink = Sink()
     clock = Clock()
     release = tmp_path / "release.py"
@@ -106,6 +123,6 @@ def make_rig(tmp_path: Path) -> Rig:
         builtins=lambda: {"hello": release},
         agent_workspace=lambda agent: tmp_path / "workspaces" / str(agent),
     )
-    engine = HostScheduleEngine(databases, sink, launch, clock, SYSTEM_TIMERS)
+    engine = HostScheduleEngine(databases, sink, launch, clock, timers, control)
     engine.recover()
     return Rig(engine, databases, sink, clock)

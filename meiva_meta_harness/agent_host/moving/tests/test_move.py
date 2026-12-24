@@ -19,6 +19,7 @@ from pydantic import TypeAdapter
 from base.clock import SYSTEM_TIMERS
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
 )
@@ -35,6 +36,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     NewSchedule,
     ScriptLaunch,
 )
+from meiva_meta_harness.agent_host.invocation.host_schedules.engine import RunsNotEndedError
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import RunState, ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
@@ -151,6 +153,7 @@ def _schedules(machine: Machine, now: datetime) -> HostScheduleEngine:
         ),
         lambda: now,
         timers=SYSTEM_TIMERS,
+        process_control=SYSTEM_PROCESS_CONTROL,
     )
     engine.recover()
     workers.release_schedules = engine.release
@@ -297,6 +300,22 @@ async def test_a_failure_before_the_commit_leaves_the_agent_running_here(
         assert beta.registry.entry(AGENT) is None
         await _answered(alpha, "still here")
         assert _notices(alpha) == []
+
+
+async def test_an_agent_whose_script_does_not_end_goes_on_here(tmp_path: Path) -> None:
+    def still_runs(_agent: UUID) -> None:
+        raise RunsNotEndedError("process 7 of schedule 1 does not end")
+
+    async with two_hosts(tmp_path) as (alpha, beta):
+        await _answered(alpha, "before")
+        alpha.workers.release_schedules = still_runs
+        with pytest.raises(RunsNotEndedError, match="process 7"):
+            await alpha.source.move(AGENT, "beta", "why", Direct(beta.target), lambda _: None)
+
+        entry = alpha.registry.entry(AGENT)
+        assert entry is not None and entry.moving is None
+        assert beta.registry.entry(AGENT) is None
+        await _answered(alpha, "still here")
 
 
 async def test_a_turn_stopped_for_a_move_that_failed_is_resumed(tmp_path: Path) -> None:

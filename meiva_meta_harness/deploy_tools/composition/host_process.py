@@ -14,6 +14,7 @@ from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.daemon.side_services import SideServices
 from base.lm.harness.session import BackgroundItem
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import memory_dir
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
@@ -450,6 +451,7 @@ def _schedule_engine(
         ),
         process.clock.now,
         timers=process.clock.timers,
+        process_control=SYSTEM_PROCESS_CONTROL,
         register_process=sdk.register_schedule_process,
     )
     workers.release_schedules = engine.release

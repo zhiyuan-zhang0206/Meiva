@@ -22,6 +22,7 @@ from base.api_contracts.host.agent_roster import RosterAgent
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from base.native_process.background_work import BackgroundItem
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva.support.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
@@ -176,6 +177,7 @@ def recorded_schedule_engine(
         ),
         now,
         timers=SYSTEM_TIMERS,
+        process_control=SYSTEM_PROCESS_CONTROL,
     )
 
 

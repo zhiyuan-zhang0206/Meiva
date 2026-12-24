@@ -15,6 +15,7 @@ from base.clock import SYSTEM_TIMERS
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
     LOG_FILE,
     HostScheduleEngine,
@@ -103,7 +104,7 @@ def test_a_node_schedule_delivers_as_the_node(rig: Rig) -> None:
 
 
 def test_a_refused_fire_skips_its_slot_and_is_recorded(rig: Rig) -> None:
-    rig.sink.refuse = True
+    rig.sink.failing[_TARGET] = ValueError("target is not active")
     row = rig.engine.create(OWNER, _message())
     _ = rig.engine.tick()
     _ = rig.engine.tick()
@@ -174,7 +175,9 @@ def test_a_launched_script_binds_the_schedule_identity_and_socket_environment(
         work_root=tmp_path / "node-schedules",
         agent_workspace=lambda agent: tmp_path / str(agent),
     )
-    engine = HostScheduleEngine(rig.databases, rig.sink, launch, rig.clock, SYSTEM_TIMERS)
+    engine = HostScheduleEngine(
+        rig.databases, rig.sink, launch, rig.clock, SYSTEM_TIMERS, SYSTEM_PROCESS_CONTROL
+    )
     engine.recover()
     script = """
 import json

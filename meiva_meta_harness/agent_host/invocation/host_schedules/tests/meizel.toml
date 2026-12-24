@@ -1,5 +1,8 @@
 exports = ["engine_rig.py"]
 
 [uses]
+"crash_after_launch.py" = ["engine_rig.py"]
 "test_agent_scripts.py" = ["engine_rig.py"]
+"test_delivery_failures.py" = ["crash_after_launch.py", "engine_rig.py"]
 "test_engine.py" = ["engine_rig.py"]
+"test_runs_not_ended.py" = ["engine_rig.py"]

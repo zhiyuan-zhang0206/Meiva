@@ -42,7 +42,7 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
 
 from .plan import RunState
-from .store import RunRow, ScheduleRow
+from .store import RunRow, ScheduleRow, creator_uuid_of
 
 HOST_SCHEDULES_PEER_PATH = "/host-local/host-schedules-peer"
 
@@ -106,12 +106,6 @@ def validate_peer_reply(action: HostScheduleAction, raw: bytes, *, node: str) ->
 
 def dump_runs_json(runs: tuple[ScheduleRunView, ...]) -> bytes:
     return _RUNS_ADAPTER.dump_json(runs)
-
-
-def creator_uuid_of(row: ScheduleRow) -> str | None:
-    """The UUID of the Agent or `/mcp` caller that created the schedule; else None."""
-    kind, _, uuid = (row.created_by or "").partition(":")
-    return uuid if kind in {"agent", "external"} and uuid else None
 
 
 # meiva:note

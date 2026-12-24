@@ -25,8 +25,8 @@ their errors, a schedule run that could not be recovered killed the task group.
    only opened is checked again every 5 seconds.
 3. **What a side service cannot do is refused, never pretended.** While the shell store is closed a
    shell call is refused with the reason, and a move of an Agent is refused before it stops anything. A command that
-   ends meanwhile is reported when the store opens. A schedule scope whose earlier runs were not ended
-   starts no script.
+   ends meanwhile is reported when the store opens. A schedule scope whose earlier runs could not be
+   looked through starts no script, and a schedule whose run does not end starts no other.
 4. **An Agent whose database does not open is left out alone.** `HostLocalWrites` is the only way to an
    `agent.db` and refuses such an Agent, so no later code reads or writes a file of another version.
    This holds however many they are. When a release opens none of the databases there are, the Host still
