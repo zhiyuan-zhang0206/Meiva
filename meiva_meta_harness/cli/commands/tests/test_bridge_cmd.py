@@ -48,8 +48,12 @@ def test_install_names_the_platform_it_needs(command_runtime: CommandRuntime) ->
     assert "for macOS" in _output(command_runtime)[1]
 
 
+_NOT_LOADED = Reply("Could not find service", returncode=113)
+
+
 def _on_a_mac(runtime: CommandRuntime, commands: FakeCommands) -> CommandRuntime:
     commands.on(("launchctl", "managername"), Reply("Aqua\n"), repeat=True)
+    commands.on(("launchctl", "print"), _NOT_LOADED, repeat=True)
     commands.on(("launchctl",), Reply(), repeat=True)
     return replace(
         runtime, host=fake_host(commands, platform=DARWIN_ARM64, uid=501), terminal=inert_terminal()
@@ -98,7 +102,7 @@ def test_reconnecting_waits_for_the_loaded_job_before_loading_it_again(
     command_runtime: CommandRuntime,
 ) -> None:
     commands = FakeCommands()
-    commands.on(("launchctl", "print"), Reply("\tstate = running\n\tpid = 4242\n"))
+    commands.on(("launchctl", "print"), Reply("\tstate = running\n\tpid = 4242\n"), _NOT_LOADED)
     commands.on(("kill", "-0"), Reply(), Reply(returncode=1))
     runtime = _on_a_mac(command_runtime, commands)
     _configure(runtime)
@@ -106,4 +110,13 @@ def test_reconnecting_waits_for_the_loaded_job_before_loading_it_again(
     assert cmd_bridge_chatgpt(runtime, "always") == 0
 
     steps = [argv[1] if argv[0] == "launchctl" else argv[0] for argv in commands.argvs]
-    assert steps == ["managername", "print", "bootout", "kill", "kill", "bootstrap", "kickstart"]
+    assert steps == [
+        "managername",
+        "print",
+        "bootout",
+        "kill",
+        "kill",
+        "print",
+        "bootstrap",
+        "kickstart",
+    ]

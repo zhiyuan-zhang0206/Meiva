@@ -48,7 +48,7 @@ def host_json_document(raw: bytes, *, home: Path) -> dict[str, object]:
 
     A bootstrap holds only `HOST_BOOTSTRAP_FIELDS`; every other key fails the load.
     """
-    document = _json_object(raw)
+    document = _json_object(raw, home / "host.json")
     for key in document:
         if key in HOST_BOOTSTRAP_FIELDS:
             continue
@@ -70,11 +70,11 @@ def derived_bootstrap(home: Path) -> dict[str, object]:
     }
 
 
-def _json_object(raw: bytes) -> dict[str, object]:
+def _json_object(raw: bytes, path: Path) -> dict[str, object]:
     try:
         return dict(_JSON_OBJECT.validate_json(raw))
     except ValidationError as error:
-        raise ValueError(f"host.json is not valid: {refused_fields(error)}") from None
+        raise ValueError(f"{path} is not valid: {refused_fields(error)}") from None
 
 
 def host_json_model[T: BaseModel](
