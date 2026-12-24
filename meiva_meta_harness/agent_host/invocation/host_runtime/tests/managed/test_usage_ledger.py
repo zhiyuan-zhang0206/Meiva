@@ -155,7 +155,7 @@ async def _project(
             profile, turn, None, analyses=analyses, input_keys=keys
         ),
         lambda: False,
-        range(1, 100),
+        _NOW,
     )
     books = RecordedCallBooks(writes, load_price_book(), booked_from=_NOW - timedelta(days=1))
     await books.book(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from base64 import b64encode
 from collections.abc import Callable
@@ -133,9 +134,12 @@ def _requests(writes: HostLocalWrites) -> list[str]:
 
 async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes, config = record_host(home, QueuedLane()), record_config(home)
+    lane = QueuedLane()
+    writes, config = record_host(home, lane), record_config(home)
     _, key = accept_batch(writes, from_user("Q"))
     _write_narrated_turn(record_path(config), key, f"{HIDE_FROM_USER}\nDone, see above.")
+    await asyncio.sleep(0)
+    lane.event.clear()
     messages: list[str] = []
     sink = logger.add(
         lambda message: messages.append(message.record["message"]),
@@ -147,6 +151,8 @@ async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_pat
             assert _requests(writes) == [REPLY_INVISIBLE_RESEND]
     finally:
         logger.remove(sink)
+    # Written, the request wakes the lane.
+    assert lane.event.is_set()
     (message,) = messages
     assert message.startswith("claude_code turn ") and message.endswith(
         "(invisible, 1 rewritten notes)"
@@ -424,6 +430,6 @@ async def test_the_meiva_harness_is_asked_by_the_same_rule(
             AGENT,
             lambda _turn, _keys: meiva_evidence(turn),
             lambda: False,
-            {inbox_id},
+            record_time(),
         )
     assert _requests(writes) == asked

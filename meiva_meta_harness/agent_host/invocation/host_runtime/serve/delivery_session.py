@@ -152,11 +152,6 @@ class LiveTurn:
 MAX_RETRY_S = 60.0
 
 
-def retry_delay(retries: int) -> float:
-    """Seconds to wait after this many retries that failed in a row."""
-    return min(2.0 ** min(retries, 6), MAX_RETRY_S)
-
-
 @dataclass(frozen=True, slots=True)
 class Compact:
     operation: str
@@ -404,7 +399,7 @@ class AgentLane:
         return idle_left if idle_left > 0 else MAX_RETRY_S
 
     def next_retry(self) -> float:
-        wait = retry_delay(self.retries)
+        wait = min(2.0 ** min(self.retries, 6), MAX_RETRY_S)
         self.retries += 1
         return wait
 

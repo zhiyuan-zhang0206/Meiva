@@ -27,10 +27,11 @@ of the turn. Its form is wrong, so what it says is likely lost. Only the check o
 closing text looks at what else the user saw. A user who writes into a turn that a peer started waits
 for an answer like any other.
 
-The Host asks only about a turn whose input this same Host process gave to a session. It keeps that in
-memory. So a turn left by an older version, or by the machine an Agent moved from, is never asked
-about. A Host that stops between a turn and its check misses one request, which is better than one
-about an old conversation.
+The Host asks only about a message that it received after its own process began. So the first start
+after an update asks nothing about old turns, and there is no state to keep. Two edges are accepted. A
+message received before a restart and answered after it is not asked about. An Agent that has just
+moved from another machine can be asked once about a message that machine received after this process
+began.
 
 The check replaces the Meiva Harness's own correction inside the turn. One rule in the Host
 serves all four harnesses.

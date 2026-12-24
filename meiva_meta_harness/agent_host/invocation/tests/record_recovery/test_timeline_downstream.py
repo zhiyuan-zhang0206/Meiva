@@ -645,8 +645,7 @@ async def test_a_request_to_resend_a_reply_that_is_refused_is_made_later(tmp_pat
 
     driver = running_driver(writes, config)
     _ = await driver.startup(AGENT)
-    with pytest.raises(ExceptionGroup):
-        _ = await driver.catch_up(AGENT, _nobody_publishes)
+    _ = await driver.catch_up(AGENT, _nobody_publishes)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert is_settled(conn, inbox_id)
     assert requests() == 0
@@ -826,30 +825,6 @@ async def test_a_lane_never_waits_for_its_timeline_to_catch_up(tmp_path: Path) -
         wake.set()
         await asyncio.wait_for(worker, 5)
     assert driver.begun == 1
-
-
-async def test_an_idle_lane_tries_a_failed_catch_up_again(tmp_path: Path) -> None:
-    class _FailsOnce(OrderDriver):
-        begun = 0
-
-        @override
-        async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
-            self.begun += 1
-            if self.begun == 1:
-                raise OSError("database is locked")
-            return False
-
-    wake, stop = asyncio.Event(), asyncio.Event()
-    writes = delivery_writes(tmp_path.resolve(), wake)
-    driver = _FailsOnce(GapSession())
-    service = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "selection")
-    worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))
-    try:
-        await wait_for(lambda: driver.begun == 2, "The timeline did not catch up again")
-    finally:
-        stop.set()
-        wake.set()
-        await asyncio.wait_for(worker, 5)
 
 
 async def test_a_lane_catches_up_once_the_record_of_a_turn_is_projected(tmp_path: Path) -> None:

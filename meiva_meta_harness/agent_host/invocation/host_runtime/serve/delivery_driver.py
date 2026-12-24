@@ -123,8 +123,8 @@ class HostDrivers:
     # has that configuration; changing it reopens admission.
     # meiva:link meiva_meta_harness/docs/agents/harness/availability.md
     config_halts: dict[UUID, MeivaHarnessConfig | HostHarnessConfig] = field(default_factory=dict)
-    # The inputs that this process gave to a session, by Agent.
-    given: dict[UUID, set[int]] = field(default_factory=dict)
+    # When this Host process began.
+    began: datetime = field(init=False)
     _verified: set[tuple[UUID, Harness]] = field(default_factory=set)
     processes: HarnessProcessRecord = field(init=False)
     # Lanes that wait for a harness to end can hold every shared worker thread, and only the kill
@@ -140,6 +140,7 @@ class HostDrivers:
 
     def __post_init__(self) -> None:
         self.processes = HarnessProcessRecord(self.writes)
+        self.began = self.harness.clock.now()
 
     async def ready(self, agent: UUID) -> bool:
         active = self.harness.active_harness(agent)
@@ -250,7 +251,6 @@ class HostDrivers:
     async def prepare_input(
         self, agent: UUID, session: HarnessSession, batch: HarnessTurn
     ) -> HarnessInput:
-        self.given.setdefault(agent, set()).update(fact.receipt.inbox_id for fact in batch.members)
         if session.harness == "meiva":
             return await self.meiva.prepare_input(agent, session, batch)
         return await self.harness.sessions[session].prepare_input(agent, session, batch)
@@ -360,7 +360,7 @@ class HostDrivers:
                 agent,
                 evidence_of,
                 publishing,
-                self.given.get(agent, ()),
+                self.began,
             )
 
     def _evidence_of(

@@ -36,7 +36,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -183,11 +182,9 @@ async def recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozens
 
 
 def running_driver(writes: HostLocalWrites, config: HostHarnessConfig) -> HostDrivers:
-    """The driver of the Host process that gave the session every input so far."""
+    """The driver of a Host process that began before every message so far."""
     driver = record_driver(writes, config)
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        facts = read_inbound_facts(conn, AGENT, after_id=0, limit=100)
-    driver.given[AGENT] = {fact.receipt.inbox_id for fact in facts}
+    driver.began = record_time()
     return driver
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -219,7 +219,7 @@ def _correct_reply(
     evidence: TurnEvidencePlan,
     fault: ReplyFault,
     publishing: Callable[[], bool],
-    given: Collection[int],
+    since: datetime,
     *,
     shown: bool,
 ) -> None:
@@ -229,11 +229,15 @@ def _correct_reply(
     and so does one that a new turn comes before. With it, a turn whose rows are `shown` has nothing
     left to publish."""
     asked = False
-    with _between_turns(writes, agent, publishing) as conn:
-        if conn is not None:
-            asked = _stage_correction(conn, writes, agent, turn, fault, given)
-            if shown:
-                _ = mark_published(conn, turn)
+    try:
+        with _between_turns(writes, agent, publishing) as conn:
+            if conn is not None:
+                asked = _stage_correction(conn, writes, agent, turn, fault, since)
+                if shown:
+                    _ = mark_published(conn, turn)
+    except Exception:
+        logger.opt(exception=True).error("Turn {} was not asked to resend its reply", turn.turn_key)
+        return
     if asked:
         logger.warning(
             "{} turn {} left the user without a reply ({}, {} rewritten notes)",
@@ -264,15 +268,16 @@ def _stage_correction(
     agent: UUID,
     turn: ProjectedTurn,
     fault: ReplyFault,
-    given: Collection[int],
+    since: datetime,
 ) -> bool:
     """Whether the Agent is asked now. The request itself comes from the system, so the turn that
     answers it is never asked again."""
-    # A turn that another Host process ran is history: it may be months old, or from another machine.
+    # A message from before this Host process is history: it may be months old.
     waiting = [
         inbound
         for inbound in _awaited_inputs(conn, agent, turn)
-        if inbound.receipt.inbox_id in given
+        if (received := inbound_received_at(conn, inbound.receipt.inbox_id)) is not None
+        and received >= since
     ]
     # Nobody waits for the reply of a turn that a later one already followed.
     if not waiting or has_later_turn(conn, turn):
@@ -320,7 +325,7 @@ def _publish_late(
     turn: ProjectedTurn,
     evidence: TurnEvidencePlan,
     publishing: Callable[[], bool],
-    given: Collection[int],
+    since: datetime,
 ) -> bool:
     """Show one turn from evidence read before; False when a turn runs meanwhile."""
     with _between_turns(writes, agent, publishing) as conn:
@@ -338,7 +343,7 @@ def _publish_late(
             evidence,
             evidence.fault,
             publishing,
-            given,
+            since,
             shown=not isinstance(shown, NotShown),
         )
     return True
@@ -350,12 +355,12 @@ async def catch_up_timeline(
     agent: UUID,
     evidence_of: Callable[[ProjectedTurn, Callable[[], tuple[str, ...]]], TurnEvidencePlan],
     publishing: Callable[[], bool],
-    given: Collection[int],
+    since: datetime,
 ) -> bool:
     """Publish what the recorded turns still lack; whether there was anything.
 
-    `given` are the inputs that this Host process gave to a session. Only a turn of theirs can be
-    asked for a reply that the user did not see. What fails is raised once every turn had its try.
+    Only a message received `since` then, the start of this Host process, can make the Agent be
+    asked for a reply that the user did not see.
 
     Reading a record can be slow, so it holds no transaction. Only the short write needs the time
     between two turns: when the next one has begun, the rest waits until that ends. What is refused
@@ -371,22 +376,13 @@ async def catch_up_timeline(
 
     if unfinished:
         await asyncio.to_thread(finish_rows)
-    failed: list[Exception] = []
     for turn in turns:
         read = partial(evidence_of, turn, partial(_input_keys, writes, agent))
         evidence = await asyncio.to_thread(plan_turn_evidence, turn, read)
-        try:
-            between = await asyncio.to_thread(
-                _publish_late, writes, agent, now, turn, evidence, publishing, given
-            )
-        except Exception as error:
-            error.add_note(f"while publishing turn {turn.turn_key}")
-            failed.append(error)
-        else:
-            if not between:
-                break
-    if failed:
-        raise ExceptionGroup("Some turns could not be published", failed)
+        if not await asyncio.to_thread(
+            _publish_late, writes, agent, now, turn, evidence, publishing, since
+        ):
+            break
     return unfinished or bool(turns)
 
 
