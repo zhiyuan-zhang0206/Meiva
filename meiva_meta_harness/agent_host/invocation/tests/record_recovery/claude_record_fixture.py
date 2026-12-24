@@ -181,6 +181,20 @@ async def recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozens
     return undecided
 
 
+def running_driver(writes: HostLocalWrites, config: HostHarnessConfig) -> HostDrivers:
+    """The driver of a Host process that began before every message so far."""
+    driver = record_driver(writes, config)
+    driver.began = record_time()
+    return driver
+
+
+async def project_own(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
+    """What the Host process that ran the turns does after them."""
+    driver = running_driver(writes, config)
+    _ = await driver.startup(AGENT)
+    _ = await driver.catch_up(AGENT, lambda: False)
+
+
 def record_config(home: Path) -> HostHarnessConfig:
     provider, workspace = home / "claude", home / "workspace"
     provider.mkdir()
@@ -202,13 +216,19 @@ def record_path(config: HostHarnessConfig) -> Path:
 
 def accept_batch(writes: HostLocalWrites, request: InboundRequest) -> tuple[int, str]:
     inbox_id = writes.accept(request).receipt.inbox_id
-    key = combined_input_key(AGENT, [inbox_id])
+    return inbox_id, take_batch(writes, inbox_id)
+
+
+def take_batch(writes: HostLocalWrites, *inbox_ids: int) -> str:
+    """The key of the turn that takes these messages."""
+    key = combined_input_key(AGENT, inbox_ids)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         record_delivery_batch(
-            conn, key, [inbox_id], agent=AGENT, created_at=record_time().isoformat()
+            conn, key, inbox_ids, agent=AGENT, created_at=record_time().isoformat()
         )
-        _ = TimelineStoreV4().mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
-    return inbox_id, key
+        for inbox_id in inbox_ids:
+            _ = TimelineStoreV4().mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
+    return key
 
 
 def said(writes: HostLocalWrites, *, unread: bool = False) -> list[str]:

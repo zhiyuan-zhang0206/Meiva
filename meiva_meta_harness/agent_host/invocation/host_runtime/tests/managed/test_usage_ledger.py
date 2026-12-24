@@ -13,7 +13,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
+from base.agents.messages.reply_intent import (
+    HIDE_FROM_USER,
+    REPLY_INVISIBLE_RESEND,
+    REPLY_VISIBILITY_RESEND,
+)
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.host.health import SideServiceHealth
 from base.clock.tests.fakes import clock_at
@@ -57,6 +61,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_le
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import (
     ObservationCommit,
     ProjectedCommit,
+    catch_up_timeline,
     record_observations,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
@@ -74,7 +79,10 @@ from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
     price_recorded_call,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    external_evidence,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
@@ -138,6 +146,17 @@ async def _project(
         scanned.gaps,
     )
     assert not committed.gaps
+    analyses = RecordAnalysisBatch(load_record_analysis)
+    _ = await catch_up_timeline(
+        writes,
+        clock_at(_NOW),
+        _AGENT,
+        lambda turn, keys: external_evidence(
+            profile, turn, None, analyses=analyses, input_keys=keys
+        ),
+        lambda: False,
+        _NOW,
+    )
     books = RecordedCallBooks(writes, load_price_book(), booked_from=_NOW - timedelta(days=1))
     await books.book(
         _AGENT,
@@ -544,6 +563,31 @@ async def test_projections_commit_claude_codex_and_antigravity_call_usage(tmp_pa
     codex_file.unlink()
     agy_file.unlink()
     assert service.query_activity(_AGENT, hours=1) == payload
+
+
+@pytest.mark.parametrize("harness", ["codex", "antigravity"])
+async def test_a_hidden_answer_to_the_user_is_asked_for_in_other_cli_records_too(
+    tmp_path: Path, harness: Literal["codex", "antigravity"]
+) -> None:
+    writes = _build_node(tmp_path / "home")
+    key = _inbox_key(writes, harness)
+    write, answers = (
+        (_write_codex_fixture, ('"ok"',))
+        if harness == "codex"
+        else (_write_agy_fixture, ('"step 1"', '"final"'))
+    )
+    home, record = write(tmp_path, key)
+    text = record.read_text()
+    for answer in answers:
+        assert answer in text
+        text = text.replace(answer, json.dumps(f"{HIDE_FROM_USER}\nDone."))
+    _ = record.write_text(text)
+    for _time in range(2):
+        _ = await _project(writes, ExternalRecordSource(harness, home), key, "model")
+    with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
+        assert conn.execute(
+            "SELECT content FROM host_inbox WHERE operation_key LIKE 'reply-visibility:%'"
+        ).fetchall() == [(REPLY_INVISIBLE_RESEND,)]
 
 
 async def test_activity_reads_exact_window_from_canonical_ledger_and_projection(

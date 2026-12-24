@@ -121,11 +121,7 @@ def _harness_heading(
     stamp = inputs.prefix(when)
     if heading is not None:
         return f"{stamp}{heading}"
-    topic = (
-        "Reply visibility correction"
-        if tag is NoteTag.REPLY_VISIBILITY
-        else tag.value.replace("_", " ").capitalize()
-    )
+    topic = tag.value.replace("_", " ").capitalize()
     return f"{topic} {stamp}".rstrip()
 
 

@@ -275,15 +275,17 @@ def _code_step(call_id: str, code: str, **more: str) -> AIMessageChunk:
 
 
 def make_working_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
-    """One turn that works and ends with a hidden reply, then one that reads that reply back."""
+    """One turn that works, asks the user and ends with a hidden reply, then one that reads that
+    reply back."""
     _ = model, agent_id
     hidden = _response("ignored").model_copy(
         update={"content": f"{HIDE_FROM_USER}\nHanded to the delegator"}
     )
+    work = "import meiva\nmeiva.ui.ask([{'title': 'Go on?'}])\nprint('worked', 6 * 7)"
     read_back = "import meiva\nprint(meiva.agents.get_last_message(meiva.self.AGENT_ID).text)"
     return ScriptedHarnessModel(
         responses=[
-            _code_step("call_work", "print('worked', 6 * 7)"),
+            _code_step("call_work", work),
             hidden,
             _code_step("call_read", read_back),
             _response("Read it back"),

@@ -1,12 +1,10 @@
-exports = ["chat_inbound.py", "message.py", "prompt", "reply_visibility.py"]
+exports = ["chat_inbound.py", "message.py", "prompt"]
 
 [uses]
 "chat_inbound.py" = ["message.py"]
 "prompt" = ["message.py"]
-"reply_visibility.py" = ["message.py"]
 "tests" = ["chat_inbound.py"]
 
 [purity]
 "__init__.py" = "strict"
 "message.py" = "strict"
-"reply_visibility.py" = "strict"
