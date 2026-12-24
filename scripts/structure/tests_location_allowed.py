@@ -135,7 +135,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "drives meiva.web through a harness that wires the meiva_harness.sdk.web fetch side",
     ),
-    "tests/integration/browser_http/test_node_user_schedules_process.py": (
+    "tests/integration/browser_http/schedules/test_node_user_schedules_process.py": (
         "integration",
         "drives the Host process, its SQLite schedule store and the live browser roster endpoint",
     ),
@@ -287,13 +287,17 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of the user relay across agent_host, the peer contract, host.db and browser_http",
     ),
-    "tests/integration/browser_http/test_node_agent_scripts.py": (
+    "tests/integration/browser_http/schedules/test_node_agent_scripts.py": (
         "integration",
         "real-process proof of an agent's script schedules across the meiva SDK, agent_host, agent.db, the CLI and browser_http",
     ),
-    "tests/integration/browser_http/test_node_schedules.py": (
+    "tests/integration/browser_http/schedules/test_node_schedules.py": (
         "integration",
         "real-process proof of node schedules API across agent_host, host_db, and browser_http",
+    ),
+    "tests/integration/browser_http/schedules/test_node_script_schedule_create.py": (
+        "integration",
+        "real-process proof that only the CLI registers a machine script, across the CLI, agent_host, peers, /mcp and browser_http",
     ),
     "tests/integration/browser_http/test_node_status.py": (
         "integration",

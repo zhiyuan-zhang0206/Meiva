@@ -111,8 +111,11 @@ work succeeded; for a script also read `schedules/<id>/latest.log`.
 
 ## CLI
 
-Creating a schedule is the SDK's job (`meiva.schedules.at`, `cron` and `every`); the CLI reads
-and controls existing ones. `meiva schedules ls` prints each schedule's
+An agent creates its schedules with the SDK (`meiva.schedules.at`, `cron` and `every`).
+`meiva schedules create SCRIPT --name NAME --every 60` (or `--cron`, `--at`) registers a script
+that belongs to this machine and to no agent: its messages come from `machine-schedule:<host>`,
+it outlives every agent, and a failure is only in `last_error` and `runs`. Use it for a check of
+the machine itself. The other verbs read and control existing schedules. `meiva schedules ls` prints each schedule's
 key (`host:scope:scope_agent:id`) and the last line of its last error; a failed script run's
 error carries the end of what the script printed (its traceback), so `runs` shows the cause.
 `get`, `start`, `stop`, `run-now`, `runs` and `logs` take that key, and `delete` removes a

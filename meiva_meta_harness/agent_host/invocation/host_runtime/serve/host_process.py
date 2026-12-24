@@ -57,6 +57,11 @@ class HostProcess:
     supervisor: ProcessSupervisor = field(kw_only=True)
     local_token: str | None = field(default=None, repr=False)
 
+    # None when the system's zone has no IANA name.
+    @property
+    def timezone_name(self) -> str | None:
+        return self.system_timezone if isinstance(self.system_timezone, str) else None
+
     @property
     def user_home(self) -> Path:
         return self.homes.user_home

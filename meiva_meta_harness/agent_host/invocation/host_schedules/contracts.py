@@ -45,6 +45,8 @@ from .plan import RunState
 from .store import RunRow, ScheduleRow
 
 HOST_SCHEDULES_PEER_PATH = "/host-local/host-schedules-peer"
+# Served by the control listener only (loopback, local token): a script is arbitrary code.
+HOST_SCHEDULES_CREATE_PATH = "/host-local/host-schedules/create"
 
 JSON_MEDIA = "application/json"
 _LOG_TAIL_MAX_BYTES = 512 * 1024

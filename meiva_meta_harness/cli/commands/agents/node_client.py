@@ -289,6 +289,15 @@ class _RuntimeOptions:
     message: str | None = None
 
 
+# meiva:note
+# An authenticated client of this machine's Agent Host itself, on the loopback listener that serves
+# the operations only its command line has. `host_config` names the Host.
+def open_host_control(host_config: Path) -> httpx.Client:
+    path = host_config.expanduser()
+    host = _HostConfig.model_validate_json(path.read_bytes())
+    return _open_client(host.port, meiva_token_file(path.parent))
+
+
 def _post_host_local(
     *,
     command: str,
@@ -297,10 +306,7 @@ def _post_host_local(
     payload: dict[str, object],
 ) -> int:
     try:
-        config_path = host_config.expanduser()
-        host = _HostConfig.model_validate_json(config_path.read_bytes())
-        token_file = meiva_token_file(config_path.parent)
-        with _open_client(host.port, token_file) as client:
+        with open_host_control(host_config) as client:
             response = client.post(path, json=payload, timeout=_CONFIGURE_TIMEOUT_S)
         if response.is_error:
             error = _NODE_ERROR.validate_json(response.content).get("error")
@@ -338,9 +344,7 @@ def run_transfer_command(args: argparse.Namespace) -> int:
         "cancel": opts.cancel,
     }
     try:
-        config_path = opts.host_config.expanduser()
-        host = _HostConfig.model_validate_json(config_path.read_bytes())
-        with _open_client(host.port, meiva_token_file(config_path.parent)) as client:
+        with open_host_control(opts.host_config) as client:
             return _follow_move(client, payload)
     except (OSError, ValueError, httpx.HTTPError) as exc:
         print(f"meiva agents transfer: {exc}", file=sys.stderr)

@@ -33,19 +33,19 @@ def _integer_or_uuid(value: str) -> int | UUID:
 
 
 _NODE_COMMANDS = {"ls", "send", "label", "nest", "timeline", "questions", "answer"}
-# The `meiva agents` verbs that speak to the local Agent Host through its `--host-config`.
-_HOST_COMMANDS = {"configure", "transfer"}
+# The commands that speak to the local Agent Host through its `--host-config`.
+_HOST_COMMANDS = {("agents", "configure"), ("agents", "transfer"), ("schedules", "create")}
 
 
 # meiva:note
 # The Node connection of a command the Node gateway serves: the `meiva agents` Node verbs and every
-# `meiva schedules` verb. a local-host verb gets the Agent Host's config instead.
+# `meiva schedules` verb but `create`. A local-host command gets the Agent Host's config instead.
 def node_connection(
     argv: list[str], env: Mapping[str, str], *, user_home: Path
 ) -> tuple[list[str], LocalHostConnection | None] | None:
     if len(argv) < 2 or argv[0] not in {"agents", "schedules"}:
         return None
-    if argv[0] == "agents" and argv[1] in _HOST_COMMANDS:
+    if (argv[0], argv[1]) in _HOST_COMMANDS:
         from meiva_meta_harness.cli.commands.agents.node_client import runtime_arguments
 
         return runtime_arguments(argv, env, user_home=user_home), None
@@ -58,8 +58,8 @@ def node_connection(
 
 
 # meiva:note
-# Bind the Node connection to a parsed Node command (`meiva agents` but its local-host verbs, and
-# `meiva schedules`). The Node gateway is the only server of these verbs, so a command with no
+# Bind the Node connection to a parsed Node command (`meiva agents` and `meiva schedules` but their
+# local-host verbs). The Node gateway is the only server of these verbs, so a command with no
 # connection is a usage error that says where the local host is looked for.
 def select_node_mode(
     parser: argparse.ArgumentParser,
@@ -68,9 +68,9 @@ def select_node_mode(
     node_connection: LocalHostConnection | None,
 ) -> None:
     command = raw(args, "cmd")
-    if command == "agents" and raw(args, "agents_cmd") in _HOST_COMMANDS:
-        return
     if command not in {"agents", "schedules"}:
+        return
+    if (command, raw(args, f"{command}_cmd")) in _HOST_COMMANDS:
         return
     if node_connection is None:
         parser.error(

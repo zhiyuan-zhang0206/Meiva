@@ -1,6 +1,6 @@
 """`meiva schedules` — the host's schedule verbs.
 
-Every verb but `ls` takes the `host:scope:scope_agent:id` key that `ls` prints. The handler
+`create` registers a script on this machine. Every other verb but `ls` takes the `host:scope:scope_agent:id` key that `ls` prints. The handler
 lazy-imports its implementation so parser building never loads Settings (see ``meiva_meta_harness.cli.main`` module
 docstring); the Node connection is bound the same way as `meiva agents`
 (``meiva_meta_harness.cli.commands.agents.parsers.node_connection``)."""
@@ -8,6 +8,7 @@ docstring); the Node connection is bound the same way as `meiva agents`
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 
 def _h_schedules(args: argparse.Namespace) -> int:
@@ -16,15 +17,45 @@ def _h_schedules(args: argparse.Namespace) -> int:
     return h_schedules(args)
 
 
+def _h_create(args: argparse.Namespace) -> int:
+    from meiva_meta_harness.cli.commands.management.schedules import h_create
+
+    return h_create(args)
+
+
+def _add_create_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    create_p = sub.add_parser("create", help="run a Python script on this machine on a schedule")
+    create_p.add_argument("script", type=Path, help="the script; the host keeps a copy of its text")
+    create_p.add_argument("--name", required=True)
+    create_p.add_argument("--description")
+    trigger = create_p.add_mutually_exclusive_group(required=True)
+    trigger.add_argument("--every", type=int, metavar="SECONDS", help="fixed interval, 30 or more")
+    trigger.add_argument("--cron", metavar="EXPR", help="five-field cron expression")
+    trigger.add_argument("--at", metavar="TIME", help="once, at an ISO 8601 time with a UTC offset")
+    create_p.add_argument(
+        "--timezone", help="IANA zone the cron expression is read in (default: this machine's)"
+    )
+    create_p.add_argument(
+        "--timeout", type=int, metavar="SECONDS", help="end a run after this long (default 600)"
+    )
+    create_p.add_argument(
+        "--host-config",
+        type=Path,
+        help="local Agent Host host.json, for its loopback port and credential",
+    )
+    create_p.set_defaults(func=_h_create)
+
+
 def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     schedules_p = sub.add_parser(
         "schedules",
-        help="read and control host schedules "
-        "(ls / get / start / stop / run-now / delete / runs / logs)",
+        help="create, read and control host schedules "
+        "(create / ls / get / start / stop / run-now / delete / runs / logs)",
         allow_abbrev=False,
     )
     schedules_sub = schedules_p.add_subparsers(dest="schedules_cmd", required=True)
 
+    _add_create_parser(schedules_sub)
     ls_p = schedules_sub.add_parser("ls", help="list every host's schedules with their keys")
     ls_p.set_defaults(func=_h_schedules)
     for verb, helptext in (
