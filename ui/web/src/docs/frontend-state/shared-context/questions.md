@@ -9,7 +9,7 @@ active and returns `null` when an agent has no open questions, failed question
 feed, steps, background shells, schedules, active descendants, or pending user
 messages. Its height, open panel included, is part of the bottom dock the
 timeline measures: the timeline keeps the last reply above it, opening a panel
-lifts a reader on the tail, and closing one leaves the messages where they are
+lifts a reader on the tail, and closing one brings the messages back down
 (see [Sending and the bottom edge](../../frontend-components/timeline-view/send-anchor.md)).
 A tab shows the selected gray pill and `aria-selected` only while its panel is
 open; a collapsed bar has no selected tab. The
