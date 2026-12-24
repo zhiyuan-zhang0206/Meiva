@@ -1,4 +1,4 @@
-exports = ["__init__.py", "cli.py", "composition", "plist.py"]
+exports = ["__init__.py", "__main__.py", "cli.py", "composition", "plist.py"]
 
 [uses]
 "__main__.py" = ["cli.py"]

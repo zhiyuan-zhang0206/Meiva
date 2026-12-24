@@ -19,7 +19,6 @@ from base.host.system.launchd import render_unit_plist
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host.net.browser_origins import local_browser_origins
-from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSpec
 
 from .config import (
     LocalDeployConfig,
@@ -28,9 +27,7 @@ from .config import (
     SidecarDeployConfig,
 )
 from .contracts import validate_node_name
-
-_HOST_ENTRY_SCRIPT: Final[str] = "node_entry.py"
-
+from .installed import NODE_ENTRY, WEB_ENTRY, parse_definition, service_kind
 
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
@@ -48,32 +45,23 @@ def sidecar_plist_label(node_name: str, kind: str) -> str:
     return f"meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
 
 
-def installed_sidecar_kinds(agents_dir: Path, host_name: str) -> tuple[str, ...]:
-    """The managed sidecar kinds installed in `agents_dir`, by plist label."""
-    return tuple(
-        kind
-        for kind in SIDECAR_MODULES
-        if (agents_dir / f"{sidecar_plist_label(host_name, kind)}.plist").is_file()
-    )
-
-
-def discover_installed_services(
-    agents_dir: Path, host_name: str, *, host_label: str, web_label: str | None
-) -> dict[str, str]:
-    """Installed managed service kinds mapped to their launchd labels."""
-    found: dict[str, str] = {}
-    if (agents_dir / f"{host_label}.plist").is_file():
-        found["host"] = host_label
-    web = web_label if web_label is not None else web_plist_label(host_name)
-    if (agents_dir / f"{web}.plist").is_file():
-        found["web"] = web
-    for kind in installed_sidecar_kinds(agents_dir, host_name):
-        found[kind] = sidecar_plist_label(host_name, kind)
-    return found
-
-
 def web_plist_label(node_name: str) -> str:
     return f"meiva.web.{validate_node_name(node_name)}"
+
+
+def effective_web_label(
+    deploy: LocalDeployConfig, *, node: str, agents_dir: Path, home: Path
+) -> str | None:
+    """The label in `host.json`. Without one, the usual label if the web server of `home` is
+    installed under it."""
+    if deploy.web_label is not None or not node.strip():
+        return deploy.web_label
+    label = web_plist_label(node)
+    try:
+        definition = parse_definition((agents_dir / f"{label}.plist").read_bytes())
+    except (OSError, ValueError):
+        return None
+    return label if service_kind(definition, home) == "web" else None
 
 
 def _normalize_executable_path(executable: Path) -> Path:
@@ -114,13 +102,7 @@ def make_unit_context(
     resolved_user = user_home.resolve()
     resolved_host = host_home.resolve()
     meiva_home = deploy.meiva_home_for(user_home=resolved_user).resolve()
-    web_label = deploy.web_label
-    if (
-        web_label is None
-        and node.strip()
-        and (agents_dir / f"{web_plist_label(node)}.plist").is_file()
-    ):
-        web_label = web_plist_label(node)
+    web_label = effective_web_label(deploy, node=node, agents_dir=agents_dir, home=resolved_host)
     return UnitSpecContext(
         host_home=resolved_host,
         user_home=resolved_user,
@@ -149,7 +131,7 @@ def selected_unit_kinds(context: UnitSpecContext) -> tuple[str, ...]:
 
 @dataclass(frozen=True, slots=True)
 class UnitLaunch:
-    """One rendered unit launch before it becomes a plist or a `UnitSpec`."""
+    """One rendered unit launch before it becomes a plist."""
 
     label: str
     program_arguments: tuple[str, ...]
@@ -236,9 +218,9 @@ def _memory_search_port(context: UnitSpecContext) -> int:
     uri = _memory_search_uri(context)
     parsed = urlsplit(uri)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError(f"memory_search_uri must be an http(s) URL: {uri!r}")
+        raise ValueError("memory_search_uri must be an http(s) URL")
     if parsed.port is None:
-        raise ValueError(f"memory_search_uri must name an explicit port: {uri!r}")
+        raise ValueError("memory_search_uri must name an explicit port")
     return parsed.port
 
 
@@ -271,7 +253,7 @@ def _memory_indexer_search_uri(context: UnitSpecContext) -> str:
         return uri
     parsed = urlsplit(uri)
     if parsed.port is None:
-        raise ValueError(f"memory_search_uri must name an explicit port: {uri!r}")
+        raise ValueError("memory_search_uri must name an explicit port")
     return f"{parsed.scheme}://127.0.0.1:{parsed.port}"
 
 
@@ -342,7 +324,7 @@ def _sidecar_launch(context: UnitSpecContext, kind: str, module: str) -> UnitLau
         label=label,
         program_arguments=(
             _interpreter(context, config),
-            str((resolved_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()),
+            str((resolved_home / "bin" / NODE_ENTRY).resolve()),
             "--home",
             str(resolved_home),
             "--module",
@@ -364,7 +346,7 @@ def _host_launch(context: UnitSpecContext) -> UnitLaunch:
     node = _node(context, what="host unit spec")
     args = [
         _interpreter(context),
-        str((resolved_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()),
+        str((resolved_home / "bin" / NODE_ENTRY).resolve()),
         "--home",
         str(resolved_home),
         "--config",
@@ -402,7 +384,7 @@ def _web_launch(context: UnitSpecContext) -> UnitLaunch:
     logs_dir = resolved_home / "logs"
     args = [
         _interpreter(context),
-        str((resolved_home / "bin" / "web_entry.py").resolve()),
+        str((resolved_home / "bin" / WEB_ENTRY).resolve()),
         "--home",
         str(resolved_home),
         "--port",
@@ -464,7 +446,7 @@ def _lifecycle_kind(kind: str) -> tuple[ProcessKind, SidecarKind | None]:
     raise ValueError(f"Unknown unit kind: {kind}")
 
 
-def _unit_label(kind: str, context: UnitSpecContext) -> str:
+def unit_label(kind: str, context: UnitSpecContext) -> str:
     if kind == "host":
         return context.deploy.host_label
     if kind == "web":
@@ -492,16 +474,4 @@ def render_unit_content(kind: str, context: UnitSpecContext) -> bytes:
         stderr_path=launch.stderr_path,
         environment=launch.environment,
         lifecycle=unit_lifecycle(process_kind, sidecar=sidecar),
-    )
-
-
-def render_unit_spec(kind: str, context: UnitSpecContext, *, uid: int) -> UnitSpec:
-    """Render and install-target one unit spec through the `ProcessSupervisor` port shape."""
-    content = render_unit_content(kind, context)
-    label = _unit_label(kind, context)
-    return UnitSpec(
-        ServiceRef(label, uid),
-        context.agents_dir / f"{label}.plist",
-        content,
-        mode=0o600,
     )

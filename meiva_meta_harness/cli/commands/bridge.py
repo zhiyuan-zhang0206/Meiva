@@ -77,12 +77,6 @@ def _supervisor(runtime: CommandRuntime, run: SubprocessRunner) -> ProcessSuperv
     )
 
 
-def _install_and_load(supervisor: ProcessSupervisor, unit: UnitSpec) -> None:
-    """Write the LaunchAgent and load it, replacing a job already loaded under its label."""
-    supervisor.install(unit)
-    _ = supervisor.reload(unit.service, unit_path=unit.path, timeout_s=_EXIT_TIMEOUT_S)
-
-
 def _install(runtime: CommandRuntime) -> Path:
     run = _gui_runner(runtime, "meiva bridge install")
     config = _config(runtime)
@@ -99,7 +93,7 @@ def _install(runtime: CommandRuntime) -> Path:
         environ=runtime.host.environ,
     )
     unit = UnitSpec(ServiceRef(BRIDGE_LABEL, runtime.host.uid), plist, content, mode=0o600)
-    _install_and_load(_supervisor(runtime, run), unit)
+    _ = _supervisor(runtime, run).reload(unit, timeout_s=_EXIT_TIMEOUT_S)
     return plist
 
 
@@ -146,7 +140,8 @@ def _connect_chatgpt(runtime: CommandRuntime, connect: Literal["once", "always",
             logs_dir = _state_dir(config) / "logs"
             logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             content = render_chatgpt_plist(command=_write_codex_command(config), logs_dir=logs_dir)
-            _install_and_load(_supervisor(runtime, run), UnitSpec(service, plist, content))
+            unit = UnitSpec(service, plist, content)
+            _ = _supervisor(runtime, run).reload(unit, timeout_s=_EXIT_TIMEOUT_S)
         case "never":
             _supervisor(runtime, run).remove(service, unit_path=plist)
             _checked(run, "launchctl", "unsetenv", CODEX_PATH_VARIABLE)

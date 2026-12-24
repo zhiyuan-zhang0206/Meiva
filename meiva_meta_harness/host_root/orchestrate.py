@@ -126,7 +126,8 @@ def _status_one(target: RootTarget, client: RootControlClient) -> HostOperationR
             status="unreachable",
             detail=str(exc),
         )
-    degraded = _degraded(reply) if reply.host_healthy else ()
+    # A host that was stopped has nothing to report.
+    degraded = _degraded(reply) if any(one.running for one in reply.services) else ()
     root = "unknown" if reply.root_sha is None else reply.root_sha[:10]
     detail = (
         f"release={reply.current_release or '-'} root={root} "

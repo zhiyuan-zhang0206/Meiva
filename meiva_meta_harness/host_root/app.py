@@ -37,7 +37,7 @@ from base.host.net.auth import verify_bearer
 from base.native_process.loaded_commit import read_release_record
 from meiva_meta_harness.host_deploy import GitSha, HostLayout, validate_release_id
 
-from .config import RootConfig, read_bearer_token
+from .config import RootHost, read_bearer_token
 from .lifecycle import (
     RootEffects,
     activate_release,
@@ -149,7 +149,7 @@ def _make_auth_dependency(host_home: Path) -> Callable[[Request], None]:
 
 
 def _stage_response(
-    config: RootConfig,
+    host: RootHost,
     *,
     effects: RootEffects,
     archive_path: Path,
@@ -163,22 +163,22 @@ def _stage_response(
             release_id=release_id,
             sha=sha,
             include_bridges=include_bridges,
-            config=config,
+            config=host.wanted(),
             run_subprocess=effects.run_subprocess,
             steps=effects.stage_steps,
         )
     except ValueError as exc:
         reply = RootStageReply(
-            node=config.node, ok=False, release_id=release_id, sha=sha, error=str(exc)
+            node=host.node, ok=False, release_id=release_id, sha=sha, error=str(exc)
         )
         return JSONResponse(status_code=400, content=reply.model_dump(mode="json"))
     except Exception as exc:
         reply = RootStageReply(
-            node=config.node, ok=False, release_id=release_id, sha=sha, error=str(exc)
+            node=host.node, ok=False, release_id=release_id, sha=sha, error=str(exc)
         )
         return JSONResponse(status_code=500, content=reply.model_dump(mode="json"))
     reply = RootStageReply(
-        node=config.node,
+        node=host.node,
         ok=True,
         release_id=outcome.release_id,
         sha=outcome.sha,
@@ -192,14 +192,14 @@ def _reply_json(reply: RootLifecycleReply | RootActivateReply) -> JSONResponse:
     return JSONResponse(status_code=status_code, content=reply.model_dump(mode="json"))
 
 
-def _runs_another_commit(config: RootConfig, release_id: str, root_sha: str | None) -> bool:
-    record = read_release_record(HostLayout(config.host_home).releases_dir / release_id)
+def _runs_another_commit(host_home: Path, release_id: str, root_sha: str | None) -> bool:
+    record = read_release_record(HostLayout(host_home).releases_dir / release_id)
     return root_sha is not None and record is not None and record.commit != root_sha
 
 
 def _register_routes(
     app: FastAPI,
-    config: RootConfig,
+    host: RootHost,
     *,
     effects: RootEffects,
     root_pid: int,
@@ -208,13 +208,14 @@ def _register_routes(
     max_archive_bytes: int,
     request_exit: Callable[[], None],
 ) -> None:
-    router = APIRouter(dependencies=[Depends(_make_auth_dependency(config.host_home))])
-    staging_dir = HostLayout(config.host_home).deploy_staging_dir
+    host_home = host.host_home
+    router = APIRouter(dependencies=[Depends(_make_auth_dependency(host_home))])
+    staging_dir = HostLayout(host_home).deploy_staging_dir
 
     @router.get(ROOT_STATUS_PATH, response_model=RootStatusReply)
     async def handle_status() -> JSONResponse:
         reply = await asyncio.to_thread(
-            get_root_status, config, effects=effects, root_pid=root_pid, root_sha=root_sha
+            get_root_status, host, effects=effects, root_pid=root_pid, root_sha=root_sha
         )
         return JSONResponse(status_code=200, content=reply.model_dump(mode="json"))
 
@@ -223,7 +224,7 @@ def _register_routes(
         req = await _parse_json_body(request, RootLifecycleRequest, allow_empty=True)
 
         async def work() -> JSONResponse:
-            reply = await asyncio.to_thread(stop_services, config, req, effects=effects)
+            reply = await asyncio.to_thread(stop_services, host, req, effects=effects)
             return _reply_json(reply)
 
         return await _run_serialized(lock, work)
@@ -233,7 +234,7 @@ def _register_routes(
         req = await _parse_json_body(request, RootLifecycleRequest, allow_empty=True)
 
         async def work() -> JSONResponse:
-            reply = await asyncio.to_thread(start_services, config, req, effects=effects)
+            reply = await asyncio.to_thread(start_services, host, req, effects=effects)
             return _reply_json(reply)
 
         return await _run_serialized(lock, work)
@@ -253,7 +254,7 @@ def _register_routes(
             try:
                 return await asyncio.to_thread(
                     _stage_response,
-                    config,
+                    host,
                     effects=effects,
                     archive_path=archive_path,
                     release_id=release_id,
@@ -271,9 +272,9 @@ def _register_routes(
         req = await _parse_json_body(request, RootActivateRequest)
 
         async def work() -> JSONResponse:
-            reply = await asyncio.to_thread(activate_release, config, req, effects=effects)
+            reply = await asyncio.to_thread(activate_release, host, req, effects=effects)
             response = _reply_json(reply)
-            if reply.ok and _runs_another_commit(config, reply.release_id, root_sha):
+            if reply.ok and _runs_another_commit(host_home, reply.release_id, root_sha):
                 # Runs after the reply is sent; the service manager then starts the
                 # interpreter under `current` again.
                 response.background = BackgroundTask(request_exit)
@@ -285,7 +286,7 @@ def _register_routes(
 
 
 def build_app(
-    config: RootConfig,
+    host: RootHost,
     *,
     effects: RootEffects,
     root_pid: int,
@@ -295,8 +296,8 @@ def build_app(
 ) -> FastAPI:
     """Create the authenticated `meiva-root` FastAPI application.
 
-    `request_exit` is called after a successful activation of a commit other than
-    `root_sha` has been answered.
+    `request_exit` is called after a successful activation of a commit other than `root_sha` has
+    been answered.
     """
 
     @contextlib.asynccontextmanager
@@ -318,7 +319,7 @@ def build_app(
     lock = asyncio.Lock()
     _register_routes(
         app,
-        config,
+        host,
         effects=effects,
         root_pid=root_pid,
         root_sha=root_sha,
@@ -330,12 +331,12 @@ def build_app(
 
 
 def build_server(
-    config: RootConfig,
+    host: RootHost,
     *,
     effects: RootEffects,
     root_pid: int,
     root_sha: str | None,
-    host: str,
+    bind_host: str,
     port: int,
 ) -> uvicorn.Server:
     """Create the server that exits gracefully once it has activated newer code."""
@@ -344,13 +345,13 @@ def build_server(
         server.should_exit = True
 
     app = build_app(
-        config,
+        host,
         effects=effects,
         root_pid=root_pid,
         root_sha=root_sha,
         request_exit=request_exit,
     )
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, access_log=False))
+    server = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=port, access_log=False))
     return server
 
 

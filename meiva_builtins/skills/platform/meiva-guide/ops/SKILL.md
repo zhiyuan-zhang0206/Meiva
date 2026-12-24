@@ -23,7 +23,7 @@ Hold this mental model once and the commands stop looking arbitrary.
   startup configuration), `state/` (`host.db`, `agents/<uuid>/agent.db`,
   `deploy-runs/`) and `logs/` (`host.jsonl`, the host's log, and `agent-host.err.log`, its crash
   output). The agent host runs as a launchd
-  LaunchAgent whose plist the deployer renders.
+  LaunchAgent whose plist the active release makes from `host.json` at every start.
 - A **machine** is a named box. Every agent records the machine it lives on
   (the machine column of `meiva agents ls`); when a task needs a capability your
   box lacks, spawn a peer on a machine that has it.
@@ -34,7 +34,8 @@ Hold this mental model once and the commands stop looking arbitrary.
 `meiva stop`, `meiva start` and `meiva update` go through each Host's resident `meiva-root`.
 They act on this Host unless `--hosts` or `--all` names others. `stop` and `start` cover the
 Host, Web, sidecars and Bridges (`--skip-bridges` leaves Bridges alone) and `start` waits for
-the health checks.
+the health checks. `start` applies `host.json` as it is then: after editing it, stop and start. A file
+that cannot be used is refused with the reason and leaves running services alone.
 
 ```bash
 meiva fleet status
@@ -71,8 +72,8 @@ to update a host.
   underneath a serving process: stage a new release and activate it, which
   restarts the host onto it.
 - **A failed update stays put.** After a failure, read the per-host state the command
-  prints (including whether the host was left quiesced). The repository has no rollback;
-  repair the host by the runbook's manual recovery procedure outside the repository, or fix
+  prints (which release is active, and whether its Host runs, is stopped or was asked to
+  stop). The repository has no rollback; repair the host by the runbook's manual recovery procedure outside the repository, or fix
   the cause in a new commit and run `meiva update --all` again.
 - **Inspect the running implementation first.** A new mechanism cannot protect
   the deployment that introduces it. Respect any explicit CI-only or

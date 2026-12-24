@@ -33,7 +33,7 @@ class UnstartedAgent(BaseModel):
 
 
 class BesideCoreHealth(BaseModel):
-    """The state of everything beside the core. A Host of an older release says nothing of it."""
+    """What a Host says beyond that its core serves. One of an older release may leave some of it out."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -41,6 +41,9 @@ class BesideCoreHealth(BaseModel):
     unstarted_agents: tuple[UnstartedAgent, ...] = ()
     no_agent_database_opens: bool = False
     """The Agents here have databases, and this release opened none of them."""
+    quiescing: bool = False
+    """It was asked to end its turns for a stop or an update, and starts no new ones until it is
+    started again."""
 
     def services_down(self) -> tuple[str, ...]:
         """The side services that do not work now, one line each; the Host goes on trying."""

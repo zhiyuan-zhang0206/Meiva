@@ -285,16 +285,21 @@ or the Bridges included, ends the update here, with nothing stopped or switched.
 refuses a release that `current` or `previous` selects, clears leftover `deploy-staging`
 entries (keeping the uploaded archive), and requires `deploy.min_free_mb` of free disk. It then builds the
 release, checks that the Host bootstrap and Agent registry can be read, and runs
-the staged release's `host preflight` to derive and validate the Host plist.
+the staged release's `host preflight`, which makes the definition of every service from `host.json`
+and checks it. When the Host's own cannot be made, the update ends here.
 Agent provider settings are checked by the Host runtime. An external Agent with
 an unavailable executable, workspace or provider home stays offline and logs the
 cause. Preflight commands have 60 s and uv/pnpm build stages have 1800 s. An
 update is staged and activated by the code `meiva-root` loaded before it, so a new
-safeguard applies from the following update.
+safeguard applies from the following update. The service definitions, the launch scripts in `bin/`
+and the choice of sidecars are the new release's own, made by its code, and apply with it.
 
-Activation drains running turns, switches `current` and reloads the installed
-release LaunchAgents (Agent Host, Web and repo-backed sidecars) on every release,
-including a release with no service source changes. Open tool connections can be
+Activation has the release make its definitions once more, from `host.json` as it is then, and changes
+nothing if the Host's cannot be made, or if a label belongs to a service that is not of this Host home.
+It drains running turns, stops the Host, switches `current` once the Host is gone, removes the services
+`host.json` no longer names, starts the new Host and installs and reloads the others (Web and repo-backed
+sidecars) on every release, including a release with no service source changes. A sidecar or Web whose
+definition cannot be made stays as it is and is listed as degraded. Open tool connections can be
 interrupted and PTY sessions end on update. The update fails only when the Host's
 core does not serve the expected commit on its control port, or when the Agents here have
 databases and the release opens none of them. Everything beside the
@@ -330,51 +335,119 @@ field it does not know, and reports a Host that serves as `unreachable` or faile
 go back to the content of the release before, commit that content again (a revert) and
 update to the new commit.
 
-Manual recovery is an out-of-repo procedure on the failed Host: read
-`state/deploy-runs/<release>.json`, point `current` back at the `previous` release,
-point `<MEIVA_HOME>/harness/current` back at the matching harness release, restore
-`bin/*_entry.py` and the derived Host plist
-(`state/deploy-runs/<previous>.host.plist`) from that release, reload each unit
-with `launchctl bootout` and `bootstrap`, and restart the Host process (a failed
-update can leave the old Host quiesced). Unload and delete the plist of any sidecar
-that the previous release does not contain, or launchd keeps restarting it. A
-schema-changing release needs the
-matching database copy taken before the update; see
-[disaster recovery](data/disaster-recovery.md).
-
-`state/runtime-overrides.sqlite3` needs no copy. A release that knows only version 1 of it refuses to
-start; while the Host is stopped, take it back. That gives up the setting changes that wait for the end
-of a turn, and the older release tells nobody, so list them first:
-
-```bash
-cd <host_home>/state
-sqlite3 -bail -json runtime-overrides.sqlite3 "ATTACH 'host.db' AS h;" "
-SELECT f.alias AS number, c.agent,
-  CASE WHEN NOT json_valid(c.change) THEN 'cannot be read'
-       ELSE coalesce(c.change ->> '$.target', 'its birth settings') END AS changes_to,
-  iif(json_valid(c.change), c.change ->> '$.message', NULL) AS letter,
-  c.refused
-FROM host_runtime_changes c LEFT JOIN h.fleet_aliases f ON f.agent_uuid = c.agent
-ORDER BY f.alias;"
-```
-
-No output means that none waits. One with a reason in `refused` would not have been applied either. Then:
-
-```bash
-sqlite3 -bail runtime-overrides.sqlite3 \
-  "BEGIN IMMEDIATE; DROP TABLE host_runtime_changes; PRAGMA user_version = 1; COMMIT;"
-```
-
-What the Agents run on and their messages stay. The next update migrates the file again.
+Going back to the release from before an update is by hand, and has to be prepared before the update
+([manual recovery](#manual-recovery)).
 
 If stage runs out of space, free space outside the
 release tree and try again.
 
 Merging a PR does not deploy it.
 
+### Manual recovery
+
+This goes back to the release from before an update. No command does it. Before the update, on each Host:
+
+- Note the release that is active: `readlink <host_home>/current`. The `previous` link is no substitute:
+  until an update has switched `current`, it names a release before that one. Without a note, read
+  `state/deploy-runs/<release>.json`: the release to go back to is its `previous` if its `current` is the
+  new release, and its `current` otherwise.
+- Copy `<host_home>/bin/`, `host.json` and the installed definitions of this Host. Labels can be chosen in
+  `host.json`, and a definition of someone else can mention these scripts. This lists the definitions of
+  this Host, by the rule that the root uses:
+
+   ```bash
+   home=$(cd <host_home> && pwd -P); cd ~/Library/LaunchAgents
+   for f in *.plist; do
+     says=$(for key in ProgramArguments.1 ProgramArguments.2 ProgramArguments.3 Label; do
+       plutil -extract $key raw -o - "$f"
+     done 2>/dev/null | tr '\n' ' ')
+     case $says in
+       "$home/bin/node_entry.py --home $home ${f%.plist} ") echo "$f" ;;
+       "$home/bin/web_entry.py --home $home ${f%.plist} ") echo "$f" ;;
+     esac
+   done
+   ```
+
+- Before a release that changes a schema, take the matching database copy
+  ([disaster recovery](data/disaster-recovery.md)). `state/runtime-overrides.sqlite3` needs none.
+
+To go back, on each Host in this order:
+
+1. `meiva stop --force`: a failed update can leave some services of either release running. Go on only when
+   it has stopped them all.
+2. If the release to go back to is from before
+   [releases make their own services](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md):
+   it starts what is installed, and that is by now what the newer release made. Remove the definitions that
+   the command above lists now, and no others. Then put the copies of the definitions, of
+   `<host_home>/bin/` and of `host.json` back.
+3. If it is from before
+   [one waiting change per Agent](../decisions/agents/graph/2026-12-24-one-waiting-change-per-agent.md):
+   it refuses version 2 of `state/runtime-overrides.sqlite3`. Taking the file back to version 1 gives up
+   the setting changes that wait for the end of a turn, and the older release tells nobody, so list them
+   first:
+
+   ```bash
+   cd <host_home>/state
+   sqlite3 -bail -json runtime-overrides.sqlite3 "ATTACH 'host.db' AS h;" "
+   SELECT f.alias AS number, c.agent,
+     CASE WHEN NOT json_valid(c.change) THEN 'cannot be read'
+          ELSE coalesce(c.change ->> '$.target', 'its birth settings') END AS changes_to,
+     iif(json_valid(c.change), c.change ->> '$.message', NULL) AS letter,
+     c.refused
+   FROM host_runtime_changes c LEFT JOIN h.fleet_aliases f ON f.agent_uuid = c.agent
+   ORDER BY f.alias;"
+   ```
+
+   No output means that none waits. One with a reason in `refused` would not have been applied either. Then:
+
+   ```bash
+   sqlite3 -bail runtime-overrides.sqlite3 \
+     "BEGIN IMMEDIATE; DROP TABLE host_runtime_changes; PRAGMA user_version = 1; COMMIT;"
+   ```
+
+   "no such table" from either means that the file is still at version 1 and nothing is to be done. What the
+   Agents run on and their messages stay, and the next update migrates the file again.
+4. If the update changed another schema, put the database copy back.
+5. Point `<host_home>/current` at the release to go back to, if it is not there still, and
+   `<MEIVA_HOME>/harness/current` at the matching harness release.
+6. Restart the root from it: `launchctl kickstart -k gui/<uid>/meiva.root.<node>`. A release from
+   before the decision in step 2 can be started by its own root only; a newer one refuses and changes
+   nothing.
+7. In every `meiva.bridge.*` plist, point the interpreter back at
+   `<MEIVA_HOME>/bridge/releases/<that release>/.venv/bin/python`, then `launchctl bootout` and `bootstrap`
+   it. Only an update does this by itself, and a Bridge cannot talk to a Host of another release.
+8. `meiva start` with the CLI of that release. If the release makes its own services, this installs its
+   definitions and launch scripts and removes the sidecars it does not contain.
+
 Use `meiva stop` to stop the local host, sidecars, web, and optional bridges
 via `meiva-root` while keeping `meiva-root` running. `meiva start` starts them
 back through `meiva-root` and verifies health endpoints.
+
+### Changing `host.json`
+
+Edit the file, then run `meiva stop` and `meiva start`. Every start has the active release make the
+service definitions from `host.json` as it is then
+([why](../decisions/runtime/hosts/2026-12-25-the-release-that-runs-makes-its-services.md)).
+
+- A file that cannot be read, or that gives no Host that could run, fails the start with the reason.
+  It names the fields and what is wrong with them, never their values. Services that run go on as they
+  are, and `meiva stop` and `meiva fleet status` still work.
+- `meiva start` leaves a running service alone. If one runs with other settings than `host.json` has
+  now or from another release than the active one, or the Host was already asked to stop, the start
+  changes nothing, names it and asks for `meiva stop` first. After an update that was interrupted,
+  `meiva stop` and `meiva start` therefore lead to the active release.
+- Do not edit the file while a start or an update runs. An update that finds an edit before it stops
+  anything goes no further. After the Host has started, an edit since the beginning fails the update or
+  the start, because the Host may have read something else than its services were made from. `meiva stop`
+  and `meiva start` apply the file as it is then.
+- A stop, a start and an update touch only services whose installed definition runs a launch script of
+  this Host home. A label in `host.json` that any other service has is refused. Without
+  `deploy.web_label`, the web server is the one of this Host home that is installed as
+  `meiva.web.<node>`, if there is one.
+- `deploy.root_port`, `peer.host` and `deploy.env` also belong to the root itself, whose own definition
+  only `meiva root install` writes: run that too after changing one of them.
+- After a reboot launchd loads the installed definitions, so an edit without a stop and a start does
+  not reach them.
 
 ### Installing Meiva Harness locally
 
@@ -686,8 +759,7 @@ and arguments, and `deploy_tools status` prints current and previous releases.
 `meiva stop` stops the local host, sidecars, web, and optional bridges through
 `meiva-root` while keeping `meiva-root` alive; `meiva start` starts them back
 through `meiva-root` and verifies health. A failed update stops where it is and leaves the host on
-the release it reached; the repository has no rollback (manual recovery is in
-[Updating a networked cluster](#updating-a-networked-cluster)).
+the release it reached; the repository has no rollback ([manual recovery](#manual-recovery)).
 
 There is no local branch-preview controller: validate a branch with CI and the
 throwaway test clusters.

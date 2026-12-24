@@ -1,0 +1,6 @@
+exports = ["service_fixture.py", "unit_fixture.py"]
+
+[uses]
+"test_activation.py" = ["service_fixture.py", "unit_fixture.py"]
+"test_pools_and_unit_specs.py" = ["unit_fixture.py"]
+"test_updater_units.py" = ["service_fixture.py", "unit_fixture.py"]

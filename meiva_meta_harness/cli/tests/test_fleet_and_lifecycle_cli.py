@@ -317,6 +317,9 @@ def test_root_install_defaults_to_the_selected_release_interpreter(
 ) -> None:
     rt, host_home = _setup_runtime(command_runtime, tmp_path)
     commands = FakeCommands()
+    commands.on(
+        ("launchctl", "print"), Reply("Could not find service", returncode=113), repeat=True
+    )
     commands.on("launchctl", Reply(), repeat=True)
     rt = replace(
         rt,

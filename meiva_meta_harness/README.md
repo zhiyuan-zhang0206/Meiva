@@ -17,7 +17,8 @@ same events and verify terminal evidence against provider records.
 
 For source development, `python -m meiva_meta_harness.deploy_tools.composition.host_runtime`
 starts the Host, `python -m meiva_meta_harness.cli` starts the user CLI and
-`python -m meiva_meta_harness.deploy_tools host preflight` is the check staging runs inside a new release.
+`python -m meiva_meta_harness.deploy_tools host preflight` has a release make and check the
+definitions of its services from `host.json`; `meiva-root` runs it in staging, activation and every start.
 The source installation contains both applications. The Host launches Meiva
 Harness through the JSONL process boundary.
 

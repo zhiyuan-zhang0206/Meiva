@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import re
 import stat
@@ -32,8 +31,9 @@ from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
 from meiva_meta_harness.agent_host.invocation.hosted.rows import ENTRY_HARNESS, Runner
 from meiva_meta_harness.host_deploy import LocalDeployConfig
+from meiva_meta_harness.host_deploy.config import rule
 
-from .host_json import host_json_document
+from .host_json import host_json_document, host_json_model
 from .registry_store import (
     StoredRegistry,
     read_stored_registry,
@@ -189,7 +189,7 @@ class NodeConfig(StrictJSON):
     @classmethod
     def _validate_meiva_harness_executable(cls, value: Path | None) -> Path | None:
         if value is not None and not value.is_absolute():
-            raise ValueError("Meiva Harness executable must be an absolute path")
+            raise rule("must be an absolute path")
         return value
 
     @field_validator("credentials_file")
@@ -284,7 +284,7 @@ def read_bootstrap_config(path: Path, *, home: Path) -> NodeConfig:
     raw = read_host_json(path, home=home)
     document = host_json_document(raw, home=home)
     _ = document.pop("peer", None)
-    return NodeConfig.model_validate_json(json.dumps(document))
+    return host_json_model(NodeConfig, document, path=path)
 
 
 def read_config(path: Path, *, home: Path) -> HostConfig:

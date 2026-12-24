@@ -80,3 +80,6 @@ consumers translate rather than duplicate.
   it ships before any release that writes it.
 - The exec child gets its settings resolved in its request file. Its pydantic-free constraint
   then holds by construction instead of through the lite boot machinery.
+
+Later: [a start applies `host.json`](2026-12-25-the-release-that-runs-makes-its-services.md), so going back
+a release makes its own units again.

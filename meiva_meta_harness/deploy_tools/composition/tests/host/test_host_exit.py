@@ -109,7 +109,7 @@ def test_a_config_that_is_not_json_is_refused_without_quoting_it(home: Path) -> 
     _ = config.write_text("{sk-misplaced-key", encoding="utf-8")
     config.chmod(0o600)
     line = _start(home)
-    assert "Invalid JSON" in line and f"in {config}" in line
+    assert f"{config} is not valid: the document: Invalid JSON" in line
     assert "sk-misplaced-key" not in line
 
 

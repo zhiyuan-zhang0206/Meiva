@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import plistlib
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -107,3 +108,23 @@ def test_host_stage_removes_a_release_that_fails_preflight(tmp_path: Path) -> No
 
     assert not (config.host_home / "releases" / "rel-bad").exists()
     assert not (config.host_home / "current").exists()
+
+
+@pytest.mark.parametrize("ours", [False, True])
+def test_the_web_server_is_built_for_the_one_this_host_has_installed(
+    tmp_path: Path, ours: bool
+) -> None:
+    config = _config(tmp_path)
+    script = f"{config.host_home}/bin/web_entry.py" if ours else "/other/bin/web_entry.py"
+    arguments = ["/old/interpreter", script, "--home", str(config.host_home)]
+    config.agents_dir.mkdir(parents=True)
+    _ = (config.agents_dir / "meiva.web.test.plist").write_bytes(
+        plistlib.dumps({"Label": "meiva.web.test", "ProgramArguments": arguments})
+    )
+    build = default_stage_steps().stage_web_pools
+    if ours:
+        # As far as it gets without Node in `host.json`.
+        with pytest.raises(ValueError, match="web deployment requires node_bin and pnpm_bin"):
+            build(_source(tmp_path), config, _Build())
+    else:
+        build(_source(tmp_path), config, _Build())

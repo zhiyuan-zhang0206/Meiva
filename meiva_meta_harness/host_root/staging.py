@@ -17,21 +17,21 @@ from meiva_meta_harness.host_deploy import (
     DiskFreeLookup,
     GitSha,
     HostLayout,
+    HostUnits,
     SubprocessRunner,
     default_disk_free_bytes,
+    effective_web_label,
     ensure_disk_headroom,
     ensure_shared_node_modules,
     ensure_web_build,
-    host_plist_path,
     install_unit_venv,
     install_web_output,
     read_symlink_target,
+    render_host_units,
     run_backend_preflight,
     run_harness_preflight,
-    run_host_preflight,
     safe_extract_tar_gz,
     validate_release_id,
-    web_plist_label,
     write_release_entry,
 )
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
@@ -128,10 +128,10 @@ def _default_stage_harness(
 
 
 def _web_enabled(config: RootConfig) -> bool:
-    return (
-        config.deploy.web_label is not None
-        or (config.agents_dir / f"{web_plist_label(config.node)}.plist").is_file()
+    label = effective_web_label(
+        config.deploy, node=config.node, agents_dir=config.agents_dir, home=config.host_home
     )
+    return label is not None
 
 
 def _default_stage_web_pools(
@@ -181,6 +181,17 @@ def _default_stage_web_pools(
     )
 
 
+def render_release_units(config: RootConfig, release_dir: Path, run: SubprocessRunner) -> HostUnits:
+    """The services `release_dir` runs on this host, as it says itself."""
+    return render_host_units(
+        release_dir,
+        homes=ProcessHomes(config.user_home, config.host_home, config.meiva_home),
+        path_env=config.deploy.extra_path,
+        network=config.deploy.env,
+        run_subprocess=run,
+    )
+
+
 def _default_stage_host(
     source_root: Path,
     release_id: str,
@@ -221,17 +232,7 @@ def _default_stage_host(
             run_subprocess=run,
             network=config.deploy.env,
         )
-        run_host_preflight(
-            venv_python=venv_python,
-            release_dir=release_dir,
-            home=config.host_home,
-            user_home=config.user_home,
-            meiva_home=preflight_home,
-            out=host_plist_path(layout, release_id),
-            path_env=config.deploy.extra_path,
-            run_subprocess=run,
-            network=config.deploy.env,
-        )
+        _ = render_release_units(config, release_dir, run)
     except Exception:
         shutil.rmtree(release_dir, ignore_errors=True)
         raise
@@ -336,5 +337,6 @@ __all__ = [
     "WebPoolStageFn",
     "default_stage_steps",
     "extract_release_archive",
+    "render_release_units",
     "stage_release",
 ]

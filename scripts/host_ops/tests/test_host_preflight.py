@@ -1,4 +1,4 @@
-"""Prepare's `host preflight` renders every unit from the typed deploy owner and validates it."""
+"""`host preflight` makes the unit of every service from `host.json` and checks it."""
 
 from __future__ import annotations
 
@@ -80,10 +80,11 @@ def test_host_preflight_renders_the_host_plist_from_the_typed_deploy_owner(tmp_p
     home, user_home = tmp_path / "host", tmp_path / "user"
     home.mkdir()
     _write_config(home, _deploy(tmp_path), credentials_file=None)
-    out = tmp_path / "staged.plist"
-    report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
-    assert report["units"] == ["host", "browser", "computer-mcp", "mcp-daemon", "pty-sessions"]
-    parsed = _OBJ.validate_python(plistlib.loads(out.read_bytes()))
+    made = run_host_preflight(home, user_home=user_home, uid=os.geteuid())
+    kinds = [unit.kind for unit in made.units]
+    assert kinds == ["host", "browser", "computer-mcp", "mcp-daemon", "pty-sessions"]
+    assert set(made.launchers) == {"node_entry.py", "web_entry.py"} and made.problems == {}
+    parsed = _OBJ.validate_python(plistlib.loads(made.units[0].plist.encode()))
     assert parsed["Label"] == _HOST
     assert (parsed["KeepAlive"], parsed["RunAtLoad"], parsed["ThrottleInterval"]) == (
         True,
@@ -122,7 +123,7 @@ def test_host_preflight_renders_the_host_plist_from_the_typed_deploy_owner(tmp_p
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="'agents' is not a node bootstrap field"):
-        _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+        _ = run_host_preflight(home, user_home=user_home, uid=os.geteuid())
 
 
 def test_host_preflight_requires_credentials_file_and_renders_conditional_switch(
@@ -131,13 +132,12 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
     home, user_home = tmp_path / "host", tmp_path / "user"
     home.mkdir()
     _write_config(home, _deploy(tmp_path, embedding=True))
-    out = tmp_path / "staged.plist"
     with pytest.raises(ValueError, match=r"credentials file named by host\.json does not exist"):
-        _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+        _ = run_host_preflight(home, user_home=user_home, uid=os.geteuid())
 
     _credentials(home, text="GEMINI_API_KEY=secret\n")
-    report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
-    assert report["units"] == [
+    made = run_host_preflight(home, user_home=user_home, uid=os.geteuid())
+    assert [unit.kind for unit in made.units] == [
         "host",
         "browser",
         "computer-mcp",
@@ -169,9 +169,19 @@ def test_host_preflight_rejects_a_missing_interpreter(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="not an executable file"):
-        _ = run_host_preflight(
-            home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()
-        )
+        _ = run_host_preflight(home, user_home=user_home, uid=os.geteuid())
+
+
+def test_a_service_beside_the_host_that_cannot_run_is_named_and_the_others_are_made(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "host"
+    home.mkdir()
+    _write_config(home, _deploy(tmp_path, embedding=True), credentials_file=None)
+    made = run_host_preflight(home, user_home=tmp_path / "user", uid=os.geteuid())
+    assert "host" in [unit.kind for unit in made.units]
+    (line,) = made.problem_lines()
+    assert line.startswith("memory-indexer: ") and "requires host.json credentials_file" in line
 
 
 def _program_arguments_for_test(raw: bytes) -> list[str]:

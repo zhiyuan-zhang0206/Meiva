@@ -194,7 +194,8 @@ class _SlowExitLaunchd:
         del cwd, operation
         match list(args)[:2]:
             case ["launchctl", "print"]:
-                return 0, "\tstate = running\n\tpid = 7\n"
+                gone = self.booted_out and self.polls_until_exit <= 0
+                return (113, "") if gone else (0, "\tstate = running\n\tpid = 7\n")
             case ["launchctl", "bootout"]:
                 self.booted_out = True
             case ["kill", "-0"]:

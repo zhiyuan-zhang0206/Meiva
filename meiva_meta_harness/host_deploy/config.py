@@ -2,9 +2,17 @@ from __future__ import annotations
 
 from ipaddress import ip_address, ip_network
 from pathlib import Path
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, LiteralString, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from base.api_contracts.host.root import DEFAULT_ROOT_PORT
 from base.host.env.credential_contract import CREDENTIAL_NAMES
@@ -23,9 +31,29 @@ DEFAULT_WEB_PORT: Final[int] = 8290
 DEFAULT_EMBED_TIMEOUT_S: Final[float] = 60.0
 
 
-def _require_abs_path(value: Path | None, *, field_name: str) -> Path | None:
+_RULE: Final = "rule"
+# Those whose text says no more than a fixed sentence and a position.
+_TOLD_IN_FULL: Final = frozenset({_RULE, "json_invalid"})
+
+
+def rule(text: LiteralString) -> PydanticCustomError:
+    """What a validator raises for a rule of ours: a fixed text, which cannot hold the value."""
+    return PydanticCustomError(_RULE, text)
+
+
+def refused_fields(error: ValidationError) -> str:
+    """The fields that were refused and why, on one line and without what they held: a proxy address
+    may carry a password, and this is shown, logged and sent to other hosts."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in one['loc']) or 'the document'}: "
+        + (one["msg"] if one["type"] in _TOLD_IN_FULL else one["type"])
+        for one in error.errors(include_url=False, include_context=False, include_input=False)
+    )
+
+
+def _require_abs_path(value: Path | None) -> Path | None:
     if value is not None and not value.is_absolute():
-        raise ValueError(f"{field_name} must be an absolute path: {value}")
+        raise rule("must be an absolute path")
     return value
 
 
@@ -58,12 +86,12 @@ class HostUnitConfig(_Strict):
     @field_validator("browser_session_db", "browser_tls_cert_file", "browser_tls_key_file")
     @classmethod
     def _validate_paths(cls, value: Path | None) -> Path | None:
-        return _require_abs_path(value, field_name="host unit path")
+        return _require_abs_path(value)
 
     @model_validator(mode="after")
     def _validate_tls_pair(self) -> Self:
         if (self.browser_tls_cert_file is None) != (self.browser_tls_key_file is None):
-            raise ValueError("browser_tls_cert_file and browser_tls_key_file must be set together")
+            raise rule("browser_tls_cert_file and browser_tls_key_file must be set together")
         return self
 
 
@@ -75,7 +103,7 @@ class SidecarDeployConfig(_Strict):
     @field_validator("python_bin")
     @classmethod
     def _validate_python(cls, value: Path | None) -> Path | None:
-        return _require_abs_path(value, field_name="sidecar python_bin")
+        return _require_abs_path(value)
 
 
 class MemoryIndexerSidecarConfig(SidecarDeployConfig):
@@ -88,7 +116,7 @@ class MemoryIndexerSidecarConfig(SidecarDeployConfig):
     @field_validator("memory_dir")
     @classmethod
     def _validate_memory_dir(cls, value: Path) -> Path:
-        _ = _require_abs_path(value, field_name="memory-indexer memory_dir")
+        _ = _require_abs_path(value)
         return value
 
 
@@ -104,7 +132,7 @@ class MemorySearchSidecarConfig(SidecarDeployConfig):
     @field_validator("data_dir")
     @classmethod
     def _validate_data_dir(cls, value: Path) -> Path:
-        _ = _require_abs_path(value, field_name="memory-search data_dir")
+        _ = _require_abs_path(value)
         return value
 
     @field_validator("bind_host")
@@ -131,16 +159,14 @@ class MemorySearchSidecarConfig(SidecarDeployConfig):
             else ip_network(self.protected_peer_network, strict=False)
         )
         if not admits_plaintext_peer(address, network):
-            raise ValueError(
-                "memory-search bind_host must be loopback or inside protected_peer_network"
-            )
+            raise rule("memory-search bind_host must be loopback or inside protected_peer_network")
         effective = (
             address.ipv4_mapped
             if address.version == 6 and address.ipv4_mapped is not None
             else address
         )
         if not effective.is_loopback and not self.require_auth:
-            raise ValueError("non-loopback memory-search sidecar must set require_auth=True")
+            raise rule("non-loopback memory-search sidecar must set require_auth=True")
         return self
 
 
@@ -197,21 +223,20 @@ class LocalDeployConfig(BaseModel):
     @field_validator("python_bin", "uv_bin")
     @classmethod
     def _validate_required_bin(cls, value: Path) -> Path:
-        if not value.is_absolute():
-            raise ValueError(f"Executable path must be absolute: {value}")
+        _ = _require_abs_path(value)
         return value
 
     @field_validator("node_bin", "pnpm_bin", "uv_cache_dir", "pnpm_store_path", "meiva_home")
     @classmethod
     def _validate_optional_path(cls, value: Path | None) -> Path | None:
-        return _require_abs_path(value, field_name="deploy path")
+        return _require_abs_path(value)
 
     @field_validator("extra_path")
     @classmethod
     def _validate_extra_path(cls, value: str) -> str:
         parts = value.split(":")
         if any(not part or not Path(part).is_absolute() for part in parts):
-            raise ValueError(f"extra_path entries must be absolute paths: {value!r}")
+            raise rule("extra_path entries must be absolute paths")
         return value
 
     @field_validator("env")
@@ -220,22 +245,22 @@ class LocalDeployConfig(BaseModel):
         for key, raw in value.items():
             if key not in NETWORK_PROXY_KEYS:
                 if key in CREDENTIAL_NAMES:
-                    raise ValueError("deploy.env must not carry a credential name")
-                raise ValueError(f"deploy.env only accepts network proxy keys, got {key!r}")
+                    raise rule("deploy.env must not carry a credential name")
+                raise rule("deploy.env only accepts network proxy keys")
             if not raw.strip() or raw != raw.strip() or "\n" in raw or "\r" in raw:
-                raise ValueError(f"deploy.env[{key!r}] must be a non-empty single-line string")
+                raise rule("every value in deploy.env must be a non-empty single-line string")
         return value
 
     @model_validator(mode="after")
     def _validate_web_tools(self) -> Self:
         if self.web_label is not None and (self.node_bin is None or self.pnpm_bin is None):
-            raise ValueError("web_label requires node_bin and pnpm_bin")
+            raise rule("web_label requires node_bin and pnpm_bin")
         return self
 
     @model_validator(mode="after")
     def _validate_root_port(self) -> Self:
         if self.root_port in (self.browser_port, self.web_port):
-            raise ValueError("root_port must be distinct from browser_port and web_port")
+            raise rule("root_port must be distinct from browser_port and web_port")
         return self
 
     def meiva_home_for(self, *, user_home: Path) -> Path:
