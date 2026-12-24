@@ -27,21 +27,25 @@ indicators or warning/accent colors in the dock bar):
 2. **Steps** (`ListChecks`) — always shows `Steps <done>/<total>` in both
    collapsed and expanded states. The multi-line objective renders above the
    steps list with no `"Goal"` prefix, full wrapping, and compact padding.
-3. **Background** (`SquareTerminal` and `Clock`, each with its count) — the
-   background shells and the schedules of the Agent and of everything below it,
-   in two sections; what a descendant started is grouped under its name. A shell
-   row shows the command, its shell session or harness, and the elapsed time,
-   with the same in full on a hover card. A schedule row shows the name, the
-   harness that set it, the frequency and the next launch; its tooltip adds the
-   trigger and the machine.
+3. **Background Shells** (`SquareTerminal`) — a shell row shows the command, its
+   shell session or harness, and the elapsed time, with the same in full on a
+   hover card.
 4. **Descendants** (`Bot`) — the tree of active descendants
    (`components/agents/descendant-tree.tsx`), with the sidebar's rows.
+5. **Schedules** (`Clock`) — a schedule row shows the name, the harness that set
+   it, the frequency and the next launch; its tooltip adds the trigger and the
+   machine.
 
-Each activity tab is there only while it has something to show. This is the one
+The three activity tabs take their icon, name and order from the sidebar row's
+icons (`AGENT_ACTIVITIES`), show an icon and a count, and are there only while
+they have something to show. Shells and schedules cover the Agent and everything
+below it; what a descendant started is grouped under its name. This is the one
 place that lists an Agent's activity: the sidebar's activity icons, and those of
-a row in the tree, select that Agent and open the dock on the matching section.
+a row in the tree, select that Agent and open the dock on the matching tab. A
+dock narrower than 28rem drops the other tabs' names too, so that all tabs fit
+on one line, and puts the question actions on a line of their own above them.
 
-5. **Pending** (`MessageSquareMore`, never `Clock`) — always last and hidden
+6. **Pending** (`MessageSquareMore`, never `Clock`) — always last and hidden
    when 0; read-only list preserving quote previews, file chips, and host image
    thumbnails with no Cancel button. A message that newly joins the queue
    opens a collapsed dock on `Pending`. Messages already queued when the

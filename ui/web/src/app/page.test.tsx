@@ -266,12 +266,12 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
 
   const view = wrap(<HomePageView {...props} selectedAddress={101} continuation={agentA} />);
   expect(screen.getAllByTestId("composer-dock")).toHaveLength(1);
-  expect(screen.getByTestId("dock-tab-background")).toBeTruthy();
+  expect(screen.getByTestId("dock-tab-shells")).toBeTruthy();
   expect(screen.getByTestId("dock-tab-descendants")).toBeTruthy();
 
   view.rerender(<HomePageView {...props} selectedAddress={202} continuation={agentBBase} />);
   expect(screen.getAllByTestId("composer-dock")).toHaveLength(1);
-  expect(screen.queryByTestId("dock-tab-background")).toBeNull();
+  expect(screen.queryByTestId("dock-tab-shells")).toBeNull();
   expect(screen.queryByTestId("dock-tab-descendants")).toBeNull();
   expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
 });

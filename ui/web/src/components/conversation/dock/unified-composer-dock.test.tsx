@@ -169,7 +169,7 @@ describe("UnifiedComposerDock", () => {
     expect(onSelectAgent).toHaveBeenCalledWith(CHILD_AGENT);
   });
 
-  it("shows an Agent's schedules when it has nothing else in the background, and opens on them when asked", () => {
+  it("shows an Agent's schedules when it has no other activity, and opens on them when asked", () => {
     const onFocusSettled = vi.fn();
     renderDock({
       pendingMessages: [makePending({ id: 1, content: "follow up" })],
@@ -182,8 +182,8 @@ describe("UnifiedComposerDock", () => {
       onFocusSettled,
     });
 
-    expect(screen.getByTestId("dock-tab-background").getAttribute("aria-label")).toBe("1 active schedule");
-    expect(screen.getByTestId("dock-tab-background").getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("dock-tab-schedules").getAttribute("aria-label")).toBe("1 active schedule");
+    expect(screen.getByTestId("dock-tab-schedules").getAttribute("aria-selected")).toBe("true");
     const section = screen.getByRole("region", { name: "Schedules" });
     expect(within(section).getByText("Nightly report")).toBeTruthy();
     expect(document.activeElement).toBe(section);
@@ -208,7 +208,7 @@ describe("UnifiedComposerDock", () => {
     const view = renderWithProviders(<Parent />, { wallNow: () => WALL_NOW });
     view.rerender(<Parent schedules={[schedule]} />);
 
-    expect(screen.getByTestId("dock-tab-background").getAttribute("aria-selected")).toBe("false");
+    expect(screen.getByTestId("dock-tab-schedules").getAttribute("aria-selected")).toBe("false");
     expect(screen.queryByRole("region", { name: "Schedules" })).toBeNull();
   });
 
@@ -295,7 +295,7 @@ describe("UnifiedComposerDock", () => {
   it("marks no tab selected while the dock is collapsed and only the open panel's tab while expanded", () => {
     renderDock({ shells: [makeShell(1)], pendingMessages: [makePending({ id: 1, content: "follow up" })] });
     const dock = screen.getByTestId("composer-dock");
-    const running = screen.getByTestId("dock-tab-background");
+    const running = screen.getByTestId("dock-tab-shells");
     const pending = screen.getByTestId("dock-tab-pending");
     const selectedTabs = () => within(dock).getAllByRole("tab").filter((tab) => tab.getAttribute("aria-selected") === "true");
     const pills = () => within(dock).getAllByRole("tab").filter((tab) => tab.classList.contains("bg-accent"));

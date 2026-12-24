@@ -17,7 +17,8 @@ neighbor or Shared context. The sidebar stays open.
 Opening a file or restoring a file from browser history selects the file view.
 Opening the same file again performs the same action when Inspector is showing.
 The history entry retains the conversation that was presented when the file
-opened. An activity shortcut opens Inspector and focuses the matching section.
+opened. An activity shortcut closes what covers the conversation and opens the
+composer dock on the matching tab.
 
 The reading area, title bar and separate question queue are described in
 [shared user context](../shared-context.md). The file address is documented in

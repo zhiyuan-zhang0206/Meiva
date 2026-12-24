@@ -8,7 +8,7 @@ import { DescendantTree } from "@/components/agents/descendant-tree";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
-import { descendantName, ownedBy, type DescendantNode } from "@/lib/agents/descendants";
+import { descendantName, type DescendantNode } from "@/lib/agents/descendants";
 import type { AgentUuid, LiveSchedule, LiveShell } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatScheduleFrequency, scheduleTriggerLabel } from "@/lib/format/schedule";
@@ -32,32 +32,34 @@ function scheduleKey(schedule: LiveSchedule, index: number): string {
   return schedule.source === "harness" ? `harness:${schedule.external_id ?? index}` : `platform:${schedule.id ?? index}`;
 }
 
-/** What each Agent below started, each group under the name of the one that did. */
-export function descendantActivity(descendants: readonly DescendantNode[]) {
-  const shells = ownedBy(descendants, (node) => node.shells);
-  const schedules = ownedBy(descendants, (node) => node.schedules);
-  return {
-    shells,
-    schedules,
-    shellCount: shells.reduce((sum, group) => sum + group.items.length, 0),
-    scheduleCount: schedules.reduce((sum, group) => sum + group.items.length, 0),
-  };
+/** What one Agent below started. */
+export interface OwnedActivity<T> {
+  readonly owner: DescendantNode;
+  readonly items: readonly T[];
 }
 
-function DockSection({ section, title, count, children }: {
-  section: ActivitySection;
-  title: string;
+/** An Agent's own items and those of everything below it. */
+export function activityCount(own: readonly unknown[], below: readonly OwnedActivity<unknown>[]): number {
+  return below.reduce((sum, group) => sum + group.items.length, own.length);
+}
+
+function ActivityPanel({ activity, count, ref, children }: {
+  activity: ActivitySection;
   count: number;
+  ref?: Ref<HTMLElement>;
   children: ReactNode;
 }) {
+  const { title } = AGENT_ACTIVITIES[activity];
   return (
-    <section aria-label={title} data-activity-section={section} tabIndex={-1} className="pb-1 outline-none">
-      <div className={cn("items-center justify-between gap-2 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground", FLEX)}>
-        <span>{title}</span>
-        <span className="tabular-nums">{count}</span>
-      </div>
-      {children}
-    </section>
+    <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
+      <section ref={ref} data-testid={`dock-panel-${activity}`} aria-label={title} tabIndex={-1} className="pb-1 outline-none">
+        <div className={cn("items-center justify-between gap-2 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground", FLEX)}>
+          <span>{title}</span>
+          <span className="tabular-nums">{count}</span>
+        </div>
+        {children}
+      </section>
+    </ScrollArea>
   );
 }
 
@@ -138,23 +140,35 @@ function ScheduleRow({ schedule }: { schedule: PlacedSchedule }) {
   );
 }
 
-/** The background shells and schedules of an Agent and of everything below it. */
-export function BackgroundDockPanel({ shells, schedules, machine, harness, descendants, ref }: {
+/** The background shells of an Agent and of everything below it. */
+export function ShellsDockPanel({ shells, below, ref }: {
   shells: readonly LiveShell[];
+  below: readonly OwnedActivity<LiveShell>[];
+  ref?: Ref<HTMLElement>;
+}) {
+  const list = (owned: readonly LiveShell[]) => (
+    <ul className="px-3">{owned.map((task) => <ShellRow key={task.task_id} task={task} />)}</ul>
+  );
+  return (
+    <ActivityPanel ref={ref} activity="shells" count={activityCount(shells, below)}>
+      <AgentHoverGroup>
+        {shells.length > 0 && list(shells)}
+        {below.map(({ owner, items }) => <OwnerGroup key={owner.key} owner={owner}>{list(items)}</OwnerGroup>)}
+      </AgentHoverGroup>
+    </ActivityPanel>
+  );
+}
+
+/** The schedules of an Agent and of everything below it. */
+export function SchedulesDockPanel({ schedules, machine, harness, below, ref }: {
   schedules: readonly LiveSchedule[];
   /** Where the Agent's own schedules run. */
   machine?: string;
   harness?: string;
-  descendants: readonly DescendantNode[];
-  ref?: Ref<HTMLDivElement>;
+  below: readonly OwnedActivity<LiveSchedule>[];
+  ref?: Ref<HTMLElement>;
 }) {
-  const below = descendantActivity(descendants);
-  const shellCount = shells.length + below.shellCount;
-  const scheduleCount = schedules.length + below.scheduleCount;
-  const shellList = (owned: readonly LiveShell[]) => (
-    <ul className="px-3">{owned.map((task) => <ShellRow key={task.task_id} task={task} />)}</ul>
-  );
-  const scheduleList = (owned: readonly LiveSchedule[], on?: string, by?: string) => (
+  const list = (owned: readonly LiveSchedule[], on?: string, by?: string) => (
     <ul className="px-3">
       {owned.map((schedule, index) => (
         <ScheduleRow key={scheduleKey(schedule, index)} schedule={{ ...schedule, machine: on, harness: by }} />
@@ -162,30 +176,12 @@ export function BackgroundDockPanel({ shells, schedules, machine, harness, desce
     </ul>
   );
   return (
-    <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
-      <div ref={ref} data-testid="dock-panel-background" className="divide-y divide-border/40">
-        {shellCount > 0 && (
-          <DockSection section="shells" title={AGENT_ACTIVITIES.shells.title} count={shellCount}>
-            <AgentHoverGroup>
-              {shells.length > 0 && shellList(shells)}
-              {below.shells.map(({ owner, items }) => (
-                <OwnerGroup key={owner.key} owner={owner}>{shellList(items)}</OwnerGroup>
-              ))}
-            </AgentHoverGroup>
-          </DockSection>
-        )}
-        {scheduleCount > 0 && (
-          <DockSection section="schedules" title={AGENT_ACTIVITIES.schedules.title} count={scheduleCount}>
-            {schedules.length > 0 && scheduleList(schedules, machine, harness)}
-            {below.schedules.map(({ owner, items }) => (
-              <OwnerGroup key={owner.key} owner={owner}>
-                {scheduleList(items, owner.node ?? machine, owner.harness)}
-              </OwnerGroup>
-            ))}
-          </DockSection>
-        )}
-      </div>
-    </ScrollArea>
+    <ActivityPanel ref={ref} activity="schedules" count={activityCount(schedules, below)}>
+      {schedules.length > 0 && list(schedules, machine, harness)}
+      {below.map(({ owner, items }) => (
+        <OwnerGroup key={owner.key} owner={owner}>{list(items, owner.node ?? machine, owner.harness)}</OwnerGroup>
+      ))}
+    </ActivityPanel>
   );
 }
 
@@ -194,18 +190,14 @@ export function DescendantsDockPanel({ descendants, total, onSelectAgent, onShow
   total: number;
   onSelectAgent?: (agent: AgentUuid) => void;
   onShowActivity?: (agent: AgentUuid, section: ActivitySection) => void;
-  ref?: Ref<HTMLDivElement>;
+  ref?: Ref<HTMLElement>;
 }) {
   return (
-    <ScrollArea viewportClassName={DOCK_BODY_MAX_HEIGHT_CLASS}>
-      <div ref={ref} data-testid="dock-panel-descendants">
-        <DockSection section="descendants" title={AGENT_ACTIVITIES.descendants.title} count={total}>
-          {/* The tree's names and right column line up with the header above. */}
-          <div className="px-0.5">
-            <DescendantTree nodes={descendants} total={total} onSelect={onSelectAgent} onInspect={onShowActivity} />
-          </div>
-        </DockSection>
+    <ActivityPanel ref={ref} activity="descendants" count={total}>
+      {/* The tree's names and right column line up with the header above. */}
+      <div className="px-0.5">
+        <DescendantTree nodes={descendants} total={total} onSelect={onSelectAgent} onInspect={onShowActivity} />
       </div>
-    </ScrollArea>
+    </ActivityPanel>
   );
 }

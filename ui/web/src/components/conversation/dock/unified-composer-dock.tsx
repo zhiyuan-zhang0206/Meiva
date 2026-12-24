@@ -10,8 +10,7 @@ import {
   type QuestionBatchAnswer,
 } from "@/components/notifications/questions-form";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
-import { flattenDescendants, type DescendantNode } from "@/lib/agents/descendants";
-import { useBrowser } from "@/lib/browser/browser-provider";
+import { flattenDescendants, ownedBy, type DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
@@ -25,7 +24,7 @@ import { FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { useStore, type ActivitySection } from "@/lib/state/store";
 import type { QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
-import { BackgroundDockPanel, DescendantsDockPanel, descendantActivity } from "./activity-panels";
+import { DescendantsDockPanel, SchedulesDockPanel, ShellsDockPanel, activityCount } from "./activity-panels";
 import {
   PendingDockPanel,
   StepsDockPanel,
@@ -34,13 +33,7 @@ import {
 } from "./dock-panels";
 import type { AttachmentReader } from "@/components/content/attachments";
 
-type DockTabId = "questions" | "steps" | "background" | "descendants" | "pending";
-
-const ACTIVITY_TAB: Record<ActivitySection, DockTabId> = {
-  shells: "background",
-  schedules: "background",
-  descendants: "descendants",
-};
+type DockTabId = "questions" | "steps" | ActivitySection | "pending";
 
 const EMPTY_STEPS: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
 const NO_SHELLS: readonly LiveShell[] = [];
@@ -52,22 +45,14 @@ const NO_ANSWER = () => Promise.resolve({ kind: "settled" as const });
 const NO_SETTLED = () => undefined;
 const NO_CHANGED = () => undefined;
 
+// A narrow dock shows every tab as its icon and count, so that all of them fit on one line.
+const TAB_NAME_CLASS = "@max-md:sr-only";
+
 const tabClass = (selected: boolean) => cn(
-  "h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
+  "h-7 shrink-0 items-center gap-1.5 @max-md:gap-1 rounded-md px-1.5 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
   selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
   FLEX,
 );
-
-function ActivityTabCount({ activity, count }: { activity: ActivitySection; count: number }) {
-  if (count === 0) return null;
-  const { Icon } = AGENT_ACTIVITIES[activity];
-  return (
-    <span className={cn("items-center gap-1", FLEX)}>
-      <Icon aria-hidden className="size-3.5 shrink-0" />
-      <span className="tabular-nums">{count}</span>
-    </span>
-  );
-}
 
 export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDisplay> {
   readonly agentId: string | number;
@@ -141,22 +126,25 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     [steps],
   );
   const hasStepsTab = stepCount > 0;
-  const below = useMemo(() => descendantActivity(descendants), [descendants]);
-  const shellCount = shells.length + below.shellCount;
-  const scheduleCount = schedules.length + below.scheduleCount;
+  const shellsBelow = useMemo(() => ownedBy(descendants, (node) => node.shells), [descendants]);
+  const schedulesBelow = useMemo(() => ownedBy(descendants, (node) => node.schedules), [descendants]);
   const activeDescendantCount = useMemo(
     () => Math.max(descendantCount, flattenDescendants(descendants).length),
     [descendantCount, descendants],
   );
-  const hasBackgroundTab = shellCount > 0 || scheduleCount > 0;
-  const hasDescendantsTab = activeDescendantCount > 0;
+  const activityCounts: Record<ActivitySection, number> = {
+    shells: activityCount(shells, shellsBelow),
+    descendants: activeDescendantCount,
+    schedules: activityCount(schedules, schedulesBelow),
+  };
+  // In the order of the sidebar row's icons.
+  const activities = Object.values(AGENT_ACTIVITIES).filter(({ section }) => activityCounts[section] > 0);
   const hasPendingTab = queuedPending.length > 0;
 
   const visibleTabs: DockTabId[] = [];
   if (hasQuestionsTab) visibleTabs.push("questions");
   if (hasStepsTab) visibleTabs.push("steps");
-  if (hasBackgroundTab) visibleTabs.push("background");
-  if (hasDescendantsTab) visibleTabs.push("descendants");
+  visibleTabs.push(...activities.map(({ section }) => section));
   if (hasPendingTab) visibleTabs.push("pending");
 
   const [selectedTab, setSelectedTab] = useState<DockTabId | null>(() => {
@@ -215,30 +203,22 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     }
   }
 
-  const sectionCounts = { shells: shellCount, schedules: scheduleCount, descendants: activeDescendantCount };
-  const sectionToOpen = focusSection && sectionCounts[focusSection] > 0 ? focusSection : null;
+  const sectionToOpen = focusSection && visibleTabs.includes(focusSection) ? focusSection : null;
   const [openedSection, setOpenedSection] = useState<ActivitySection | null>(null);
   if (openedSection !== sectionToOpen) {
     setOpenedSection(sectionToOpen);
     if (sectionToOpen) {
-      setSelectedTab(ACTIVITY_TAB[sectionToOpen]);
+      setSelectedTab(sectionToOpen);
       setExpanded(true);
       setOpenedForPending(false);
     }
   }
-  const { view } = useBrowser();
-  const activityRef = useRef<HTMLDivElement>(null);
+  const activityRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!focusSection) return;
-    const section = openedSection
-      ? activityRef.current?.querySelector<HTMLElement>(`[data-activity-section="${openedSection}"]`)
-      : null;
-    if (section) {
-      section.focus({ preventScroll: true });
-      view.scrollIntoView(section, "start");
-    }
+    if (openedSection) activityRef.current?.focus({ preventScroll: true });
     onFocusSettled?.();
-  }, [focusSection, openedSection, onFocusSettled, view]);
+  }, [focusSection, openedSection, onFocusSettled]);
 
   const [prevTabCount, setPrevTabCount] = useState(visibleTabs.length);
   if (prevTabCount !== visibleTabs.length) {
@@ -313,7 +293,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     >
       <div
         data-testid="composer-dock-card"
-        className={cn("rounded-t-xl border border-b-0 border-border/80 bg-background", OVERFLOW_HIDDEN)}
+        className={cn("@container rounded-t-xl border border-b-0 border-border/80 bg-background", OVERFLOW_HIDDEN)}
       >
         <div
           id={panelId}
@@ -336,15 +316,8 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
           {expanded && activeTab === "steps" && (
             <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={expanded} />
           )}
-          {expanded && activeTab === "background" && (
-            <BackgroundDockPanel
-              ref={activityRef}
-              shells={shells}
-              schedules={schedules}
-              machine={machine}
-              harness={harness}
-              descendants={descendants}
-            />
+          {expanded && activeTab === "shells" && (
+            <ShellsDockPanel ref={activityRef} shells={shells} below={shellsBelow} />
           )}
           {expanded && activeTab === "descendants" && (
             <DescendantsDockPanel
@@ -355,11 +328,20 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
               onShowActivity={onShowActivity}
             />
           )}
+          {expanded && activeTab === "schedules" && (
+            <SchedulesDockPanel
+              ref={activityRef}
+              schedules={schedules}
+              machine={machine}
+              harness={harness}
+              below={schedulesBelow}
+            />
+          )}
           {expanded && activeTab === "pending" && (
             <PendingDockPanel items={queuedPending} host={host} />
           )}
         </div>
-        <div className={cn("min-h-11 items-center gap-0.5 px-1.5 py-1.5", FLEX)}>
+        <div className={cn("min-h-11 items-center gap-0.5 px-1.5 py-1.5 @max-md:flex-wrap", FLEX)}>
           <button
             type="button"
             data-testid="composer-dock-toggle"
@@ -376,11 +358,11 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
           </button>
           <div
             className={cn(
-              "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+              "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-md:flex-1",
               MIN_W_0,
             )}
           >
-            <div role="tablist" aria-label="Agent dock tabs" className={cn("w-max items-center gap-0.5", FLEX)}>
+            <div role="tablist" aria-label="Agent dock tabs" className={cn("w-max items-center gap-0.5 @max-md:gap-0", FLEX)}>
               {hasQuestionsTab && (
                 <button
                   type="button"
@@ -391,7 +373,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   className={tabClass(isSelected("questions"))}
                 >
                   <CircleHelp aria-hidden className="size-3.5 shrink-0" />
-                  <span>Questions</span>
+                  <span className={TAB_NAME_CLASS}>Questions</span>
                   {questions.length > 0 && <span className="tabular-nums">{questions.length}</span>}
                 </button>
               )}
@@ -405,40 +387,25 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   className={tabClass(isSelected("steps"))}
                 >
                   <ListChecks aria-hidden className="size-3.5 shrink-0" />
-                  <span>Steps</span>
+                  <span className={TAB_NAME_CLASS}>Steps</span>
                   <span className="tabular-nums">{`${doneCount}/${stepCount}`}</span>
                 </button>
               )}
-              {hasBackgroundTab && (
+              {activities.map(({ section, label, Icon }) => (
                 <button
+                  key={section}
                   type="button"
                   role="tab"
-                  data-testid="dock-tab-background"
-                  aria-selected={isSelected("background")}
-                  aria-label={[
-                    shellCount > 0 ? AGENT_ACTIVITIES.shells.label(shellCount) : null,
-                    scheduleCount > 0 ? AGENT_ACTIVITIES.schedules.label(scheduleCount) : null,
-                  ].filter(Boolean).join(", ")}
-                  onClick={() => handleSelectTab("background")}
-                  className={tabClass(isSelected("background"))}
+                  data-testid={`dock-tab-${section}`}
+                  aria-selected={isSelected(section)}
+                  aria-label={label(activityCounts[section])}
+                  onClick={() => handleSelectTab(section)}
+                  className={tabClass(isSelected(section))}
                 >
-                  <ActivityTabCount activity="shells" count={shellCount} />
-                  <ActivityTabCount activity="schedules" count={scheduleCount} />
+                  <Icon aria-hidden className="size-3.5 shrink-0" />
+                  <span className="tabular-nums">{activityCounts[section]}</span>
                 </button>
-              )}
-              {hasDescendantsTab && (
-                <button
-                  type="button"
-                  role="tab"
-                  data-testid="dock-tab-descendants"
-                  aria-selected={isSelected("descendants")}
-                  aria-label={AGENT_ACTIVITIES.descendants.label(activeDescendantCount)}
-                  onClick={() => handleSelectTab("descendants")}
-                  className={tabClass(isSelected("descendants"))}
-                >
-                  <ActivityTabCount activity="descendants" count={activeDescendantCount} />
-                </button>
-              )}
+              ))}
               {hasPendingTab && (
                 <button
                   type="button"
@@ -449,14 +416,15 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   className={tabClass(isSelected("pending"))}
                 >
                   <MessageSquareMore aria-hidden className="size-3.5 shrink-0" />
-                  <span>Pending</span>
+                  <span className={TAB_NAME_CLASS}>Pending</span>
                   <span className="tabular-nums">{queuedPending.length}</span>
                 </button>
               )}
             </div>
           </div>
+          {/* A narrow dock has no room beside the tabs: the actions take a line of their own above them. */}
           {showQuestionActions && (
-            <div className={cn("ml-auto shrink-0 items-center gap-1", FLEX)}>
+            <div className={cn("ml-auto shrink-0 items-center gap-1 @max-md:order-first @max-md:w-full @max-md:justify-end", FLEX)}>
               <QuestionBatchActions batch={questionBatch} />
             </div>
           )}
