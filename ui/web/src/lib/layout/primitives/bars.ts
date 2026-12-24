@@ -1,7 +1,14 @@
-export const BAR_HEIGHT_PX = 36;
-export const BAR_HEIGHT_CLASS = "h-9";
+export const BAR_HEIGHT_PX = 44;
 export const BAR_STICKY_TOP_GAP_PX = 8;
-export const BAR_STICKY_TOP_CLASS = "top-[44px]";
+// meiva:note
+// Tailwind reads class names from the source text, so a class cannot be built from the numbers
+// above. The root element publishes them as custom properties and every class reads those.
+export const BAR_SIZE_STYLE = {
+  "--bar-height": `${BAR_HEIGHT_PX}px`,
+  "--bar-clearance": `${BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX}px`,
+};
+export const BAR_HEIGHT_CLASS = "h-[var(--bar-height)]";
+export const BAR_STICKY_TOP_CLASS = "top-[var(--bar-clearance)]";
 export const BAR_STICKY_TOP_MASK_CLASS =
   "before:pointer-events-none before:absolute before:inset-x-0 before:-top-2 before:h-2 before:bg-background";
 export const BAR_DIVIDER_CLASS =

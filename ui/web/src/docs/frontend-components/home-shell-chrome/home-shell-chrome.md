@@ -3,7 +3,7 @@
 ## Column title bars
 
 The three home columns — Agent Tree, Timeline, right panel — each carry a title
-bar `BAR_HEIGHT_PX` (36px) tall that paints `BAR_DIVIDER_CLASS`: a 1px rule inset
+bar `BAR_HEIGHT_PX` (44px) tall that paints `BAR_DIVIDER_CLASS`: a 1px rule inset
 4px from both ends, so the three read as three separate rules on one line rather
 than as one page-wide divider. A bar stays at its column's top while the column's
 content scrolls beneath it: the right panel's bar sits above its reading area
