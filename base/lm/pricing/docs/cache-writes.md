@@ -32,8 +32,8 @@ empty set; if it starts reporting writes anyway, the call is unpriced and the al
 `quote()` returns `Unpriced` instead of a cost for `no_price` (no archive entry),
 `no_cache_write_rate` (a reported class without a rate) and `bad_usage` (counts that contradict each
 other). Readers of a provider's response add `no_usage`, `bad_usage` for a figure that is not a count,
-and `unknown_service` for a Fast call without a receipt. The call is recorded with its tokens and no
-cost, and emits `llm_usage_unpriced` with the model, the cause and a detail: the figures or the fix.
+and `unknown_service` for a Fast call without a receipt. The call is recorded without a cost,
+and with its tokens unless they are what could not be read. It emits `llm_usage_unpriced` with the model, the cause and a detail: the figures or the fix.
 
 ## Anthropic and history
 

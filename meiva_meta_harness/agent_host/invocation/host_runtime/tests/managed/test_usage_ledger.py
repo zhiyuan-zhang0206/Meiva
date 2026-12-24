@@ -29,6 +29,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
+from base.lm.usage.reading import UsageReading
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
@@ -62,10 +63,13 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
     RecordAnalysisKey,
     load_record_analysis,
 )
-from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
+from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import (
+    RecordedCall,
+    RecordHome,
+)
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
-    price_usage_row,
+    price_recorded_call,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
@@ -147,28 +151,24 @@ async def _project(
 
 def _sample_window_rows(prices: PriceBook) -> list[HostUsageRow]:
     return [
-        price_usage_row(
-            call_id="c-30m-sub",
-            turn_inbox_id=1,
-            occurred_at=_NOW - timedelta(minutes=30),
-            source="claude_code",
-            raw_model="claude-sonnet-5-5",
-            calls=1,
-            tokens_in=10_000,
-            tokens_out=1_000,
-            tokens_reasoning=0,
-            cache_read=8_000,
-            cache_write_5m=0,
-            cache_write_1h=0,
-            cache_write_30m=0,
+        price_recorded_call(
+            RecordedCall(
+                "claude_code",
+                "c-30m-sub",
+                _NOW - timedelta(minutes=30),
+                "claude-sonnet-5-5",
+                UsageReading(10_000, 1_000, 0, 8_000),
+            ),
+            fallback_model=None,
+            now=_NOW,
             prices=prices,
         ),
-        price_usage_row(
+        HostUsageRow(
             call_id="c-3h-api",
             turn_inbox_id=2,
             occurred_at=_NOW - timedelta(hours=3),
-            source="meiva",
-            raw_model="gpt-6-sol",
+            billing_mode="api",
+            model="gpt-6-sol",
             calls=1,
             tokens_in=5_000,
             tokens_out=500,
@@ -177,38 +177,30 @@ def _sample_window_rows(prices: PriceBook) -> list[HostUsageRow]:
             cache_write_5m=0,
             cache_write_1h=0,
             cache_write_30m=0,
+            cost_usd=0.0205,
+        ),
+        price_recorded_call(
+            RecordedCall(
+                "antigravity",
+                "c-12h-unpriced-sub",
+                _NOW - timedelta(hours=12),
+                "unknown-future-model",
+                UsageReading(2_000, 200, 0, None),
+            ),
+            fallback_model=None,
+            now=_NOW,
             prices=prices,
         ),
-        price_usage_row(
-            call_id="c-12h-unpriced-sub",
-            turn_inbox_id=3,
-            occurred_at=_NOW - timedelta(hours=12),
-            source="antigravity",
-            raw_model="unknown-future-model",
-            calls=1,
-            tokens_in=2_000,
-            tokens_out=200,
-            tokens_reasoning=0,
-            cache_read=None,
-            cache_write_5m=0,
-            cache_write_1h=0,
-            cache_write_30m=0,
-            prices=prices,
-        ),
-        price_usage_row(
-            call_id="c-3d-sub",
-            turn_inbox_id=4,
-            occurred_at=_NOW - timedelta(days=3),
-            source="codex",
-            raw_model="gpt-6-sol",
-            calls=1,
-            tokens_in=4_000,
-            tokens_out=400,
-            tokens_reasoning=50,
-            cache_read=2_000,
-            cache_write_5m=0,
-            cache_write_1h=0,
-            cache_write_30m=0,
+        price_recorded_call(
+            RecordedCall(
+                "codex",
+                "c-3d-sub",
+                _NOW - timedelta(days=3),
+                "gpt-6-sol",
+                UsageReading(4_000, 400, 50, 2_000),
+            ),
+            fallback_model=None,
+            now=_NOW,
             prices=prices,
         ),
         HostUsageRow(

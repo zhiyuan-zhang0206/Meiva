@@ -6,3 +6,4 @@ exports = ["anthropic_thinking.py", "openai_reasoning.py", "provider_sdks", "sto
 
 [purity]
 "." = "strict"
+"anthropic_thinking.py" = { mode = "off", why = "it builds the live Anthropic clients and has `usage_frames.py` replace their decode method, which logs" }

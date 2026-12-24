@@ -1,7 +1,6 @@
-exports = ["__init__.py", "metering.py", "tokens.py"]
+exports = ["__init__.py", "metering.py"]
 
 [uses]
-"__init__.py" = ["tokens.py"]
 "metering.py" = ["__init__.py"]
 
 [purity]

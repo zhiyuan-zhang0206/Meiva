@@ -8,9 +8,10 @@ from langchain_core.messages import AIMessage
 
 from base.lm import pricing
 from base.lm.pricing import CacheTokens, CostQuote, Unpriced, quote
-from base.lm.pricing.cache_writes import cache_write_tokens
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
+from meiva_harness.lm.usage_reading import usage_of
 
 
 @pytest.fixture
@@ -32,54 +33,22 @@ def test_mixed_ttl_usage_from_pinned_sdk_prices_each_input_token_once(
     )
     metadata = _create_usage_metadata(usage)
     assert metadata["input_tokens"] == 1_000
-    writes = cache_write_tokens(metadata.get("input_token_details") or {})
-    assert not isinstance(writes, Unpriced)
-    assert writes == (300, 400, 0)
+    reading = usage_of(AIMessage(content="", usage_metadata=metadata))
+    assert isinstance(reading, UsageReading)
+    assert reading == UsageReading(
+        1_000, 50, cache_read=200, cache_write_5m=300, cache_write_1h=400
+    )
     priced = quote(
         "claude-opus-5-5",
         1_000,
         50,
-        CacheTokens(read=200, write_5m=writes[0], write_1h=writes[1]),
+        reading.cache_tokens("5m"),
         prices=prices,
     )
     assert isinstance(priced, CostQuote)
     assert priced.cost_usd == pytest.approx(
         (100 * 4 + 200 * 0.2 + 300 * 5 + 400 * 8 + 50 * 20) / 1_000_000
     )
-
-
-@pytest.mark.parametrize(
-    "details,expected",
-    [
-        ({"cache_creation": 700}, (700, 0, 0)),
-        (
-            {
-                "cache_creation": 0,
-                "ephemeral_5m_input_tokens": 300,
-                "ephemeral_1h_input_tokens": 400,
-            },
-            (300, 400, 0),
-        ),
-    ],
-)
-def test_legacy_and_ttl_usage_do_not_double_count(
-    details: dict[str, int], expected: tuple[int, int, int]
-) -> None:
-    assert cache_write_tokens(details) == expected
-
-
-@pytest.mark.parametrize(
-    "details",
-    [
-        {"cache_creation": 500, "ephemeral_5m_input_tokens": 300},
-        {"cache_creation": -1},
-        {"cache_creation": "many"},
-    ],
-)
-def test_unusable_cache_write_counts_are_unpriced(details: dict[str, object]) -> None:
-    writes = cache_write_tokens(details)
-    assert isinstance(writes, Unpriced)
-    assert writes.cause == "bad_usage"
 
 
 @pytest.mark.parametrize(

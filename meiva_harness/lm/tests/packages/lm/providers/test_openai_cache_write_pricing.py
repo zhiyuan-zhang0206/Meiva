@@ -11,9 +11,10 @@ from langchain_openai.chat_models.base import (
 )
 
 from base.lm.pricing import CacheTokens, Unpriced, quote
-from base.lm.pricing.cache_writes import cache_write_tokens
+from base.lm.usage.reading import UsageReading
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
+from meiva_harness.lm.usage_reading import usage_of
 
 
 def test_openai_sdk_cache_creation_is_a_default_30_minute_write() -> None:
@@ -25,11 +26,9 @@ def test_openai_sdk_cache_creation_is_a_default_30_minute_write() -> None:
         },
         service_tier="default",
     )
-    assert cache_write_tokens(usage.get("input_token_details") or {}, default_ttl="30m") == (
-        0,
-        0,
-        700,
-    )
+    reading = usage_of(AIMessage(content="", usage_metadata=usage))
+    assert isinstance(reading, UsageReading)
+    assert reading.cache_tokens("30m") == CacheTokens(read=200, write_30m=700)
 
 
 def test_openai_usage_snapshot_prices_writes_at_the_served_speed(

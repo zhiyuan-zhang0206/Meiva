@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages.tool import tool_call_chunk
 
 from base.paths import meiva_home
 from meiva_harness.agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
@@ -48,6 +49,19 @@ def test_validate_raises_on_tool_use_without_tool_calls() -> None:
     )
     with pytest.raises(LLMStreamCorruptedError, match=r"tool_use.*tool_calls"):
         validate_stop_reason(msg, catalog=build_model_catalog(home=meiva_home()))
+
+
+@pytest.mark.parametrize("beside", [0, 1], ids=["alone", "beside a valid call"])
+def test_a_tool_call_that_cannot_be_parsed_is_corrupt_whatever_the_reason(beside: int) -> None:
+    valid = tool_call_chunk(name="execute_code", args='{"code": "x"}', id="call_0", index=0)
+    broken = tool_call_chunk(name="execute_code", args="not json", id="call_1", index=1)
+    chunk = AIMessageChunk(
+        content="",
+        tool_call_chunks=[*([valid] * beside), broken],
+        response_metadata={"model_provider": "openai", "status": "completed"},
+    )
+    with pytest.raises(LLMStreamCorruptedError, match="execute_code"):
+        assemble_final_message([chunk], catalog=build_model_catalog(home=meiva_home()))
 
 
 def test_validate_passes_on_tool_use_with_tool_calls() -> None:

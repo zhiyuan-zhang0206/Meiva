@@ -39,6 +39,8 @@ _KIMI_EFFORT_LEVELS = ("low", "high", "max")
 def build(ctx: BuildContext) -> BaseChatModel:
     from langchain_moonshot import ChatMoonshot
 
+    from meiva_harness.lm.compat.provider_sdks.usage_frames import openai_usage_apart
+
     api_key = ctx.keys.require("MOONSHOT_API_KEY")
     if ctx.thinking is not None and ctx.thinking.get("type") == "disabled":
         logger.warning(
@@ -55,7 +57,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
         if ctx.resolved_effort
         else None
     )
-    return ChatMoonshot(
+    model = ChatMoonshot(
         model=ctx.model,  # type: ignore[call-arg]
         api_key=api_key,  # type: ignore[arg-type]
         stream_usage=True,
@@ -63,6 +65,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
         timeout=ctx.timeout,
         extra_body=extra_body,
     )
+    return openai_usage_apart(model)
 
 
 PROVIDER = ProviderContribution(

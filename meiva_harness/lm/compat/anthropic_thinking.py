@@ -19,6 +19,7 @@ This is the Anthropic-side mirror of `meiva_harness/lm/compat/openai_reasoning.p
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from functools import cached_property
 from typing import Protocol
 
 from langchain_anthropic import ChatAnthropic
@@ -29,6 +30,7 @@ from langchain_core.outputs import ChatResult
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_harness.lm.compat.provider_sdks.anthropic_sdk import anthropic
+from meiva_harness.lm.compat.provider_sdks.usage_frames import keep_usage_apart
 
 type ImageDownscaler = Callable[[str, int], str]
 
@@ -164,6 +166,14 @@ class ThinkingTokensChatAnthropic(ChatAnthropic):
         # Retain the image downscaler before passing arguments to ChatAnthropic.__init__.
         super().__init__(*args, **kwargs)
         self._image_downscaler = image_downscaler
+
+    @cached_property
+    def _client(self) -> anthropic.Client:
+        return keep_usage_apart(super()._client)
+
+    @cached_property
+    def _async_client(self) -> anthropic.AsyncClient:
+        return keep_usage_apart(super()._async_client)
 
     def _get_request_payload(
         self,

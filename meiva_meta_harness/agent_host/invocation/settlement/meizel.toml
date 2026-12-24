@@ -1,4 +1,4 @@
-exports = ["delivery_projection.py", "delivery_store.py", "model_calls.py", "open_turn.py", "projection_store.py", "refusal_note.py", "settled_input.py", "stop_note.py", "usage_backfill.py", "usage_rows.py"]
+exports = ["delivery_projection.py", "delivery_store.py", "model_calls.py", "open_turn.py", "projection_store.py", "refusal_note.py", "settled_input.py", "stop_note.py", "usage_rows.py"]
 
 [uses]
 "delivery_projection.py" = ["delivery_store.py", "projection_store.py"]
@@ -6,7 +6,6 @@ exports = ["delivery_projection.py", "delivery_store.py", "model_calls.py", "ope
 "projection_store.py" = ["delivery_store.py", "open_turn.py"]
 "refusal_note.py" = ["stop_note.py"]
 "stop_note.py" = ["open_turn.py", "projection_store.py", "settled_input.py"]
-"usage_backfill.py" = ["model_calls.py"]
 
 [purity]
 "__init__.py" = "strict"

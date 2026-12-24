@@ -12,10 +12,11 @@ from __future__ import annotations
 
 from typing import cast
 
-from langchain_core.messages import UsageMetadata
+import pytest
+from langchain_core.messages import AIMessage, UsageMetadata
 
 from meiva_harness.lm.reasoning import (
-    extract_reasoning_tokens,
+    reasoning_tokens,
     to_canonical_reasoning,
 )
 
@@ -71,48 +72,29 @@ def test_input_not_mutated():
     assert original == snapshot
 
 
-# ── extract_reasoning_tokens ──
+# ── reasoning_tokens ──
 
 
-def test_extract_from_output_token_details_reasoning():
-    """Primary path: output_token_details.reasoning (Anthropic/DeepSeek)."""
-    usage = cast(UsageMetadata, {"output_token_details": {"reasoning": 42}})
-    assert extract_reasoning_tokens(usage) == 42
+@pytest.mark.parametrize(
+    ("details", "content", "expected"),
+    [
+        ({"reasoning": 42}, "", 42),
+        ({"reasoning_tokens": 43}, "", 43),
+        # Without a count, a third of the visible characters.
+        ({}, [{"type": "thinking", "thinking": "This is a thought."}], 18 // 3),
+        ({}, [{"type": "reasoning", "summary": [{"text": "Chain of thought."}]}], 17 // 3),
+    ],
+)
+def test_reasoning_tokens_are_the_reported_count_or_an_estimate(
+    details: dict[str, int], content: str | list[str | dict[str, object]], expected: int
+) -> None:
+    usage = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}
+    message = AIMessage(
+        content=content,
+        usage_metadata=cast(UsageMetadata, {**usage, "output_token_details": details}),
+    )
+    assert reasoning_tokens(message) == expected
 
 
-def test_extract_from_output_token_details_reasoning_tokens():
-    """Primary path: output_token_details.reasoning_tokens (OpenAI, provider-extra key)."""
-    usage = cast(UsageMetadata, {"output_token_details": {"reasoning_tokens": 99}})
-    assert extract_reasoning_tokens(usage) == 99
-
-
-def test_extract_fallback_to_content_thinking_blocks():
-    """When usage_metadata has no output_token_details, fall back to counting
-    thinking-block chars in message content."""
-    content = [
-        {"type": "thinking", "thinking": "This is a thought.", "index": 0},
-        {"type": "text", "text": "Answer.", "index": 1},
-    ]
-    # usage_metadata present but no output_token_details → fallback
-    usage = cast(UsageMetadata, {"input_tokens": 100, "output_tokens": 50})
-    # 19 chars ÷ 3 ≈ 6 tokens
-    assert extract_reasoning_tokens(usage, content=content) == max(1, 19 // 3)
-
-
-def test_extract_fallback_to_content_reasoning_blocks():
-    """OpenAI reasoning blocks (summary[].text) are counted too."""
-    content = [
-        {"type": "reasoning", "summary": [{"text": "Chain of thought."}], "index": 0},
-    ]
-    # usage_metadata present but no output_token_details → fallback
-    usage = cast(UsageMetadata, {"input_tokens": 100, "output_tokens": 50})
-    # "Chain of thought." = 17 chars ÷ 3 = 5
-    assert extract_reasoning_tokens(usage, content=content) == max(1, 17 // 3)
-
-
-def test_extract_none_usage_returns_zero_unless_fallback():
-    """None usage_metadata → no fallback (no LLM call happened)."""
-    assert extract_reasoning_tokens(None) == 0
-    # Even with thinking content, None usage means no LLM call
-    content = [{"type": "thinking", "thinking": "some thought"}]
-    assert extract_reasoning_tokens(None, content=content) == 0
+def test_a_message_without_usage_has_no_reasoning_tokens() -> None:
+    assert reasoning_tokens(AIMessage(content=[{"type": "thinking", "thinking": "x"}])) == 0

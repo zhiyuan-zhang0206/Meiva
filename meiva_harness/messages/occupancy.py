@@ -4,22 +4,24 @@ from collections.abc import Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage
 
+from base.lm.usage.reading import UsageReading
+from meiva_harness.lm.usage_reading import usage_of
 from meiva_harness.messages.token_estimate import estimate_message_tokens
 
 
 def last_input_tokens(messages: Sequence[BaseMessage]) -> int | None:
     """What the newest reply's call read: the provider's own count, or, when that reply came without
-    one, the last count before it plus everything added since. None when no reply here has a count,
+    a readable one, the last count before it plus everything added since. None when no reply here has a count,
     as on a first turn or right after a compaction."""
     replies = [index for index, message in enumerate(messages) if isinstance(message, AIMessage)]
     for index in reversed(replies):
         message = messages[index]
-        usage = message.usage_metadata if isinstance(message, AIMessage) else None
-        if usage and usage["input_tokens"]:
+        usage = usage_of(message) if isinstance(message, AIMessage) else None
+        if isinstance(usage, UsageReading):
             if index == replies[-1]:
-                return usage["input_tokens"]
+                return usage.tokens_in
             added = _estimate(messages[index + 1 : replies[-1]])
-            return usage["input_tokens"] + usage["output_tokens"] + added
+            return usage.tokens_in + usage.tokens_out + added
     return None
 
 

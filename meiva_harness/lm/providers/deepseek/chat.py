@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
+from meiva_harness.lm.compat.provider_sdks.usage_frames import openai_usage_apart
 
 DEEPSEEK_API_BASE = "https://api.deepseek.com"
 DEEPSEEK_ANTHROPIC_API_BASE = f"{DEEPSEEK_API_BASE}/anthropic"
@@ -93,7 +94,7 @@ class DeepSeekChatModel(ThinkingTokensChatAnthropic):
             http_async_client=http_async_client,
         )
         kwargs.setdefault("strict", True)
-        build = object_of(getattr, model, _STRUCTURED_OUTPUT)
+        build = object_of(getattr, openai_usage_apart(model), _STRUCTURED_OUTPUT)
         if not _is_structured_output_factory(build):
             raise TypeError("model.with_structured_output is not callable")
         return build(schema, method="json_schema", include_raw=include_raw, **kwargs)

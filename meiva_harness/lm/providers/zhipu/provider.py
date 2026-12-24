@@ -32,6 +32,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     1210), so sending the body would fail the call rather than honor the
     intent."""
     from meiva_harness.lm.compat.openai_reasoning import ReasoningContentChatModel
+    from meiva_harness.lm.compat.provider_sdks.usage_frames import openai_usage_apart
 
     # Zhipu GLM API is OpenAI-compatible (https://open.bigmodel.cn/api/paas/v4),
     # standard `Authorization: Bearer` auth. GLM 5.2 streams thinking in the
@@ -65,7 +66,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
             ctx.effort_levels if ctx.effort_levels is not None else _GLM_EFFORT_LEVELS,
             target="glm",
         )
-    return ReasoningContentChatModel(
+    model = ReasoningContentChatModel(
         model=ctx.model,  # type: ignore[call-arg]
         api_key=api_key,  # type: ignore[arg-type]
         base_url="https://open.bigmodel.cn/api/paas/v4",
@@ -75,6 +76,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
         extra_body=extra_body,
         reasoning_effort=reasoning_effort,
     )
+    return openai_usage_apart(model)
 
 
 PROVIDER = ProviderContribution(

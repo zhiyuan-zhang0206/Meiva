@@ -16,13 +16,13 @@ from loguru import logger
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.lm.pricing import CacheTokens, CostQuote, Unpriced, quote
 from base.lm.pricing.cache_writes import default_write_ttl
+from base.lm.usage.reading import NO_READING, UsageReading
 from base.lm.usage.unpriced import unpriced_fields, warn_unpriced
 from base.telemetry import ambient_agent_id
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import InferenceSpeed
 from meiva_harness.lm.content import message_addl_kwargs
-
-from .tokens import ReportedUsage, reported_usage
+from meiva_harness.lm.usage_reading import usage_of
 
 
 def usage_model(msg: AIMessage, requested_model: str, *, catalog: ModelCatalog) -> str | Unpriced:
@@ -97,17 +97,18 @@ def log_usage_from_message(
     # meiva:link meiva_harness/lm/usage/README.md
     if not _accountable(msg):
         return
-    from meiva_harness.lm.reasoning import extract_reasoning_tokens
+    from meiva_harness.lm.reasoning import reasoning_tokens
 
     served = usage_model(msg, model, catalog=catalog)
     record = _log_usage(
         _UsageEvent(
             model=model if isinstance(served, Unpriced) else served,
             requested_model=model,
-            usage=reported_usage(msg, default_ttl=_default_cache_write_ttl(model, catalog=catalog)),
+            usage=usage_of(msg),
+            cache_ttl=_default_cache_write_ttl(model, catalog=catalog),
             unknown_service=served if isinstance(served, Unpriced) else None,
             raw_usage=msg.usage_metadata,
-            reasoning=extract_reasoning_tokens(msg.usage_metadata, content=msg.content),  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+            reasoning=reasoning_tokens(msg),
             usage_kind=usage_kind,
             options=options,
             catalog=catalog,
@@ -146,7 +147,7 @@ def _price_snapshot(priced: CostQuote) -> dict[str, float]:
     }
 
 
-def _cache_usage(usage: ReportedUsage) -> tuple[dict[str, int], str]:
+def _cache_usage(usage: UsageReading, cache: CacheTokens) -> tuple[dict[str, int], str]:
     # meiva:note
     # Only measured cache counts enter events or their human-readable usage line.
     fields: dict[str, int] = {}
@@ -156,15 +157,10 @@ def _cache_usage(usage: ReportedUsage) -> tuple[dict[str, int], str]:
         text = f" cached={usage.cache_read}"
         if usage.tokens_in:
             text += f" ({usage.cache_read / usage.tokens_in * 100:.0f}%)"
-    if (
-        usage.cache_read is not None
-        or usage.cache_write_5m
-        or usage.cache_write_1h
-        or usage.cache_write_30m
-    ):
-        fields.update(cache_write_5m=usage.cache_write_5m, cache_write_1h=usage.cache_write_1h)
-    if usage.cache_write_30m:
-        fields["cache_write_30m"] = usage.cache_write_30m
+    if usage.cache_read is not None or cache.write_5m or cache.write_1h or cache.write_30m:
+        fields.update(cache_write_5m=cache.write_5m, cache_write_1h=cache.write_1h)
+    if cache.write_30m:
+        fields["cache_write_30m"] = cache.write_30m
     return fields, text
 
 
@@ -172,7 +168,8 @@ def _cache_usage(usage: ReportedUsage) -> tuple[dict[str, int], str]:
 class _UsageEvent:
     model: str
     requested_model: str
-    usage: ReportedUsage
+    usage: UsageReading | Unpriced
+    cache_ttl: Literal["5m", "30m"]
     unknown_service: Unpriced | None
     raw_usage: object
     reasoning: int
@@ -184,30 +181,24 @@ class _UsageEvent:
 
 def _price(event: _UsageEvent) -> CostQuote | Unpriced:
     usage = event.usage
-    return (
-        usage.unpriced
-        or event.unknown_service
-        or quote(
-            event.model,
-            usage.tokens_in,
-            usage.tokens_out,
-            CacheTokens(
-                read=usage.cache_read or 0,
-                write_5m=usage.cache_write_5m,
-                write_1h=usage.cache_write_1h,
-                write_30m=usage.cache_write_30m,
-            ),
-            at=event.options.priced_at or _utc_usage_time(event.now),
-            prices=event.catalog.prices,
-        )
+    if isinstance(usage, Unpriced):
+        return usage
+    return event.unknown_service or quote(
+        event.model,
+        usage.tokens_in,
+        usage.tokens_out,
+        usage.cache_tokens(event.cache_ttl),
+        at=event.options.priced_at or _utc_usage_time(event.now),
+        prices=event.catalog.prices,
     )
 
 
 def _log_usage(event: _UsageEvent) -> dict[str, object]:
     # meiva:note
     # Book and log one call, and return the one figure set the event and the message carry.
-    usage, options = event.usage, event.options
-    cache_fields, cache_text = _cache_usage(usage)
+    options = event.options
+    usage = NO_READING if isinstance(event.usage, Unpriced) else event.usage
+    cache_fields, cache_text = _cache_usage(usage, usage.cache_tokens(event.cache_ttl))
     reason_pct = f" ({event.reasoning / usage.tokens_out * 100:.0f}%)" if usage.tokens_out else ""
     priced = _price(event)
     record: dict[str, object] = {
@@ -221,7 +212,7 @@ def _log_usage(event: _UsageEvent) -> dict[str, object]:
     }
     recorder = event.catalog.recorder
     if recorder is not None:
-        recorder.record(_call_usage(event, priced, recorder.new_call_id()))
+        recorder.record(_call_usage(event, usage, priced, recorder.new_call_id()))
     if isinstance(priced, Unpriced):
         warn_unpriced(event.model, priced, usage=event.raw_usage, agent_id=options.for_agent_id)
     _emit_usage_observation(event, record, cache_text, reason_pct)
@@ -259,8 +250,10 @@ def _utc_usage_time(now: datetime) -> datetime:
     return now.astimezone(UTC)
 
 
-def _call_usage(event: _UsageEvent, priced: CostQuote | Unpriced, call_id: str) -> CallUsage:
-    usage = event.usage
+def _call_usage(
+    event: _UsageEvent, usage: UsageReading, priced: CostQuote | Unpriced, call_id: str
+) -> CallUsage:
+    cache = usage.cache_tokens(event.cache_ttl)
     return CallUsage(
         call_id=call_id,
         inbox_id=None,
@@ -270,9 +263,9 @@ def _call_usage(event: _UsageEvent, priced: CostQuote | Unpriced, call_id: str) 
         tokens_out=usage.tokens_out,
         tokens_reasoning=event.reasoning,
         cache_read=usage.cache_read,
-        cache_write_5m=usage.cache_write_5m,
-        cache_write_1h=usage.cache_write_1h,
-        cache_write_30m=usage.cache_write_30m,
+        cache_write_5m=cache.write_5m,
+        cache_write_1h=cache.write_1h,
+        cache_write_30m=cache.write_30m,
         cost_usd=None if isinstance(priced, Unpriced) else priced.cost_usd,
     )
 

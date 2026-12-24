@@ -59,6 +59,8 @@ def build(ctx: BuildContext) -> BaseChatModel:
     Completions path returns zero reasoning.)"""
     from langchain_openai import ChatOpenAI
 
+    from meiva_harness.lm.compat.provider_sdks.usage_frames import openai_usage_apart
+
     # Direct construction keeps this SDK-specific path explicit.
     api_key = ctx.keys.require("OPENAI_API_KEY")
     # The Chat Completions path returns zero reasoning. The Responses API
@@ -92,7 +94,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     gpt_reasoning: dict[str, str] = (
         {"effort": gpt_effort} if thinking_disabled else {"effort": gpt_effort, "summary": "auto"}
     )
-    return ChatOpenAI(
+    model = ChatOpenAI(
         model=(ctx.spec.fast_of if ctx.spec and ctx.spec.fast_of else ctx.model),
         api_key=SecretStr(api_key),
         use_responses_api=True,
@@ -101,6 +103,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
         disable_streaming=ctx.disable_streaming,
         timeout=ctx.timeout,
     )
+    return openai_usage_apart(model)
 
 
 PROVIDER = ProviderContribution(

@@ -11,6 +11,8 @@ context budget, which reads the newest reply's input tokens.
 ## Decision
 
 - The terminal reason alone says whether a reply is whole. Without one, the stream is still corrupt.
+- A declared tool call whose arguments cannot be parsed makes the reply corrupt, with or without usage. The
+  Responses API ends such a reply as completed, so the terminal reason does not show it.
 - A whole reply without usage is kept and its call is booked unpriced (`no_usage`).
 - The occupancy is what the newest reply's call read. Without that reading it is the last reading's input
   and output plus the existing token estimate of what was added before the newest reply.

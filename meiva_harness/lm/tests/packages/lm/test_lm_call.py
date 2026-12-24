@@ -492,6 +492,6 @@ def test_invoke_response_returns_an_answer_whose_usage_cannot_be_priced(
 
     assert response is answer
     [call] = booked
-    assert (call.tokens_in, call.tokens_out, call.cache_read, call.cost_usd) == (10, 2, 11, None)
+    assert (call.tokens_in, call.tokens_out, call.cache_read, call.cost_usd) == (0, 0, None, None)
     [row] = loguru_records.extras(event="llm_usage")
     assert (row["unpriced"], row["unpriced_cause"]) == (1, "bad_usage")

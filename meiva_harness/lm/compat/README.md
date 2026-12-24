@@ -8,7 +8,9 @@
 
 One module per model SDK — `anthropic_sdk.py`, `openai_sdk.py`, `genai_sdk.py` — each a single root
 import (`import anthropic`, `import openai`, `from google import genai`) plus the names that package
-exposes only through `__getattr__` (`genai.APIError`). Every other site reaches a provider SDK through
+exposes only through `__getattr__` (`genai.APIError`). Beside them, `usage_frames.py` keeps a usage report
+that cannot be read from failing the reply it arrives with
+([decision](../../../docs/decisions/llm/2026-12-24-pricing-answers-instead-of-raising.md)). Every other site reaches a provider SDK through
 that module and at the package root, never through a submodule of its own.
 
 The module body is the mechanism: the first thread holds that module's import lock until the SDK is

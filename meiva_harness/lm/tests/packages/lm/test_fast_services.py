@@ -11,13 +11,13 @@ from langchain_openai import ChatOpenAI
 from base.host.env.tests.configuration import model_overrides
 from base.lm.pricing import Unpriced
 from base.lm.provider_keys import ProviderKeys
+from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
 from meiva_harness.lm.factory import build_chat_model
-from meiva_harness.lm.reasoning import extract_reasoning_tokens
 from meiva_harness.lm.usage import log_usage_from_message, usage_model
-from meiva_harness.lm.usage.tokens import reported_usage
+from meiva_harness.lm.usage_reading import usage_of
 
 
 def _section(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
@@ -121,6 +121,4 @@ def test_priority_token_details_keep_cache_discount_and_reasoning() -> None:
             },
         ),
     )
-    usage = reported_usage(message, default_ttl="30m")
-    assert (usage.tokens_in, usage.tokens_out, usage.cache_read) == (100, 40, 80)
-    assert extract_reasoning_tokens(message.usage_metadata) == 30
+    assert usage_of(message) == UsageReading(100, 40, 30, cache_read=80)
