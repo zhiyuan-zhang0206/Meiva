@@ -7,7 +7,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { CornerDownRight, CornerLeftUp, Eye, EyeOff, Mail, Pencil } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRow, AgentRowName, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRow, AgentRowName, AttentionMark, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { RowActivity } from "@/components/agents/row-activity";
 import { NestDialog } from "@/components/agent-sidebar/nest-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -221,13 +221,7 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, active, on
                 editing={editing}
                 working={working}
                 attentionBar={attention !== null ? (
-                  <span
-                    role="img"
-                    aria-label={attention}
-                    title={attention}
-                    data-testid="attention-bar"
-                    className={cn(ATTENTION_BAR_CLASS, "bg-meiva-sunset-orange")}
-                  />
+                  <AttentionMark question={view?.has_open_question === true} label={attention} />
                 ) : null}
                 activity={onInspectActivity && (
                   <RowActivity

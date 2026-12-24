@@ -183,8 +183,8 @@ Clock icons in the row's trailing controls. Every trailing icon sits in the same
 20px cell, so each row's trailing icons line up on one grid whatever mix a row
 shows. Each top-level pill has
 6px of leading padding (plus descendant indent) and 6px (`pr-1.5`) of trailing
-padding after the working slot. The attention bar is absolutely placed right of
-the ring (`ATTENTION_BAR_CLASS`), so it shifts nothing whether or not it shows.
+padding after the working slot. The attention mark (`AttentionMark`) is absolutely
+placed right of the ring, so it shifts nothing whether or not it shows.
 Domain truth and UI visibility projection are strictly separate layers ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)): domain truth (`active(a)` and `active_descendants`) includes all active descendants at any depth (both `display_to_user=True` visible child Meiva agents and `display_to_user=False` hidden Meiva workers / harness-internal descendants). In the sidebar UI projection, the `Bot` badge shows **`active_hidden_descendants`** from 1 up as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell. Visible descendants (`display_to_user=True`) render their own rows and badges and are **excluded** from an ancestor's hidden-descendant badge (counting stops at visible child boundaries so users never do mental subtraction). Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. The row renders the clock only when the
@@ -194,15 +194,17 @@ reuses the compact divided Descendants row styling without repeating leading
 clock icons on each row. Clicking the clock
 selects that Agent, closes the mobile drawer when present and focuses Schedules
 in the Inspector. Receiving a machine schedule's work does not add a clock.
-On the sidebar row itself, an unread conversation or an open question renders a pending visual —
-a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) `2.5px × 14px` vertical bar
-(`data-testid="attention-bar"`) positioned out of flow (`absolute right-[8px]`
-against the `relative` `.agent-row-item`, centering it in the `18px` between the
-`12px` working slot and the row edge: the slot's `8px` margin, the pill's `6px`
-trailing padding and the item's `4px`). The pill stays non-positioned, keeping
-`TreeGuides` visible. The list itself adds no horizontal padding, so each row's
-`4px` inset puts the pill flush near the sidebar edges while keeping the card
-shadow intact and the working slot clear of the 10px overlay scrollbar. The bar carries the specific `aria-label` and `title`
+On the sidebar row itself, a pending visual in Sunset Orange
+(`--meiva-sunset-orange`, `#ED8755`) says why the row asks for the user: an open
+question renders a bold "?" about as tall as the bar and centered on the same line
+(`data-testid="attention-question"`), and otherwise an unread conversation renders a `2.5px × 14px` vertical bar
+(`data-testid="attention-bar"`). A row never shows both. Either mark is positioned
+out of flow (`absolute` against the `relative` `.agent-row-item`), in the `18px`
+between the `12px` working slot and the row edge: the slot's `8px` margin, the
+pill's `6px` trailing padding and the item's `4px`. The pill stays non-positioned,
+keeping `TreeGuides` visible. The list itself adds no horizontal padding, so each
+row's `4px` inset puts the pill flush near the sidebar edges while keeping the card
+shadow intact and the working slot clear of the 10px overlay scrollbar. The mark carries the specific `aria-label` and `title`
 (a question waiting for an answer, an unread message, or a mark the reader set by
 hand), and it never changes the seen position itself. The header carries no aggregate
 ([the decision](../../../../../docs/decisions/frontend/ui/2026-11-11-remove-inbox-and-counts.md)).
