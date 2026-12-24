@@ -223,23 +223,18 @@ change. The stations are those of the
 | Retired name | What it is | Replacement | Owner |
 |---|---|---|---|
 | `node_entry.py` (`node_entry_script`) | the launchd shim that every host plist runs | `host_entry.py` | Station 1 (S3) |
-| `machines` table | `host.db` table of the cluster's hosts | `hosts` | Station 2 |
 | `list_machines` | external MCP tool | `list_hosts` | Station 3/5 |
 | `machine` in `meiva.agents.spawn(machine=...)` and in roster rows | SDK, HTTP and MCP fields | `host` | Station 3/5 |
 | `node_id`, `NodeID`, `NodeStatus*`, `unavailable_nodes`, `incomplete_nodes`, `target_node`, `signer_node`, `source_node`, `sender_node`, `allowed_nodes`, `controller_nodes` | peer, HTTP and status wire fields | `host_id`, `HostStatus*`, `unavailable_hosts`, `incomplete_hosts`, `target_host`, `signer_host`, `source_host`, `sender_host`, `allowed_hosts`, `controller_hosts` | Station 3/5 |
 | `agent.sdk.call-node`, `agent.sdk.spawn-node`, `inbox.accept-node` | peer packet actions | `agent.sdk.call-host`, `agent.sdk.spawn-host`, `inbox.accept-host` | Station 3/5 |
 | `MEIVA_NODE_*` (`MEIVA_NODE_HOME`, `MEIVA_NODE_GATEWAY_URL`) | process environment | `MEIVA_HOST_*` | Station 3/5 |
 | `MEIVA_MACHINE_*`, `--machine-name` | sidecar launch environment and flag | `MEIVA_HOST_*`, `--host-name` | Station 3/5 |
-| `node-gateway.token`, `host-local.token`, `cluster-peer.token`; "Node gateway" for the host API, its CLI client and the CI check "Node gateway and browser tests" | token file, prose and check name | `<host_home>/meiva.token`; "host API" | Station 3/5 |
-| `RuntimeProvenance.NATIVE` (`"native"`) | runtime event provenance for the meiva harness | `"meiva"` | Station 3 |
-| `native_checkpoints`, `host_native_admissions`, `host_native_stops` | meiva harness tables in `agent.db` | `meiva_harness_*` | Station 3 |
-| `NativeDriver`, `host_native*` modules, `meiva_harness/agent/runtime/native/` | the meiva harness driver and loop | `MeivaHarness*`, `meiva_harness` | Station 3 |
+| "Node gateway" for the host API, its CLI client and the CI check "Node gateway and browser tests" | prose and check name | "host API" | Station 3/5 |
 | `host.json` key `node` | host bootstrap key | `name` | Station 4 |
 | `host.json` key `peer.host` | a peer's address | `peer.address` | Station 4 |
 | `NodeSchedule`, `node_schedule*`; principal `machine-schedule:<host>` | host-scope schedules and their caller identity | `HostSchedule`, `host_schedule*`; `host-schedule:<host>` | Station 4 |
 | telemetry labels `machine` and `machine_name`; event field `target_node` | metrics, logs, dashboards and alert rules | `meiva_host` (the `host` label stays the OS hostname); `target_host` | Station 4 |
 | `memory/machines/` | per-host directory of the shared memory pool | `memory/hosts/` | Station 4 |
-| `operator_attention_spans`, `operator_agent_label`, `operator_chat_visibility`, `operator_chat_visibility_receipts`; principal `operator:<cluster>`; `input_source` `"operator"`; `/host-local/operator-*` routes; `operator-scoped`, `operator-live-agents`; `operator_*` capability keys (`operator_commands` becomes `user_slash_commands`) | stored tables, principal, input source and wire/route names | `user_*` table names, principal `user:<cluster>`, `input_source` `"user"`, `/host-local/user-*`, `user-scoped`, `user-live-agents`, `user_*` capability keys | 2026-12-20 operator to user rename |
 
 Every other spelling is an in-code identifier or prose, and anyone who touches the code renames
 it, with no owner and no shim:
@@ -263,7 +258,7 @@ it, with no owner and no shim:
 | `operator`, `Operator*`, `operator_*`, `OPERATOR_*` | `user`, `User*`, `user_*`, `USER_*` |
 
 A name in the second table that mirrors a persisted or wire name in the first, such as a
-variable that holds rows of the `machines` table, follows that name's owner.
+variable that holds the value of `MEIVA_NODE_HOME`, follows that name's owner.
 
 ## The vocabulary lint
 

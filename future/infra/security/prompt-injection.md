@@ -9,31 +9,25 @@
 > gate left is the install-time skill scan (`meiva/support/packages/skills/scan.py`). Everything
 > structural (sandboxed reader, egress allowlist, privilege separation) is still deferred.
 
-## Why this is categorically different from the auth question
+## Why this is not the authentication question
 
-The gateway-auth threat is **bounded** (no actor exists outside the single-user
-trust boundary — see [`non-goals.md`](../../../docs/conventions/non-goals.md) "Auth / multi-user"). Prompt
-injection is **unbounded**: untrusted content flows straight into the most
-powerful actor in the system. The agent holds `execute_code` (raw Python = bash +
-the full SDK); the moment attacker-controlled text enters its context and hijacks
-it, it can do anything the agent can — exfiltrate via web/channels, write files,
-`spawn`/`terminate` peers, trigger a cluster update, poison memory. The attacker never needs
-to be on the network; they only need the agent to *read* their content.
+The authentication threat is **bounded**: there is no actor outside the single user's trust boundary
+([`non-goals.md`](../../../docs/conventions/non-goals.md), "Multi-user authorization"). Prompt injection is
+**unbounded**: untrusted content flows into the most powerful actor in the system. The agent holds `execute_code`, which
+is Python with a shell and the full SDK. Once a text it reads takes it over, it can do anything the agent can: send data
+out, write files, start and stop peers, update Hosts, poison memory. The attacker never needs to be on the network. The
+agent only has to *read* the content.
 
-## Ingestion surface — where untrusted content enters
+## Where untrusted content enters
 
-- `meiva.web.fetch` / `meiva.web.search`, `meiva.understand(url)`, `meiva.mcps.chrome.*`
-  (a live browser) — arbitrary web content.
-- `meiva.files.read` + **`meiva_code`'s AGENTS.md auto-injection** — cloning a
-  malicious repo auto-walks its `AGENTS.md` into the prompt: direct injection the
-  agent never "chose" to read.
-- The content-feed skills (x / youtube / zhihu / xiaohongshu / douyin) —
-  untrusted social content by definition.
-- A peer's `send_message` — an already-injected agent injects its peers/parent.
-- **Memory recall — the nastiest.** A poisoned note is *durable*,
-  *cross-machine*, and *auto-recalled*: one injection re-fires for sessions.
-- **Skill install** — a third-party skill is code + instructions; installing one
-  from an untrusted source is direct code execution, not just content.
+- `meiva.web.fetch`, `meiva.web.search`, `meiva.understand` and the shared Chrome: any web page.
+- `meiva.files.read` in a cloned repository: the Meiva Harness adds the `AGENTS.md` and `CLAUDE.md` files along the path
+  to the context, which the agent never chose to read. The external CLIs load such files themselves.
+- Mail and other content read through a skill or an MCP server.
+- A peer's `send_message`: an agent that was taken over passes it on.
+- **Memory recall, the worst one.** A poisoned note is durable, reaches every machine, and is recalled by itself in later
+  sessions.
+- **Installing a skill.** A third-party skill is code and instructions, so this is direct code execution.
 
 ## The boundary truth
 
@@ -54,7 +48,7 @@ to be on the network; they only need the agent to *read* their content.
      deliberately doesn't have it.
    - `execute_code` is **raw Python**, so `MEIVA_SDK_DISABLE` / capability scoping
      is **not** a security boundary — a hijacked agent just `import subprocess`.
-     (This is the same point `non-goals.md` "Agent permission verification"
+     (This is the same point `non-goals.md` "Per-agent permission checks on SDK calls"
      already makes: the real boundary needs a sandbox.) Reader/actor privilege
      separation only becomes a *real* boundary once the reader is OS-sandboxed;
      without that it still has bash.
@@ -80,27 +74,23 @@ to be on the network; they only need the agent to *read* their content.
 Ranked by leverage for Meiva's actual shape. None built; listed so a future
 trigger has a starting point rather than a blank page.
 
-1. **On-install skill scan** (à la OpenClaw) — vet a skill's text for injection /
-   exfil patterns when it enters via `meiva plugins install`. Cheapest high-value
-   move *if* untrusted skills ever become a thing.
-2. **Sandboxed, deprivileged, disposable reader** for untrusted ingestion (web /
-   feeds / chrome): no host fs, no secrets in env, egress allowlisted, no
-   cluster-update / channels / spawn; returns extracted data as an artifact to the
+1. **Sandboxed, deprivileged, disposable reader** for untrusted ingestion (web /
+   mail / Chrome): no host fs, no secrets in env, egress allowlisted, no
+   Host update / messages / spawn; returns extracted data as an artifact to the
    trusted layer. This is the structural answer — but it needs the OS sandbox
    (the deferred non-goal) to be real, since reader tool-restriction alone is
    bypassable.
-3. **Memory-write gating** — keep untrusted-ingesting context from committing
+2. **Memory-write gating** — keep untrusted-ingesting context from committing
    durable memory; only the trusted layer writes after vetting (kills the
    persistent-injection vector).
-4. **AGENTS.md auto-injection from trusted repos only** — gate the auto-walk so a
+3. **AGENTS.md auto-injection from trusted repos only** — gate the auto-walk so a
    freshly-cloned untrusted repo's `AGENTS.md` isn't silently injected.
 
 ## Triggers — when to actually build
 
 - Installing skills / plugins from **untrusted or third-party** sources → build
-  the on-install scan + reader sandbox first.
-- Processing **attacker-chosen arbitrary URLs at scale** (vs the curated feed
-  accounts the user follows).
+  the reader sandbox first; the install-time scan exists.
+- Processing **attacker-chosen arbitrary URLs at scale** (vs pages the user points at).
 - Going **multi-user** or exposing anything publicly (couples with the auth
   trigger).
 - **Any real incident** — a single confirmed injection flips the cost/benefit.
@@ -110,9 +100,9 @@ trigger has a starting point rather than a blank page.
 Before building anything, measure rather than guess: which ingestion entry points
 actually carry untrusted content in real use, how often, and into which agents
 (do the privileged orchestrators ever ingest raw untrusted content directly, or
-is it already mostly funnelled through fetch/feed paths that could be isolated
-cheaply?). The answer decides whether #1–#4 above are even needed, and in what
+is it already mostly funnelled through fetch paths that could be isolated
+cheaply?). The answer decides whether #1–#3 above are even needed, and in what
 order. This ties into the [sandbox non-goal](../../../docs/conventions/non-goals.md) whose
 trigger ("agent runs untrusted third-party input") is arguably already met by
-`web.fetch` / feeds / chrome — the gap to size is "met in principle" vs "met at a
+`web.fetch` / Chrome — the gap to size is "met in principle" vs "met at a
 volume/exposure that warrants the build."

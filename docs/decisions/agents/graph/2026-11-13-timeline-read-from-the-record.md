@@ -162,6 +162,6 @@ error.
   items a snapshot does not mention; every snapshot carries the item published before it and every call still
   running, so a live snapshot is never read as a gap in the page's view.
 - The legacy projector is left in place for Antigravity and removed by
-  [the plan](../../../../future/agent/transcript-timeline-source.md) as each follows. The writer, its
+  a plan (since removed, it is done) as each follows. The writer, its
   rollout setting and the stored-rows tables were removed in a following change, since nothing
   reached them any more.

@@ -119,7 +119,7 @@ accept losing streaming first, in return for correctness and stability.
   re-read from after the whitelist changes.
 - The timeline store needs a stable-key column with a partial unique constraint and a table of read
   positions; nothing about ordering changes.
-- The design of the cutover is in [the plan](../../../../future/agent/transcript-timeline-source.md); the
+- The design of the cutover was in a plan, since removed because it is done; the
   shared layer is [the projection](../../../../base/lm/harness/docs/transcript-projection.md).
 
 The event-to-item projection of [External harness adapters](2026-10-19-external-harness.md) and the

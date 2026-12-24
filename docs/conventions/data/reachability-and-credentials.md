@@ -164,7 +164,7 @@ strict reader and allowlist:
 Desktop and MCP launchers also use the table for Chrome, browser MCP
 companions, SSH, ACP desktop wrappers, and MCP stdio servers. Deploy pool
 builds supply the `DEPLOY_CHILD` recipe with the build's explicit uv and pnpm
-launch facts, including the gateway port the web build forwards `/api` to.
+launch facts, including the Host port the web build forwards `/api` to.
 
 The desktop app reads the host's unified `<host_home>/meiva.token` for native
 auto-login and exchanges it at `POST /api/auth/login`; the credentials file is

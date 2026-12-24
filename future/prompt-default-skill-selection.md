@@ -1,6 +1,7 @@
 # Default skill exposure review
 
-Status: reviewed candidates; no package enable/disable or deployment change.
+Status: candidates reviewed; the default is unchanged. What is left is the trial in
+[the last section](#acceptance-for-a-narrower-default).
 
 ## Three separate decisions
 
@@ -8,10 +9,6 @@ Keep full-body preloading empty for general agents. Catalog exposure advertises
 capability; a matching task loads the body. Installation determines availability
 and must not be changed merely to shorten a prompt. User-installed entry skills
 need discovery even when absent from a built-in shortlist.
-
-The first implementation folds nested guides under real entry skills, retaining
-orphan leaves and explicit agent lists. It does not impose a total truncation cap
-or turn a general-agent shortlist into a capability boundary.
 
 ## General-agent shortlist
 

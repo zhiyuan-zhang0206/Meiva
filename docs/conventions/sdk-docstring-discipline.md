@@ -38,10 +38,9 @@ Three hard rules:
 Sorted by frequency:
 
 - **System component names**: `LangGraph state field` / `state_handle` / `meiva.state` /
-  `checkpoint` / `reducer` / `pg_notify` / `session` / `worker thread` /
+  `checkpoint` / `reducer` / `session` / `worker thread` /
   `INSERT inbound` / `envelope wrap`
-- **Deployment topology / infra roles**: `gateway` /
-  `cluster` / `runner` / `host` — the agent's world is just "machines" (places it runs,
+- **Deployment topology / infra roles**: `cluster` / `runner` / `host` — the agent's world is just "machines" (places it runs,
   spawns onto, and reads a `description` for); how the fleet is deployed is not something
   it reasons over. Say "machine(s)".
 - **History pointers**: `PR #N` / `since 2026-05-12 changed to` /

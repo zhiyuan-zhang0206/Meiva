@@ -26,12 +26,12 @@ release, then waits for health.
 
 ## What an open Web tab shows
 
-Keep a conversation open on the gateway being updated. Its existing SSE stream
+Keep a conversation open on the Host being updated. Its existing SSE stream
 carries an `updating` control comment as quiesce begins. An unannounced
 disconnect shows a reconnecting banner. Reads pause while the tab reconnects
 with backoff. The banner clears when the same release returns.
 
-The gateway identifies its serving commit on every `/api/…` response with
+The Host identifies its serving commit on every `/api/…` response with
 `X-Meiva-Release: rel-<full commit SHA>` (`unknown` when unavailable). The
 Web document carries the same header for the commit of its own process, so
 the tab waits for the matching Web process before refreshing. A different
