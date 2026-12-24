@@ -83,9 +83,9 @@ export function AgentRowName({ dimmed = false, state, className, children, onCli
 
 // meiva:note
 // Every row ends in a reserved 12px slot whether or not the agent is working, and the working
-// ring lights inside it. A list that marks attention keeps room right of the slot for the bar
-// (`ATTENTION_BAR_CLASS`), so the row's right edge reads: activity icons, ring, attention bar.
-// Starting or stopping work moves nothing: titles, activity icons and the bar keep their place,
+// ring lights inside it. A list that marks attention keeps room right of the slot for its
+// `AttentionMark`, so the row's right edge reads: activity icons, ring, attention mark.
+// Starting or stopping work moves nothing: titles, activity icons and the mark keep their place,
 // and the rings of all working rows share one column. A row whose Host does not answer shows that
 // in the same slot instead: whether its Agent works is not known.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
@@ -97,15 +97,43 @@ function AgentRowWorkingSlot({ working, unanswered, barRoom }: { working: boolea
   );
 }
 
-/** The attention bar, centered between the working slot and the row item's right edge: that 18px
- *  is the slot's 8px margin, the pill's 6px padding and the row item's 4px padding. */
-export const ATTENTION_BAR_CLASS =
-  "pointer-events-none absolute right-[8px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
+// Out of flow, centered between the working slot and the row item's right edge: that 18px is the
+// slot's 8px margin, the pill's 6px padding and the row item's 4px padding.
+const ATTENTION_CLASS = "pointer-events-none absolute top-1/2 -translate-y-1/2";
+
+// Drawn to sit beside the bar: the same round ends, on the same axis (both centers are 9.25px from
+// the row item's right edge), and 13px high because a round top level with the bar's looks taller.
+function QuestionGlyph() {
+  return (
+    <svg aria-hidden width="7.8" height="13" viewBox="0 0 7.8 13" fill="none" className="block">
+      <path d="M1 3.9a2.9 2.9 0 0 1 5.8 0c0 2.75-2.9 2.75-2.9 4v.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="3.9" cy="11.8" r="1.2" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Why a row asks for the user: a question mark for an open question, a bar for anything else. */
+export function AttentionMark({ question, label }: { question: boolean; label: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      data-testid={question ? "attention-question" : "attention-bar"}
+      className={cn(
+        ATTENTION_CLASS,
+        question ? "right-[5.35px] text-meiva-sunset-orange" : "right-[8px] h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange",
+      )}
+    >
+      {question ? <QuestionGlyph /> : null}
+    </span>
+  );
+}
 
 /** One row of an Agent list, drawn alike by the sidebar and the Descendants tree: indent guides,
  *  the name (`children`), activity icons and the working slot. Other props go to the row item, so
  *  a popover or context menu can anchor to it. A list that marks attention passes `attentionBar`
- *  as a node or `null`; one that never does omits it and keeps no room for the bar. */
+ *  as a node or `null`; one that never does omits it and keeps no room for the mark. */
 export function AgentRow({
   depth,
   active = false,
