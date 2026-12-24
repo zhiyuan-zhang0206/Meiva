@@ -18,6 +18,7 @@ from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.launchd import render_unit_plist
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.host.net.browser_origins import local_browser_origins
 from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSpec
 
 from .config import (
@@ -375,7 +376,9 @@ def _host_launch(context: UnitSpecContext) -> UnitLaunch:
     ]
     if deploy.public_port is not None:
         args += ["--public-port", str(deploy.public_port)]
-    for origin in deploy.host.browser_origins:
+    # The web server is the page's address: the Host accepts it by name, on this computer only.
+    origins = (*local_browser_origins(deploy.web_port), *deploy.host.browser_origins)
+    for origin in dict.fromkeys(origins):
         args += ["--browser-origin", origin]
     if deploy.host.browser_tls_cert_file is not None:
         args += ["--browser-tls-cert-file", str(deploy.host.browser_tls_cert_file.resolve())]

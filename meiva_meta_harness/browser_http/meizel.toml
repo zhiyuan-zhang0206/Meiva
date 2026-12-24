@@ -1,17 +1,16 @@
-exports = ["bridge", "external_mcp", "app.py", "chat_view.py", "contracts", "file_media.py", "live_chat.py", "notification_wire.py", "notifications.py", "schedules.py", "server.py", "session.py", "status.py", "web_proxy.py"]
+exports = ["bridge", "external_mcp", "app.py", "chat_view.py", "contracts", "file_media.py", "live_chat.py", "notification_wire.py", "notifications.py", "schedules.py", "server.py", "session.py", "status.py"]
 
 [uses]
 "bridge" = ["external_mcp"]
 "external_mcp" = ["contracts"]
-"app.py" = ["chat_view.py", "contracts", "file_media.py", "live_chat.py", "notifications.py", "schedules.py", "session.py", "status.py", "web_proxy.py"]
+"app.py" = ["chat_view.py", "contracts", "file_media.py", "live_chat.py", "notifications.py", "schedules.py", "session.py", "status.py"]
 "chat_view.py" = ["contracts", "session.py"]
 "notifications.py" = ["contracts"]
 "schedules.py" = ["contracts"]
 "server.py" = ["app.py", "contracts", "file_media.py", "live_chat.py"]
 "session.py" = ["contracts"]
 "status.py" = ["contracts"]
-"tests" = ["app.py", "contracts", "file_media.py", "notification_wire.py", "server.py", "session.py", "web_proxy.py"]
-"web_proxy.py" = ["contracts"]
+"tests" = ["app.py", "contracts", "file_media.py", "notification_wire.py", "server.py", "session.py"]
 
 [purity]
 "__init__.py" = "strict"

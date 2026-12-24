@@ -8,7 +8,7 @@ from pathlib import Path
 
 from meiva_meta_harness.host.net.browser_origins import browser_origin_of
 from meiva_meta_harness.host_deploy.config import (
-    DEFAULT_BROWSER_PORT,
+    DEFAULT_WEB_PORT,
     HostUnitConfig,
     LocalDeployConfig,
 )
@@ -30,17 +30,17 @@ def _deploy_fixture() -> LocalDeployConfig:
 
 
 def _deploy_default_port() -> int:
+    """The web server's port: the one address a browser or the app opens."""
     deploy = _deploy_fixture()
-    assert deploy.browser_port == DEFAULT_BROWSER_PORT
-    return deploy.browser_port
+    assert deploy.web_port == DEFAULT_WEB_PORT
+    return deploy.web_port
 
 
 def build_fixture() -> dict[str, object]:
-    deploy = _deploy_fixture()
     port = _deploy_default_port()
     cases: list[dict[str, object]] = [
         {
-            "name": "bare_host_gets_the_deploy_browser_port",
+            "name": "bare_host_gets_the_web_port",
             "input": "box.local",
             "expected": f"http://box.local:{port}/",
         },
@@ -50,7 +50,7 @@ def build_fixture() -> dict[str, object]:
             "expected": "http://10.0.0.3:3100/",
         },
         {
-            "name": "http_without_a_port_gets_the_deploy_browser_port",
+            "name": "http_without_a_port_gets_the_web_port",
             "input": "http://box.local",
             "expected": f"http://box.local:{port}/",
         },
@@ -98,10 +98,10 @@ def build_fixture() -> dict[str, object]:
             continue
         expected = str(case["expected"])
         assert browser_origin_of(expected) == expected.removesuffix("/"), expected
-    default_entry_url = f"http://127.0.0.1:{deploy.browser_port}"
+    default_entry_url = f"http://127.0.0.1:{port}"
     assert browser_origin_of(default_entry_url) == default_entry_url.removesuffix("/")
     return {
-        "default_browser_port": port,
+        "default_web_port": port,
         "default_entry_url": default_entry_url,
         "normalize_cases": cases,
     }

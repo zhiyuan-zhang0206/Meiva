@@ -73,7 +73,6 @@ from .notifications import node_notifications_router
 from .schedules import node_schedules_router
 from .session import LocalEntryOnly, NodeSessions
 from .status import live_node_status_router
-from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
 # An agent by UUID or by its alias: the host resolves the alias (`interactions/user_routing/agent_ref.py`).
@@ -390,7 +389,6 @@ def build_browser_fastapi_app(
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,
-    web_upstream_port: int | None = None,
     updating: asyncio.Event | None = None,
     open_conversation: OpenConversationStream | None = None,
     open_roster: OpenRosterStream | None = None,
@@ -466,6 +464,4 @@ def build_browser_fastapi_app(
 
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(StarletteHTTPException, _browser_http_error)
-    if web_upstream_port is not None:
-        install_web_proxy(app, web_upstream_port, public=not local_entry)
     return app

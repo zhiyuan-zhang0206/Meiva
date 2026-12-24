@@ -2,7 +2,7 @@
 //!
 //! The values and expected cases are generated from the host deploy owner by
 //! `meiva_meta_harness/host_deploy/tests/test_app_origin_fixture.py`; the shared fixture is
-//! embedded here so the app and the deploy owner cannot drift on the browser port or
+//! embedded here so the app and the deploy owner cannot drift on the web server's port or
 //! normalization rules.
 
 use std::sync::OnceLock;
@@ -24,7 +24,7 @@ pub(crate) struct NormalizeCase {
 
 #[derive(Deserialize)]
 pub(crate) struct AppOrigins {
-    pub(crate) default_browser_port: u16,
+    pub(crate) default_web_port: u16,
     pub(crate) default_entry_url: String,
     #[cfg(test)]
     pub(crate) normalize_cases: Vec<NormalizeCase>,
@@ -36,8 +36,8 @@ pub(crate) fn fixture() -> &'static AppOrigins {
         .get_or_init(|| serde_json::from_str(FIXTURE).expect("app_origins.json fixture must parse"))
 }
 
-pub(crate) fn default_browser_port() -> u16 {
-    fixture().default_browser_port
+pub(crate) fn default_web_port() -> u16 {
+    fixture().default_web_port
 }
 
 pub(crate) fn default_entry_url() -> &'static str {

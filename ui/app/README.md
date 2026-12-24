@@ -7,7 +7,7 @@ Rust application targets macOS and Android.
 ## Local desktop development
 
 Prerequisites are Rust stable plus the platform libraries required by Tauri 2.
-The default desktop entry is the single origin `http://127.0.0.1:8280`. When the
+The default desktop entry is the single origin `http://127.0.0.1:8290`. When the
 configured entry stops answering, desktop tries that local origin and then the
 `backupUrls` in order; the app has no built-in remote address. Both the native
 window background and the bundled pre-auth screens (`#setup`, `#connecting`,
@@ -104,7 +104,7 @@ for the three Android signing secrets.
 
 The shared onboarding page has one primary server field and an optional list of
 backup addresses, one per line. A bare host means
-`http://host:8280` (the single origin serving console and API); an `https`
+`http://host:8290` (the web server, the one address of the console and its API); an `https`
 URL keeps its default port and custom ports are kept as entered. Both bundled pre-auth screens (the onboarding page
 and the gate's login page) render in English; the server/secret fields carry
 `autocomplete="username"` / `"current-password"` so password managers offer to

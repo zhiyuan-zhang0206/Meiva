@@ -13,8 +13,8 @@ the host runs.
 - **Agent Host** (`meiva.host.<node>`) —
   `meiva_meta_harness/agent_host/`: one daemon per machine runs local agents
   as asyncio turns, owns `state/host.db` and each agent's
-  `state/agents/<uuid>/agent.db`, and serves the API and the `:8280` browser
-  origin that proxies the loopback web unit on `:8290`. See
+  `state/agents/<uuid>/agent.db`, and serves the API on `:8280`, to which the
+  web unit on `:8290` forwards the page's `/api` requests. See
   [Host Agent registry in host.db](../../agent_host/lifecycle/docs/host-registry.md)
   and the host runtime entry point (`meiva_meta_harness/agent_host/invocation/host_runtime/`).
 - **Web** (`meiva.web.<node>`) — `ui/web`: the loopback Next.js server on

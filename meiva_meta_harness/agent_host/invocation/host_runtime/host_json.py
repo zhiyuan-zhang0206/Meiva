@@ -37,7 +37,6 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "external_mcp_allow_fake_ip_webhooks",
     "memory_search_uri",
     "deploy",
-    "web_upstream_port",
 )
 
 

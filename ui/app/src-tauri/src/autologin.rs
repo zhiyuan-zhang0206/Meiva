@@ -614,7 +614,7 @@ mod tests {
 
     #[test]
     fn gateway_cookie_keeps_security_flags_and_gets_the_gateway_domain() {
-        let gateway = Url::parse("https://meiva.example.com:8280/").unwrap();
+        let gateway = Url::parse("https://meiva.example.com:8290/").unwrap();
         let cookie = cookie_for_gateway(
             "meiva_session=token; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=604800",
             &gateway,

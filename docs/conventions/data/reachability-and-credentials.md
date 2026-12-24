@@ -20,7 +20,7 @@ request never enters the tunnel.
 
 | Host role | Advertised url | Dialers |
 |---|---|---|
-| any host | `http://<host-tailnet-name>:8280` | peer hosts (delivery, handoff, directory reconcile), the user's web UI |
+| any host | `http://<host-tailnet-name>:8280` | peer hosts (delivery, handoff, directory reconcile) |
 
 Two rules:
 
@@ -52,7 +52,8 @@ next.
 
 ## A browser on this computer needs no login
 
-Which entry a request comes in by decides whether it needs a login. The Host has
+Web pages come from the web server (port 8290), which forwards `/api` to the Host; the Host's
+ports serve no page. Which entry a request comes in by decides whether it needs a login. The Host has
 two browser entries, both loopback ports:
 
 | | Local entry | Public entry |
@@ -60,8 +61,8 @@ two browser entries, both loopback ports:
 | Port | `deploy.browser_port` (8280) | `deploy.public_port`, off until set |
 | For | a browser on this computer, the CLI, the Bridge | a tunnel or reverse proxy |
 | Login | none | always; no header changes that |
-| Origins | `localhost`, `127.0.0.1`, `[::1]` and configured loopback origins | the configured HTTPS origins |
-| Routes | all | web pages, browser API, login, external MCP, OAuth, `/healthz` |
+| Origins | `localhost`, `127.0.0.1`, `[::1]` at the browser port and the web server port, and configured loopback origins | the configured HTTPS origins |
+| Routes | all | browser API, login, external MCP, OAuth, `/healthz` |
 
 `/mcp/local`, the Bridge and `/bridge/admin/revoke` are not mounted on the public
 entry. A browser listener that serves TLS is a public entry: it asks for a login
@@ -154,7 +155,7 @@ strict reader and allowlist:
 Desktop and MCP launchers also use the table for Chrome, browser MCP
 companions, SSH, ACP desktop wrappers, and MCP stdio servers. Deploy pool
 builds supply the `DEPLOY_CHILD` recipe with the build's explicit uv and pnpm
-launch facts, including the single-origin gateway port setting.
+launch facts, including the gateway port the web build forwards `/api` to.
 
 The desktop app reads the host's unified `<host_home>/meiva.token` for native
 auto-login and exchanges it at `POST /api/auth/login`; the credentials file is

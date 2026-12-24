@@ -42,17 +42,18 @@ pub fn select_reachable(candidates: &[Url], probe: impl Fn(&Url) -> bool) -> Opt
     candidates.iter().find(|url| probe(url)).cloned()
 }
 
-/// Probe by fetching `/healthz`; only a 2xx from the origin itself means it is serving. A
-/// redirect leads somewhere else, such as an access proxy's login page.
-pub fn probe_healthz(origin: &Url) -> bool {
-    let Ok(health) = origin.join("/healthz") else {
+/// Probe by fetching the console's `/login`, which needs no session; only a 2xx from the origin
+/// itself means it is serving. A redirect leads somewhere else, such as an access proxy's own
+/// sign-in page.
+pub fn probe_login_page(origin: &Url) -> bool {
+    let Ok(page) = origin.join("/login") else {
         return false;
     };
     reqwest::blocking::Client::builder()
         .timeout(PROBE_TIMEOUT)
         .redirect(Policy::none())
         .build()
-        .and_then(|client| client.get(health).send())
+        .and_then(|client| client.get(page).send())
         .is_ok_and(|response| response.status().is_success())
 }
 
@@ -76,14 +77,14 @@ mod tests {
     fn desktop_tries_loopback_then_the_backups_in_order() {
         assert_eq!(
             fallbacks(
-                "http://10.0.0.9:8280/",
+                "http://10.0.0.9:8290/",
                 &["https://meiva.example.com", "box.local"],
                 true
             ),
             [
-                "http://127.0.0.1:8280/",
+                "http://127.0.0.1:8290/",
                 "https://meiva.example.com/",
-                "http://box.local:8280/",
+                "http://box.local:8290/",
             ]
         );
     }
@@ -91,8 +92,8 @@ mod tests {
     #[test]
     fn mobile_skips_loopback() {
         assert_eq!(
-            fallbacks("http://10.0.0.9:8280/", &["box.local"], false),
-            ["http://box.local:8280/"]
+            fallbacks("http://10.0.0.9:8290/", &["box.local"], false),
+            ["http://box.local:8290/"]
         );
     }
 
@@ -100,16 +101,16 @@ mod tests {
     fn the_primary_and_duplicates_are_left_out() {
         assert_eq!(
             fallbacks(
-                "http://10.0.0.9:8280/",
+                "http://10.0.0.9:8290/",
                 &[
                     "10.0.0.9",
                     "127.0.0.1",
                     "box.local",
-                    "http://box.local:8280"
+                    "http://box.local:8290"
                 ],
                 true
             ),
-            ["http://127.0.0.1:8280/", "http://box.local:8280/"]
+            ["http://127.0.0.1:8290/", "http://box.local:8290/"]
         );
     }
 

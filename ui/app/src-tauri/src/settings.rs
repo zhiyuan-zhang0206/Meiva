@@ -88,7 +88,7 @@ mod tests {
         let dir = std::env::temp_dir().join("meiva-app-settings-roundtrip");
         let _ = fs::remove_dir_all(&dir);
         let settings = Settings {
-            entry_url: Some("http://box:8280".into()),
+            entry_url: Some("http://box:8290".into()),
             backup_urls: vec!["https://meiva.example.com/".into()],
             auto_login: false,
         };

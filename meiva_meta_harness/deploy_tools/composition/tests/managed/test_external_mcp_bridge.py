@@ -76,8 +76,6 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
 from meiva_meta_harness.browser_http.contracts.routes import (
     BROWSER_ROUTES,
     LOCAL_ONLY_ROUTES,
-    WEB_PROXY,
-    WEB_PROXY_METHODS,
 )
 from meiva_meta_harness.browser_http.external_mcp import (
     AuthConfig,
@@ -808,7 +806,6 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         token_digest=_TOKEN_DIGEST,
         mint_session=lambda: "unused",
         session_db_path=tmp_path / "sessions.sqlite3",
-        web_upstream_port=18081,
     )
     app = build_browser_listener_app(
         browser, {}, mcp_router=router, local_mcp_router=local_router, clock=system_clock()
@@ -816,15 +813,12 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     contexts = list(iter_route_contexts(app.routes))
     assert all(route.path is not None and route.methods for route in contexts)
     mounted = [(method, route.path) for route in contexts for method in route.methods or ()]
-    assert sorted(mounted) == sorted(
-        (*BROWSER_ROUTES, *((method, WEB_PROXY) for method in WEB_PROXY_METHODS))
-    )
+    assert sorted(mounted) == sorted(BROWSER_ROUTES)
     public = build_browser_listener_app(
         browser, {}, mcp_router=router, clock=system_clock(), public=True
     )
     assert {route.path for route in iter_route_contexts(public.routes)} == {
-        *(path for _, path in BROWSER_ROUTES if path not in LOCAL_ONLY_ROUTES),
-        WEB_PROXY,
+        path for _, path in BROWSER_ROUTES if path not in LOCAL_ONLY_ROUTES
     }
     async with app.router.lifespan_context(app), mcp_client(app) as client:
         resp = await client.get("/.well-known/oauth-authorization-server")
