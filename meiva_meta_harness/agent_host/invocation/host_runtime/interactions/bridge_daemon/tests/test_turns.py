@@ -171,6 +171,16 @@ def test_turns_without_end_events_close_on_the_next_turn_and_on_idle(tmp_path: P
     assert session.open_turn_id() is None
 
 
+def test_a_reread_record_does_not_reopen_an_older_turn(tmp_path: Path) -> None:
+    session = _Session(tmp_path, "claude_code")
+    session.push(BridgeStatus(status="running"), _item("p3", 30))
+
+    # A restarted Bridge reads from the start and can name a turn that was never recorded.
+    session.push(_item("p2", 10), _item("p3", 31))
+    assert session.open_turn_id() == "p3"
+    assert session.turns() == [(_key("p2", "claude_code"), "completed", _at(10), _at(10))]
+
+
 def test_a_session_that_disappears_leaves_an_interrupted_turn(tmp_path: Path) -> None:
     session = _Session(tmp_path, "antigravity")
     session.push(_item("p1", 1), BridgeStatus(status="unavailable"))

@@ -631,6 +631,23 @@ def read_projected_turn_for_inbox(conn: Connection, inbox_id: int) -> ProjectedT
     return None if row is None else _projected_turn(row)
 
 
+def latest_turn_start(conn: Connection) -> str | None:
+    """When the newest turn known to the record began, closed or in progress."""
+    row = object_of(
+        conn.execute(
+            "SELECT MAX(started_at) FROM (SELECT started_at FROM host_projected_turns "
+            "UNION ALL SELECT started_at FROM host_open_turn)"
+        ).fetchone
+    )
+    match row:
+        case (None,):
+            return None
+        case (str() as started_at,):
+            return started_at
+        case _:
+            raise ValueError("Malformed turn start")
+
+
 def latest_projected_turn(
     conn: Connection,
     *,
