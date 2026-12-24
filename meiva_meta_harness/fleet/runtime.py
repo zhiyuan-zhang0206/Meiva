@@ -35,6 +35,7 @@ from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute, serve_
 from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.host.net.peer_exchange import peer_client
 
 
 def read_cluster_token(home: Path) -> str:
@@ -74,9 +75,7 @@ async def start_peer_worker(
     if peer is None:
         return None
     endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
-    client = await serving.enter_async_context(
-        httpx.AsyncClient(timeout=timeout_s, trust_env=False)
-    )
+    client = await serving.enter_async_context(peer_client(timeout_s))
     bearer_token = read_cluster_token(home)
     exchange = AgentMessagePeerExchange(
         client,
