@@ -133,7 +133,7 @@ class SessionEvents:
         state.flush = False
         if active is not None:
             active.finished.set()
-            await self._records.end_turn(agent, active.provider_turn_id)
+            await self._records.end_turn(agent, active.provider_turn)
         if self._on_turn_finished is not None:
             self._on_turn_finished()
         self.notify_timeline(agent)

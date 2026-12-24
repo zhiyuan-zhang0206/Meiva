@@ -121,7 +121,7 @@ async def test_a_step_that_was_not_shown_live_does_not_move_the_stream(
 
     # The second turn ends too. Its record knows the reply under another ID than the draft.
     write_turn(record_path(config), second, "Second", at=record_time() + timedelta(minutes=2))
-    await lane.end_turn(AGENT, "second")
+    await lane.end_turn(AGENT, ProviderTurn("session", "second"))
     _ = await driver.startup(AGENT)
     assert await driver.catch_up(AGENT, lambda: False)
     assert _order(writes)[:4] == ["First", _REPLY, _THOUGHT, "Second"]

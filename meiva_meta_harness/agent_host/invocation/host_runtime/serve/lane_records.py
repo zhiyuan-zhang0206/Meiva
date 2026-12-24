@@ -35,7 +35,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     OpenTurn,
     TurnStop,
     cancel_open_turn,
-    clear_open_turn,
+    close_open_turn,
     record_open_turn,
     stop_open_turn,
 )
@@ -206,10 +206,10 @@ class LaneRecords:
         at = normalize_utc_iso(self.now().isoformat())
         return await self._write(agent, lambda conn: _stop_turn(conn, turn, at)) or False
 
-    async def end_turn(self, agent: UUID, provider_turn_id: str) -> None:
+    async def end_turn(self, agent: UUID, turn: ProviderTurn) -> None:
         def end(conn: Connection) -> None:
-            clear_open_turn(conn, provider_turn_id)
-            if self._stopped.get(agent) == provider_turn_id:
+            close_open_turn(conn, turn)
+            if self._stopped.get(agent) == turn.provider_turn_id:
                 del self._stopped[agent]
 
         await self._write(agent, end)
