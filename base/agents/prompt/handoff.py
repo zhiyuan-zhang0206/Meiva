@@ -33,6 +33,8 @@ class HandoffFacts:
     exchanges: Sequence[HumanExchange]
     pending_inbox: int
     letter: str | None = None
+    # Rows of the recent conversation that could not be read.
+    unreadable: int = 0
 
 
 def _excerpt(text: str) -> str:
@@ -73,13 +75,19 @@ def handoff_notes(
     exchanges = "\n\n".join(
         _exchange_text(exchange) for exchange in facts.exchanges[-RECENT_EXCHANGES:]
     )
+    unreadable = ""
+    if facts.unreadable:
+        rows, are = ("row", "is") if facts.unreadable == 1 else ("rows", "are")
+        unreadable = (
+            f"{facts.unreadable} timeline {rows} could not be read and {are} left out above.\n\n"
+        )
     notes.append(
         render_note(
             content=(
                 f"Previous harness: {facts.before.value}. Current harness: {facts.after.value}.\n"
                 f"Why the previous stretch ended: {facts.reason}\n\n"
                 f"{steps}\n\n{questions}\n\n"
-                f"Recent human-visible exchanges:\n{exchanges or '(none)'}\n\n"
+                f"Recent human-visible exchanges:\n{exchanges or '(none)'}\n\n{unreadable}"
                 f"Unprocessed inbox: {facts.pending_inbox}.\n"
                 "Read the full conversation by paging meiva.self.timeline with its returned cursors."
             ),

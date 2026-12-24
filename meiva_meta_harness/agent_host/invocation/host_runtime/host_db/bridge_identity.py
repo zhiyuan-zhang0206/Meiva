@@ -12,6 +12,8 @@ from uuid import UUID
 
 from base.api_contracts.external_bridge.wire import BridgeBinding
 from base.host.boundary.untyped import object_of, object_sequence
+from base.lm.harness.registry import FileSessionRegistry
+from base.paths import harness_sessions_dir
 
 from .bridge_contracts import BridgeClaim
 from .migrate import host_db_connection
@@ -27,6 +29,13 @@ class BridgeIdentityError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.code = code
+
+
+def _managed(agent: UUID) -> PermissionError:
+    return PermissionError(
+        f"This session is already Agent {agent}, whose session the Host runs. Do not claim it; "
+        'use your Meiva SDK (the meiva package of "$MEIVA_PYTHON") to send messages.'
+    )
 
 
 def _digest(secret: str) -> str:
@@ -72,6 +81,10 @@ class BridgeIdentityStore:
             row = object_of(conn.execute(f"{_SELECT} AND {condition}", args).fetchone)
         return None if row is None else _binding(row)
 
+    def _sessions(self) -> FileSessionRegistry:
+        """The sessions of the harness Agents this Host runs."""
+        return FileSessionRegistry(harness_sessions_dir(home=self.host_db.parent))
+
     def admits(self, token: str) -> bool:
         """Whether `token` is this machine's local token."""
         return compare_digest(token.encode(), self.local_token().encode())
@@ -81,7 +94,13 @@ class BridgeIdentityStore:
             raise BridgeIdentityError(401, "invalid_token", "Invalid local Meiva token")
 
     def claimed(self, claim: BridgeClaim) -> BridgeBinding | None:
-        """The binding this native session already holds."""
+        """The binding this native session already holds.
+
+        A session the Host runs has its Agent already, so no claim may name it, bound or not.
+        """
+        managed = self._sessions().holder(claim.provider, claim.native_session_id)
+        if managed is not None:
+            raise _managed(UUID(int=managed))
         return self._one(
             "provider=? AND native_session_id=?", (claim.provider, claim.native_session_id)
         )
@@ -108,6 +127,8 @@ class BridgeIdentityStore:
 
     def require_active(self, agent: UUID) -> None:
         if self.active_binding(agent) is None:
+            if self._sessions().records(agent.int):
+                raise _managed(agent)
             raise PermissionError("The caller has no claimed session; call claim_identity first")
 
     def authorize(self, binding: BridgeBinding) -> None:

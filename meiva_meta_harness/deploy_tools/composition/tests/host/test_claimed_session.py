@@ -2,16 +2,18 @@
 
 import asyncio
 import json
+import sys
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, OperationalError
 from uuid import UUID
 
 import pytest
 
 from base.api_contracts.agent_contract import Harness
+from base.db.sqlite.commit_signal import on_commit
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -28,11 +30,15 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.bridge_routes import (
+    session_claims,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
     birth_fixture,
     birth_writer,
+    commit_that_raises,
     fixture_fleet,
     fixture_registry,
 )
@@ -69,9 +75,9 @@ async def _ignore(_entry: AgentConfig) -> None:
 
 
 def _births(request: BirthRequest, state: ManagedBirthState) -> ManagedBirthService:
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     allocated = iter((_DISCARDED, _CLAIMED))
     return ManagedBirthService(
         state,
@@ -119,12 +125,87 @@ async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: 
         (_CLAIMED, False),
     ]
 
-    restarted = _boot(request, workspaces).config
+    restarted = _boot(request, workspaces)
     provisioned = provision(
-        birth_writer(request, restarted),
-        restarted,
+        birth_writer(request),
+        restarted.config,
+        restarted.registry,
         home=request.home,
         user_home=request.home,
     )
     assert _CLAIMED in provisioned.local_agents
     assert provisioned.bridge_agents == {_CLAIMED}
+
+
+async def test_a_claim_that_may_be_committed_keeps_the_workspace_of_its_agent(
+    tmp_path: Path,
+) -> None:
+    request, _ = birth_fixture(tmp_path)
+    workspaces = tmp_path / "child-workspaces"
+    workspaces.mkdir(mode=0o700)
+    state = _boot(request, workspaces)
+    store = BridgeIdentityStore(
+        state.registry.database, False, lambda: "seed", nullcontext(), lambda: "token"
+    )
+
+    def claimed() -> UUID | None:
+        held = store.claimed(_SESSION)
+        return None if held is None else held.agent_uuid
+
+    claim = partial(
+        _births(request, state).claim_session,
+        harness=Harness.CODEX,
+        label=_SESSION.label,
+        claimed=claimed,
+        bind=lambda conn, agent: store.bind(conn, agent, _SESSION),
+    )
+    with commit_that_raises(state.registry.database), pytest.raises(OperationalError):
+        _ = await claim()
+
+    # The next claim finds the session bound, so nothing creates the directory again.
+    assert await claim() == (_DISCARDED, False)
+    assert state.registry.workspaces[_DISCARDED].is_dir()
+
+
+async def test_a_repeated_claim_opens_no_database_on_the_event_loop(tmp_path: Path) -> None:
+    request, _ = birth_fixture(tmp_path)
+    workspaces = tmp_path / "child-workspaces"
+    workspaces.mkdir(mode=0o700)
+    state = _boot(request, workspaces)
+    registry = state.registry
+    claim = session_claims(
+        BridgeIdentityStore(
+            registry.database, False, lambda: "seed", nullcontext(), lambda: "token"
+        ),
+        _births(request, state),
+        alias_for=lambda _agent: None,
+        workspaces=registry.workspaces,
+        loaded=lambda _agent: True,
+        notify=lambda _agent: None,
+    )
+    first = await claim(_SESSION)
+    # The database cannot be read right after the write.
+    with on_commit(lambda database: database.chmod(0)):
+        await asyncio.to_thread(registry.set_nested_under, _DISCARDED, _CLAIMED)
+    registry.database.chmod(0o600)
+
+    opened: list[str] = []
+    watching = True
+
+    def hook(event: str, args: tuple[object, ...]) -> None:
+        if watching and event == "sqlite3.connect":
+            try:
+                _ = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            opened.append(str(args[0]))
+
+    # A hook cannot be taken out again.
+    sys.addaudithook(hook)
+    try:
+        again = await claim(_SESSION)
+    finally:
+        watching = False
+
+    assert again == first
+    assert opened == []

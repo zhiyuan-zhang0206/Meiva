@@ -7,7 +7,7 @@ import shlex
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.host.env.process_lifecycle import DeployOperation, ProcessKind
+from base.host.env.process_lifecycle import INTERACTIVE_UNIT_KEYS, DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.launchd import render_unit_plist
 from base.native_process.stop_timing import STOP_UNIT_GRACE_S
@@ -30,6 +30,7 @@ ROOT_UNIT_LIFECYCLE: Mapping[str, object] = {
     "RunAtLoad": True,
     "ThrottleInterval": 5,
     "ExitTimeOut": int(STOP_UNIT_GRACE_S),
+    **INTERACTIVE_UNIT_KEYS,
 }
 
 

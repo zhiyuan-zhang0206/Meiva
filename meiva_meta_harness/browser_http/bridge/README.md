@@ -10,8 +10,10 @@ checks that binding under the same commit gate as revocation.
 - `POST /bridge/v1/inbox/pull` takes an optional `cursor` (initially 0) and
   `limit` (1 through 100). Follow `next_cursor` while present and restart from
   0 on the next sweep. The Host offers pending Inbox rows in order. A running
-  session's queue stays held beyond the last steer row. `last_turn_id` is the
-  newest provider turn whose items the Host holds.
+  session's queue stays held beyond the last steer row. `read_from_turn_id` is the
+  provider turn from which a restarted Bridge reads again: the first one of this
+  session that the Host recorded. The Host may not know which later items its
+  timeline lacks.
 - `POST /bridge/v1/inbox/ack` takes `inbox_id`, `operation_id` and the
   provider's `receipt`. The Host commits consumption and native admission
   together. Replaying the exact ACK returns `already_acked: true`.
@@ -20,7 +22,9 @@ checks that binding under the same commit gate as revocation.
   of the session's CLI, where the Host reads the session's model calls. Applying an
   event again changes nothing, so a sender repeats what was not accepted. A
   projection replaces the item identified by its native turn and item IDs at its
-  stable position; a `user_message` with an `input_key` also consumes the Inbox
+  stable position. A new item goes after the one that it names in `follows`, the
+  item before it in the session's record (null for the first one read), and before
+  what that turn and later ones already show; a `user_message` with an `input_key` also consumes the Inbox
   item of that key.
 - `GET /bridge/v1/hints` takes the binding fields as query parameters. Its SSE
   stream sends the binding and the Inbox watermark on connection, commit wakeups
@@ -28,8 +32,9 @@ checks that binding under the same commit gate as revocation.
 
 Errors include `code` and `message`. A malformed request returns 400, an
 invalid token 401, and a binding that is not active 403. A conflicting ACK, a
-cursor past the Inbox (`cursor_gap`) and an event the Host cannot apply
-(`event_rejected`) return 409. On `cursor_gap`, restart the sweep from 0.
+cursor past the Inbox (`cursor_gap`) and an event whose turn, receipt or status
+the Host cannot record (`event_rejected`) return 409. An item that only the timeline
+refuses is accepted: the chat says that it is missing, and sending it again shows it. On `cursor_gap`, restart the sweep from 0.
 
 ## Admission and revocation
 

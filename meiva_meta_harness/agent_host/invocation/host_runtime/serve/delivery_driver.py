@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -57,6 +57,10 @@ from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+    TurnEvidencePlan,
+    external_evidence,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
     resolve_members,
@@ -90,7 +94,14 @@ from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 
 from ..interactions.runtime_overrides import RuntimeHarnesses
 from .delivery_session import RecordDrain, Terminal
-from .startup import ObservationCommit, ProfileFor, record_observations, startup_keys
+from .startup import (
+    ObservationCommit,
+    ProfileFor,
+    catch_up_timeline,
+    meiva_evidence,
+    record_observations,
+    startup_keys,
+)
 
 _TAIL_VISIBILITY_WAIT = (0.05, 0.15, 0.35)
 # Every lane starts at once. Settling reads records in a subprocess or a parser, so a Host that
@@ -122,6 +133,8 @@ class HostDrivers:
     _settling: asyncio.Semaphore = field(
         default_factory=lambda: asyncio.Semaphore(_SETTLING_AT_ONCE)
     )
+    # Nothing waits for a timeline to catch up, so it never takes more than one worker thread.
+    _catching_up: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1))
 
     def __post_init__(self) -> None:
         self.processes = HarnessProcessRecord(self.writes)
@@ -328,6 +341,29 @@ class HostDrivers:
             scan.gaps,
             analyses=analyses,
         )
+
+    async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
+        async with self._catching_up:
+            analyses = RecordAnalysisBatch(self.readings.load)
+            evidence_of = partial(self._evidence_of, agent, analyses)
+            return await catch_up_timeline(
+                self.writes, self.harness.clock, agent, evidence_of, publishing
+            )
+
+    def _evidence_of(
+        self,
+        agent: UUID,
+        analyses: RecordAnalysisBatch,
+        turn: ProjectedTurn,
+        input_keys: Callable[[], tuple[str, ...]],
+    ) -> TurnEvidencePlan:
+        """Read the record of the harness that ran `turn`, which need not be the current one."""
+        if turn.result.harness == "meiva":
+            return meiva_evidence(self.meiva.read_turn(agent, turn.result))
+        profile = self.profile_for(agent, turn.result.harness)
+        if profile is None:
+            raise ValueError(f"The {turn.result.harness} record of the Agent is not configured")
+        return external_evidence(profile, turn, None, analyses=analyses, input_keys=input_keys)
 
     async def _book_recorded_calls(
         self, agent: UUID, harness: str, sessions: Iterable[str]

@@ -92,6 +92,7 @@ def _item(turn: str, second: int) -> BridgeProjection:
     return BridgeProjection(
         provider_turn_id=turn,
         provider_item_id=item_id,
+        follows=None,
         item=TimelineItem(
             item_id=item_id, kind="assistant_message", payload=item_id, created_at=_at(second)
         ),

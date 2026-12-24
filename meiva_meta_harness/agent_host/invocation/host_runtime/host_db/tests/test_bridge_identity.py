@@ -10,6 +10,8 @@ from pydantic import ValidationError
 
 from base.api_contracts.external_bridge.wire import BridgeBinding
 from base.host.atomic_io import write_text_atomic
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.paths import harness_sessions_dir
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
@@ -71,6 +73,22 @@ def test_a_session_holds_one_agent_until_it_is_revoked(tmp_path: Path) -> None:
     assert revoked.value.status == 403
     again = _bind(store, _AGENT, _claim())
     assert again.binding_id != binding.binding_id
+
+
+@pytest.mark.parametrize("harness", ["claude_code", "codex", "antigravity"])
+def test_a_session_the_host_runs_cannot_be_claimed(tmp_path: Path, harness: str) -> None:
+    store = _store(tmp_path)
+    claim = BridgeClaim.model_validate({**_claim().model_dump(), "provider": harness})
+    # A claim made before the Host refused it must not be handed back either.
+    _ = _bind(store, _OTHER, claim)
+    FileSessionRegistry(harness_sessions_dir(home=tmp_path)).save(
+        SessionRecord(_AGENT.int, _SESSION, "/workspace", "", "", "", harness)
+    )
+
+    with pytest.raises(PermissionError, match=str(_AGENT)):
+        _ = store.claimed(claim)
+    with pytest.raises(PermissionError, match=str(_AGENT)):
+        store.require_active(_AGENT)
 
 
 def test_a_stale_scope_is_refused(tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
-exports = ["host_fixture.py", "managed", "sdk_tool_child.py"]
+exports = ["host_fixture.py", "managed", "meiva_config_fixture.py", "sdk_tool_child.py"]
 
 [uses]
-"managed" = ["host_fixture.py"]
+"managed" = ["host_fixture.py", "meiva_config_fixture.py"]
 "peer" = ["host_fixture.py"]
 "test_agent_schema.py" = ["host_fixture.py"]
 "test_provision.py" = ["host_fixture.py"]

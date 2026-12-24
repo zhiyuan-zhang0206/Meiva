@@ -369,6 +369,7 @@ def build_external_mcp_router(
                     birth_service,
                     alias_for=fleet.alias,
                     workspaces={} if workspaces is None else workspaces,
+                    loaded=provider_roster.__contains__,
                     notify=bridge._notify_snapshot,
                 ),
                 backend=bridge,

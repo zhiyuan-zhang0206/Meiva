@@ -41,6 +41,7 @@ def _work_proj(
     return BridgeProjection(
         provider_turn_id="main:agy:1",
         provider_item_id=item_id,
+        follows=None,
         item=TimelineItem(
             item_id=item_id,
             kind=kind,

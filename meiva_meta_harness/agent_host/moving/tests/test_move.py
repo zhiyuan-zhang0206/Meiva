@@ -147,7 +147,7 @@ def _schedules(machine: Machine, now: datetime) -> HostScheduleEngine:
             homes=ProcessHomes(machine.user_home, machine.home, machine.meiva_home),
             node=machine.name,
             sdk_socket=machine.home / "sdk.sock",
-            agent_workspace=workers.workspaces.__getitem__,
+            agent_workspace=machine.registry.workspaces.__getitem__,
         ),
         lambda: now,
         timers=SYSTEM_TIMERS,
@@ -185,7 +185,7 @@ time.sleep(0 if rounds else 60)
         )
         _ = await asyncio.to_thread(here.tick)
         [run] = here.runs(AGENT, row.id, limit=9)
-        state = alpha.workers.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"
+        state = alpha.registry.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"
         await wait_for(state.is_file, "the script did not start")
 
         await alpha.source.move(AGENT, "beta", "more room", Direct(beta.target), lambda _line: None)
@@ -200,7 +200,7 @@ time.sleep(0 if rounds else 60)
         await wait_for(settled, "the script did not run on beta")
         states = [each.state for each in there.runs(AGENT, row.id, limit=9)]
         assert states == [RunState.SUCCEEDED, RunState.INTERRUPTED]
-        moved = beta.workers.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"
+        moved = beta.registry.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"
         assert moved.read_text() == "2"
 
 
@@ -250,7 +250,7 @@ async def test_an_inactive_agent_can_move_on_from_where_it_arrived(tmp_path: Pat
         alpha.registry.register(entry.model_copy(update={"activate": False}))
 
         await alpha.source.move(AGENT, "beta", "there", Direct(beta.target), lambda _: None)
-        assert AGENT in beta.workers.workspaces and AGENT not in beta.workers.active
+        assert AGENT in beta.registry.workspaces and AGENT not in beta.workers.active
         await beta.source.move(AGENT, "alpha", "and back", Direct(alpha.target), lambda _: None)
 
         assert alpha.registry.entry(AGENT) is not None

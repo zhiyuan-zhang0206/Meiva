@@ -262,7 +262,7 @@ async def test_attached_home_serves_bridge_status_projection(
     _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
 
-    writes = birth_writer(request, config)
+    writes = birth_writer(request)
     (writes.node.agent_state_dir / str(attached.agent)).mkdir()
     writes.activate(attached.agent)
     binding = _stage_bridge(writes, attached.agent)
@@ -304,7 +304,7 @@ async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_t
     _ = meiva_token_file(request.home).write_text(TOKEN)
     meiva_token_file(request.home).chmod(0o600)
 
-    writes = birth_writer(request, config)
+    writes = birth_writer(request)
     database = writes.node.agent_state_dir / str(attached.agent) / "agent.db"
     database.parent.mkdir()
     writes.activate(attached.agent)

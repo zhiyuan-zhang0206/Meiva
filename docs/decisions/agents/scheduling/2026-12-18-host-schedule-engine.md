@@ -128,4 +128,5 @@ constraints: the system timezone is the authority and a schedule carries its own
 - If usage-balance collection is still needed, it is a separate design. It is not a schedule
   this engine keeps.
 
-Superseded in part on 2026-12-24: [an agent's schedule can run a script again](2026-12-24-agent-script-schedules.md).
+Superseded in part on 2026-12-24: [an agent's schedule can run a script again](2026-12-24-agent-script-schedules.md),
+and [a one-shot is over only once it fired](2026-12-24-one-shot-fires-until-delivered.md).

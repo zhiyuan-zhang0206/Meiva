@@ -31,6 +31,7 @@ __all__ = [
     "DEPLOY_TIMEOUTS",
     "DEPLOY_UV_PNPM_TIMEOUT_S",
     "EXTERNAL_HARNESSES",
+    "INTERACTIVE_UNIT_KEYS",
     "PROCESS_LIFECYCLES",
     "SERVICE_UNIT_LIFECYCLE",
     "DeployOperation",
@@ -623,6 +624,13 @@ SERVICE_UNIT_LIFECYCLE: Final[Mapping[str, object]] = MappingProxyType(
 )
 
 
+# For jobs that answer the user directly: without a ProcessType macOS throttles a job's CPU and
+# I/O. The processes such a job starts inherit it.
+INTERACTIVE_UNIT_KEYS: Final[Mapping[str, object]] = MappingProxyType(
+    {"ProcessType": "Interactive"}
+)
+
+
 def unit_lifecycle(
     kind: ProcessKind | str,
     *,
@@ -633,7 +641,8 @@ def unit_lifecycle(
     resolved = _kind_of(kind)
     policy = lifecycle_for(resolved, harness=harness, sidecar=sidecar).unit_policy
     if policy is UnitPolicy.SERVICE:
-        return dict(SERVICE_UNIT_LIFECYCLE)
+        answers_user = resolved in (ProcessKind.HOST, ProcessKind.WEB)
+        return {**SERVICE_UNIT_LIFECYCLE, **(INTERACTIVE_UNIT_KEYS if answers_user else {})}
     if policy is UnitPolicy.DEPLOY:
         return {"KeepAlive": False, "RunAtLoad": True}
     if policy is UnitPolicy.PERMISSIONS_HELPER:

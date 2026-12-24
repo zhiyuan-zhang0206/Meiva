@@ -22,7 +22,7 @@ from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.tests.port_lease import lease_ports
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    load_registry_config,
+    read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
@@ -170,7 +170,7 @@ def read_node_document(home: Path, config_path: Path) -> dict[str, object]:
     """The bootstrap plus registry fields as one mutable fixture document."""
     home = home.resolve()
     bootstrap = read_fleet_bootstrap(config_path, home=home)
-    config = load_registry_config(bootstrap.local(), home=home)
+    config = read_config(config_path, home=home)
     return {
         **config.model_dump(mode="json", exclude_unset=True),
         **bootstrap.model_dump(mode="json", include={"peer"}, exclude_unset=True),

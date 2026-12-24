@@ -1,11 +1,11 @@
 import logging
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
-from types import MappingProxyType
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.db.sqlite.schema import discard_uninstalled
@@ -17,8 +17,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
-from .config import AgentConfig, HostConfig, reject_protected_state, require_external_directory
+from .config import AgentConfig, NodeConfig, reject_protected_state, require_external_directory
 from .history.resume import ResumeEvidenceError, verify_startup_session
+from .registry.host_registry import HostRegistry
 
 _log = logging.getLogger(__name__)
 # A stopped or hung harness takes about five seconds to end, all of it waiting. Stopped one after the
@@ -31,53 +32,44 @@ class ProvisionedHost:
     local_agents: frozenset[UUID]
     bridge_agents: frozenset[UUID] = frozenset()
     cloud_agents: frozenset[UUID] = frozenset()
-    workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
-
-
-@dataclass(frozen=True, slots=True)
-class _Opened:
-    """An Agent that starts, with the workspace the Host opened for a Bridge session."""
-
-    workspace: Path | None
 
 
 def provision(
     writes: HostLocalWrites,
-    config: HostConfig,
+    config: NodeConfig,
+    registry: HostRegistry,
     *,
     home: Path,
     user_home: Path,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
+    resume: Callable[[AgentConfig], AgentConfig] = lambda entry: entry,
     switched: frozenset[UUID] = frozenset(),
 ) -> ProvisionedHost:
+    """Get the Agents of the registry ready to run. `resume` gives an entry on the harness its next
+    session opens on."""
     active: set[UUID] = set()
-    workspaces: dict[UUID, Path] = {}
-    for entry in _free_agents(writes, config):
+    agents = tuple(map(resume, registry.agents.values()))
+    for entry in _free_agents(writes, agents):
         other_workspaces = tuple(
             other.workspace
-            for other in config.agents
+            for other in agents
             if other.agent != entry.agent and other.runner is not Runner.CLOUD
         )
-        placed = _open_local_placement(
+        if _open_local_placement(
             writes,
             entry,
             config,
+            registry,
             home=home,
             user_home=user_home,
             other_workspaces=other_workspaces,
             prepare_agent=prepare_agent,
             switched=entry.agent in switched,
-        )
-        if placed is None:
-            continue
-        active.add(entry.agent)
-        if placed.workspace is not None:
-            workspaces[entry.agent] = placed.workspace
+        ):
+            active.add(entry.agent)
     run_by = {
         runner: frozenset(
-            entry.agent
-            for entry in config.agents
-            if entry.agent in active and entry.runner is runner
+            entry.agent for entry in agents if entry.agent in active and entry.runner is runner
         )
         for runner in Runner
     }
@@ -85,7 +77,6 @@ def provision(
         frozenset(active),
         run_by[Runner.BRIDGE],
         run_by[Runner.CLOUD],
-        MappingProxyType(workspaces),
     )
 
 
@@ -163,14 +154,16 @@ def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> N
 def _open_local_placement(
     writes: HostLocalWrites,
     entry: AgentConfig,
-    config: HostConfig,
+    config: NodeConfig,
+    registry: HostRegistry,
     *,
     home: Path,
     user_home: Path,
     other_workspaces: tuple[Path, ...],
     prepare_agent: Callable[[AgentConfig], None] | None,
     switched: bool,
-) -> _Opened | None:
+) -> bool:
+    """Whether the Agent starts."""
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
         if entry.runner is Runner.HOST:
@@ -189,22 +182,23 @@ def _open_local_placement(
                     entry.agent,
                     exc,
                 )
-                return None
-    workspace: Path | None = None
+                return False
     if entry.runner is Runner.BRIDGE:
         try:
-            workspace = ensure_bridge_workspace(
+            verified = ensure_bridge_workspace(
                 entry.workspace,
                 home=home,
                 other_workspaces=other_workspaces,
             )
-        except (OSError, RuntimeError, ValueError) as exc:
+            if verified != entry.workspace:
+                registry.set_workspace(entry.agent, verified)
+        except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
             _log.error(
                 "Agent %s stays inactive because its Bridge workspace could not open: %s",
                 entry.agent,
                 exc,
             )
-            return None
+            return False
     elif entry.runner is Runner.HOST and prepare_agent is not None:
         try:
             prepare_agent(entry)
@@ -212,19 +206,21 @@ def _open_local_placement(
             _log.error(
                 "Agent %s stays inactive because its provider could not start: %s", entry.agent, exc
             )
-            return None
+            return False
     if not already_active:
         writes.activate(entry.agent)
-    return _Opened(workspace)
+    return True
 
 
-def _free_agents(writes: HostLocalWrites, config: HostConfig) -> tuple[AgentConfig, ...]:
+def _free_agents(
+    writes: HostLocalWrites, agents: tuple[AgentConfig, ...]
+) -> tuple[AgentConfig, ...]:
     """The Agents to activate, once no harness process of an earlier Host works for them."""
-    for entry in config.agents:
+    for entry in agents:
         _ = ensure_placement_directory(writes, entry.agent)
         if entry.activate:
             _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
-    wanted = tuple(entry for entry in config.agents if entry.activate)
+    wanted = tuple(entry for entry in agents if entry.activate)
     refused = stop_old_harnesses(
         [entry.agent for entry in wanted], lambda agent: _reap_harness_process(writes, agent)
     )

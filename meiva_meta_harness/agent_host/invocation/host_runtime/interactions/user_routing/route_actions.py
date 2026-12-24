@@ -60,7 +60,6 @@ class UserRouteActions:
     writes: HostLocalWrites
     local_principal: OriginPrincipal
     usage_activity: ActivityReader | None
-    inactive_agents: frozenset[UUID]
     questions: HostQuestions | None
     steps: HostSteps | None
     commands: HostCommands | None

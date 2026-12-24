@@ -277,6 +277,8 @@ def test_claude_record_holds_user_input_until_assistant_and_repeats_after_restar
         ("assistant_message", None),
     ]
     assert _inputs(payloads) == [(bridge_uuid, "p1")]
+    held, reply = [p for p in payloads if isinstance(p, BridgeProjection)]
+    assert (held.follows, reply.follows) == (None, held.ref)
 
     # A restarted Bridge reads the same record and produces the same events.
     replayed = ClaudeRecord(record_path, session_id=_SESSION_ID).read()
@@ -304,7 +306,8 @@ def test_claude_record_holds_user_input_until_assistant_and_repeats_after_restar
         ],
     )
     rewritten = reader.read()
-    assert [p.item.payload for p in rewritten if isinstance(p, BridgeProjection)] == ["Fresh"]
+    [fresh] = [p for p in rewritten if isinstance(p, BridgeProjection)]
+    assert (fresh.item.payload, fresh.follows) == ("Fresh", None)
 
 
 def test_claude_record_rejects_unknown_reasoning_effort(tmp_path: Path) -> None:
