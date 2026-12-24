@@ -13,6 +13,7 @@ from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.events import ArpEvent, TurnStarted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.log import logger
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import (
     ProviderWorkSteps,
@@ -28,7 +29,7 @@ class TurnView:
 
     turn: TurnStarted
     selection: str
-    provider_turn_id: str
+    provider_turn: ProviderTurn
     harness: Harness
     steps: ProviderWorkSteps
     drafts: ProviderReplyDrafts
@@ -68,7 +69,7 @@ class LiveTimeline:
         agent: UUID,
         turn: TurnStarted,
         selection: str,
-        provider_turn_id: str,
+        provider_turn: ProviderTurn,
         harness: Harness,
     ) -> TurnView:
         async def publish(item: TimelineItem) -> None:
@@ -80,7 +81,7 @@ class LiveTimeline:
         view = TurnView(
             turn,
             selection,
-            provider_turn_id,
+            provider_turn,
             harness,
             ProviderWorkSteps(publish, clock=self.now),
             ProviderReplyDrafts(harness, draft),
@@ -132,7 +133,7 @@ class LiveTimeline:
                 agent,
                 item_id,
                 turn_id=view.selection,
-                provider_turn_id=view.provider_turn_id,
+                provider_turn=view.provider_turn,
                 harness=view.harness,
             )
             view.stream_revs[item_id] = None if stored is None else stored.rev
@@ -157,7 +158,7 @@ class LiveTimeline:
             agent,
             item,
             turn_id=view.selection,
-            provider_turn_id=view.provider_turn_id,
+            provider_turn=view.provider_turn,
             harness=view.harness,
         )
         if item.activity_pending:

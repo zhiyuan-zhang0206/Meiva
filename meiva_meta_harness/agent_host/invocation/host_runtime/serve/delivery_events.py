@@ -111,16 +111,18 @@ class SessionEvents:
         return active.open_turn(state.session, self.now().astimezone(UTC).isoformat())
 
     async def _started(self, agent: UUID, state: AgentLane, event: TurnStarted) -> None:
-        active = LiveTurn(event, self._mint_selection(), self.now())
+        session = state.session
+        identity = None if session is None else self._driver.session_identity(session)
+        active = LiveTurn(event, self._mint_selection(), self.now(), identity)
         state.active = active
         state.opening = None
         for key in event.keys:
             state.attribute(key, active)
 
-        if state.session is not None:
-            harness = Harness(state.session.harness)
+        if session is not None:
+            harness = Harness(session.harness)
             active.view = self._timeline.begin(
-                agent, event, active.selection, active.provider_turn_id, harness
+                agent, event, active.selection, active.provider_turn, harness
             )
         await self._records.open_turn(agent, self._open_turn(state, active))
         self.notify_timeline(agent)

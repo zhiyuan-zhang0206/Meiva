@@ -58,6 +58,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.meiva_config_fi
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
+    ProviderTurn,
     observe_meiva_turn,
     projection_gap,
 )
@@ -219,7 +220,7 @@ async def test_a_delivered_input_whose_row_cannot_change_does_not_end_the_sessio
 async def test_a_live_row_names_the_turn_that_is_open(tmp_path: Path) -> None:
     """The rows of an older turn go before it, and the turn that runs has no other name yet."""
     lane = _Lane(tmp_path.resolve())
-    named: set[str | None] = set()
+    named: set[tuple[str | None, str | None]] = set()
 
     def both_shown() -> bool:
         live = [row for row in _rows(lane.writes) if row.turn_id == "selection"]
@@ -228,8 +229,9 @@ async def test_a_live_row_names_the_turn_that_is_open(tmp_path: Path) -> None:
         with lane.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             turn = read_open_turn(conn)
         assert turn is not None
-        named.update(row.meta.provider_turn_id for row in live)
-        return named == {turn.provider_turn_id}
+        assert turn.session_id == "session"
+        named.update((row.meta.session_id, row.meta.provider_turn_id) for row in live)
+        return named == {(turn.session_id, turn.provider_turn_id)}
 
     await lane.run(
         TextDelta(_TURN, f"{DISPLAY_TO_USER}\nan answer", block="answer"),
@@ -698,13 +700,17 @@ async def test_a_running_reply_keeps_its_revision_while_an_older_turn_is_missing
     writes, config = await _hidden_first_turn(tmp_path.resolve())
     driver, lane = record_driver(writes, config), LaneRecords(writes, record_time)
     at = record_time().isoformat()
-    turn = OpenTurn("claude_code", None, "running", at, at)
+    turn = OpenTurn("claude_code", "session", "running", at, at)
     await lane.open_turn(AGENT, turn)
     assert await driver.catch_up(AGENT, _nobody_publishes)
     assert said(writes) == ["First"]
 
     live = await lane.open_reply(
-        AGENT, "live", turn_id="running", provider_turn_id="running", harness=Harness.CLAUDE_CODE
+        AGENT,
+        "live",
+        turn_id="running",
+        provider_turn=ProviderTurn("session", "running"),
+        harness=Harness.CLAUDE_CODE,
     )
     assert live is not None
     # A record that is read meanwhile can already close the turn on whose reply text still comes.
@@ -724,7 +730,11 @@ async def test_a_row_that_nobody_publishes_any_more_holds_nothing_up(tmp_path: P
     first_id, key = accept_batch(writes, from_user("First"))
     lane = LaneRecords(writes, record_time)
     left = await lane.open_reply(
-        AGENT, "left", turn_id="ended", provider_turn_id="ended", harness=Harness.CLAUDE_CODE
+        AGENT,
+        "left",
+        turn_id="ended",
+        provider_turn=ProviderTurn("session", "ended"),
+        harness=Harness.CLAUDE_CODE,
     )
     assert left is not None
     write_turn(record_path(config), key, "First")

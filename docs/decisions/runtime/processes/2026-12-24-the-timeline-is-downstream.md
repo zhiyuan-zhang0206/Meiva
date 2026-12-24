@@ -45,9 +45,11 @@ The timeline shows what an Agent did. Four paths also made it a condition for th
 7. **The Bridge reads its session again from the first turn it did here,** when it starts. The Host
    accepts an item that the timeline refuses. What is shown already does not change. A turn, a receipt
    or a status that cannot be recorded is still refused with a 409.
-8. **One rule places a row: before the first row that follows in the record.** A row names its turn,
-   and its session when it is known, so the Host finds the rows of the turns that came later, also of
-   the one that runs now. The note about a missing part stands for it: it belongs to the same turn
+8. **One rule places a row: before the first row that follows in the record.** Only a row counts that
+   names its turn and its session and has its place, so not an input that still waits. A live row
+   names both, so the Host finds the rows of the turns that came later, also of the one that runs
+   now. One known time of each of two turns orders them, and the order in which the Host recorded
+   them does so only without that. The note about a missing part stands for it: it belongs to the same turn
    and is placed by the same rule, and the part takes its place. An input that a turn took goes with
    that turn. One that was settled without a turn stays where it is.
 9. **An item of the Bridge names the one before it in the record,** because it arrives alone. The rows

@@ -22,6 +22,7 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from base.host.boundary.untyped import object_sequence
 from base.log import logger
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
 )
@@ -156,7 +157,7 @@ def note_missing(
     text: str,
     *,
     turn_id: str | None = None,
-    provider_turn_id: str | None = None,
+    provider_turn: ProviderTurn | None = None,
     created_at: str | None = None,
     place: Callable[[], int | None] = lambda: None,
 ) -> None:
@@ -183,7 +184,14 @@ def note_missing(
                 show_timestamp=True,
                 payload=text,
                 created_at=created_at,
-                meta=TimelineItemMeta(provider_turn_id=provider_turn_id),
+                meta=(
+                    TimelineItemMeta()
+                    if provider_turn is None
+                    else TimelineItemMeta(
+                        session_id=provider_turn.session_id,
+                        provider_turn_id=provider_turn.provider_turn_id,
+                    )
+                ),
             ),
             before_seq=None if before is None else _STORE.make_room(conn, before, 1),
         )

@@ -13,6 +13,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemV4,
 )
 from base.api_contracts.harness.values import TimelineItem
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnResult,
@@ -23,6 +24,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     TurnEvidencePlan,
     show_turn,
     write_projection,
+)
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
+    record_delivery_batch,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     OpenTurn,
@@ -79,6 +84,8 @@ def _show_live(
     turn: str,
     name: str,
     status: TimelineItemStatus = TimelineItemStatus.COMPLETED,
+    *,
+    session: str | None = "session",
 ) -> TimelineItemV4:
     return TimelineStoreV4().upsert_item(
         conn,
@@ -88,6 +95,7 @@ def _show_live(
             turn_id=f"live {turn}",
             status=status,
             harness=Harness.ANTIGRAVITY,
+            session_id=session,
             provider_turn_id=turn,
         ),
     )
@@ -117,7 +125,7 @@ def _begin_next(conn: Connection, next_turn: str) -> list[TimelineItemV4]:
         _project(conn, "t2", 4, "later")
         return []
     at = _at(4).isoformat()
-    record_open_turn(conn, OpenTurn("antigravity", None, "t2", at, at))
+    record_open_turn(conn, OpenTurn("antigravity", "session", "t2", at, at))
     streams = next_turn == "streams"
     status = TimelineItemStatus.STREAMING if streams else TimelineItemStatus.COMPLETED
     return [_show_live(conn, "t2", "later", status)]
@@ -148,14 +156,69 @@ async def test_a_projection_restores_the_record_whatever_was_shown_live(
         assert not unpublished_turns(conn)
 
 
-async def test_a_turn_goes_after_an_equally_named_one_of_an_earlier_session(tmp_path: Path) -> None:
-    """The turns of Antigravity are named by their place in the record of their session."""
+@pytest.mark.parametrize("session", ["one", None], ids=["named", "from an older release"])
+async def test_a_turn_goes_after_an_equally_named_one_of_an_earlier_session(
+    tmp_path: Path, session: str | None
+) -> None:
+    """The turns of Antigravity are named by their place in the record of their session. A row that
+    the record does not have keeps the name it got while the turn ran."""
     writes = record_host(tmp_path.resolve(), QueuedLane())
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = _show_live(conn, "agy:0", "alone", TimelineItemStatus.INTERRUPTED, session=session)
         _project(conn, "agy:0", 0, "first", session="one")
         _project(conn, "agy:0", 4, "third", session="two")
         _project(conn, "agy:9", 2, "second", session="one")
-        assert _shown(conn) == ["first", "second", "third"]
+        assert _shown(conn) == ["alone", "first", "second", "third"]
+        # Also when the later turn of that name still runs.
+        at = _at(8).isoformat()
+        record_open_turn(conn, OpenTurn("antigravity", "three", "agy:0", at, at))
+        _ = _show_live(conn, "agy:0", "running", session="three")
+        _project(conn, "agy:9", 6, "fourth", session="two")
+        assert _shown(conn) == ["alone", "first", "second", "third", "fourth", "running"]
+
+
+async def test_the_waiting_input_of_the_next_turn_holds_no_place(tmp_path: Path) -> None:
+    """The next turn is open, and its session has not confirmed yet that it read the input."""
+    writes = record_host(tmp_path.resolve(), QueuedLane())
+    inbox_id = writes.accept(from_user("queued")).receipt.inbox_id
+    key = combined_input_key(AGENT, [inbox_id])
+    at = _at(4).isoformat()
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=at)
+        _project(conn, "t0", 0, "before")
+        record_open_turn(conn, OpenTurn("antigravity", "session", "t2", at, at, (inbox_id,)))
+        _project(conn, "t1", 2, *_PARTS)
+    _ = await LaneRecords(writes, record_time).mark_delivered(AGENT, [inbox_id])
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _project(conn, "t2", 4, "later", key=key)
+        assert _shown(conn) == ["before", *_PARTS, "queued", "later"]
+
+
+_KNOWN = {"both": (True, True), "start": (True, False), "end": (False, True)}
+
+
+@pytest.mark.parametrize("pause", [0, 1], ids=["at once", "after a pause"])
+@pytest.mark.parametrize("second", _KNOWN)
+@pytest.mark.parametrize("first", _KNOWN)
+async def test_what_is_known_of_the_times_orders_two_turns(
+    tmp_path: Path, first: str, second: str, pause: int
+) -> None:
+    """The first turn is recorded last."""
+    writes = record_host(tmp_path.resolve(), QueuedLane())
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for name, began, known in (("second", 4 + pause, second), ("first", 2, first)):
+            starts, ends = _KNOWN[known]
+            observation = TurnObservation(
+                ProjectedTurnResult(
+                    harness="antigravity", session_id="session", provider_turn_id=name
+                ),
+                ProjectedTurnStatus.COMPLETED,
+                origin="harness",
+                started_at=_at(began).isoformat() if starts else None,
+                ended_at=_at(began + 2).isoformat() if ends else None,
+            )
+            _ = write_projection(conn, observation, _evidence(name), now=_at(9))
+        assert _shown(conn) == ["first", "second"]
 
 
 @pytest.mark.parametrize("next_turn", ["none", "over", "runs", "streams"])
@@ -195,7 +258,7 @@ async def test_a_step_stays_behind_the_input_that_the_next_turn_takes_up_again(
     inbox_id, key = accept_batch(writes, from_user("asked"))
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         at = _at(4).isoformat()
-        record_open_turn(conn, OpenTurn("antigravity", None, "t2", at, at, (inbox_id,)))
+        record_open_turn(conn, OpenTurn("antigravity", "session", "t2", at, at, (inbox_id,)))
         _ = _show_live(conn, "t2", "later")
         _project(conn, "t1", 2, *_PARTS, key=key)
         assert _shown(conn) == ["asked", *_PARTS, "later"]

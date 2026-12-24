@@ -35,6 +35,7 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     projected_harness,
     read_open_turn,
@@ -47,6 +48,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import
     show,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import (
+    BridgeRows,
     first_row_of,
     later_turns,
 )
@@ -311,8 +313,13 @@ def _place_in_record(
     if after is None:
         after = 0 if item.follows is None else _seq_of(conn, _record_item_id(binding, item.follows))
     if after is not None:
-        turns = ((item.provider_turn_id, binding.native_session_id), *turns)
-    return first_row_of(conn, turns, after_seq=after or 0)
+        turns = (ProviderTurn(binding.native_session_id, item.provider_turn_id), *turns)
+    return first_row_of(
+        conn,
+        turns,
+        after_seq=after or 0,
+        bridge=BridgeRows(_record_prefix(binding), binding.native_session_id),
+    )
 
 
 def _write_item(
@@ -347,12 +354,16 @@ def _write_item(
     )
 
 
+def _record_prefix(binding: BridgeBinding) -> str:
+    return f"br:{binding.binding_id}:"
+
+
 def _record_item_id(binding: BridgeBinding, item: BridgeProjection | BridgeItemRef) -> str:
     """Claude and Antigravity item ids are places in the record, so they name the item alone:
     the turn can differ between two readings. A Codex item id is unique within its turn."""
     if binding.provider == "codex":
-        return f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
-    return f"br:{binding.binding_id}:{item.provider_item_id}"
+        return f"{_record_prefix(binding)}{item.provider_turn_id}:{item.provider_item_id}"
+    return f"{_record_prefix(binding)}{item.provider_item_id}"
 
 
 def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProjection) -> None:
@@ -376,7 +387,7 @@ def _apply_projection(conn: Connection, binding: BridgeBinding, item: BridgeProj
             item_id,
             "Part of this turn is not shown yet. It is saved and will appear after the Bridge "
             "restarts.",
-            provider_turn_id=item.provider_turn_id,
+            provider_turn=ProviderTurn(binding.native_session_id, item.provider_turn_id),
             created_at=item.item.created_at,
             place=place,
         )
@@ -432,7 +443,7 @@ def _apply(conn: Connection, binding: BridgeBinding, payload: BridgePayload) -> 
                 """,
                 (binding.binding_id, projected, _BACKGROUND.dump_json(list(background)).decode()),
             )
-            observe_status(conn, projected)
+            observe_status(conn, binding, projected)
 
 
 def _payload_identity(payload: BridgePayload) -> str:

@@ -23,6 +23,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
     ProjectedTurnStatus,
+    ProviderTurn,
     TurnObservation,
     mask_keys,
     normalize_projected_timestamp,
@@ -266,7 +267,7 @@ def show_turn(
             _missing_id(turn),
             "Part of this turn is not shown yet. It is saved and will appear after the next turn.",
             turn_id=turn.turn_key,
-            provider_turn_id=turn.result.provider_turn_id,
+            provider_turn=ProviderTurn(turn.result.session_id, turn.result.provider_turn_id),
             created_at=turn.ended_at,
             # A row that is still open does not move, so the note comes after it until then.
             place=lambda: (

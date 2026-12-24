@@ -13,6 +13,7 @@ from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, Timeli
 from base.api_contracts.harness.values import TimelineItem
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import unpublished_turns
@@ -70,13 +71,17 @@ async def _two_turns(
         if row.kind in live:
             step = TimelineItem(item_id=row.item_id, kind=row.kind.value, payload=row.payload)
             _ = await lane.save_step(
-                AGENT, step, turn_id="first", provider_turn_id="first", harness=Harness.CLAUDE_CODE
+                AGENT,
+                step,
+                turn_id="first",
+                provider_turn=ProviderTurn("session", "first"),
+                harness=Harness.CLAUDE_CODE,
             )
     write_turn(record_path(config), first, "First")
     second_id, second = accept_batch(writes, from_user("Second"))
     _ = await lane.mark_delivered(AGENT, [second_id])
     at = (record_time() + timedelta(minutes=1)).isoformat()
-    await lane.open_turn(AGENT, OpenTurn("claude_code", None, "second", at, at, (second_id,)))
+    await lane.open_turn(AGENT, OpenTurn("claude_code", "session", "second", at, at, (second_id,)))
     return writes, config, lane, second
 
 
@@ -97,7 +102,11 @@ async def test_a_step_that_was_not_shown_live_does_not_move_the_stream(
     [shown] = {_REPLY, _THOUGHT} - {lacking}
     writes, config, lane, second = await _two_turns(tmp_path.resolve() / "host", {shown})
     draft = await lane.open_reply(
-        AGENT, "draft", turn_id="second", provider_turn_id="second", harness=Harness.CLAUDE_CODE
+        AGENT,
+        "draft",
+        turn_id="second",
+        provider_turn=ProviderTurn("session", "second"),
+        harness=Harness.CLAUDE_CODE,
     )
     assert draft is not None
     driver = record_driver(writes, config)
@@ -125,7 +134,11 @@ async def test_a_turn_that_was_shown_live_is_published_while_the_next_one_stream
 ) -> None:
     writes, config, lane, _ = await _two_turns(tmp_path.resolve() / "host", {_REPLY, _THOUGHT})
     draft = await lane.open_reply(
-        AGENT, "draft", turn_id="second", provider_turn_id="second", harness=Harness.CLAUDE_CODE
+        AGENT,
+        "draft",
+        turn_id="second",
+        provider_turn=ProviderTurn("session", "second"),
+        harness=Harness.CLAUDE_CODE,
     )
     _ = await record_driver(writes, config).startup(AGENT)
     assert _draft(writes) == [draft]
@@ -142,7 +155,11 @@ async def test_a_step_goes_before_the_next_turn_while_nothing_streams(
     )
     step = TimelineItem(item_id="next", kind="tool_call", payload="ls")
     _ = await lane.save_step(
-        AGENT, step, turn_id="second", provider_turn_id="second", harness=Harness.CLAUDE_CODE
+        AGENT,
+        step,
+        turn_id="second",
+        provider_turn=ProviderTurn("session", "second"),
+        harness=Harness.CLAUDE_CODE,
     )
     _ = await record_driver(writes, config).startup(AGENT)
     assert _order(writes) == ["First", _REPLY, _THOUGHT, "Second", "tool_call"]
