@@ -114,6 +114,14 @@ An interrupted turn is not final: its session can still go on with it. Every rea
 brings it again, and the projector writes it only when the record says something else about it than
 the stored turn. An unchanged record therefore writes no timeline row.
 
+A record tells that a turn ended with an error, not what caused the error. A harness that is cut off
+can record one just as for a failure of its provider. So the Host decides by its own record
+(`settled_turn` in `settlement/delivery_projection.py`): a turn whose inputs the stopped
+`host_open_turn` names still ran when the stop began, and one whose inputs are all in
+`host_stopped_input` still ran when the user stopped it. Both are stored as `interrupted` even when the
+record says `failed`, and stay so when the same record is read again. A turn whose end the Host had seen
+or stored before the stop is in neither, and keeps its failure.
+
 A replay preserves an existing reply item and its timeline sequence. A projected
 reply's `created_at` is its record turn's end time, so a turn first projected long
 after it ran keeps its original time. Its `started_at` is when the Host saw the first

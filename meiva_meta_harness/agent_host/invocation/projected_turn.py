@@ -81,13 +81,13 @@ def result_turn_key(result: ProjectedTurnResult) -> str:
 
 
 def _check_checkpoint(status: ProjectedTurnStatus, result: ProjectedTurnResult) -> None:
-    # A turn that failed before its final checkpoint has none.
+    # A turn that failed or was cut short before its final checkpoint has none.
     if (
         result.harness == "meiva"
         and result.checkpoint_id is None
-        and status is not ProjectedTurnStatus.FAILED
+        and status is ProjectedTurnStatus.COMPLETED
     ):
-        raise ValueError("A Meiva Harness turn that did not fail requires a checkpoint id")
+        raise ValueError("A completed Meiva Harness turn requires a checkpoint id")
 
 
 def projected_turn_status(status: LedgerStatus) -> ProjectedTurnStatus | None:
