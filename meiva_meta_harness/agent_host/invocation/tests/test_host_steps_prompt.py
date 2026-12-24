@@ -19,6 +19,7 @@ from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock.tests.fakes import system_clock
 from base.lm.system_note import SYSTEM_NOTE_OPEN
+from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_meta_harness.agent_host.invocation.composer.input_context import (
     SessionContext,
 )
@@ -384,6 +385,7 @@ async def test_every_harness_opens_a_window_with_the_same_note(
     tmp_path: Path, harness: Harness
 ) -> None:
     home = tmp_path.resolve()
+    _ = start_without_builtins(home)
     writes = _setup_writes(home)
     shared = home / "vault" / "memory"
     workspace = home / "configured-agent"
@@ -444,6 +446,7 @@ async def test_every_harness_opens_a_window_with_the_same_note(
         f"{root}/configured-parent/memory/INHERIT.md\n",
         "inheritance fixture",
         "# Project skills\n\nRead the relevant SKILL.md",
+        f"{root}/configured-agent/.agents/skills/deploy/SKILL.md",
     )
     assert [prompt.index(marker) for marker in markers] == sorted(
         prompt.index(marker) for marker in markers

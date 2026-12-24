@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from base.agents.prompt.profile import display_path
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.host.env.agent_slices import agent_default_reader
@@ -23,7 +24,8 @@ from meiva_meta_harness.browser_http.contracts.commands import CommandItem, Comm
 _log = logging.getLogger(__name__)
 
 type JSONAnswer = tuple[int, bytes, str]
-type SkillLoader = Callable[[Path, Mapping[str, str]], Sequence[Skill]]
+# The skills under a Meiva home, each folder written for an agent by the given function.
+type SkillLoader = Callable[[Path, Callable[[Path], str]], Sequence[Skill]]
 
 
 class _ScopedCommandsEnvelope(BaseModel):
@@ -37,17 +39,17 @@ def _json(status: int, payload: dict[str, object]) -> JSONAnswer:
     return status, json.dumps(payload).encode(), "application/json"
 
 
-def _default_load_skills(home: Path, environ: Mapping[str, str]) -> Sequence[Skill]:
-    return meiva_skills.names_under(home=home, environ=environ)
+def _default_load_skills(home: Path, show: Callable[[Path], str]) -> Sequence[Skill]:
+    return meiva_skills.names_under(home, show=show)
 
 
 def list_host_commands(
     *,
     home: Path,
-    environ: Mapping[str, str],
     load_skills: SkillLoader = _default_load_skills,
 ) -> list[CommandItem]:
-    skills_fn = partial(load_skills, home, environ)
+    # The list names each skill and shows no path.
+    skills_fn = partial(load_skills, home, str)
     catalog = CommandCatalog.system(skills=skills_fn, home=home, read_field=agent_default_reader)
     items: list[CommandItem] = []
     for cmd in catalog.discover():
@@ -64,13 +66,11 @@ def list_host_commands(
 @dataclass(frozen=True, slots=True)
 class HostCommands:
     home: Path
-    environ: Mapping[str, str]
     load_skills: SkillLoader = _default_load_skills
 
     def list_items(self) -> list[CommandItem]:
         return list_host_commands(
             home=self.home,
-            environ=self.environ,
             load_skills=self.load_skills,
         )
 
@@ -123,9 +123,11 @@ def wrap_scoped_commands(
 
 class _ExternalSlashConfig(Protocol):
     @property
+    def harness(self) -> Harness: ...
+    @property
     def meiva_home(self) -> Path | None: ...
     @property
-    def environ(self) -> Mapping[str, str]: ...
+    def user_home(self) -> Path: ...
 
 
 async def expand_external_slash_input(
@@ -139,7 +141,9 @@ async def expand_external_slash_input(
         return content
     loader = _default_load_skills if load_skills is None else load_skills
     catalog = CommandCatalog.system(
-        skills=partial(loader, meiva_home, config.environ),
+        skills=partial(
+            loader, meiva_home, partial(display_path, home=config.user_home, harness=config.harness)
+        ),
         home=meiva_home,
         read_field=agent_default_reader,
     )

@@ -4,7 +4,7 @@
 
 The CLI surface over the two extension boundaries, skills and MCP servers. There is no install
 registry: a user skill is a directory under `$MEIVA_HOME/skills/` and every top-level directory
-loads (built-in skills load from the code tree);
+loads (the built-in ones, which the Host copies there, and the user's own);
 an MCP server is a definition merged from built-in files, built-in features' `.mcp.json` and the
 machine config. `parsers/` owns settings-free builders and handlers; `meiva_meta_harness.cli.parsers` composes them.
 
@@ -50,4 +50,4 @@ a `mcpServers` object pasted from any vendor's README works as-is.
 ## Key Dependencies
 
 - [MCP integration](../../../../../docs/mcps/mcps.md) — the MCP domain node
-- [Skill sources](../../../../../docs/skills/skill-sources.md) — built-in skills from the code tree, user skills in `$MEIVA_HOME/skills/`
+- [Skill sources](../../../../../docs/skills/skill-sources.md) — built-in and user skills in `$MEIVA_HOME/skills/`, and which are whose

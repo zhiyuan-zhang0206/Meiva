@@ -20,6 +20,8 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
+from base.agents.prompt.profile import display_path
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.jsonl import (
     CompactFrame,
     MeivaPrompt,
@@ -292,7 +294,7 @@ class HarnessRuntime:
         skills: Callable[[], Sequence[Skill]] = (
             _no_skills
             if "skills" in self._slices.prompt.sdk_disable
-            else _skills_reader(spec.meiva_home, environment)
+            else _skills_reader(spec.meiva_home, spec.user_home)
         )
         return MeivaContext(
             clock_factory=lambda: self._clock,
@@ -472,8 +474,12 @@ def _no_skills() -> Sequence[Skill]:
     return ()
 
 
-def _skills_reader(home: Path, environ: Mapping[str, str]) -> Callable[[], Sequence[Skill]]:
-    return partial(meiva_skills.names_under, home=home, environ=environ)
+def _skills_reader(home: Path, user_home: Path) -> Callable[[], Sequence[Skill]]:
+    return partial(
+        meiva_skills.names_under,
+        home,
+        show=partial(display_path, home=user_home, harness=Harness.MEIVA),
+    )
 
 
 __all__ = [

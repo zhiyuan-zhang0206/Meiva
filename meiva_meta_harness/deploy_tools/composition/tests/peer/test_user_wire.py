@@ -558,7 +558,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
     (remote_home / "commands").mkdir(parents=True, exist_ok=True)
     _ = (remote_home / "commands" / "remote-only.md").write_text("Remote body", encoding="utf-8")
 
-    def _no_skills(_home: Path, _environ: object) -> tuple[()]:
+    def _no_skills(_home: Path, _show: object) -> tuple[()]:
         return ()
 
     writes_b = _build_node(tmp_path / "node-b", "mini", relay_owner="mini")
@@ -568,7 +568,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         {_RELAY_AGENT: Harness.CODEX},
         OriginPrincipal(f"user:{writes_b.node.cluster_id}"),
         projection=ProjectionReader(writes_b, now=lambda: _NOW),
-        commands=HostCommands(home=remote_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
+        commands=HostCommands(home=remote_home, load_skills=_no_skills),  # type: ignore[arg-type]
     )
     activity_b = UserActivity(
         writes_b,
@@ -616,7 +616,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             {},
             OriginPrincipal(f"user:{writes_a.node.cluster_id}"),
             projection=ProjectionReader(writes_a, now=lambda: _NOW),
-            commands=HostCommands(home=local_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
+            commands=HostCommands(home=local_home, load_skills=_no_skills),  # type: ignore[arg-type]
         )
         activity_a = UserActivity(
             writes_a,

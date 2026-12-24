@@ -149,6 +149,7 @@ Read the matching `meiva-guide` sub-skill for details; the shapes are:
 ```bash
 git clone <git-url> <scratch>            # fetch the candidate somewhere disposable
 meiva skill scan <scratch>/<skill-dir>   # read the report; exit 2 means a critical finding
+ls "$MEIVA_HOME/skills"                   # <name> must not be taken, by a built-in or by another skill
 cp -R <scratch>/<skill-dir> "$MEIVA_HOME/skills/<name>"   # a skill: the directory name is the identity
 meiva mcp add <name> --json '<the vendor README server object>'   # an MCP server (npx/uvx one-liner or url)
 ```

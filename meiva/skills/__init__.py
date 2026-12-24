@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import sys
 import types
-from collections.abc import Mapping
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
+from base.agents.prompt.profile import display_path
 from base.packages.skills.tree import Skill, Tree, flatten, identifier
-from base.paths import repo_root, skills_dir
+from base.paths import skills_dir
 from meiva.sdk_surface import process_context, skill_sources
 from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 
@@ -27,19 +29,20 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # Skills load as a **namespace tree mirroring folder structure**: every SKILL.md
 # is a leaf node, and the folders above it (under its mount point) are its
 # namespace path. Mount points, in order:
-#   - built-in skills, read straight from the code tree (`meiva.support.packages.skills.builtin_skill_dirs`:
-#     `<repo>/meiva_builtins/skills/<group>/<name>/` and `<repo>/meiva_builtins/features/<f>/skills/`).
-#     Each built-in folder mounts at the tree root under its SKILL.md name; nothing is copied.
-#   - `$MEIVA_HOME/skills/` → tree root: user-added skills only. Every top-level directory loads;
-#     dropping one in installs it and deleting it uninstalls it.
+#   - `$MEIVA_HOME/skills/` → tree root: the built-in skills the Host copied there when it started
+#     (`meiva/support/packages/skills/builtin_copies.py`, named in `.meiva-skills.json`) and the
+#     user's own. Every top-level directory loads; dropping one in installs it and deleting it
+#     uninstalls it. The code tree the built-ins come from is never scanned, so a home no Host has
+#     started on raises `BuiltinSkillsNotInstalledError`.
 #   - provider roots (a plugin's declared skill_sources) → tree root (runtime, project-local).
 #
-# Built-ins and user skills are one layer: a user skill that takes a built-in's name is
-# skipped with a warning (rename or delete the user copy). Provider roots are later layers and
-# override.
+# Built-ins and user skills are one layer with the built-ins first: a user skill whose name folds
+# to a built-in's (`meiva_goal/` beside `meiva-goal/`) is skipped with a warning. A user folder with
+# exactly a built-in's name keeps its place, and the Host warns that the built-in is not there.
+# Provider roots are later layers and override.
 #
-# So `<repo>/meiva_builtins/skills/coordination/meiva-goal/SKILL.md` → meiva.skills.meiva_goal;
-# `<repo>/meiva_builtins/features/memory/skills/consolidation/SKILL.md` →
+# So `~/.meiva/skills/meiva-goal/SKILL.md` → meiva.skills.meiva_goal;
+# `~/.meiva/skills/meiva-memory/consolidation/SKILL.md` →
 # meiva.skills.meiva_memory.consolidation; `~/.meiva/skills/superpowers/brainstorming/SKILL.md` →
 # meiva.skills.superpowers.brainstorming.
 #
@@ -82,40 +85,29 @@ def _provider_roots() -> list[Path]:
 
 
 # meiva:note
-# The full namespace tree of `home`: the code tree's built-in skills, `home`'s `skills/` and the
-# provider roots; the scan itself is `skill_index.scan_tree`, which takes all three as arguments.
-# The agent host, which holds no process context, scans with the home its turn context carries.
-def scan_under(home: Path, *, environ: Mapping[str, str]) -> Tree:  # noqa: ARG001
-    from meiva.skills.skill_index import builtin_skill_dirs, scan_tree
+# The full namespace tree of `home`: its `skills/` and the provider roots. `show` writes a
+# skill's folder as the text an agent is shown. The agent host, which holds no process context, scans with the homes
+# its turn context carries.
+def scan_under(home: Path, *, show: Callable[[Path], str]) -> Tree:
+    from meiva.skills.skill_index import scan_tree
 
-    return scan_tree(builtin_skill_dirs(repo_root()), skills_dir(home), _provider_roots())
+    return scan_tree(skills_dir(home), _provider_roots(), show=show)
 
 
 # meiva:note
 # Every skill under `home`, flattened (what `names()` returns for the bound context's home).
-# `environ` is unused since the install registry's host-contract gate went away; callers still pass
-# it and dropping it is a follow-up across the agent prompt readers.
-def names_under(home: Path, *, environ: Mapping[str, str]) -> list[Skill]:
-    return flatten(scan_under(home, environ=environ))
+def names_under(home: Path, *, show: Callable[[Path], str]) -> list[Skill]:
+    return flatten(scan_under(home, show=show))
 
 
 # meiva:note
 # The full namespace tree of the bound context's home.
 def _scan_tree() -> Tree:
     context = process_context.current_context()
-    return scan_under(context.require_meiva_home(), environ=context.require_environ())
-
-
-def skills_in(roots: list[Path]) -> list[Skill]:
-    """Scan the given roots (mounted bare at the tree root, no overlay gating)
-    and return their skills, sorted. Used for project-local provider roots.
-
-    Same parse + fail-fast semantics as the full scan. A shared `seen_hashes`
-    set prevents duplicate entries across the given roots.
-    """
-    from meiva.skills.skill_index import skills_in as scan_roots
-
-    return scan_roots(roots)
+    return scan_under(
+        context.require_meiva_home(),
+        show=partial(display_path, home=context.require_user_home(), harness=context.harness),
+    )
 
 
 def names() -> list[Skill]:

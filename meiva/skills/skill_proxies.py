@@ -42,7 +42,7 @@ class SkillProxy(types.ModuleType):
     def __init__(self, path: str, info: Skill) -> None:
         super().__init__(f"meiva.skills.{path}")
         self._description = info["description"]
-        self._file = skill_md_path(info["path"])
+        self._file = skill_md_path(info["shown_path"])
         self.path = info["path"]
         self.name = info["name"]
         self.__doc__ = help_text(self._description, self._file)
@@ -79,18 +79,18 @@ class Namespace(types.ModuleType):
         label: str | None
         if node.skill is not None:
             self._description = label = node.skill["description"]
-            self._file = skill_md_path(node.skill["path"])
+            self._file = skill_md_path(node.skill["shown_path"])
             self._subskill_count = len(flatten(node))
             self.name = node.skill["name"]
             self.path = node.skill["path"]
         elif node.doc is not None:
             label = node.doc.strip()
             self._description = label.split("\n")[0]
-            self._file = node.path
+            self._file = node.shown_path
             self._subskill_count = 0
         else:
             self._description = label = None
-            self._file = node.path
+            self._file = node.shown_path
             self._subskill_count = 0
         self.__doc__ = help_text(label, self._file)
 

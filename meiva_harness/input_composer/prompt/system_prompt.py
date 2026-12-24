@@ -1,7 +1,7 @@
 # meiva:note
 # The configured expansion list is deduplicated. Wildcards recursively discover public namespaces while excluding disabled entries and capability surfaces; explicitly naming a capability member is refused to avoid injecting whole skill bodies or tool schemas and falsely attributing them as loaded. Media filtering is per rendering call, and installed extensions are visible before rendering captures the SDK overview. The system prompt can be rebuilt when an empty context window is initialized. Delegation checks give the exact `meiva.help(meiva.skills.meiva_workflow)` invocation syntax for non-trivial work.
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -243,7 +243,7 @@ def build_system_prompt(
     agent_id: UUID | None,
     catalog: ModelCatalog,
     home: Path,
-    environ: Mapping[str, str],
+    user_home: Path,
 ) -> str:
 
     from ._base_prompt import (
@@ -266,7 +266,7 @@ def build_system_prompt(
         parts = [CODE_ACTION_PREAMBLE.format(_SEQUENTIAL_TOOL_CALLS=sequential)]
 
     inputs = SectionInputs(
-        slices, catalog, read_live_sdk(slices.prompt, home=home, environ=environ)
+        slices, catalog, read_live_sdk(slices.prompt, home=home, user_home=user_home)
     )
     parts.extend(
         _assemble_sections(

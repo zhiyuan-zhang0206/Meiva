@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from functools import partial
 
-from base.agents.prompt.profile import INPUT_PROFILES
+from base.agents.prompt.profile import INPUT_PROFILES, display_path
 from base.agents.prompt.recall.query import recall_query
 from base.agents.prompt.recall.skill_questions import (
     PEER_GATE_WORK,
@@ -43,7 +44,10 @@ async def recall_skills(
     candidates = [
         candidate
         for candidate in await asyncio.to_thread(
-            offerable_skills, config.settings.slices.prompt, config.meiva_home
+            offerable_skills,
+            config.settings.slices.prompt,
+            config.meiva_home,
+            show=partial(display_path, home=config.user_home, harness=config.harness),
         )
         if candidate.identifier not in seen.skills
     ]

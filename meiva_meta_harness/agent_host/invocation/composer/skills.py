@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from base.agents.prompt.capabilities import recall_candidates
@@ -14,18 +15,19 @@ from base.agents.prompt.skill_selection import (
 )
 from base.host.env.agent_slices import Prompt
 from base.log import logger
+from base.packages.skills.names import skill_md_path
 from base.packages.skills.tree import target
 from meiva.skills import names_under
 
 _PRELOADED_FRAMING = (
     "Each section below contains a skill's complete SKILL.md. "
     "Follow these instructions as standing guidance; you do not need to reload "
-    "these bodies. Read any supporting files referenced by a skill with "
-    "{file_tool}."
+    "these bodies. Read any supporting files referenced by a skill, which lie "
+    "beside its path, with {file_tool}."
 )
 
 
-def _view(prompt: Prompt, meiva_home: Path) -> SkillView:
+def _view(prompt: Prompt, meiva_home: Path, show: Callable[[Path], str]) -> SkillView:
     disabled = prompt.sdk_disable
     return SkillView(
         prompt.skills_to_inject_into_system_prompt,
@@ -33,22 +35,28 @@ def _view(prompt: Prompt, meiva_home: Path) -> SkillView:
         disabled,
         ()
         if disabled_by_sdk_config("skills", disabled)
-        else tuple(names_under(meiva_home, environ={})),
+        else tuple(names_under(meiva_home, show=show)),
     )
 
 
-def offerable_skills(prompt: Prompt, meiva_home: Path) -> list[RecallCandidate]:
-    return recall_candidates(_view(prompt, meiva_home))
+def offerable_skills(
+    prompt: Prompt, meiva_home: Path, *, show: Callable[[Path], str]
+) -> list[RecallCandidate]:
+    return recall_candidates(_view(prompt, meiva_home, show))
 
 
-def indexed_skills(prompt: Prompt, meiva_home: Path) -> frozenset[str]:
-    return frozenset(indexed_skill_identifiers(_view(prompt, meiva_home)))
+def indexed_skills(
+    prompt: Prompt, meiva_home: Path, *, show: Callable[[Path], str]
+) -> frozenset[str]:
+    return frozenset(indexed_skill_identifiers(_view(prompt, meiva_home, show)))
 
 
-def preloaded_skills_text(prompt: Prompt, meiva_home: Path, *, file_tool: str) -> str | None:
+def preloaded_skills_text(
+    prompt: Prompt, meiva_home: Path, *, show: Callable[[Path], str], file_tool: str
+) -> str | None:
     if not prompt.skills_to_expand_at_start:
         return None
-    view = _view(prompt, meiva_home)
+    view = _view(prompt, meiva_home, show)
     selection = resolve_prompt_skills(view.expand, view)
     for name in selection.unresolved:
         logger.warning("skills_to_expand_at_start: skill {!r} not found, skipping", name)
@@ -60,7 +68,8 @@ def preloaded_skills_text(prompt: Prompt, meiva_home: Path, *, file_tool: str) -
         except OSError as exc:
             logger.warning("[preloaded-skills] {} is unreadable ({}), skipping", path, exc)
             continue
-        sections.append(f"## meiva.skills.{target(skill)}\n\n{body}")
+        shown = skill_md_path(skill["shown_path"])
+        sections.append(f"## meiva.skills.{target(skill)}\n\nPath: {shown}\n\n{body}")
     if not sections:
         return None
     return _PRELOADED_FRAMING.format(file_tool=file_tool) + "\n\n" + "\n\n---\n\n".join(sections)

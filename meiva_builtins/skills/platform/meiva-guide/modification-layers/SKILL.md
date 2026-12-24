@@ -30,9 +30,9 @@ rollout is involved.
   (name + description lines) is a snapshot rebuilt only at compact/spawn, and
   **other live agents** are not notified that the catalog changed — their
   prompts also catch up at their next compact/spawn. There is no broadcast
-  mechanism yet (planned to ride the cluster registry's skill-sync event). Skills that
-  ship inside the kernel repo (`meiva_builtins/skills/`) are the exception:
-  durable edits to them are kernel changes — L4.
+  mechanism yet (planned to ride the cluster registry's skill-sync event). The
+  built-in skills in the same folder are the exception: each Host start replaces an
+  edited one with the release's copy, so durable edits to them are kernel changes — L4.
 - **L3** — retired: there is no external plugin layer. Skills and MCP servers are the
   only extension boundary; built-in features (`meiva_builtins/features/`) are a
   static kernel-shipped base set and change via L4.

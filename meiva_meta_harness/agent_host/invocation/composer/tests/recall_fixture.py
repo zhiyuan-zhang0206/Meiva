@@ -10,6 +10,7 @@ from base.api_contracts.host.host_capability_wire import MemoryHit
 from base.api_contracts.memory_search import MemoryContextBlock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from meiva.support.packages.skills.tests.homes import start_without_builtins
 
 
 async def no_hits(
@@ -32,7 +33,7 @@ def write_credentials(root: Path) -> Path:
 
 
 def write_skill(meiva_home: Path, name: str) -> None:
-    folder = meiva_home / "skills" / name
+    folder = start_without_builtins(meiva_home) / name
     folder.mkdir(parents=True)
     _ = (folder / "SKILL.md").write_text(
         f"---\nname: {name}\ndescription: Fixture playbook {name}\n---\n# Body of {name}\n",

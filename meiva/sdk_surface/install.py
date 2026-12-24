@@ -59,15 +59,11 @@ def _run(undo: list[Reversal], primary: BaseException | None = None) -> None:
 
 
 # meiva:note
-# Install `surface` into `meiva` over the framework namespaces. `resolve_properties` is False for
-# a process that must not evaluate a dynamic namespace's property surface while counting
-# (an external harness process, the shared host). Raises `RuntimeError` when a
+# Install `surface` into `meiva` over the framework namespaces. Raises `RuntimeError` when a
 # previous installation is still in place (`uninstall()` first), or `BaseException` on an
 # application/cleanup failure after undoing the applied pieces.
 def install(
     surface: SdkSurface,
-    *,
-    resolve_properties: bool = True,
     **options: Unpack[InstallOptions],
 ) -> None:
     if installed() is not None:
@@ -84,9 +80,7 @@ def install(
         if disabled:
             sdk_disable.apply_entries(disabled, undo=undo)
         counted = call_counting.install(
-            surface=call_counting.read_surface(
-                meiva_module(), resolve_properties=resolve_properties
-            ),
+            surface=call_counting.read_surface(meiva_module()),
         )
         undo.append(CallCountingAdded(counted))
     except BaseException as exc:

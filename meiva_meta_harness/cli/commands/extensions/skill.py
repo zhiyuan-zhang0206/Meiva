@@ -1,8 +1,8 @@
 # meiva:note
 # `meiva skill` subcommands over skill directories.
 #
-# Built-in skills load straight from the code tree (`meiva.support.packages.skills.builtin_skill_dirs`);
-# `$MEIVA_HOME/skills/` holds user-added skills only, and every top-level directory there loads.
+# `$MEIVA_HOME/skills/` holds the built-in skills the Host copies there and the user's own; every
+# top-level directory there loads.
 
 from __future__ import annotations
 

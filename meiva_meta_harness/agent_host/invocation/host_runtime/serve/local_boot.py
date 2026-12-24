@@ -8,7 +8,11 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.paths import repo_root, run_dir
-from meiva_meta_harness.agent_host.invocation.external.harness_skills import HarnessSkills
+from meiva.support.packages.skills import builtin_skills
+from meiva_meta_harness.agent_host.invocation.external.harness_skills import (
+    HarnessSkills,
+    write_home_skills,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalBoot,
     HostLocalWrites,
@@ -245,14 +249,17 @@ async def _provision_harnesses(
     ProvisionedHost, dict[UUID, HostHarnessConfig], Callable[[AgentConfig], HostHarnessConfig]
 ]:
     config = process.config
-    skills = await asyncio.to_thread(
-        HarnessSkills.of_install,
-        repo_root(),
-        meiva_home=process.homes.meiva_home,
-        user_home=process.user_home,
+    repo, meiva_home = repo_root(), process.homes.meiva_home
+    builtins = await asyncio.to_thread(builtin_skills, repo)
+    # Before any Agent is prepared: this directory is where every one of them reads its skills.
+    await asyncio.to_thread(
+        write_home_skills, builtins, meiva_home=meiva_home, now=process.clock.now()
+    )
+    skills = HarnessSkills.of_install(
+        builtins, repo, meiva_home=meiva_home, user_home=process.user_home
     )
     if skills is None:
-        _log.info("built-in skills not written: this is not the account's installed Host")
+        _log.info("external CLI skills not written: this is not the account's installed Host")
     else:
         await asyncio.to_thread(
             skills.prepare_all,
@@ -264,7 +271,7 @@ async def _provision_harnesses(
         home,
         environ=process.environ,
         user_home=process.user_home,
-        meiva_home=process.homes.meiva_home,
+        meiva_home=meiva_home,
         balances=balances,
         prepare_home=None if skills is None else skills.prepare,
         input_settings=InputSettings(

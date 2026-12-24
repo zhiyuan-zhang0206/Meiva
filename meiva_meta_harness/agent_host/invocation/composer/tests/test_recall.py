@@ -197,12 +197,15 @@ def _hit(path: str, score: float) -> MemoryHit:
     )
 
 
-async def test_a_person_is_offered_the_skills_that_fit(host: _Host) -> None:
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
+async def test_a_person_is_offered_the_skills_that_fit(host: _Host, harness: Harness) -> None:
     server = _likes("skills.review`")
-    offer = await host.offer(server, host.turn((_USER, "Please review this")))
+    offer = await host.offer(server, host.turn((_USER, "Please review this")), harness=harness)
     assert offer.skills == {"review"}
     (note,) = offer.notes
     assert note.startswith("<system_note>") and "meiva.skills.review" in note
+    root = host.root if harness is Harness.ANTIGRAVITY else "~"
+    assert f"(`{root}/meiva-home/skills/review/SKILL.md`)" in note
     assert "meiva.skills.deploy" not in note
     assert "Please review this" in server.states[0]
 

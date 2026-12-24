@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
@@ -57,8 +57,8 @@ class _NoWake:
 
 
 def _skill_loader(skills: list[Skill]) -> SkillLoader:
-    def _load(_home: Path, _environ: Mapping[str, str]) -> list[Skill]:
-        return skills
+    def _load(_home: Path, show: Callable[[Path], str]) -> list[Skill]:
+        return [{**skill, "shown_path": show(Path(skill["path"]))} for skill in skills]
 
     return _load
 
@@ -73,6 +73,7 @@ def _fake_skill(skill_dir: Path, name: str = "demo-skill") -> Skill:
         "name": name,
         "description": "Demo skill",
         "path": str(skill_dir),
+        "shown_path": str(skill_dir),
         "namespace": (),
     }
 
@@ -98,19 +99,20 @@ def test_list_host_commands_includes_compact_for_every_harness(tmp_path: Path) -
         encoding="utf-8",
     )
 
-    native_items = list_host_commands(home=tmp_path, environ={}, load_skills=loader)
+    native_items = list_host_commands(home=tmp_path, load_skills=loader)
     native_names = {item.name for item in native_items}
     assert {"compact", "recap", "custom", "demo-skill"} <= native_names
     for item in native_items:
         assert set(item.model_dump().keys()) == {"name", "description", "instruction_hint"}
 
-    external_items = list_host_commands(home=tmp_path, environ={}, load_skills=loader)
+    external_items = list_host_commands(home=tmp_path, load_skills=loader)
     external_names = {item.name for item in external_items}
     assert {"compact", "recap", "custom", "demo-skill"} <= external_names
 
 
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
 async def test_external_harness_prepare_input_expands_commands_and_skills(
-    tmp_path: Path,
+    tmp_path: Path, harness: Harness
 ) -> None:
     skill_dir = tmp_path / "skills" / "demo-skill"
     skill = _fake_skill(skill_dir)
@@ -130,7 +132,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     exe.chmod(0o755)
 
     config = HostHarnessConfig(
-        harness=Harness.CODEX,
+        harness=harness,
         workspace=workspace,
         environ={"HOME": str(tmp_path)},
         executable=exe,
@@ -163,7 +165,8 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
 
     skill_req = _turn_input("/demo-skill check the diff")
     skill_prompt = led_input(skill_req.key, "", await adapter.members(skill_req, config))
-    assert f"skill directory: {skill_dir}" in skill_prompt.text
+    root = tmp_path if harness is Harness.ANTIGRAVITY else "~"
+    assert f"(skill directory: {root}/skills/demo-skill)" in skill_prompt.text
     assert "Do the demo." in skill_prompt.text
     assert "Additional message: check the diff" in skill_prompt.text
     assert "meiva.help(" not in skill_prompt.text
@@ -318,7 +321,7 @@ def test_compact_command_matches_only_the_composer_command() -> None:
 async def test_a_slash_message_is_delivered_as_typed_when_its_expansion_fails(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def broken(_home: Path, _environ: Mapping[str, str]) -> list[Skill]:
+    def broken(_home: Path, _show: object) -> list[Skill]:
         raise RuntimeError("the scan failed")
 
     config = HostHarnessConfig(
