@@ -46,6 +46,9 @@ is nothing to provision, no credential to issue and no Host restart.
 The local and the cloud MCP servers are separate. A tool list with
 `claim_identity` in it is the local one; `/mcp` never has it.
 
+A Managed harness agent may see the local tools too. Do not claim: your session
+is already an Agent, so use the SDK.
+
 **If the local Meiva tools are missing,** the machine has not been set up yet.
 Setup happens once per machine, never per session. Ask the user before you
 change their configuration, and never print the token:

@@ -26,9 +26,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
-    WorkerIdentity,
-)
 from meiva_meta_harness.fleet.create_agent import (
     create_agent_options_peer_route,
     create_agent_peer_route,
@@ -45,7 +42,6 @@ def compose_create_agent_service(
     delivery_service: DeliveryService,
     inbox: QueueWake,
     provider_roster: dict[UUID, Harness],
-    worker_identities: dict[UUID, WorkerIdentity],
     lifecycle: LifecycleAccess,
     known_hosts: frozenset[str],
     birth_service: ManagedBirthService | None,
@@ -58,7 +54,6 @@ def compose_create_agent_service(
         delivery_service,
         inbox,
         provider_roster,
-        worker_identities,
         lifecycle,
         catalogue=catalogue,
     )

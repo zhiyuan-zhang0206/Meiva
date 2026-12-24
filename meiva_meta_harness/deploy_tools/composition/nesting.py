@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from uuid import UUID
 
 from meiva_meta_harness.agent_host.invocation.completion import to_its_end
@@ -21,14 +20,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.inherited_memory import (
     InheritedMemory,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
-    WorkerIdentity,
-    worker_identity,
-)
 
 
 def agent_nester(
-    registry: HostRegistry, writes: HostLocalWrites, workers: dict[UUID, WorkerIdentity]
+    registry: HostRegistry, writes: HostLocalWrites
 ) -> Callable[[UUID, UUID | None], None]:
     """The user's write of where one of this Host's Agents is nested."""
 
@@ -36,14 +31,7 @@ def agent_nester(
         # Under the commit gate, so a move that pauses the Agent sees the write or refuses it.
         with writes.node.commit_gate:
             writes.require_not_moving(agent)
-            entry = registry.set_nested_under(agent, nested_under)
-            identity = worker_identity(entry)
-            if identity is None:
-                _ = workers.pop(agent, None)
-            elif (current := workers.get(agent)) is None:
-                workers[agent] = identity
-            else:  # the running model may differ from the recorded one
-                workers[agent] = replace(current, nested_under=nested_under)
+            registry.set_nested_under(agent, nested_under)
 
     return nest
 
@@ -51,12 +39,11 @@ def agent_nester(
 def nested_agent_writer(
     registry: HostRegistry,
     writes: HostLocalWrites,
-    workers: dict[UUID, WorkerIdentity],
     inherited: InheritedMemory,
     timeline_changed: Callable[[UUID], None],
 ) -> Callable[[UUID, UUID | None], Awaitable[None]]:
     """The user's write of where one of this Host's Agents is nested, and the notice it owes."""
-    write = agent_nester(registry, writes, workers)
+    write = agent_nester(registry, writes)
 
     async def nest(agent: UUID, nested_under: UUID | None) -> None:
         before = await asyncio.to_thread(registry.entry, agent)

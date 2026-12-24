@@ -14,6 +14,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import (
     MAX_BRIDGE_BACKGROUND_ITEMS,
     BridgeBackgroundItem,
+    BridgeItemRef,
     BridgePayload,
     BridgeProjection,
 )
@@ -203,6 +204,7 @@ class ClaudeRecord:
     _call_started_at: dict[str, str] = field(default_factory=dict, init=False)
     _observed_wire_ids: set[str] = field(default_factory=set, init=False)
     _last_row_ts: float = field(default=0.0, init=False)
+    _last_item: BridgeItemRef | None = field(default=None, init=False)
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
     last_cwd: Path | None = field(default=None, init=False)
@@ -238,6 +240,7 @@ class ClaudeRecord:
         self._call_started_at.clear()
         self._observed_wire_ids.clear()
         self._last_row_ts = 0.0
+        self._last_item = None
         self.last_model = None
         self.last_effort = None
         self.last_cwd = None
@@ -346,9 +349,10 @@ class ClaudeRecord:
             else (None, None)
         )
         turn_id = draft.turn or "native-initial"
-        return BridgeProjection(
+        projection = BridgeProjection(
             provider_turn_id=turn_id,
             provider_item_id=item_id,
+            follows=self._last_item,
             input_key=ready.input_key if draft.kind is DraftKind.USER_MESSAGE else None,
             item=TimelineItem(
                 item_id=item_id,
@@ -365,6 +369,8 @@ class ClaudeRecord:
                 image_dimensions=image_dimensions,
             ),
         )
+        self._last_item = projection.ref
+        return projection
 
     def _process_block(self, block: Block, *, release_held: bool) -> list[BridgePayload]:
         fallback = self.clock() if self.clock is not None else self._last_row_ts

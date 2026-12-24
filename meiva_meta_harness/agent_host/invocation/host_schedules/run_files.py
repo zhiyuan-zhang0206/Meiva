@@ -1,8 +1,8 @@
 # meiva:note
 # What a script run leaves in its schedule's work directory besides the script and its log.
 # `run-claim.json` proves which process a running run is, so a restarted host ends only that
-# process and never one that got its pid later. `runs.json` is an Agent schedule's run history and
-# whether its owner was already told that it fails. An Agent can write its own directory, so
+# process and never one that got its pid later. `runs.json` is an Agent schedule's run history.
+# `owner-told.json` names the last outage of any schedule that its owner was told of. An Agent can write its own directory, so
 # nothing here is trusted: a file that is missing or damaged reads as no claim or no history, and
 # the schedule goes on.
 # meiva:link docs/decisions/agents/scheduling/2026-12-24-agent-script-schedules.md
@@ -10,11 +10,12 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Final
 
 import psutil
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from base.host.atomic_io import write_text_atomic
 from base.native_process.ownership import OwnedProcess
@@ -23,6 +24,7 @@ from .store import RunRow
 
 CLAIM_FILE: Final[str] = "run-claim.json"
 RUNS_FILE: Final[str] = "runs.json"
+TOLD_FILE: Final[str] = "owner-told.json"
 
 _log = logging.getLogger(__name__)
 
@@ -34,12 +36,18 @@ class _Claim(BaseModel):
     process: OwnedProcess
 
 
+class _Told(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    outage: AwareDatetime
+
+
 class RunHistory(BaseModel):
     """An Agent schedule's kept runs, the latest first."""
 
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    # An unknown key costs nothing; refusing it would drop the whole history.
+    model_config = ConfigDict(extra="ignore", strict=True, frozen=True)
 
-    owner_told: bool = False
     runs: tuple[RunRow, ...] = ()
 
 
@@ -59,6 +67,17 @@ def read_history(directory: Path) -> RunHistory:
 
 def write_history(directory: Path, history: RunHistory) -> None:
     write_text_atomic(directory / RUNS_FILE, history.model_dump_json(indent=1), sync_file=False)
+
+
+def read_told(directory: Path) -> datetime | None:
+    told = _read(directory / TOLD_FILE, _Told)
+    return None if told is None else told.outage
+
+
+def write_told(directory: Path, outage: datetime) -> None:
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    text = _Told(outage=outage).model_dump_json()
+    write_text_atomic(directory / TOLD_FILE, text, sync_file=False)
 
 
 def write_claim(directory: Path, machine: str, process: OwnedProcess) -> None:

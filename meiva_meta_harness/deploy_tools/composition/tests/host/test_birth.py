@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from sqlite3 import OperationalError
 from typing import cast
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     MeivaHarnessProfile,
+    NodeConfig,
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
@@ -67,9 +69,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness i
     meiva_harness_configs,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
-    WorkerIdentity,
-)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
@@ -77,6 +76,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     alone_alias_at_birth,
     birth_fixture,
     birth_writer,
+    commit_that_raises,
     fixture_fleet,
     fixture_registry,
     managed_birth_state,
@@ -289,18 +289,45 @@ def test_failed_birth_discards_its_workspace_and_retry_creates_a_new_agent(
         )
 
 
+def test_a_birth_that_may_be_committed_keeps_its_workspace(tmp_path: Path) -> None:
+    request, _ = birth_fixture(tmp_path)
+    registry = fixture_registry(request.home)
+
+    with commit_that_raises(registry.database), pytest.raises(OperationalError):
+        _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, registry=registry)
+
+    entry = registry.agents[_BIRTH_AGENT]
+    assert entry == registry.entry(_BIRTH_AGENT) and entry.workspace.is_dir()
+
+
+async def test_a_managed_birth_that_may_be_committed_keeps_its_workspace(tmp_path: Path) -> None:
+    request, state, _ = managed_birth_state(tmp_path)
+    births = _make_birth_service(request, state)
+
+    with commit_that_raises(state.registry.database), pytest.raises(OperationalError):
+        _ = await births.create_user_agent(
+            harness=Harness.CODEX, model="any", reasoning_effort=None, label=None
+        )
+
+    entry = state.registry.agents[_BIRTH_AGENT]
+    assert entry == state.registry.entry(_BIRTH_AGENT) and entry.workspace.is_dir()
+
+
 def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> None:
     request, old_agent = birth_fixture(tmp_path)
     result = configure_birth(
         request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
     )
     config = read_config(request.config, home=request.home)
-    writes = birth_writer(request, config)
+    writes = birth_writer(request)
     _ = fixture_fleet(request.home / "state")
-    active = provision(writes, config, home=request.home, user_home=request.home).local_agents
+    active = provision(
+        writes, config, fixture_registry(request.home), home=request.home, user_home=request.home
+    ).local_agents
     active_restarted = provision(
         writes,
         read_config(request.config, home=request.home),
+        fixture_registry(request.home),
         home=request.home,
         user_home=request.home,
     ).local_agents
@@ -341,9 +368,9 @@ def _make_birth_service(
     check_model: CheckModel | None = None,
     current_harness: Callable[[UUID], Harness | None] | None = None,
 ) -> ManagedBirthService:
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
 
     async def noop_register(_entry: AgentConfig) -> None:
         return None
@@ -416,7 +443,7 @@ async def test_a_blank_prompt_is_refused_before_the_birth(tmp_path: Path) -> Non
 
 @dataclass(frozen=True, slots=True)
 class _FakeProcess:
-    config: HostConfig
+    config: NodeConfig
 
 
 class _IdleDelivery:
@@ -457,12 +484,12 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
     tmp_path: Path,
 ) -> None:
     request, state, parent = managed_birth_state(tmp_path)
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
-    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    provisioned = provision(
+        writes, state.config, state.registry, home=request.home, user_home=request.home
+    )
     roster: dict[UUID, Harness] = {parent.agent: parent.harness}
-    worker_identities: dict[UUID, WorkerIdentity] = {}
-    workspaces: dict[UUID, Path] = {parent.agent: parent.workspace}
     active: set[UUID] = set(provisioned.local_agents)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -488,7 +515,12 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         )
 
     harness = RuntimeHarnesses(
-        RuntimeStore(writes, state.config), adapter({}), {}, external_settings, adapter, clock
+        RuntimeStore(writes, state.config, state.registry.agents),
+        adapter({}),
+        {},
+        external_settings,
+        adapter,
+        clock,
     )
     delivery = _IdleDelivery()
     routes = LocalRoutes(
@@ -497,7 +529,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         roster,
         OriginPrincipal("user:fixture"),
         alias_for=fleet.alias,
-        workspaces=workspaces,
+        workspaces=state.registry.workspaces,
         linked_files=linked_file_policy(
             state.config, request.home, request.home, request.config, darwin=False
         ),
@@ -515,8 +547,6 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
             harness=harness,
             delivery_service=cast(DeliveryService, delivery),
             roster=roster,
-            workers=worker_identities,
-            workspaces=workspaces,
             bridge_agents=set(),
         )
         service = ManagedBirthService(
@@ -535,9 +565,11 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         )
         assert _BIRTH_AGENT in active
         assert _BIRTH_AGENT in roster
-        assert worker_identities[_BIRTH_AGENT].parent == parent.agent
+        assert state.registry.agents[_BIRTH_AGENT].parent == parent.agent
         assert _BIRTH_AGENT in harness.settings
-        await _assert_child_workspace_reads(routes, _BIRTH_AGENT, workspaces[_BIRTH_AGENT])
+        await _assert_child_workspace_reads(
+            routes, _BIRTH_AGENT, state.registry.workspaces[_BIRTH_AGENT]
+        )
         stop.set()
 
 
@@ -549,7 +581,8 @@ def _meiva_launches(request: BirthRequest, state: ManagedBirthState) -> MeivaHar
 
     def build(entry: AgentConfig) -> MeivaHarnessConfig | None:
         return meiva_harness_configs(
-            state.config.model_copy(update={"agents": [entry]}),
+            state.config,
+            (entry,),
             homes=homes,
             environment={},
             credentials_uid=os.geteuid(),
@@ -569,12 +602,14 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
     request, state, parent = managed_birth_state(
         tmp_path, meiva_harness_executable=Path("/usr/bin/false").resolve()
     )
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
-    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    provisioned = provision(
+        writes, state.config, state.registry, home=request.home, user_home=request.home
+    )
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     harness = RuntimeHarnesses(
-        RuntimeStore(writes, state.config),
+        RuntimeStore(writes, state.config, state.registry.agents),
         HostHarnessAdapter({}, writes, clock=clock, input_context=input_context(writes, clock)),
         {},
         _no_external_settings,
@@ -603,8 +638,6 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
             harness=harness,
             delivery_service=cast(DeliveryService, delivery),
             roster=roster,
-            workers={},
-            workspaces={parent.agent: parent.workspace},
             bridge_agents=set(),
         )
         service = ManagedBirthService(

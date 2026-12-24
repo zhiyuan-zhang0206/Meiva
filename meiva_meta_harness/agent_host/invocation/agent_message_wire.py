@@ -13,6 +13,7 @@ from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
+    MessageTooLargeError,
     OperationKey,
     OriginPrincipal,
 )
@@ -56,7 +57,7 @@ class PeerInbound(BaseModel):
     def body(self) -> bytes:
         body = self.model_dump_json().encode()
         if len(body) > MAX_AGENT_MESSAGE_BODY_BYTES:
-            raise ValueError("agent message exceeds the peer body limit")
+            raise MessageTooLargeError("agent message exceeds the peer body limit")
         return body
 
 

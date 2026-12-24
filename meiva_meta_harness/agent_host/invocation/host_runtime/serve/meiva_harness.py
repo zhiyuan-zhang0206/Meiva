@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Protocol
 from uuid import UUID
@@ -21,9 +21,6 @@ _NEEDS_HOST_SDK = ("agents", "schedules", "self", "ui")
 
 
 class _HostConfig(Protocol):
-    @property
-    def agents(self) -> Sequence[AgentConfig]: ...
-
     @property
     def node(self) -> str: ...
 
@@ -109,15 +106,14 @@ def _entry_harness_config(
 
 def meiva_harness_configs(
     config: _HostConfig,
+    agents: Iterable[AgentConfig],
     *,
     homes: ProcessHomes,
     environment: Mapping[str, str],
     credentials_uid: int,
     darwin: bool,
 ) -> dict[UUID, MeivaHarnessConfig]:
-    entries = [
-        entry for entry in config.agents if entry.activate and entry.meiva_harness is not None
-    ]
+    entries = [entry for entry in agents if entry.activate and entry.meiva_harness is not None]
     if not entries:
         return {}
     executable = config.meiva_harness_executable

@@ -13,11 +13,13 @@ from uuid import UUID
 
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import show, show_notice
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.timeline.mapping import normalize_utc_iso
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
+_STORE = TimelineStoreV4()
 # Whether the `host_inbox` row of the surrounding query is settled.
 INPUT_IS_SETTLED = (
     "(EXISTS (SELECT 1 FROM host_projected_turn_inputs WHERE inbox_id = host_inbox.id) "
@@ -35,9 +37,43 @@ def settle_without_record(conn: Connection, inbox_ids: Collection[int], at: str 
         "INSERT INTO host_stopped_input (inbox_id) VALUES (?) ON CONFLICT DO NOTHING",
         [(inbox_id,) for inbox_id in inbox_ids],
     )
-    for inbox_id in inbox_ids:
-        _ = TimelineStoreV4().mark_inbox_completed(
-            conn, inbox_id, ended_at=at, promote_to_tail=True
+
+    def complete() -> None:
+        for inbox_id in inbox_ids:
+            _ = _STORE.mark_inbox_completed(conn, inbox_id, ended_at=at, promote_to_tail=True)
+
+    _ = show(conn, named_inputs(inbox_ids), complete)
+
+
+def settled_inputs_shown_as_waiting(conn: Connection) -> tuple[int, ...]:
+    """The inputs settled without a turn whose timeline row did not hear of it.
+
+    The row of an input that a turn took belongs to that turn, and is written with it."""
+    rows = conn.execute(
+        # The first condition is the one of `idx_timeline_items_active`.
+        "SELECT inbox_id FROM timeline_items t "
+        "WHERE t.status IN ('pending', 'streaming') AND t.status = 'pending' "
+        "AND inbox_id IN (SELECT inbox_id FROM host_stopped_input) "
+        "AND inbox_id NOT IN (SELECT inbox_id FROM host_projected_turn_inputs) ORDER BY inbox_id"
+    )
+    inbox_ids: list[int] = []
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (int() as inbox_id,):
+                inbox_ids.append(inbox_id)
+            case _:
+                raise ValueError("Malformed inbox id")
+    return tuple(inbox_ids)
+
+
+def show_settled_inputs(conn: Connection, at: datetime) -> None:
+    """Close the rows of those inputs where they are: what came after them stays after them."""
+    shown = normalize_utc_iso(at.isoformat())
+    for inbox_id in settled_inputs_shown_as_waiting(conn):
+        _ = show(
+            conn,
+            named_inputs((inbox_id,)),
+            lambda settled=inbox_id: _STORE.mark_inbox_completed(conn, settled, ended_at=shown),
         )
 
 
@@ -120,7 +156,7 @@ def _listed(conn: Connection, agent: UUID, inbox_ids: Collection[int]) -> str:
 
 
 def _write_note(conn: Connection, item_id: str, text: str, at: str | None) -> None:
-    _ = TimelineStoreV4().upsert_item(
+    _ = show_notice(
         conn,
         TimelineItemWrite(
             item_id=item_id,

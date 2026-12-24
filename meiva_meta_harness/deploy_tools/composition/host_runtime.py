@@ -42,9 +42,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    HostConfig,
+    NodeConfig,
     digest_local_token,
-    load_registry_config,
     read_local_token,
     require_directory,
     validate_http_url,
@@ -89,11 +88,11 @@ HOST_LOG_ROTATION = RotationPolicy(size_bytes=20 * 1024 * 1024, keep=10, max_age
 
 
 def apply_external_runtime_overrides(
-    config: HostConfig,
+    config: NodeConfig,
     *,
     issuer_url: str | None,
     allow_fake_ip_webhooks: bool = False,
-) -> HostConfig:
+) -> NodeConfig:
     updates: dict[str, object] = {}
     if issuer_url is not None:
         updates["external_mcp_issuer_url"] = validate_http_url(issuer_url)
@@ -198,7 +197,7 @@ def _browser_listener(
 def _build_meiva_harness_config(
     entry: AgentConfig,
     *,
-    config: HostConfig,
+    config: NodeConfig,
     homes: ProcessHomes,
     environment: Mapping[str, str],
 ) -> MeivaHarnessConfig | None:
@@ -207,7 +206,8 @@ def _build_meiva_harness_config(
     )
 
     return meiva_harness_configs(
-        config.model_copy(update={"agents": [entry]}),
+        config,
+        (entry,),
         homes=homes,
         environment=environment,
         credentials_uid=os.geteuid(),
@@ -264,7 +264,7 @@ def _serve(
         clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
         bootstrap = read_fleet_bootstrap(args.config, home=home)
         config = apply_external_runtime_overrides(
-            load_registry_config(bootstrap.local(), home=home),
+            bootstrap.local(),
             issuer_url=args.external_mcp_issuer_url,
             allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
         )

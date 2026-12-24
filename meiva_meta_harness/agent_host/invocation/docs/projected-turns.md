@@ -54,7 +54,50 @@ turn can acquire links when the harness absorbs an offered batch.
 key before an input is offered. The record projector resolves these keys and the
 original inbox operation IDs through one membership resolver.
 `host_projected_turn_inputs` allows one turn per inbox ID and one current ordinal
-per turn. A projection transaction records inputs and a public reply together.
+per turn. A projection transaction records the turn and its inputs, and then shows them.
+`projection_version` 3 marks a turn that is not published yet; 1 and 2 mean that it is.
+
+## The timeline is downstream
+
+`host_projected_turns`, `host_projected_turn_inputs`, `host_open_turn` and `host_stopped_input` say
+what happened. `timeline_items` only shows it, and no turn, settlement or harness switch depends on
+what it holds or on whether it can be written
+([decision](../../../../docs/decisions/runtime/processes/2026-12-24-the-timeline-is-downstream.md)).
+
+- **Settlement.** Every write that shows something goes through `show` in
+  [`timeline_display.py`](../settlement/timeline_display.py). It runs in a savepoint of the
+  transaction that settles. When it fails, only the rows are undone, with their `seq` and `rev`.
+  An error that ends the whole transaction, such as a full disk, still fails the settlement.
+- **What is missing.** The log has the error, and a note `<id>:not-shown` with the source
+  `status:failed` takes the place of what was refused, with the turn it belongs to. A turn whose record cannot be read is settled and noted too. The note is only for the reader: the
+  turn itself is recorded as not published until its rows are written, and `unpublished_turns` reads
+  that. A notice of the Host is recorded nowhere else, so a short note says that one
+  is missing, and it is not written later.
+- **Asking for a reply again.** A reply without a valid marker is asked for again in a transaction of
+  its own, after the turn is settled. The turn is published when that request is out too.
+- **Catching up.** The lane looks for unpublished turns after it started, after each turn and when a
+  session ends, on a task of its own that nothing waits for. It reads such a turn again from the
+  record of the harness that ran it, which need not be the current one. It writes the rows where the
+  note is, in one short transaction, and only while no turn runs and the lane adds to no row
+  (`AgentLane.publishing`): rows that move get a new `rev`, and a running reply appends to the one it
+  has. A row that is still open then was left over, and is closed first. Writing the same rows again
+  changes no `rev`. Clients get the rows as any other change after their last `rev`. The note then gets the
+  source `now_shown`, which clients hide, because the change feed cannot remove a row.
+- **Attached sessions.** The Bridge's events follow the same rule: the turn, the receipt of an input
+  and the status are recorded or refused with a 409, and an item that the timeline refuses is
+  accepted and noted. `read_from_turn_id` names the first turn of the session that the Host
+  recorded, and a Bridge that starts sends everything from there again. An item says which one it
+  `follows` in the record, and a new row goes there, whatever its time and whenever it arrives.
+  There is one rule for this: before the first row that follows in the record, where the note about
+  a missing item counts as its row. The item itself takes the place of its own note.
+- **Live steps.** [`LiveTimeline`](../host_runtime/serve/live_timeline.py) shows a running turn. None
+  of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
+  itself records the open turn.
+- **Reading back.** A handoff and the start of a session quote the recent conversation. A row that
+  cannot be read is left out and logged, and the handoff says how many are.
+
+An input that is accepted and its row on the timeline are still one transaction, so whatever the
+Host accepted is visible.
 
 A closed projected turn owns its inputs. A later record read can split one delivered
 batch across several record turns, for example when the harness records a steered

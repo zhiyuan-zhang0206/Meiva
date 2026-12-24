@@ -35,7 +35,7 @@ async def _driver(sender: CodexSender) -> AsyncGenerator[CodexDriver]:
     try:
         page = await sender.bridge.pull(0)
         if sender.reading.anchor is None:
-            sender.reading.host_turn = page.last_turn_id  # as `serve` does
+            sender.reading.host_turn = page.read_from_turn_id  # as `serve` does
         await driver.attach()
         yield driver
     finally:

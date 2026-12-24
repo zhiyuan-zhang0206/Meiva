@@ -38,13 +38,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
+    user_worker_identities,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.lineage import (
     named_agents,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
-    WorkerIdentity,
-    worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     roster_parent_links,
@@ -194,7 +195,7 @@ def _host(
     (home / "state" / "agents").mkdir(parents=True)
     registry = HostRegistry(home, darwin=False, now=system_clock().now)
     registry.seed(source_sha256="fixture")
-    workers: dict[UUID, WorkerIdentity] = {}
+    registry.load()
     for agent, parent in born.items():
         entry = AgentConfig(
             agent=agent,
@@ -206,12 +207,14 @@ def _host(
         registry.register(entry)
         (home / "state" / "agents" / str(agent)).mkdir()
         writes.activate(agent)
-        if (identity := worker_identity(entry)) is not None:
-            workers[agent] = identity
     live = tuple(agent for agent in born if agent not in stopped)
+    roster = dict.fromkeys(live, Harness.CLAUDE_CODE)
+    workers = user_worker_identities(
+        registry, dict.fromkeys(born, Harness.CLAUDE_CODE), lambda entry: entry.model
+    )
     activity = UserActivity(
         writes,
-        dict.fromkeys(live, Harness.CLAUDE_CODE),
+        roster,
         lambda _agent: None,
         background(),
         {},
@@ -229,7 +232,7 @@ def _host(
         local_children=activity.children,
         workers=workers,
     )
-    writer = agent_nester(registry, writes, workers)
+    writer = agent_nester(registry, writes)
 
     async def write_nest(agent: UUID, nested_under: UUID | None) -> None:
         writer(agent, nested_under)

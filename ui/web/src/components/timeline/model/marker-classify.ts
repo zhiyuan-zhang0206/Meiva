@@ -5,9 +5,12 @@ export type NoteTag = (typeof NOTE_TAGS)[number];
 const NOTE_TAG_SET: ReadonlySet<string> = new Set(NOTE_TAGS);
 const ARCHIVED_TASK_NOTE = "task";
 export const HARNESS_SWITCH_SOURCE = "harness_switch";
-// Written by the Host when a turn fails or the Agent is not started again (projection_store.py,
-// stop_note.py, refusal_note.py).
+// Written by the Host when a turn fails, when the Agent is not started again, and when something is
+// missing here (turn_rows.py, stop_note.py, refusal_note.py, timeline_display.py).
 export const FAILURE_SOURCE = "status:failed";
+// What a note about something missing becomes once that is shown (timeline_display.py). The change
+// feed cannot remove a row, so the note stays in the data and is hidden here.
+const NOW_SHOWN_SOURCE = "now_shown";
 
 function isNoteTag(s: string): s is NoteTag {
   return NOTE_TAG_SET.has(s);
@@ -85,7 +88,7 @@ export function classifyMarker(source: string | null, payload?: string): MarkerC
       transition: parsed && { from: parsed.from, to: parsed.to },
     };
   }
-  // Written by the Host when a turn ends without completing (projection_store.py).
+  // Written by the Host when a turn ends without completing (turn_rows.py).
   if (source === "status:interrupted") return { kind: "lifecycle", tag: "lifecycle_interrupt" };
   if (source === FAILURE_SOURCE) return { kind: "error" };
   if (source === ARCHIVED_TASK_NOTE) return { kind: "note" };
@@ -121,6 +124,7 @@ export function isSilentEphemeralPayload(payload: string): boolean {
 // like machinery still renders.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/markers.md
 export function isSilentMarker(source: string | null, payload: string): boolean {
+  if (source === NOW_SHOWN_SOURCE) return true;
   if (
     source === ARCHIVED_TASK_NOTE ||
     source === HARNESS_SWITCH_SOURCE ||

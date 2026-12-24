@@ -16,6 +16,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     MeivaHarnessProfile,
+    NodeConfig,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_bridge_workspace,
@@ -35,7 +36,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB_VERSION
 
-from .host_fixture import fixture_host
+from .host_fixture import fixture_host, seeded_registry
 
 
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:
@@ -47,7 +48,8 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         agents=[],
         port=1,
     )
-    first = provision(writes, config, home=home, user_home=home)
+    registry = seeded_registry(home, *config.agents)
+    first = provision(writes, config, registry, home=home, user_home=home)
     database = writes.node.host_db
 
     def snapshot() -> tuple[int, int, int]:
@@ -56,7 +58,7 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         return stat.st_mtime_ns, stat.st_size, wal.stat().st_size if wal.exists() else 0
 
     before = snapshot()
-    assert provision(writes, config, home=home, user_home=home) == first
+    assert provision(writes, config, registry, home=home, user_home=home) == first
     assert snapshot() == before
 
 
@@ -95,8 +97,9 @@ def test_ensure_existing_agent_dbs_and_provision_fail_closed_on_undeclared_v3(
         ],
         port=1,
     )
+    registry = seeded_registry(home, *config.agents)
     with pytest.raises(SchemaVersionError, match=f"version 3, expected {AGENT_DB_VERSION}"):
-        _ = provision(writes, config, home=home, user_home=home)
+        _ = provision(writes, config, registry, home=home, user_home=home)
     assert database.read_bytes() == before
 
 
@@ -130,7 +133,10 @@ def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_pa
         ],
         port=1,
     )
-    assert OTHER_AGENT in provision(writes, config, home=home, user_home=home).local_agents
+    registry = seeded_registry(home, *config.agents)
+    assert (
+        OTHER_AGENT in provision(writes, config, registry, home=home, user_home=home).local_agents
+    )
     with writes.local_turn_transaction(OTHER_AGENT, write=False) as (_, hosted):
         assert hosted.active
 
@@ -169,17 +175,43 @@ def test_a_bridge_agent_gets_a_private_workspace_and_a_cloud_agent_none(
         ],
         port=1,
     )
-    first = provision(writes, config, home=home, user_home=home)
+    registry = seeded_registry(home, *config.agents)
+    first = provision(writes, config, registry, home=home, user_home=home)
     assert first.local_agents == frozenset({AGENT, OTHER_AGENT})
     assert first.bridge_agents == frozenset({AGENT})
     assert first.cloud_agents == frozenset({OTHER_AGENT})
-    assert dict(first.workspaces) == {AGENT: bridge_ws.resolve()}
     assert bridge_ws.is_dir()
     assert stat.S_IMODE(bridge_ws.stat().st_mode) == 0o700
     assert not cloud_ws.exists()
 
-    second = provision(writes, config, home=home, user_home=home)
-    assert second.workspaces == first.workspaces
+    assert provision(writes, config, registry, home=home, user_home=home) == first
+
+
+def test_a_bridge_agent_keeps_the_directory_that_was_verified(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = fixture_host(home)
+    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
+    real, alias = home / "real", home / "alias"
+    (real / "work").mkdir(parents=True, mode=0o700)
+    alias.symlink_to(real)
+    entry = AgentConfig(
+        agent=AGENT,
+        workspace=alias / "work",
+        activate=True,
+        runner=Runner.BRIDGE,
+        harness=Harness.ANTIGRAVITY,
+    )
+    config = NodeConfig(node="mini", cluster=CLUSTER, antigravity=Path("/usr/bin/false"), port=1)
+    registry = seeded_registry(home, entry)
+
+    first = provision(writes, config, registry, home=home, user_home=home)
+    assert first.bridge_agents == {AGENT}
+    _ = alias.rename(home / "alias-renamed")
+
+    assert registry.workspaces[AGENT] == real / "work"
+    assert registry.entries() == (entry.model_copy(update={"workspace": real / "work"}),)
+    # The next start does not need the link either.
+    assert provision(writes, config, registry, home=home, user_home=home) == first
 
 
 @pytest.mark.parametrize("kind", ("symlink", "protected", "overlap"))
@@ -222,10 +254,10 @@ def test_a_bridge_agent_rejects_an_unsafe_workspace_and_stays_inactive(
         ],
         port=1,
     )
-    result = provision(writes, config, home=home, user_home=home)
+    registry = seeded_registry(home, *config.agents)
+    result = provision(writes, config, registry, home=home, user_home=home)
     assert AGENT not in result.local_agents
     assert AGENT not in result.bridge_agents
-    assert AGENT not in result.workspaces
     if kind in ("protected", "overlap"):
         assert not ws.exists()
     with pytest.raises(ValueError):

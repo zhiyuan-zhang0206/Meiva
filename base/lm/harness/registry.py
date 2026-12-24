@@ -83,6 +83,14 @@ class FileSessionRegistry:
         self._refuse_single_slot(agent_id)
         return self._read(self.path(agent_id, harness))
 
+    def holder(self, harness: str, session_id: str) -> int | None:
+        """The agent whose record for `harness` names this session."""
+        for entry in self._root.glob(f"*.{harness}.json"):
+            record = self._read(entry)
+            if record is not None and record.session_id == session_id:
+                return record.agent_id
+        return None
+
     def records(self, agent_id: int) -> list[SessionRecord]:
         self._refuse_single_slot(agent_id)
         pattern = re.compile(rf"{agent_id}\.[a-z][a-z0-9_]*\.json")

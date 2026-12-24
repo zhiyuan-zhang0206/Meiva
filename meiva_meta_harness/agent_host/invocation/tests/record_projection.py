@@ -21,9 +21,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_inbox_operation_ids,
     read_projected_turn,
     record_input_keys,
-    record_projection_gap,
     write_projected_turn,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import record_projection_gap
 
 
 class Stored(NamedTuple):

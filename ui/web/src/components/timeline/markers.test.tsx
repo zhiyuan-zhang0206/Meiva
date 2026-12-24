@@ -62,6 +62,12 @@ describe("isSilentMarker", () => {
     expect(isSilentMarker(null, "error:boom")).toBe(false);
   });
 
+  it("hides the note about something missing once it is shown", () => {
+    const text = "Part of this turn is not shown yet.";
+    expect(isSilentMarker("status:failed", text)).toBe(false);
+    expect(isSilentMarker("now_shown", text)).toBe(true);
+  });
+
   it("preserves archived notes when the payload resembles ephemeral bookkeeping", () => {
     expect(classifyMarker("task", "cancelled")).toEqual({ kind: "note" });
     expect(isSilentMarker("task", "cancelled")).toBe(false);

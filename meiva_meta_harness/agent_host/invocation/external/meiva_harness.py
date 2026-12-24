@@ -18,10 +18,12 @@ from base.api_contracts.harness.arp.events import ArpEvent
 from base.api_contracts.harness.arp.jsonl import (
     RECORD_BATCH_LIMIT,
     CallUsage,
+    CommittedTurn,
     InboundPeerFrame,
     InputMember,
     MeivaPrompt,
     RecordRequest,
+    TurnRef,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import OpenQuestion
@@ -49,6 +51,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     inbound_source,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurnResult,
     ProjectionGap,
     RecordScan,
     TurnObservation,
@@ -106,6 +109,31 @@ class MeivaHarnessSessions:
 
     def config(self, agent: UUID) -> MeivaHarnessConfig | None:
         return self._configs(agent)
+
+    def read_turn(self, agent: UUID, turn: ProjectedTurnResult) -> CommittedTurn | None:
+        """What the record holds of a turn that was projected before; None when it is not there."""
+        config = self._configs(agent)
+        if config is None or turn.checkpoint_id is None:
+            return None
+        ref = TurnRef(
+            session_id=turn.session_id,
+            turn_id=turn.provider_turn_id,
+            checkpoint_id=turn.checkpoint_id,
+        )
+        batch = read_records(
+            config.executable,
+            config.environment,
+            RecordRequest(
+                version=3,
+                type="read_records",
+                agent=agent,
+                thread_id=config.thread_id,
+                meiva_home=config.meiva_home,
+                input_keys=(),
+                turn_refs=(ref,),
+            ),
+        )
+        return next(iter(batch.turns), None)
 
     def scan_record(
         self, agent: UUID, keys: Sequence[str], *, writer_alive: bool = False

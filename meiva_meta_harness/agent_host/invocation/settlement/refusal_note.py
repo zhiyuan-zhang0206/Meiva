@@ -14,7 +14,11 @@ from base.lm.harness.session.failure import (
     HarnessStillRunningError,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import mask_keys
-from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from meiva_meta_harness.agent_host.invocation.settlement.timeline_display import (
+    show_notice,
+    storable,
+)
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite
 
 from .stop_note import MAX_STOP_NOTES_IN_A_ROW
 
@@ -46,14 +50,16 @@ def _text(error: Exception) -> str:
     )
 
 
-def record_unfinished_close(conn: Connection, error: Exception, began: str, at: datetime) -> None:
-    """Say why the Agent gets nothing: the session whose close `began` does not end."""
+def record_unfinished_close(conn: Connection, error: Exception, began: str, at: datetime) -> bool:
+    """Say why the Agent gets nothing: the session whose close `began` does not end.
+
+    Returns whether the timeline shows it."""
     if isinstance(error, HarnessStillRunningError):
         pids = ", ".join(str(pid) for pid in error.pids)
         reason = f"its harness process is still running (PID {pids})"
     else:
         reason = mask_keys(f"{type(error).__name__}: {error}")
-    _write_failure(
+    return _write_failure(
         conn,
         f"session-not-closed:{began}",
         f"The Agent's session could not be closed ({reason}). The host tried "
@@ -72,12 +78,12 @@ def record_session_refusal(conn: Connection, error: Exception, at: datetime) -> 
             pass
         case _:
             raise ValueError("Invalid inbox high-water mark")
-    key = sha256(f"{latest}:{error}".encode()).hexdigest()
-    _write_failure(conn, f"session-refused:{key}", _text(error), at)
+    key = sha256(storable(f"{latest}:{error}").encode()).hexdigest()
+    _ = _write_failure(conn, f"session-refused:{key}", _text(error), at)
 
 
-def _write_failure(conn: Connection, item_id: str, payload: str, at: datetime) -> None:
-    _ = TimelineStoreV4().upsert_item(
+def _write_failure(conn: Connection, item_id: str, payload: str, at: datetime) -> bool:
+    return show_notice(
         conn,
         TimelineItemWrite(
             item_id=item_id,

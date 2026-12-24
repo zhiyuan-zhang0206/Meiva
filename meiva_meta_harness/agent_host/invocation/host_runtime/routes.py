@@ -59,7 +59,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     worker_identity,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
-from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     SeenTurnStarts,
     read_open_turn,
@@ -112,7 +111,7 @@ from .capabilities.user.contracts import (
     user_receipt,
 )
 from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
-from .config import HostConfig
+from .config import AgentConfig
 from .interactions.questions import HostQuestions
 from .interactions.quote_admission import valid_host_quote
 from .interactions.steps import HostSteps
@@ -123,6 +122,7 @@ from .interactions.user_routing.route_actions import (
     UserRouteActions,
 )
 from .notifications.snapshot import HostNotifications
+from .registry.host_registry import HostRegistry
 
 _log = logging.getLogger(__name__)
 _json, _receipt = user_json, user_receipt
@@ -191,7 +191,6 @@ class LocalRoutes(UserRouteActions):
     delivery: UserDelivery
     agents: Mapping[UUID, Harness]
     local_principal: OriginPrincipal
-    inactive_agents: frozenset[UUID] = frozenset()
     alias_for: Callable[[UUID], int | None] = no_alias
     # The Agent this Host knows a number to name; it asks no other Host, as `lookup_alias` does.
     numbered_agent: Callable[[int], UUID | None] = no_agent
@@ -661,13 +660,13 @@ async def _no_runtime(_raw: bytes) -> JSONAnswer:
 
 
 def user_worker_identities(
-    config: HostConfig, roster: Mapping[UUID, Harness], changed: Callable[[], None]
-) -> dict[UUID, WorkerIdentity]:
-    return WatchedDict(
-        changed,
-        (
-            (entry.agent, worker)
-            for entry in config.agents
-            if entry.agent in roster and (worker := worker_identity(entry)) is not None
-        ),
+    registry: HostRegistry,
+    roster: Mapping[UUID, Harness],
+    running_model: Callable[[AgentConfig], str | None],
+) -> Mapping[UUID, WorkerIdentity]:
+    """Of the Agents in `roster`, those below another one."""
+    return registry.view(
+        lambda entry: (
+            worker_identity(entry, running_model(entry)) if entry.agent in roster else None
+        )
     )

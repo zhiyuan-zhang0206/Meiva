@@ -353,7 +353,7 @@ def _claude_agent(tmp_path: Path, gate: _Gate) -> RuntimeHarnesses:
 
     profiles = {AGENT: settings(entry)}
     return RuntimeHarnesses(
-        RuntimeStore(writes, config),
+        RuntimeStore(writes, config, {entry.agent: entry}),
         adapter(profiles),
         profiles,
         settings,
@@ -369,7 +369,7 @@ async def test_a_switch_whose_caller_went_away_is_published(tmp_path: Path) -> N
     roster = {AGENT: Harness.CLAUDE_CODE}
     request = f'{{"agent": "{AGENT}", "override": {{"harness": "codex", "model": "m"}}}}'
 
-    await _abandon(harnesses.route(request.encode(), roster, {}), gate)
+    await _abandon(harnesses.route(request.encode(), roster), gate)
 
     assert harnesses.active_harness(AGENT) is Harness.CODEX
     assert roster == {AGENT: Harness.CODEX}

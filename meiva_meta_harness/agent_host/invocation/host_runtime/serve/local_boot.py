@@ -25,7 +25,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    HostConfig,
     read_local_token,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
@@ -108,6 +107,7 @@ class PreparedClients:
 @dataclass(frozen=True, slots=True)
 class PreparedHost:
     process: HostProcess
+    registry: HostRegistry
     managed: ManagedBirthState | None
     provisioned: ProvisionedHost
     fleet: FleetAliasStore
@@ -134,12 +134,6 @@ async def prepare_host(
 ) -> PreparedHost:
     """Open the local database and provision local agent owners before transport binding."""
     home = instance.home
-    managed = await asyncio.to_thread(
-        prepare_managed_birth,
-        process.config,
-        registry=HostRegistry(home, darwin=process.darwin, now=process.clock.now),
-        meiva_home=process.homes.meiva_home,
-    )
     config = process.config
     active: set[UUID] = set()
     loop = asyncio.get_running_loop()
@@ -165,11 +159,20 @@ async def prepare_host(
     writer = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
     signals = ClientInboxSignals(mcp_hub, loop, WatchedSet[UUID](writer.changes.mark))
     writes = replace(writer, notify_delivery=signals.committed)
-    await asyncio.to_thread(
-        ensure_existing_agent_dbs, writes, tuple(entry.agent for entry in config.agents)
+    registry = HostRegistry(
+        home, darwin=process.darwin, now=process.clock.now, changed=writes.changes.mark
     )
-    runtime = await asyncio.to_thread(RuntimeStore, writes, config)
-    resume_config = await asyncio.to_thread(runtime.load)
+    await asyncio.to_thread(registry.load)
+    config.check_agents(tuple(registry.agents.values()))
+    await asyncio.to_thread(ensure_existing_agent_dbs, writes, tuple(registry.agents))
+    managed = await asyncio.to_thread(
+        prepare_managed_birth,
+        config,
+        registry=registry,
+        meiva_home=process.homes.meiva_home,
+    )
+    runtime = await asyncio.to_thread(RuntimeStore, writes, config, registry.agents)
+    await asyncio.to_thread(runtime.load)
     balance_db = await asyncio.to_thread(
         prepare_host_balances,
         home,
@@ -200,8 +203,8 @@ async def prepare_host(
     provisioned, harness_configs, make_settings = await _provision_harnesses(
         process,
         writes,
+        registry,
         runtime,
-        resume_config,
         balances,
         home,
     )
@@ -222,6 +225,7 @@ async def prepare_host(
 
     return PreparedHost(
         process,
+        registry,
         managed,
         provisioned,
         fleet,
@@ -241,8 +245,8 @@ async def prepare_host(
 async def _provision_harnesses(
     process: HostProcess,
     writes: HostLocalWrites,
+    registry: HostRegistry,
     runtime: RuntimeStore,
-    resume_config: HostConfig,
     balances: LocalSubscriptionBalances,
     home: Path,
 ) -> tuple[
@@ -292,10 +296,12 @@ async def _provision_harnesses(
     provisioned = await asyncio.to_thread(
         provision,
         writes,
-        resume_config,
+        config,
+        registry,
         home=home,
         user_home=process.user_home,
         prepare_agent=prepare_agent,
+        resume=runtime.resume_entry,
         switched=runtime.switched_agents(),
     )
     return provisioned, harness_configs, make_settings

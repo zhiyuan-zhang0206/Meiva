@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Collection
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -63,6 +64,8 @@ class StrictJSON(BaseModel):
 
 
 class MeivaHarnessProfile(StrictJSON):
+    model_config = ConfigDict(frozen=True)
+
     thread_id: InboxID | None = None
     """Only for an Agent born with a number-keyed thread; unset keys the thread by UUID."""
     delivery: Literal["prefix"]
@@ -88,6 +91,8 @@ class ChatBirthConfig(StrictJSON):
 class Move(StrictJSON):
     """A move of this Agent to another Host that is committed and not yet finished here."""
 
+    model_config = ConfigDict(frozen=True)
+
     transfer_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
     target: HostName
     workspace: Path
@@ -98,6 +103,8 @@ class Move(StrictJSON):
 class AgentConfig(StrictJSON):
     """One Agent on this host. `parent` is the caller that created it, on any host; `label` and
     `display_to_user` are what it was born with, and the user's own label or view overrides them."""
+
+    model_config = ConfigDict(frozen=True)
 
     agent: UUID
     workspace: Path
@@ -216,6 +223,33 @@ class NodeConfig(StrictJSON):
             and (h is not Harness.MEIVA or (path.is_file() and os.access(path, os.X_OK)))
         )
 
+    def check_agents(self, agents: Collection[AgentConfig]) -> None:
+        """Refuse Agents that this node cannot have together, or cannot run."""
+        if len({parse_agent_uuid(entry.agent) for entry in agents}) != len(agents):
+            raise ValueError("agent IDs must be unique")
+        threads = [
+            entry.meiva_harness.thread_id
+            for entry in agents
+            if entry.meiva_harness is not None and entry.meiva_harness.thread_id is not None
+        ]
+        if len(set(threads)) != len(threads):
+            raise ValueError("Meiva Harness thread IDs on this node must be unique")
+        for entry in agents:
+            if (
+                entry.activate
+                and (entry.harness is Harness.MEIVA or entry.runner is not Runner.CLOUD)
+                and self.executable_for(entry.harness) is None
+            ):
+                raise ValueError(f"{entry.harness.value} requires an executable")
+
+    def provider_for(self, agent: AgentConfig, *, user_home: Path) -> tuple[Path, Path]:
+        if agent.harness is Harness.MEIVA:
+            raise ValueError("Meiva Harness has no external provider launcher")
+        executable = self.executable_for(agent.harness)
+        if executable is None:
+            raise ValueError(f"{agent.harness.value} requires an executable")
+        return executable, self.default_external_provider_home(agent.harness.value, user_home)
+
     @staticmethod
     def default_external_provider_home(harness: str, user_home: Path) -> Path:
         if harness == Harness.CLAUDE_CODE.value:
@@ -228,46 +262,15 @@ class NodeConfig(StrictJSON):
 
 
 class HostConfig(NodeConfig):
-    """The runtime configuration: the `host.json` bootstrap plus the host.db Agent registry."""
+    """The `host.json` bootstrap with the Agents of the registry, checked together. The running Host
+    keeps no such document: it has the bootstrap, and its `HostRegistry` holds the Agents."""
 
     agents: list[AgentConfig] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def validate_roster(self) -> Self:
-        ids = [parse_agent_uuid(entry.agent) for entry in self.agents]
-        if len(set(ids)) != len(ids):
-            raise ValueError("agent IDs must be unique")
+    def validate_agents(self) -> Self:
+        self.check_agents(self.agents)
         return self
-
-    @model_validator(mode="after")
-    def validate_meiva_harness_threads(self) -> Self:
-        meiva_harness_threads = [
-            agent.meiva_harness.thread_id
-            for agent in self.agents
-            if agent.meiva_harness is not None and agent.meiva_harness.thread_id is not None
-        ]
-        if len(set(meiva_harness_threads)) != len(meiva_harness_threads):
-            raise ValueError("Meiva Harness thread IDs on this node must be unique")
-        return self
-
-    @model_validator(mode="after")
-    def validate_provider_roster(self) -> Self:
-        for agent in self.agents:
-            if (
-                agent.activate
-                and (agent.harness is Harness.MEIVA or agent.runner is not Runner.CLOUD)
-                and self.executable_for(agent.harness) is None
-            ):
-                raise ValueError(f"{agent.harness.value} requires an executable")
-        return self
-
-    def provider_for(self, agent: AgentConfig, *, user_home: Path) -> tuple[Path, Path]:
-        if agent.harness is Harness.MEIVA:
-            raise ValueError("Meiva Harness has no external provider launcher")
-        executable = self.executable_for(agent.harness)
-        if executable is None:
-            raise ValueError(f"{agent.harness.value} requires an executable")
-        return executable, self.default_external_provider_home(agent.harness.value, user_home)
 
 
 def read_bootstrap_config(path: Path, *, home: Path) -> NodeConfig:
@@ -279,17 +282,11 @@ def read_bootstrap_config(path: Path, *, home: Path) -> NodeConfig:
 
 
 def read_config(path: Path, *, home: Path) -> HostConfig:
-    """The runtime configuration: the `host.json` bootstrap plus the seeded host.db registry."""
+    """What a stopped node is configured as: its bootstrap and its seeded host.db registry."""
     bootstrap = read_bootstrap_config(path, home=home)
-    return load_registry_config(bootstrap, home=home)
-
-
-def load_registry_config(bootstrap: NodeConfig, *, home: Path) -> HostConfig:
     stored = read_stored_registry(registry_database(home))
     if stored is None:
-        raise ValueError(
-            "host.db has no Agent registry; seed the node's registry before starting the host"
-        )
+        raise ValueError("host.db has no Agent registry; seed the node's registry first")
     return HostConfig.model_validate_json(compose_node_json(bootstrap, stored))
 
 

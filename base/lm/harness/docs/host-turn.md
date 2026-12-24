@@ -31,9 +31,11 @@ its origin.
 
 The agent database stores settled identities and consumed input links in
 `host_projected_turns` and `host_projected_turn_inputs`. A record
-range that cannot be read appears as a `projection_gap` timeline item. Each visible reply commits
-with its turn. Quiet turns create no
-unread publication. History, last reply, unread and notification preview follow the same
+range that cannot be read appears as a `projection_gap` timeline item. A turn and its
+visible reply commit together. When the timeline refuses the reply, the turn is settled all the
+same and the Host shows it later
+([projection](../../../../meiva_meta_harness/agent_host/invocation/docs/projected-turns.md#the-timeline-is-downstream)).
+Quiet turns create no unread publication. History, last reply, unread and notification preview follow the same
 publication reference.
 
 Usage is not part of a turn. The Host books each model call by itself, from the same record files

@@ -7,10 +7,9 @@ from base.api_contracts.harness.arp.jsonl import RECORD_BATCH_LIMIT
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
-from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
-    MeivaHarnessConfig,
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.meiva_config_fixture import (
+    meiva_config,
 )
-from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 from ..host_fixture import fixture_host
@@ -43,20 +42,7 @@ def test_a_scan_names_the_inputs_it_cannot_tell_the_outcome_of(tmp_path: Path) -
     executable = home / "meiva-harness"
     _ = executable.write_text(_HARNESS.format(python=sys.executable), encoding="utf-8")
     executable.chmod(0o755)
-    config = MeivaHarnessConfig(
-        agent=AGENT,
-        thread_id=str(AGENT),
-        workspace=home,
-        user_home=home,
-        meiva_home=home,
-        host_home=home,
-        executable=executable,
-        node="mini",
-        darwin=False,
-        environment={},
-        settings=prompt_settings(),
-        model="claude-fixture",
-    )
+    config = meiva_config(home, executable)
     writes, clock = fixture_host(home), system_clock()
     sessions = MeivaHarnessSessions(
         lambda _agent: config, writes, clock=clock, input_context=input_context(writes, clock)

@@ -152,7 +152,7 @@ def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: P
     receipt = configure_birth(
         request,
         allocate_agent=lambda: _OFFLINE,
-        registry=fixture_registry(home),
+        registry=HostRegistry(home, darwin=False, now=lambda: datetime(2026, 12, 21, tzinfo=UTC)),
     )
     assert config.read_bytes() == raw
     assert read_stored_registry(home / "state" / "host.db") is not None
@@ -187,9 +187,9 @@ async def test_managed_birth_writes_only_host_db(
     bootstrap = request.config.read_bytes()
     state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
     assert state is not None
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -226,9 +226,9 @@ async def test_a_refused_birth_leaves_nothing_behind(
     assert config == base
     state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
     assert state is not None
-    writes = birth_writer(request, state.config)
+    writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
-    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -274,16 +274,8 @@ def test_host_registry_update_model_persists_entry_json(tmp_path: Path) -> None:
     registry = HostRegistry(tmp_path, darwin=False, now=lambda: datetime(2026, 12, 21, tzinfo=UTC))
     registry.seed(source_sha256="seed", agents=(entry,))
 
-    assert registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high") == (
-        True,
-        "gemini-4-neon",
-        "high",
-    )
-    assert registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high") == (
-        False,
-        "gemini-4-neon",
-        "high",
-    )
+    assert registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high")
+    assert not registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high")
     row_adapter = TypeAdapter(tuple[str])
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
         raw_row: object = conn.execute(
@@ -294,11 +286,7 @@ def test_host_registry_update_model_persists_entry_json(tmp_path: Path) -> None:
     reloaded = AgentConfig.model_validate_json(entry_json)
     assert (reloaded.model, reloaded.reasoning_effort) == ("gemini-4-neon", "high")
 
-    assert registry.update_model(agent, model="gemini-pro-orchestrator", reasoning_effort=None) == (
-        True,
-        "gemini-pro-orchestrator",
-        None,
-    )
+    assert registry.update_model(agent, model="gemini-pro-orchestrator", reasoning_effort=None)
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
         raw_row = conn.execute(
             "SELECT entry_json FROM host_agent_registry WHERE agent_uuid = ?",

@@ -86,8 +86,9 @@ def test_unknown_kind_harness_sidecar_and_reason_fail_fast() -> None:
 
 def test_unit_lifecycle_yields_canonical_plist_values() -> None:
     service = {"KeepAlive": True, "RunAtLoad": True, "ThrottleInterval": 5, "ExitTimeOut": 30}
-    assert unit_lifecycle(ProcessKind.HOST) == service
-    assert unit_lifecycle(ProcessKind.WEB) == service
+    interactive = {**service, "ProcessType": "Interactive"}
+    assert unit_lifecycle(ProcessKind.HOST) == interactive
+    assert unit_lifecycle(ProcessKind.WEB) == interactive
     for sidecar in SidecarKind:
         assert unit_lifecycle(ProcessKind.SIDECAR, sidecar=sidecar) == service
     assert unit_lifecycle(ProcessKind.DEPLOY) == {"KeepAlive": False, "RunAtLoad": True}
