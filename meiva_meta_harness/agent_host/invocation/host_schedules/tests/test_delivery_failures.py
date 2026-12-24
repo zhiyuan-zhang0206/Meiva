@@ -248,7 +248,13 @@ def test_a_script_does_not_run_twice_when_the_host_dies_right_after_its_launch(
 ) -> None:
     effects = tmp_path / "effects"
     died = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", crash_after_launch.__name__, str(tmp_path), str(effects)],
+        [
+            sys.executable,
+            "-m",
+            "meiva_meta_harness.agent_host.invocation.host_schedules.tests.crash_after_launch",
+            str(tmp_path),
+            str(effects),
+        ],
         capture_output=True,
         timeout=30,
         check=False,
