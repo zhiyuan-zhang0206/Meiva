@@ -459,7 +459,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         wake=True,
     )
     handoff = await prepare_handoff(
-        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, request.message
+        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, request.message, "revision"
     )
     _verify_successor_handoff(writes, record_handoff(writes, handoff), origin, target)
 
@@ -631,7 +631,7 @@ async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: 
         wake=True,
     )
     request = await prepare_handoff(
-        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, None
+        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, None, "revision"
     )
     assert request.payload_json is not None
     assert "Unprocessed inbox: 1." in request.payload_json

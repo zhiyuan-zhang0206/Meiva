@@ -125,7 +125,7 @@ async def _handoff(reader: ProjectionReader) -> str:
         reason="fixture switch",
         decided_at=fixed_now(),
     )
-    request = await prepare_handoff(reader, AGENT, transition, None)
+    request = await prepare_handoff(reader, AGENT, transition, None, "revision")
     assert request.payload_json is not None
     return request.payload_json
 

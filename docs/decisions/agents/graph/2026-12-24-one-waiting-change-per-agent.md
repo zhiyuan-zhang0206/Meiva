@@ -18,13 +18,37 @@ for the other, through two code paths.
 - The last request wins as a whole. It is read on top of the waiting change only in two points: a
   request without a harness means the harness of the next turn, and a switch to the same harness
   stays the same switch, with its letter unless a new one is given.
-- The handoff note is composed when the switch happens. Its operation key comes from the moment of
-  the request, so a crash between the note and the switch does not write it twice.
-- A change that cannot be applied any more does not stop the Agent. It works on with its present
-  settings, and the reason is shown next to the waiting settings and logged. A change that cannot be
-  stored does hold the next turn, because the Host could not say afterwards what the Agent runs on.
+- Every change is a revision of its own, and what is read, checked or written for one holds for that
+  one alone:
+  - A turn is claimed only while no change waits. The lane asks once more in the step that claims it,
+    so a change saved while the turn was being prepared goes first.
+  - A request is checked against the harness it would run on without holding anything up. If the
+    settings or the waiting change are others when it is to be saved, it is checked again.
+  - The handoff note is composed when the switch happens, under the revision as its operation key. A
+    crash between the note and the switch does not write it twice, and a new letter is a new note.
+- Nothing runs on settings that are not stored: the launch configuration is built before and put in
+  place after.
+- A change that is refused when it is due is over. The Agent works on with its present settings and
+  is told why by a system notice, which its timeline shows. Only what may pass by itself, a failure to
+  store or to close the session, keeps the change and holds the next turn, because the Host could not
+  say afterwards what the Agent runs on. A catalogue that cannot be read is no refusal: the switch was
+  offered when it was asked for, so it is made.
+
+- It is kept in a file of its own, `runtime-changes.sqlite3`, together with the settings it was asked
+  for on top of. Going back a release is how a bad release is repaired, and no request of a user may
+  stand in the way: the older Host does not read the file and starts. If the Agent has other settings
+  when the change is read again, a later request made them, and the change is given up like one that
+  is refused.
+- Only the roster row says that a change waits. Hosts read each other's rows leniently, but the rows
+  of the live list strictly: one new field there and a Host on another release refuses the whole
+  list. No page shows it yet.
 
 ## Alternatives rejected
+
+- **Keeping a refused change and trying it again.** After a self-restart the Agent would take no
+  message during its turns for as long as the other harness refuses.
+- **Next to the pin in `runtime-overrides.sqlite3`**, where the self-restart was kept. The older
+  Host refuses to start with a row it cannot read.
 
 - **A list of waiting changes.** Applying several in order would switch harnesses that nobody wants
   any more and write a handoff note for each.
@@ -37,5 +61,5 @@ for the other, through two code paths.
 ## Consequences
 
 - A turn that runs keeps its settings to the end; there is no way to change them within it.
-- A Host on an older release cannot read a waiting change without a harness switch and refuses to
-  start with it. Before going back to one, let `meiva agents ls` show no `after_turn`.
+- A self-restart that waits in the old place while its Host is updated is moved to the new file at
+  the first start.

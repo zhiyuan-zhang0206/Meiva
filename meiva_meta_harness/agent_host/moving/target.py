@@ -230,7 +230,7 @@ class TargetHost:
     def _register(self, request: ActivateRequest) -> None:
         # The registry row last: it is what says this Host has the Agent.
         agent = request.entry.agent
-        self.workers.harness.store.adopt(agent, request.runtime)
+        self.workers.harness.store.adopt(agent, request.runtime, request.runtime_change)
         self.shells.adopt_session_index(agent, request.next_shell)
         self.registry.accept_move(request.entry, request.transfer_id, request.alias)
         self.aliases.reload()

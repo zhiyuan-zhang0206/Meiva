@@ -15,13 +15,12 @@ from pydantic import BaseModel, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.live_chat import LivePendingRuntime
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
     TimelineItemV4,
     TimelinePageV4,
 )
-from base.api_contracts.host.agent_roster import AgentRoster
+from base.api_contracts.host.agent_roster import AgentRoster, RosterPendingRuntime
 from base.api_contracts.host.status import (
     SubscriptionBalance,
     SubscriptionWindow,
@@ -323,10 +322,10 @@ async def _wait_for_launch(marker: Path, text: str = "") -> str:
 
 
 class _Configured(BaseModel):
-    pending_runtime: LivePendingRuntime | None
+    pending_runtime: RosterPendingRuntime | None
 
 
-async def _waiting(client: httpx.AsyncClient) -> LivePendingRuntime | None:
+async def _waiting(client: httpx.AsyncClient) -> RosterPendingRuntime | None:
     response = await client.post("/host-local/roster", json={})
     (row,) = AgentRoster.model_validate_json(response.content).agents
     return row.pending_runtime
@@ -334,7 +333,7 @@ async def _waiting(client: httpx.AsyncClient) -> LivePendingRuntime | None:
 
 async def _configure(
     client: httpx.AsyncClient, agent: str, override: dict[str, str]
-) -> LivePendingRuntime | None:
+) -> RosterPendingRuntime | None:
     """The settings that wait for the end of the turn, as the reply and the roster say them."""
     reply = await client.post(_RUNTIME, json={"agent": agent, "override": override})
     assert reply.status_code == 200, reply.text
@@ -431,7 +430,7 @@ while not Path("release-provider").exists():
             for effort in ("high", "low"):
                 override = {"model": "claude-next", "reasoning_effort": effort}
                 waiting = await _configure(client, agent, override)
-                assert waiting == LivePendingRuntime(
+                assert waiting == RosterPendingRuntime(
                     harness=Harness.CLAUDE_CODE, model="claude-next", reasoning_effort=effort
                 )
             await _assert_roster(client, Harness.CLAUDE_CODE, "claude-hot-override", "high")

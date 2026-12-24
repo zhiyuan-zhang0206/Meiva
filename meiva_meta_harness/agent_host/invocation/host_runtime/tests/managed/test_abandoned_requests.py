@@ -45,6 +45,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.storage.schemas.runtime_changes import RUNTIME_CHANGES_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
 
@@ -300,8 +301,16 @@ class _CommitGate:
             self.gate.hold()
 
     def _saved(self) -> bool:
-        with RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=5) as conn:
-            return conn.execute("SELECT 1 FROM host_runtime_overrides").fetchone() is not None
+        changes = self.database.with_name("runtime-changes.sqlite3")
+        with (
+            RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=5) as pins,
+            RUNTIME_CHANGES_DB.read(changes, timeout_s=5) as waiting,
+        ):
+            rows = (
+                pins.execute("SELECT 1 FROM host_runtime_overrides").fetchone(),
+                waiting.execute("SELECT 1 FROM host_runtime_changes").fetchone(),
+            )
+        return rows != (None, None)
 
 
 def _claude_agent(tmp_path: Path, gate: _Gate) -> RuntimeHarnesses:

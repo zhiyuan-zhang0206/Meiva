@@ -16,9 +16,12 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.conversation.live_chat import LivePendingRuntime
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
-from base.api_contracts.host.agent_roster import AgentRosterEnvelope, read_roster_rows
+from base.api_contracts.host.agent_roster import (
+    AgentRosterEnvelope,
+    RosterPendingRuntime,
+    read_roster_rows,
+)
 from base.api_contracts.web.submissions import LabelSubmission, NestSubmission
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
@@ -154,7 +157,7 @@ def _usable_token(path: Path) -> Path | None:
     return path
 
 
-def _after_turn(waiting: LivePendingRuntime | None) -> str:
+def _after_turn(waiting: RosterPendingRuntime | None) -> str:
     """The settings an Agent takes when its turn ends, and why it could not take them yet."""
     if waiting is None:
         return "-"
@@ -302,7 +305,7 @@ class _RuntimeOptions:
 
 class _Configured(BaseModel):
     # A peer on an older release says nothing of it.
-    pending_runtime: LivePendingRuntime | None = None
+    pending_runtime: RosterPendingRuntime | None = None
 
 
 def _configure(host_config: Path, payload: dict[str, object]) -> int:

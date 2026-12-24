@@ -19,7 +19,6 @@ from base.api_contracts.conversation.live_chat import (
     LiveDescendant,
     LiveHostModel,
     LiveOperations,
-    LivePendingRuntime,
     LiveShell,
     LiveUserAgent,
     WorkerObservation,
@@ -108,9 +107,6 @@ class UserActivity:
     running_turn_id: Callable[[UUID], str | None] = field(kw_only=True)
     has_workspace: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     last_contact: Callable[[UUID], datetime | None] | None = field(default=None, kw_only=True)
-    waiting: Mapping[UUID, LivePendingRuntime] = field(
-        default_factory=dict[UUID, LivePendingRuntime], kw_only=True
-    )
     records: RosterCache[AgentRecord] = field(
         default_factory=RosterCache[AgentRecord], init=False, repr=False, compare=False
     )
@@ -444,7 +440,6 @@ class UserActivity:
             label=record.label_or(birth),
             parent=self._parent(agent),
             host_model=self.models.get(agent),
-            pending_runtime=self.waiting.get(agent),
             context_usage=self._context_reading(agent),
             active_schedules=schedules,
             shells=platform_shells or None,

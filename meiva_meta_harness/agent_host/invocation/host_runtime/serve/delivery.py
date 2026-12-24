@@ -210,11 +210,14 @@ class DeliveryService(SessionEvents):
     ) -> bool:
         """Give a prepared input to the session; False when the session never took it."""
 
+        # A change that was saved since the lane was admitted goes first: the turn is not claimed, and
+        # the lane, which the change wakes, applies it before it offers these inputs again.
         def takes_input() -> bool:
             return (
                 state.session is session
                 and state.active is target
                 and not (state.interrupt_target or state.close or state.exited)
+                and not (target is None and self._change_waits(agent))
             )
 
         if not takes_input() or self._blocked():
@@ -599,7 +602,7 @@ class DeliveryService(SessionEvents):
         await self._decide(agent, state)
         facts = state.eligible()
         if state.active is None:
-            change = self._pending_change is not None and self._pending_change(agent)
+            change = self._change_waits(agent)
             return await self._advance_idle(agent, state, change=change)
         if facts and state.flush and not (self._hands_over and self._hands_over(agent)):
             await self._send(agent, state, facts)
@@ -677,8 +680,11 @@ class DeliveryService(SessionEvents):
         state = self._agents.pop(agent, None)
         return state is None or state.session is None
 
+    def _change_waits(self, agent: UUID) -> bool:
+        return self._pending_change is not None and self._pending_change(agent)
+
     def _recheck_after(self, agent: UUID, state: AgentLane) -> float | None:
-        change = self._pending_change is not None and self._pending_change(agent)
+        change = self._change_waits(agent)
         idle_until = state.last_used + self._policy.idle_ttl_seconds
         return state.recheck_after(
             blocked=self._blocked(), change=change, idle_left=idle_until - self._clock.monotonic()

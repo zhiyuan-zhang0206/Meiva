@@ -22,7 +22,7 @@ from pydantic import (
     ValidationError,
 )
 
-from base.api_contracts.conversation.live_chat import LivePendingRuntime
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.identity import birth_time, parse_agent_uuid
 from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
 
@@ -103,6 +103,18 @@ def _missing(value: object) -> bool:
     return value is None
 
 
+class RosterPendingRuntime(BaseModel):
+    """What an Agent runs on from its next turn: saved, and applied when the running turn ends."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore", strict=True, hide_input_in_errors=True)
+
+    harness: Annotated[Harness, Field(strict=False)]
+    model: str | None
+    reasoning_effort: str | None
+    problem: str | None = Field(default=None, exclude_if=_missing)
+    """Why it could not be applied yet; the Agent goes on with what it has."""
+
+
 class RosterAgent(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", strict=True, hide_input_in_errors=True)
 
@@ -115,7 +127,7 @@ class RosterAgent(BaseModel):
     label: str | None
     last_active_at: Annotated[AwareDatetime, Field(strict=False)] | None
     """The newest activity its host has recorded; null when there is none."""
-    pending_runtime: LivePendingRuntime | None = Field(default=None, exclude_if=_missing)
+    pending_runtime: RosterPendingRuntime | None = Field(default=None, exclude_if=_missing)
     """Settings that are saved and apply when the running turn ends."""
 
 

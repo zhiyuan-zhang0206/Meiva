@@ -2,7 +2,6 @@ import asyncio
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from hashlib import sha256
 from sqlite3 import Connection
 from typing import TypedDict
 from uuid import UUID
@@ -186,7 +185,11 @@ def _recent_exchanges(
 
 
 async def prepare_handoff(
-    reader: ProjectionReader, agent: UUID, transition: HarnessTransition, letter: str | None
+    reader: ProjectionReader,
+    agent: UUID,
+    transition: HarnessTransition,
+    letter: str | None,
+    revision: str,
 ) -> InboundRequest:
     facts = await asyncio.to_thread(_handoff_facts, reader, agent, transition, letter)
     exchanges, unreadable = await asyncio.to_thread(_recent_exchanges, reader, agent)
@@ -195,11 +198,10 @@ async def prepare_handoff(
         now=reader.now(),
         inputs=TimestampPolicy.off(),
     )
-    identity = f"{facts.before.value}:{facts.after.value}:{transition.decided_at.isoformat()}:{facts.reason}"
     return InboundRequest(
         agent,
         OriginPrincipal("system"),
-        OperationKey(f"harness-switch:{sha256(identity.encode()).hexdigest()}"),
+        OperationKey(f"harness-switch:{revision}"),
         InboxKind.HARNESS_HANDOFF,
         wrap_system_note(
             f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."

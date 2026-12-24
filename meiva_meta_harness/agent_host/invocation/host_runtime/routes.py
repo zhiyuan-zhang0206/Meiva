@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import delivery_argument
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.live_chat import LiveHostModel, LivePendingRuntime
+from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.conversation.quote import host_chat_payload
 from base.api_contracts.conversation.timeline_v4 import (
     RunStateFrame,
@@ -22,7 +22,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelinePageV4,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.agent_roster import RosterAgent, read_roster_rows
+from base.api_contracts.host.agent_roster import RosterAgent, RosterPendingRuntime, read_roster_rows
 from base.api_contracts.identity import parse_agent_uuid
 from base.daemon.health import RouteHandler
 from meiva.support.host_sdk import ReadSelfTimeline
@@ -203,8 +203,8 @@ class LocalRoutes(UserRouteActions):
     questions: HostQuestions | None = None
     steps: HostSteps | None = None
     models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
-    waiting: Mapping[UUID, LivePendingRuntime] = field(
-        default_factory=dict[UUID, LivePendingRuntime]
+    waiting: Mapping[UUID, RosterPendingRuntime] = field(
+        default_factory=dict[UUID, RosterPendingRuntime]
     )
     sender_lookup: SenderLookup | None = None
     usage_activity: ActivityReader | None = None

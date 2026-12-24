@@ -8,6 +8,7 @@ import pytest
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
 from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
+from meiva_meta_harness.storage.schemas.runtime_changes import RUNTIME_CHANGES_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
 
@@ -47,6 +48,14 @@ from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
             [
                 ("index", "sqlite_autoindex_host_runtime_overrides_1"),
                 ("table", "host_runtime_overrides"),
+            ],
+        ),
+        (
+            "runtime-changes.sqlite3",
+            RUNTIME_CHANGES_DB,
+            [
+                ("index", "sqlite_autoindex_host_runtime_changes_1"),
+                ("table", "host_runtime_changes"),
             ],
         ),
         (

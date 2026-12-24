@@ -193,19 +193,25 @@ outgoing turn ends. New messages wait for the successor from then on.
 ### A change during a turn
 
 A change asked for while a turn runs, by the user or by the Agent itself, never touches that
-turn. The Host checks it at once, stores it in `runtime-overrides.sqlite3` and applies it when the
+turn. The Host checks it at once, stores it in `runtime-changes.sqlite3` and applies it when the
 turn ends, before it takes the next input. It survives a Host restart.
 
 - There is one waiting change per Agent, and the last request wins. A request that names no harness
   is about the harness of the next turn: new settings for a waiting switch keep that switch and its
   letter. A request for the harness that runs now drops the switch.
-- The reply of `configure` carries it as `pending_runtime`, and so do the roster row, the live Agent
-  list and the `after_turn` column of `meiva agents ls`.
+- The reply of `configure` carries it as `pending_runtime`, and so do the roster row and the
+  `after_turn` column of `meiva agents ls`.
 - The handoff note is written when the switch happens, so it describes the finished turn.
-- If the Host cannot apply it any more, for example because the other CLI was logged out, the Agent
-  works on with its present settings. `pending_runtime.problem` and the Host log say why, and the
-  Host tries again until it succeeds or another `configure` replaces it. If the change cannot be
-  stored, the next turn waits.
+- If the change is refused when the turn has ended, for example because the other CLI was logged out,
+  it is over: the Agent works on with its present settings and a system notice, which the timeline
+  shows, says why. The notice opens a turn only after a self-restart, whose Agent has stopped
+  working. A catalogue that cannot be read refuses nothing: the switch was checked when it was asked
+  for, and a harness that then does not start is reported like any other.
+- If the change cannot be stored, the next turn waits and the Host tries again;
+  `pending_runtime.problem` and the Host log say why.
+- A Host on a release without waiting changes does not read that file and runs the Agents on their
+  present settings. Back on this release the change applies, unless the Agent was configured
+  meanwhile: then it is given up with the same notice.
 
 [Subscription balances](../../../agent_host/invocation/docs/subscription-balances.md)
 are available to operators in Host status. Provider turn failures appear in

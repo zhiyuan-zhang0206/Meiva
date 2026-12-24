@@ -503,7 +503,6 @@ async def _run_live_services(
             has_bridge_binding=lambda agent: clients.identity.active_binding(agent) is not None,
             running_turn_id=delivery_service.running_turn_id,
             has_workspace=lambda agent: agent in registry.workspaces,
-            waiting=harness.waiting,
             last_contact=partial(read_last_contact, writes.node.host_db),
         )
         peer, agent_calls = _register_agent_calls(

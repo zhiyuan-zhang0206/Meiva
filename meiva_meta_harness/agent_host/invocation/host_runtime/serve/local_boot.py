@@ -288,8 +288,11 @@ async def _provision_harnesses(
         effective = runtime.effective(entry.agent, pin)
         if effective.meiva_harness is None:
             harness_configs[entry.agent] = make_settings(effective)
-        elif not process.meiva_harness.prepare(effective):
+            return
+        install = process.meiva_harness.prepare(effective)
+        if install is None:
             raise ValueError("Meiva Harness has no launch configuration for this Agent")
+        install()
 
     provisioned = await asyncio.to_thread(
         provision,

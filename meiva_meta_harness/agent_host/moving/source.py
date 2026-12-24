@@ -361,6 +361,7 @@ class SourceHost:
                     transfer_id=move.transfer_id,
                     entry=AgentConfig.model_validate(data),
                     runtime=await asyncio.to_thread(self.workers.harness.store.row, agent),
+                    runtime_change=self.workers.harness.store.pending(agent),
                     next_shell=await asyncio.to_thread(self.shells.next_session_index, agent),
                     alias=self.aliases.alias(agent),
                 )

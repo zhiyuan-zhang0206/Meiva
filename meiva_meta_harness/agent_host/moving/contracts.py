@@ -9,6 +9,9 @@ from pydantic import Field
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import AgentAlias
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    PendingRuntime,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, StrictJSON
 from meiva_meta_harness.agent_host.transfer.manifest import Root
 
@@ -53,6 +56,8 @@ class ActivateRequest(StrictJSON):
     entry: AgentConfig
     """The registry entry as the target keeps it, with the workspace at its path there."""
     runtime: tuple[str | None, bool] | None = None
+    runtime_change: PendingRuntime | None = None
+    """Saved for the end of a turn, and not applied yet."""
     next_shell: int | None = None
     alias: AgentAlias | None = None
     """The Agent's number: the Host an Agent is on has it."""

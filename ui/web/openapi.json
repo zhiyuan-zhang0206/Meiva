@@ -2567,53 +2567,6 @@
         "title": "LiveOperations",
         "type": "object"
       },
-      "LivePendingRuntime": {
-        "additionalProperties": false,
-        "description": "What an Agent runs on from its next turn: saved, and applied when the running turn ends.",
-        "properties": {
-          "harness": {
-            "$ref": "#/components/schemas/Harness"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/_DisplayText"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/_DisplayText"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "problem": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Problem"
-          }
-        },
-        "required": [
-          "harness",
-          "model",
-          "reasoning_effort"
-        ],
-        "title": "LivePendingRuntime",
-        "type": "object"
-      },
       "LiveRosterAgent": {
         "additionalProperties": false,
         "description": "One visible hosted or external agent in the browser roster.",
@@ -2697,16 +2650,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/LiveHostModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "pending_runtime": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LivePendingRuntime"
               },
               {
                 "type": "null"

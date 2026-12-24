@@ -219,11 +219,26 @@ def meiva_model_options(catalog: ModelCatalogView) -> tuple[CreateAgentModelOpti
     )
 
 
+class CatalogueUnreadError(ValueError):
+    """What a harness offers could not be read now, which says nothing about the model."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    option: CreateAgentHarnessOption
+    unread: bool = False
+
+
 type CheckModel = Callable[[Harness, str, str | None], Awaitable[tuple[str, str | None]]]
 
 
 def _usable_models(option: CreateAgentHarnessOption) -> list[str]:
     return [entry.id for entry in option.models if entry.missing_credential is None]
+
+
+def _refused(harness: Harness, reason: str, *, unread: bool = False) -> _Reading:
+    option = CreateAgentHarnessOption(harness=harness, launchable=False, reason=reason)
+    return _Reading(option, unread)
 
 
 class HarnessRestartCatalogue:
@@ -247,11 +262,11 @@ class HarnessRestartCatalogue:
         self.environ = environ
         self.meiva_harness_environ = meiva_harness_environ
         self.clock = clock
-        self._cache: dict[Harness, tuple[datetime, CreateAgentHarnessOption]] = {}
+        self._cache: dict[Harness, tuple[datetime, _Reading]] = {}
         self._locks: dict[Harness, asyncio.Lock] = {harness: asyncio.Lock() for harness in Harness}
         self._model_credentials: dict[str, str] = {}
 
-    def _read_meiva_option(self, binary: Path) -> CreateAgentHarnessOption:
+    def _read_meiva_option(self, binary: Path) -> _Reading:
         try:
             catalog = request_harness(
                 binary,
@@ -263,31 +278,23 @@ class HarnessRestartCatalogue:
             )
         except (OSError, SubprocessError, ValueError) as exc:
             _log.warning("Meiva Harness model catalog could not be read from %s: %s", binary, exc)
-            return CreateAgentHarnessOption(
-                harness=Harness.MEIVA,
-                launchable=False,
-                reason="Model catalog could not be read",
-            )
+            return _refused(Harness.MEIVA, "Model catalog could not be read", unread=True)
         self._model_credentials = catalog.credentials
         models = meiva_model_options(catalog)
         if not models:
-            return CreateAgentHarnessOption(
-                harness=Harness.MEIVA, launchable=False, reason="No models in the model catalog"
-            )
-        return CreateAgentHarnessOption(harness=Harness.MEIVA, launchable=True, models=models)
+            return _refused(Harness.MEIVA, "No models in the model catalog")
+        return _Reading(
+            CreateAgentHarnessOption(harness=Harness.MEIVA, launchable=True, models=models)
+        )
 
-    def _read_option(self, harness: Harness) -> CreateAgentHarnessOption:
+    def _read_option(self, harness: Harness) -> _Reading:
         binary = self.config.executable_for(harness)
         if binary is None:
-            return CreateAgentHarnessOption(
-                harness=harness, launchable=False, reason="Not configured on this host"
-            )
+            return _refused(harness, "Not configured on this host")
         try:
             binary = require_executable(binary)
         except (OSError, ValueError):
-            return CreateAgentHarnessOption(
-                harness=harness, launchable=False, reason="Executable is unavailable"
-            )
+            return _refused(harness, "Executable is unavailable")
         if harness is Harness.MEIVA:
             return self._read_meiva_option(binary)
         env = probe_environment(
@@ -297,16 +304,10 @@ class HarnessRestartCatalogue:
         )
         login = cli_login(harness, str(binary), environment=env, now=self.clock())
         if login.signed_in is False:
-            return CreateAgentHarnessOption(
-                harness=harness,
-                launchable=False,
-                reason=login.detail or "Not signed in",
-            )
+            return _refused(harness, login.detail or "Not signed in")
         if login.signed_in is not True:
-            return CreateAgentHarnessOption(
-                harness=harness,
-                launchable=False,
-                reason=login.detail or "Login status could not be verified",
+            return _refused(
+                harness, login.detail or "Login status could not be verified", unread=True
             )
         found = probe_cli_models(
             harness,
@@ -316,33 +317,30 @@ class HarnessRestartCatalogue:
             agy_stdout=login.cli_stdout,
         )
         if found.signed_in is False:
-            return CreateAgentHarnessOption(
-                harness=harness,
-                launchable=False,
-                reason=found.error or "Not signed in",
-            )
+            return _refused(harness, found.error or "Not signed in")
         if not found.models:
-            return CreateAgentHarnessOption(
+            return _refused(harness, found.error or "No models returned by CLI", unread=True)
+        return _Reading(
+            CreateAgentHarnessOption(
                 harness=harness,
-                launchable=False,
-                reason=found.error or "No models returned by CLI",
+                launchable=True,
+                models=tuple(_to_model_option(entry) for entry in found.models),
             )
-        return CreateAgentHarnessOption(
-            harness=harness,
-            launchable=True,
-            models=tuple(_to_model_option(entry) for entry in found.models),
         )
 
     async def inspect(self, harness: Harness) -> CreateAgentHarnessOption:
+        return (await self._reading(harness)).option
+
+    async def _reading(self, harness: Harness) -> _Reading:
         async with self._locks[harness]:
             now = self.clock()
             cached = self._cache.get(harness)
             if cached is None or now - cached[0] >= _RESTART_CATALOGUE_TTL:
-                option = await asyncio.to_thread(self._read_option, harness)
-                self._cache[harness] = (now, option)
+                reading = await asyncio.to_thread(self._read_option, harness)
+                self._cache[harness] = (now, reading)
             else:
-                _, option = cached
-        return option
+                _, reading = cached
+        return reading
 
     async def inspect_all(self, *, birth_enabled: bool) -> tuple[CreateAgentHarnessOption, ...]:
         if not birth_enabled:
@@ -358,10 +356,14 @@ class HarnessRestartCatalogue:
 
     async def _offered(self, harness: Harness) -> CreateAgentHarnessOption:
         """What `harness` offers here. A model this host cannot run names the credential it lacks."""
-        option = await self.inspect(harness)
+        return (await self._offered_reading(harness)).option
+
+    async def _offered_reading(self, harness: Harness) -> _Reading:
+        reading = await self._reading(harness)
+        option = reading.option
         # External CLIs own their login; only the Meiva Harness uses the host's credentials.
         if harness is not Harness.MEIVA or not option.launchable:
-            return option
+            return reading
         try:
             # Read the file each time: a session does too, and it may have changed since the host
             # started.
@@ -370,9 +372,7 @@ class HarnessRestartCatalogue:
             )
         except (OSError, ValueError) as exc:
             _log.warning("Host credentials could not be read: %s", exc)
-            return CreateAgentHarnessOption(
-                harness=harness, launchable=False, reason=f"Credentials could not be read: {exc}"
-            )
+            return _refused(harness, f"Credentials could not be read: {exc}", unread=True)
 
         def missing(model: str) -> str | None:
             needed = self._model_credentials.get(model)
@@ -382,7 +382,7 @@ class HarnessRestartCatalogue:
             entry.model_copy(update={"missing_credential": missing(entry.id)})
             for entry in option.models
         )
-        return option.model_copy(update={"models": models})
+        return _Reading(option.model_copy(update={"models": models}))
 
     async def check_model(
         self, harness: Harness, model: str, effort: str | None
@@ -390,12 +390,15 @@ class HarnessRestartCatalogue:
         """The one check of a model and effort an Agent is about to run on, on this host.
 
         Creation, `configure` and self restart all call it. Returns the catalogue's model id; no
-        effort means the model's own default. A refusal names what is available instead."""
+        effort means the model's own default. A refusal names what is available instead;
+        `CatalogueUnreadError` when nobody can say."""
         node = self.config.node
-        option = await self._offered(harness)
+        reading = await self._offered_reading(harness)
+        option = reading.option
         if not option.launchable:
             reason = option.reason or "Harness is not available on this host"
-            raise ValueError(f"{harness.value} cannot run on machine {node}: {reason}.")
+            refusal = CatalogueUnreadError if reading.unread else ValueError
+            raise refusal(f"{harness.value} cannot run on machine {node}: {reason}.")
         canonical = normalize_model_id(model)
         matched = next((entry for entry in option.models if entry.id == canonical), None)
         if matched is None:

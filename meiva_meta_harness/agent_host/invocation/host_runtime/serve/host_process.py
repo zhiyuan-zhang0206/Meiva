@@ -2,6 +2,7 @@ import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import tzinfo
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -26,12 +27,11 @@ class MeivaHarnessConfigs:
     build: Callable[[AgentConfig], MeivaHarnessConfig | None]
     configs: dict[UUID, MeivaHarnessConfig] = field(default_factory=dict[UUID, MeivaHarnessConfig])
 
-    def prepare(self, entry: AgentConfig) -> bool:
+    def prepare(self, entry: AgentConfig) -> Callable[[], None] | None:
+        """Build the configuration for `entry`; calling the result puts it in place of the Agent's
+        present one. None when this host has none for it."""
         config = self.build(entry)
-        if config is None:
-            return False
-        self.configs[entry.agent] = config
-        return True
+        return None if config is None else partial(self.configs.__setitem__, entry.agent, config)
 
 
 @dataclass(frozen=True, slots=True)
