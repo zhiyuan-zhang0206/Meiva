@@ -11,7 +11,7 @@ from pathlib import Path
 from base.agents.prompt.profile import display_path
 from base.packages.skills.tree import Skill, Tree, flatten, identifier
 from base.paths import skills_dir
-from meiva.sdk_surface import process_context, skill_sources
+from meiva.sdk_surface import attachment_transport, process_context, skill_sources
 from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 
 # meiva:note
@@ -101,8 +101,13 @@ def names_under(home: Path, *, show: Callable[[Path], str]) -> list[Skill]:
 
 
 # meiva:note
-# The full namespace tree of the bound context's home.
+# The full namespace tree of this process's home: the bound context's, or, in a tool process of an
+# external harness (which binds none), the one its environment names. That process does not know
+# which harness started it, and Antigravity's file tool refuses `~`, so it shows full paths.
 def _scan_tree() -> Tree:
+    external_home = attachment_transport.external_tool_home()
+    if external_home is not None:
+        return scan_under(external_home, show=str)
     context = process_context.current_context()
     return scan_under(
         context.require_meiva_home(),
@@ -216,9 +221,12 @@ class _SkillsModule(types.ModuleType):
         """Top-level skill and namespace names — the index a bare
         `meiva.help(meiva.skills)` renders: per entry its path, description and the
         file or folder to read. Nothing below the top level is expanded; `meiva.help(meiva.skills.<name>)`
-        shows one entry and its direct children. A process that holds no SDK context (a host building an installation) has
-        no home to scan and lists nothing."""
-        return sorted(_scan_tree()) if process_context.ambient_context() is not None else []
+        shows one entry and its direct children. A process with neither an SDK context nor the Host's
+        SDK socket (a bare `import meiva`) has no home to scan and lists nothing."""
+        try:
+            return sorted(_scan_tree())
+        except process_context.ContextOutsideProcessError:
+            return []
 
 
 sys.modules[__name__].__class__ = _SkillsModule
