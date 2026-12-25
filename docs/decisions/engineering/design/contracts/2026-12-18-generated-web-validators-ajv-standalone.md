@@ -67,6 +67,22 @@ that produces the types. The five questions:
 - **Validators generated from TypeScript types (typia and similar).** The source of truth is the
   Pydantic model and its OpenAPI projection, not the TypeScript types.
 
+## Update (2026-12-25): compact compiled emitter replaces Ajv standalone output
+
+As the `VALIDATORS` table grew to 50 schemas, Ajv's standalone emitter produced a 736 KB raw
+(70 KB gzip) module — ~559 KB minified (71 KB gzip) in the initial `/` chunk — because it
+emits full error objects (`schemaPath`, `keyword`, `params`, `message`), inline schema copies,
+and Draft 2020-12 `.evaluated` tracking for every field. Switching to Draft-07 with
+`inlineRefs: false` and `messages: false` still emitted 604 KB raw (54 KB gzip).
+
+`scripts/codegen/web-validators.mjs` now keeps `Ajv2020` strict validation at codegen time
+(failing loudly on invalid refs or unknown formats) and emits compact compiled JS functions
+that share each `$def` once, fail loudly on unsupported keywords, and keep calling
+`ajv/dist/runtime/ucs2length` and `ajv-formats` (`date`, `date-time`). The generated module
+keeps the same CommonJS path, exports, CSP-safe no-`eval` runtime, and `Validator<T>`
+`errors: [{ instancePath, message }] | null` contract, while shrinking from 736 KB raw (70 KB
+gzip) to 53 KB raw (8 KB gzip) — cutting the `/` validator chunk by 417 KB raw (32 KB gzip).
+
 ## Consequences
 
 - A new web reader of host JSON adds its schema to `VALIDATORS` in `web-validators.mjs`, adds
