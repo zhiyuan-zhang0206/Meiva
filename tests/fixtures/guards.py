@@ -19,8 +19,10 @@ import socket
 import sys
 from collections.abc import Callable, Generator, Iterator, Sequence
 from functools import wraps
+from pathlib import Path
 from types import ModuleType
 from typing import NoReturn, Protocol, cast
+from weakref import WeakSet
 
 import pytest
 
@@ -208,6 +210,13 @@ def _refuse_helper_converge(*_args: object, **_kwargs: object) -> NoReturn:
     )
 
 
+def _spec_matches_package_dir(spec: importlib.machinery.ModuleSpec, package_dir: Path) -> bool:
+    origin = spec.origin
+    if origin is None or origin in {"built-in", "frozen"}:
+        return False
+    return Path(origin).resolve().parent == package_dir.resolve()
+
+
 # meiva:note
 # Finds the door through the other finders and hands back a spec whose loader is guarded.
 #
@@ -221,6 +230,7 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
         self._patch = pytest.MonkeyPatch()
         self._native_allowed = False
         self._wrappers: list[tuple[Callable[..., object], Callable[..., object]]] = []
+        self._guarded_modules: WeakSet[ModuleType] = WeakSet()
 
     def pytest_configure(self, config: pytest.Config) -> None:
         sys.meta_path.insert(0, self)
@@ -241,6 +251,25 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
         for guarded, real in self._wrappers:
             _rebind_function_aliases(restore, guarded, real)
         self._wrappers.clear()
+        self._guarded_modules.clear()
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_setup(self, item: pytest.Item) -> None:
+        del item
+        door = sys.modules.get(self._module_name)
+        if door is None:
+            return
+        if door not in self._guarded_modules:
+            raise AssertionError(
+                f"HelperDoorGuard bypassed: {self._module_name!r} is loaded in sys.modules "
+                "without going through HelperDoorGuard"
+            )
+        current = object_of(getattr, door, "converge", None)
+        if any(real is current for _, real in self._wrappers):
+            raise AssertionError(
+                f"HelperDoorGuard bypassed: {self._module_name!r}.converge was restored to "
+                "its unwrapped callable"
+            )
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_protocol(
@@ -268,10 +297,38 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
             if spec is not None and spec.loader is not None:
                 spec.loader = _wrap_door_loader(spec.loader, self)
                 return spec
+        # meiva:note
+        # `_pytest.pathlib._import_module_using_spec` passes `[str(module_path.parent)]` for a
+        # package `__init__.py`, which is the package dir itself rather than its parent dir. When
+        # forwarding `path` misses, retry each matching package dir's parent and verify the
+        # resolved origin actually lives inside that directory so pytest cannot fall through to
+        # `spec_from_file_location` and execute the door unguarded.
+        if path is None:
+            return None
+        leaf = fullname.rpartition(".")[2]
+        for entry in path:
+            package_dir = Path(entry)
+            if package_dir.name != leaf:
+                continue
+            parent = str(package_dir.parent)
+            for finder in sys.meta_path:
+                if finder is self:
+                    continue
+                spec = finder.find_spec(fullname, [parent], target)
+                if (
+                    spec is not None
+                    and spec.loader is not None
+                    and _spec_matches_package_dir(spec, package_dir)
+                ):
+                    spec.loader = _wrap_door_loader(spec.loader, self)
+                    return spec
         return None
 
     def refuse_converge_in(self, door: ModuleType) -> None:
         real = cast("Callable[..., object]", door.converge)
+        if any(guarded is real for guarded, _ in self._wrappers):
+            self._guarded_modules.add(door)
+            return
 
         @wraps(real)
         def guarded_converge(*args: object, **kwargs: object) -> object:
@@ -280,6 +337,7 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
             return _refuse_helper_converge(*args, **kwargs)
 
         self._wrappers.append((guarded_converge, real))
+        self._guarded_modules.add(door)
         _rebind_function_aliases(self._patch, real, guarded_converge)
 
 
