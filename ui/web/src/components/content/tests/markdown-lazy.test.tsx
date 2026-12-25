@@ -2,9 +2,9 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { memo, type ReactElement } from "react";
 
-import { createLazyChunk, type LazyChunk } from "./lazy-chunk";
-import { ChatMarkdown, ChatMarkdownRendererProvider } from "./markdown";
-import type { ChatMarkdownProps, ChatMarkdownRenderer } from "./chat-markdown/markdown-renderer";
+import { createLazyChunk, type LazyChunk } from "../lazy-chunk";
+import { ChatMarkdown, ChatMarkdownRendererProvider } from "../markdown";
+import type { ChatMarkdownProps, ChatMarkdownRenderer } from "../chat-markdown/markdown-renderer";
 
 type Renderer = typeof ChatMarkdownRenderer;
 

@@ -2,9 +2,9 @@ import { cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { renderWithBrowser } from "@/test-support/render";
 import { NonceProvider } from "@/lib/auth/nonce-context";
-import { createLazyChunk } from "./lazy-chunk";
-import { ChatMarkdown, preloadChatMarkdown } from "./markdown";
-import { MermaidRendererProvider, type MermaidRenderer } from "./mermaid-code";
+import { createLazyChunk } from "../lazy-chunk";
+import { ChatMarkdown, preloadChatMarkdown } from "../markdown";
+import { MermaidRendererProvider, type MermaidRenderer } from "../mermaid-code";
 
 beforeAll(preloadChatMarkdown);
 afterEach(cleanup);

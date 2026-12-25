@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFilePath, isSvgPath } from "./file-path-utils";
+import { isFilePath, isSvgPath } from "../file-path-utils";
 
 describe("isFilePath", () => {
   it("extracts line range anchors (#L10, #L10-L20, #L10-20)", () => {

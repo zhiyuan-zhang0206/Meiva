@@ -10,7 +10,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { renderWithBrowser } from "@/test-support/render";
-import { CopyButton } from "./copy-button";
+import { CopyButton } from "../copy-button";
 
 afterEach(cleanup);
 

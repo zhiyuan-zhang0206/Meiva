@@ -4,11 +4,11 @@ import { fakeBrowser } from "@/lib/browser/testing";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { PythonCodeHighlighterProvider } from "./python-code";
+import { PythonCodeHighlighterProvider } from "../python-code";
 
 import { createLazyChunk } from "@/components/content/lazy-chunk";
-import strayDollarMessage from "./fixtures/stray-dollar-message.json";
-import { ChatMarkdown, preloadChatMarkdown } from "./markdown";
+import strayDollarMessage from "../fixtures/stray-dollar-message.json";
+import { ChatMarkdown, preloadChatMarkdown } from "../markdown";
 
 beforeAll(async () => {
   await preloadChatMarkdown();

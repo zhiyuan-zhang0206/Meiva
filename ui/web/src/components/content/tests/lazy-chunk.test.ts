@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 
-import { createLazyChunk } from "./lazy-chunk";
+import { createLazyChunk } from "../lazy-chunk";
 
 it("reports once for a failed attempt, drops it, and retries on the next call", async () => {
   const report = vi.fn();

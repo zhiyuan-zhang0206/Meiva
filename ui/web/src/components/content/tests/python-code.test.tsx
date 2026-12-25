@@ -4,8 +4,8 @@ import type { ReactElement } from "react";
 import type { Highlight as HighlightComponentType } from "prism-react-renderer";
 
 import { renderWithBrowser } from "@/test-support/render";
-import { createLazyChunk, type LazyChunk } from "./lazy-chunk";
-import { PythonCode, PythonCodeHighlighterProvider } from "./python-code";
+import { createLazyChunk, type LazyChunk } from "../lazy-chunk";
+import { PythonCode, PythonCodeHighlighterProvider } from "../python-code";
 
 function renderWith(chunk: LazyChunk<typeof HighlightComponentType>, ui: ReactElement) {
   return renderWithBrowser(ui, {

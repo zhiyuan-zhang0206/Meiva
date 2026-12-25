@@ -12,7 +12,7 @@ import { fakeAgentList } from "@/lib/transport/host/tests/agent-list";
 import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 
-import { LiveChat } from "./index";
+import { LiveChat } from "../index";
 
 const AGENT_ID = "0190a000-0000-7000-8000-000000000001" as const;
 const SECOND_AGENT_ID = "0190a000-0000-7000-8000-000000000002" as const;

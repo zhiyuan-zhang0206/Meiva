@@ -6,7 +6,7 @@ import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/l
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { FakePage } from "@/lib/transport/tests/fake-page";
 
-import { useLiveStream } from "./use-live-stream";
+import { useLiveStream } from "../use-live-stream";
 
 const row: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-00000045a121",
