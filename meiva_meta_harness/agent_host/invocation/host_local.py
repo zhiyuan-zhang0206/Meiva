@@ -34,6 +34,7 @@ from meiva_meta_harness.agent_host.invocation.hosted.rows import (
     read_alias,
     read_hosted,
     read_links,
+    read_roster_registry,
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.roster_changes import Changes, WatchedSet
@@ -251,6 +252,25 @@ class CachedRosterRow[Row]:
     row: Row | None
 
 
+class VersionedValue[Value]:
+    """One value cached until `Changes.version(database)` differs."""
+
+    def __init__(self) -> None:
+        self._version: int | None = None
+        self._value: Value | None = None
+        self._lock = Lock()
+
+    def get(self, version: int) -> Value | None:
+        with self._lock:
+            return self._value if self._version == version else None
+
+    def put(self, version: int, value: Value) -> None:
+        with self._lock:
+            if self._version is None or version >= self._version:
+                self._version = version
+                self._value = value
+
+
 # meiva:note
 # A roster reader's memory of each agent.db, good until the Host hears a commit to that database
 # (`Changes.version`). Asking the files instead takes two calls per Agent, and beside a thread that
@@ -268,9 +288,28 @@ class RosterCache[Row]:
             hit = self._rows.get(agent)
         return hit if hit is not None and hit.version == version else None
 
+    def get_many(
+        self, agents: Sequence[UUID], versions: Sequence[int | None]
+    ) -> dict[UUID, CachedRosterRow[Row]]:
+        with self._lock:
+            return {
+                agent: hit
+                for agent, version in zip(agents, versions, strict=True)
+                if version is not None
+                and (hit := self._rows.get(agent)) is not None
+                and hit.version == version
+            }
+
     def put(self, agent: UUID, version: int, row: Row | None) -> None:
         with self._lock:
             self._rows[agent] = CachedRosterRow(version, row)
+
+    def put_many(self, updates: Sequence[tuple[UUID, int, Row | None]]) -> None:
+        if not updates:
+            return
+        with self._lock:
+            for agent, version, row in updates:
+                self._rows[agent] = CachedRosterRow(version, row)
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,6 +357,9 @@ class HostLocalWrites:
     """The active Agents of this Host that it could not start, each alone."""
     changes: Changes = field(default_factory=Changes)
     """What the user's Agent list is built from changed; in memory, so everyone here has it."""
+    _registry_cache: VersionedValue[
+        tuple[dict[UUID, Hosted], dict[UUID, UUID], dict[UUID, UUID]]
+    ] = field(default_factory=VersionedValue, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "paused", WatchedSet(self.changes.mark, self.paused))
@@ -359,6 +401,16 @@ class HostLocalWrites:
     def read_links(self) -> tuple[dict[UUID, UUID], dict[UUID, UUID]]:
         with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return read_links(conn)
+
+    def read_registry(self) -> tuple[dict[UUID, Hosted], dict[UUID, UUID], dict[UUID, UUID]]:
+        version = self.changes.version(str(self.node.host_db))
+        if version is not None and (cached := self._registry_cache.get(version)) is not None:
+            return dict(cached[0]), dict(cached[1]), dict(cached[2])
+        with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
+            hosted, birth, nested = read_roster_registry(conn)
+        if version is not None:
+            self._registry_cache.put(version, (dict(hosted), dict(birth), dict(nested)))
+        return hosted, birth, nested
 
     def hosts(self, agent: UUID) -> bool:
         """Whether this host has `agent`."""
@@ -402,27 +454,40 @@ class HostLocalWrites:
         rows: Mapping[UUID, Hosted],
     ) -> Generator[tuple[UUID, Row]]:
         """`read_roster_snapshots` over registry rows already read, with each Agent's ID."""
+        if not agents:
+            return
         state = str(self.node.agent_state_dir)
-        for agent in agents:
-            found = rows.get(agent)
-            if found is None:
-                continue
-            version = self.changes.version(f"{state}/{agent}/agent.db")
-            hit = None if cache is None or version is None else cache.get(agent, version)
-            if hit is not None:
-                row = hit.row
-            else:
-                try:
-                    row = self._read_roster_row(agent, self.agent_database(agent), found, project)
-                except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
-                    _log.debug(
-                        "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
-                    )
+        # Snapshot every version before reading any database, so a racing write only causes
+        # one extra read on the next pass, never a stale cached row.
+        versions = self.changes.versions([f"{state}/{agent}/agent.db" for agent in agents])
+        hits = {} if cache is None else cache.get_many(agents, versions)
+        updates: list[tuple[UUID, int, Row | None]] = []
+        try:
+            for agent, version in zip(agents, versions, strict=True):
+                found = rows.get(agent)
+                if found is None:
                     continue
-                if cache is not None and version is not None:
-                    cache.put(agent, version, row)
-            if row is not None:
-                yield agent, row
+                if agent in hits:
+                    row = hits[agent].row
+                else:
+                    try:
+                        row = self._read_roster_row(
+                            agent, self.agent_database(agent), found, project
+                        )
+                    except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
+                        _log.debug(
+                            "Roster snapshot unavailable for agent %s: %s",
+                            agent,
+                            type(error).__name__,
+                        )
+                        continue
+                    if cache is not None and version is not None:
+                        updates.append((agent, version, row))
+                if row is not None:
+                    yield agent, row
+        finally:
+            if cache is not None and updates:
+                cache.put_many(updates)
 
     def _read_roster_row[Row](
         self,

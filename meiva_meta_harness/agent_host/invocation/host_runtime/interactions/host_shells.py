@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import secrets
@@ -32,7 +31,7 @@ from meiva.support.host_sdk import (
 )
 from meiva.support.sessions.backend import PtySessionBackend, get_shell_backend
 from meiva.support.sessions.pty.paths import service_socket_path
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, VersionedValue
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -277,6 +276,7 @@ class HostShells:
         self._closed_because: str | None = "their store is not open yet"
         self._backend = backend
         self._token_factory = token_factory
+        self._open_shell_cache: VersionedValue[tuple[tuple[UUID, datetime], ...]] = VersionedValue()
 
     def open(self) -> None:
         """Create or upgrade the store; the calls here work once this returns."""
@@ -526,29 +526,45 @@ class HostShells:
             return ()
         return tuple(_decode_row(item).to_wire() for item in rows)
 
-    def active_counts(self, agents: Iterable[UUID]) -> dict[UUID, int]:
-        """How many shells each of these Agents runs now, in one read; only those that run any."""
-        now_iso = self._now().astimezone(UTC).isoformat()
+    def _open_shell_expiries(self) -> tuple[tuple[UUID, datetime], ...] | None:
+        version = (
+            self._writes.changes.version(str(self._db_path))
+            if self._db_path.is_relative_to(self._writes.node.host_db.parent)
+            else None
+        )
+        if version is not None and (cached := self._open_shell_cache.get(version)) is not None:
+            return cached
         try:
             with self._read_tx() as conn:
                 rows = object_sequence(
                     conn.execute(
                         """
-                        SELECT agent_uuid, COUNT(*) FROM agent_shells
-                        WHERE agent_uuid IN (SELECT value FROM json_each(?))
-                          AND released_at IS NULL
+                        SELECT agent_uuid, expires_at FROM agent_shells
+                        WHERE released_at IS NULL
                           AND reaped_at IS NULL
                           AND completed_at IS NULL
-                          AND expires_at > ?
-                        GROUP BY agent_uuid
-                        """,
-                        (json.dumps([str(agent) for agent in agents]), now_iso),
+                        """
                     ).fetchall()
                 )
         except ShellStoreUnavailableError:
+            return None
+        parsed = tuple((UUID(str(row[0])), _parse_dt(str(row[1]))) for row in map(_row_tuple, rows))
+        if version is not None:
+            self._open_shell_cache.put(version, parsed)
+        return parsed
+
+    def active_counts(self, agents: Iterable[UUID]) -> dict[UUID, int]:
+        """How many shells each of these Agents runs now, in one read; only those that run any."""
+        open_rows = self._open_shell_expiries()
+        if not open_rows:
             return {}
-        counted = (_row_tuple(row) for row in rows)
-        return {UUID(str(agent)): int(str(count)) for agent, count in counted}
+        now = self._now().astimezone(UTC)
+        wanted = set(agents)
+        counts: dict[UUID, int] = {}
+        for agent, expires_at in open_rows:
+            if agent in wanted and expires_at > now:
+                counts[agent] = counts.get(agent, 0) + 1
+        return counts
 
     def complete_background(
         self,

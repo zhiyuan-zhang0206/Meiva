@@ -149,3 +149,46 @@ def read_links(conn: sqlite3.Connection) -> tuple[dict[UUID, UUID], dict[UUID, U
         agent: row.nested_under for agent, row in registered.items() if row.nested_under is not None
     }
     return birth, nested
+
+
+def read_roster_registry(
+    conn: sqlite3.Connection,
+) -> tuple[dict[UUID, Hosted], dict[UUID, UUID], dict[UUID, UUID]]:
+    """Every registered Agent's hosting state and links in one query."""
+    rows = _rows(
+        conn.execute(
+            "SELECT json_group_array(json_array(agent_uuid, json_extract(entry_json, '$.activate'), "
+            "runner, json_extract(entry_json, '$.harness'), "
+            "json_extract(entry_json, '$.moving.target'), "
+            "json_extract(entry_json, '$.parent'), "
+            "json_extract(entry_json, '$.nested_under'))) FROM host_agent_registry"
+        )
+    )
+    hosted: dict[UUID, Hosted] = {}
+    birth: dict[UUID, UUID] = {}
+    nested: dict[UUID, UUID] = {}
+    for values in rows:
+        match values:
+            case [
+                str() as ident,
+                int() as activate,
+                str() as runner,
+                str() | None as harness,
+                str() | None as moving_to,
+                str() | None as parent,
+                str() | None as nested_under,
+            ] if activate in (0, 1):
+                agent = UUID(ident)
+                hosted[agent] = Hosted(
+                    activate == 1,
+                    Runner(runner),
+                    ENTRY_HARNESS if harness is None else Harness(harness),
+                    moving_to,
+                )
+                if parent is not None:
+                    birth[agent] = UUID(parent)
+                if nested_under is not None:
+                    nested[agent] = UUID(nested_under)
+            case _:
+                raise ValueError("host agent registry holds a malformed row")
+    return hosted, birth, nested
