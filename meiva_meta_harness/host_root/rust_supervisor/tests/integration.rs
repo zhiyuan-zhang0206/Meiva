@@ -1,0 +1,893 @@
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use meiva_host_root::auth::verify_bearer;
+use meiva_host_root::config::{load_root_config, read_bearer_token, validate_peer_bind};
+use meiva_host_root::fs_ops::{atomic_symlink, read_symlink_target, HostLayout};
+use meiva_host_root::lifecycle::{
+    Clock, FakeHostProber, FakeStageBuilder, RootRuntime, UnconfiguredStageBuilder,
+};
+use meiva_host_root::server::RootServer;
+use meiva_host_root::supervisor::FakeSupervisor;
+use meiva_host_root::wire::{
+    RELEASE_RECORD, RELEASE_SCHEMA, ROOT_ACTIVATE_PATH, ROOT_HEALTH_PATH, ROOT_RELEASE_ID_HEADER,
+    ROOT_RELEASE_SHA_HEADER, ROOT_ROLLBACK_PATH, ROOT_STAGE_PATH, ROOT_START_PATH,
+    ROOT_STATUS_PATH, ROOT_STOP_PATH,
+};
+use serde_json::{json, Value};
+use tar::{Builder, EntryType, Header};
+
+const TEST_TOKEN: &str = "rust-root-test-bearer-token-0123456789";
+const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const REL_A: &str = "rel-aaaaaaaaaa";
+const REL_B: &str = "rel-bbbbbbbbbb";
+
+static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let seq = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "meiva-host-root-test-{label}-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self { path: dir }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+struct FakeClock {
+    inner: Mutex<(SystemTime, f64)>,
+}
+
+impl FakeClock {
+    fn new() -> Self {
+        let start = UNIX_EPOCH + Duration::from_secs(1_798_000_000);
+        Self {
+            inner: Mutex::new((start, 0.0)),
+        }
+    }
+}
+
+impl Clock for FakeClock {
+    fn now_utc(&self) -> SystemTime {
+        self.inner.lock().expect("clock lock").0
+    }
+
+    fn monotonic_s(&self) -> f64 {
+        self.inner.lock().expect("clock lock").1
+    }
+
+    fn sleep(&self, duration: Duration) {
+        let mut g = self.inner.lock().expect("clock lock");
+        g.0 += duration;
+        g.1 += duration.as_secs_f64();
+    }
+}
+
+fn write_file(path: &Path, content: &[u8], mode: u32) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent");
+    }
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .expect("open file");
+    f.write_all(content).expect("write file");
+    drop(f);
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+fn release_record_json(sha: &str) -> String {
+    serde_json::to_string_pretty(&json!({
+        "schema": RELEASE_SCHEMA,
+        "commit": sha,
+        "code_version": 1,
+        "committed_at": "2026-12-25T08:00:00+00:00"
+    }))
+    .expect("json")
+}
+
+fn write_plist(path: &Path, label: &str, args: &[&str]) {
+    let args_xml: String = args
+        .iter()
+        .map(|a| format!("<string>{a}</string>"))
+        .collect();
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key><array>{args_xml}</array>
+</dict>
+</plist>
+"#
+    );
+    write_file(path, xml.as_bytes(), 0o600);
+}
+
+fn build_raw_traversal_archive(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut header = [0u8; 512];
+    let name_bytes = name.as_bytes();
+    header[..name_bytes.len()].copy_from_slice(name_bytes);
+    header[100..108].copy_from_slice(b"0000644\0");
+    header[108..116].copy_from_slice(b"0000000\0");
+    header[116..124].copy_from_slice(b"0000000\0");
+    let size_oct = format!("{:011o}\0", data.len());
+    header[124..136].copy_from_slice(size_oct.as_bytes());
+    header[136..148].copy_from_slice(b"00000000000\0");
+    header[148..156].copy_from_slice(b"        ");
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    let sum: u32 = header.iter().map(|&b| u32::from(b)).sum();
+    let sum_oct = format!("{sum:06o}\0 ");
+    header[148..156].copy_from_slice(sum_oct.as_bytes());
+
+    let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+    enc.write_all(&header).expect("write tar hdr");
+    enc.write_all(data).expect("write tar body");
+    let pad = (512 - (data.len() % 512)) % 512;
+    if pad > 0 {
+        enc.write_all(&vec![0u8; pad]).expect("write pad");
+    }
+    enc.write_all(&[0u8; 1024]).expect("write eof");
+    enc.finish().expect("finish gzip")
+}
+
+fn build_archive(entries: &[(&str, EntryType, &[u8], Option<&str>)]) -> Vec<u8> {
+    let enc = GzEncoder::new(Vec::new(), Compression::fast());
+    let mut builder = Builder::new(enc);
+    for (name, etype, data, link_target) in entries {
+        let mut hdr = Header::new_gnu();
+        hdr.set_entry_type(*etype);
+        hdr.set_mode(0o644);
+        hdr.set_size(data.len() as u64);
+        if let Some(target) = link_target {
+            builder
+                .append_link(&mut hdr, *name, *target)
+                .expect("append link");
+        } else {
+            hdr.set_cksum();
+            builder
+                .append_data(&mut hdr, *name, *data)
+                .expect("append data");
+        }
+    }
+    builder
+        .into_inner()
+        .expect("finish tar")
+        .finish()
+        .expect("finish gzip")
+}
+
+fn http_call(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("timeout");
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).expect("write headers");
+    stream.write_all(body).expect("write body");
+    stream.flush().expect("flush");
+
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line).expect("status line");
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("u16");
+    let mut content_length: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("header");
+        if line == "\r\n" || line == "\n" || line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse().ok();
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(len) = content_length {
+        out.resize(len, 0);
+        reader.read_exact(&mut out).expect("body");
+    } else {
+        let _ = reader.read_to_end(&mut out);
+    }
+    (status, String::from_utf8_lossy(&out).into_owned())
+}
+
+struct SlowFakeClock {
+    started: Arc<Barrier>,
+    release: Arc<Barrier>,
+    inner: Mutex<(SystemTime, f64)>,
+}
+
+impl Clock for SlowFakeClock {
+    fn now_utc(&self) -> SystemTime {
+        self.inner.lock().expect("clock lock").0
+    }
+
+    fn monotonic_s(&self) -> f64 {
+        self.inner.lock().expect("clock lock").1
+    }
+
+    fn sleep(&self, duration: Duration) {
+        if duration == Duration::from_millis(250) {
+            let _ = self.started.wait();
+            let _ = self.release.wait();
+        }
+        let mut g = self.inner.lock().expect("clock lock");
+        g.0 += duration;
+        g.1 += duration.as_secs_f64();
+    }
+}
+
+struct TestEnv {
+    _tmp: TempDir,
+    host_home: PathBuf,
+    meiva_home: PathBuf,
+    agents_dir: PathBuf,
+    server: RootServer,
+    supervisor: Arc<FakeSupervisor>,
+}
+
+impl TestEnv {
+    fn new(label: &str, with_bridge: bool, op_delay: Duration, max_archive_bytes: u64) -> Self {
+        let tmp = TempDir::new(label);
+        let user_home = tmp.path.join("user");
+        let host_home = tmp.path.join("host");
+        let meiva_home = user_home.join(".meiva");
+        let agents_dir = user_home.join("Library").join("LaunchAgents");
+        fs::create_dir_all(&agents_dir).expect("agents dir");
+        fs::create_dir_all(&host_home).expect("host dir");
+        fs::create_dir_all(&meiva_home).expect("meiva dir");
+        write_file(
+            &host_home.join("meiva.token"),
+            format!("{TEST_TOKEN}\n").as_bytes(),
+            0o600,
+        );
+        let host_json = json!({
+            "node": "demo",
+            "cluster": "test",
+            "port": 18281,
+            "deploy": {
+                "python_bin": "/opt/toolchain/bin/python3.12",
+                "uv_bin": "/opt/toolchain/bin/uv",
+                "host_label": "meiva.host.demo",
+                "web_label": "meiva.web.demo",
+                "browser_port": 8280,
+                "web_port": 8290,
+                "root_port": 18283,
+                "min_free_mb": 128,
+                "host": {
+                    "browser_session_db": host_home.join("state/sessions.sqlite3").display().to_string()
+                }
+            }
+        });
+        write_file(
+            &host_home.join("host.json"),
+            serde_json::to_string_pretty(&host_json)
+                .expect("json")
+                .as_bytes(),
+            0o600,
+        );
+        let layout = HostLayout::new(host_home.clone());
+        let rel_a = layout.releases_dir().join(REL_A);
+        write_file(
+            &rel_a.join(RELEASE_RECORD),
+            release_record_json(SHA_A).as_bytes(),
+            0o644,
+        );
+        atomic_symlink(&layout.current_link(), &rel_a).expect("current symlink");
+
+        let resolved_host = fs::canonicalize(&host_home).expect("canon host");
+        let node_entry = resolved_host.join("bin").join("node_entry.py");
+        let web_entry = resolved_host.join("bin").join("web_entry.py");
+        let host_str = resolved_host.display().to_string();
+        let node_entry_s = node_entry.display().to_string();
+        let web_entry_s = web_entry.display().to_string();
+        write_plist(
+            &agents_dir.join("meiva.host.demo.plist"),
+            "meiva.host.demo",
+            &[
+                "/opt/toolchain/bin/python3.12",
+                &node_entry_s,
+                "--home",
+                &host_str,
+            ],
+        );
+        write_plist(
+            &agents_dir.join("meiva.web.demo.plist"),
+            "meiva.web.demo",
+            &[
+                "/opt/toolchain/bin/python3.12",
+                &web_entry_s,
+                "--home",
+                &host_str,
+                "--port",
+                "8290",
+            ],
+        );
+        if with_bridge {
+            write_plist(
+                &agents_dir.join("meiva.bridge.sample.plist"),
+                "meiva.bridge.sample",
+                &["/old/python", "--unit", "1"],
+            );
+        }
+
+        let config = load_root_config(&host_home, &user_home, Some(agents_dir.clone()))
+            .expect("load config");
+        let supervisor = Arc::new(FakeSupervisor::new(config.host_home.clone()));
+        let _ = supervisor.seed_running("meiva.host.demo", Some(REL_A), vec![18281]);
+        let _ = supervisor.seed_running("meiva.web.demo", Some(REL_A), vec![8290]);
+        if with_bridge {
+            let _ = supervisor.seed_running("meiva.bridge.sample", None, Vec::new());
+        }
+        let runtime = Arc::new(RootRuntime {
+            config: config.clone(),
+            supervisor: supervisor.clone(),
+            prober: Arc::new(FakeHostProber::new(config.host_home.clone())),
+            clock: Arc::new(FakeClock::new()),
+            stage_builder: Arc::new(FakeStageBuilder),
+            uid: 501,
+            root_pid: std::process::id(),
+            root_sha: Some(SHA_A.to_owned()),
+            op_delay,
+        });
+        let server = RootServer::bind("127.0.0.1:0", runtime, max_archive_bytes).expect("bind");
+        Self {
+            _tmp: tmp,
+            host_home: config.host_home,
+            meiva_home: config.meiva_home,
+            agents_dir,
+            server,
+            supervisor,
+        }
+    }
+
+    fn auth(&self) -> String {
+        format!("Bearer {TEST_TOKEN}")
+    }
+}
+
+#[test]
+fn auth_and_strict_schema_enforcement() {
+    let env = TestEnv::new("auth", false, Duration::ZERO, 1024 * 1024);
+    let port = env.server.port();
+
+    assert!(verify_bearer(Some(&env.auth()), TEST_TOKEN));
+    assert!(!verify_bearer(Some("Bearer wrong"), TEST_TOKEN));
+    assert!(!verify_bearer(Some("Bearer short"), TEST_TOKEN));
+    assert!(!verify_bearer(None, TEST_TOKEN));
+    assert!(!verify_bearer(Some("Bearer "), ""));
+
+    // Missing / wrong bearer -> 401.
+    let (code, body) = http_call(port, "GET", ROOT_STATUS_PATH, &[], &[]);
+    assert_eq!(code, 401);
+    assert!(body.contains("unauthorized"));
+
+    let (code, _) = http_call(
+        port,
+        "GET",
+        ROOT_STATUS_PATH,
+        &[("Authorization", "Bearer nope")],
+        &[],
+    );
+    assert_eq!(code, 401);
+
+    // Health and status succeed with valid token; `degraded` omitted when empty.
+    let auth = env.auth();
+    let (code, body) = http_call(
+        port,
+        "GET",
+        ROOT_HEALTH_PATH,
+        &[("Authorization", &auth)],
+        &[],
+    );
+    assert_eq!(code, 200);
+    let health: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(health["ok"], true);
+    assert_eq!(health["node"], "demo");
+
+    let (code, body) = http_call(
+        port,
+        "GET",
+        ROOT_STATUS_PATH,
+        &[("Authorization", &auth)],
+        &[],
+    );
+    assert_eq!(code, 200);
+    let status: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(status["current_release"], REL_A);
+    assert!(status["previous_release"].is_null());
+    assert_eq!(status["host_healthy"], true);
+    assert_eq!(status["web_healthy"], true);
+    assert!(status.get("degraded").is_none());
+
+    // Unknown field, bad type, traversal release_id, and invalid timeouts -> 400.
+    for bad in [
+        r#"{"unexpected":true}"#,
+        r#"{"include_bridges":1}"#,
+        r#"{"drain_timeout_s":-1}"#,
+        r#"{"health_timeout_s":0}"#,
+    ] {
+        let (code, _) = http_call(
+            port,
+            "POST",
+            ROOT_STOP_PATH,
+            &[("Authorization", &auth)],
+            bad.as_bytes(),
+        );
+        assert_eq!(code, 400, "expected 400 for {bad}");
+    }
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        br#"{"release_id":"rel..escape"}"#,
+    );
+    assert_eq!(code, 400);
+
+    // Missing/empty body on activate -> 400.
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        b"",
+    );
+    assert_eq!(code, 400);
+
+    // World-readable token and symlink token fail closed with 503.
+    let tok_path = env.host_home.join("meiva.token");
+    fs::set_permissions(&tok_path, fs::Permissions::from_mode(0o644)).expect("chmod 644");
+    assert!(read_bearer_token(&env.host_home).is_none());
+    let (code, _) = http_call(
+        port,
+        "GET",
+        ROOT_STATUS_PATH,
+        &[("Authorization", &auth)],
+        &[],
+    );
+    assert_eq!(code, 503);
+
+    let real_tok = env.host_home.join("real.token");
+    write_file(&real_tok, format!("{TEST_TOKEN}\n").as_bytes(), 0o600);
+    fs::remove_file(&tok_path).expect("rm");
+    symlink(&real_tok, &tok_path).expect("symlink");
+    assert!(read_bearer_token(&env.host_home).is_none());
+
+    env.server.shutdown();
+}
+
+#[test]
+fn stop_start_downtime_and_idempotent_cleanup() {
+    let env = TestEnv::new("stopstart", false, Duration::ZERO, 1024 * 1024);
+    let port = env.server.port();
+    let auth = env.auth();
+    let layout = HostLayout::new(env.host_home.clone());
+
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_STOP_PATH,
+        &[("Authorization", &auth)],
+        b"",
+    );
+    assert_eq!(code, 200, "{body}");
+    let reply: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["action"], "stop");
+    assert!(layout.last_stop_path().is_file());
+    let last_stop: Value =
+        serde_json::from_str(&fs::read_to_string(layout.last_stop_path()).expect("read"))
+            .expect("json");
+    assert_eq!(last_stop["previous_release"], REL_A);
+    assert_eq!(last_stop["quiesce_drained"], true);
+
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_START_PATH,
+        &[("Authorization", &auth)],
+        b"{}",
+    );
+    assert_eq!(code, 200, "{body}");
+    let reply: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["action"], "start");
+    assert!(!layout.last_stop_path().exists());
+    let last_start: Value =
+        serde_json::from_str(&fs::read_to_string(layout.last_start_path()).expect("read"))
+            .expect("json");
+    assert_eq!(last_start["release_id"], REL_A);
+    assert!(last_start["downtime"]["offline_window_s"].is_number());
+
+    // Second start is idempotent without `last-stop.json`.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_START_PATH,
+        &[("Authorization", &auth)],
+        b"",
+    );
+    assert_eq!(code, 200, "{body}");
+    assert!(!layout.last_stop_path().exists());
+
+    env.server.shutdown();
+}
+
+#[test]
+fn stage_activate_rollback_and_bridge_retarget() {
+    let env = TestEnv::new("lifecycle", true, Duration::ZERO, 256 * 1024);
+    let port = env.server.port();
+    let auth = env.auth();
+    let layout = HostLayout::new(env.host_home.clone());
+
+    // Rollback fails closed when no previous symlink exists.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ROLLBACK_PATH,
+        &[("Authorization", &auth)],
+        b"{}",
+    );
+    assert_eq!(code, 400, "{body}");
+
+    // Activate missing release fails closed with HTTP 500 and leaves `current` intact.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        br#"{"release_id":"rel-missing"}"#,
+    );
+    assert_eq!(code, 500, "{body}");
+    assert_eq!(
+        read_symlink_target(&layout.current_link())
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+        Some(REL_A.to_owned())
+    );
+
+    // Malicious tar traversal rejected.
+    let evil = build_raw_traversal_archive("../escape.txt", b"boom");
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_STAGE_PATH,
+        &[
+            ("Authorization", &auth),
+            (ROOT_RELEASE_ID_HEADER, REL_B),
+            (ROOT_RELEASE_SHA_HEADER, SHA_B),
+        ],
+        &evil,
+    );
+    assert_eq!(code, 400, "{body}");
+
+    // Relative symlink escape rejected.
+    let evil_rel_link =
+        build_archive(&[("sub/bad", EntryType::Symlink, b"", Some("../../etc/passwd"))]);
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_STAGE_PATH,
+        &[
+            ("Authorization", &auth),
+            (ROOT_RELEASE_ID_HEADER, REL_B),
+            (ROOT_RELEASE_SHA_HEADER, SHA_B),
+        ],
+        &evil_rel_link,
+    );
+    assert_eq!(code, 400, "{body}");
+
+    // Absolute symlink escape rejected.
+    let evil_link = build_archive(&[("badlink", EntryType::Symlink, b"", Some("/etc/passwd"))]);
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_STAGE_PATH,
+        &[
+            ("Authorization", &auth),
+            (ROOT_RELEASE_ID_HEADER, REL_B),
+            (ROOT_RELEASE_SHA_HEADER, SHA_B),
+        ],
+        &evil_link,
+    );
+    assert_eq!(code, 400, "{body}");
+
+    // Restaging currently active release rejected.
+    let record_a = release_record_json(SHA_A);
+    let archive_a = build_archive(&[(
+        RELEASE_RECORD,
+        EntryType::Regular,
+        record_a.as_bytes(),
+        None,
+    )]);
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_STAGE_PATH,
+        &[
+            ("Authorization", &auth),
+            (ROOT_RELEASE_ID_HEADER, REL_A),
+            (ROOT_RELEASE_SHA_HEADER, SHA_A),
+        ],
+        &archive_a,
+    );
+    assert_eq!(code, 400);
+
+    // Oversized upload rejected with 413.
+    let oversized = vec![0u8; 300 * 1024];
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_STAGE_PATH,
+        &[
+            ("Authorization", &auth),
+            (ROOT_RELEASE_ID_HEADER, REL_B),
+            (ROOT_RELEASE_SHA_HEADER, SHA_B),
+        ],
+        &oversized,
+    );
+    assert_eq!(code, 413);
+
+    // Valid wrapped release archive stages cleanly and writes stage_timings.
+    let record_b = release_record_json(SHA_B);
+    let archive_b = build_archive(&[
+        (
+            &format!("wrap/{RELEASE_RECORD}"),
+            EntryType::Regular,
+            record_b.as_bytes(),
+            None,
+        ),
+        (
+            "wrap/pyproject.toml",
+            EntryType::Regular,
+            b"[project]\nname='demo'\n",
+            None,
+        ),
+    ]);
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_STAGE_PATH,
+        &[
+            ("Authorization", &auth),
+            (ROOT_RELEASE_ID_HEADER, REL_B),
+            (ROOT_RELEASE_SHA_HEADER, SHA_B),
+        ],
+        &archive_b,
+    );
+    assert_eq!(code, 200, "{body}");
+    let stage_reply: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(stage_reply["ok"], true);
+    assert_eq!(
+        stage_reply["staged_bridges"],
+        json!(["meiva.bridge.sample"])
+    );
+
+    // Seed staged bridge venv python binary so bridge retargeting runs.
+    let bridge_py = env
+        .meiva_home
+        .join("bridge/releases")
+        .join(REL_B)
+        .join(".venv/bin/python");
+    write_file(&bridge_py, b"#!/bin/sh\n", 0o755);
+
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_B}","drain_timeout_s":0.0}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    let act: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(act["ok"], true);
+    assert_eq!(act["current_release"], REL_B);
+    assert_eq!(act["previous_release"], REL_A);
+    assert_eq!(act["restarted_bridges"], json!(["meiva.bridge.sample"]));
+
+    let bridge_plist =
+        fs::read_to_string(env.agents_dir.join("meiva.bridge.sample.plist")).expect("read plist");
+    assert!(bridge_plist.contains(&bridge_py.display().to_string()));
+
+    let status_doc: Value = serde_json::from_str(
+        &fs::read_to_string(layout.deploy_runs_dir().join(format!("{REL_B}.json"))).expect("read"),
+    )
+    .expect("json");
+    assert_eq!(status_doc["status"], "active");
+    assert_eq!(status_doc["ok"], true);
+    assert!(status_doc["stage_timings"].is_object());
+    assert!(status_doc["timings"]["bridges_s"].is_number());
+    assert!(status_doc["downtime"]["service_downtime_s"].is_number());
+
+    // Rollback flips `current` back to REL_A and `previous` to REL_B atomically.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ROLLBACK_PATH,
+        &[("Authorization", &auth)],
+        br#"{"include_bridges":false,"force":true}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    let rb: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(rb["ok"], true);
+    assert_eq!(rb["release_id"], REL_A);
+    assert_eq!(rb["current_release"], REL_A);
+    assert_eq!(rb["previous_release"], REL_B);
+
+    let calls = env.supervisor.calls();
+    assert!(calls.iter().any(|c| c == "reload:meiva.host.demo"));
+    env.server.shutdown();
+}
+
+#[test]
+fn concurrent_mutations_return_409_while_status_stays_readable() {
+    let tmp = TempDir::new("concurrent");
+    let user_home = tmp.path.join("user");
+    let host_home = tmp.path.join("host");
+    let agents_dir = user_home.join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents_dir).expect("agents dir");
+    fs::create_dir_all(&host_home).expect("host dir");
+    write_file(
+        &host_home.join("meiva.token"),
+        format!("{TEST_TOKEN}\n").as_bytes(),
+        0o600,
+    );
+    let host_json = json!({
+        "node": "demo",
+        "cluster": "test",
+        "port": 18281,
+        "deploy": {
+            "python_bin": "/opt/toolchain/bin/python3.12",
+            "uv_bin": "/opt/toolchain/bin/uv",
+            "host_label": "meiva.host.demo",
+            "host": {"browser_session_db": host_home.join("state/sessions.sqlite3").display().to_string()}
+        }
+    });
+    write_file(
+        &host_home.join("host.json"),
+        serde_json::to_string_pretty(&host_json)
+            .expect("json")
+            .as_bytes(),
+        0o600,
+    );
+    let config = load_root_config(&host_home, &user_home, Some(agents_dir)).expect("cfg");
+    let started = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let clock = Arc::new(SlowFakeClock {
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+        inner: Mutex::new((UNIX_EPOCH + Duration::from_secs(1_798_000_000), 0.0)),
+    });
+    let runtime = Arc::new(RootRuntime {
+        config: config.clone(),
+        supervisor: Arc::new(FakeSupervisor::new(config.host_home.clone())),
+        prober: Arc::new(FakeHostProber::new(config.host_home)),
+        clock,
+        stage_builder: Arc::new(FakeStageBuilder),
+        uid: 501,
+        root_pid: std::process::id(),
+        root_sha: Some(SHA_A.to_owned()),
+        op_delay: Duration::from_millis(250),
+    });
+    let server = RootServer::bind("127.0.0.1:0", runtime, 1024 * 1024).expect("bind");
+    let port = server.port();
+    let auth = format!("Bearer {TEST_TOKEN}");
+    let auth_bg = auth.clone();
+
+    let first = thread::spawn(move || {
+        http_call(
+            port,
+            "POST",
+            ROOT_STOP_PATH,
+            &[("Authorization", &auth_bg)],
+            b"{}",
+        )
+    });
+    let _ = started.wait();
+    let (conflict_code, conflict_body) = http_call(
+        port,
+        "POST",
+        ROOT_START_PATH,
+        &[("Authorization", &auth)],
+        b"{}",
+    );
+    assert_eq!(conflict_code, 409, "{conflict_body}");
+    assert!(conflict_body.contains("already in flight"));
+
+    let (status_code, _) = http_call(
+        port,
+        "GET",
+        ROOT_STATUS_PATH,
+        &[("Authorization", &auth)],
+        &[],
+    );
+    assert_eq!(status_code, 200);
+
+    let _ = release.wait();
+    let (first_code, _) = first.join().expect("join");
+    assert_eq!(first_code, 200);
+    server.shutdown();
+}
+
+#[test]
+fn peer_bind_validation_and_unconfigured_stage_builder_fail_closed() {
+    assert!(validate_peer_bind("127.0.0.1", None).is_ok());
+    assert!(validate_peer_bind("10.10.20.30", Some("10.0.0.0/8")).is_ok());
+    assert!(validate_peer_bind("8.8.8.8", Some("0.0.0.0/0")).is_err());
+    assert!(validate_peer_bind("10.10.20.30", None).is_err());
+
+    use meiva_host_root::lifecycle::StageBuilder;
+    let tmp = TempDir::new("stage-fail");
+    let cfg_dir = tmp.path.join("host");
+    write_file(
+        &cfg_dir.join("host.json"),
+        serde_json::to_string(&json!({
+            "node": "demo",
+            "port": 18281,
+            "deploy": {
+                "python_bin": "/opt/toolchain/bin/python3.12",
+                "uv_bin": "/opt/toolchain/bin/uv",
+                "host_label": "meiva.host.demo",
+                "host": {"browser_session_db": "/tmp/sessions.sqlite3"}
+            }
+        }))
+        .expect("json")
+        .as_bytes(),
+        0o600,
+    );
+    let cfg = load_root_config(&cfg_dir, &tmp.path, None).expect("cfg");
+    let builder = UnconfiguredStageBuilder;
+    let err = builder
+        .build(tmp.path.as_path(), REL_B, SHA_B, false, &cfg)
+        .expect_err("must fail closed");
+    assert!(err.contains("not yet enabled"));
+}
