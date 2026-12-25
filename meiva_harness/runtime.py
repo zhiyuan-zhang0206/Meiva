@@ -55,7 +55,7 @@ from meiva.support.context.identity import AgentIdentity
 from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
 from meiva_harness.agent.checkpoint import AgentGraph
 from meiva_harness.agent.execution.parent_facts import HostExecAttachment, ParentFacts
-from meiva_harness.agent.graph import build_graph
+from meiva_harness.agent.graph.build import build_graph
 from meiva_harness.agent.graph.node_log import flush_node_exit_aggregate
 from meiva_harness.agent.messages import has_conversation
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import as_messages

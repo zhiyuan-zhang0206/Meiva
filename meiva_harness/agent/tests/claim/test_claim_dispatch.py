@@ -4,7 +4,7 @@ from langchain_core.messages import SystemMessage
 from langgraph.graph import END
 from langgraph.types import Command
 
-from meiva_harness.agent.graph import claim_node
+from meiva_harness.agent.graph.claim.node import claim_node
 from meiva_harness.agent.graph.claim.tests.claim_support import make_runtime, thread_config
 from meiva_harness.agent.state import AgentState
 

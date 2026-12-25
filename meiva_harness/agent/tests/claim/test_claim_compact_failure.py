@@ -15,7 +15,7 @@ from langchain_core.messages import (
 from base.agents.messages.inbound import ClaimedInbound
 from base.api_contracts.harness.values import NoteTag
 from base.tests.langgraph_views import command_update, update_messages
-from meiva_harness.agent.graph import claim_node
+from meiva_harness.agent.graph.claim.node import claim_node
 from meiva_harness.agent.graph.claim.tests.claim_support import (
     make_runtime,
     queue_inbound,

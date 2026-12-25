@@ -31,10 +31,11 @@ from meiva.support.context.tests.agents import fixture_identity, fixture_workspa
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients
-from meiva_harness.agent.graph import exec_node, llm_node
+from meiva_harness.agent.graph.exec.node import exec_node
 from meiva_harness.agent.graph.exec.output import overflow_dir
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
 from meiva_harness.agent.graph.exec.tests.process_inputs import live_parent_facts
+from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.node_output import messages_of
 from meiva_harness.agent.state import AgentState

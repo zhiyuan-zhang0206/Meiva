@@ -8,7 +8,7 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.tests.langgraph_views import command_update
-from meiva_harness.agent.graph import claim_node
+from meiva_harness.agent.graph.claim.node import claim_node
 from meiva_harness.agent.graph.claim.tests.claim_support import (
     make_runtime,
     queue_inbound,
