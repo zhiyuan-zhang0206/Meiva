@@ -1,0 +1,97 @@
+"""The meizel composite action handles multiple platform-marker pins and exposes meizel-rs."""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_ACTION: dict[str, Any] = yaml.safe_load(
+    (_REPO_ROOT / ".github/actions/meizel/action.yml").read_text(encoding="utf-8")
+)
+
+
+def _install_fake_python3(bin_dir: Path, log_path: Path, *, create_bin: bool) -> None:
+    wrapper = bin_dir / "python3"
+    wrapper.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, sys\n"
+        "if sys.argv[1:3] == ['-m', 'pip']:\n"
+        "    args = sys.argv[3:]\n"
+        "    reqs_path = pathlib.Path(args[args.index('-r') + 1])\n"
+        "    target = pathlib.Path(args[args.index('--target') + 1])\n"
+        f"    if {create_bin!r}:\n"
+        "        bin_out = target / 'bin'\n"
+        "        bin_out.mkdir(parents=True, exist_ok=True)\n"
+        "        (bin_out / 'meizel-rs').write_bytes(b'')\n"
+        f"    pathlib.Path({str(log_path)!r}).write_text(\n"
+        "        json.dumps({'args': args, 'reqs': reqs_path.read_text(encoding='utf-8')}),\n"
+        "        encoding='utf-8',\n"
+        "    )\n"
+        "else:\n"
+        "    exec(compile(sys.stdin.read(), '<stdin>', 'exec'), {'__name__': '__main__'})\n",
+        encoding="utf-8",
+    )
+    wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+
+
+def _run_action(
+    tmp_path: Path, *, pyproject_text: str, create_bin: bool = True
+) -> subprocess.CompletedProcess[str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(pyproject_text, encoding="utf-8")
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    github_env = tmp_path / "github_env"
+    github_path = tmp_path / "github_path"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    pip_log = tmp_path / "pip_log.json"
+    _install_fake_python3(bin_dir, pip_log, create_bin=create_bin)
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_ENV": str(github_env),
+        "GITHUB_PATH": str(github_path),
+    }
+    script = str(_ACTION["runs"]["steps"][0]["run"])
+    return subprocess.run(  # noqa: S603 - executes the action shell step with synthetic pyproject
+        ["bash", "-e", "-c", script], cwd=repo, env=env, capture_output=True, text=True, check=False
+    )
+
+
+def test_passes_all_platform_marker_pins_and_exports_bin(tmp_path: Path) -> None:
+    import json
+
+    pins = [
+        "meizel @ https://example.invalid/meizel-0.14.0-py3-none-macosx_11_0_arm64.whl ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+        "meizel @ https://example.invalid/meizel-0.14.0-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+        "meizel @ https://example.invalid/meizel-0.14.0-py3-none-manylinux_2_28_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    ]
+    pyproject = (
+        "[dependency-groups]\ndev = [\n" + "".join(f'    "{pin}",\n' for pin in pins) + "]\n"
+    )
+    result = _run_action(tmp_path, pyproject_text=pyproject)
+    assert result.returncode == 0, result.stderr
+    recorded: dict[str, Any] = json.loads((tmp_path / "pip_log.json").read_text(encoding="utf-8"))
+    assert "--no-deps" in recorded["args"]
+    assert recorded["reqs"].splitlines() == pins
+    target = tmp_path / "runner-temp" / "meizel-site"
+    assert (tmp_path / "github_env").read_text(encoding="utf-8") == f"PYTHONPATH={target}\n"
+    assert (tmp_path / "github_path").read_text(encoding="utf-8") == f"{target / 'bin'}\n"
+
+
+def test_fails_closed_when_no_meizel_pin_exists(tmp_path: Path) -> None:
+    result = _run_action(tmp_path, pyproject_text='[dependency-groups]\ndev = ["pytest>=9.0"]\n')
+    assert result.returncode != 0
+    assert "no 'meizel @ ' pin found" in result.stderr
+    assert not (tmp_path / "pip_log.json").exists()
+    assert not (tmp_path / "github_env").exists()
+    assert not (tmp_path / "github_path").exists()
