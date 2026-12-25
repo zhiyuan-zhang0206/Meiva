@@ -1072,3 +1072,46 @@ fn subprocess_stage_records_prune_summary_and_stays_fail_soft_on_prune_error() {
         server.shutdown();
     }
 }
+
+#[test]
+fn back_to_back_mutations_never_return_spurious_409() {
+    let env = TestEnv::new("serial-race", false, Duration::ZERO, 256 * 1024);
+    let port = env.server.port();
+    let auth = env.auth();
+    let evil = build_raw_traversal_archive("../escape.txt", b"boom");
+
+    for iter in 0..100 {
+        let (code, body) = http_call(
+            port,
+            "POST",
+            ROOT_STAGE_PATH,
+            &[
+                ("Authorization", &auth),
+                (ROOT_RELEASE_ID_HEADER, REL_B),
+                (ROOT_RELEASE_SHA_HEADER, SHA_B),
+            ],
+            &evil,
+        );
+        assert_eq!(code, 400, "iter={iter} stage body={body}");
+
+        let (code, body) = http_call(
+            port,
+            "POST",
+            ROOT_STOP_PATH,
+            &[("Authorization", &auth)],
+            br#"{"drain_timeout_s":0.0}"#,
+        );
+        assert_eq!(code, 200, "iter={iter} stop body={body}");
+
+        let (code, body) = http_call(
+            port,
+            "POST",
+            ROOT_START_PATH,
+            &[("Authorization", &auth)],
+            b"{}",
+        );
+        assert_eq!(code, 200, "iter={iter} start body={body}");
+    }
+
+    env.server.shutdown();
+}

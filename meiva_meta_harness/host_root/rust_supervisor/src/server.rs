@@ -47,6 +47,15 @@ impl Drop for OperationGuard {
     }
 }
 
+/// Runs a mutating operation under the single-flight guard and releases the lock
+/// before the caller writes the HTTP response, preventing back-to-back 409 races.
+fn run_exclusive<T>(busy: &Arc<AtomicBool>, op: impl FnOnce() -> T) -> Option<T> {
+    let guard = OperationGuard::try_acquire(busy)?;
+    let out = op();
+    drop(guard);
+    Some(out)
+}
+
 pub struct RootServer {
     server: Arc<Server>,
     workers: Vec<thread::JoinHandle<()>>,
@@ -322,10 +331,9 @@ fn handle_request(
             if let Err(err) = req.validate() {
                 return respond_error(request, 400, err);
             }
-            let Some(_guard) = OperationGuard::try_acquire(busy) else {
+            let Some(reply) = run_exclusive(busy, || stop_services(rt, &req)) else {
                 return respond_error(request, 409, "another root operation is already in flight");
             };
-            let reply = stop_services(rt, &req);
             let status = if reply.ok { 200 } else { 500 };
             let _ = request.respond(json_response(status, &reply));
         }
@@ -337,10 +345,9 @@ fn handle_request(
             if let Err(err) = req.validate() {
                 return respond_error(request, 400, err);
             }
-            let Some(_guard) = OperationGuard::try_acquire(busy) else {
+            let Some(reply) = run_exclusive(busy, || start_services(rt, &req)) else {
                 return respond_error(request, 409, "another root operation is already in flight");
             };
-            let reply = start_services(rt, &req);
             let status = if reply.ok { 200 } else { 500 };
             let _ = request.respond(json_response(status, &reply));
         }
@@ -391,17 +398,21 @@ fn handle_request(
                 Ok(v) => v,
                 Err(err) => return respond_error(request, 400, err),
             };
-            let Some(_guard) = OperationGuard::try_acquire(busy) else {
+            let staging_dir = HostLayout::new(rt.config.host_home.clone()).deploy_staging_dir();
+            let Some(stream_or_stage) = run_exclusive(busy, || {
+                let archive_path =
+                    stream_archive_to_temp(&mut request, &staging_dir, max_archive_bytes)?;
+                let stage_res =
+                    stage_release(rt, &archive_path, &release_id, &sha, include_bridges);
+                let _ = fs::remove_file(&archive_path);
+                Ok(stage_res)
+            }) else {
                 return respond_error(request, 409, "another root operation is already in flight");
             };
-            let staging_dir = HostLayout::new(rt.config.host_home.clone()).deploy_staging_dir();
-            let archive_path =
-                match stream_archive_to_temp(&mut request, &staging_dir, max_archive_bytes) {
-                    Ok(p) => p,
-                    Err((status, msg)) => return respond_error(request, status, msg),
-                };
-            let stage_res = stage_release(rt, &archive_path, &release_id, &sha, include_bridges);
-            let _ = fs::remove_file(&archive_path);
+            let stage_res = match stream_or_stage {
+                Ok(res) => res,
+                Err((status, msg)) => return respond_error(request, status, msg),
+            };
             match stage_res {
                 Ok(reply) => {
                     let _ = request.respond(json_response(200, &reply));
@@ -438,10 +449,9 @@ fn handle_request(
             if let Err(err) = req.validate() {
                 return respond_error(request, 400, err);
             }
-            let Some(_guard) = OperationGuard::try_acquire(busy) else {
+            let Some(reply) = run_exclusive(busy, || activate_release(rt, &req)) else {
                 return respond_error(request, 409, "another root operation is already in flight");
             };
-            let reply = activate_release(rt, &req);
             let status = if reply.ok { 200 } else { 500 };
             let _ = request.respond(json_response(status, &reply));
         }
