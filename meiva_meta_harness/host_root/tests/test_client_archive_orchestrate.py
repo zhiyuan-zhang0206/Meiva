@@ -27,13 +27,18 @@ from base.api_contracts.host.root import (
     RootStatusReply,
 )
 from base.native_process.loaded_commit import RELEASE_RECORD, read_release_record
-from meiva_meta_harness.host_root.archive import ReleaseArchive, build_release_archive
+from meiva_meta_harness.host_root.archive import (
+    ReleaseArchive,
+    build_release_archive,
+    resolve_release_ref,
+)
 from meiva_meta_harness.host_root.client import (
     RootClientError,
     RootControlClient,
     RootUnreachableError,
 )
 from meiva_meta_harness.host_root.orchestrate import (
+    fleet_activate,
     fleet_start,
     fleet_status,
     fleet_stop,
@@ -589,3 +594,54 @@ def test_fleet_update_skips_local_on_remote_failures(tmp_path: Path) -> None:
         assert by_node["air"].status == "activate_failed"
         assert by_node["mini"].status == "skipped"
         assert ("mini", ROOT_ACTIVATE_PATH) not in events
+
+
+def test_resolve_release_ref(tmp_path: Path) -> None:
+    sha = "AbCdEf0123" + "4" * 30
+    assert resolve_release_ref(sha) == ("rel-abcdef0123", sha.lower())
+    assert resolve_release_ref("rel-ABCDEF0123") == ("rel-abcdef0123", None)
+    for bad in ("", "main", "HEAD", sha[:10], "rel-123", "rel-../abcde", "REL-ABCDEF0123"):
+        with pytest.raises(ValueError):
+            _ = resolve_release_ref(bad)
+
+    repo = tmp_path / "repo"
+    repo_sha = _init_git_repo(repo)
+    assert resolve_release_ref("v1", repo_path=repo) == (f"rel-{repo_sha[:10]}", repo_sha)
+
+
+def test_fleet_activate_skips_stage_and_times_hosts() -> None:
+    sha = "abcdef0123" + "4" * 30
+    targets = _targets()
+    events: list[tuple[str, str]] = []
+    ticks = iter([10.0, 12.5, 20.0, 21.0, 30.0, 30.7])
+    with httpx.Client(transport=_fake_fleet_transport(events)) as http:
+        client = RootControlClient(client=http)
+        res = fleet_activate(
+            targets,
+            client,
+            release_id="rel-abcdef0123",
+            sha=sha,
+            monotonic=lambda: next(ticks),
+        )
+    assert res.ok
+    assert res.release_id == "rel-abcdef0123"
+    assert res.sha == sha
+    assert res.aborted_before_activate is False
+    assert all(p == ROOT_ACTIVATE_PATH for _, p in events)
+    assert events[-1] == ("mini", ROOT_ACTIVATE_PATH)
+    assert all(" in " in h.detail and h.detail.endswith("s") for h in res.hosts)
+
+
+def test_fleet_activate_skips_local_on_remote_failure() -> None:
+    targets = _targets()
+    events: list[tuple[str, str]] = []
+    with httpx.Client(transport=_fake_fleet_transport(events, activate_fail={"air"})) as http:
+        client = RootControlClient(client=http)
+        res = fleet_activate(targets, client, release_id="rel-abcdef0123")
+    assert not res.ok
+    assert res.sha is None
+    assert all(p == ROOT_ACTIVATE_PATH for _, p in events)
+    by_node = {h.node: h for h in res.hosts}
+    assert by_node["air"].status == "activate_failed"
+    assert by_node["mini"].status == "skipped"
+    assert ("mini", ROOT_ACTIVATE_PATH) not in events

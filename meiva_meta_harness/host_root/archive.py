@@ -20,6 +20,7 @@ from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord, rel
 from meiva_meta_harness.host.git.gitenv import git_env
 
 _FULL_HEX_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
+_EXPLICIT_RELEASE_ID = re.compile(r"^rel-[0-9a-fA-F]{10}$")
 
 type ArchiveGitRunner = Callable[[Path, list[str]], subprocess.CompletedProcess[str]]
 
@@ -67,6 +68,30 @@ def _resolve_commit_sha(repo_path: Path, ref: str, run_git: ArchiveGitRunner) ->
     if not _FULL_HEX_SHA.fullmatch(sha):
         raise ValueError(f"Expected 40-char commit SHA for ref {cleaned!r}, got {sha!r}")
     return sha.lower()
+
+
+def resolve_release_ref(
+    ref: str,
+    *,
+    repo_path: Path | None = None,
+    run_git: ArchiveGitRunner = default_archive_git,
+) -> tuple[str, str | None]:
+    """Resolve `(release_id, sha)` without archiving; `sha` is None only for `rel-<10hex>`."""
+    cleaned = ref.strip()
+    if not cleaned:
+        raise ValueError("ref must be non-empty")
+    if repo_path is not None:
+        sha = _resolve_commit_sha(repo_path.resolve(), cleaned, run_git)
+        return release_id_of(sha), sha
+    if _FULL_HEX_SHA.fullmatch(cleaned):
+        sha = cleaned.lower()
+        return release_id_of(sha), sha
+    if _EXPLICIT_RELEASE_ID.fullmatch(cleaned):
+        return cleaned.lower(), None
+    raise ValueError(
+        "--activate-only without --repo requires a 40-char commit SHA or rel-<10hex>, "
+        f"got {cleaned!r}"
+    )
 
 
 def _commit_timestamp_utc(repo_path: Path, sha: str, run_git: ArchiveGitRunner) -> datetime:
@@ -148,4 +173,10 @@ def build_release_archive(
     )
 
 
-__all__ = ["ArchiveGitRunner", "ReleaseArchive", "build_release_archive", "default_archive_git"]
+__all__ = [
+    "ArchiveGitRunner",
+    "ReleaseArchive",
+    "build_release_archive",
+    "default_archive_git",
+    "resolve_release_ref",
+]

@@ -265,7 +265,7 @@ talk strictly over HTTP with zero SSH:
 # Addresses come from host.json peer.endpoints with deploy.root_port.
 meiva stop [--hosts node1,node2 | --all] [--force] [--timeout-s 120] [--skip-bridges] [--json]
 meiva start [--hosts node1,node2 | --all] [--timeout-s 180] [--skip-bridges] [--json]
-meiva update [--hosts node1,node2 | --all] --repo PATH --ref REF [--stage-only] [--force] [--skip-bridges] [--timeout-s 180] [--json]
+meiva update [--hosts node1,node2 | --all] [--repo PATH] --ref REF [--stage-only | --activate-only] [--force] [--skip-bridges] [--timeout-s 180] [--json]
 meiva fleet status [--hosts node1,node2] [--json]
 ```
 
@@ -276,7 +276,18 @@ any stage fails, and activates remote hosts in parallel before the local host.
 Because `meiva-root` stays alive while the Agent Host is stopped, `meiva update`
 works both during normal operation and after `meiva stop`. To stop every host
 before the new release starts, run `meiva stop` with the same host selection
-first.
+first. For a two-step rollout without rebuilding while Hosts are stopped, run
+`meiva update --all --stage-only --repo PATH --ref <sha>` while Hosts keep
+serving, optionally run `meiva stop --all`, then run
+`meiva update --all --activate-only --ref <sha>` (or `--ref rel-<10hex>`).
+`--stage-only` and `--activate-only` are mutually exclusive. With
+`--activate-only`, `--repo` is optional when `--ref` is a full 40-char commit
+SHA or `rel-<10hex>`, and packing, uploading, and `/root/v1/stage` are skipped
+completely; if `--repo` is supplied, `--ref` is resolved via `git rev-parse`
+without packing or staging. Because `/root/v1/activate` carries only
+`release_id`, each Host checks that `releases/<release_id>` exists with a
+valid `.meiva-release.json` and fails closed with `Staged release not found`
+when it does not.
 
 #### What an update checks, and what a failure leaves
 

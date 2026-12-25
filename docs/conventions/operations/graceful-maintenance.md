@@ -8,8 +8,8 @@ Merging a PR does not deploy it ([runbook](../runbook.md)).
 
 ## Restart into a release
 
-- `meiva update --stage-only` stages the release and runs its preflight.
-- `meiva update` then asks the Host to stop admitting turns and waits for running turns (up to
+- `meiva update --stage-only --repo PATH --ref <sha>` stages the release and runs its preflight while Hosts keep serving.
+- `meiva update --activate-only --ref <sha>` (or `--ref rel-<10hex>`; `--repo` optional for a full SHA or `rel-<10hex>`, mutually exclusive with `--stage-only`) skips packing and staging and sends `/root/v1/activate` directly. It then asks the Host to stop admitting turns and waits for running turns (up to
   120 seconds; `--force` skips the wait), points `current` at the release, reloads Agent Host,
   Web and the installed release sidecars, and checks the host commit, sidecar processes and Web.
   Only a Host whose core does not serve fails the update: it leaves `current`, `previous` and
