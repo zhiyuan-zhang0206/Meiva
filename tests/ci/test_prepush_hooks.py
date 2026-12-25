@@ -15,6 +15,9 @@ from typing import Literal
 import pytest
 import yaml
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "scripts/hooks/prepush-guard.sh"
 CHECK = ROOT / "scripts/provision/check_git_hooks.py"
@@ -190,8 +193,9 @@ def test_pyright_files_scopes_to_changed_existing_python_files(tmp_path: Path) -
     )
     assert result.returncode == 0, result.stderr
     assert "SKIPPED" not in result.stderr
-    invoked = json.loads(argv_log.read_text())
-    assert sorted(invoked) == ["changed.py", "kept.py"]
+    invoked = object_of(json.loads, argv_log.read_text())
+    assert is_object_list(invoked) and all(isinstance(arg, str) for arg in invoked)
+    assert sorted(arg for arg in invoked if isinstance(arg, str)) == ["changed.py", "kept.py"]
 
 
 def test_lock_wait_proceeds(checkout: Path, tmp_path: Path) -> None:
@@ -361,21 +365,37 @@ def test_machine_scan_reports_drifted_checkout(tmp_path: Path) -> None:
 _WHOLE_REPO_DISPATCHERS = {"scripts/hooks/prepush-base.sh"}
 
 
+def _hook_entries() -> list[str]:
+    config = object_of(yaml.safe_load, (ROOT / ".pre-commit-config.yaml").read_text())
+    assert is_object_dict(config)
+    repos = config["repos"]
+    assert is_object_list(repos)
+    entries: list[str] = []
+    for repo in repos:
+        assert is_object_dict(repo)
+        hooks = repo["hooks"]
+        assert is_object_list(hooks)
+        for hook in hooks:
+            assert is_object_dict(hook)
+            entry = hook.get("entry", "")
+            assert isinstance(entry, str)
+            entries.append(entry)
+    return entries
+
+
 def test_no_hook_script_fans_out_whole_repository_pre_commit_runs() -> None:
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
     offenders: set[str] = set()
-    for repo in config["repos"]:
-        for hook in repo["hooks"]:
-            for token in shlex.split(hook.get("entry", "")):
-                script = ROOT / token
-                if token.startswith("scripts/") and script.is_file():
-                    code = [
-                        line
-                        for line in script.read_text().splitlines()
-                        if not line.lstrip().startswith("#")
-                    ]
-                    if token not in _WHOLE_REPO_DISPATCHERS and any(
-                        "pre-commit" in line and "--all-files" in line for line in code
-                    ):
-                        offenders.add(token)
+    for entry in _hook_entries():
+        for token in shlex.split(entry):
+            script = ROOT / token
+            if token.startswith("scripts/") and script.is_file():
+                code = [
+                    line
+                    for line in script.read_text().splitlines()
+                    if not line.lstrip().startswith("#")
+                ]
+                if token not in _WHOLE_REPO_DISPATCHERS and any(
+                    "pre-commit" in line and "--all-files" in line for line in code
+                ):
+                    offenders.add(token)
     assert offenders == set()

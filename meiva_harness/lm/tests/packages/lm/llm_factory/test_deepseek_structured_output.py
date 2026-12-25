@@ -10,6 +10,8 @@ from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.pricing import Unpriced
 from base.lm.usage.reading import UsageReading
@@ -24,24 +26,30 @@ class Replies(BaseModel):
     suggestions: list[str]
 
 
+def _obj(value: object) -> dict[str, object]:
+    assert is_object_dict(value)
+    return value
+
+
 def assert_native_request(
     request: httpx.Request, effort: ReasoningEffort, max_output_tokens: int | None
 ) -> None:
-    body = json.loads(request.content)
+    body = _obj(object_of(json.loads, request.content))
     assert str(request.url) == "https://api.deepseek.com/responses"
     assert request.headers["authorization"] == "Bearer sk-test"
     assert body["model"] == "deepseek-flash"
     assert body["reasoning"] == {"effort": effort.value}
     assert body["max_output_tokens"] == max_output_tokens
     assert "tools" not in body
-    output_format = body["text"]["format"]
+    output_format = _obj(_obj(body["text"])["format"])
     assert output_format["type"] == "json_schema"
     assert output_format["strict"] is True
-    assert output_format["schema"]["required"] == ["suggestions"]
-    assert output_format["schema"]["additionalProperties"] is False
-    candidates = output_format["schema"]["properties"]["suggestions"]
+    schema = _obj(output_format["schema"])
+    assert schema["required"] == ["suggestions"]
+    assert schema["additionalProperties"] is False
+    candidates = _obj(_obj(schema["properties"])["suggestions"])
     assert candidates["type"] == "array"
-    assert candidates["items"]["type"] == "string"
+    assert candidates["items"] == {"type": "string"}
     assert "maxItems" not in candidates
 
 
@@ -115,7 +123,7 @@ async def test_native_schema_output_uses_responses_and_preserves_model_settings_
 
     (request,) = requests
     assert_native_request(request, effort, model_catalog.models["deepseek-flash"].max_output_tokens)
-    assert isinstance(result, dict)
+    assert is_object_dict(result)
     assert result["parsed"] == {"suggestions": ["Use A.", "Use B.", "Use C.", "Use D."]}
     assert result["parsing_error"] is None
     raw = result["raw"]
@@ -132,7 +140,8 @@ async def test_structured_output_outlives_a_usage_report_that_cannot_be_read(
     _, serving = captured_requests
 
     async def send(request: httpx.Request) -> httpx.Response:
-        answer = (await serving.send(request)).json()
+        answer = object_of((await serving.send(request)).json)
+        assert is_object_dict(answer)
         return httpx.Response(200, request=request, json={**answer, "usage": {"total_tokens": 18}})
 
     model = build_chat_model(
@@ -150,9 +159,11 @@ async def test_structured_output_outlives_a_usage_report_that_cannot_be_read(
             http_async_client=client,
         ).ainvoke("Choose A, B, C, or D.")
 
-    assert isinstance(result, dict)
+    assert is_object_dict(result)
     assert result["parsed"] == {"suggestions": ["Use A.", "Use B.", "Use C.", "Use D."]}
-    assert isinstance(usage_of(result["raw"]), Unpriced)
+    raw = result["raw"]
+    assert isinstance(raw, AIMessage)
+    assert isinstance(usage_of(raw), Unpriced)
 
 
 def test_ordinary_chat_keeps_the_anthropic_transport(model_catalog: ModelCatalog) -> None:

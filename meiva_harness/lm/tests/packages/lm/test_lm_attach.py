@@ -6,6 +6,7 @@ from pathlib import Path
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from PIL import Image
 
+from base.host.boundary.untyped import object_of
 from base.lm.attach.constants import (
     ATTACH_MAX_FILE_BYTES,
     ATTACH_MAX_FILES_PER_TURN,
@@ -304,7 +305,9 @@ def _drive(
             asked.append(request)
             request = plan.send(answers[request])
     except StopIteration as finished:
-        return asked, finished.value
+        value = object_of(getattr, finished, "value")
+        assert value is None or isinstance(value, AttachmentPack)
+        return asked, value
 
 
 def _stat(path: str, size: int, *, regular: bool = True) -> StatObserved:

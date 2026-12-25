@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -33,4 +33,4 @@ def test_the_held_keys_are_a_copy_and_the_repr_hides_the_secrets() -> None:
     assert "sk-secret" not in repr(keys)
     assert "FOO_API_KEY" in repr(keys)
     with pytest.raises(TypeError):
-        cast(Any, keys.secrets)["BAR_API_KEY"] = "x"
+        cast("dict[str, str]", keys.secrets)["BAR_API_KEY"] = "x"

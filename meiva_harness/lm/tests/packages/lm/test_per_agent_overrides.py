@@ -6,6 +6,7 @@ import pytest
 from langchain_anthropic import ChatAnthropic
 
 from base.api_contracts.harness.model.model_catalog import resolve_setting
+from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, model_overrides
 from base.lm.provider_keys import ProviderKeys
@@ -30,7 +31,7 @@ def test_an_agent_pin_is_the_resolved_value(
         resolve_setting(
             setting,
             model=_MODEL,
-            explicit=asdict(overrides)[setting],
+            explicit=object_mapping(asdict(overrides))[setting],
             models=model_catalog.models,
         )
         == pin

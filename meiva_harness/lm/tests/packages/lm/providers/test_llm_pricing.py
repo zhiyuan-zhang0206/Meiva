@@ -8,14 +8,14 @@ contract (unpriced, not a fabricated $0).
 
 from __future__ import annotations
 
-import copy
 import json
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm import pricing
 from base.lm.pricing import (
     CacheTokens,
@@ -32,17 +32,13 @@ from meiva_harness.lm.providers.registry import build_model_catalog
 _M = 1_000_000
 
 
-def _pricing_catalog_raw() -> dict[str, Any]:
-    return cast(
-        dict[str, Any],
-        json.loads(Path(pricing.__file__).with_name("pricing_catalog_archive.json").read_text()),
+def _pricing_catalog_raw() -> dict[str, object]:
+    raw = object_of(
+        json.loads,
+        Path(pricing.__file__).with_name("pricing_catalog_archive.json").read_text(),
     )
-
-
-def _pricing_catalog_models(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    models = raw["models"]
-    assert isinstance(models, dict)
-    return cast(dict[str, dict[str, Any]], models)
+    assert is_object_dict(raw)
+    return raw
 
 
 @pytest.fixture
@@ -58,10 +54,12 @@ def gemini_archive_catalog() -> pricing.PriceBook:
 
 
 def test_parse_catalog_v2_rejects_a_missing_vendor() -> None:
-    raw = copy.deepcopy(_pricing_catalog_raw())
+    raw = _pricing_catalog_raw()
     raw["schema_version"] = 2
-    models = _pricing_catalog_models(raw)
+    models = raw["models"]
+    assert is_object_dict(models)
     entry = models["gemini-embedding-2"]
+    assert is_object_dict(entry)
     entry.pop("vendor", None)
 
     with pytest.raises(RuntimeError, match=r"gemini-embedding-2"):

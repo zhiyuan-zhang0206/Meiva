@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import sys
 import types
+from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
+from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
@@ -54,8 +55,8 @@ class _DirectChatModel(BaseChatModel):
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: object,
     ) -> ChatResult:
         return ChatResult(generations=[ChatGeneration(message=_fresh(self.answer))])
 
@@ -63,9 +64,9 @@ class _DirectChatModel(BaseChatModel):
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> Any:
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> Iterator[ChatGenerationChunk]:
         if self.streamed:
             yield ChatGenerationChunk(
                 message=AIMessageChunk(content="ok", additional_kwargs=reading_kwargs(_USAGE))
@@ -105,8 +106,8 @@ def _build(
     return built, raw
 
 
-def _usage_rows(records: LogRecords) -> list[dict[str, Any]]:
-    return records.events("llm_usage")
+def _usage_rows(records: LogRecords) -> list[dict[str, object]]:
+    return records.extras(event="llm_usage")
 
 
 def test_a_direct_call_writes_one_priced_usage_row(
@@ -117,15 +118,15 @@ def test_a_direct_call_writes_one_priced_usage_row(
 
     llm.invoke([HumanMessage("hello")])
 
-    [row] = _usage_rows(loguru_records)
-    extra = row["extra"]
+    [extra] = _usage_rows(loguru_records)
     assert extra["agent_id"] == 6202
     assert extra["attribution"] == "process"
     assert extra["usage_kind"] == metering.DIRECT_USAGE_KIND == "direct"
     assert extra["model"] == _MODEL
     assert (extra["in_total"], extra["out_total"]) == (1_000, 100)
     assert extra["calls"] == 1
-    assert extra["cost_usd"] > 0
+    cost_usd = extra["cost_usd"]
+    assert isinstance(cost_usd, (int, float)) and cost_usd > 0
 
 
 def test_a_call_without_process_identity_is_marked_unattributed(
@@ -137,9 +138,9 @@ def test_a_call_without_process_identity_is_marked_unattributed(
     with logger.contextualize(agent_id="-"):
         llm.invoke([HumanMessage("hello")])
 
-    [row] = _usage_rows(loguru_records)
-    assert row["extra"]["attribution"] == "unattributed"
-    assert row["extra"]["agent_id"] == "-"
+    [extra] = _usage_rows(loguru_records)
+    assert extra["attribution"] == "unattributed"
+    assert extra["agent_id"] == "-"
 
 
 def test_a_caller_that_logs_the_same_response_does_not_double_count(
@@ -165,7 +166,7 @@ def test_a_tool_bound_model_is_metered_through_the_binding(
 ) -> None:
     llm, _ = _build(monkeypatch, model_catalog)
 
-    tool: dict[str, Any] = {
+    tool: dict[str, object] = {
         "type": "function",
         "function": {"name": "execute_code", "parameters": {}},
     }
@@ -203,8 +204,8 @@ def test_a_streamed_call_is_metered_once(
 
     assert list(llm.stream([HumanMessage("hello")]))
 
-    [row] = _usage_rows(loguru_records)
-    assert row["extra"]["out_total"] == 100
+    [extra] = _usage_rows(loguru_records)
+    assert extra["out_total"] == 100
 
 
 @pytest.mark.parametrize(
@@ -226,8 +227,7 @@ def test_a_direct_call_that_cannot_be_priced_answers_and_is_booked_unpriced(
 
     assert llm.invoke([HumanMessage("hello")]).content == "ok"
 
-    [row] = _usage_rows(loguru_records)
-    assert (row["extra"]["unpriced"], row["extra"]["unpriced_cause"]) == (1, cause)
-    assert "cost_usd" not in row["extra"]
-    [warning] = loguru_records.events("llm_usage_unpriced")
-    assert warning["level"].name == "WARNING"
+    [extra] = _usage_rows(loguru_records)
+    assert (extra["unpriced"], extra["unpriced_cause"]) == (1, cause)
+    assert "cost_usd" not in extra
+    assert len(loguru_records.extras(event="llm_usage_unpriced", level="WARNING")) == 1

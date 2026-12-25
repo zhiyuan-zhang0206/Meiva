@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from scripts.ci import shard_counts
 
 
@@ -199,7 +201,8 @@ def test_the_total_adds_the_shards_up_and_shows_what_moved_against_the_baseline(
     assert (
         "tests/components/agent" not in log.split("against queue")[1]
     )  # unchanged directories are silent
-    recorded = json.loads(out.read_text())
+    recorded = object_of(json.loads, out.read_text())
+    assert is_object_dict(recorded)
     assert recorded["buckets"] == {"tests/components/base": 110, "tests/components/agent": 50}
     assert (recorded["sha"], recorded["run_id"]) == ("b" * 40, "88")
     assert "against queue aaaaaaaaa" in summary.read_text()
@@ -242,6 +245,11 @@ def test_the_shard_step_reports_the_findings_and_still_passes(
     argv = ["shard", "--group", "1", "--junit", str(tmp_path / "junit-1-a*.xml"), "--out", str(out)]
     assert shard_counts.main([*argv, "--min-tests", "1"]) == 0
     assert "leak guard: 1 leak finding(s) in 1 test(s), 1 guard fault(s)" in capsys.readouterr().out
-    written = json.loads(out.read_text())
-    assert written["leaks"][0]["test"] == "tests/a/test_x.py::test_1"
-    assert written["faults"][0]["kind"] == "compare"
+    written = object_of(json.loads, out.read_text())
+    assert is_object_dict(written)
+    leaks = written["leaks"]
+    faults = written["faults"]
+    assert is_object_list(leaks) and is_object_dict(leaks[0])
+    assert is_object_list(faults) and is_object_dict(faults[0])
+    assert leaks[0]["test"] == "tests/a/test_x.py::test_1"
+    assert faults[0]["kind"] == "compare"

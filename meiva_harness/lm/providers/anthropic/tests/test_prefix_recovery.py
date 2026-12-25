@@ -11,6 +11,7 @@ from langchain_core.exceptions import ModelInvalidRequestError
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.log import logger
 from meiva_harness.lm.compat.anthropic_thinking import HistorySafeChatAnthropic
 from meiva_harness.lm.provider_api import BuildContext, ProviderKeys, ThinkingConfig
@@ -91,7 +92,8 @@ def api() -> Iterator[_Api]:
             pass
 
         def do_POST(self) -> None:
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = object_of(json.loads, self.rfile.read(int(self.headers["Content-Length"])))
+            assert is_object_dict(body)
             request = _Received(self.headers.get("anthropic-beta", ""), body)
             state.received.append(request)
             if not (request.drops_blocks and state.drop_block_helps):

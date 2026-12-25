@@ -23,9 +23,33 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_PYPROJECT = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-_PYTEST = _PYPROJECT["tool"]["pytest"]["ini_options"]
+
+
+def _str_list(value: object) -> list[str]:
+    assert is_object_list(value)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
+def _pytest_options() -> tuple[list[str], list[str], list[str]]:
+    pyproject = object_of(
+        tomllib.loads, (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert is_object_dict(pyproject)
+    tool = pyproject["tool"]
+    assert is_object_dict(tool)
+    pytest_cfg = tool["pytest"]
+    assert is_object_dict(pytest_cfg)
+    ini = pytest_cfg["ini_options"]
+    assert is_object_dict(ini)
+    return _str_list(ini["testpaths"]), _str_list(ini["python_files"]), _str_list(ini["addopts"])
+
+
+_TESTPATHS, _PYTHON_FILES, _ADDOPTS = _pytest_options()
 
 
 def _tracked(pattern: str) -> list[str]:
@@ -41,7 +65,7 @@ def _tracked(pattern: str) -> list[str]:
 def _resolved_roots(root_dir: Path = _REPO_ROOT) -> list[str]:
     """The directories pytest visits for a bare invocation, expanded as it expands them."""
     roots: list[str] = []
-    for pattern in _PYTEST["testpaths"]:
+    for pattern in _TESTPATHS:
         # pytest expands `testpaths` with glob.iglob itself; mirror it exactly.
         roots.extend(sorted(glob.iglob(pattern, root_dir=root_dir, recursive=True)))  # noqa: PTH207
     return roots
@@ -124,15 +148,13 @@ def test_every_tracked_module_under_a_tests_directory_is_collected_as_its_name_s
     """The completeness check: a test that is never collected keeps CI green while proving nothing."""
     tracked = _tracked("*.py")
     assert any("tests" in path.split("/")[:-1] for path in tracked), "discovery is broken"
-    problems = _collection_problems(
-        tracked, roots=_resolved_roots(), python_files=_PYTEST["python_files"]
-    )
+    problems = _collection_problems(tracked, roots=_resolved_roots(), python_files=_PYTHON_FILES)
     assert not problems, "\n".join(problems)
 
 
 def test_the_completeness_check_reports_each_way_a_module_escapes_collection() -> None:
     roots = ["tests", "base/pkg/tests"]
-    python_files = _PYTEST["python_files"]
+    python_files = _PYTHON_FILES
     tracked = [
         # fine: four levels deep, a conftest, a plain helper
         "tests/a/b/c/d/test_ok.py",
@@ -159,7 +181,7 @@ def test_the_completeness_check_reports_each_way_a_module_escapes_collection() -
 
 
 def test_no_pytest_option_or_conftest_excludes_tracked_tests_from_collection() -> None:
-    addopts = _PYTEST["addopts"]
+    addopts = _ADDOPTS
     assert not [arg for arg in addopts if arg.startswith(("--ignore", "--deselect"))], addopts
     excluders = sorted(
         path

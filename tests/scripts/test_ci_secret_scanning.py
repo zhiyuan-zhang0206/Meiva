@@ -4,10 +4,14 @@ import json
 import os
 import subprocess
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import TypeGuard
 
 import yaml
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -15,22 +19,47 @@ _NIGHTLY_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "scheduled-audits.yml
 _POLICY = _REPO_ROOT / ".gitleaks.toml"
 
 
-def _load_yaml(path: Path) -> dict[object, Any]:
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert isinstance(document, dict)
-    return cast("dict[object, Any]", document)
+def _dict(value: object) -> dict[str, object]:
+    assert is_object_dict(value)
+    return value
 
 
-def _scan_step(workflow: dict[object, Any]) -> dict[str, Any]:
-    steps = workflow["jobs"]["classify"]["steps"]
-    return next(step for step in steps if step.get("name") == "Scan the commits this change adds")
+def _str(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _load_yaml(path: Path) -> dict[object, object]:
+    # GitHub Actions' `on:` key parses as bool `True` under YAML 1.1 (`yaml.safe_load`).
+    document = object_of(yaml.safe_load, path.read_text(encoding="utf-8"))
+    assert _is_raw_dict(document)
+    return document
+
+
+def _scan_script(workflow: Mapping[object, object]) -> str:
+    jobs = _dict(workflow["jobs"])
+    classify = _dict(jobs["classify"])
+    steps = classify["steps"]
+    assert is_object_list(steps)
+    step = next(
+        s
+        for raw in steps
+        if is_object_dict(s := raw) and s.get("name") == "Scan the commits this change adds"
+    )
+    return _str(step["run"])
 
 
 def test_gitleaks_policy_exceptions_never_name_a_commit() -> None:
     with _POLICY.open("rb") as policy_file:
-        policy = tomllib.load(policy_file)
+        policy = _dict(object_of(tomllib.load, policy_file))
+    allowlists = policy["allowlists"]
+    assert is_object_list(allowlists)
     # Exceptions name a value, never a commit: a commit entry can hide everything else in it.
-    assert all("commits" not in allowlist for allowlist in policy["allowlists"])
+    assert all("commits" not in _dict(allowlist) for allowlist in allowlists)
 
 
 # meiva:note
@@ -84,7 +113,7 @@ def _build_origin_with_prs(origin: Path) -> tuple[str, str, str, str]:
 # meiva:note
 # Runs the checked-in ci.yml shell step against temporary shallow git repositories and a local stand-in gitleaks script.
 def test_secret_scan_pull_request_shallow_fetch_and_fail_closed(tmp_path: Path) -> None:
-    scan_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
+    scan_script = _scan_script(_load_yaml(_WORKFLOW))
     origin = tmp_path / "origin"
     base_sha, small_tip, small_merge, deep_merge = _build_origin_with_prs(origin)
 
@@ -188,8 +217,11 @@ def _assert_redacted_projection(
 def test_secret_scan_projects_location_metadata_without_leaking_secret_or_match(
     tmp_path: Path,
 ) -> None:
-    ci_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
-    nightly_script = _load_yaml(_NIGHTLY_WORKFLOW)["jobs"]["secret-scan-history"]["steps"][2]["run"]
+    ci_script = _scan_script(_load_yaml(_WORKFLOW))
+    nightly_jobs = _dict(_load_yaml(_NIGHTLY_WORKFLOW)["jobs"])
+    nightly_steps = _dict(nightly_jobs["secret-scan-history"])["steps"]
+    assert is_object_list(nightly_steps)
+    nightly_script = _str(_dict(nightly_steps[2])["run"])
 
     origin = tmp_path / "origin"
     base_sha, small_tip, _, _ = _build_origin_with_prs(origin)
@@ -343,7 +375,7 @@ def _seed_policy_origin(origin: Path) -> tuple[tuple[str, str, str, str, bool, b
 # meiva:note
 # Verifies ci.yml widens shallow pull-request scans to unshallowed full-history scans when .gitleaks.toml is added, modified, or deleted.
 def test_secret_scan_widens_to_full_history_when_gitleaks_policy_changes(tmp_path: Path) -> None:
-    scan_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
+    scan_script = _scan_script(_load_yaml(_WORKFLOW))
     origin = tmp_path / "origin"
     cases = _seed_policy_origin(origin)
     bin_dir = tmp_path / "bin"
@@ -465,7 +497,7 @@ def _seed_main_window_cases(base_dir: Path) -> tuple[tuple[str, Path, bool], ...
 def test_secret_scan_main_dispatch_bounds_policy_check_to_recent_50_commits(
     tmp_path: Path,
 ) -> None:
-    scan_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
+    scan_script = _scan_script(_load_yaml(_WORKFLOW))
     cases = _seed_main_window_cases(tmp_path)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

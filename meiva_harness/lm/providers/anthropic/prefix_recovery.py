@@ -16,13 +16,15 @@ https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/fix-bou
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
+from typing import Protocol, TypeGuard
 
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatResult
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.log import logger
 from meiva_harness.lm.compat.anthropic_thinking import HistorySafeChatAnthropic, ImageDownscaler
 from meiva_harness.lm.compat.provider_sdks.anthropic_sdk import anthropic
@@ -91,6 +93,22 @@ def _recovery_payload(
     return _with_drop_block(payload)
 
 
+class _Create(Protocol):
+    def __call__(self, payload: dict[str, object]) -> object: ...
+
+
+class _ACreate(Protocol):
+    def __call__(self, payload: dict[str, object]) -> Awaitable[object]: ...
+
+
+def _is_create(fn: object) -> TypeGuard[_Create]:
+    return callable(fn)
+
+
+def _is_acreate(fn: object) -> TypeGuard[_ACreate]:
+    return callable(fn)
+
+
 class PrefixRecoveringChatAnthropic(HistorySafeChatAnthropic):
     """The claude chat model: a history whose prefix changed loses its old thinking, not its life."""
 
@@ -120,16 +138,22 @@ class PrefixRecoveringChatAnthropic(HistorySafeChatAnthropic):
     # meiva:note
     # Every sync, async, streamed and whole-reply call goes through one of these two.
     def _create(self, payload: dict[str, object]) -> object:
+        create = object_of(getattr, super(), "_create")
+        if not _is_create(create):
+            raise TypeError("super()._create is not callable")
         try:
-            return super()._create(payload)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            return create(payload)
         except anthropic.BadRequestError as error:
-            return super()._create(_recovery_payload(payload, error))  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            return create(_recovery_payload(payload, error))
 
     async def _acreate(self, payload: dict[str, object]) -> object:
+        acreate = object_of(getattr, super(), "_acreate")
+        if not _is_acreate(acreate):
+            raise TypeError("super()._acreate is not callable")
         try:
-            return await super()._acreate(payload)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            return await acreate(payload)
         except anthropic.BadRequestError as error:
-            return await super()._acreate(_recovery_payload(payload, error))  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            return await acreate(_recovery_payload(payload, error))
 
     # meiva:note
     # A whole reply carries the dropped blocks on the response; a streamed one on `message_start`.

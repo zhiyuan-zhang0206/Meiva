@@ -11,10 +11,30 @@ from pathlib import Path
 import pytest
 import yaml
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from scripts.ci import shard_counts
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_ACTION = yaml.safe_load((_REPO_ROOT / ".github/actions/require-test-gate/action.yml").read_text())
+
+
+def _action_script() -> str:
+    action = object_of(
+        yaml.safe_load, (_REPO_ROOT / ".github/actions/require-test-gate/action.yml").read_text()
+    )
+    assert is_object_dict(action)
+    runs = action["runs"]
+    assert is_object_dict(runs)
+    steps = runs["steps"]
+    assert is_object_list(steps)
+    step = steps[0]
+    assert is_object_dict(step)
+    script = step["run"]
+    assert isinstance(script, str)
+    return script
+
+
+_SCRIPT = _action_script()
 
 
 def _run_gate(
@@ -25,7 +45,6 @@ def _run_gate(
     patterns: list[str] | None = None,
     latest: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    script = _ACTION["runs"]["steps"][0]["run"]
     env = {
         **os.environ,
         "TEST_OUTCOME": outcome,
@@ -34,7 +53,7 @@ def _run_gate(
         "LATEST_REPORT": str(latest).lower(),
     }
     return subprocess.run(  # noqa: S603 - execute the repository action with synthetic reports
-        ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, check=False
+        ["bash", "-e", "-c", _SCRIPT], env=env, capture_output=True, text=True, check=False
     )
 
 
