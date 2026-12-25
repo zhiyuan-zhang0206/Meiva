@@ -4,5 +4,5 @@ exports = ["agent-row.tsx", "descendant-tree.tsx", "row-activity.tsx", "window-s
 "agent-row.tsx" = ["agent-hover-card.tsx"]
 "descendant-tree.test.tsx" = ["descendant-tree.tsx"]
 "descendant-tree.tsx" = ["agent-hover-card.tsx", "agent-row.tsx", "row-activity.tsx"]
-"row-activity.test.tsx" = ["row-activity.tsx"]
+"row-activity.test.tsx" = ["agent-row.tsx", "row-activity.tsx"]
 "row-activity.tsx" = ["agent-hover-card.tsx"]

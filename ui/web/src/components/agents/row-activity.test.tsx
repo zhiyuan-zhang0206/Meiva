@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveSchedule } from "@/lib/contracts/types";
 import { renderWithProviders } from "@/test-support/render";
 
+import { AgentRow, AgentRowName } from "./agent-row";
 import { RowActivity } from "./row-activity";
 
 const SCHEDULE: LiveSchedule = {
@@ -33,7 +34,7 @@ describe("RowActivity", () => {
     expect(container.children).toHaveLength(0);
   });
 
-  it("keeps a spacer in the middle column when shells and schedules are shown without descendants", () => {
+  it("packs shown icons right without spacers when descendants are absent", () => {
     const { container } = renderWithProviders(
       <RowActivity
         agent={{ active_shells_count: 1, active_descendants_count: 0, active_schedules_count: 2 }}
@@ -41,19 +42,17 @@ describe("RowActivity", () => {
       />,
     );
     const cells = Array.from(container.children);
-    expect(cells).toHaveLength(3);
+    expect(cells).toHaveLength(2);
     expect(cells[0].tagName).toBe("BUTTON");
     expect(cells[0].getAttribute("aria-label")).toBe("1 running shell");
-    expect(cells[1].tagName).toBe("SPAN");
-    expect(cells[1].getAttribute("aria-hidden")).toBe("true");
-    expect(cells[1].textContent).toBe("");
-    expect(cells[2].tagName).toBe("BUTTON");
-    expect(cells[2].getAttribute("aria-label")).toBe("2 active schedules");
+    expect(cells[1].tagName).toBe("BUTTON");
+    expect(cells[1].getAttribute("aria-label")).toBe("2 active schedules");
     expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(container.querySelectorAll('span[aria-hidden="true"]')).toHaveLength(0);
     expect(container.querySelectorAll(".sr-only")).toHaveLength(0);
   });
 
-  it("keeps a trailing spacer after descendants without reserving the leading shells column", () => {
+  it("renders a single shown icon without trailing or leading spacers", () => {
     const { container } = renderWithProviders(
       <RowActivity
         agent={{ active_shells_count: 0, active_descendants_count: 2, active_schedules_count: 0 }}
@@ -61,15 +60,38 @@ describe("RowActivity", () => {
       />,
     );
     const cells = Array.from(container.children);
-    expect(cells).toHaveLength(2);
+    expect(cells).toHaveLength(1);
     expect(cells[0].tagName).toBe("BUTTON");
     expect(cells[0].getAttribute("aria-label")).toBe("2 active descendants");
-    expect(cells[1].tagName).toBe("SPAN");
-    expect(cells[1].getAttribute("aria-hidden")).toBe("true");
-    expect(cells[1].textContent).toBe("");
   });
 
-  it("gives buttons, non-interactive spans, and spacers the same coarse-pointer cell size", () => {
+  it("keeps all three shared slots in order [shells, descendants, schedules] beside an independent working slot", () => {
+    const { container } = renderWithProviders(
+      <AgentRow
+        depth={0}
+        working={false}
+        activity={
+          <RowActivity
+            agent={{ active_shells_count: 1, active_descendants_count: 3, active_schedules_count: 2 }}
+            onInspect={vi.fn()}
+          />
+        }
+      >
+        <AgentRowName>worker</AgentRowName>
+      </AgentRow>,
+    );
+    const pill = container.querySelector(".agent-row-pill")!;
+    const children = Array.from(pill.children);
+    expect(children).toHaveLength(5);
+    expect(children[1].getAttribute("aria-label")).toBe("1 running shell");
+    expect(children[2].getAttribute("aria-label")).toBe("3 active descendants");
+    expect(children[3].getAttribute("aria-label")).toBe("2 active schedules");
+    expect(children[4].getAttribute("data-testid")).toBe("working-slot");
+    expect(children[4].className).toContain("size-3");
+    expect(children[4].className).toContain("shrink-0");
+  });
+
+  it("gives buttons and non-interactive spans the same desktop and coarse-pointer cell size", () => {
     const interactive = renderWithProviders(
       <RowActivity
         agent={{ active_shells_count: 1, active_descendants_count: 0, active_schedules_count: 1 }}

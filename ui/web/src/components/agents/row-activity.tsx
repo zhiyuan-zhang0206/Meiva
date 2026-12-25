@@ -55,11 +55,11 @@ export interface ActivityCounts {
 
 // meiva:note
 // Every activity slot uses the same cell size (20px, 24px on coarse pointers), whether it is
-// a button, a non-interactive icon, or an empty spacer holding a column. The three sections
-// stay in fixed columns [shells, descendants, schedules] from the first shown icon through
-// schedules, so matching icons line up vertically across rows without reserving empty columns
-// left of a row's first icon. A descendant count is a corner badge inside its cell (backed by
-// the row's own background so it reads over the icon's stroke) and never widens the cell.
+// a button or a non-interactive icon. Only shown activities render (no empty spacers), in
+// stable order [shells, descendants, schedules], so they share up to three trailing slots
+// packed flush right beside `AgentRowWorkingSlot`. A descendant count is a corner badge
+// inside its cell (backed by the row's own background so it reads over the icon's stroke)
+// and never widens the cell.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 const CELL_CLASS = "relative grid size-5 shrink-0 place-items-center pointer-coarse:size-6";
 
@@ -161,17 +161,15 @@ export function RowActivity({ agent, schedules, onInspect }: {
   schedules?: readonly LiveSchedule[];
   onInspect?: (section: ActivitySection) => void;
 }) {
-  const entries = Object.values(AGENT_ACTIVITIES).map((activity) => {
-    const count = agent[activity.field] ?? 0;
-    const hasUncounted = count <= 0 && activity.flagLabel !== null && activityFlag(agent, activity.section);
-    return { activity, count, shown: count > 0 || hasUncounted };
-  });
-  const first = entries.findIndex((entry) => entry.shown);
-  if (first === -1) return null;
-  return entries.slice(first).map(({ activity: { section, label, flagLabel, Icon, showCount }, count, shown }) => {
-    if (!shown) {
-      return <span key={section} aria-hidden className={CELL_CLASS} />;
-    }
+  const shown = Object.values(AGENT_ACTIVITIES)
+    .map((activity) => {
+      const count = agent[activity.field] ?? 0;
+      const hasUncounted = count <= 0 && activity.flagLabel !== null && activityFlag(agent, activity.section);
+      return { activity, count, visible: count > 0 || hasUncounted };
+    })
+    .filter((entry) => entry.visible);
+  if (shown.length === 0) return null;
+  return shown.map(({ activity: { section, label, flagLabel, Icon, showCount }, count }) => {
     const description = count > 0 ? label(count) : flagLabel ?? label(count);
     if (!onInspect) {
       return (

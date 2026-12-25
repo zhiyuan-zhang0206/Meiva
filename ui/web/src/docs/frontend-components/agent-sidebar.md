@@ -179,11 +179,11 @@ so all rings on the page turn in phase, and under reduced motion it breathes in
 place instead of turning. `unavailable` (offline/unreachable) agents show no ring and report their unavailable
 state in the hover peek card's status slot (never collapsed to `idle`). A cloud agent, which no host can observe, shows `Last contact 5m ago` there from `last_seen_at`. Positive active shell, hidden
 descendant, and schedule activity renders left-to-right as SquareTerminal, Bot, and
-Clock icons in fixed trailing columns. Every slot — button, non-interactive icon,
-or spacer — sits in the same 20px cell (24px on coarse pointers), and a row renders
-from its first shown icon through schedules with empty cells for missing columns, so
-matching icons line up vertically across rows without wasting space left of the
-first icon. A row with none of the three renders no activity cells. Each top-level pill has
+Clock icons, packed flush right against the working slot in up to three shared
+trailing slots. Only active indicators render (no empty spacer cells); every shown
+icon — button or non-interactive span — sits in the same 20px cell (24px on coarse
+pointers), so the trailing icons align right across rows while the working ring
+keeps its own fixed column. A row with none of the three renders no activity cells. Each top-level pill has
 6px of leading padding (plus descendant indent) and 6px (`pr-1.5`) of trailing
 padding after the working slot. The attention mark (`AttentionMark`) is absolutely
 placed right of the ring, so it shifts nothing whether or not it shows.
