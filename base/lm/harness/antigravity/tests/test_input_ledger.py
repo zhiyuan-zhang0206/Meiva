@@ -115,3 +115,31 @@ async def test_steered_input_settles_in_context_during_running_turn_without_lega
         assert done.turn_id == tool.turn_id
     finally:
         await harness.stop()
+
+
+async def test_prompt_with_control_chars_stays_bound_when_cli_drops_backspace(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        raw = "rg -in 'alpha|\x08item\x08|beta'"
+        clean = "rg -in 'alpha|item|beta'"
+        await harness.session.deliver([HarnessInput.of("bs", raw)])
+        in_context = await harness.wait_for(
+            lambda e: isinstance(e, InputInContext) and e.key == "bs"
+        )
+        done = await harness.wait_for_type(TurnCompleted)
+
+        assert in_context.key == "bs"
+        assert not any(isinstance(e, InputLost) and e.key == "bs" for e in harness.events)
+        assert not done.is_error and not done.usage_uncertain
+        [prompt] = harness.prompts()
+        assert prompt["params"]["prompt"] == [{"type": "text", "text": clean}]
+        ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
+        assert [(s.key, s.text_sha256, s.image_count) for s in ledger.sent] == [
+            ("bs", text_sha256(clean), 0)
+        ]
+        assert ledger.bound == {0: "bs"}
+        assert ledger.dropped == ()
+    finally:
+        await harness.stop()
