@@ -530,6 +530,53 @@ def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_o
         pool.close()
     assert len(pool._idle) == 0
     assert pool._checked_out == 0
+    assert pool._closing_slots == 0
+    assert pool._closing_paths == {}
+    assert _open_fd_count_under(tmp_path) == 0
+
+
+def test_sqlite_write_pool_waits_for_closing_path_and_closing_slots(
+    tmp_path: Path,
+) -> None:
+    pool = SqliteWritePool(AGENT_DB, max_connections=2)
+    db_a, db_b = tmp_path / "a.db", tmp_path / "b.db"
+    for db in (db_a, db_b):
+        AGENT_DB.ensure(db, darwin=False, timeout_s=5.0)
+    reopened_a = Event()
+    opened_b = Event()
+
+    # Hold db_a as closing and reserve the remaining slot via _closing_slots to verify that
+    # neither reopening db_a nor opening db_b proceeds before close completes.
+    with pool._cond:
+        pool._mark_closing_locked(db_a)
+        pool._closing_slots = 2
+
+    def open_a() -> None:
+        with pool.write(db_a, darwin=False, timeout_s=5.0):
+            reopened_a.set()
+
+    def open_b() -> None:
+        with pool.write(db_b, darwin=False, timeout_s=5.0):
+            opened_b.set()
+
+    t_a, t_b = Thread(target=open_a), Thread(target=open_b)
+    t_a.start()
+    t_b.start()
+    try:
+        assert not reopened_a.wait(timeout=0.05)
+        assert not opened_b.wait(timeout=0.05)
+        pool._finish_closing([], release_slots=1)
+        assert not reopened_a.wait(timeout=0.05)
+        assert opened_b.wait(timeout=5.0)
+        pool._finish_closing([db_a], release_slots=1)
+        assert reopened_a.wait(timeout=5.0)
+        t_a.join(timeout=5.0)
+        t_b.join(timeout=5.0)
+        assert _open_fd_count_under(tmp_path) <= 2 * 3
+    finally:
+        pool.close()
+    assert pool._closing_slots == 0
+    assert pool._closing_paths == {}
     assert _open_fd_count_under(tmp_path) == 0
 
 

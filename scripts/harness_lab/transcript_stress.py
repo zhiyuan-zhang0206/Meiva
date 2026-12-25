@@ -43,9 +43,8 @@ from base.lm.harness.session.transcript.projection import GrowingLedger, Project
 from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,
     FileRow,
-    RecordReadBudgetError,
+    RecordFile,
     UnreadRows,
-    decoded_rows,
 )
 from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
     ClaudeRecordReader,
@@ -87,7 +86,6 @@ from scripts.harness_lab.transcript_dataset import (
 
 _BASE_TIME = datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC)
 _TAIL_GUARD_BYTES = 64 * 1024  # _TAIL_BYTES in record_reading.py
-_STREAM_PIECE_BYTES = 256 * 1024
 _APPEND_READ_SLACK = 16 * 1024
 
 
@@ -391,42 +389,36 @@ def _stream_into_agent_db(
     parser, projector, ledger = parser_factory(unread), Projector(), GrowingLedger()
     proj_anomalies: Counter[str] = Counter()
     pending: list[tuple[str, str | None, TimelineItemKind, str, str | None]] = []
-    size, offset, want = path.stat().st_size, 0, _STREAM_PIECE_BYTES
+
+    def record_projection(entries: tuple[AnyEntry, ...], *, release_held: bool) -> None:
+        proj = projector.feed(entries, release_held=release_held)
+        ledger.add(proj)
+        for anomaly in proj.anomalies:
+            proj_anomalies[anomaly.anomaly.value] += 1
+        pending.extend(
+            (
+                f"h{d.order.seq}.{d.order.sub}.{d.slot}",
+                d.turn,
+                _draft_kind_to_v4(d.kind.value),
+                d.payload,
+                d.at,
+            )
+            for d in proj.drafts
+        )
+        if len(pending) >= 500:
+            _persist_items(conn, store, items=pending, harness=harness)
+            pending.clear()
+
+    def on_row(row: FileRow) -> None:
+        record_projection(parser.entries((row,)), release_held=False)
+
     try:
-        with path.open("rb") as handle:
-            while offset < size:
-                _ = handle.seek(offset)
-                data = handle.read(min(want, size - offset))
-                cut = data.rfind(b"\n")
-                if cut < 0:
-                    if offset + len(data) >= size:
-                        break
-                    want *= 4
-                    if len(data) >= MAX_BLOCK_BYTES and want > MAX_BLOCK_BYTES:
-                        raise RecordReadBudgetError("Transcript single row exceeds MAX_BLOCK_BYTES")
-                    continue
-                chunk = data[: cut + 1]
-                offset, want = offset + len(chunk), _STREAM_PIECE_BYTES
-                proj = projector.feed(
-                    parser.entries(decoded_rows(offset - len(chunk), chunk)),
-                    release_held=offset >= size,
-                )
-                ledger.add(proj)
-                for anomaly in proj.anomalies:
-                    proj_anomalies[anomaly.anomaly.value] += 1
-                pending.extend(
-                    (
-                        f"h{d.order.seq}.{d.order.sub}.{d.slot}",
-                        d.turn,
-                        _draft_kind_to_v4(d.kind.value),
-                        d.payload,
-                        d.at,
-                    )
-                    for d in proj.drafts
-                )
-                if len(pending) >= 500:
-                    _persist_items(conn, store, items=pending, harness=harness)
-                    pending.clear()
+        size = path.stat().st_size
+        result = RecordFile(path).stream_rows_after(
+            0, on_row=on_row, end_limit=size, max_row_bytes=MAX_BLOCK_BYTES
+        )
+        if result.end >= size:
+            record_projection((), release_held=True)
         if pending:
             _persist_items(conn, store, items=pending, harness=harness)
         items_count = _scalar_int(conn, "SELECT COUNT(*) FROM timeline_items")
