@@ -25,7 +25,6 @@ OcrError.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 from typing import TypedDict
@@ -69,18 +68,17 @@ def bin_path(home: Path) -> Path:
 
 
 def _binary(
-    *, binary: Path | None = None, source: Path = SOURCE, swiftc: str | None = None, home: Path
+    *, binary: Path | None = None, source: Path = SOURCE, swiftc: str | None, home: Path
 ) -> Path:
     """The compiled OCR binary, built on demand (source-newer check)."""
     resolved = bin_path(home) if binary is None else binary
     if not resolved.exists() or source.stat().st_mtime > resolved.stat().st_mtime:
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        compiler = shutil.which("swiftc") if swiftc is None else (swiftc or None)
-        if compiler is None:
+        if not swiftc:
             raise OcrError("swiftc not found on PATH — cannot build the OCR helper")
         built = run_bounded(
             ProcessKind.TOOL,
-            [compiler, "-o", str(resolved), str(source)],
+            [swiftc, "-o", str(resolved), str(source)],
             120,
             env=child_environment(ProcessKind.TOOL),
             capture_output=True,
@@ -96,7 +94,7 @@ def ocr_image(
     *,
     binary: Path | None = None,
     source: Path = SOURCE,
-    swiftc: str | None = None,
+    swiftc: str | None,
     timeout: float = _OCR_TIMEOUT_S,
     home: Path,
 ) -> list[OcrItem]:

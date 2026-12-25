@@ -13,7 +13,9 @@ from meiva_meta_harness.desktop.computer.ocr import OcrCache, OcrItem
 from meiva_meta_harness.desktop.computer.screen import DesktopHelper, capture_screen, to_logical
 
 
-def _ocr_screen(path: Path, ocr_cache: OcrCache | None, *, home: Path) -> list[OcrItem]:
+def _ocr_screen(
+    path: Path, ocr_cache: OcrCache | None, *, home: Path, swiftc: str | None
+) -> list[OcrItem]:
     """Recognize text in a fresh capture and record it in the OCR cache.
 
     Strict where the snapshot tool is soft: find_text/click_text exist to act
@@ -23,7 +25,7 @@ def _ocr_screen(path: Path, ocr_cache: OcrCache | None, *, home: Path) -> list[O
     it just saw without paying for a second capture.
     """
     try:
-        items = ocr_mod.ocr_image(path, home=home)
+        items = ocr_mod.ocr_image(path, home=home, swiftc=swiftc)
     except ocr_mod.OcrError as e:
         raise ComputerUseError(f"ocr failed: {e}") from e
     if ocr_cache is not None:
@@ -110,6 +112,7 @@ def find_text_tool(
     *,
     stamp: str,
     home: Path,
+    swiftc: str | None,
 ) -> dict[str, object]:
     """find_text: OCR the screen and return the boxes matching ``text``.
 
@@ -128,7 +131,7 @@ def find_text_tool(
         fresh = False
     else:
         path, _size, scale, _pixels = capture_screen(helper, agent_id, stamp=stamp, home=home)
-        items = _ocr_screen(path, ocr_cache, home=home)
+        items = _ocr_screen(path, ocr_cache, home=home, swiftc=swiftc)
         if ocr_cache is not None:
             ocr_cache["scale"] = scale
         fresh = True
@@ -150,6 +153,7 @@ def click_text_tool(
     *,
     stamp: str,
     home: Path,
+    swiftc: str | None,
 ) -> dict[str, object]:
     """click_text: OCR -> locate -> click, one audited action.
 
@@ -166,7 +170,7 @@ def click_text_tool(
     if index < 0:
         raise ComputerUseError("index must be >= 0")
     path, _size, scale, _pixels = capture_screen(helper, agent_id, stamp=stamp, home=home)
-    matches = match_ocr_boxes(_ocr_screen(path, ocr_cache, home=home), query, mode)
+    matches = match_ocr_boxes(_ocr_screen(path, ocr_cache, home=home, swiftc=swiftc), query, mode)
     if not matches:
         raise ComputerUseError(f"no on-screen text matching {query!r} (match={mode})")
     if index >= len(matches):

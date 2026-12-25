@@ -184,6 +184,7 @@ async def call_ax(
         helper=helper if helper is not None else FakeAxHelper(),
         clock=system_clock(),
         home=meiva_home(),
+        swiftc=None,
     )
     resp = await daemon._dispatch(
         {"id": 1, "method": "call_tool", "tool": "ax_tree", "args": args or {}, "agent_id": None}
@@ -246,6 +247,7 @@ async def test_ax_tree_scope_goes_through_the_raw_id_and_widens_the_walk(
         helper=fake_ax,
         clock=system_clock(),
         home=meiva_home(),
+        swiftc=None,
     )
     await call_ax({"app": "Mail"}, daemon, helper=fake_ax)
     await call_ax(

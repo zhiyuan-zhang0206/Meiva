@@ -196,10 +196,12 @@ class ComputerMcpDaemon:
         helper: DesktopHelper | None,
         clock: Clock,
         home: Path,
+        swiftc: str | None,
         source_sha: str | None = None,
     ) -> None:
         self._source_sha = source_sha
         self._helper, self._clock, self._home, self._sock = helper, clock, home, sock
+        self._swiftc = swiftc
         self._default_lease_s = config.computer_use_lease_s
         self._state = session.DesktopState.create(config, timers=clock)
         # Active client handler tasks, so shutdown can close them instead of
@@ -339,6 +341,7 @@ class ComputerMcpDaemon:
             agent_id,
             stamp=snapshot_stamp(self._clock.now()),
             home=self._home,
+            swiftc=self._swiftc,
         )
         if aborted:
             session.hide_badge(helper)
@@ -426,11 +429,18 @@ async def run(
     helper: DesktopHelper | None,
     clock: Clock,
     home: Path,
+    swiftc: str | None,
     source_sha: str | None = None,
     config: ComputerUseConfig,
 ) -> None:
     daemon = ComputerMcpDaemon(
-        config, sock, helper=helper, clock=clock, home=home, source_sha=source_sha
+        config,
+        sock,
+        helper=helper,
+        clock=clock,
+        home=home,
+        swiftc=swiftc,
+        source_sha=source_sha,
     )
     path = Path(daemon._sock)
     ensure_mcp_socket_parent(path)
@@ -529,6 +539,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             helper=local_helper,
             clock=clock,
             home=process_home,
+            swiftc=host.which("swiftc"),
             source_sha=image.sha,
             config=COMPUTER_USE_CONFIG,
         )

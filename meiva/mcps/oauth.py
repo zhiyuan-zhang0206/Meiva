@@ -27,7 +27,6 @@ import asyncio
 import functools
 import json
 import os
-import webbrowser
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
@@ -198,7 +197,7 @@ class CallbackServer:
         return f"http://127.0.0.1:{self.port}{_OAUTH_CALLBACK_PATH}"
 
 
-async def _open_browser(auth_url: str) -> None:
+async def _open_browser(auth_url: str, *, open_browser: Callable[[str], object]) -> None:
     """Open the authorization URL in the user's browser (their logged-in Chrome).
 
     Falls back to logging the URL when no browser can be launched — the URL is
@@ -206,7 +205,7 @@ async def _open_browser(auth_url: str) -> None:
     """
     logger.info(f"[mcp-oauth] open authorization URL: {auth_url}")
     try:
-        webbrowser.open(auth_url)
+        _ = open_browser(auth_url)
     except Exception:
         logger.warning("[mcp-oauth] could not open a browser; authorize at: " + auth_url)
 
@@ -293,7 +292,12 @@ def install_token_auth_basic_shim() -> None:
 
 
 async def oauth_http_client(
-    url: str, server: str, locks: dict[str, asyncio.Lock], home: Path
+    url: str,
+    server: str,
+    locks: dict[str, asyncio.Lock],
+    home: Path,
+    *,
+    open_browser: Callable[[str], object],
 ) -> httpx2.AsyncClient:
     """Build an httpx2.AsyncClient whose auth is the MCP OAuth provider.
 
@@ -321,7 +325,7 @@ async def oauth_http_client(
         callback = CallbackServer()
 
         async def _redirect_handler(auth_url: str) -> None:
-            await _open_browser(auth_url)
+            await _open_browser(auth_url, open_browser=open_browser)
 
         async def _callback_handler() -> AuthorizationCodeResult:
             return await callback.wait_for_callback()

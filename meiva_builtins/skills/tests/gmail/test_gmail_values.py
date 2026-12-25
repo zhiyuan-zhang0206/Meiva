@@ -194,3 +194,7 @@ def test_account_is_the_acct_label_of_the_keychain_dump() -> None:
         'class: "genp"\nattributes:\n    "acct"<blob>="stored@example.com"\n    "svce"<blob>="x"\n'
     )
     assert auth.account_from_keychain_dump(dump) == "stored@example.com"
+
+
+def test_message_id_uses_injected_token_and_account_domain() -> None:
+    assert compose.message_id("me@example.com", "123.456") == "<123.456@example.com>"

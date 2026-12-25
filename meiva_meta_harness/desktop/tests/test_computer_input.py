@@ -40,6 +40,7 @@ class Desktop:
             helper=helper,
             clock=system_clock(),
             home=meiva_home(),
+            swiftc=None,
         )
         self.daemon._state.scale = 2
 

@@ -431,6 +431,7 @@ def ax_tree_tool(
     stamp: str,
     *,
     home: Path,
+    swiftc: str | None,
 ) -> dict[str, object]:
     """`ax_tree`: read a window's accessibility tree as filtered text."""
     wanted = _args(args)
@@ -476,7 +477,7 @@ def ax_tree_tool(
     factor = current_scale(helper, scale)
     visual_block = ""
     if wanted.ocr_gap:
-        read = ax_gap.read_screen(helper, agent_id, stamp=stamp, home=home)
+        read = ax_gap.read_screen(helper, agent_id, stamp=stamp, home=home, swiftc=swiftc)
         factor = read.scale  # the capture's measured scale: one space for tree and px:
         visual_block, report = _visual_gap(nodes, read, session)
         out.update(report)

@@ -122,6 +122,7 @@ def _snapshot_tool(
     *,
     stamp: str,
     home: Path,
+    swiftc: str | None,
 ) -> dict[str, object]:
     if "region" in args and "target" in args:
         raise ComputerUseError("snapshot accepts region or target, not both")
@@ -169,7 +170,7 @@ def _snapshot_tool(
     if args.get("include_ocr"):
         # Soft failure: snapshot stays usable without text recognition.
         try:
-            items = ocr_mod.ocr_image(path, home=home)
+            items = ocr_mod.ocr_image(path, home=home, swiftc=swiftc)
             result["ocr"] = items
             if ocr_cache is not None and "frame" not in result:
                 ocr_cache["items"] = items
@@ -376,19 +377,26 @@ def _execute(
     *,
     stamp: str,
     home: Path,
+    swiftc: str | None,
 ) -> dict[str, object]:
     del pointer  # Retain the internal call signature; cursor reads are now live.
     _require(tool, args)
     if tool == "snapshot":
-        return _snapshot_tool(helper, args, agent_id, ocr_cache, stamp=stamp, home=home)
+        return _snapshot_tool(
+            helper, args, agent_id, ocr_cache, stamp=stamp, home=home, swiftc=swiftc
+        )
     if tool == "find_text":
-        return find_text_tool(helper, args, agent_id, ocr_cache, stamp=stamp, home=home)
+        return find_text_tool(
+            helper, args, agent_id, ocr_cache, stamp=stamp, home=home, swiftc=swiftc
+        )
     if tool in _SCALED_TOOLS:
         return _SCALED_TOOLS[tool](helper, args, scale)
     if tool in _ARGS_ONLY_TOOLS:
         return _ARGS_ONLY_TOOLS[tool](helper, args)
     if tool == "click_text":
-        return click_text_tool(helper, args, agent_id, ocr_cache, stamp=stamp, home=home)
+        return click_text_tool(
+            helper, args, agent_id, ocr_cache, stamp=stamp, home=home, swiftc=swiftc
+        )
     if tool == "type_text":
         return {"typed": helper.type_text(str(args["text"]))["typed"]}
     if tool == "cursor_position":
@@ -419,10 +427,13 @@ def execute_tool(
     ax_session: AxSession,
     stamp: str,
     home: Path,
+    swiftc: str | None,
 ) -> dict[str, object]:
     """The daemon's entry: the accessibility tools, else `_execute`."""
     if tool == "ax_tree":
-        return ax_tools.ax_tree_tool(helper, args, agent_id, scale, ax_session, stamp, home=home)
+        return ax_tools.ax_tree_tool(
+            helper, args, agent_id, scale, ax_session, stamp, home=home, swiftc=swiftc
+        )
     if tool == "ax_act":
         return ax_act.ax_act_tool(helper, args, agent_id, scale, ax_session)
     return _execute(
@@ -435,6 +446,7 @@ def execute_tool(
         ocr_cache=ocr_cache,
         stamp=stamp,
         home=home,
+        swiftc=swiftc,
     )
 
 

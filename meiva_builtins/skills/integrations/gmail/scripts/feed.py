@@ -84,6 +84,7 @@ class Process:
     auth: AuthSources
     mirror_root: Path
     now_ts: int
+    message_id_local: str
 
 
 # meiva:note
@@ -294,6 +295,7 @@ def _run(args: argparse.Namespace, proc: Process, stdin: TextIO) -> object:
                 attach=send_opts.attach,
                 dry_run=send_opts.dry_run,
                 now_ts=proc.now_ts,
+                message_id_local=proc.message_id_local,
             )
         case "forward":
             forward_opts = options(args, _ForwardOptions)
@@ -306,6 +308,7 @@ def _run(args: argparse.Namespace, proc: Process, stdin: TextIO) -> object:
                 attach=forward_opts.attach,
                 dry_run=forward_opts.dry_run,
                 now_ts=proc.now_ts,
+                message_id_local=proc.message_id_local,
             )
         case "draft":
             draft_opts = options(args, _ComposeOptions)
@@ -318,6 +321,7 @@ def _run(args: argparse.Namespace, proc: Process, stdin: TextIO) -> object:
                 attach=draft_opts.attach,
                 dry_run=draft_opts.dry_run,
                 now_ts=proc.now_ts,
+                message_id_local=proc.message_id_local,
             )
         case "draft-delete":
             delete_opts = options(args, _MessageOptions)
@@ -332,6 +336,7 @@ def _run(args: argparse.Namespace, proc: Process, stdin: TextIO) -> object:
                 attach=reply_opts.attach,
                 dry_run=reply_opts.dry_run,
                 now_ts=proc.now_ts,
+                message_id_local=proc.message_id_local,
             )
         case other:
             raise ValueError(f"unknown command {other!r}")
@@ -346,6 +351,7 @@ def main(argv: Sequence[str], proc: Process, stdin: TextIO) -> None:
 
 if __name__ == "__main__":
     _home = Path.home()
+    _now_ns = time.time_ns()
     try:
         main(
             sys.argv[1:],
@@ -357,7 +363,8 @@ if __name__ == "__main__":
                     keychain_timeout_s=KEYCHAIN_TIMEOUT_S,
                 ),
                 mirror_root=_home / "Downloads" / "gmail",
-                now_ts=int(time.time()),
+                now_ts=_now_ns // 1_000_000_000,
+                message_id_local=f"{_now_ns}.{os.getpid()}",
             ),
             sys.stdin,
         )

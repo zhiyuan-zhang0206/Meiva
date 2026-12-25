@@ -23,7 +23,16 @@ from functools import cache as _cache
 from pathlib import Path
 
 from gmail_auth import AuthSources, GmailError, GmailInputError
-from gmail_compose import msg_summary, plan_forward, plan_reply, recipient_list, sent_summary
+from gmail_compose import (
+    message_id as compose_message_id,
+)
+from gmail_compose import (
+    msg_summary,
+    plan_forward,
+    plan_reply,
+    recipient_list,
+    sent_summary,
+)
 from gmail_queries import message_query
 from gmail_wire import ALL_MAIL, parse_drafts_folder
 from imap import account, app_password, connection, fetch_full, search_ids
@@ -58,7 +67,8 @@ def _attach_files(msg: EmailMessage, paths: Sequence[str]) -> None:
 # meiva:note
 # Build an EmailMessage (plain text, plus any file attachments) from the authenticated
 # account, stamped with `now_ts` -- the instant the entry read once and handed down, so the
-# Date header and the draft's internaldate are the same instant as the rest of the run.
+# Date header and the draft's internaldate are the same instant as the rest of the run -- and
+# `message_id_local` supplied by the entry.
 def _compose(
     auth: AuthSources,
     *,
@@ -66,6 +76,7 @@ def _compose(
     subject: str,
     body: str,
     now_ts: float,
+    message_id_local: str,
     cc: list[str] | None = None,
     in_reply_to: str | None = None,
     references: str | None = None,
@@ -79,7 +90,7 @@ def _compose(
         msg["Cc"] = ", ".join(cc)
     msg["Subject"] = subject
     msg["Date"] = email.utils.format_datetime(datetime.fromtimestamp(now_ts, tz=UTC))
-    msg["Message-Id"] = email.utils.make_msgid(domain=acct.rsplit("@", 1)[-1])
+    msg["Message-Id"] = compose_message_id(acct, message_id_local)
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
     if references:
@@ -124,6 +135,7 @@ def send(
     attach: Sequence[str] | None = None,
     dry_run: bool = False,
     now_ts: float,
+    message_id_local: str,
 ) -> dict[str, object]:
     to_list = recipient_list(to)
     if not to_list:
@@ -135,6 +147,7 @@ def send(
         subject=subject,
         body=body,
         now_ts=now_ts,
+        message_id_local=message_id_local,
         cc=cc_list or None,
         attachments=attach,
     )
@@ -169,6 +182,7 @@ def reply(
     attach: Sequence[str] | None = None,
     dry_run: bool = False,
     now_ts: float,
+    message_id_local: str,
 ) -> dict[str, object]:
     orig = _original(auth, message_id)
     plan = plan_reply(orig, message_id, account(auth), reply_all)
@@ -178,6 +192,7 @@ def reply(
         subject=plan.subject,
         body=body,
         now_ts=now_ts,
+        message_id_local=message_id_local,
         cc=list(plan.cc) or None,
         in_reply_to=plan.in_reply_to,
         references=plan.references,
@@ -220,6 +235,7 @@ def forward(
     attach: Sequence[str] | None = None,
     dry_run: bool = False,
     now_ts: float,
+    message_id_local: str,
 ) -> dict[str, object]:
     to_list = recipient_list(to)
     if not to_list:
@@ -234,6 +250,7 @@ def forward(
         subject=plan.subject,
         body=plan.body,
         now_ts=now_ts,
+        message_id_local=message_id_local,
         cc=cc_list or None,
         attachments=attach,
     )
@@ -272,6 +289,7 @@ def draft(
     attach: Sequence[str] | None = None,
     dry_run: bool = False,
     now_ts: float,
+    message_id_local: str,
 ) -> dict[str, object]:
     to_list = recipient_list(to)
     if not to_list:
@@ -283,6 +301,7 @@ def draft(
         subject=subject,
         body=body,
         now_ts=now_ts,
+        message_id_local=message_id_local,
         cc=cc_list or None,
         attachments=attach,
     )

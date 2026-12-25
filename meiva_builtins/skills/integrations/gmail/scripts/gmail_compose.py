@@ -40,6 +40,12 @@ def recipient_list(value: str | list[str] | None) -> list[str]:
     return addr_list(value) if isinstance(value, str) else list(value or [])
 
 
+# meiva:note
+# Format an RFC 5322 Message-Id from an authenticated account address and an entry-supplied token.
+def message_id(account: str, token: str) -> str:
+    return f"<{token}@{account.rsplit('@', 1)[-1]}>"
+
+
 def _prefixed(subject: str, prefix: str) -> str:
     stripped = subject.strip()
     return stripped if stripped.lower().startswith(prefix.lower()) else f"{prefix} {stripped}"

@@ -2,6 +2,7 @@ import asyncio
 import multiprocessing
 import operator
 import os
+import random
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -88,6 +89,7 @@ def _saver(
     database: Path,
     *,
     settle: Callable[[sqlite3.Connection, str, CheckpointSeal], None] | None = None,
+    rng: random.Random | None = None,
 ) -> SQLiteMeivaHarnessSaver:
     return SQLiteMeivaHarnessSaver(
         SQLiteCheckpointAccess(
@@ -96,7 +98,8 @@ def _saver(
             partial(_write, database),
             _require_write_transaction,
             settle,
-        )
+        ),
+        rng=random.Random(0) if rng is None else rng,  # noqa: S311 — deterministic test seed
     )
 
 
@@ -366,3 +369,17 @@ async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: P
     saved = await cold.aget_tuple(committed)
     assert saved is not None
     assert saved.pending_writes == [("start", "branch:to:claim", None)]
+
+
+def test_get_next_version_uses_injected_rng(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    first = _saver(database, rng=random.Random(42))  # noqa: S311 — deterministic test seed
+    second = _saver(database, rng=random.Random(42))  # noqa: S311 — deterministic test seed
+    other = _saver(database, rng=random.Random(43))  # noqa: S311 — deterministic test seed
+    v1 = first.get_next_version(None, None)
+    v2 = second.get_next_version(None, None)
+    v3 = other.get_next_version(None, None)
+    assert v1 == v2
+    assert v1 != v3
+    assert v1.startswith(f"{1:032}.")
+    assert first.get_next_version(v1, None).startswith(f"{2:032}.")

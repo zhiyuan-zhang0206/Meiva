@@ -60,6 +60,7 @@ async def test_run_serves_until_stopped_then_joins_its_watchdog(cancel: bool) ->
             helper=PermissionsHelperClient(d / "unserved-helper.sock"),
             clock=system_clock(),
             home=d,
+            swiftc=None,
             config=computer_use_config(),
         )
     )
