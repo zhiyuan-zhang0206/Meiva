@@ -35,6 +35,18 @@ _JSONRPC_METHOD_NOT_FOUND = -32601
 _JSONRPC_INVALID_PARAMS = -32602
 _JSONRPC_INTERNAL_ERROR = -32603
 
+_TOOL_KEY_ALIASES: dict[str, str] = {
+    "input_schema": "inputSchema",
+    "output_schema": "outputSchema",
+}
+_CALL_RESULT_KEY_ALIASES: dict[str, str] = {
+    "is_error": "isError",
+    "structured_content": "structuredContent",
+}
+_CONTENT_BLOCK_KEY_ALIASES: dict[str, str] = {
+    "mime_type": "mimeType",
+}
+
 
 class NotDeliveredError(Exception):
     pass
@@ -52,8 +64,38 @@ def is_transport_error(exc: BaseException) -> bool:
     return isinstance(exc, OSError) and getattr(exc, "errno", None) in _TRANSPORT_ERRNOS
 
 
-def _is_object_list_of_dicts(value: object) -> bool:
-    return is_object_list(value) and all(is_object_dict(item) for item in value)
+def _rename_keys(obj: dict[str, object], aliases: Mapping[str, str]) -> dict[str, object]:
+    normalized = dict(obj)
+    for snake, camel in aliases.items():
+        if snake in normalized:
+            value = normalized.pop(snake)
+            _ = normalized.setdefault(camel, value)
+    return normalized
+
+
+def _normalize_tool(tool: dict[str, object]) -> dict[str, object]:
+    normalized = _rename_keys(tool, _TOOL_KEY_ALIASES)
+    if not is_object_dict(normalized.get("inputSchema")):
+        normalized["inputSchema"] = {"type": "object"}
+    return normalized
+
+
+def _normalize_content_block(block: object) -> object:
+    if not is_object_dict(block):
+        return block
+    normalized = _rename_keys(block, _CONTENT_BLOCK_KEY_ALIASES)
+    resource = normalized.get("resource")
+    if is_object_dict(resource):
+        normalized["resource"] = _rename_keys(resource, _CONTENT_BLOCK_KEY_ALIASES)
+    return normalized
+
+
+def _normalize_tool_result(result: dict[str, object]) -> dict[str, object]:
+    normalized = _rename_keys(result, _CALL_RESULT_KEY_ALIASES)
+    content = normalized.get("content")
+    if is_object_list(content):
+        normalized["content"] = [_normalize_content_block(block) for block in content]
+    return normalized
 
 
 def _decode_response_object(line: bytes) -> dict[str, object]:
@@ -232,13 +274,22 @@ async def _handle_tools_list(
         tools = await link.request({"method": "list_tools"})
     except Exception as exc:
         return _jsonrpc_error(req_id, _JSONRPC_INTERNAL_ERROR, str(exc))
-    if not _is_object_list_of_dicts(tools):
+    if not is_object_list(tools):
         return _jsonrpc_error(
             req_id,
             _JSONRPC_INTERNAL_ERROR,
             f"the {server_name} daemon answered list_tools with something other than a list",
         )
-    return _jsonrpc_result(req_id, {"tools": tools})
+    normalized_tools: list[dict[str, object]] = []
+    for tool in tools:
+        if not is_object_dict(tool):
+            return _jsonrpc_error(
+                req_id,
+                _JSONRPC_INTERNAL_ERROR,
+                f"the {server_name} daemon answered list_tools with something other than a list",
+            )
+        normalized_tools.append(_normalize_tool(tool))
+    return _jsonrpc_result(req_id, {"tools": normalized_tools})
 
 
 async def _handle_tools_call(
@@ -268,7 +319,7 @@ async def _handle_tools_call(
             _JSONRPC_INTERNAL_ERROR,
             f"the {server_name} daemon answered call_tool with something other than an object",
         )
-    return _jsonrpc_result(req_id, result)
+    return _jsonrpc_result(req_id, _normalize_tool_result(result))
 
 
 async def handle_jsonrpc_line(
