@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import os
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -68,11 +70,32 @@ async def _no_schedule(_agents: Sequence[UUID]) -> dict[UUID, tuple[()]]:
     return {}
 
 
-def _open_fd_count() -> int:
-    for candidate in (Path("/proc/self/fd"), Path("/dev/fd")):
-        if candidate.is_dir():
-            return max(0, sum(1 for _ in candidate.iterdir()) - 1)
-    raise AssertionError("platform exposes no open-FD directory")
+def _open_fd_count_under(root: Path) -> int:
+    prefix = f"{root.resolve()}{os.sep}"
+    proc_fd = Path("/proc/self/fd")
+    if proc_fd.is_dir():
+        count = 0
+        for entry in proc_fd.iterdir():
+            try:
+                target = str(entry.readlink())
+            except OSError:
+                continue
+            if target.startswith(prefix):
+                count += 1
+        return count
+    f_getpath = getattr(fcntl, "F_GETPATH", None)
+    if not isinstance(f_getpath, int):
+        raise TypeError("platform exposes no open-FD path inspection")
+    count = 0
+    for entry in Path("/dev/fd").iterdir():
+        try:
+            raw = fcntl.fcntl(int(entry.name), f_getpath, bytes(1024))
+        except (OSError, ValueError):
+            continue
+        target = raw.split(b"\0", 1)[0].decode("utf-8", errors="surrogateescape")
+        if target.startswith(prefix):
+            count += 1
+    return count
 
 
 def _uid(idx: int) -> UUID:
@@ -471,14 +494,13 @@ def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_o
     for db in dbs:
         AGENT_DB.ensure(db, darwin=False, timeout_s=5.0)
 
-    baseline_fd = _open_fd_count()
     peak_live = 0
-    peak_fd_delta = 0
+    peak_db_fds = 0
     sample_lock = Lock()
     start = Barrier(40, timeout=10.0)
 
     def write_agent(idx: int) -> None:
-        nonlocal peak_live, peak_fd_delta
+        nonlocal peak_live, peak_db_fds
         db = dbs[idx]
         _ = start.wait()
         for seq in range(3):
@@ -490,23 +512,23 @@ def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_o
                 with sample_lock:
                     live = pool._checked_out + len(pool._idle)
                     peak_live = max(peak_live, live)
-                    peak_fd_delta = max(peak_fd_delta, _open_fd_count() - baseline_fd)
+                    peak_db_fds = max(peak_db_fds, _open_fd_count_under(tmp_path))
 
     try:
         with ThreadPoolExecutor(40) as executor:
             for fut in [executor.submit(write_agent, i) for i in range(40)]:
                 fut.result()
         assert peak_live <= 8, f"pool exceeded max_connections=8: peak_live={peak_live}"
-        # Each SQLite WAL handle opens up to 3 FDs (.db, -wal, -shm); allow small thread slack.
-        assert peak_fd_delta <= 8 * 3 + 4, (
-            f"FD delta during 40-agent burst exceeded max_connections=8 bound: {peak_fd_delta}"
+        # Each SQLite WAL handle opens up to 3 FDs (.db, -wal, -shm).
+        assert peak_db_fds <= 8 * 3, (
+            f"open DB FDs during 40-agent burst exceeded max_connections=8 bound: {peak_db_fds}"
         )
         assert len(pool._idle) == 8
     finally:
         pool.close()
     assert len(pool._idle) == 0
     assert pool._checked_out == 0
-    assert _open_fd_count() - baseline_fd == 0
+    assert _open_fd_count_under(tmp_path) == 0
 
 
 def test_host_local_writes_low_pool_limit_has_no_busy_or_fd_leak(tmp_path: Path) -> None:
@@ -546,7 +568,6 @@ def test_host_local_writes_low_pool_limit_has_no_busy_or_fd_leak(tmp_path: Path)
         CommitGate(),
         write_pool_max_connections=4,
     )
-    baseline_fd = _open_fd_count()
     writes = HostLocalWrites(node, lambda _p, _a: True, _NoWake())
     try:
 
@@ -568,4 +589,4 @@ def test_host_local_writes_low_pool_limit_has_no_busy_or_fd_leak(tmp_path: Path)
         assert len(writes._agent_write_pool._idle) == 4
     finally:
         writes.close()
-    assert _open_fd_count() - baseline_fd == 0
+    assert _open_fd_count_under(home) == 0
