@@ -1,13 +1,96 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Protocol, cast
 
 import pytest
 
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
-M = load_skill_script(
-    "coordination", "meiva-chatroom", "tests", "chatroom_modules.py"
+
+class _Entry(Protocol):
+    seq: int
+    body: str
+
+
+class _Wake(Protocol):
+    target: str
+    entries: tuple[_Entry, ...]
+
+
+class _RoomState(Protocol):
+    seq: int
+    cursors: dict[str, int]
+
+
+class _PostRequest(Protocol):
+    pass
+
+
+class _PostRequestFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        sender: str,
+        label: str | None,
+        mentions: tuple[str, ...],
+        mention_all: bool,
+        body: str,
+        ts: str,
+        caller: str | None,
+    ) -> _PostRequest: ...
+
+
+class _StateModule(Protocol):
+    PostRequest: _PostRequestFactory
+
+    def new_state(
+        self,
+        *,
+        title: str,
+        host_agent: str,
+        host_machine: str,
+        host_label: str,
+        members: dict[str, str],
+    ) -> _RoomState: ...
+
+    def with_member(
+        self, state: _RoomState, agent_id: str, label: str, *, from_start: bool
+    ) -> _RoomState: ...
+
+    def plan_post(
+        self, state: _RoomState, request: _PostRequest
+    ) -> tuple[_RoomState, _Entry, tuple[_Wake, ...]]: ...
+
+    def with_acks(self, state: _RoomState, acks: dict[str, int]) -> _RoomState: ...
+
+
+class _RenderModule(Protocol):
+    def render_entry(self, entry: _Entry) -> str: ...
+
+
+class _SerialModule(Protocol):
+    def dump_state(self, state: _RoomState) -> str: ...
+    def load_state(self, text: str) -> _RoomState: ...
+
+
+class _FenceModule(Protocol):
+    def close_open_fence(self, body: str) -> str: ...
+
+
+class _ChatroomModules(Protocol):
+    state: _StateModule
+    render: _RenderModule
+    serial: _SerialModule
+    fence: _FenceModule
+
+
+class _ChatroomLoader(Protocol):
+    def load_chatroom_modules(self) -> _ChatroomModules: ...
+
+
+M = cast(
+    _ChatroomLoader,
+    load_skill_script("coordination", "meiva-chatroom", "tests", "chatroom_modules.py"),
 ).load_chatroom_modules()
 cs = M.state
 cr = M.render
@@ -16,7 +99,7 @@ fence = M.fence
 TS = "2026-11-25 13:45"
 
 
-def _room() -> Any:
+def _room() -> _RoomState:
     return cs.new_state(
         title="exampleproj",
         host_agent="00000000-0000-7000-8000-000000006942",
@@ -31,13 +114,13 @@ def _room() -> Any:
 
 
 def _post(
-    state: Any,
+    state: _RoomState,
     sender: str,
     *mentions: str,
     all_: bool = False,
     body: str = "hi",
     caller: str | None = None,
-) -> Any:
+) -> tuple[_RoomState, _Entry, tuple[_Wake, ...]]:
     request = cs.PostRequest(
         sender=sender,
         label=None,

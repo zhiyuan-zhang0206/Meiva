@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
@@ -90,5 +89,5 @@ def install_code_surface(catalog: ModelCatalog, authority: SettingValues) -> Non
 # meiva:note
 # A copy of `authority` whose setting values carry `fields` (setting name to value): the
 # configuration an SDK process would have booted with, without touching the process settings.
-def authority_with(authority: SettingValues, **fields: Any) -> SettingValues:
+def authority_with(authority: SettingValues, **fields: object) -> SettingValues:
     return authority.with_fields(**fields)

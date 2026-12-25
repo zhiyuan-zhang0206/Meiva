@@ -10,12 +10,14 @@ from __future__ import annotations
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, overload
+from typing import overload
 from uuid import UUID
 
 import loguru
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_mapping
 from base.log import add_sink, logger
 
 __all__ = [
@@ -44,23 +46,31 @@ class CapturedEvent:
     level: str
     source: str
     agent_id: UUID | None
-    attributes: dict[str, Any] = field(default_factory=dict[str, Any])
+    attributes: dict[str, object] = field(default_factory=dict[str, object])
 
 
 def _captured(record: loguru.Record) -> CapturedEvent:
-    extra = record["extra"]
+    extra = object_mapping(record["extra"])
+    event_name = extra["event"]
+    category = extra["event_category"]
+    source = extra["event_source"]
+    attributes = extra["event_attributes"]
+    assert isinstance(event_name, str)
+    assert isinstance(category, str)
+    assert isinstance(source, str)
+    assert is_object_dict(attributes)
     agent_id = extra.get("agent_id")
     return CapturedEvent(
-        event_name=extra["event"],
-        category=extra["event_category"],
+        event_name=event_name,
+        category=category,
         level=_LEVELS[record["level"].name],
-        source=extra["event_source"],
+        source=source,
         agent_id=UUID(str(agent_id)) if agent_id not in (None, "-") else None,
-        attributes=dict(extra["event_attributes"]),
+        attributes=dict(attributes),
     )
 
 
-class FollowedAttributes(Sequence[dict[str, Any]]):
+class FollowedAttributes(Sequence[dict[str, object]]):
     """The attributes of the events with one name, read from the capture at each use: it compares
     and indexes like a list that follows what the code under test emits."""
 
@@ -68,14 +78,14 @@ class FollowedAttributes(Sequence[dict[str, Any]]):
         self._events = events
         self._event_name = event_name
 
-    def _read(self) -> list[dict[str, Any]]:
+    def _read(self) -> list[dict[str, object]]:
         return self._events.attributes(self._event_name)
 
     @overload
-    def __getitem__(self, index: int) -> dict[str, Any]: ...
+    def __getitem__(self, index: int) -> dict[str, object]: ...
     @overload
-    def __getitem__(self, index: slice) -> list[dict[str, Any]]: ...
-    def __getitem__(self, index: int | slice) -> dict[str, Any] | list[dict[str, Any]]:
+    def __getitem__(self, index: slice) -> list[dict[str, object]]: ...
+    def __getitem__(self, index: int | slice) -> dict[str, object] | list[dict[str, object]]:
         return self._read()[index]
 
     def __len__(self) -> int:
@@ -107,7 +117,7 @@ class EmittedEvents:
         """The events with this name, in emit order."""
         return [event for event in self._captured if event.event_name == event_name]
 
-    def attributes(self, event_name: str) -> list[dict[str, Any]]:
+    def attributes(self, event_name: str) -> list[dict[str, object]]:
         """The `attributes` of every event with this name, in emit order."""
         return [event.attributes for event in self.named(event_name)]
 

@@ -397,15 +397,6 @@ reportUnusedCallResult = "warning"
 # generator and this region go when the last prefix leaves that file, that is when reportAny is a global error.
 # BEGIN GENERATED pyright tests environments (scripts/codegen/gen_pyright_test_environments.py; edit nothing between the markers)
 [[tool.pyright.executionEnvironments]]
-root = "base/agents/messages/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/prompt/recall/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/prompt/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/host/env/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -442,25 +433,7 @@ root = "base/lm/harness/session/transcript/tests"
 root = "base/lm/harness/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/telemetry/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva/mcps/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/memory/skills/scripts/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/memory/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/coordination/meiva-chatroom/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/platform/meiva-self-evolution/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/daemon/schedules/tests"
