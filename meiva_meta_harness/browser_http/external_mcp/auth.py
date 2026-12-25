@@ -365,7 +365,7 @@ class McpAuthService:
                 client_id or "<missing>",
             )
             return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
-        _log.warning(
+        _log.info(
             "External MCP OAuth grant issued (authorization_code) for client %s scope %s",
             client_id,
             scope,
@@ -401,7 +401,7 @@ class McpAuthService:
             )
             return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
         self.store.revoke_token(token_hash=refresh_hash)
-        _log.warning(
+        _log.info(
             "External MCP OAuth grant issued (refresh_token) for client %s scope %s",
             token_client_id,
             scope,

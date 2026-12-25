@@ -4,6 +4,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -551,7 +552,10 @@ def _assert_token_only_consent_html(
     )
 
 
-async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
+async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="meiva_meta_harness.browser_http.external_mcp.auth")
     app, now_box, _backend = make_unit_app()
     async with httpx.AsyncClient(
         base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
@@ -625,6 +629,7 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
             follow_redirects=False,
         )
         code = parse_qs(urlparse(ok.headers["location"]).query)["code"][0]
+        caplog.clear()
         tok = await client.post(
             "/oauth/token",
             data={
@@ -637,6 +642,9 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
             },
         )
         assert tok.status_code == 200
+        assert _log_levels(caplog, "External MCP OAuth grant issued (authorization_code)") == [
+            logging.INFO
+        ]
         tok_json = OBJ.validate_python(tok.json())
         access = str(tok_json["access_token"])
         refresh = str(tok_json["refresh_token"])
@@ -654,7 +662,37 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
         assert agents["isError"] is False
 
         now_box[0] = now_box[0] + timedelta(minutes=5)
+        caplog.clear()
         await _assert_refresh_token_rotation(client, client_id, refresh, access, resource_uri)
+        assert _log_levels(caplog, "External MCP OAuth grant issued (refresh_token)") == [
+            logging.INFO
+        ]
+
+
+def _log_levels(caplog: pytest.LogCaptureFixture, needle: str) -> list[int]:
+    return [rec.levelno for rec in caplog.records if needle in rec.getMessage()]
+
+
+async def test_oauth_invalid_refresh_token_logs_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="meiva_meta_harness.browser_http.external_mcp.auth")
+    app, _now_box, _backend = make_unit_app()
+    async with httpx.AsyncClient(
+        base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        bad_refresh = await client.post(
+            "/oauth/token",
+            json={
+                "grant_type": "refresh_token",
+                "refresh_token": "invalid-fixture-refresh",
+                "resource": "https://net.ts.net/mcp",
+            },
+        )
+    assert bad_refresh.status_code == 400
+    assert _log_levels(caplog, "External MCP OAuth exchange rejected (invalid_refresh_grant)") == [
+        logging.WARNING
+    ]
 
 
 async def test_registration_is_refused_while_too_many_clients_wait() -> None:
