@@ -114,6 +114,7 @@ async def _walk_the_pages(walk: _Walk) -> None:
     ):
         _ = await walk("GET", template)
     _ = await walk("GET", entry.STATUS_USAGE, params={"hours": "24"})
+    _ = await walk("POST", entry.STATUS_BALANCES_REFRESH)
     _ = await walk("GET", entry.AGENT_FILE_MEDIA, 404, params={"path": "absent"})
     page = {"Origin": walk.origin, "X-Meiva-Browser-Origin": walk.origin}
     _ = await walk("POST", entry.AUTH_LOGIN, headers=page)
@@ -286,6 +287,7 @@ async def _walk_the_control_socket(walk: _Walk) -> None:
         "/create-agent-options",
         "/notifications",
         "/balances",
+        "/balances/refresh",
     ):
         _ = await ask(path, {})
     for path in ("/timeline", "/activity", "/questions", "/steps", "/commands"):

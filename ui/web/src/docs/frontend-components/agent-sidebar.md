@@ -71,7 +71,11 @@ with a turn that started or ended inside the window. It is a windowed count, **n
 live `active` liveness (see the [canonical liveness vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#agent-liveness-and-descendant-vocabulary)). The cards distinguish an
 observed zero from a missing metric. **Balances** reads `/api/status/balances`
 when the popover opens, when the window gets focus again, and when the Agent list stream says that a
-Host stored a new reading. The Host reads stored local balance
+Host stored a new reading. Opening or polling within thirty minutes returns cached readings without
+triggering external provider probes; a manual refresh button (`POST /api/status/balances/refresh`) in
+the **Balances** header lets the user request a refresh on demand, still guarded by backend
+singleflight, a one-minute manual cooldown, and any active upstream rate-limit cooldown. The Host
+reads stored local balance
 samples and pulls the enrolled Hosts' samples on demand using the Fleet's Pure
 Pull deadline. Cards name the provider, never the reporting Host. When several accounts use the
 same provider, configured aliases appear in the titles and generated account

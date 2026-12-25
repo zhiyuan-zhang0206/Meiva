@@ -425,6 +425,17 @@ USER_BALANCES = OperationBinding(
         local_path="/balances",
     ),
 )
+USER_BALANCES_REFRESH = OperationBinding(
+    key="user_balances_refresh",
+    family="user",
+    description="Request a cooldown-guarded refresh of the cluster subscription balances.",
+    user=user_binding(
+        UserEmpty,
+        call=UserOperations.user_balances_refresh,
+        placement="local",
+        local_path="/balances/refresh",
+    ),
+)
 USER_USAGE = OperationBinding(
     key="user_usage",
     family="user",
@@ -468,5 +479,6 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_SCHEDULE_RUNS,
     USER_SCHEDULE_LOGS,
     USER_BALANCES,
+    USER_BALANCES_REFRESH,
     USER_USAGE,
 )

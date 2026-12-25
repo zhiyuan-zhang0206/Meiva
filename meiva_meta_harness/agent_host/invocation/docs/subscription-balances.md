@@ -52,11 +52,12 @@ switching a login whose official client cannot identify the account.
   If the SDK's existing initialization response supplies an account email,
   the adapter uses it to derive the key. A newly initialized SDK session can
   report a changed login. A merged reading keeps the older observation time.
-  A requested reading runs `claude auth status --json`, at most once in five
+  A requested reading runs `claude auth status --json`, at most once in thirty
   minutes, so that the stored reading stays tied to the current login.
-  A confirmed sign-out discards the stored Claude reading; a signed-in login
-  that reports an email discards readings stored under any other account key,
-  including a configured alias. An unknown login state changes nothing.
+  An unknown login state or missing email changes nothing and cools down for
+  five minutes. A confirmed sign-out discards the stored Claude reading; a
+  signed-in login that reports an email discards readings stored under any other
+  account key, including a configured alias.
 
 Meiva derives account keys before persisting or sharing a reading. The probes
 use the official CLI and SDK and leave login credentials in those clients'
@@ -65,13 +66,25 @@ ownership; the Codex probe only reads identity claims from the stored login.
 ## Reading
 
 A browser snapshot returns the stored readings at once and then, in the
-background, refreshes each account whose reading is five minutes old or
-missing. It asks one Host logged into that account, chosen at random, and the
-next one if that Host cannot be reached or cannot read it. Accounts are matched
-by the key each Host already knows; a changed login is found when that Host is
-asked. A second request for the same account joins the probe in flight.
+background, refreshes each account whose reading is thirty minutes old or
+missing (and whose account-level cooldown has expired). For Codex, when the
+stored login identity in `~/.codex/auth.json` matches a recent local reading,
+the Host short-circuits without spawning `codex app-server`. For Claude, which
+has no balance endpoint, a successful login check is cached per account for
+thirty minutes so idle periods never rotate checks across Hosts every minute.
+It asks one Host logged into that account, chosen at random, and fails over to
+the next one only when that Host cannot be reached or cannot serve the request;
+an upstream provider error or active cooldown returns HTTP `429`, stops the
+cascade immediately, and cools down that `(provider, account)` for five minutes.
+A second request for the same account joins the probe in flight.
 
-A Host answers a request with a reading younger than five minutes without
+An explicit manual refresh (`POST /api/status/balances/refresh`) bypasses the
+thirty-minute cache window so the user can request a fresh reading on demand,
+while remaining guarded by singleflight, a one-minute minimum manual cooldown,
+and any active five-minute upstream provider cooldown. For Claude, manual
+refresh only re-checks login status when the cooldown allows.
+
+A Host answers a request with a reading younger than thirty minutes without
 probing again. A failed usage request retains the same account's previous
 reading. A provider error that may hide upstream rate limiting cools down that
 provider for five minutes. A local transport or storage failure can retry after

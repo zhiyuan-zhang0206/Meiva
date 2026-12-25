@@ -281,6 +281,7 @@ def _wire_user_access(
 ) -> None:
     user_access.host_schedules = sched_service
     user_access.balances = live_status.read_balances
+    user_access.balances_refresh = live_status.refresh_balances
     user_access.create_agent_options = create_agent_service.list_options
     user_access.create_agent = create_agent_service.create
     user_access.usage = lambda request: usage.activity.read(
@@ -905,7 +906,7 @@ def _host_status(
             peer,
             local_balances=balances.read,
             local_offers=partial(_balance_offers, balances),
-            local_refresh=balances.refresh,
+            local_refresh=balances.refresh_checked,
             harnesses=tuple(map(Harness, config.available_harnesses())),
         )
     )
@@ -916,5 +917,5 @@ def _host_status(
         bound,
         balances.read,
         partial(_balance_offers, balances),
-        balances.refresh,
+        balances.refresh_checked,
     )

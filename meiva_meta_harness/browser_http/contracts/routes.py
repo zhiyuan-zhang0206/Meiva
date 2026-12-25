@@ -51,6 +51,7 @@ ATTENTION_FOCUS = f"{API}/attention/focus"
 
 STATUS_USAGE = f"{API}/status/usage"
 STATUS_BALANCES = f"{API}/status/balances"
+STATUS_BALANCES_REFRESH = f"{STATUS_BALANCES}/refresh"
 
 SCHEDULES = f"{API}/schedules"
 SCHEDULES_ITEM = f"{SCHEDULES}/item"
@@ -105,6 +106,7 @@ BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", ATTENTION_FOCUS),
     ("GET", STATUS_USAGE),
     ("GET", STATUS_BALANCES),
+    ("POST", STATUS_BALANCES_REFRESH),
     ("GET", SCHEDULES),
     ("GET", SCHEDULES_ITEM),
     ("POST", SCHEDULES_START),

@@ -52,6 +52,7 @@ the calling session's Agent and binds it to that session.
 | `user_attachment` | user | user | user HTTP `POST /host-local/user-scoped` (action `attachment`) | scoped | user HTTP: `UserAttachmentRequest` -> `JSONAnswer` | Stage, read, discard or chat-send one Agent attachment. |
 | `user_attention_focus` | user | user | user HTTP `POST /host-local/attention-focus` | local | user HTTP: `AttentionFocusIn` -> `JSONAnswer` | Record which Agent the user's browser tab is showing. |
 | `user_balances` | user | user | user HTTP `POST /host-local/balances` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | Read the cluster subscription balance snapshot. |
+| `user_balances_refresh` | user | user | user HTTP `POST /host-local/balances/refresh` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | Request a cooldown-guarded refresh of the cluster subscription balances. |
 | `user_clear_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `clear_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Clear one Agent's manual unread mark. |
 | `user_create_agent` | user | user | user HTTP `POST /host-local/create-agent` | local | user HTTP: `CreateAgentSubmission` -> `JSONAnswer` | Create a new top-level user Agent on the chosen host. |
 | `user_create_agent_options` | user | user | user HTTP `POST /host-local/create-agent-options` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List enrolled hosts with launchable harnesses, models, and effort options. |

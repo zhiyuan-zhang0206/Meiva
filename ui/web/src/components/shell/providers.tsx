@@ -57,8 +57,9 @@ export function createQueryClient(): QueryClient {
             // A 401 is not transient; retrying amplifies it into a poll storm.
             if (error.status === 401) return false;
             // Other 4xx answers are deterministic too — a retry re-hits the
-            // same answer once per poll cadence. Only 408/429 ask for one.
-            if (error.status < 500 && error.status !== 408 && error.status !== 429) {
+            // same answer once per poll cadence. Only 408 asks for one;
+            // retrying 429 amplifies rate-limit load.
+            if (error.status < 500 && error.status !== 408) {
               return false;
             }
           }

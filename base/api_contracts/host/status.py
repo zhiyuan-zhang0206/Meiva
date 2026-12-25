@@ -76,7 +76,14 @@ class LiveHostUsage(BaseModel):
 type SubscriptionProvider = Literal["codex", "claude", "antigravity"]
 type SubscriptionAccountID = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
 SUBSCRIPTION_ACCOUNT_KEY_PREFIXES = ("id-", "host-")
-SUBSCRIPTION_PROBE_REFRESH_AGE = timedelta(minutes=5)
+SUBSCRIPTION_PROBE_REFRESH_AGE = timedelta(minutes=30)
+SUBSCRIPTION_PROVIDER_COOLDOWN = timedelta(minutes=5)
+SUBSCRIPTION_MANUAL_REFRESH_COOLDOWN = timedelta(minutes=1)
+SUBSCRIPTION_LOCAL_RETRY_DELAY = timedelta(minutes=1)
+
+
+class BalanceRateLimitedError(Exception):
+    """Upstream rejected a balance probe or the account is cooling down."""
 
 
 def subscription_account_key(value: str, *, kind: Literal["email", "user", "host"]) -> str:

@@ -132,6 +132,7 @@ class UserAccess:
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     host_schedules: UserHostSchedules | None = None
     balances: Callable[[], Awaitable[JSONAnswer]] | None = None
+    balances_refresh: Callable[[], Awaitable[JSONAnswer]] | None = None
     usage: Callable[[HostUsageRequest], Awaitable[JSONAnswer]] | None = None
     create_agent_options: Callable[[], Awaitable[JSONAnswer]] | None = None
     create_agent: Callable[[CreateAgentSubmission], Awaitable[JSONAnswer]] | None = None
@@ -398,6 +399,13 @@ class UserCapability:
             raise _missing("balances")
         return await balances()
 
+    async def balances_refresh(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
+        del caller
+        refresh = self._access.balances_refresh
+        if refresh is None:
+            raise _missing("balances/refresh")
+        return await refresh()
+
     async def usage(self, caller: UserCaller, request: HostUsageRequest) -> JSONAnswer:
         del caller
         usage = self._access.usage
@@ -507,6 +515,9 @@ class UserOperations:
 
     async def user_balances(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
         return await self._user.balances(caller, request)
+
+    async def user_balances_refresh(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
+        return await self._user.balances_refresh(caller, request)
 
     async def user_usage(self, caller: UserCaller, request: HostUsageRequest) -> JSONAnswer:
         return await self._user.usage(caller, request)

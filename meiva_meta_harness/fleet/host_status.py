@@ -11,11 +11,13 @@ from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.status import (
+    BalanceRateLimitedError,
     SubscriptionBalance,
     SubscriptionProvider,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
     BalanceOffer,
+    LocalBalanceRefresher,
     PeerBalances,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_contracts import (
@@ -24,7 +26,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_con
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.ask import PULL_TIMEOUT_S, ask_all, ask_any, ask_owner
 from meiva_meta_harness.fleet.listener import PeerRoute
-from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
+from meiva_meta_harness.host.net.peer_exchange import (
+    PeerErrorReply,
+    PeerHTTPStatusError,
+    PeerUnconfirmedError,
+)
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 HOST_STATUS_PEER_PATH = "/host-local/status-peer"
@@ -48,6 +54,7 @@ class _RefreshRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     provider: SubscriptionProvider
+    force: bool = False
 
 
 def _error(status: int, message: str) -> _Answer:
@@ -62,7 +69,7 @@ class HostStatusPeer:
     clock: Callable[[], datetime]
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
     local_offers: Callable[[], tuple[BalanceOffer, ...]] = tuple
-    local_refresh: Callable[[SubscriptionProvider], Awaitable[bool]] | None = None
+    local_refresh: LocalBalanceRefresher | None = None
     harnesses: tuple[Harness, ...] = ()
 
     def routes(self) -> tuple[PeerRoute, ...]:
@@ -105,22 +112,42 @@ class HostStatusPeer:
         provider: SubscriptionProvider,
         probe_here: Callable[[SubscriptionProvider], Awaitable[None]],
         rng: random.Random,
+        *,
+        force: bool = False,
     ) -> None:
-        """Have one of the Hosts logged into an account read its balance, the next if it fails."""
-        request = _RefreshRequest(provider=provider).model_dump_json().encode()
+        """Have one of the Hosts logged into an account read its balance.
+
+        Tries another Host when one cannot be reached or cannot serve the request, but stops
+        immediately when a Host reports upstream rate limiting or provider cooldown (HTTP 429).
+        """
+        request = (
+            _RefreshRequest(provider=provider, force=force)
+            .model_dump_json(exclude_defaults=True)
+            .encode()
+        )
 
         async def ask(host: str) -> None:
             if host == self.node:
                 await probe_here(provider)
                 return
-            _ = await ask_owner(
-                self.exchange,
-                host,
-                _REFRESH_PATH,
-                request,
-                limit=HOST_STATUS_PACKET_LIMIT,
-                timeout=_REFRESH_TIMEOUT_S,
-            )
+            try:
+                _ = await ask_owner(
+                    self.exchange,
+                    host,
+                    _REFRESH_PATH,
+                    request,
+                    limit=HOST_STATUS_PACKET_LIMIT,
+                    timeout=_REFRESH_TIMEOUT_S,
+                )
+            except PeerUnconfirmedError as error:
+                if (
+                    isinstance(error.__cause__, PeerHTTPStatusError)
+                    and error.__cause__.status == 429
+                ):
+                    raise BalanceRateLimitedError(
+                        f"the {provider} balance probe is rate limited or cooling down"
+                    ) from error.__cause__
+                raise
 
         await ask_any(hosts, ask, rng=rng)
 
@@ -129,7 +156,13 @@ class HostStatusPeer:
             request = _RefreshRequest.model_validate_json(raw)
         except ValueError:
             return _error(400, "invalid balance refresh request")
-        if self.local_refresh is None or not await self.local_refresh(request.provider):
+        if self.local_refresh is None:
+            return _error(503, "the balance could not be read")
+        try:
+            ok = await self.local_refresh(request.provider, force=request.force)
+        except BalanceRateLimitedError:
+            return _error(429, "subscription balance probe is rate limited or cooling down")
+        if not ok:
             return _error(503, "the balance could not be read")
         return 200, b"{}", _JSON
 
