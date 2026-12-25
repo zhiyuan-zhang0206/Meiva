@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Protocol, cast
 
 import pytest
 from langchain_core.runnables import RunnableConfig
@@ -41,14 +41,44 @@ def _cwd_runtime(agent_id: int = 11) -> Runtime[MeivaContext]:
     )
 
 
+class _GraphSnapshot(Protocol):
+    values: dict[str, object]
+
+
+class _CompiledGraph(Protocol):
+    def ainvoke(
+        self,
+        input: dict[str, object],
+        config: RunnableConfig,
+        *,
+        context: MeivaContext,
+    ) -> Awaitable[dict[str, object]]: ...
+
+    def aget_state(self, config: RunnableConfig) -> Awaitable[_GraphSnapshot]: ...
+
+
+class _StateGraphBuilder(Protocol):
+    def add_node(
+        self,
+        node: str,
+        action: Callable[[BaseAgentState, Runtime[MeivaContext]], Awaitable[dict[str, object]]],
+        *,
+        input_schema: type[BaseAgentState],
+    ) -> object: ...
+
+    def add_edge(self, start_key: str, end_key: str) -> object: ...
+    def compile(self, *, checkpointer: MemorySaver) -> _CompiledGraph: ...
+
+
 @pytest.fixture
 def no_sdk_context() -> Iterator[None]:
-    held = getattr(meiva, "context", None)
+    held = cast(object, getattr(meiva, "context", None))
     process_context.unbind_context()
     try:
         yield
     finally:
         if held is not None:
+            assert isinstance(held, MeivaContext)
             process_context.bind_context(held)
 
 
@@ -66,10 +96,10 @@ async def test_after_init_initializes_each_host_workspace_without_sdk_slot(
         return await hook(state, runtime, None) or {}
 
     # LangGraph's model-schema typing omits the partial channel dictionaries used at invoke.
-    builder = cast(Any, StateGraph(state_cls, context_schema=MeivaContext))
-    builder.add_node("after_init", after_init, input_schema=state_cls)
-    builder.add_edge(START, "after_init")
-    builder.add_edge("after_init", END)
+    builder = cast(_StateGraphBuilder, StateGraph(state_cls, context_schema=MeivaContext))
+    _ = builder.add_node("after_init", after_init, input_schema=state_cls)
+    _ = builder.add_edge(START, "after_init")
+    _ = builder.add_edge("after_init", END)
     graph = builder.compile(checkpointer=MemorySaver())
     contexts = [_cwd_runtime(aid).context for aid in (11, 22)]
     configs: list[RunnableConfig] = [{"configurable": {"thread_id": str(aid)}} for aid in (11, 22)]

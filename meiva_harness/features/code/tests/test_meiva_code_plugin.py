@@ -8,7 +8,6 @@ import subprocess
 from collections.abc import Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -68,15 +67,17 @@ def make_state_with_cwd(
     from meiva_harness.features.code import agent_runtime
 
     state_cls = build_agent_state(ExtensionRegistry((("meiva_code", agent_runtime.contribute()),)))
-    kwargs: dict[str, Any] = {
+    fields: dict[str, object] = {
+        "messages": [],
+        "halted": False,
         "cwd": cwd,
         "meiva_code__last_seen_compact": last_seen_compact,
     }
     if injected is not None:
-        kwargs["meiva_code__injected_paths"] = injected
+        fields["meiva_code__injected_paths"] = injected
     if compact_version:
-        kwargs["compact"] = CompactState(version=compact_version)
-    return state_cls(messages=[], halted=False, **kwargs)
+        fields["compact"] = CompactState(version=compact_version)
+    return state_cls.model_validate(fields)
 
 
 def get_injected_context_notes(state_update: dict[str, object]) -> list[dict[str, str]]:

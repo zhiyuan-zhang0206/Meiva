@@ -4,7 +4,7 @@
 import threading
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 import pytest
 
@@ -20,9 +20,39 @@ from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
+
+class _Checkpoint(Protocol):
+    handoff_dir: str
+    expected_files: tuple[str, ...]
+    match_glob: str
+    required_count: int
+    orchestrator_id: str
+
+
+class _CheckpointFactory(Protocol):
+    def __call__(
+        self,
+        handoff_dir: str,
+        expected_files: tuple[str, ...],
+        match_glob: str,
+        required_count: int,
+        orchestrator_id: str,
+    ) -> _Checkpoint: ...
+
+
+class _GatherModule(Protocol):
+    WAKE_OPERATION_KEY: str
+    Checkpoint: _CheckpointFactory
+
+    def landed(self, checkpoint: _Checkpoint) -> list[str]: ...
+    def threshold(self, checkpoint: _Checkpoint) -> int: ...
+    def watch(self, checkpoint: _Checkpoint, interval_s: float = 3.0) -> None: ...
+
+
 _ORCHESTRATOR = "42"
-gather: Any = load_skill_script(
-    "coordination", "meiva-dynamic-workflow", "references", "gather_files.py"
+gather = cast(
+    _GatherModule,
+    load_skill_script("coordination", "meiva-dynamic-workflow", "references", "gather_files.py"),
 )
 
 
@@ -32,7 +62,7 @@ def _checkpoint(
     *,
     glob: str = "",
     required: int = 0,
-) -> Any:
+) -> _Checkpoint:
     return gather.Checkpoint(str(directory), expected, glob, required, _ORCHESTRATOR)
 
 

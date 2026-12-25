@@ -4,17 +4,70 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
-M = load_skill_script(
-    "coordination", "meiva-chatroom", "tests", "chatroom_modules.py"
+
+class _RunResult(Protocol):
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+class _RunResultFactory(Protocol):
+    def __call__(self, returncode: int, stdout: str, stderr: str) -> _RunResult: ...
+
+
+class _World(Protocol):
+    pass
+
+
+class _WorldFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        local_machine: Callable[[], str],
+        caller_id: Callable[[], str | None],
+        now: Callable[[], datetime],
+        read_stdin: Callable[[], str],
+        run_ssh: Callable[[list[str], str], _RunResult],
+        send: Callable[[str, str], None],
+    ) -> _World: ...
+
+
+class _RoomModule(Protocol):
+    RunResult: _RunResultFactory
+    World: _WorldFactory
+
+    def main(self, argv: Sequence[str], world: _World) -> int: ...
+
+
+class _ChatroomModules(Protocol):
+    room: _RoomModule
+
+
+class _ChatroomLoader(Protocol):
+    def load_chatroom_modules(self) -> _ChatroomModules: ...
+
+
+def _json_dict(raw: str) -> dict[str, object]:
+    decoded = object_of(json.loads, raw)
+    assert is_object_dict(decoded)
+    return decoded
+
+
+M = cast(
+    _ChatroomLoader,
+    load_skill_script("coordination", "meiva-chatroom", "tests", "chatroom_modules.py"),
 ).load_chatroom_modules()
 room = M.room
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -27,8 +80,8 @@ class Recorder:
         self.sent: list[tuple[str, str]] = []
         self.ssh: list[tuple[list[str], str]] = []
         self.fail_for: set[str] = set()
-        self.ssh_reply: room.RunResult | None = None
-        self.ssh_queue: list[room.RunResult] = []
+        self.ssh_reply: _RunResult | None = None
+        self.ssh_queue: list[_RunResult] = []
         self.ssh_error: Exception | None = None
         self.fake_home: Path | None = None
 
@@ -37,7 +90,7 @@ class Recorder:
             raise ConnectionError("gateway down")
         self.sent.append((agent_id, text))
 
-    def run_ssh(self, argv: list[str], stdin: str) -> room.RunResult:
+    def run_ssh(self, argv: list[str], stdin: str) -> _RunResult:
         self.ssh.append((argv, stdin))
         if self.ssh_error is not None:
             raise self.ssh_error
@@ -47,7 +100,7 @@ class Recorder:
             return self.ssh_reply
         return self.loopback(argv, stdin)
 
-    def loopback(self, argv: list[str], stdin: str) -> room.RunResult:
+    def loopback(self, argv: list[str], stdin: str) -> _RunResult:
         assert self.fake_home is not None
         env = {"PATH": os.environ["PATH"], "HOME": str(self.fake_home)}
         done = subprocess.run(  # noqa: S603 - fixed argv built in this test
@@ -63,7 +116,7 @@ class Recorder:
 
 def make_world(
     rec: Recorder, *, machine: str = "ubuntu", caller: str | None = None, stdin: str = ""
-) -> Any:
+) -> _World:
     return room.World(
         local_machine=lambda: machine,
         caller_id=lambda: caller,
@@ -75,9 +128,15 @@ def make_world(
 
 
 def run(
-    argv: list[str], rec: Recorder, capsys: pytest.CaptureFixture[str], **world: Any
+    argv: list[str],
+    rec: Recorder,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    machine: str = "ubuntu",
+    caller: str | None = None,
+    stdin: str = "",
 ) -> tuple[int, str]:
-    code = room.main(argv, make_world(rec, **world))
+    code = room.main(argv, make_world(rec, machine=machine, caller=caller, stdin=stdin))
     return code, capsys.readouterr().out
 
 
@@ -280,7 +339,9 @@ def test_concurrent_processes_append_without_losing_or_duplicating_a_message(
             text=True,
             check=True,
         )
-        return json.loads(done.stdout)["seq"]
+        seq = _json_dict(done.stdout)["seq"]
+        assert isinstance(seq, int) and not isinstance(seq, bool)
+        return seq
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         seqs = sorted(pool.map(post, range(total)))
@@ -373,8 +434,6 @@ def test_remote_room_end_to_end_through_a_loopback_ssh(
     (release_skills / "meiva-chatroom").symlink_to(SKILL_DIR)
     md = tmp_path / "ws" / "rooms" / "topic.md"
     spec = f"ubuntu:{md}"
-    client = {"machine": "macbook", "caller": "00000000-0000-7000-8000-000000000103"}
-
     code, out = run(
         [
             "init",
@@ -391,10 +450,11 @@ def test_remote_room_end_to_end_through_a_loopback_ssh(
         ],
         rec,
         capsys,
-        **client,
+        machine="macbook",
+        caller="00000000-0000-7000-8000-000000000103",
     )
     assert code == 0, out
-    assert json.loads((md.parent / ".state" / "topic.json").read_text())["host_machine"] == "ubuntu"
+    assert _json_dict((md.parent / ".state" / "topic.json").read_text())["host_machine"] == "ubuntu"
 
     code, out = run(
         [
@@ -410,9 +470,10 @@ def test_remote_room_end_to_end_through_a_loopback_ssh(
         ],
         rec,
         capsys,
-        **client,
+        machine="macbook",
+        caller="00000000-0000-7000-8000-000000000103",
     )
-    assert code == 0 and json.loads(out) == {
+    assert code == 0 and _json_dict(out) == {
         "seq": 1,
         "woke": ["00000000-0000-7000-8000-000000000101"],
         "room": spec,
@@ -425,19 +486,32 @@ def test_remote_room_end_to_end_through_a_loopback_ssh(
         and "across machines" in wake
     )
 
-    _, status = run(["status", "--room", spec], rec, capsys, **client)
+    _, status = run(
+        ["status", "--room", spec],
+        rec,
+        capsys,
+        machine="macbook",
+        caller="00000000-0000-7000-8000-000000000103",
+    )
     assert (
         "seq: 1" in status
         and "#00000000-0000-7000-8000-000000000101 Claude joined_seq=0 cursor=1" in status
     )
-    _, read = run(["read", "--room", spec, "--since", "0"], rec, capsys, **client)
+    _, read = run(
+        ["read", "--room", spec, "--since", "0"],
+        rec,
+        capsys,
+        machine="macbook",
+        caller="00000000-0000-7000-8000-000000000103",
+    )
     assert "across machines" in read
     assert (
         run(
             ["add-member", "--room", spec, "--member", "00000000-0000-7000-8000-000000008904:Grok"],
             rec,
             capsys,
-            **client,
+            machine="macbook",
+            caller="00000000-0000-7000-8000-000000000103",
         )[0]
         == 0
     )
@@ -451,8 +525,14 @@ def post_argv(md: str, sender: str, *mentions: str, text: str) -> list[str]:
 
 
 def cursors(md: Path, rec: Recorder, capsys: pytest.CaptureFixture[str]) -> dict[str, int]:
-    state = json.loads((md.parent / ".state" / f"{md.stem}.json").read_text())
-    return dict(state["cursors"])
+    state = _json_dict((md.parent / ".state" / f"{md.stem}.json").read_text())
+    raw = state["cursors"]
+    assert is_object_dict(raw)
+    result: dict[str, int] = {}
+    for key, value in raw.items():
+        assert isinstance(value, int) and not isinstance(value, bool)
+        result[key] = value
+    return result
 
 
 def test_a_failed_wake_keeps_that_targets_cursor_so_the_next_wake_resends(
@@ -472,7 +552,7 @@ def test_a_failed_wake_keeps_that_targets_cursor_so_the_next_wake_resends(
         rec,
         capsys,
     )
-    receipt = json.loads(out)
+    receipt = _json_dict(out)
     assert (
         code == 1
         and receipt["woke"] == ["00000000-0000-7000-8000-000000006942"]
@@ -542,11 +622,13 @@ def test_a_failed_ack_is_reported_without_failing_the_post(
         rec,
         capsys,
     )
-    receipt = json.loads(out)
+    receipt = _json_dict(out)
+    unacked = receipt["unacked"]
     assert (
         code == 0
         and receipt["woke"] == ["00000000-0000-7000-8000-000000000102"]
-        and "gone" in receipt["unacked"]
+        and isinstance(unacked, str)
+        and "gone" in unacked
     )
 
 

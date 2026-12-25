@@ -5,12 +5,12 @@ from __future__ import annotations
 import inspect
 import json
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Sized
 from contextlib import contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard, cast
 
 import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -18,6 +18,8 @@ from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 import meiva
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.tests.configuration import SettingValues
 from meiva.sdk_surface import install, process_context
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
@@ -143,14 +145,20 @@ _RESPONSE = {
 # meiva:note
 # A Responses endpoint on a loopback port: every POST is recorded as its parsed JSON body and
 # answered with one completed response.
+def _is_object_set(value: object) -> TypeGuard[set[object] | frozenset[object]]:
+    return isinstance(value, (set, frozenset))
+
+
 @contextmanager
-def _responses_endpoint() -> Generator[tuple[str, list[Any]]]:
-    received: list[Any] = []
+def _responses_endpoint() -> Generator[tuple[str, list[dict[str, object]]]]:
+    received: list[dict[str, object]] = []
 
     class _Reply(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             length = int(self.headers["Content-Length"])
-            received.append(json.loads(self.rfile.read(length)))
+            payload = object_of(json.loads, self.rfile.read(length))
+            assert is_object_dict(payload)
+            received.append(payload)
             body = json.dumps(_RESPONSE).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -185,11 +193,16 @@ def test_understand_wrap_forwards_effort(
         targets: list[dict[str, str | list[str]]] = [{"prompt": "p", "text": "t"}]
         assert meiva.understand(targets) == ["ok"]
         assert meiva.understand(targets, effort="high") == ["ok"]
-    assert [request["reasoning"]["effort"] for request in received] == [
+    efforts: list[object] = []
+    for request in received:
+        reasoning = request["reasoning"]
+        assert is_object_dict(reasoning)
+        efforts.append(reasoning["effort"])
+    assert efforts == [
         "max",
         "high",
     ]
-    assert inspect.signature(meiva.understand).parameters["effort"].default is None
+    assert cast(object, inspect.signature(meiva.understand).parameters["effort"].default) is None
 
 
 def test_understand_wrap_resolves_every_entry_in_a_paths_list(
@@ -246,12 +259,16 @@ def test_read_wrap_dedup_by_content_hash_across_paths(tmp_path: Path, default_ho
         assert "SHARED CONTENT" in notes[0]["content"]
         # Both paths are marked in injected_paths (the second skipped but still
         # marked so path-based check short-circuits next time)
-        injected = meiva.state_update["meiva_code__injected_paths"]
+        state_update = object_mapping(meiva.state_update)
+        injected = state_update["meiva_code__injected_paths"]
+        assert _is_object_set(injected)
         assert str(agents_wt.resolve()) in injected
         assert str(agents_main.resolve()) in injected
         # The hash set records the single hash
-        assert "meiva_code__injected_hashes" in meiva.state_update
-        assert len(meiva.state_update["meiva_code__injected_hashes"]) == 1
+        assert "meiva_code__injected_hashes" in state_update
+        hashes = state_update["meiva_code__injected_hashes"]
+        assert isinstance(hashes, Sized)
+        assert len(hashes) == 1
     finally:
         unbind_exec_turn()
 
@@ -282,6 +299,8 @@ def test_read_wrap_hash_dedup_respects_different_content(tmp_path: Path, default
         contents = {e["content"] for e in notes}
         assert "MAIN CONTENT" in contents
         assert "WORKTREE CONTENT" in contents
-        assert len(meiva.state_update["meiva_code__injected_hashes"]) == 2
+        hashes = object_mapping(meiva.state_update)["meiva_code__injected_hashes"]
+        assert isinstance(hashes, Sized)
+        assert len(hashes) == 2
     finally:
         unbind_exec_turn()
