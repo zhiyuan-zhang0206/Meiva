@@ -647,3 +647,36 @@ def test_descendant_tracker_settled_cache_memory_is_bounded(tmp_path: Path) -> N
     assert all(not hasattr(entry, "background") for entry in tracker._entries.values())
     # 50 settled entries hold only file fingerprints (~10-20 KiB), never parsers/backgrounds.
     assert current < 256 * 1024
+
+
+def test_descendant_tracker_settled_memory_slope_under_2kib(tmp_path: Path) -> None:
+    """Budget 2: N=20 -> N=200 settled descendants stays below 2 KiB/entry live memory slope."""
+    now_ts = datetime(2026, 12, 21, 11, 0, tzinfo=UTC).timestamp()
+    paths: list[tuple[str, Path]] = []
+    for index in range(200):
+        cid = f"child-slope-{index:03d}"
+        paths.append((cid, _write_transcript(tmp_path, cid, _settled_child_rows(cid, turns=40))))
+
+    _ = gc.collect()
+    tracemalloc.start()
+    try:
+        tracker = DescendantTranscriptTracker()
+        for cid, path in paths[:20]:
+            assert tracker.probe(cid, path, now=now_ts) == (False, False, ())
+        _ = gc.collect()
+        bytes_20, _ = tracemalloc.get_traced_memory()
+
+        for cid, path in paths[20:]:
+            assert tracker.probe(cid, path, now=now_ts) == (False, False, ())
+        _ = gc.collect()
+        bytes_200, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert all(not hasattr(entry, "parser") for entry in tracker._entries.values())
+    assert all(not hasattr(entry, "background") for entry in tracker._entries.values())
+    slope_bytes = (bytes_200 - bytes_20) / (200 - 20)
+    assert slope_bytes < 2048, (
+        f"settled descendant memory slope {slope_bytes:.1f} B/entry exceeded 2048 B/entry "
+        f"(N=20: {bytes_20} B, N=200: {bytes_200} B)"
+    )
