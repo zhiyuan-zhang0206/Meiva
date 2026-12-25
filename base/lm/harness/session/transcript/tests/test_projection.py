@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import tracemalloc
+
 from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from base.lm.harness.session.transcript.drafts import (
     DraftKind,
@@ -171,3 +173,16 @@ def test_what_the_projector_remembers_does_not_grow_with_the_conversation() -> N
     sizes = projector.memory_sizes()
     assert max(sizes.values()) <= 20_000, sizes
     assert sizes["calls"] <= CALLS_LIMIT and sizes["turns"] <= TURNS_LIMIT
+
+
+def test_projector_does_not_retain_last_batch_drafts_after_feed_returns() -> None:
+    projector = Projector()
+    tracemalloc.start()
+    projection = projector.feed(
+        [AgentText(key="giant", order=_order(1), turn="t1", text="Z" * (4 * 1024 * 1024))]
+    )
+    assert len(projection.drafts) == 1
+    del projection
+    cur, _peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert cur < 1024 * 1024

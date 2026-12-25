@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from pathlib import Path
 
 import zstandard
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.session.transcript.entries import Anomaly
 from base.lm.harness.session.transcript.position import Position as Position
 from base.lm.harness.session.transcript.position import RawRow as RawRow
@@ -46,6 +49,8 @@ def normalized_stamp(value: object, name: str) -> str | None:
 BLOCK_BYTES = 256 * 1024
 MAX_BLOCK_BYTES = 16 * 1024 * 1024
 _CHUNK_BYTES = 64 * 1024
+_STREAM_CHUNK_BYTES = 256 * 1024
+_LARGE_LINE_RESET_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +77,16 @@ class RecordPrefix:
     sha256: bytes
 
 
+@dataclass(frozen=True, slots=True)
+class StreamResult:
+    start: int
+    end: int
+    file_id: tuple[int, int]
+    matches_prefix: bool = False
+    last_row_span: tuple[int, int] | None = None
+    last_row_sha256: bytes = b""
+
+
 class RecordReadBudgetError(ValueError):
     pass
 
@@ -94,25 +109,44 @@ class RecordFile:
     # newline-terminated row here, where byte offsets have their meaning.
     # meiva:link base/lm/harness/docs/transcript-projection.md
     def row_at(self, offset: int) -> FileRow | None:
-        if offset < 0 or offset >= self.size():
+        if offset < 0:
             return None
-        if offset > 0 and self._read(offset - 1, offset) != b"\n":
-            return None
-        chunks: list[bytes] = []
-        at, remaining = offset, MAX_BLOCK_BYTES
-        while remaining > 0:
-            data = self._read(at, min(self.size(), at + min(_CHUNK_BYTES, remaining)))
-            if not data:
+        with self._path.open("rb") as handle:
+            size = fstat(handle.fileno()).st_size
+            if offset >= size:
                 return None
-            newline = data.find(b"\n")
-            if newline >= 0:
-                chunks.append(data[: newline + 1])
-                rows = decoded_rows(offset, b"".join(chunks))
-                return rows[0] if len(rows) == 1 and rows[0].offset == offset else None
-            chunks.append(data)
-            at += len(data)
-            remaining -= len(data)
+            if offset > 0:
+                _ = handle.seek(offset - 1)
+                if handle.read(1) != b"\n":
+                    return None
+            _ = handle.seek(offset)
+            buf = bytearray()
+            remaining = MAX_BLOCK_BYTES
+            while remaining > 0:
+                data = handle.read(min(_CHUNK_BYTES, remaining))
+                if not data:
+                    return None
+                newline = data.find(b"\n")
+                if newline >= 0:
+                    buf.extend(data[:newline])
+                    raw = _decode_line(buf)
+                    if raw is None:
+                        return None
+                    return FileRow(offset, offset + len(buf) + 1, raw)
+                buf.extend(data)
+                remaining -= len(data)
         return None
+
+    def span_matches_sha256(self, offset: int, end: int, expected: bytes) -> bool:
+        with self._path.open("rb") as handle:
+            size = fstat(handle.fileno()).st_size
+            if offset < 0 or end <= offset or end > size:
+                return False
+            if offset > 0:
+                _ = handle.seek(offset - 1)
+                if handle.read(1) != b"\n":
+                    return False
+            return _sha256_span(handle, offset, end) == expected
 
     def watch_signature(self) -> tuple[int, ...] | None:
         try:
@@ -203,20 +237,220 @@ class RecordFile:
             return None
         return RecordPrefix((stat.st_dev, stat.st_ino), end, count, digest)
 
-    def rows_after(self, start: int, *, prefix: RecordPrefix | None = None) -> Block:
+    def stream_rows_after(
+        self,
+        start: int,
+        *,
+        on_row: Callable[[FileRow], None],
+        end_limit: int | None = None,
+        max_bytes: int | None = None,
+        max_row_bytes: int | None = None,
+        prefix: RecordPrefix | None = None,
+        hash_last_row: bool = False,
+    ) -> StreamResult:
         with self._path.open("rb") as handle:
             stat = fstat(handle.fileno())
-            end = max(start, self._complete_end(handle, stat.st_size))
-            data = self._read_from(handle, start, end) if end > start else b""
+            file_id = (stat.st_dev, stat.st_ino)
+            limit = stat.st_size if end_limit is None else min(stat.st_size, end_limit)
+            if limit <= start:
+                matches_prefix = (
+                    prefix is not None
+                    and start == 0
+                    and prefix.end == 0
+                    and sha256(b"").digest() == prefix.sha256
+                )
+                return StreamResult(start, start, file_id, matches_prefix)
+            end, last_span, prefix_digest, prefix_fed = _stream_lines(
+                handle,
+                start,
+                limit,
+                on_row=on_row,
+                max_bytes=max_bytes,
+                max_row_bytes=max_row_bytes,
+                prefix=prefix,
+            )
+            last_digest = (
+                _sha256_span(handle, last_span[0], last_span[1])
+                if hash_last_row and last_span is not None
+                else b""
+            )
         matches_prefix = (
             prefix is not None
             and start == 0
-            and prefix.end <= len(data)
-            and sha256(memoryview(data)[: prefix.end]).digest() == prefix.sha256
+            and prefix.end <= end
+            and prefix_fed == prefix.end
+            and prefix_digest == prefix.sha256
         )
-        return Block(
-            start, end, decoded_rows(start, data), (stat.st_dev, stat.st_ino), matches_prefix
+        return StreamResult(start, end, file_id, matches_prefix, last_span, last_digest)
+
+    def rows_after(self, start: int, *, prefix: RecordPrefix | None = None) -> Block:
+        rows: list[FileRow] = []
+        result = self.stream_rows_after(start, on_row=rows.append, prefix=prefix)
+        return Block(result.start, result.end, tuple(rows), result.file_id, result.matches_prefix)
+
+
+def _decode_line(line: bytes | bytearray) -> Mapping[str, object] | None:
+    if not line.strip():
+        return None
+    try:
+        text = line.decode("utf-8")
+        raw = object_of(json.loads, text)
+    except (UnicodeDecodeError, RecursionError, ValueError):
+        return None
+    if not is_object_dict(raw):
+        return None
+    _ = scrub(raw)
+    return raw
+
+
+def _sha256_span(handle: BufferedReader, offset: int, end: int) -> bytes:
+    _ = handle.seek(offset)
+    digest = sha256()
+    remaining = end - offset
+    while remaining > 0:
+        chunk = handle.read(min(_CHUNK_BYTES, remaining))
+        if not chunk:
+            break
+        digest.update(chunk)
+        remaining -= len(chunk)
+    return digest.digest()
+
+
+def _check_row_budget(line_len: int, max_row_bytes: int | None) -> None:
+    if max_row_bytes is not None and line_len > max_row_bytes:
+        raise RecordReadBudgetError("A transcript row exceeds the read budget")
+
+
+def _emit_line(
+    line: bytes | bytearray,
+    start: int,
+    end: int,
+    on_row: Callable[[FileRow], None],
+) -> tuple[int, int] | None:
+    row_data = _decode_line(line)
+    if row_data is None:
+        return None
+    on_row(FileRow(start, end, row_data))
+    return (start, end)
+
+
+def _reset_pending(pending: bytearray) -> bytearray:
+    if len(pending) >= _LARGE_LINE_RESET_BYTES:
+        return bytearray()
+    pending.clear()
+    return pending
+
+
+def _emit_pending(
+    pending: bytearray,
+    line_start: int,
+    line_end: int,
+    max_row_bytes: int | None,
+    on_row: Callable[[FileRow], None],
+) -> tuple[tuple[int, int] | None, bytearray]:
+    _check_row_budget(len(pending) + 1, max_row_bytes)
+    row_data = _decode_line(pending)
+    fresh = _reset_pending(pending)
+    if row_data is None:
+        return None, fresh
+    on_row(FileRow(line_start, line_end, row_data))
+    return (line_start, line_end), fresh
+
+
+def _update_prefix(
+    update: Callable[[memoryview], object] | None,
+    prefix: RecordPrefix | None,
+    fed: int,
+    chunk: bytes,
+) -> int:
+    if update is None or prefix is None or fed >= prefix.end:
+        return fed
+    take = min(len(chunk), prefix.end - fed)
+    _ = update(memoryview(chunk)[:take])
+    return fed + take
+
+
+def _consume_chunk(
+    chunk: bytes,
+    *,
+    pending: bytearray,
+    chunk_base: int,
+    line_start: int,
+    last_line_end: int,
+    last_span: tuple[int, int] | None,
+    start: int,
+    max_bytes: int | None,
+    max_row_bytes: int | None,
+    on_row: Callable[[FileRow], None],
+) -> tuple[bytearray, int, int, tuple[int, int] | None, bool]:
+    cursor = 0
+    while (newline := chunk.find(b"\n", cursor)) >= 0:
+        line_end = chunk_base + newline + 1
+        if pending:
+            pending.extend(chunk[cursor:newline])
+            emitted, pending = _emit_pending(pending, line_start, line_end, max_row_bytes, on_row)
+        else:
+            piece = chunk[cursor:newline]
+            _check_row_budget(len(piece) + 1, max_row_bytes)
+            emitted = _emit_line(piece, line_start, line_end, on_row)
+        if emitted is not None:
+            last_span = emitted
+        last_line_end = line_end
+        cursor = newline + 1
+        line_start = line_end
+        if max_bytes is not None and last_line_end - start >= max_bytes:
+            return pending, line_start, last_line_end, last_span, True
+    next_base = chunk_base + len(chunk)
+    if max_bytes is not None and last_line_end > start and next_base - start >= max_bytes:
+        return pending, line_start, last_line_end, last_span, True
+    if cursor < len(chunk):
+        pending.extend(chunk[cursor:])
+        _check_row_budget(len(pending) + 1, max_row_bytes)
+    return pending, line_start, last_line_end, last_span, False
+
+
+def _stream_lines(
+    handle: BufferedReader,
+    start: int,
+    limit: int,
+    *,
+    on_row: Callable[[FileRow], None],
+    max_bytes: int | None,
+    max_row_bytes: int | None,
+    prefix: RecordPrefix | None,
+) -> tuple[int, tuple[int, int] | None, bytes, int]:
+    _ = handle.seek(start)
+    pending = bytearray()
+    chunk_base = line_start = last_line_end = start
+    last_span: tuple[int, int] | None = None
+    prefix_hasher = sha256() if prefix is not None and start == 0 else None
+    prefix_fed = 0
+    remaining = limit - start
+    while remaining > 0:
+        chunk = handle.read(min(_STREAM_CHUNK_BYTES, remaining))
+        if not chunk:
+            break
+        remaining -= len(chunk)
+        prefix_fed = _update_prefix(
+            prefix_hasher.update if prefix_hasher is not None else None, prefix, prefix_fed, chunk
         )
+        pending, line_start, last_line_end, last_span, stop = _consume_chunk(
+            chunk,
+            pending=pending,
+            chunk_base=chunk_base,
+            line_start=line_start,
+            last_line_end=last_line_end,
+            last_span=last_span,
+            start=start,
+            max_bytes=max_bytes,
+            max_row_bytes=max_row_bytes,
+            on_row=on_row,
+        )
+        if stop:
+            break
+        chunk_base += len(chunk)
+    prefix_digest = prefix_hasher.digest() if prefix_hasher is not None else b""
+    return last_line_end, last_span, prefix_digest, prefix_fed
 
 
 def _count_complete_rows(

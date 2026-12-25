@@ -229,7 +229,7 @@ def _append(path: Path, build: Callable[[Ledger], Sequence[Mapping[str, object]]
             return
         data = "".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines)
         with path.open("ab") as handle:
-            handle.write(data.encode())
+            _ = handle.write(data.encode())
             handle.flush()
             os.fsync(handle.fileno())
 

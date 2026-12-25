@@ -427,17 +427,6 @@ def _advance_background_rows(
     return background, last_ts
 
 
-def _read_block_at(path: Path, offset: int, bound: int) -> Block:
-    record = RecordFile(path)
-    width = min(BLOCK_BYTES, bound - offset)
-    block = record.rows_forward(offset, width)
-    if block.end == offset and bound > offset + width:
-        block = record.rows_forward(offset, min(MAX_BLOCK_BYTES, bound - offset))
-    if block.end == offset and bound - offset >= MAX_BLOCK_BYTES:
-        raise RecordReadBudgetError("An Antigravity transcript row exceeds the read limit")
-    return block
-
-
 def _before_newer_input(block: Block, through: int) -> tuple[Block, bool]:
     """Cut the block before the first input row that ends past `through`."""
     for index, row in enumerate(block.rows):
@@ -558,19 +547,23 @@ class DescendantTranscriptTracker:
             background = _new_background_state()
             last_row_ts = 0.0
         fallback = now if now is not None else last_row_ts
+        block_fallback = fallback if last_row_ts == 0.0 else last_row_ts
+
+        def on_row(row: FileRow) -> None:
+            nonlocal background, last_row_ts
+            entries = parser.entries((row,))
+            ts = _row_epoch(row.row.get("created_at"), block_fallback)
+            last_row_ts = max(last_row_ts, ts)
+            background = _step_background_row(background, row, entries, ts=ts, on_background=None)
+
         try:
-            while offset < info.st_size:
-                block = _read_block_at(path, offset, info.st_size)
-                if block.end == offset:
-                    break
-                entries = parser.entries(block.rows)
-                background, last_row_ts = _advance_background_rows(
-                    background,
-                    block.rows,
-                    entries,
-                    fallback_ts=fallback if last_row_ts == 0.0 else last_row_ts,
-                )
-                offset = block.end
+            result = RecordFile(path).stream_rows_after(
+                offset,
+                on_row=on_row,
+                end_limit=info.st_size,
+                max_row_bytes=MAX_BLOCK_BYTES,
+            )
+            offset = result.end
         except (OSError, RecordReadBudgetError, ValueError) as error:
             _log.debug(
                 "Descendant transcript scan failed for %s (%s)", cascade_id, type(error).__name__
@@ -768,7 +761,15 @@ class AntigravityRecord:
         if self._replaced(before):
             self.reset()
         bound = before.st_size
-        block = _read_block_at(self.path, self.offset, bound)
+        rows: list[FileRow] = []
+        streamed = RecordFile(self.path).stream_rows_after(
+            self.offset,
+            on_row=rows.append,
+            end_limit=bound,
+            max_bytes=BLOCK_BYTES,
+            max_row_bytes=MAX_BLOCK_BYTES,
+        )
+        block = Block(self.offset, streamed.end, tuple(rows), streamed.file_id)
         block, deferred = _before_newer_input(block, inputs.through)
         anchor = _anchor(self.path, block.end)
         if _changed(before, self.path.stat()):

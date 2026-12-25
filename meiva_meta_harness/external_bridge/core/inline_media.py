@@ -10,7 +10,7 @@ import stat as stat_mod
 from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
-from typing import Literal
+from typing import BinaryIO, Literal
 
 from base.api_contracts.runtime_event import ImageDimensions
 from base.host.boundary.image_probe import verified_image_dimensions
@@ -18,6 +18,7 @@ from base.host.boundary.image_probe import verified_image_dimensions
 _log = logging.getLogger(__name__)
 ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
 MAX_SOURCE_IMAGE_BYTES = 16 * 1024 * 1024
+_READ_CHUNK_BYTES = 64 * 1024
 # Keep inline user-image data URIs well below the browser SSE MAX_FRAME_BYTES (256 KiB).
 MAX_SSE_IMAGE_B64_BYTES = 220 * 1024
 MAX_INLINE_MESSAGE_BYTES = 160 * 1024
@@ -38,6 +39,21 @@ def inline_image_budgets(entry_count: int, *, text_bytes: int) -> tuple[int, int
     max_raw = min(MAX_INLINE_MESSAGE_BYTES, max(0, (MAX_SSE_IMAGE_B64_BYTES - text_bytes) * 3 // 4))
     per_image = max(MIN_INLINE_IMAGE_BYTES, max_raw // entry_count)
     return max_raw, per_image
+
+
+def _read_bounded(stream: BinaryIO, max_bytes: int) -> bytes | None:
+    chunks: list[bytes] = []
+    total = 0
+    limit = max_bytes + 1
+    while total < limit:
+        chunk = stream.read(min(_READ_CHUNK_BYTES, limit - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > max_bytes:
+            return None
+    return b"".join(chunks) if total > 0 else None
 
 
 def read_media_file(path: Path, *, media_root: Path | None) -> bytes | None:
@@ -62,13 +78,10 @@ def read_media_file(path: Path, *, media_root: Path | None) -> bytes | None:
             return None
         with os.fdopen(fd, "rb") as stream:
             fd = -1
-            data = stream.read(MAX_SOURCE_IMAGE_BYTES + 1)
+            return _read_bounded(stream, MAX_SOURCE_IMAGE_BYTES)
     finally:
         if fd >= 0:
             os.close(fd)
-    if not data or len(data) > MAX_SOURCE_IMAGE_BYTES:
-        return None
-    return data
 
 
 def _fit_inline_webp(raw: bytes, *, max_bytes: int) -> tuple[bytes, tuple[int, int]] | None:
