@@ -323,6 +323,35 @@ result; `--json` adds the release pointers. An `activate_failed` result can also
 mean that the reply was lost or the CLI's wait expired while `meiva-root` kept
 working. Read `meiva fleet status` and the Host's deploy-run record before acting.
 
+#### Local deploy timing and downtime metrics
+
+Each Host records local timing and downtime facts in `state/deploy-runs/` and
+`meiva-root` INFO logs without changing the `/root/v1/*` wire contract:
+
+- `state/deploy-runs/<release>.json`:
+  - `stage_timings`: `extract_s`, optional `harness_s`, optional `web_pools_s`,
+    `host_s`, optional `bridges_s`, and `total_s` (seconds, 3 decimals), written by
+    stage and preserved across activation.
+  - `timings`: executed activation phases — optional `quiesce_s`,
+    `stop_host_s`, `switch_release_s`, `start_host_s`, `start_beside_s`, optional
+    `bridges_s`, optional `prune_s`, and `total_s` (seconds, 3 decimals).
+  - `quiesce`: present when quiesce ran or `--force` was set — `forced`,
+    `drained`, and `remaining_turns`.
+  - `downtime`: single-step activation metrics (`was_stopped_before_activate`,
+    `host_downtime_s`, `service_downtime_s`, `turn_freeze_s`), plus cross-step
+    metrics when `last-stop.json` was present (`pre_activate_gap_s`,
+    `offline_window_s`, `offline_to_services_ready_s`, and optional
+    `end_to_end_turn_freeze_s`).
+- `state/deploy-runs/last-stop.json`: written atomically when `meiva stop`
+  finishes stopping the Host (`stopped_at`, optional `quiesce_started_at`,
+  `quiesce_s`, `quiesce_drained`, `quiesce_remaining_turns`, `stop_total_s`,
+  `previous_release`). Consumed by the next `meiva start` or `meiva update`
+  activation and deleted once the Host is healthy. Corrupt files or timestamps
+  in the future log a warning and are ignored without failing the operation.
+- `state/deploy-runs/last-start.json`: written best-effort by `meiva start`
+  with start phase timings and any cross-step `downtime` derived from
+  `last-stop.json`.
+
 A machine's root carries out its own update, so **the first update to a release with
 these checks is still judged by the old ones**: every service has to work, and nothing is listed as
 degraded. Accept that update by the old checks. `meiva fleet status` shows the commit

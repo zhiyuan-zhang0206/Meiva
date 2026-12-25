@@ -1,4 +1,4 @@
-exports = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "client.py", "config.py", "install.py", "lifecycle.py", "orchestrate.py", "server.py", "staging.py", "targets.py", "tests"]
+exports = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "client.py", "config.py", "deploy_metrics.py", "install.py", "lifecycle.py", "orchestrate.py", "server.py", "staging.py", "targets.py", "tests"]
 
 [uses]
 "__main__.py" = ["server.py"]
@@ -6,7 +6,7 @@ exports = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "
 "bridges.py" = ["config.py"]
 "client.py" = ["targets.py"]
 "install.py" = ["config.py"]
-"lifecycle.py" = ["bridges.py", "config.py", "staging.py"]
+"lifecycle.py" = ["bridges.py", "config.py", "deploy_metrics.py", "staging.py"]
 "orchestrate.py" = ["archive.py", "client.py", "targets.py"]
 "server.py" = ["app.py", "config.py", "lifecycle.py"]
 "staging.py" = ["bridges.py", "config.py"]

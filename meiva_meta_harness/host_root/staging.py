@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -14,19 +16,23 @@ from base.host.env.processes import ProcessHomes
 from base.native_process.loaded_commit import RELEASE_RECORD, read_release_record
 from base.paths import harness_root
 from meiva_meta_harness.host_deploy import (
+    Clock,
     DiskFreeLookup,
     GitSha,
     HostLayout,
     HostUnits,
+    Monotonic,
     SubprocessRunner,
     default_disk_free_bytes,
     effective_web_label,
+    elapsed_seconds,
     ensure_disk_headroom,
     ensure_shared_node_modules,
     ensure_web_build,
     install_unit_venv,
     install_web_output,
     read_symlink_target,
+    record_stage_timings,
     render_host_units,
     run_backend_preflight,
     run_harness_preflight,
@@ -39,6 +45,7 @@ from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
 from .bridges import discover_bridges, stage_bridge_venv
 from .config import RootConfig
 
+_log = logging.getLogger(__name__)
 _SHA_ADAPTER: TypeAdapter[str] = TypeAdapter(GitSha)
 
 HarnessStageFn = Callable[[Path, str, RootConfig, SubprocessRunner], Path | None]
@@ -279,6 +286,53 @@ def _check_not_selected(layout: HostLayout, release_id: str) -> None:
             raise ValueError(f"Cannot restage selected release: {release_id}")
 
 
+def _mark_elapsed(
+    timings: dict[str, float],
+    key: str,
+    start: float | None,
+    monotonic: Monotonic | None,
+) -> None:
+    if start is not None and monotonic is not None:
+        timings[key] = elapsed_seconds(start, monotonic())
+
+
+def _run_stage_steps(
+    *,
+    source_root: Path,
+    validated_id: str,
+    validated_sha: str,
+    include_bridges: bool,
+    config: RootConfig,
+    run_subprocess: SubprocessRunner,
+    active_steps: StageSteps,
+    monotonic: Monotonic | None,
+    stage_timings: dict[str, float],
+) -> tuple[str, ...]:
+    t_harness = monotonic() if monotonic is not None else None
+    harness_path = active_steps.stage_harness(source_root, validated_sha, config, run_subprocess)
+    if harness_path is not None:
+        _mark_elapsed(stage_timings, "harness_s", t_harness, monotonic)
+
+    t_web = monotonic() if monotonic is not None else None
+    active_steps.stage_web_pools(source_root, config, run_subprocess)
+    if _web_enabled(config):
+        _mark_elapsed(stage_timings, "web_pools_s", t_web, monotonic)
+
+    t_host = monotonic() if monotonic is not None else None
+    _ = active_steps.stage_host(source_root, validated_id, validated_sha, config, run_subprocess)
+    _mark_elapsed(stage_timings, "host_s", t_host, monotonic)
+
+    staged_bridges: tuple[str, ...] = ()
+    if include_bridges:
+        t_bridges = monotonic() if monotonic is not None else None
+        staged_bridges = active_steps.stage_bridges(
+            source_root, validated_id, validated_sha, config, run_subprocess
+        )
+        if staged_bridges:
+            _mark_elapsed(stage_timings, "bridges_s", t_bridges, monotonic)
+    return staged_bridges
+
+
 def stage_release(
     *,
     archive_path: Path,
@@ -289,6 +343,8 @@ def stage_release(
     run_subprocess: SubprocessRunner,
     steps: StageSteps | None = None,
     disk_free_bytes: DiskFreeLookup = default_disk_free_bytes,
+    monotonic: Monotonic | None = None,
+    clock: Clock | None = None,
 ) -> StageOutcome:
     """Extract and stage a release archive; always remove the extracted tree on exit."""
     validated_id = validate_release_id(release_id)
@@ -306,18 +362,38 @@ def stage_release(
     extract_dir = layout.deploy_staging_dir / f"root-stage-{validated_id}"
     shutil.rmtree(extract_dir, ignore_errors=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
+    t_total = monotonic() if monotonic is not None else None
+    stage_timings: dict[str, float] = {}
     try:
+        t_extract = monotonic() if monotonic is not None else None
         source_root = extract_release_archive(archive_path, extract_dir)
+        _mark_elapsed(stage_timings, "extract_s", t_extract, monotonic)
         _validate_archive_sha(source_root, validated_sha)
-        _ = active_steps.stage_harness(source_root, validated_sha, config, run_subprocess)
-        active_steps.stage_web_pools(source_root, config, run_subprocess)
-        _ = active_steps.stage_host(
-            source_root, validated_id, validated_sha, config, run_subprocess
+        staged_bridges = _run_stage_steps(
+            source_root=source_root,
+            validated_id=validated_id,
+            validated_sha=validated_sha,
+            include_bridges=include_bridges,
+            config=config,
+            run_subprocess=run_subprocess,
+            active_steps=active_steps,
+            monotonic=monotonic,
+            stage_timings=stage_timings,
         )
-        staged_bridges: tuple[str, ...] = ()
-        if include_bridges:
-            staged_bridges = active_steps.stage_bridges(
-                source_root, validated_id, validated_sha, config, run_subprocess
+        if t_total is not None and monotonic is not None and clock is not None:
+            stage_timings["total_s"] = elapsed_seconds(t_total, monotonic())
+            record_stage_timings(
+                layout.deploy_runs_dir / f"{validated_id}.json",
+                release_id=validated_id,
+                sha=validated_sha,
+                stage_timings=stage_timings,
+                now=clock(),
+            )
+            _log.info(
+                "stage_release complete release_id=%s sha=%s stage_timings=%s",
+                validated_id,
+                validated_sha[:10],
+                json.dumps(stage_timings, sort_keys=True),
             )
         return StageOutcome(
             release_id=validated_id,

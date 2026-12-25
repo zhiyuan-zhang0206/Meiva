@@ -12,8 +12,10 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
-from .contracts import HostLayout
-from .fs_ops import prune_releases, read_deploy_status, write_text_atomic
+from base.host.boundary.json_values import is_object_dict
+
+from .contracts import HostLayout, Monotonic
+from .fs_ops import elapsed_seconds, prune_releases, read_deploy_status, write_text_atomic
 from .shared_pools import prune_shared_pools
 
 _log = logging.getLogger(__name__)
@@ -51,8 +53,11 @@ def run_post_active_prune(
     *,
     status_path: Path,
     prune: PruneFn = prune_superseded,
+    monotonic: Monotonic | None = None,
+    total_start: float | None = None,
 ) -> None:
-    """Prune, then record what was removed in the status document."""
+    """Prune, then record what was removed (and `prune_s` when timed) in the status document."""
+    t_prune_start = monotonic() if monotonic is not None else None
     summary: dict[str, list[str]] = {}
     status = "ok"
     try:
@@ -60,9 +65,17 @@ def run_post_active_prune(
     except Exception:
         status = "failed"
         _log.warning("Post-activation prune failed for %s", release_id, exc_info=True)
+    prune_end = monotonic() if monotonic is not None else None
     try:
         doc = read_deploy_status(status_path) or {}
         doc.update(prune_pending=False, prune={"status": status, "removed": summary})
+        if t_prune_start is not None and prune_end is not None:
+            raw_timings = doc.get("timings")
+            timings: dict[str, object] = dict(raw_timings) if is_object_dict(raw_timings) else {}
+            timings["prune_s"] = elapsed_seconds(t_prune_start, prune_end)
+            if total_start is not None:
+                timings["total_s"] = elapsed_seconds(total_start, prune_end)
+            doc["timings"] = timings
         write_text_atomic(status_path, json.dumps(doc, indent=2) + "\n")
     except OSError:
         _log.warning("Could not record prune result for %s", release_id, exc_info=True)

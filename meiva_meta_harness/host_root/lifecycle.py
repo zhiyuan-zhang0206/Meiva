@@ -6,6 +6,7 @@ import logging
 import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
@@ -49,11 +50,14 @@ from meiva_meta_harness.host_deploy import (
     SubprocessRunner,
     UrlProbe,
     atomic_symlink,
+    clear_last_stop,
+    elapsed_seconds,
     find_installed,
     parse_definition,
     process_release,
     prune_superseded,
     read_deploy_status,
+    read_last_stop,
     read_symlink_target,
     remove_replaced,
     require_free_labels,
@@ -80,6 +84,12 @@ from .bridges import (
     retarget_bridge_plist,
 )
 from .config import RootConfig, RootHost, read_bearer_token
+from .deploy_metrics import (
+    DrainOutcome,
+    record_bridge_activation_metrics,
+    record_start_metrics,
+    record_stop_metrics,
+)
 from .staging import StageOutcome, StageSteps, render_release_units, stage_release
 
 _log = logging.getLogger(__name__)
@@ -308,15 +318,17 @@ def _drain_host_if_running(
     *,
     timeout_s: float,
     effects: RootEffects,
-) -> tuple[str, ...]:
+) -> DrainOutcome:
     """Have the Host end its turns. One that cannot be asked is stopped all the same, and named."""
     if timeout_s <= 0 or effects.supervisor.status(service).state is not ServiceState.RUNNING:
-        return ()
+        return DrainOutcome()
     unasked = "host: it was stopped without waiting for its turns, because it did not answer"
+    started_at = effects.clock()
+    t_quiesce = effects.monotonic()
     answering = _answering(host, service, effects)
     if answering is None:
         _log.warning("%s does not answer and is stopped without waiting", service.label)
-        return (unasked,)
+        return DrainOutcome(degraded=(unasked,))
     token = read_bearer_token(host.host_home)
     if token is None:
         raise RuntimeError("meiva.token unavailable for host quiesce")
@@ -326,13 +338,19 @@ def _drain_host_if_running(
         status, reply_raw = effects.http_post(url, body, token, timeout_s + 5.0)
     except OSError as exc:
         _log.warning("Host quiesce connection failed before stop; proceeding to stop: %s", exc)
-        return (unasked,)
+        return DrainOutcome(degraded=(unasked,))
     if status != 200:
         raise RuntimeError(f"host quiesce rejected (HTTP {status})")
     reply = HostQuiesceReply.model_validate(reply_raw)
     if not reply.ok or not reply.quiescing:
         raise RuntimeError("host did not enter quiesce")
-    return ()
+    return DrainOutcome(
+        quiesced=True,
+        started_at=started_at,
+        elapsed_s=elapsed_seconds(t_quiesce, effects.monotonic()),
+        drained=reply.drained,
+        remaining_turns=reply.running_turns,
+    )
 
 
 def _stop_order(
@@ -352,13 +370,18 @@ def stop_services(
     """Drain host if running, then stop bridges, web, sidecars, and host; root stays up."""
     stopped: list[str] = []
     degraded: list[str] = []
+    drain_outcomes: list[DrainOutcome] = []
+    t_stop_start = effects.monotonic()
+    layout = HostLayout(host.host_home)
     try:
         installed = _find_installed(host, effects)
         bridges = discover_bridges(host.agents_dir).units if req.include_bridges else ()
         for one in installed.hosts():
-            degraded += _drain_host_if_running(
+            outcome = _drain_host_if_running(
                 host, one.service, timeout_s=req.drain_timeout_s, effects=effects
             )
+            drain_outcomes.append(outcome)
+            degraded += outcome.degraded
         for service in _stop_order(installed, bridges, effects.uid):
             effects.supervisor.stop(service)
             stopped.append(service.label)
@@ -375,6 +398,14 @@ def stop_services(
             stopped_or_started=tuple(stopped),
             error=str(exc),
         )
+    record_stop_metrics(
+        node=host.node,
+        layout=layout,
+        drain_outcomes=drain_outcomes,
+        stopped_at=effects.clock(),
+        stop_total_s=elapsed_seconds(t_stop_start, effects.monotonic()),
+        previous_release=_link_name(layout.current_link),
+    )
     return RootLifecycleReply(
         node=host.node,
         ok=True,
@@ -524,6 +555,64 @@ def _made_by(release: Path, host: RootHost, effects: RootEffects) -> _Made:
     return _Made(SettingsRead(path, before, config.local_port), config, made, installed)
 
 
+def _start_units_and_bridges(
+    host: RootHost,
+    read: _Made,
+    release: Path,
+    commit: str,
+    req: RootLifecycleRequest,
+    *,
+    beside: BesideCore,
+    started: list[str],
+    timings: dict[str, float],
+    effects: RootEffects,
+) -> tuple[datetime, datetime, tuple[str, ...]]:
+    config = read.config
+    units = read.units.specs(host.agents_dir, uid=effects.uid)
+    core = units["host"].service
+    t_host = effects.monotonic()
+    _start_host(host, units["host"], commit, timeout_s=req.health_timeout_s, effects=effects)
+    read.settings.require_used_by(_answering(host, core, effects))
+    wall_host_ready = effects.clock()
+    timings["start_host_s"] = elapsed_seconds(t_host, effects.monotonic())
+    beside.expect("host", partial(_host_services_down, host, core, effects))
+    started.append(core.label)
+    t_beside = effects.monotonic()
+    for kind in _start_order(units)[1:]:
+        unit = units[kind]
+        with beside.step(kind):
+            _start_unit(unit, effects)
+            started.append(unit.service.label)
+            beside.expect(
+                kind,
+                partial(_web_down, unit.service, config.deploy.web_port, release, effects)
+                if kind == "web"
+                else partial(_not_running, kind, unit.service, effects),
+            )
+    found = discover_bridges(host.agents_dir) if req.include_bridges else DiscoveredBridges()
+    if found.units:
+        t_bridges = effects.monotonic()
+        for bridge in found.units:
+            with beside.step(bridge.label):
+                ref = ServiceRef(bridge.label, effects.uid)
+                effects.supervisor.start(ref, unit_path=bridge.plist_path)
+                started.append(bridge.label)
+                beside.expect(bridge.label, partial(_not_running, bridge.label, ref, effects))
+        timings["bridges_s"] = elapsed_seconds(t_bridges, effects.monotonic())
+    waited = beside.settle(req.web_health_timeout_s)
+    t_services_ready = effects.monotonic()
+    wall_services_ready = effects.clock()
+    timings["start_beside_s"] = elapsed_seconds(t_beside, t_services_ready)
+    serving = require_release(_host_health(host, core, effects), commit)
+    degraded = (
+        *read.units.problem_lines(),
+        *found.unreadable,
+        *waited,
+        *serving.agents_left_out(),
+    )
+    return wall_host_ready, wall_services_ready, degraded
+
+
 def start_services(
     host: RootHost,
     req: RootLifecycleRequest,
@@ -536,51 +625,36 @@ def start_services(
     started: list[str] = []
     beside = BesideCore(effects.monotonic, effects.sleep)
     layout = HostLayout(host.host_home)
+    t_start = effects.monotonic()
+    wall_started_at = effects.clock()
+    last_stop = read_last_stop(layout)
+    timings: dict[str, float] = {}
     try:
         release = _current_release(layout)
         commit = _release_commit(release)
         read = _made_by(release, host, effects)
-        config, made, installed = read.config, read.units, read.installed
-        _require_nothing_at_odds(host, config, made, installed, release=release, effects=effects)
-        harness = _harness_release(config, commit)
+        _require_nothing_at_odds(
+            host, read.config, read.units, read.installed, release=release, effects=effects
+        )
+        harness = _harness_release(read.config, commit)
         if harness is not None:
             atomic_symlink(harness.parent.parent / "current", harness)
-        made.install_launchers(layout)
-        _ = remove_replaced(installed, made, supervisor=effects.supervisor, beside=beside)
-        units = made.specs(host.agents_dir, uid=effects.uid)
-        core = units["host"].service
-        for kind in _start_order(units):
-            unit = units[kind]
-            if kind == "host":
-                _start_host(host, unit, commit, timeout_s=req.health_timeout_s, effects=effects)
-                read.settings.require_used_by(_answering(host, core, effects))
-                beside.expect("host", partial(_host_services_down, host, core, effects))
-                started.append(unit.service.label)
-                continue
-            with beside.step(kind):
-                _start_unit(unit, effects)
-                started.append(unit.service.label)
-                beside.expect(
-                    kind,
-                    partial(_web_down, unit.service, config.deploy.web_port, release, effects)
-                    if kind == "web"
-                    else partial(_not_running, kind, unit.service, effects),
-                )
-        found = discover_bridges(host.agents_dir) if req.include_bridges else DiscoveredBridges()
-        for bridge in found.units:
-            with beside.step(bridge.label):
-                ref = ServiceRef(bridge.label, effects.uid)
-                effects.supervisor.start(ref, unit_path=bridge.plist_path)
-                started.append(bridge.label)
-                beside.expect(bridge.label, partial(_not_running, bridge.label, ref, effects))
-        waited = beside.settle(req.web_health_timeout_s)
-        serving = require_release(_host_health(host, core, effects), commit)
-        degraded = (
-            *made.problem_lines(),
-            *found.unreadable,
-            *waited,
-            *serving.agents_left_out(),
+        read.units.install_launchers(layout)
+        _ = remove_replaced(
+            read.installed, read.units, supervisor=effects.supervisor, beside=beside
         )
+        wall_host_ready, wall_services_ready, degraded = _start_units_and_bridges(
+            host,
+            read,
+            release,
+            commit,
+            req,
+            beside=beside,
+            started=started,
+            timings=timings,
+            effects=effects,
+        )
+        timings["total_s"] = elapsed_seconds(t_start, effects.monotonic())
     except Exception as exc:
         return RootLifecycleReply(
             node=host.node,
@@ -589,6 +663,16 @@ def start_services(
             stopped_or_started=tuple(started),
             error=str(exc),
         )
+    record_start_metrics(
+        node=host.node,
+        layout=layout,
+        release_id=release.name,
+        last_stop=last_stop,
+        wall_started_at=wall_started_at,
+        wall_host_ready=wall_host_ready,
+        wall_services_ready=wall_services_ready,
+        timings=timings,
+    )
     return RootLifecycleReply(
         node=host.node,
         ok=True,
@@ -707,6 +791,8 @@ def activate_release(
     restarted_bridges: tuple[str, ...] = ()
     beside = BesideCore(effects.monotonic, effects.sleep)
     release_id = req.release_id
+    t_act_start = effects.monotonic()
+    last_stop = read_last_stop(layout)
     try:
         release_id, commit_sha = _load_staged_release(layout, req)
         made = _made_by(layout.releases_dir / release_id, host, effects)
@@ -723,6 +809,7 @@ def activate_release(
         degraded = _active(result).degraded
         degraded = (*degraded, *found.unreadable)
         if found.units:
+            t_bridges = effects.monotonic()
             restarted_bridges = _activate_bridges(
                 found.units,
                 beside,
@@ -738,6 +825,16 @@ def activate_release(
             degraded = (*degraded, *beside.settle(req.web_health_timeout_s))
             core = ServiceRef(config.deploy.host_label, effects.uid)
             _ = require_updated(_host_health(host, core, effects), commit_sha)
+            t_bridges_end = effects.monotonic()
+            record_bridge_activation_metrics(
+                layout,
+                release_id=release_id,
+                bridges_s=elapsed_seconds(t_bridges, t_bridges_end),
+                total_s=elapsed_seconds(t_act_start, t_bridges_end),
+                last_stop=last_stop,
+                wall_bridges_end=effects.clock(),
+            )
+        clear_last_stop(layout)
         _maybe_remove_staging(layout, release_id)
     except Exception as exc:
         return RootActivateReply(

@@ -97,6 +97,27 @@ class HostLayout:
     def activation_lock(self) -> Path:
         return self.deploy_runs_dir / "activation.lock"
 
+    @property
+    def last_stop_path(self) -> Path:
+        return self.deploy_runs_dir / "last-stop.json"
+
+    @property
+    def last_start_path(self) -> Path:
+        return self.deploy_runs_dir / "last-start.json"
+
+
+@dataclass(frozen=True, slots=True)
+class LastStopRecord:
+    """Persisted timing snapshot written when `stop_services` finishes stopping the Host."""
+
+    stopped_at: datetime
+    quiesce_started_at: datetime | None = None
+    quiesce_s: float | None = None
+    quiesce_drained: bool | None = None
+    quiesce_remaining_turns: int | None = None
+    stop_total_s: float | None = None
+    previous_release: str | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class DeployResult:

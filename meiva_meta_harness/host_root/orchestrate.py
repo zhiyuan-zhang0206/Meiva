@@ -11,6 +11,7 @@ from base.api_contracts.host.root import (
     RootLifecycleRequest,
     RootStatusReply,
 )
+from meiva_meta_harness.host_deploy import Monotonic, elapsed_seconds
 
 from .archive import ReleaseArchive
 from .client import RootControlClient
@@ -188,13 +189,21 @@ def _lifecycle_one(
     )
 
 
+def _elapsed_suffix(start: float | None, monotonic: Monotonic | None) -> str:
+    if start is None or monotonic is None:
+        return ""
+    return f" in {elapsed_seconds(start, monotonic()):.1f}s"
+
+
 def _stage_one(
     target: RootTarget,
     client: RootControlClient,
     *,
     archive: ReleaseArchive,
     include_bridges: bool,
+    monotonic: Monotonic | None = None,
 ) -> HostOperationResult:
+    t0 = monotonic() if monotonic is not None else None
     try:
         reply = client.stage(
             target,
@@ -222,13 +231,14 @@ def _stage_one(
             detail=reply.error or "stage reported ok=false",
             data=reply.model_dump(mode="json"),
         )
+    suffix = _elapsed_suffix(t0, monotonic)
     return HostOperationResult(
         node=target.node,
         endpoint=target.base_url,
         is_local=target.is_local,
         ok=True,
         status="staged",
-        detail=f"staged {reply.release_id} (bridges={len(reply.staged_bridges)})",
+        detail=f"staged {reply.release_id} (bridges={len(reply.staged_bridges)}){suffix}",
         data=reply.model_dump(mode="json"),
     )
 
@@ -237,7 +247,10 @@ def _activate_one(
     target: RootTarget,
     client: RootControlClient,
     req: RootActivateRequest,
+    *,
+    monotonic: Monotonic | None = None,
 ) -> HostOperationResult:
+    t0 = monotonic() if monotonic is not None else None
     try:
         reply = client.activate(target, req)
     except Exception as exc:
@@ -259,6 +272,7 @@ def _activate_one(
             detail=reply.error or "activate reported ok=false",
             data=reply.model_dump(mode="json"),
         )
+    suffix = _elapsed_suffix(t0, monotonic)
     return HostOperationResult(
         node=target.node,
         endpoint=target.base_url,
@@ -268,6 +282,7 @@ def _activate_one(
         detail=(
             f"current={reply.current_release or '-'} "
             f"services={len(reply.restarted_services)} bridges={len(reply.restarted_bridges)}"
+            f"{suffix}"
         ),
         data=reply.model_dump(mode="json"),
         degraded=reply.degraded,
@@ -384,10 +399,11 @@ def _activate_phase(
     *,
     archive: ReleaseArchive,
     req: RootActivateRequest,
+    monotonic: Monotonic | None = None,
 ) -> FleetOperationResult:
     activate_results = _run_remote_then_local(
         targets,
-        lambda target: _activate_one(target, client, req),
+        lambda target: _activate_one(target, client, req, monotonic=monotonic),
         skip_reason="skipped local activation because a remote host failed",
     )
     ordered = _order_like(targets, activate_results)
@@ -419,6 +435,7 @@ def fleet_update(
     drain_timeout_s: float = 120.0,
     health_timeout_s: float = 180.0,
     web_health_timeout_s: float = 30.0,
+    monotonic: Monotonic | None = None,
 ) -> FleetOperationResult:
     """Stage across all targets fail-closed, then activate remotes before local."""
     stage_results = _run_parallel(
@@ -428,6 +445,7 @@ def fleet_update(
             client,
             archive=archive,
             include_bridges=include_bridges,
+            monotonic=monotonic,
         ),
     )
     if any(not item.ok for item in stage_results):
@@ -452,7 +470,7 @@ def fleet_update(
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,
     )
-    return _activate_phase(targets, client, archive=archive, req=activate_req)
+    return _activate_phase(targets, client, archive=archive, req=activate_req, monotonic=monotonic)
 
 
 __all__ = [
