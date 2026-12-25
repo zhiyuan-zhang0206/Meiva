@@ -19,7 +19,6 @@ import psutil
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.app_state import (
     AgySubagentInfo,
     AntigravityMedia,
@@ -205,11 +204,12 @@ def discover_antigravity_server(
     process_iter: Callable[[list[str]], Iterable[_ProcessCandidate]] = psutil.process_iter,
 ) -> AntigravityServer:
     probe_timeout = min(timeout, _ANTIGRAVITY_PROBE_TIMEOUT_SECONDS)
-    resolved_daemon_dir = (
-        daemon_dir
-        if daemon_dir is not None
-        else resolve_user_home(home_dir) / ".gemini" / "antigravity" / "daemon"
-    )
+    if daemon_dir is not None:
+        resolved_daemon_dir = daemon_dir
+    elif home_dir is not None:
+        resolved_daemon_dir = home_dir / ".gemini" / "antigravity" / "daemon"
+    else:
+        raise ValueError("discover_antigravity_server requires daemon_dir or home_dir")
     for candidate in _daemon_hub_candidates(resolved_daemon_dir, pid_exists=pid_exists):
         if probe(candidate, probe_timeout):
             return candidate
@@ -371,9 +371,10 @@ def antigravity_rpc(
     payload: Mapping[str, object],
     *,
     server: AntigravityServer | None = None,
+    home_dir: Path | None = None,
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
 ) -> dict[str, object]:
-    target = server or discover_antigravity_server(timeout=timeout)
+    target = server or discover_antigravity_server(timeout=timeout, home_dir=home_dir)
     body, headers = _rpc_request(payload, target)
     req = urllib.request.Request(
         f"http://{target.address}{_ANTIGRAVITY_SERVICE_PREFIX}{method}",

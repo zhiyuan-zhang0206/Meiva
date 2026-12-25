@@ -33,29 +33,29 @@ LIMITS = ToUserLimits(
 )
 
 
-def read_referenced(workspace: Path, files: list[str]) -> bytes:
-    path = resolve_file(workspace, files, limits=LIMITS)
+def read_referenced(workspace: Path, files: list[str], *, home: Path | None = None) -> bytes:
+    path = resolve_file(workspace, files, home=home or workspace, limits=LIMITS)
     return read_regular_file(path, LIMITS.resource_bytes)[0]
 
 
 def test_missing_and_empty_document(tmp_path: Path) -> None:
-    assert read_document(tmp_path, limits=LIMITS).content is None
+    assert read_document(tmp_path, home=tmp_path, limits=LIMITS).content is None
     (tmp_path / "to_user.html").write_text("<p>Previous context</p>")
-    assert read_document(tmp_path, limits=LIMITS).content is None
+    assert read_document(tmp_path, home=tmp_path, limits=LIMITS).content is None
     (tmp_path / "to_user.md").write_text("  ")
-    assert read_document(tmp_path, limits=LIMITS).content is None
+    assert read_document(tmp_path, home=tmp_path, limits=LIMITS).content is None
     (tmp_path / "to_user.md").write_text("# Ready")
-    assert read_document(tmp_path, limits=LIMITS).content == "# Ready"
+    assert read_document(tmp_path, home=tmp_path, limits=LIMITS).content == "# Ready"
 
 
 def test_atomic_replacement_changes_snapshot(tmp_path: Path) -> None:
     target = tmp_path / "to_user.md"
     target.write_text("Working")
-    first = read_document(tmp_path, limits=LIMITS)
+    first = read_document(tmp_path, home=tmp_path, limits=LIMITS)
     replacement = tmp_path / ".next"
     replacement.write_text("Ready")
     replacement.replace(target)
-    second = read_document(tmp_path, limits=LIMITS)
+    second = read_document(tmp_path, home=tmp_path, limits=LIMITS)
     assert second.content == "Ready"
     assert second.version != first.version
     assert second.modified_at is not None
@@ -67,18 +67,18 @@ def test_symlinks_devices_invalid_encoding_and_oversize_are_refused(tmp_path: Pa
     secret.write_text("not a document")
     target.symlink_to(secret)
     with pytest.raises(OSError):
-        read_document(tmp_path, limits=LIMITS)
+        read_document(tmp_path, home=tmp_path, limits=LIMITS)
     target.unlink()
     os.mkfifo(target)
     with pytest.raises(ValueError, match="regular file"):
-        read_document(tmp_path, limits=LIMITS)
+        read_document(tmp_path, home=tmp_path, limits=LIMITS)
     target.unlink()
     target.write_bytes(b"\xff")
     with pytest.raises(UnicodeError):
-        read_document(tmp_path, limits=LIMITS)
+        read_document(tmp_path, home=tmp_path, limits=LIMITS)
     target.write_bytes(b"x" * (LIMITS.document_bytes + 1))
     with pytest.raises(ValueError, match="byte limit"):
-        read_document(tmp_path, limits=LIMITS)
+        read_document(tmp_path, home=tmp_path, limits=LIMITS)
 
 
 def test_relative_absolute_file_uri_and_reference_links(tmp_path: Path) -> None:
@@ -101,7 +101,7 @@ def test_relative_absolute_file_uri_and_reference_links(tmp_path: Path) -> None:
         ]
     )
     (workspace / "to_user.md").write_text(source)
-    document = read_document(workspace, limits=LIMITS)
+    document = read_document(workspace, home=tmp_path, limits=LIMITS)
     assert len(document.resources) == 4
     for href, resource in document.resources.items():
         if href == "html-secret":
@@ -110,9 +110,9 @@ def test_relative_absolute_file_uri_and_reference_links(tmp_path: Path) -> None:
             continue
         assert resource.name == "a b.png"
         assert resource.file == str(asset)
-        assert read_referenced(workspace, [resource.file]) == b"image"
+        assert read_referenced(workspace, [resource.file], home=tmp_path) == b"image"
     with pytest.raises(FileNotFoundError):
-        read_referenced(workspace, ["missing.png"])
+        read_referenced(workspace, ["missing.png"], home=tmp_path)
 
 
 def test_nested_markdown_uses_its_own_directory_and_rechecks_chain(tmp_path: Path) -> None:
@@ -121,9 +121,9 @@ def test_nested_markdown_uses_its_own_directory_and_rechecks_chain(tmp_path: Pat
     (tmp_path / "to_user.md").write_text("[report](report/index.md)")
     (report / "index.md").write_text("![plot](plot.png)")
     (report / "plot.png").write_bytes(b"plot")
-    first = next(iter(read_document(tmp_path, limits=LIMITS).resources.values()))
+    first = next(iter(read_document(tmp_path, home=tmp_path, limits=LIMITS).resources.values()))
     assert first.file == "report/index.md"
-    child = read_document(tmp_path, limits=LIMITS, files=[first.file])
+    child = read_document(tmp_path, home=tmp_path, limits=LIMITS, files=[first.file])
     second = next(iter(child.resources.values()))
     assert second.file == "report/plot.png"
     assert read_referenced(tmp_path, [first.file, second.file]) == b"plot"
@@ -135,9 +135,9 @@ def test_nested_markdown_uses_its_own_directory_and_rechecks_chain(tmp_path: Pat
 def test_linked_file_revision_changes_without_document_edit(tmp_path: Path) -> None:
     (tmp_path / "to_user.md").write_text("![plot](plot.png)")
     (tmp_path / "plot.png").write_bytes(b"before")
-    before = read_document(tmp_path, limits=LIMITS)
+    before = read_document(tmp_path, home=tmp_path, limits=LIMITS)
     (tmp_path / "plot.png").write_bytes(b"after")
-    after = read_document(tmp_path, limits=LIMITS)
+    after = read_document(tmp_path, home=tmp_path, limits=LIMITS)
     assert before.version != after.version
     assert before.resources["plot.png"].version != after.resources["plot.png"].version
 
@@ -147,7 +147,7 @@ def test_resource_limits_and_removed_file(tmp_path: Path) -> None:
     target = tmp_path / "data.bin"
     with target.open("wb") as stream:
         stream.truncate(LIMITS.resource_bytes + 1)
-    resource = next(iter(read_document(tmp_path, limits=LIMITS).resources.values()))
+    resource = next(iter(read_document(tmp_path, home=tmp_path, limits=LIMITS).resources.values()))
     with pytest.raises(ValueError, match="byte limit"):
         read_referenced(tmp_path, [resource.file])
     target.unlink()
@@ -160,20 +160,23 @@ def test_resource_limits_and_removed_file(tmp_path: Path) -> None:
         read_referenced(tmp_path, ["/etc/passwd"])
     depth = LIMITS.chain_depth
     with pytest.raises(ValueError, match=f"between one and {depth}"):
-        resolve_file(tmp_path, ["missing.md"] * (depth + 1), limits=LIMITS)
+        resolve_file(tmp_path, ["missing.md"] * (depth + 1), home=tmp_path, limits=LIMITS)
 
 
 def test_home_reference_and_symlink_target(tmp_path: Path) -> None:
-
-    name = os.path.relpath(tmp_path / "file.txt", Path.home())
-    (tmp_path / "file.txt").write_text("shared")
-    (tmp_path / "alias.txt").symlink_to(tmp_path / "file.txt")
-    (tmp_path / "to_user.md").write_text(f"[home](~/{name})\n[alias](alias.txt)")
-    document = read_document(tmp_path, limits=LIMITS)
+    home = tmp_path / "user-home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    name = os.path.relpath(workspace / "file.txt", home)
+    (workspace / "file.txt").write_text("shared")
+    (workspace / "alias.txt").symlink_to(workspace / "file.txt")
+    (workspace / "to_user.md").write_text(f"[home](~/{name})\n[alias](alias.txt)")
+    document = read_document(workspace, home=home, limits=LIMITS)
     assert len(document.resources) == 2
     for resource in document.resources.values():
         assert resource.file == "file.txt"
-        assert read_referenced(tmp_path, [resource.file]) == b"shared"
+        assert read_referenced(workspace, [resource.file], home=home) == b"shared"
 
 
 def test_raw_html_images_and_links_are_resources(tmp_path: Path) -> None:
@@ -185,7 +188,7 @@ def test_raw_html_images_and_links_are_resources(tmp_path: Path) -> None:
     (tmp_path / "chart.png").write_bytes(b"png")
     (tmp_path / "notes.md").write_text("# Notes")
     (tmp_path / "a&b.png").write_bytes(b"amp")
-    document = read_document(tmp_path, limits=LIMITS)
+    document = read_document(tmp_path, home=tmp_path, limits=LIMITS)
     assert set(document.resources) == {"chart.png", "notes.md", "a&b.png"}
     assert document.resources["notes.md"].markdown
 
@@ -195,7 +198,7 @@ def test_footnote_links_are_resources_but_raw_html_blocks_are_not(tmp_path: Path
         "See note[^1]\n\n[^1]: [report](report.pdf)\n\n<div>\n[hidden](private.txt)\n</div>\n"
     )
     (tmp_path / "report.pdf").write_bytes(b"pdf")
-    document = read_document(tmp_path, limits=LIMITS)
+    document = read_document(tmp_path, home=tmp_path, limits=LIMITS)
     assert set(document.resources) == {"report.pdf"}
     resource = document.resources["report.pdf"]
     assert read_referenced(tmp_path, [resource.file]) == b"pdf"

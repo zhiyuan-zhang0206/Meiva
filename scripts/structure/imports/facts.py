@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from . import (
@@ -64,7 +64,6 @@ class _Collector(ast.NodeVisitor):
         self.loaded_name = loaded_name
         self.resource_seen: set[int] = set()
         self.has_launches = False
-        self.visitors: dict[type[ast.AST], Callable[[ast.NodeVisitor, ast.AST], None]] = {}
         self.records: list[Fact] = []
         self.unknown: list[Unknown] = []
         self.resource_reads: list[ResourceRead] = []
@@ -75,21 +74,34 @@ class _Collector(ast.NodeVisitor):
         self.member_builders: dict[int, resource_members.Membership] = {}
 
     def visit(self, node: ast.AST) -> None:
-        """Resolve visitor dispatch once per node type in this source analysis."""
-        node_type = type(node)
-        visitor = self.visitors.get(node_type)
-        if visitor is None:
-            visitor = getattr(
-                type(self), "visit_" + node_type.__name__, ast.NodeVisitor.generic_visit
-            )
-            self.visitors[node_type] = visitor
-        visitor(self, node)
-
-    def visit_Name(self, node: ast.Name) -> None:
-        """Names are resolved by their enclosing operation and completed Scope."""
-
-    def visit_Constant(self, node: ast.Constant) -> None:
-        """Literal payloads are resolved at their read, import or execution site."""
+        """Dispatch recognized AST nodes explicitly without attribute-name reflection."""
+        if isinstance(node, (ast.Name, ast.Constant)):
+            return
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            self._import(node)
+            return
+        if isinstance(
+            node,
+            (
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+                ast.Lambda,
+                ast.ListComp,
+                ast.SetComp,
+                ast.DictComp,
+                ast.GeneratorExp,
+            ),
+        ):
+            self._nested(node)
+            return
+        if isinstance(node, ast.Call):
+            self.visit_Call(node)
+            return
+        if isinstance(node, ast.BinOp):
+            self.visit_BinOp(node)
+            return
+        self.generic_visit(node)
 
     def gap(
         self, node: ast.expr | ast.stmt, reason: str, kind: FactKind = FactKind.DYNAMIC_IMPORT
@@ -120,12 +132,6 @@ class _Collector(ast.NodeVisitor):
         )
         for target in evidence.unknown:
             self.gap(node, f"First-party module does not exist: {target}", FactKind.IMPORT)
-
-    def visit_Import(self, node: ast.Import) -> None:
-        self._import(node)
-
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        self._import(node)
 
     def _nested(self, node: bindings.ScopeNode) -> None:
         parent = self.scope
@@ -172,30 +178,6 @@ class _Collector(ast.NodeVisitor):
         if aliased:
             self.gap(proof.anchor, "Resource membership contains a filesystem alias")
         return not aliased
-
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        self._nested(node)
-
-    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        self._nested(node)
-
-    def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        self._nested(node)
-
-    def visit_Lambda(self, node: ast.Lambda) -> None:
-        self._nested(node)
-
-    def visit_ListComp(self, node: ast.ListComp) -> None:
-        self._nested(node)
-
-    def visit_SetComp(self, node: ast.SetComp) -> None:
-        self._nested(node)
-
-    def visit_DictComp(self, node: ast.DictComp) -> None:
-        self._nested(node)
-
-    def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
-        self._nested(node)
 
     def visit_Call(self, node: ast.Call) -> None:
         self.seen_calls.add(node)

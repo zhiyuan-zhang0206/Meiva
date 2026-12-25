@@ -16,7 +16,6 @@ from base.api_contracts.agent_contract import (
 from base.host.env.harness_binaries import (
     HARNESS_BIN_DIRS,
     locate_harness_binary,
-    resolve_user_home,
 )
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths.home import home_from_env
@@ -67,7 +66,7 @@ def _resolved_user_home(user_home: Path | None, environ: Mapping[str, str]) -> P
     env_home = environ.get("HOME")
     if env_home:
         return Path(env_home)
-    return resolve_user_home(None)
+    raise ValueError("probe_local_harnesses requires user_home or HOME in environ")
 
 
 def _probe_catalog_and_account(

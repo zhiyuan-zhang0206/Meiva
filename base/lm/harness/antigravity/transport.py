@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 
@@ -154,7 +155,12 @@ class AgyTransport:
         clock: WaitClock,
         mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
     ) -> AgyTransport:
-        resolved = resolve_harness_binary(config.executable[0], path_env=environ.get("PATH"))
+        home_raw = environ.get("HOME")
+        resolved = resolve_harness_binary(
+            config.executable[0],
+            home=Path(home_raw) if home_raw else None,
+            path_env=environ.get("PATH"),
+        )
         config = replace(config, executable=(resolved, *config.executable[1:]))
         return cls(
             config,

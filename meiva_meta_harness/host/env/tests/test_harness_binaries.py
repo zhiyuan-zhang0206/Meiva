@@ -108,3 +108,8 @@ def test_a_unit_path_that_omits_a_harness_directory_is_refused(tmp_path: Path) -
     assert "the test unit PATH" in message
     assert str(tmp_path / ".local/bin") in message
     assert str(tmp_path / ".npm-global/bin") in message
+
+
+def test_resolve_harness_binary_requires_home_for_relative_bin_dirs() -> None:
+    with pytest.raises(ValueError, match="home is required"):
+        resolve_harness_binary("missing-cli", path_env="/usr/bin:/bin")

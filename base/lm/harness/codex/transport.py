@@ -6,6 +6,7 @@ import inspect
 import os
 from collections.abc import AsyncIterator, Awaitable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 from base.api_contracts.harness.arp.events import StreamEndReason, eof_reason
@@ -63,7 +64,13 @@ MAX_FRAME_BYTES = 256 * 1024 * 1024
 def resolved_binary(
     config: CodexConfig, environ: Mapping[str, str], *, bin_dirs: Sequence[str] | None = None
 ) -> str:
-    return resolve_harness_binary(config.binary, path_env=environ.get("PATH"), bin_dirs=bin_dirs)
+    home_raw = environ.get("HOME")
+    return resolve_harness_binary(
+        config.binary,
+        home=Path(home_raw) if home_raw else None,
+        path_env=environ.get("PATH"),
+        bin_dirs=bin_dirs,
+    )
 
 
 @dataclass(slots=True)

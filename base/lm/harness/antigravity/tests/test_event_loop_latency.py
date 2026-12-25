@@ -522,6 +522,12 @@ def test_discover_antigravity_server_falls_back_to_process_iter_and_errors(tmp_p
             process_iter=lambda _attrs: [],
         )
 
+    with pytest.raises(ValueError, match="daemon_dir or home_dir"):
+        _ = discover_antigravity_server(
+            probe=lambda _candidate, _timeout: False,
+            process_iter=lambda _attrs: [],
+        )
+
 
 async def test_trajectory_response_budget_is_opt_in() -> None:
     payload = _large_trajectory_payload(2)
