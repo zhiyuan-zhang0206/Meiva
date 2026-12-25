@@ -28,15 +28,14 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 from scripts.lint.diagnostics import no_ambient_fallback  # noqa: E402
-from scripts.rules.contracts import POLICY, is_test_path  # noqa: E402
+from scripts.rules.contracts import POLICY, PolicyLike, is_test_path  # noqa: E402
 from scripts.rules.language import path_imports  # noqa: E402
 from scripts.rules.meizel_adapter import (  # noqa: E402
     StructureToolError,
     TypeScanContext,
-    budget_files,
     changed_scope,
-    check_budgets,
     framework_dirs,
+    load_budgets,
     load_policy_allowances,
     load_type_scan_context,
     python_files,
@@ -209,8 +208,12 @@ class _TypeContext:
         return tc_errors + decisions.import_errors(facts) + decisions.access_errors(rel, tree)
 
 
-def _load_type_context(argv: list[str], repo_root: Path) -> tuple[_TypeContext | None, list[str]]:
-    context, problems = load_type_scan_context(argv, repo_root, iter_py_files=_iter_py_files)
+def _load_type_context(
+    argv: list[str], repo_root: Path, *, policy: PolicyLike
+) -> tuple[_TypeContext | None, list[str]]:
+    context, problems = load_type_scan_context(
+        argv, repo_root, iter_py_files=_iter_py_files, policy=policy
+    )
     if context is None:
         return None, problems
     return _TypeContext(context=context, scopes=path_imports.Scopes.of(context.policy)), []
@@ -245,18 +248,18 @@ def _admitted_files(context: TypeScanContext, repo_root: Path, paths: set[Path])
 
 def _check_ast_and_quality(
     argv: list[str],
-    targets: list[Path],
+    files: set[Path],
     *,
     repo_root: Path,
+    policy: PolicyLike,
     table: decisions.Table,
     ambient_config: ambient_state.Config,
     parse_ast: Callable[..., ast.Module],
     measure_quality: Callable[[ast.AST, str], dict[str, dict[str, int]]],
 ) -> list[str]:
-    type_ctx, type_problems = _load_type_context(argv, repo_root)
+    type_ctx, type_problems = _load_type_context(argv, repo_root, policy=policy)
     if type_ctx is None:
         return type_problems
-    files = budget_files(targets, repo_root, _STRUCTURE_DIRS)
     ast_files = _ast_rule_files(argv, repo_root)
     ambient_tree = ambient_state.Tree(
         _admitted_files(type_ctx.context, repo_root, files | ast_files | type_ctx.context.files),
@@ -378,20 +381,21 @@ def main(
         return 1
     errors: list[str] = []
     try:
-        violations, warnings = check_budgets(
+        budgets = load_budgets(
             targets, directory_targets, repo_root, _STRUCTURE_DIRS, changed=changed
         )
     except (StructureToolError, OSError, subprocess.CalledProcessError, ValueError) as exc:
         print(f"cannot read tracked directory structure: {exc}", file=sys.stderr)
         return 1
-    errors.extend(violations)
-    for warning in warnings:
+    errors.extend(budgets.violations)
+    for warning in budgets.warnings:
         print(warning)
     errors.extend(
         _check_ast_and_quality(
             argv,
-            targets,
+            budgets.files,
             repo_root=repo_root,
+            policy=policy,
             table=table,
             ambient_config=ambient_config,
             parse_ast=parse_ast,

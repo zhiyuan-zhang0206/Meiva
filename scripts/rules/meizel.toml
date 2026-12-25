@@ -3,6 +3,9 @@ exports = ["contracts.py", "language", "meizel_adapter.py", "owners", "state"]
 [purity]
 "contracts.py" = "strict"
 
+[roots]
+"meizel_adapter.py" = { kinds = ["environ", "pid", "random"], why = "the single CLI adapter boundary invoking the installed `meizel` binary via `sys.executable` and staging ephemeral policy/changed-file inputs with `tempfile`" }
+
 [uses]
 "language" = ["contracts.py", "meizel_adapter.py"]
 "meizel_adapter.py" = ["contracts.py"]

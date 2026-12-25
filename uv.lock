@@ -1274,9 +1274,9 @@ dev = [
     { name = "beautifulsoup4" },
     { name = "hatchling" },
     { name = "lxml" },
-    { name = "meizel", version = "0.14.0", source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-macosx_11_0_arm64.whl" }, marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "meizel", version = "0.14.0", source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_aarch64.whl" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "meizel", version = "0.14.0", source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "meizel", version = "0.15.0", source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-macosx_11_0_arm64.whl" }, marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "meizel", version = "0.15.0", source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_aarch64.whl" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "meizel", version = "0.15.0", source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1299,9 +1299,9 @@ dev = [
     { name = "beautifulsoup4", specifier = ">=4.12.3" },
     { name = "hatchling", specifier = ">=1.27" },
     { name = "lxml", specifier = ">=6.0" },
-    { name = "meizel", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-macosx_11_0_arm64.whl" },
-    { name = "meizel", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_aarch64.whl" },
-    { name = "meizel", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_x86_64.whl" },
+    { name = "meizel", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-macosx_11_0_arm64.whl" },
+    { name = "meizel", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_aarch64.whl" },
+    { name = "meizel", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_x86_64.whl" },
     { name = "pre-commit", specifier = ">=4.5.1" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-asyncio", specifier = ">=1.4.0" },
@@ -1425,41 +1425,41 @@ requires-dist = [
 
 [[package]]
 name = "meizel"
-version = "0.14.0"
-source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-macosx_11_0_arm64.whl" }
+version = "0.15.0"
+source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-macosx_11_0_arm64.whl" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin'",
     "python_full_version == '3.13.*' and platform_machine == 'arm64' and sys_platform == 'darwin'",
     "python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'darwin'",
 ]
 wheels = [
-    { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:6d8d1d952ae48bd17c4c143fc3f84dba086ab030a3c49758ad4c133a617d89c9" },
+    { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:4cd3930b91ef40d98dbe1e2bf02c5689116e5a9db5182eb7585cf2793443d843" },
 ]
 
 [[package]]
 name = "meizel"
-version = "0.14.0"
-source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_aarch64.whl" }
+version = "0.15.0"
+source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_aarch64.whl" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'aarch64' and sys_platform == 'linux'",
     "python_full_version == '3.13.*' and platform_machine == 'aarch64' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'",
 ]
 wheels = [
-    { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:1ad757eaa9f0ef726942132022471d87b2e8b9b11947fb7fb4068030ec355ba5" },
+    { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:1aa3e509e8098b31e7d1b1283e8fa1e8f10dc66808c6d5fd8d11b96f86401042" },
 ]
 
 [[package]]
 name = "meizel"
-version = "0.14.0"
-source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_x86_64.whl" }
+version = "0.15.0"
+source = { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_x86_64.whl" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux'",
     "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 wheels = [
-    { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:2146182e968ac0b170ed05363be0e4cd9ffed9f2461563df56d87a44dfd1c53c" },
+    { url = "https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.15.0/meizel-0.15.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:75b38444a8c4ab8eacedc5de92a066f1a558efd4a60a06519758582e3ef954ac" },
 ]
 
 [[package]]
