@@ -14,6 +14,7 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
     MAX_BLOCK_BYTES,
+    FileRow,
     RecordFile,
     RecordReadBudgetError,
 )
@@ -172,19 +173,35 @@ def cwd_from_transcript(path: Path) -> Path | None:
         return None
     record = RecordFile(path)
     last_cwd: Path | None = None
+
+    def on_row(row: FileRow) -> None:
+        nonlocal last_cwd
+        found = _cwd_from_row(row.row)
+        if found is not None:
+            last_cwd = found
+
     try:
-        head = record.rows_forward(0, min(BLOCK_BYTES, size))
-        for row in head.rows:
-            found = _cwd_from_row(row.row)
-            if found is not None:
-                last_cwd = found
-        if size > head.end:
-            tail_start = max(head.end, size - min(MAX_BLOCK_BYTES, size))
-            tail = record.rows_forward(tail_start, size - tail_start)
-            for row in tail.rows:
-                found = _cwd_from_row(row.row)
-                if found is not None:
-                    last_cwd = found
+        head_end = record.stream_rows_after(
+            0,
+            on_row=on_row,
+            end_limit=size,
+            max_bytes=BLOCK_BYTES,
+            max_row_bytes=MAX_BLOCK_BYTES,
+        ).end
+    except RecordReadBudgetError:
+        head_end = 0
+    except (OSError, ValueError):
+        return last_cwd
+    if size <= head_end:
+        return last_cwd
+    tail_start = max(head_end, size - min(MAX_BLOCK_BYTES, size))
+    try:
+        _ = record.stream_rows_after(
+            tail_start,
+            on_row=on_row,
+            end_limit=size,
+            max_row_bytes=MAX_BLOCK_BYTES,
+        )
     except (OSError, RecordReadBudgetError, ValueError):
         return last_cwd
     return last_cwd

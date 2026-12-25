@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -28,6 +27,7 @@ from base.lm.harness.claude.tests.fake_transport import (
     Block,
     Emit,
     EndStream,
+    FakeClaudeTransport,
     FakeTransportFactory,
     Finish,
     assistant_frame,
@@ -43,8 +43,8 @@ from base.lm.harness.session.failure import (
 )
 
 
-async def _events(session: ClaudeSession) -> tuple[list[Any], asyncio.Task[None]]:
-    collected: list[Any] = []
+async def _events(session: ClaudeSession) -> tuple[list[object], asyncio.Task[None]]:
+    collected: list[object] = []
 
     async def collect() -> None:
         async for event in session.events():
@@ -55,7 +55,7 @@ async def _events(session: ClaudeSession) -> tuple[list[Any], asyncio.Task[None]
     return collected, task
 
 
-async def _wait_for(events: list[Any], kind: type) -> Any:
+async def _wait_for[T](events: list[object], kind: type[T]) -> T:
     async with asyncio.timeout(2):
         while True:
             for event in events:
@@ -64,7 +64,7 @@ async def _wait_for(events: list[Any], kind: type) -> Any:
             await asyncio.sleep(0.002)
 
 
-async def _wait_for_query(transport: Any, text: str) -> None:
+async def _wait_for_query(transport: FakeClaudeTransport, text: str) -> None:
     async with asyncio.timeout(2):
         while text not in transport.queries:
             await asyncio.sleep(0.002)
@@ -72,7 +72,7 @@ async def _wait_for_query(transport: Any, text: str) -> None:
 
 async def _started_session(
     tmp_path: Path, factory: FakeTransportFactory, *, compact_boundary_seconds: float = 0.05
-) -> tuple[ClaudeSession, list[Any], asyncio.Task[None]]:
+) -> tuple[ClaudeSession, list[object], asyncio.Task[None]]:
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path, compact_boundary_seconds=compact_boundary_seconds),
         environ={"HOME": str(tmp_path)},

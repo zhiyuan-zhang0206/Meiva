@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -12,8 +13,10 @@ from base.api_contracts.external_bridge.wire import BridgeStatus
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonObject
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
 from meiva_meta_harness.external_bridge.core.codex_reading import CodexReading
+from meiva_meta_harness.external_bridge.core.codex_rollout_settings import CodexRolloutSettings
 
 
 class _FakeTransport:
@@ -395,3 +398,66 @@ def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavaila
     driver.status = "unavailable"
     driver.publish_status()
     assert _statuses(reading)[-1].background_items == []
+
+
+def test_codex_rollout_settings_streams_oversized_rows_and_preserves_offset_semantics(
+    tmp_path: Path,
+) -> None:
+    def applied(model: str, effort: str) -> str:
+        settings = {"model": model, "reasoning_effort": effort}
+        payload = {"type": "thread_settings_applied", "thread_settings": settings}
+        return json.dumps({"type": "event_msg", "payload": payload})
+
+    rollout = tmp_path / "rollout.jsonl"
+    first = applied("gpt-5.6-nova", "high") + "\n"
+    filler = (
+        json.dumps({"type": "response_item", "payload": {"text": "a" * (5 * 1024 * 1024)}}) + "\n"
+    )
+    updated = applied("gpt-5.6-luna", "low") + "\n"
+    pending_line = applied("gpt-5.6-sol", "medium")
+    complete_prefix = first + filler + filler + filler + "{bad-json\n" + updated
+    _ = rollout.write_text(complete_prefix + pending_line, encoding="utf-8")
+
+    tracker = CodexRolloutSettings(rollout)
+    tracemalloc.start()
+    try:
+        tracker.refresh()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert (tracker.model, tracker.effort) == ("gpt-5.6-luna", "low")
+    assert tracker._offset == len(complete_prefix.encode())
+    # Streaming 3x 5 MiB rows must stay far below whole-block widening (~45 MiB).
+    assert peak < 24 * 1024 * 1024
+
+    # Completing the trailing partial line advances cleanly.
+    with rollout.open("a", encoding="utf-8") as fh:
+        _ = fh.write("\n")
+    tracker.refresh()
+    assert (tracker.model, tracker.effort) == ("gpt-5.6-sol", "medium")
+
+    # Truncation/replacement resets state and reads from byte 0.
+    fresh = applied("gpt-5.6-terra", "low") + "\n"
+    _ = rollout.write_text(fresh, encoding="utf-8")
+    tracker.refresh()
+    assert (tracker.model, tracker.effort) == ("gpt-5.6-terra", "low")
+    assert tracker._offset == len(fresh.encode())
+
+    # An oversized row stops without discarding earlier settings or rewinding past them.
+    with rollout.open("a", encoding="utf-8") as fh:
+        _ = fh.write(
+            json.dumps({"type": "response_item", "payload": {"text": "x" * MAX_BLOCK_BYTES}}) + "\n"
+        )
+    tracker.refresh()
+    assert (tracker.model, tracker.effort) == ("gpt-5.6-terra", "low")
+    assert tracker._offset == len(fresh.encode())
+
+    # An invalid effort row fails closed without advancing _offset past the offending row.
+    bad_rollout = tmp_path / "bad-effort.jsonl"
+    good = applied("gpt-5.6-nova", "high") + "\n"
+    bad = applied("gpt-5.6-nova", "unknown-effort") + "\n"
+    _ = bad_rollout.write_text(good + bad, encoding="utf-8")
+    bad_tracker = CodexRolloutSettings(bad_rollout)
+    bad_tracker.refresh()
+    assert (bad_tracker.model, bad_tracker.effort) == ("gpt-5.6-nova", "high")
+    assert bad_tracker._offset == len(good.encode())

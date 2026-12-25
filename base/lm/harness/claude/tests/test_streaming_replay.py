@@ -7,6 +7,7 @@ import pytest
 
 from base.api_contracts.harness.arp.events import AssistantText, ReasoningText
 from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.mapping import StreamedMessage, map_message
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.session.transcript.entries import AgentText, Reasoning
@@ -15,7 +16,10 @@ STREAMING = Path(__file__).parent / "fixtures" / "streaming"
 
 
 def _lines(scenario: str, name: str) -> list[dict[str, object]]:
-    rows = [json.loads(line) for line in (STREAMING / scenario / name).read_text().splitlines()]
+    rows = [
+        object_of(json.loads, line)
+        for line in (STREAMING / scenario / name).read_text().splitlines()
+    ]
     return [row for row in rows if is_object_dict(row)]
 
 

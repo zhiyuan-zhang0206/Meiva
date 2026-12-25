@@ -11,8 +11,8 @@ from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
     MAX_BLOCK_BYTES,
     Block,
+    FileRow,
     RecordFile,
-    RecordReadBudgetError,
 )
 
 _ANCHOR_BYTES = 4096
@@ -38,14 +38,15 @@ def _anchor(path: Path, offset: int) -> str:
 
 
 def _read_block_at(path: Path, offset: int, bound: int) -> Block:
-    record = RecordFile(path)
-    width = min(BLOCK_BYTES, bound - offset)
-    block = record.rows_forward(offset, width)
-    if block.end == offset and bound > offset + width:
-        block = record.rows_forward(offset, min(MAX_BLOCK_BYTES, bound - offset))
-    if block.end == offset and bound - offset >= MAX_BLOCK_BYTES:
-        raise RecordReadBudgetError("A Claude transcript row exceeds the read limit")
-    return block
+    rows: list[FileRow] = []
+    result = RecordFile(path).stream_rows_after(
+        offset,
+        on_row=rows.append,
+        end_limit=bound,
+        max_bytes=BLOCK_BYTES,
+        max_row_bytes=MAX_BLOCK_BYTES,
+    )
+    return Block(offset, result.end, tuple(rows), result.file_id)
 
 
 @dataclass(slots=True)
