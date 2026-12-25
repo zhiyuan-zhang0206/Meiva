@@ -22,11 +22,8 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.acp import PlannerRowCodec
-from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.session import AgySession
-from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.fake_replay import STREAMING
 from base.lm.harness.antigravity.tests.support import (
     input_row,
@@ -38,6 +35,9 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
     projected_block_key,
 )
+from base.lm.harness.antigravity.turns.foreground import PromptTurn
+from base.lm.harness.antigravity.turns.subagent_files import SubagentReader
+from base.lm.harness.antigravity.wire.acp import PlannerRowCodec
 from base.lm.harness.delivery import HarnessInput, TextBlock
 
 

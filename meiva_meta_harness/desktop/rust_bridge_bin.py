@@ -1,7 +1,7 @@
 """Opt-in command resolver for the Rust `meiva-mcp-bridge` stdio wrapper.
 
 Checks release-staged `<release_dir>/rust-bin/meiva-mcp-bridge` (matching
-`meiva_meta_harness/host_deploy/shared_pools.py:RUST_BIN_DIR`) first, then an
+`meiva_meta_harness/host_deploy/internal/shared_pools.py:RUST_BIN_DIR`) first, then an
 installed sibling binary at `rust_bridge/meiva-mcp-bridge`. When
 `MEIVA_RUST_MCP_BRIDGE` is set to an executable path, that path is used; when
 truthy (`1`/`true`/`yes`/`on`), `rust_bridge/target/release/meiva-mcp-bridge`
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 RUST_MCP_BRIDGE_ENV = "MEIVA_RUST_MCP_BRIDGE"
-# Mirrors meiva_meta_harness/host_deploy/shared_pools.py:RUST_BIN_DIR (desktop cannot import host_deploy).
+# Mirrors meiva_meta_harness/host_deploy/internal/shared_pools.py:RUST_BIN_DIR (desktop cannot import host_deploy).
 _RUST_BIN_DIR = "rust-bin"
 _BRIDGE_BINARY_NAME = "meiva-mcp-bridge"
 BridgeKind = Literal["browser", "computer"]

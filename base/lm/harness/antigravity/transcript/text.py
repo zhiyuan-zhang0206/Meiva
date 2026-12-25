@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from base.lm.harness.antigravity.acp import split_legacy_marker
+from base.lm.harness.antigravity.wire.acp import split_legacy_marker
 
 ROW_KEY = "meiva_input_key"
 

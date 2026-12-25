@@ -15,7 +15,6 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.harness.antigravity.session import AgySession
@@ -29,6 +28,7 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
 )
 from base.lm.harness.antigravity.transport import AgyTransport
+from base.lm.harness.antigravity.turns.foreground import PromptTurn
 from base.lm.harness.base_session import ActiveTurn, SessionAuthority, SessionBinding
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session import SessionClock

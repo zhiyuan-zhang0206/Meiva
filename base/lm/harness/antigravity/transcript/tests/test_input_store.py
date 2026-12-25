@@ -8,11 +8,6 @@ import pytest
 
 from base.api_contracts.harness.arp.events import InputLost, InputRejected
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.acp import (
-    MAX_ACP_MEDIA_BYTES,
-    PromptCapabilities,
-    prompt_blocks,
-)
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     BoundInput,
@@ -35,6 +30,11 @@ from base.lm.harness.antigravity.transcript.input_store import (
     text_sha256,
     unbound_inputs,
     verified_context_keys,
+)
+from base.lm.harness.antigravity.wire.acp import (
+    MAX_ACP_MEDIA_BYTES,
+    PromptCapabilities,
+    prompt_blocks,
 )
 from base.lm.harness.delivery import AudioBlock, FileBlock, ImageBlock, TextBlock, VideoBlock
 from base.lm.harness.session.transcript.record_file import RecordFile

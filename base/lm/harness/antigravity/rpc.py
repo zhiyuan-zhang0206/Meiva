@@ -19,12 +19,6 @@ import psutil
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.app_state import (
-    AgySubagentInfo,
-    AntigravityMedia,
-    non_empty_str,
-    subagent_role,
-)
 from base.lm.harness.antigravity.subagents import parse_child
 from base.lm.harness.antigravity.trajectory import (
     AgyInterfaceError,
@@ -36,6 +30,12 @@ from base.lm.harness.antigravity.trajectory import (
     parse_trajectory,
     parse_trajectory_steps,
     trajectory_summaries,
+)
+from base.lm.harness.antigravity.wire.app_state import (
+    AgySubagentInfo,
+    AntigravityMedia,
+    non_empty_str,
+    subagent_role,
 )
 
 __all__ = [

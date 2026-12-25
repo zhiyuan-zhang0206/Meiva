@@ -7,12 +7,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.antigravity.acp import (
-    UnrecognisedError,
-    classify_system_message,
-    planner_block_key,
-)
-from base.lm.harness.antigravity.timing import duration_ms
 from base.lm.harness.antigravity.transcript.text import (
     ROW_KEY,
     background_notice,
@@ -20,6 +14,12 @@ from base.lm.harness.antigravity.transcript.text import (
     legacy_marker_digest,
     user_text,
     without_stamps,
+)
+from base.lm.harness.antigravity.transcript.timing import duration_ms
+from base.lm.harness.antigravity.wire.acp import (
+    UnrecognisedError,
+    classify_system_message,
+    planner_block_key,
 )
 from base.lm.harness.session.transcript import RawRow, stamp_of
 from base.lm.harness.session.transcript.entries import (

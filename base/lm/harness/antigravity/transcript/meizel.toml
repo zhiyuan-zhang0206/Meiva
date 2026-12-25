@@ -4,7 +4,7 @@ exports = ["input_store.py", "snapshot.py", "window.py"]
 "__init__.py" = ["ledger.py", "parse.py", "paths.py"]
 "input_store.py" = ["text.py"]
 "ledger.py" = ["parse.py"]
-"parse.py" = ["text.py"]
+"parse.py" = ["text.py", "timing.py"]
 "snapshot.py" = ["input_store.py", "paths.py", "text.py"]
 "tests" = ["__init__.py", "input_store.py", "parse.py", "snapshot.py", "text.py", "window.py"]
 "window.py" = ["parse.py"]
@@ -17,4 +17,5 @@ exports = ["input_store.py", "snapshot.py", "window.py"]
 "parse.py" = "strict"
 "snapshot.py" = { mode = "off", why = "projection snapshots read transcript files and bind the persisted input ledger" }
 "text.py" = "strict"
+"timing.py" = "strict"
 "window.py" = { mode = "off", why = "the Antigravity record boundary locates the file and reports unknown shapes; its entries follow file offsets and tool adjacency" }

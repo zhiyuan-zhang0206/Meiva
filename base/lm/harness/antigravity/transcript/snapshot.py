@@ -10,13 +10,6 @@ from pathlib import Path
 from threading import Event
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.antigravity.acp import (
-    Evidence,
-    PlannerRowCodec,
-    UnrecognisedError,
-    classify_system_message,
-    planner_block_key,
-)
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     ROW_KEY,
@@ -37,6 +30,13 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
 from base.lm.harness.antigravity.transcript.text import legacy_marker_digest
+from base.lm.harness.antigravity.wire.acp import (
+    Evidence,
+    PlannerRowCodec,
+    UnrecognisedError,
+    classify_system_message,
+    planner_block_key,
+)
 from base.lm.harness.session import home_in
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
 

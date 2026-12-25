@@ -18,7 +18,6 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import with_launch_facts
-from base.lm.harness.antigravity.acp import PromptCapabilities
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
@@ -34,6 +33,7 @@ from base.lm.harness.antigravity.rpc import (
     read_trajectory_steps,
 )
 from base.lm.harness.antigravity.trajectory import DescendantSnapshot, Trajectory
+from base.lm.harness.antigravity.wire.acp import PromptCapabilities
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
 from base.lm.harness.delivery import HarnessInput, InputBlock
 from base.lm.harness.process import ChildProbe, WaitClock, wait_gone

@@ -9,7 +9,6 @@ import psutil
 import pytest
 
 from base.api_contracts.harness.arp.events import SessionClosed, TurnCompleted
-from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
 from base.lm.harness.antigravity.tests.support import (
     Harness,
     make_session,
@@ -19,6 +18,7 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
     transcript_path,
 )
+from base.lm.harness.antigravity.turns.subagent_files import IdleReplies, SubagentReader
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import SessionClosedError
 from base.lm.harness.session.transcript.record_file import RecordPrefix

@@ -1,0 +1,6 @@
+exports = ["acp.py", "app_state.py"]
+
+[purity]
+"__init__.py" = "strict"
+"acp.py" = "strict"
+"app_state.py" = "strict"

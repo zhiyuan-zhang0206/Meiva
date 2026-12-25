@@ -1,0 +1,8 @@
+exports = ["foreground.py", "session_events.py", "subagent_files.py"]
+
+[uses]
+"session_events.py" = ["foreground.py", "subagent_files.py"]
+"subagent_files.py" = ["foreground.py"]
+
+[purity]
+"__init__.py" = "strict"
