@@ -3,10 +3,11 @@
 ## What is it
 
 The rules here are this repository's, not the checker's. The scripts under `scripts/lint/` and
-`scripts/structure/` run them, and `python -m meizel check` does not. They use the installed
-[meizel](https://github.com/zhiyuan-zhang0206/meizel) as a library: its source tree
-(`meizel.graph.universe.SourceTree`), its lint vocabulary (`meizel.lint_common`), its roles and its
-policy reader. They read their exemptions from tables in `meizel.policy.toml`, and the
+`scripts/structure/` run them, and `python -m meizel check` does not. Pure rule modules depend
+only on `scripts/rules/contracts.py`; CLI shells and tests go through the single adapter in
+`scripts/rules/meizel_adapter.py` (see [`scripts/docs/meizel-adapter.md`](../../docs/meizel-adapter.md)),
+which isolates the remaining [meizel](https://github.com/zhiyuan-zhang0206/meizel) API calls.
+They read their exemptions from tables in `meizel.policy.toml`, and the
 `[sections]` table there declares the shape of each table (see the checker's policy document), so
 `policy diff` reviews them the same way as the checker's own tables.
 

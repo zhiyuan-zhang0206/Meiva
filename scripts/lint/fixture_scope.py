@@ -100,9 +100,13 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(_REPO_ROOT))
 
-from meizel.api import (  # noqa: E402
-    lint_common,
+from scripts.rules.contracts import is_test_path  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    changed_scope,
+    pytest_test_hosts,
+    restrict,
     source_tree,
+    split_only,
 )
 
 # The one location where session scope and the fixture's own blast radius coincide.
@@ -366,15 +370,13 @@ def _iter_py_files(roots: list[Path]) -> list[Path]:
 
 
 def _default_targets(*, repo_root: Path = _REPO_ROOT) -> list[Path]:
-    hosts = lint_common.pytest_test_hosts(
-        (repo_root / "pyproject.toml").read_text(encoding="utf-8")
-    )
+    hosts = pytest_test_hosts((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
     return [repo_root / host for host in hosts if (repo_root / host).is_dir()]
 
 
 def main(argv: list[str], *, repo_root: Path | None = None) -> int:
     root = _REPO_ROOT if repo_root is None else repo_root
-    argv, only = lint_common.split_only(argv)
+    argv, only = split_only(argv)
     if argv:
         missing = [arg for arg in argv if not Path(arg).exists()]
         if missing:
@@ -382,15 +384,15 @@ def main(argv: list[str], *, repo_root: Path | None = None) -> int:
             return 1
     tree = source_tree(root)
     targets = [Path(a).resolve() for a in argv] if argv else _default_targets(repo_root=root)
-    scope = lint_common.changed_scope(tree, only, inputs=("pyproject.toml",))
+    scope = changed_scope(tree, only, inputs=("pyproject.toml",))
 
     total = 0
-    for path in sorted(lint_common.restrict(_iter_py_files(targets), scope, root)):
+    for path in sorted(restrict(_iter_py_files(targets), scope, root)):
         try:
             rel = path.relative_to(root).as_posix()
         except ValueError:
             continue  # outside the repo: not one of its tests
-        if not lint_common.is_test_path(rel):
+        if not is_test_path(rel):
             continue
         for lineno, message in _scan_file(path, rel):
             total += 1

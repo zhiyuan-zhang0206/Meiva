@@ -3,7 +3,7 @@
 import ast
 from collections.abc import Iterable, Iterator, Mapping
 
-from meizel.api import Fact, lint_common
+from scripts.rules.contracts import ImportFact, is_test_path
 
 _CLAIM = "meiva_harness/agent/graph/claim/"
 _EXTERNAL = "meiva_harness/agent/runtime/external/"
@@ -19,7 +19,7 @@ _TIMELINE = frozenset({_HISTORY + "timeline.py", _HISTORY + "timeline_item.py"})
 _RECORD_LOCATION = frozenset({"record_location", "session_file", "unreadable_file"})
 
 
-def _claim_projection(fact: Fact) -> bool:
+def _claim_projection(fact: ImportFact) -> bool:
     if fact.dst == _SINK:
         return fact.src != _EXTERNAL + "session.py" or fact.names != ("ReadTimelineSink",)
     if fact.src in {_SINK, _CLAIM + "_present.py"}:
@@ -38,7 +38,7 @@ def _claim_projection(fact: Fact) -> bool:
     )
 
 
-def _admission_projection(fact: Fact) -> bool:
+def _admission_projection(fact: ImportFact) -> bool:
     if fact.dst == _TRANSCRIPT + "__init__.py":
         return fact.names != ("record_quote_coordinates",)
     return (
@@ -48,7 +48,7 @@ def _admission_projection(fact: Fact) -> bool:
     )
 
 
-def _execution_boundary(fact: Fact) -> str | None:
+def _execution_boundary(fact: ImportFact) -> str | None:
     if fact.src.startswith("meiva_harness/agent/graph/") and fact.dst.startswith(_EXTERNAL):
         return "keep the Meiva Harness graph independent of external harness execution"
     if fact.src.startswith(_EXTERNAL_EXECUTION) and (
@@ -61,8 +61,8 @@ def _execution_boundary(fact: Fact) -> str | None:
     return None
 
 
-def _repair(fact: Fact) -> str | None:
-    if lint_common.is_test_path(fact.src):
+def _repair(fact: ImportFact) -> str | None:
+    if is_test_path(fact.src):
         return None
     if repair := _execution_boundary(fact):
         return repair
@@ -78,7 +78,7 @@ def _repair(fact: Fact) -> str | None:
     return None
 
 
-def import_errors(facts: Iterable[Fact]) -> list[str]:
+def import_errors(facts: Iterable[ImportFact]) -> list[str]:
     return sorted(
         {
             f"{fact.src}:{fact.line}: {fact.dst} crosses a runtime boundary; {repair}."
@@ -208,7 +208,7 @@ def _sink_lines(tree: ast.Module) -> set[int]:
 
 
 def access_errors(rel: str, tree: ast.Module) -> list[str]:
-    if lint_common.is_test_path(rel):
+    if is_test_path(rel):
         return []
     if rel.startswith(_FOREGROUND) and rel != _SINK:
         return [

@@ -13,11 +13,15 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(_REPO_ROOT))
 
 # meiva:link scripts/docs/scripts.md
-from meizel.api import (  # noqa: E402
-    lint_common,
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    changed_scope,
+    python_files,
+    restrict,
     roles_at,
+    scan_roots,
     select_packages,
     source_tree,
+    split_only,
 )
 
 ROLES = roles_at(_REPO_ROOT)
@@ -316,7 +320,7 @@ def scan_file(path: Path) -> list[tuple[int, str]]:
 
 
 def _iter_py_files(roots: Sequence[Path], repo_root: Path) -> list[Path]:
-    return lint_common.python_files(source_tree(repo_root), list(roots))
+    return python_files(source_tree(repo_root), list(roots))
 
 
 def _resolve_targets(
@@ -333,8 +337,8 @@ def _resolve_targets(
             return 1
         targets = [Path(a).resolve() for a in argv]
     else:
-        targets = lint_common.scan_roots(tree, dirs)
-    scope = lint_common.changed_scope(tree, only, inputs=_RULE_INPUTS)
+        targets = scan_roots(tree, dirs)
+    scope = changed_scope(tree, only, inputs=_RULE_INPUTS)
     return targets, scope
 
 
@@ -378,16 +382,14 @@ def main(
     repo_root: Path = _REPO_ROOT,
     scan_dirs: Sequence[str] | None = None,
 ) -> int:
-    raw_args, only = lint_common.split_only(argv)
+    raw_args, only = split_only(argv)
     dirs = SCAN_DIRS if scan_dirs is None else scan_dirs
     parsed = _resolve_targets(raw_args, only, repo_root, dirs)
     if isinstance(parsed, int):
         return parsed
 
     targets, scope = parsed
-    files_to_scan = sorted(
-        lint_common.restrict(_iter_py_files(targets, repo_root), scope, repo_root)
-    )
+    files_to_scan = sorted(restrict(_iter_py_files(targets, repo_root), scope, repo_root))
 
     total_violations, files_with_violations = _scan_paths(files_to_scan, repo_root)
     if total_violations:

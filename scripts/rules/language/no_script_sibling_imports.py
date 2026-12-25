@@ -11,9 +11,21 @@ import sys
 from functools import cache
 from pathlib import Path
 
-from meizel.api import GitRepo, SourceTree, allowances, lint_common, source_tree
+# meiva:link scripts/docs/scripts.md
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.rules.language import script_siblings
+from scripts.rules.language import script_siblings  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    SourceTree,
+    changed_scope,
+    load_policy_allowances,
+    read_utf8_text,
+    resolve_targets,
+    source_tree,
+    split_only,
+)
 
 
 # meiva:note
@@ -23,7 +35,7 @@ from scripts.rules.language import script_siblings
 # judges nothing reads no policy.
 @cache
 def _import_scope(policy_root: Path) -> tuple[str, ...]:
-    return allowances.load(GitRepo(policy_root)).names("path-imports", "scope")
+    return load_policy_allowances(policy_root).names("path-imports", "scope")
 
 
 __all__ = ["main", "scan_file"]
@@ -54,7 +66,7 @@ def scan_file(path: Path, *, root: Path) -> list[str]:
 # One file's violations of the guard, under the scope the caller resolved: the read and the label are
 # this shell's, the decision is `scripts.rules.language.script_siblings`'.
 def _violations(tree: SourceTree, path: Path, repo_root: Path, scope: tuple[str, ...]) -> list[str]:
-    src = lint_common.read_utf8_text(tree, path)
+    src = read_utf8_text(tree, path)
     if src is None:
         return []
     try:
@@ -103,17 +115,17 @@ def _files_to_scan(
 def main(argv: list[str], *, repo_root: Path, policy_root: Path | None = None) -> int:
     tree = source_tree(repo_root)
     scope = _import_scope(policy_root if policy_root is not None else repo_root)
-    argv, only = lint_common.split_only(argv)
+    argv, only = split_only(argv)
     resolved: list[str] = []
     if argv:
-        resolved, missing = lint_common.resolve_targets(tree, argv)
+        resolved, missing = resolve_targets(tree, argv)
         if missing:
             print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
             return 1
     targets = [Path(a).resolve() for a in argv]
     total = 0
     for path in sorted(
-        _files_to_scan(resolved, targets, lint_common.changed_scope(tree, only), root=repo_root)
+        _files_to_scan(resolved, targets, changed_scope(tree, only), root=repo_root)
     ):
         rel = (
             path.relative_to(repo_root).as_posix()

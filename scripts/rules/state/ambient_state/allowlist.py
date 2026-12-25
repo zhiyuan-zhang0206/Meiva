@@ -33,7 +33,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from meizel.api import Policy
+from scripts.rules.contracts import PolicyLike
 
 __all__ = ["AmbientAllowlist", "from_policy"]
 
@@ -63,7 +63,7 @@ class AmbientAllowlist:
 # meiva:note
 # The rule's lists read off a policy its caller loaded and owns: this function decides nothing
 # about where the policy came from, so the reader that finds the repository stays in the caller.
-def from_policy(policy: Policy) -> AmbientAllowlist:
+def from_policy(policy: PolicyLike) -> AmbientAllowlist:
     return AmbientAllowlist(
         skill_script_patterns=tuple(
             re.compile(pattern) for pattern in policy.names(_RULE, "skill-script-patterns")

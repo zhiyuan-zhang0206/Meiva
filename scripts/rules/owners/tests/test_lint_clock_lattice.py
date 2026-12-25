@@ -16,8 +16,8 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from meizel.api import parse_roles, select_packages
 
+from scripts.rules.meizel_adapter import parse_roles, select_packages
 from scripts.rules.owners import clock_lattice
 from scripts.rules.owners import clock_lattice_cli as _lint
 

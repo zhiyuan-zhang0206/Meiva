@@ -11,9 +11,22 @@ import ast
 import sys
 from pathlib import Path
 
-from meizel.api import GitRepo, SourceTree, allowances, lint_common, source_tree
+# meiva:link scripts/docs/scripts.md
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.rules.state import env_presence
+from scripts.rules.contracts import POLICY, is_test_path  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    SourceTree,
+    changed_scope,
+    load_policy_allowances,
+    read_utf8_text,
+    resolve_targets,
+    source_tree,
+    split_only,
+)
+from scripts.rules.state import env_presence  # noqa: E402
 
 _SHELL_SUFFIXES = (".sh", ".bash")
 _WORKFLOW_DIRS = (".github/workflows/", ".github/actions/")
@@ -24,7 +37,7 @@ _WORKFLOW_DIRS = (".github/workflows/", ".github/actions/")
 # workflow or action file whose `run:` blocks are shell text.
 def _language(rel: str) -> str | None:
     if rel.endswith(".py"):
-        return None if lint_common.is_test_path(rel) else "python"
+        return None if is_test_path(rel) else "python"
     if rel.endswith(_SHELL_SUFFIXES):
         return "shell"
     if rel.startswith(_WORKFLOW_DIRS) and rel.endswith((".yml", ".yaml")):
@@ -48,7 +61,7 @@ def _report(tree: SourceTree, root: Path, rels: list[str], exempt: dict[str, str
         language = _language(rel)
         if language is None or rel in exempt:
             continue
-        text = lint_common.read_utf8_text(tree, root / rel)
+        text = read_utf8_text(tree, root / rel)
         if text is None:
             continue
         errors.extend(f"{rel}:{line}: {message}" for line, message in _findings(language, text))
@@ -62,10 +75,10 @@ def _stale(tree: SourceTree, root: Path, exempt: dict[str, str]) -> list[str]:
     stale: list[str] = []
     for rel in sorted(exempt):
         language = _language(rel)
-        text = lint_common.read_utf8_text(tree, root / rel) if (root / rel).is_file() else None
+        text = read_utf8_text(tree, root / rel) if (root / rel).is_file() else None
         if language is None or text is None or not _findings(language, text):
             stale.append(
-                f"{allowances.POLICY}: stale [{env_presence.RULE}] files entry {rel}: "
+                f"{POLICY}: stale [{env_presence.RULE}] files entry {rel}: "
                 "the file no longer tests a variable's presence"
             )
     return stale
@@ -73,15 +86,15 @@ def _stale(tree: SourceTree, root: Path, exempt: dict[str, str]) -> list[str]:
 
 def main(argv: list[str], *, repo_root: Path) -> int:
     tree = source_tree(repo_root)
-    exempt = allowances.load(GitRepo(repo_root)).reasons(env_presence.RULE, "files")
-    argv, only = lint_common.split_only(argv)
+    exempt = load_policy_allowances(repo_root).reasons(env_presence.RULE, "files")
+    argv, only = split_only(argv)
     if argv:
-        rels, missing = lint_common.resolve_targets(tree, argv)
+        rels, missing = resolve_targets(tree, argv)
         if missing:
             print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
             return 1
     else:
-        scope = lint_common.changed_scope(tree, only, inputs=(allowances.POLICY,))
+        scope = changed_scope(tree, only, inputs=(POLICY,))
         rels = sorted(scope) if scope is not None else tree.tracked(regular=True)
     errors = _report(tree, repo_root, rels, exempt)
     if not argv and only is None:

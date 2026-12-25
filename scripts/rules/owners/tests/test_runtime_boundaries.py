@@ -1,8 +1,8 @@
 import ast
 
 import pytest
-from meizel.api import Fact, FactKind
 
+from scripts.rules.contracts import ImportFact
 from scripts.rules.owners import runtime_boundaries
 
 _EXTERNAL = "meiva_harness/agent/runtime/external/"
@@ -32,7 +32,7 @@ _HISTORY = "base/agents/history/"
 def test_forbidden_dependencies_point_to_the_replacement(
     src: str, dst: str, names: tuple[str, ...], repair: str
 ) -> None:
-    fact = Fact(src, dst, 17, FactKind.IMPORT, names)
+    fact = ImportFact(src, dst, 17, names)
 
     [error] = runtime_boundaries.import_errors([fact])
 
@@ -52,7 +52,7 @@ def test_forbidden_dependencies_point_to_the_replacement(
     ],
 )
 def test_boundary_contracts_remain_available(src: str, dst: str, names: tuple[str, ...]) -> None:
-    assert runtime_boundaries.import_errors([Fact(src, dst, 1, FactKind.IMPORT, names)]) == []
+    assert runtime_boundaries.import_errors([ImportFact(src, dst, 1, names)]) == []
 
 
 @pytest.mark.parametrize(

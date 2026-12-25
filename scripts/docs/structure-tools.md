@@ -29,6 +29,11 @@ Import-linter and `pyproject.toml` still own architectural direction. The
 shared parser supplies static facts for structure tools, not a replacement
 architecture checker or Python interpreter.
 
+`scripts/rules/meizel_adapter.py` is the single adapter boundary between
+`scripts/` (plus `tests/ci/`) and `meizel.api`; see
+[meizel-adapter](meizel-adapter.md) for the before/after inventory and Phase 3b
+migration contract.
+
 Parent: [scripts](scripts.md).
 
 AST and filesystem observations are explicit inputs: `local_nodes` takes its

@@ -5,7 +5,7 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
-from meizel.api import allowances
+from scripts.rules.contracts import PolicyLike
 
 __all__ = [
     "Lattice",
@@ -28,7 +28,7 @@ class Lattice:
     registered: frozenset[str]
 
     @classmethod
-    def of(cls, policy: allowances.Policy, sources: Mapping[str, str]) -> Lattice:
+    def of(cls, policy: PolicyLike, sources: Mapping[str, str]) -> Lattice:
         family_modules = tuple(policy.names("clock-lattice", "family-modules"))
         independent = {
             (path, name): why

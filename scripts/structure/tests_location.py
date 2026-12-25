@@ -49,11 +49,12 @@ from meiva_meta_harness.host.env.boot_actions import enter_scratch_home  # noqa:
 if __name__ == "__main__":
     enter_scratch_home()
 
-from meizel.api import (  # noqa: E402
-    lint_common,
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    changed_scope,
+    resolve_targets,
     source_tree,
+    split_only,
 )
-
 from scripts.structure import tests_location_allowed  # noqa: E402
 
 _CATEGORIES = ("contract", "integration")
@@ -160,7 +161,7 @@ def _tracked_tests(repo_root: Path) -> list[str]:
 
 def _named_tests(argv: list[str], repo_root: Path) -> list[str] | None:
     """The top-level tests the explicit paths name; None when a path does not exist."""
-    files, missing = lint_common.resolve_targets(source_tree(repo_root), argv)
+    files, missing = resolve_targets(source_tree(repo_root), argv)
     if missing:
         print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
         return None
@@ -170,7 +171,7 @@ def _named_tests(argv: list[str], repo_root: Path) -> list[str] | None:
 def _files_to_check(argv: list[str], only: list[str] | None, repo_root: Path) -> list[str] | None:
     """The tests to judge: the explicit paths or every tracked test, narrowed to `--only`'s
     changed files unless a changed path is lint tooling (then the whole default set)."""
-    scope = lint_common.changed_scope(source_tree(repo_root), only)
+    scope = changed_scope(source_tree(repo_root), only)
     if argv:
         named = _named_tests(argv, repo_root)
         return None if named is None else [rel for rel in named if scope is None or rel in scope]
@@ -183,7 +184,7 @@ def _suggest(argv: list[str], repo_root: Path) -> int:
     # Heavy (placement, the import graph): imported only when a suggestion is asked for.
     from scripts.structure import tests_location_suggest
 
-    files, missing = lint_common.resolve_targets(source_tree(repo_root), argv)
+    files, missing = resolve_targets(source_tree(repo_root), argv)
     if missing:
         print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
         return 1
@@ -201,7 +202,7 @@ def main(
     repo_root = repo_root.resolve()
     if argv[:1] == [_SUGGEST]:
         return _suggest(argv[1:], repo_root)
-    argv, only = lint_common.split_only(argv)
+    argv, only = split_only(argv)
     if only == []:
         return 0  # nothing changed, nothing to judge
     allowed = tests_location_allowed.ALLOWED if allowed is None else allowed

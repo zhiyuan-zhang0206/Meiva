@@ -3,8 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from meizel.api import allowances, parse_roles, select_packages
-
+from scripts.rules.meizel_adapter import parse_policy, parse_roles, select_packages
 from scripts.rules.state.ambient_state import Config
 from scripts.rules.state.ambient_state.allowlist import from_policy
 
@@ -31,7 +30,7 @@ SCOPE = select_packages(
 # editing a global — `replace(CONFIG, allow=replace(ALLOWLISTS, allowed={...}))` — and passes it.
 # Nothing a test writes can reach another test.
 ALLOWLISTS = replace(
-    from_policy(allowances.parse((_HOST / "meizel.policy.toml").read_text(encoding="utf-8"))[0]),
+    from_policy(parse_policy((_HOST / "meizel.policy.toml").read_text(encoding="utf-8"))[0]),
     sink_facades={},
     allowed={},
     pure_repo_callees={},

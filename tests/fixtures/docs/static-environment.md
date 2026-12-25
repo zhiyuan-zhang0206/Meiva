@@ -1,9 +1,8 @@
 # Static Test Environment
 
 `pytest --test-environment=static` runs every backend test file that
-`meizel` derives into the `static` lane (`python -m meizel tests --lane static`,
-backed by `meizel.checkout.lanes_at` and cached in
-`<git-common-dir>/meizel-scan-cache-v1.sqlite3`). There is no manual
+`meizel` derives into the `static` lane (`python -m meizel tests --lane static --json`,
+cached in `<git-common-dir>/meizel-scan-cache-v1.sqlite3`). There is no manual
 `STATIC_TEST_PATHS` or `NATIVE_TEST_PATHS` list to maintain.
 
 `meizel.test_graph.lanes` classifies each collectable test file deterministically
