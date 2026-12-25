@@ -126,6 +126,9 @@ export function WorkspaceFileView({ target, agentId, onQuote, user }: WorkspaceF
   const sectionRef = useRef<HTMLElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const namedAnchor = target.anchor;
+  const htmlFileKey = `${user.scope}\0${requestPath}\0${sourceItemId ?? ""}\0${(via ?? []).join("\0")}`;
+  const [loadedHtmlKey, setLoadedHtmlKey] = useState<string | null>(null);
+  const isHtmlLoaded = loadedHtmlKey === htmlFileKey;
 
   // meiva:note
   // The highlighted lines are brought into view once, when the file first arrives: a later
@@ -284,16 +287,31 @@ export function WorkspaceFileView({ target, agentId, onQuote, user }: WorkspaceF
         // meiva:note
         // HTML files render in a sandboxed iframe over the preview media URL (opaque origin CSP
         // on the response itself, plus the matching sandbox attribute here). Placed outside
-        // ScrollArea so the embedded page owns its own scrolling at full height.
-        <iframe
-          ref={iframeRef}
-          src={`${rawUrl ?? ""}&preview=1`}
-          title={data.name}
-          data-testid="workspace-html"
-          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-          referrerPolicy="no-referrer"
-          className={cn(FLEX_1, MIN_H_0, "w-full border-0 bg-white")}
-        />
+        // ScrollArea so the embedded page owns its own scrolling at full height. Keep the frame
+        // transparent (no bg-white) and hidden behind the theme-matched loading state until its
+        // initial load finishes so dark mode never flashes white; same-file &v= refreshes keep the
+        // frame visible. Under `.dark { color-scheme: dark }`, Chromium paints a white canvas for
+        // embedded light/bare HTML documents once committed, preserving readable contrast.
+        <>
+          {!isHtmlLoaded && (
+            <div
+              data-testid="workspace-html-loading"
+              className={cn("pointer-events-none absolute inset-x-0 top-0 items-center justify-center px-8 py-20", FLEX)}
+            >
+              <Spinner className="size-4" label={LOADING} />
+            </div>
+          )}
+          <iframe
+            ref={iframeRef}
+            src={`${rawUrl ?? ""}&preview=1`}
+            title={data.name}
+            data-testid="workspace-html"
+            sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+            referrerPolicy="no-referrer"
+            onLoad={() => setLoadedHtmlKey(htmlFileKey)}
+            className={cn(FLEX_1, MIN_H_0, "w-full border-0 bg-transparent", !isHtmlLoaded && "invisible")}
+          />
+        </>
       ) : (
         <ScrollArea className={cn(MIN_H_0, FLEX_1)}>
         {isLoading ? (

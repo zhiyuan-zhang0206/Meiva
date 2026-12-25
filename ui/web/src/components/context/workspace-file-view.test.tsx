@@ -236,9 +236,80 @@ describe("WorkspaceFileView", () => {
       expect(sandbox).not.toContain("allow-same-origin");
       expect(sandbox).not.toContain("allow-top-navigation");
       expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+      expect(frame.className).not.toContain("bg-white");
+      expect(frame.className).toContain("bg-transparent");
       expect(screen.queryByTestId("workspace-code-content")).toBeNull();
       cleanup();
     }
+  });
+
+  it("hides the HTML preview behind a loading state until onLoad, keeps it visible on same-file refresh, and resets on file switch", async () => {
+    const fileA = response({
+      path: "reports/a.html", name: "a.html", extension: ".html",
+      content: "<h1>A</h1>", size: 10, binary: false, modified_at: "2026-12-25T10:00:00Z",
+    });
+    const fileARefreshed = response({
+      path: "reports/a.html", name: "a.html", extension: ".html",
+      content: "<h1>A2</h1>", size: 11, binary: false, modified_at: "2026-12-25T10:01:00Z",
+    });
+    const fileB = response({
+      path: "reports/b.html", name: "b.html", extension: ".html",
+      content: "<h1>B</h1>", size: 10, binary: false, modified_at: "2026-12-25T10:02:00Z",
+    });
+    const content = vi.fn((path: string) => {
+      if (path === "reports/b.html") return Promise.resolve(fileB);
+      return Promise.resolve(content.mock.calls.filter(([p]) => p === "reports/a.html").length > 1 ? fileARefreshed : fileA);
+    });
+    const workspace = {
+      list: vi.fn(),
+      content,
+      url: vi.fn((target: string) => `/media?path=${target}`),
+    };
+    const view = renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "reports/a.html" }}
+        user={{ scope: "agent:node:1", choose: vi.fn(), workspace }}
+      />,
+      { wrapper: TestWrapper },
+    );
+
+    const frame = await screen.findByTestId("workspace-html");
+    expect(frame.className).not.toContain("bg-white");
+    expect(frame.className).toContain("invisible");
+    expect(screen.getByTestId("workspace-html-loading")).toBeTruthy();
+
+    fireEvent.load(frame);
+    expect(frame.className).not.toContain("invisible");
+    expect(screen.queryByTestId("workspace-html-loading")).toBeNull();
+
+    // Same-file hot refresh updates &v= without hiding the frame or flashing the spinner.
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ["workspace-file", "agent:node:1", "reports/a.html"] });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-html").getAttribute("src")).toContain("2026-12-25T10%3A01%3A00Z");
+    });
+    expect(screen.getByTestId("workspace-html").className).not.toContain("invisible");
+    expect(screen.queryByTestId("workspace-html-loading")).toBeNull();
+
+    // Switching to another HTML file resets the loaded state until the new frame loads.
+    view.rerender(
+      <WorkspaceFileView
+        target={{ path: "reports/b.html" }}
+        user={{ scope: "agent:node:1", choose: vi.fn(), workspace }}
+      />,
+    );
+    const frameB = await waitFor(() => {
+      const el = screen.getByTestId("workspace-html");
+      expect(el.getAttribute("src")).toContain("reports/b.html");
+      return el;
+    });
+    expect(frameB.className).toContain("invisible");
+    expect(screen.getByTestId("workspace-html-loading")).toBeTruthy();
+
+    fireEvent.load(frameB);
+    expect(frameB.className).not.toContain("invisible");
+    expect(screen.queryByTestId("workspace-html-loading")).toBeNull();
   });
 
   it("renders .html files with a line range as highlighted source code", async () => {
