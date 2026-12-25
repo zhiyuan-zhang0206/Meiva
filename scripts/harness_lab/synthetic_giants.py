@@ -10,9 +10,8 @@ import argparse
 import json
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO, Literal
 
@@ -32,14 +31,21 @@ from base.lm.harness.antigravity.transcript.input_store import (
     request_body,
     text_sha256,
 )
-from base.lm.harness.claude.delivery import key_uuid
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from scripts.harness_lab.synthetic_rows import (
+    CLAUDE_SUBAGENT_META_JSON,
+    LONG_SESSION_ID,
+    claude_probe_turn_lines,
+    dump_row,
+    iter_claude_giant_single_line_lines,
+    iter_claude_long_multi_compaction_lines,
+    iter_claude_subagent_lines,
+    stamp,
+)
 from scripts.harness_lab.transcript_dataset import MANIFEST_NAME, MANIFEST_VERSION
 
 type Scale = Literal["small", "full"]
 
-_BASE_TIME = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
-_CLAUDE_VERSION = "2.1.322"
 _CATCH_UP_BYTES = 32 * 1024 * 1024
 _MAX_SCAN_BYTES = 4 * 1024 * 1024
 
@@ -90,270 +96,15 @@ def scale_params(scale: Scale) -> ScaleParams:
     return _SCALE_PRESETS[scale]
 
 
-def _uid(namespace: int, seq: int) -> str:
-    return f"{namespace:08x}-0000-4000-8000-{seq:012x}"
-
-
-def _stamp(seconds: int) -> str:
-    return (_BASE_TIME + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-
-def _dump(row: dict[str, object]) -> str:
-    return json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n"
-
-
-def _claude_user_row(
-    *,
-    session_id: str,
-    uuid: str,
-    parent_uuid: str | None,
-    prompt_id: str,
-    content: object,
-    ts: str,
-    is_sidechain: bool = False,
-    agent_id: str | None = None,
-) -> dict[str, object]:
-    row: dict[str, object] = {
-        "parentUuid": parent_uuid,
-        "isSidechain": is_sidechain,
-        "promptId": prompt_id,
-        "type": "user",
-        "message": {"role": "user", "content": content},
-        "uuid": uuid,
-        "timestamp": ts,
-        "cwd": "/synthetic/workspace",
-        "sessionId": session_id,
-        "version": _CLAUDE_VERSION,
-    }
-    if agent_id is not None:
-        row["agentId"] = agent_id
-    return row
-
-
-def _claude_assistant_row(
-    *,
-    session_id: str,
-    uuid: str,
-    parent_uuid: str,
-    message_id: str,
-    content: list[dict[str, object]],
-    stop_reason: str,
-    ts: str,
-    is_sidechain: bool = False,
-    agent_id: str | None = None,
-) -> dict[str, object]:
-    row: dict[str, object] = {
-        "parentUuid": parent_uuid,
-        "isSidechain": is_sidechain,
-        "type": "assistant",
-        "message": {
-            "model": "claude-synthetic",
-            "id": message_id,
-            "type": "message",
-            "role": "assistant",
-            "content": content,
-            "stop_reason": stop_reason,
-            "stop_sequence": None,
-            "usage": {
-                "input_tokens": 100,
-                "cache_creation_input_tokens": 10,
-                "cache_read_input_tokens": 50,
-                "output_tokens": 20,
-            },
-        },
-        "uuid": uuid,
-        "timestamp": ts,
-        "cwd": "/synthetic/workspace",
-        "sessionId": session_id,
-        "version": _CLAUDE_VERSION,
-    }
-    if agent_id is not None:
-        row["agentId"] = agent_id
-    return row
-
-
-def _claude_compact_boundary(
-    *, session_id: str, uuid: str, logical_parent: str, ts: str
-) -> dict[str, object]:
-    return {
-        "parentUuid": None,
-        "logicalParentUuid": logical_parent,
-        "isSidechain": False,
-        "type": "system",
-        "subtype": "compact_boundary",
-        "content": "Compacted",
-        "isMeta": False,
-        "timestamp": ts,
-        "uuid": uuid,
-        "level": "info",
-        "compactMetadata": {
-            "trigger": "auto",
-            "preTokens": 120000,
-            "postTokens": 4000,
-            "durationMs": 500,
-        },
-        "cwd": "/synthetic/workspace",
-        "sessionId": session_id,
-        "version": _CLAUDE_VERSION,
-    }
+def _write_lines(target: Path, lines: Iterable[str]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8") as handle:
+        for line in lines:
+            _ = handle.write(line)
 
 
 def _write_claude_giant_single_line(target: Path, params: ScaleParams) -> dict[str, object]:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    session_id = _uid(0xC1000001, 1)
-    seq = 1
-    parent: str | None = None
-    with target.open("w", encoding="utf-8") as handle:
-        # Turn 1: normal turn before giant line.
-        u1 = key_uuid("syn-giant-input-1")
-        p1 = _uid(0xC1000002, seq)
-        _ = handle.write(
-            _dump(
-                _claude_user_row(
-                    session_id=session_id,
-                    uuid=u1,
-                    parent_uuid=parent,
-                    prompt_id=p1,
-                    content="Baseline prompt before giant single-line row.",
-                    ts=_stamp(seq),
-                )
-            )
-        )
-        seq += 1
-        a1 = _uid(0xC1000003, seq)
-        _ = handle.write(
-            _dump(
-                _claude_assistant_row(
-                    session_id=session_id,
-                    uuid=a1,
-                    parent_uuid=u1,
-                    message_id="msg_syn_giant_01",
-                    content=[{"type": "text", "text": "Baseline reply before giant line."}],
-                    stop_reason="end_turn",
-                    ts=_stamp(seq),
-                )
-            )
-        )
-        parent = a1
-        seq += 1
-
-        # Turn 2: contains a single 8.5-10 MiB JSONL line (base64 image + massive tool output).
-        u2 = key_uuid("syn-giant-input-2")
-        p2 = _uid(0xC1000002, seq)
-        _ = handle.write(
-            _dump(
-                _claude_user_row(
-                    session_id=session_id,
-                    uuid=u2,
-                    parent_uuid=parent,
-                    prompt_id=p2,
-                    content="Inspect the giant synthetic screenshot.",
-                    ts=_stamp(seq),
-                )
-            )
-        )
-        seq += 1
-        call_id = "toolu_syn_giant_01"
-        a2_call = _uid(0xC1000003, seq)
-        _ = handle.write(
-            _dump(
-                _claude_assistant_row(
-                    session_id=session_id,
-                    uuid=a2_call,
-                    parent_uuid=u2,
-                    message_id="msg_syn_giant_02",
-                    content=[
-                        {
-                            "type": "tool_use",
-                            "id": call_id,
-                            "name": "Read",
-                            "input": {"file_path": "/synthetic/workspace/shot.png"},
-                        }
-                    ],
-                    stop_reason="tool_use",
-                    ts=_stamp(seq),
-                )
-            )
-        )
-        seq += 1
-        giant_uuid = _uid(0xC1000004, seq)
-        giant_payload = "QUJD" * (params.giant_line_bytes // 4)
-        _ = handle.write(
-            _dump(
-                _claude_user_row(
-                    session_id=session_id,
-                    uuid=giant_uuid,
-                    parent_uuid=a2_call,
-                    prompt_id=p2,
-                    content=[
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": call_id,
-                            "content": [
-                                {
-                                    "type": "image",
-                                    "source": {
-                                        "type": "base64",
-                                        "media_type": "image/png",
-                                        "data": giant_payload,
-                                    },
-                                }
-                            ],
-                        }
-                    ],
-                    ts=_stamp(seq),
-                )
-            )
-        )
-        seq += 1
-        a2_end = _uid(0xC1000003, seq)
-        _ = handle.write(
-            _dump(
-                _claude_assistant_row(
-                    session_id=session_id,
-                    uuid=a2_end,
-                    parent_uuid=giant_uuid,
-                    message_id="msg_syn_giant_03",
-                    content=[{"type": "text", "text": "Processed giant screenshot row."}],
-                    stop_reason="end_turn",
-                    ts=_stamp(seq),
-                )
-            )
-        )
-        parent = a2_end
-        seq += 1
-
-        # Turn 3: normal turn after giant line.
-        u3 = key_uuid("syn-giant-input-3")
-        p3 = _uid(0xC1000002, seq)
-        _ = handle.write(
-            _dump(
-                _claude_user_row(
-                    session_id=session_id,
-                    uuid=u3,
-                    parent_uuid=parent,
-                    prompt_id=p3,
-                    content="Follow-up prompt after giant line.",
-                    ts=_stamp(seq),
-                )
-            )
-        )
-        seq += 1
-        a3 = _uid(0xC1000003, seq)
-        _ = handle.write(
-            _dump(
-                _claude_assistant_row(
-                    session_id=session_id,
-                    uuid=a3,
-                    parent_uuid=u3,
-                    message_id="msg_syn_giant_04",
-                    content=[{"type": "text", "text": "Follow-up reply after giant line."}],
-                    stop_reason="end_turn",
-                    ts=_stamp(seq),
-                )
-            )
-        )
-
+    _write_lines(target, iter_claude_giant_single_line_lines(params.giant_line_bytes))
     return {
         "id": "claude_giant_single_line",
         "harness": "claude_code",
@@ -366,241 +117,30 @@ def _write_claude_giant_single_line(target: Path, params: ScaleParams) -> dict[s
     }
 
 
-def _write_claude_subagent(
-    sub_jsonl: Path, sub_meta: Path, *, session_id: str, agent_id: str, target_bytes: int
-) -> None:
-    sub_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    meta = {
-        "description": "Synthetic giant sub-agent",
-        "agentType": "general-purpose",
-        "finished": True,
-        "requestShape": "background",
-    }
-    _ = sub_meta.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-
-    chunk_text = "x" * (64 * 1024)
-    written = 0
-    seq = 1
-    parent: str | None = None
-    with sub_jsonl.open("w", encoding="utf-8") as handle:
-        u0 = _uid(0xC2500001, seq)
-        line = _dump(
-            _claude_user_row(
-                session_id=session_id,
-                uuid=u0,
-                parent_uuid=parent,
-                prompt_id=_uid(0xC2500002, seq),
-                content="Run synthetic sub-agent batch.",
-                ts=_stamp(seq),
-                is_sidechain=True,
-                agent_id=agent_id,
-            )
-        )
-        _ = handle.write(line)
-        written += len(line.encode("utf-8"))
-        parent = u0
-        seq += 1
-
-        while written < target_bytes:
-            call_id = f"toolu_sub_{seq:06d}"
-            a_uuid = _uid(0xC2500003, seq)
-            a_line = _dump(
-                _claude_assistant_row(
-                    session_id=session_id,
-                    uuid=a_uuid,
-                    parent_uuid=parent,
-                    message_id=f"msg_sub_{seq:06d}",
-                    content=[
-                        {
-                            "type": "tool_use",
-                            "id": call_id,
-                            "name": "Bash",
-                            "input": {"command": f"echo chunk-{seq}"},
-                        }
-                    ],
-                    stop_reason="tool_use",
-                    ts=_stamp(seq),
-                    is_sidechain=True,
-                    agent_id=agent_id,
-                )
-            )
-            _ = handle.write(a_line)
-            written += len(a_line.encode("utf-8"))
-            seq += 1
-
-            r_uuid = _uid(0xC2500004, seq)
-            r_line = _dump(
-                _claude_user_row(
-                    session_id=session_id,
-                    uuid=r_uuid,
-                    parent_uuid=a_uuid,
-                    prompt_id=_uid(0xC2500002, 1),
-                    content=[
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": call_id,
-                            "content": chunk_text,
-                        }
-                    ],
-                    ts=_stamp(seq),
-                    is_sidechain=True,
-                    agent_id=agent_id,
-                )
-            )
-            _ = handle.write(r_line)
-            written += len(r_line.encode("utf-8"))
-            parent = r_uuid
-            seq += 1
-
-        final_uuid = _uid(0xC2500003, seq)
-        _ = handle.write(
-            _dump(
-                _claude_assistant_row(
-                    session_id=session_id,
-                    uuid=final_uuid,
-                    parent_uuid=parent,
-                    message_id=f"msg_sub_{seq:06d}",
-                    content=[{"type": "text", "text": "Synthetic sub-agent finished."}],
-                    stop_reason="end_turn",
-                    ts=_stamp(seq),
-                    is_sidechain=True,
-                    agent_id=agent_id,
-                )
-            )
-        )
-
-
 def _write_claude_long_multi_compaction(target: Path, params: ScaleParams) -> dict[str, object]:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    session_id = _uid(0xC2000001, 1)
+    session_id = LONG_SESSION_ID
     agent_id = "a0000000000000001"
     sub_dir = target.parent / "subagents"
     sub_jsonl = sub_dir / f"agent-{agent_id}.jsonl"
     sub_meta = sub_dir / f"agent-{agent_id}.meta.json"
-    _write_claude_subagent(
+    _write_lines(
         sub_jsonl,
-        sub_meta,
-        session_id=session_id,
-        agent_id=agent_id,
-        target_bytes=params.subagent_target_bytes,
+        iter_claude_subagent_lines(
+            session_id=session_id,
+            agent_id=agent_id,
+            target_bytes=params.subagent_target_bytes,
+        ),
     )
-
-    large_blob = "output-line-" * (params.large_tool_bytes // 12)
-    seq = 1
-    parent: str | None = None
-    compact_after = max(1, params.long_turns // 3)
-    with target.open("w", encoding="utf-8") as handle:
-        for turn in range(1, params.long_turns + 1):
-            u_uuid = key_uuid(f"syn-long-input-{turn}")
-            prompt_id = _uid(0xC2000002, turn)
-            _ = handle.write(
-                _dump(
-                    _claude_user_row(
-                        session_id=session_id,
-                        uuid=u_uuid,
-                        parent_uuid=parent,
-                        prompt_id=prompt_id,
-                        content=f"Synthetic turn {turn}.",
-                        ts=_stamp(seq),
-                    )
-                )
-            )
-            seq += 1
-            if turn % 5 == 0:
-                call_id = f"toolu_long_{turn:05d}"
-                a_call = _uid(0xC2000003, seq)
-                _ = handle.write(
-                    _dump(
-                        _claude_assistant_row(
-                            session_id=session_id,
-                            uuid=a_call,
-                            parent_uuid=u_uuid,
-                            message_id=f"msg_long_{turn:05d}_a",
-                            content=[
-                                {
-                                    "type": "tool_use",
-                                    "id": call_id,
-                                    "name": "Bash",
-                                    "input": {"command": f"echo {turn}"},
-                                }
-                            ],
-                            stop_reason="tool_use",
-                            ts=_stamp(seq),
-                        )
-                    )
-                )
-                seq += 1
-                r_uuid = _uid(0xC2000004, seq)
-                _ = handle.write(
-                    _dump(
-                        _claude_user_row(
-                            session_id=session_id,
-                            uuid=r_uuid,
-                            parent_uuid=a_call,
-                            prompt_id=prompt_id,
-                            content=[
-                                {
-                                    "type": "tool_result",
-                                    "tool_use_id": call_id,
-                                    "content": large_blob,
-                                }
-                            ],
-                            ts=_stamp(seq),
-                        )
-                    )
-                )
-                seq += 1
-                prev_uuid = r_uuid
-            else:
-                prev_uuid = u_uuid
-
-            a_end = _uid(0xC2000003, seq)
-            _ = handle.write(
-                _dump(
-                    _claude_assistant_row(
-                        session_id=session_id,
-                        uuid=a_end,
-                        parent_uuid=prev_uuid,
-                        message_id=f"msg_long_{turn:05d}_b",
-                        content=[{"type": "text", "text": f"Synthetic reply {turn}."}],
-                        stop_reason="end_turn",
-                        ts=_stamp(seq),
-                    )
-                )
-            )
-            parent = a_end
-            seq += 1
-
-            # Six consecutive compact_boundary compactions with compact summary rows.
-            if turn == compact_after:
-                for c_idx in range(1, params.compactions + 1):
-                    c_uuid = _uid(0xC2000005, c_idx)
-                    _ = handle.write(
-                        _dump(
-                            _claude_compact_boundary(
-                                session_id=session_id,
-                                uuid=c_uuid,
-                                logical_parent=parent,
-                                ts=_stamp(seq),
-                            )
-                        )
-                    )
-                    seq += 1
-                    sum_uuid = _uid(0xC2000006, c_idx)
-                    sum_row = _claude_user_row(
-                        session_id=session_id,
-                        uuid=sum_uuid,
-                        parent_uuid=c_uuid,
-                        prompt_id=_uid(0xC2000007, c_idx),
-                        content=f"Synthetic summary {c_idx}.",
-                        ts=_stamp(seq),
-                    )
-                    sum_row["isVisibleInTranscriptOnly"] = True
-                    sum_row["isCompactSummary"] = True
-                    _ = handle.write(_dump(sum_row))
-                    parent = sum_uuid
-                    seq += 1
-
+    _ = sub_meta.write_text(CLAUDE_SUBAGENT_META_JSON, encoding="utf-8")
+    _write_lines(
+        target,
+        iter_claude_long_multi_compaction_lines(
+            session_id=session_id,
+            long_turns=params.long_turns,
+            compactions=params.compactions,
+            large_tool_bytes=params.large_tool_bytes,
+        ),
+    )
     return {
         "id": "claude_long_multi_compaction",
         "harness": "claude_code",
@@ -629,25 +169,25 @@ def _write_agy_final_pair(handle: BinaryIO, ledger_file: Path, step: int, sec: i
         media_count=0,
     )
     _ = handle.write(
-        _dump(
+        dump_row(
             {
                 "step_index": step,
                 "type": "USER_INPUT",
                 "source": "USER_EXPLICIT",
                 "status": "DONE",
-                "created_at": _stamp(sec),
+                "created_at": stamp(sec),
                 "content": f"<USER_REQUEST>\n{final_prompt}\n</USER_REQUEST>",
             }
         ).encode("utf-8")
     )
     _ = handle.write(
-        _dump(
+        dump_row(
             {
                 "step_index": step + 1,
                 "type": "PLANNER_RESPONSE",
                 "source": "MODEL",
                 "status": "DONE",
-                "created_at": _stamp(sec + 1),
+                "created_at": stamp(sec + 1),
                 "content": "Post-giant final Antigravity reply.",
                 "input_tokens": 120,
                 "output_tokens": 16,
@@ -676,7 +216,7 @@ def _agy_step_row(
             "type": "USER_INPUT",
             "source": "USER_EXPLICIT",
             "status": "DONE",
-            "created_at": _stamp(sec),
+            "created_at": stamp(sec),
             "content": f"<USER_REQUEST>\n{prompt_text}\n</USER_REQUEST>",
         }
         if is_giant:
@@ -696,7 +236,7 @@ def _agy_step_row(
             "type": "PLANNER_RESPONSE",
             "source": "MODEL",
             "status": "DONE",
-            "created_at": _stamp(sec),
+            "created_at": stamp(sec),
             "content": planner_blob if idx == giant_step_idx + 1 else f"Synthetic reply {idx}.",
             "input_tokens": 120,
             "output_tokens": 24,
@@ -711,7 +251,7 @@ def _agy_step_row(
         "type": "GENERIC",
         "source": "MODEL",
         "status": "DONE",
-        "created_at": _stamp(sec),
+        "created_at": stamp(sec),
         "content": f"Command exited with code 0\n\nok-{idx}\n",
         "exit_code": 0,
     }
@@ -743,18 +283,18 @@ def _write_antigravity_giant_and_compacted(target: Path, params: ScaleParams) ->
                 ledger_file=ledger_file,
                 offset=handle.tell(),
             )
-            _ = handle.write(_dump(row).encode("utf-8"))
+            _ = handle.write(dump_row(row).encode("utf-8"))
             step += 1
             sec += 1
             if idx == checkpoint_step_idx:
                 _ = handle.write(
-                    _dump(
+                    dump_row(
                         {
                             "step_index": step,
                             "type": "CHECKPOINT",
                             "source": "SYSTEM",
                             "status": "DONE",
-                            "created_at": _stamp(sec),
+                            "created_at": stamp(sec),
                             "content": "Synthetic context compaction checkpoint.",
                         }
                     ).encode("utf-8")
@@ -824,7 +364,7 @@ def populate_timeline_v4_deep(
                 kind=kind,
                 status=TimelineItemStatus.COMPLETED,
                 payload=f"Synthetic timeline item #{idx} " + ("z" * 64),
-                created_at=_stamp(idx),
+                created_at=stamp(idx),
                 meta=TimelineItemMeta(harness=Harness.CLAUDE_CODE),
             ),
         )
@@ -836,28 +376,9 @@ def append_claude_probe_turn(
     path: Path, session_id: str, key: str, *, offset_seconds: int = 3600
 ) -> int:
     """Append one minimal synthetic Claude Code turn for incremental-tail verification."""
-    ts = _stamp(offset_seconds)
-    u_uuid = key_uuid(key)
-    rows = (
-        _claude_user_row(
-            session_id=session_id,
-            uuid=u_uuid,
-            parent_uuid=None,
-            prompt_id=key_uuid(f"{key}:prompt"),
-            content="Incremental probe prompt.",
-            ts=ts,
-        ),
-        _claude_assistant_row(
-            session_id=session_id,
-            uuid=key_uuid(f"{key}:assistant"),
-            parent_uuid=u_uuid,
-            message_id="msg_inc_probe_01",
-            content=[{"type": "text", "text": "Incremental probe reply."}],
-            stop_reason="end_turn",
-            ts=ts,
-        ),
-    )
-    payload = "".join(_dump(row) for row in rows).encode("utf-8")
+    payload = "".join(
+        claude_probe_turn_lines(session_id, key, offset_seconds=offset_seconds)
+    ).encode("utf-8")
     with path.open("ab") as handle:
         _ = handle.write(payload)
     return len(payload)
@@ -868,7 +389,7 @@ def append_agy_probe_turn(
 ) -> int:
     """Append one minimal synthetic Antigravity turn and matching input-ledger entry."""
     prompt_text = "Incremental agy probe prompt."
-    ts = _stamp(offset_seconds)
+    ts = stamp(offset_seconds)
     record_sent_input(
         inputs_path(path),
         key=key,
@@ -897,7 +418,7 @@ def append_agy_probe_turn(
             "output_tokens": 6,
         },
     )
-    payload = "".join(_dump(row) for row in rows).encode("utf-8")
+    payload = "".join(dump_row(row) for row in rows).encode("utf-8")
     with path.open("ab") as handle:
         _ = handle.write(payload)
     return len(payload)

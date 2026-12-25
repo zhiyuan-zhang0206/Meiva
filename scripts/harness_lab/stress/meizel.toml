@@ -1,0 +1,9 @@
+exports = ["scorecard.py", "stream_io.py"]
+
+[uses]
+"stream_io.py" = ["scorecard.py"]
+
+[purity]
+"__init__.py" = "strict"
+"scorecard.py" = "strict"
+"stream_io.py" = { mode = "off", why = "effect shell for transcript stress replay: opens temporary SQLite agent.db, reads and appends JSONL files, counts OS read bytes, catches up sub-agent records, and records parser/projector anomalies" }
