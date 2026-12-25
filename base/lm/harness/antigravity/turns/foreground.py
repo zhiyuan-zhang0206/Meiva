@@ -14,8 +14,6 @@ from base.api_contracts.harness.arp.events import (
     Usage,
 )
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.acp import PlannerRowCodec, content_text
-from base.lm.harness.antigravity.acp import PromptUsage as PromptUsage
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
     OutputProjection,
@@ -34,6 +32,8 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
     projected_block_key,
 )
+from base.lm.harness.antigravity.wire.acp import PlannerRowCodec, content_text
+from base.lm.harness.antigravity.wire.acp import PromptUsage as PromptUsage
 from base.lm.harness.base_session import ActiveTurn
 from base.lm.harness.delivery import DeliveryLedger, InputPhase
 from base.log import logger

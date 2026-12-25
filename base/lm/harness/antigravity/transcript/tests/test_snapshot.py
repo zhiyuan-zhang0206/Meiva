@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from threading import Event
 
-from base.lm.harness.antigravity.acp import PlannerRowCodec, classify_system_message
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     ROW_KEY,
@@ -21,6 +20,7 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     IncrementalTranscriptReader,
     TranscriptSnapshot,
 )
+from base.lm.harness.antigravity.wire.acp import PlannerRowCodec, classify_system_message
 from base.lm.harness.session.transcript.record_file import RecordFile
 
 

@@ -31,7 +31,9 @@ class FakeAppServer:
         self,
         *,
         thread_id: str = "thread-1",
-        pid: int | None = CODEX_PID,
+        # Default to None so an in-process fake never captures or signals a real host PID;
+        # unit tests that verify PID tracking opt in explicitly via `pid=CODEX_PID` with a fake probe.
+        pid: int | None = None,
         resume_fails: bool = False,
         fork_thread_id: str | None = None,
         fork_error: JsonRpcError | None = None,

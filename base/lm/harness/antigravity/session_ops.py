@@ -6,16 +6,13 @@ from dataclasses import dataclass, field
 
 from base.api_contracts.harness.arp.events import ArpEvent, ContextCompacted, ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.background.tracker import BackgroundTracker
-from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.foreground import PromptTurn
-from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection
-from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
 from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.antigravity.transcript import ParseState, parse_row
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
-from base.lm.harness.base_session import BaseHarnessSession, wait_compact_completion
+from base.lm.harness.antigravity.turns.foreground import PromptTurn
+from base.lm.harness.antigravity.turns.session_events import SessionEvents
+from base.lm.harness.base_session import wait_compact_completion
 from base.lm.harness.session import SessionClosedError
 from base.lm.harness.session.failure import (
     CompactCompletion,
@@ -85,22 +82,13 @@ class PendingCompact:
     request: int | None = None
 
 
-class SessionOperations(BaseHarnessSession[AntigravityConfig]):
+class SessionOperations(SessionEvents):
     _compactions: CompactionWatcher
     _compact: PendingCompact | None
-    _prompt_turn: PromptTurn | None
-    _transport: AgyTransport | None
-    _idle_replies: IdleReplies
-    _projection: OutputProjection | None
-    _subagents: SubagentReader
-    _background: BackgroundTracker
     _await_background_reply: Callable[[], Awaitable[None]]
-    _retire_transport: Callable[[AgyTransport, BaseException | None], None]
     _await_retirement: Callable[[], Awaitable[None]]
     _open_transport: Callable[[str | None], Awaitable[AgyTransport]]
-    _finish_background_reply: Callable[[NativeReply], None]
     _live_transport: Callable[[], AgyTransport | None]
-    transcript: Callable[[], TranscriptSnapshot]
 
     def _require_compact_ready(self, *, check_pending: bool = True) -> None:
         if self._closed:

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_message
 from base.lm.harness.antigravity.transcript.parse import (
     ParseState,
     parse_row,
     parse_rows,
 )
 from base.lm.harness.antigravity.transcript.parse import wire_id as wire_id
+from base.lm.harness.antigravity.wire.acp import UnrecognisedError, classify_system_message
 from base.lm.harness.session.transcript import RawRow
 from base.lm.harness.session.transcript.entries import (
     Anomaly,

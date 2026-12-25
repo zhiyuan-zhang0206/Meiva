@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.arp.events import TextDelta, Usage
-from base.lm.harness.antigravity.foreground import PromptTurn, PromptUsage, turn_usage
 from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.session import ActiveTurn
 from base.lm.harness.antigravity.tests.support import streaming_session
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transcript.window import EntryParser
+from base.lm.harness.antigravity.turns.foreground import PromptTurn, PromptUsage, turn_usage
 from base.lm.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log.tests.log_records import LogRecords

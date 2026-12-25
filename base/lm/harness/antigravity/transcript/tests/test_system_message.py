@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.api_contracts.harness.arp.events import HarnessCause
-from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_message
+from base.lm.harness.antigravity.wire.acp import UnrecognisedError, classify_system_message
 
 
 @pytest.mark.parametrize(

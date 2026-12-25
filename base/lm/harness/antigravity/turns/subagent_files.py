@@ -12,7 +12,6 @@ from base.lm.harness.antigravity.background import (
     parent_background_commands,
     parent_completed_commands,
 )
-from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
     ChildLookup,
@@ -26,6 +25,7 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
     transcript_path,
 )
+from base.lm.harness.antigravity.turns.foreground import PromptTurn
 from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 from base.log import logger
 

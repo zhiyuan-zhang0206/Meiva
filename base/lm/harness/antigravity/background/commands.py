@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_sequence
-from base.lm.harness.antigravity.acp import (
+from base.lm.harness.antigravity.wire.acp import (
     PlannerRowCodec,
     UnrecognisedError,
     classify_system_message,
