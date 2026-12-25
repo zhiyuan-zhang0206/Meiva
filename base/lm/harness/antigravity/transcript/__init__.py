@@ -5,7 +5,11 @@
 # meiva:link base/lm/harness/session/transcript/__init__.py
 from __future__ import annotations
 
-from base.lm.harness.antigravity.transcript.ledger import AgyLedgerTurn, agy_ledger
+from base.lm.harness.antigravity.transcript.ledger import (
+    AGY_FAILED_STATUSES,
+    AgyLedgerTurn,
+    agy_ledger,
+)
 from base.lm.harness.antigravity.transcript.parse import (
     ParseState,
     parse_row,
@@ -19,6 +23,7 @@ from base.lm.harness.antigravity.transcript.paths import (
 )
 
 __all__ = [
+    "AGY_FAILED_STATUSES",
     "AgyLedgerTurn",
     "ParseState",
     "agy_ledger",

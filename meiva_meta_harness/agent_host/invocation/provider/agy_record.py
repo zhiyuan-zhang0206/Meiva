@@ -11,7 +11,7 @@ from typing import Literal
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness import TurnOrigin
 from base.lm.harness.antigravity import sealed_command_completions
-from base.lm.harness.antigravity.transcript import AgyLedgerTurn, agy_ledger
+from base.lm.harness.antigravity.transcript import AGY_FAILED_STATUSES, AgyLedgerTurn, agy_ledger
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     BoundInput,
@@ -327,7 +327,14 @@ def _agy_span(
     relative = tuple(
         RecordRow(row.offset - turn.start, row.end - turn.start, row.fields) for row in rows
     )
-    planners = tuple(row for row in relative if row.fields.get("type") == "PLANNER_RESPONSE")
+    planners = tuple(
+        row
+        for row in relative
+        if row.fields.get("type") == "PLANNER_RESPONSE"
+        and not (
+            row.fields.get("source") == "MODEL" and row.fields.get("status") in AGY_FAILED_STATUSES
+        )
+    )
     seen = tuple(row.offset + turn.start for row in planners)
     if not all(
         (
@@ -474,6 +481,8 @@ def scan_agy_context(
     turns: list[TurnObservation] = []
     for turn in analysis.turns:
         status = projected_turn_status(statuses.get(turn.turn.turn, turn.turn.status))
+        if not writer_alive and status is ProjectedTurnStatus.INTERRUPTED and turn.pending_failure:
+            status = ProjectedTurnStatus.FAILED
         if status is None:
             continue
         try:

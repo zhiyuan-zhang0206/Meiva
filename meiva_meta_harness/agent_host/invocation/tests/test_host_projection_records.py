@@ -29,11 +29,17 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     mask_keys,
 )
-from meiva_meta_harness.agent_host.invocation.provider.agy_record import AgyTerminalReason
+from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
+    AgyTerminalReason,
+    read_agy_turn_reply_with_work,
+    scan_agy_record,
+)
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import cli_turn_id
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn,
     read_projected_turn_for_inbox,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.turn_rows import write_status_row
 from meiva_meta_harness.agent_host.invocation.tests.record_projection import (
     store_scan,
     stored_gap_refs,
@@ -749,3 +755,198 @@ def test_a_providers_text_is_shown_without_the_keys_it_quotes(
     text: str | None, shown: str | None
 ) -> None:
     assert mask_keys(text) == shown
+
+
+def _agy_error_row(error: str, *, step: int) -> dict[str, object]:
+    return {
+        "step_index": step,
+        "type": "ERROR_MESSAGE",
+        "source": "SYSTEM",
+        "status": "DONE",
+        "error": error,
+        "created_at": "2026-12-12T12:00:02Z",
+    }
+
+
+def _agy_failed_planner_row(*, step: int) -> dict[str, object]:
+    return {
+        "step_index": step,
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "ERROR",
+        "content": "",
+        "created_at": "2026-12-12T12:00:01Z",
+    }
+
+
+def _agy_system_notice_row(*, step: int) -> dict[str, object]:
+    return {
+        "step_index": step,
+        "type": "SYSTEM_MESSAGE",
+        "source": "SYSTEM",
+        "status": "DONE",
+        "content": (
+            "<SYSTEM_MESSAGE>\n"
+            "[Message] timestamp=2026-12-12T12:00:00Z sender=bg/task-1 priority=normal "
+            'content=Task id "bg/task-1" finished with result: Command exited with code 0.\n'
+            "</SYSTEM_MESSAGE>"
+        ),
+        "created_at": "2026-12-12T12:00:00Z",
+    }
+
+
+def _agy_env(tmp_path: Path) -> tuple[Path, Path, Path, sqlite3.Connection]:
+    home, workspace = tmp_path, tmp_path / "work"
+    workspace.mkdir()
+    path = transcript_paths(_AGY_SESSION, home=home)[0]
+    path.parent.mkdir(parents=True)
+    return home, workspace, path, _database()
+
+
+def _materialise_status_notes(conn: sqlite3.Connection, turn_keys: tuple[str, ...]) -> None:
+    for turn_key in turn_keys:
+        if (turn := read_projected_turn(conn, turn_key)) is not None:
+            write_status_row(conn, turn, None)
+
+
+def _status_failed_notes(conn: sqlite3.Connection) -> list[str]:
+    rows: list[tuple[str]] = conn.execute(
+        "SELECT payload FROM timeline_items WHERE source = 'status:failed' ORDER BY seq"
+    ).fetchall()
+    return [payload for (payload,) in rows]
+
+
+def _agy_reply(home: Path, key: str | None) -> tuple[str | None, list[str]]:
+    keys = () if key is None else (key,)
+    analysis, scan = scan_agy_record(home, _AGY_SESSION, keys, now=_NOW, writer_alive=False)
+    assert analysis is not None and not scan.gaps
+    (observed,) = scan.turns
+    assert observed.status is ProjectedTurnStatus.COMPLETED
+    assert observed.failure_detail is None
+    evidence = read_agy_turn_reply_with_work(
+        analysis,
+        observed.result.provider_turn_id,
+        key,
+        project_reply=lambda blocks: "\n".join(blocks) or None,
+    )
+    assert evidence is not None
+    reply, work = evidence
+    return reply, [item.payload for item in work if item.kind == "assistant_message"]
+
+
+def test_agy_transient_api_error_recovers_with_reply_and_no_status_failed_note(
+    tmp_path: Path,
+) -> None:
+    home, workspace, path, conn = _agy_env(tmp_path)
+    inbox_id, key = _fact(conn, "agy-transient-retry", "check ci")
+    rows: list[dict[str, object]] = [
+        _agy_input_row(key, "check ci", step=0),
+        _agy_planner_row("", step=1, tool_calls=[{"name": "run_command", "args": {"cmd": "ok"}}]),
+        {"step_index": 2, "type": "GENERIC", "source": "MODEL", "status": "DONE", "content": "ok"},
+        _agy_error_row("API error (attempt 1): request failed: connection reset by peer", step=3),
+        _agy_planner_row("MEIVA_DISPLAY_TO_USER\nrecovered cleanly", step=4),
+    ]
+    offsets = _write_agy(path, rows)
+    _bind_agy(path, [(rows[0], offsets[0], key)])
+    reply, _ = _agy_reply(home, key)
+    assert reply == "MEIVA_DISPLAY_TO_USER\nrecovered cleanly"
+    follow = store_scan(
+        conn, ExternalRecordSource("antigravity", home, workspace), _AGY_SESSION, now=_NOW
+    )
+    _materialise_status_notes(conn, follow.written)
+    assert not follow.gaps
+    stored = read_projected_turn_for_inbox(conn, inbox_id)
+    assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
+    assert _status_failed_notes(conn) == []
+
+
+def test_agy_failed_planner_then_error_then_done_projects_without_gap(tmp_path: Path) -> None:
+    home, workspace, path, conn = _agy_env(tmp_path)
+    inbox_id, key = _fact(conn, "agy-planner-error-recover", "summarize")
+    rows = [
+        _agy_input_row(key, "summarize", step=0),
+        _agy_failed_planner_row(step=1),
+        _agy_error_row("API error (attempt 1): stream idle timeout (5m0s)", step=2),
+        _agy_planner_row("MEIVA_DISPLAY_TO_USER\nfinal visible answer", step=3),
+    ]
+    offsets = _write_agy(path, rows)
+    _bind_agy(path, [(rows[0], offsets[0], key)])
+    reply, assistant_items = _agy_reply(home, key)
+    assert reply == "MEIVA_DISPLAY_TO_USER\nfinal visible answer"
+    assert assistant_items == ["MEIVA_DISPLAY_TO_USER\nfinal visible answer"]
+    follow = store_scan(
+        conn, ExternalRecordSource("antigravity", home, workspace), _AGY_SESSION, now=_NOW
+    )
+    _materialise_status_notes(conn, follow.written)
+    assert not follow.gaps
+    stored = read_projected_turn_for_inbox(conn, inbox_id)
+    assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
+    assert _status_failed_notes(conn) == []
+
+
+def test_agy_exhausted_retries_report_last_error_and_do_not_absorb_next_input(
+    tmp_path: Path,
+) -> None:
+    home, workspace, path, conn = _agy_env(tmp_path)
+    first_id, first_key = _fact(conn, "agy-exhaust-1", "first")
+    second_id, second_key = _fact(conn, "agy-exhaust-2", "second")
+    rows = [
+        _agy_input_row(first_key, "first", step=0),
+        _agy_error_row("API error (attempt 1): connection reset", step=1),
+        _agy_error_row("API error (attempt 2): connection reset", step=2),
+        _agy_error_row("API error (attempt 3): connection reset", step=3),
+        _agy_input_row(second_key, "second", step=4),
+        _agy_planner_row("MEIVA_DISPLAY_TO_USER\nsecond succeeded", step=5),
+    ]
+    offsets = _write_agy(path, rows)
+    _bind_agy(path, [(rows[0], offsets[0], first_key), (rows[4], offsets[4], second_key)])
+    source = ExternalRecordSource("antigravity", home, workspace)
+    follow = store_scan(conn, source, _AGY_SESSION, now=_NOW, writer_alive=False)
+    _materialise_status_notes(conn, follow.written)
+    assert not follow.gaps
+    first_turn = read_projected_turn_for_inbox(conn, first_id)
+    second_turn = read_projected_turn_for_inbox(conn, second_id)
+    assert first_turn is not None and first_turn.status is ProjectedTurnStatus.FAILED
+    assert first_turn.failure_detail == "API error (attempt 3): connection reset"
+    assert second_turn is not None and second_turn.status is ProjectedTurnStatus.COMPLETED
+    assert _status_failed_notes(conn) == ["API error (attempt 3): connection reset"]
+
+
+def test_agy_trailing_error_stays_open_when_writer_alive_and_fails_when_stopped(
+    tmp_path: Path,
+) -> None:
+    home, workspace, path, conn = _agy_env(tmp_path)
+    inbox_id, key = _fact(conn, "agy-trailing-error", "hello")
+    rows = [
+        _agy_input_row(key, "hello", step=0),
+        _agy_error_row("Individual quota reached.", step=1),
+    ]
+    offsets = _write_agy(path, rows)
+    _bind_agy(path, [(rows[0], offsets[0], key)])
+    source = ExternalRecordSource("antigravity", home, workspace)
+    alive_follow = store_scan(conn, source, _AGY_SESSION, now=_NOW, writer_alive=True)
+    _materialise_status_notes(conn, alive_follow.written)
+    assert not alive_follow.gaps and alive_follow.written == ()
+    assert read_projected_turn_for_inbox(conn, inbox_id) is None
+    assert _status_failed_notes(conn) == []
+
+    stopped_follow = store_scan(conn, source, _AGY_SESSION, now=_NOW, writer_alive=False)
+    _materialise_status_notes(conn, stopped_follow.written)
+    assert not stopped_follow.gaps
+    stored = read_projected_turn_for_inbox(conn, inbox_id)
+    assert stored is not None and stored.status is ProjectedTurnStatus.FAILED
+    assert stored.failure_detail == "Individual quota reached."
+    assert _status_failed_notes(conn) == ["Individual quota reached."]
+
+
+def test_agy_background_failed_planner_recovers_without_gap(tmp_path: Path) -> None:
+    home, _, path, _ = _agy_env(tmp_path)
+    rows = [
+        _agy_system_notice_row(step=0),
+        _agy_failed_planner_row(step=1),
+        _agy_error_row("API error (attempt 1): stream idle timeout", step=2),
+        _agy_planner_row("MEIVA_HIDE_FROM_USER\nbackground done", step=3),
+    ]
+    _ = _write_agy(path, rows)
+    reply, _ = _agy_reply(home, None)
+    assert reply == "MEIVA_HIDE_FROM_USER\nbackground done"
