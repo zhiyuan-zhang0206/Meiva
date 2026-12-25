@@ -4,7 +4,7 @@ import { CheckCircle2, Circle, CirclePause, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { QuoteBlock } from "@/components/content/quote-block";
-import { MessageAttachment, type AttachmentReader } from "@/components/content/attachments";
+import { MessageAttachments, type AttachmentReader } from "@/components/content/attachments";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
 import type {
@@ -148,14 +148,8 @@ export function PendingDockPanel({
           return (
             <li key={pendingKey(it)} className={cn("min-h-7 justify-center gap-1 py-1 text-[13px] leading-[18px]", FLEX, FLEX_COL, MIN_W_0)}>
               {it.quote ? <QuoteBlock quote={it.quote} testId="pending-quote" /> : null}
+              <MessageAttachments testId="pending-attachments" files={files} host={host} compact />
               {hideText ? null : <span data-testid="pending-text" className="truncate text-foreground">{it.content}</span>}
-              {files.length > 0 ? (
-                <div data-testid="pending-attachments" className={cn("flex-wrap items-center gap-1.5", FLEX, MIN_W_0)}>
-                  {files.map((file, idx) => (
-                    <MessageAttachment key={`file-${idx}`} file={file} host={host} compact />
-                  ))}
-                </div>
-              ) : null}
             </li>
           );
         })}

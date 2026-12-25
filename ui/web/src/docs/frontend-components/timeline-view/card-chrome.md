@@ -6,7 +6,7 @@
 3. **Secondary work item** (thinking, tool call, tool output, system prompt, attach, inter-agent / categorized system inbound such as `Shell`, `Watcher`, `Schedule`, `System`, all non-silent `system_marker` cards including notes, memory, lifecycle, `Background task`, `System notice`, `Error`, and non-user-facing `agent_chat` with `user_facing === false`): a borderless `MessageCard` + `CardHeader` (icon, title or summary, and inline chevron) inside an inline `TurnBlock` (`ml-1.5 pl-2` indentation), with its expanded body flush with the card header (`px-1 pt-0.5 pb-1.5`, or `pb-4` when mounting a message footer, no nested body indentation) and `code_output` / non-human items rendering their full payload without splitting a separate first-line header. Inside an opened `TurnBlock`, only `agent_chat` opens by default; every other secondary card starts collapsed. Non-message secondary items omit below-card chrome, while expanded copyable secondary messages (inter-agent / external-agent messages and non-user-facing `agent_chat`) mount the same borderless right-aligned `CARD_FOOTER_CLS` hover chrome band (timestamp + compact Copy, outside `[data-quote-body]`) as primary messages.
 
 Delivered upload rows (`system:upload`) display the original message body.
-Structured files appear below it as image thumbnails or file links. A
+Structured files appear above it as image thumbnails or file links. A
 thumbnail opens the image viewer. Images whose preview fails show a file link.
 
 Current Chat uses the Host's recorded input time and reply publication time
