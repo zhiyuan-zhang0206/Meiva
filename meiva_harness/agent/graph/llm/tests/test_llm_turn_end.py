@@ -10,7 +10,6 @@ import pytest
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log.tests.log_records import LogRecords
 from base.tests.langgraph_views import command_update
@@ -38,10 +37,10 @@ def _rng() -> random.Random:
 def _exception_values(records: LogRecords, event: str) -> list[BaseException | None]:
     values: list[BaseException | None] = []
     for record in records:
-        extra = object_of(record.get, "extra")
-        if not is_object_dict(extra) or extra.get("event") != event:
+        extra = record["extra"]
+        if extra.get("event") != event:
             continue
-        exception = object_of(record.get, "exception")
+        exception = record["exception"]
         if exception is None:
             values.append(None)
             continue

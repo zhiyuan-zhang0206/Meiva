@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import types
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
-from typing import Any
 
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
+
+from base.host.boundary.untyped import object_of
 
 DUMP_MARGIN_SECONDS = 2.0
 
@@ -35,15 +37,21 @@ def faulthandler_timeout(config: pytest.Config) -> float:
         return 0.0
 
 
-def awaiter_chain_lines(task: asyncio.Task[Any]) -> list[str]:
+def awaiter_chain_lines(task: asyncio.Task[object]) -> list[str]:
     lines: list[str] = []
     awaitable: object = task.get_coro()
     while awaitable is not None:
-        frame: Any = getattr(awaitable, "cr_frame", None) or getattr(awaitable, "ag_frame", None)
-        if frame is not None:
-            code = frame.f_code
-            lines.append(f'  File "{code.co_filename}", line {frame.f_lineno}, in {code.co_name}')
-        awaitable = getattr(awaitable, "cr_await", None) or getattr(awaitable, "ag_await", None)
+        raw_frame = object_of(getattr, awaitable, "cr_frame", None) or object_of(
+            getattr, awaitable, "ag_frame", None
+        )
+        if isinstance(raw_frame, types.FrameType):
+            code = raw_frame.f_code
+            lines.append(
+                f'  File "{code.co_filename}", line {raw_frame.f_lineno}, in {code.co_name}'
+            )
+        awaitable = object_of(getattr, awaitable, "cr_await", None) or object_of(
+            getattr, awaitable, "ag_await", None
+        )
     return lines
 
 

@@ -298,17 +298,15 @@ filterwarnings = [
 # attribute, wrong call signature) + enforces type annotation completeness in this repo.
 # Every strict rule that produces actionable signal here stays at error level and blocks merge.
 # The seven reportUnknown*/reportMissing* rules are global errors: the whole repository, tests
-# included, is at 0. The remaining basedpyright-only rules are a ladder of their own:
-#   reportAny                      25702 (8553 outside tests dirs; base 1957, scripts 1474,
-#                                   services 1298, cli 1173, meiva_builtins 1130, gateway 772,
-#                                   meiva 278, agent 207, meizel 185, ops 79)
-#   reportExplicitAny               6589 (2329 outside tests dirs; base 877, services 457,
-#                                   scripts 248, meiva_builtins 234, meiva 138, agent 136,
-#                                   cli 132, gateway 83, ops 13, meizel 11)
+# included, is at 0. reportAny and reportExplicitAny are enforced as "error" across every included
+# top-level tree and every subdirectory of meiva/ via executionEnvironments below (and
+# scripts/codegen/pyright_tests_owing_any.txt is empty: 0 prefixes). They stay at "warning" at the
+# top level solely because pyright executionEnvironments match directories rather than single files,
+# and meiva/__init__.py carries documented intentional Any on its dynamic module slots (`state`,
+# `state_update`) and PEP 562 `__getattr__ -> Any` (meiva/meizel.toml [debt.any-collaborator]).
 #   reportUnusedCallResult         18291 (3212 outside tests dirs; base 726, scripts 595,
 #                                   services 573, cli 474, meiva_builtins 299, gateway 171)
-# They stay at "warning" globally and are raised to "error" directory by directory through the
-# executionEnvironments below, as each directory's count reaches 0.
+# reportUnusedCallResult stays at "warning" globally.
 #   reportUnreachable, reportUnsafeMultipleInheritance, reportIgnoreCommentWithoutRule:
 #   fixed, 0 and at "error".
 # reportUnnecessaryIsInstance stays fully OFF (see its own note below).
@@ -370,11 +368,10 @@ reportMissingTypeArgument = "error"
 # flags every such guard as "unnecessary" — all 18 current findings are false positives of exactly
 # this kind, so the rule is off rather than left as ignored warnings.
 reportUnnecessaryIsInstance = "none"
-# basedpyright-only rules. The first three are at 0 and gate merge. The other three stay at
-# "warning" (visible in CI logs, not blocking) until their counts, listed in the header, are paid
-# down: reportAny and reportExplicitAny come from boundary data (json, DB rows, argparse
-# namespaces, starlette app.state) and our own `Any` annotations; reportUnusedCallResult is
-# dominated by call statements in tests.
+# basedpyright-only rules. The first three are at 0 and gate merge. reportAny and reportExplicitAny
+# stay at "warning" at the top level solely for meiva/__init__.py (see header) and are promoted to
+# "error" across every other included directory below; reportUnusedCallResult stays at "warning"
+# globally (dominated by call statements in tests).
 reportUnsafeMultipleInheritance = "error"
 reportUnreachable = "error"
 reportIgnoreCommentWithoutRule = "error"
@@ -396,344 +393,13 @@ reportUnusedCallResult = "warning"
 # `lint-pyright-test-environments` fails until you do). Do not edit between the markers. The
 # generator and this region go when the last prefix leaves that file, that is when reportAny is a global error.
 # BEGIN GENERATED pyright tests environments (scripts/codegen/gen_pyright_test_environments.py; edit nothing between the markers)
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/daemon/schedules/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/daemon/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/history/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/history/transcript_timeline/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/composer/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/auto_label/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/bridge_daemon/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/host_runtime/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/host_schedules/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/hosted/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/provider/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/invocation/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/lifecycle/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/moving/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/agent_host/transfer/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/browser_http/external_mcp/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/browser_http/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/commands/agents/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/commands/extensions/plans/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/commands/extensions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/commands/management/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/commands/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/database/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/parsers/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/startup/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/deploy_tools/composition/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/derived/memory_indexer/embeddings/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/derived/memory_indexer/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/derived/memory_search/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/browser/tab_groups/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/browser/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/computer/ocr/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/computer/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/permissions_helper/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/inbox/attention/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/inbox/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/model/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/peer_contract/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/timeline/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/to_user/delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/to_user/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/domain/upload_delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/entrypoints/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/external_bridge/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/fleet/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/fleet/user/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/env/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/git/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/net/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/permissions_helper/grants/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/permissions_helper/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/system/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host_deploy/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/host_root/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/pty_sessions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/tests"
-
 # END GENERATED pyright tests environments
 
-# Directory entries that raise reportAny / reportExplicitAny to "error" once a directory's count is
-# 0. Their tests directories follow them unless their path is under a prefix listed in
-# scripts/codegen/pyright_tests_owing_any.txt.
+# Directory entries that hold reportAny / reportExplicitAny at "error" across every included tree
+# and every subdirectory of meiva/. Only the top-level files of meiva/ remain at the global
+# "warning" default so meiva/__init__.py can keep its documented dynamic Any annotations.
 [[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent/execution"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent/messages"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent/hooks"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent/llm"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent/turn"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent/graph/exec"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent/graph/llm"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/agent"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/api_contracts"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/cluster"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/daemon"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/db"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/host"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/native_process"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/packages"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/telemetry"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cli"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/ci"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/audit"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/codegen"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/content_lint"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/hooks"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/host_ops"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/lint"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/model_registry"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/provision"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/structure"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/tests"
+root = "base"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -743,22 +409,48 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/derived"
+root = "meiva_harness"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/desktop"
+root = "meiva_builtins"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/entrypoints"
+root = "scripts"
+reportAny = "error"
+reportExplicitAny = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "packaging"
+reportAny = "error"
+reportExplicitAny = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "tests/components/meiva/sdk/tests"
+extraPaths = [".agents/skills/meiva-self-development/reference"]
+reportAny = "error"
+reportExplicitAny = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "tests"
+reportAny = "error"
+reportExplicitAny = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva/agents"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva/mcps"
+reportAny = "error"
+reportExplicitAny = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva/schedules"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -783,6 +475,16 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva/support"
+reportAny = "error"
+reportExplicitAny = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva/tests"
+reportAny = "error"
+reportExplicitAny = "error"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva/understand"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -791,87 +493,3 @@ reportExplicitAny = "error"
 root = "meiva/web"
 reportAny = "error"
 reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/lm/providers/alibaba"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/lm/providers/deepseek"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/lm/providers/google"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/lm/providers/moonshot"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/lm/providers/xiaomi"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_harness/lm/providers/zhipu"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/code"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/fleet"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/memory"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/to_user"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/coordination"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/integrations/gmail"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/platform/meiva-guide"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/platform/meiva-self-evolution"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/practice"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva/agents"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "tests/components/meiva/sdk/tests"
-extraPaths = [".agents/skills/meiva-self-development/reference"]

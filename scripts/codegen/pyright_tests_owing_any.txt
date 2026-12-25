@@ -7,4 +7,3 @@
 # Add a prefix in the pull request that adds the covering entry. Remove one in a pull request of
 # its own, once its tests are clean: .gitattributes merges this file with merge=union, which keeps a
 # line that either side of a local merge still holds.
-meiva_meta_harness

@@ -175,10 +175,10 @@ async def test_runner_propagates_hook_exceptions():
 def _activations(loguru_records: LogRecords) -> list[tuple[str, str, str, str]]:
     return [
         (
-            r["extra"]["plugin"],
-            r["extra"]["surface"],
-            r["extra"]["identifier"],
-            r["extra"]["detail"],
+            str(r["extra"]["plugin"]),
+            str(r["extra"]["surface"]),
+            str(r["extra"]["identifier"]),
+            str(r["extra"]["detail"]),
         )
         for r in loguru_records.events(PLUGIN_ACTIVATION_EVENT)
     ]
