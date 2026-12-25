@@ -234,6 +234,7 @@ class ReadRosterPass(Protocol):
             tuple[UUID, ...],
         ],
         is_focused: Callable[[UUID], bool] = ...,
+        keep_hidden: frozenset[UUID] = ...,
     ) -> RosterPassData: ...
 
 
@@ -403,10 +404,11 @@ class HostLocalAPI:
             return repr((read_schedules(conn), run_states(conn)))
 
     async def read_roster(
-        self, *focuses: RosterFocus
+        self, *focuses: RosterFocus, keep_hidden: frozenset[UUID] = frozenset()
     ) -> tuple[LocalRosterSnapshot, Mapping[UUID, AgentRecord]]:
         """This Host's own rows, with what every local Agent's database said on the way;
-        `focuses` are listed even if hidden."""
+        `focuses` are listed even if hidden, and `keep_hidden` keeps intermediate hidden ancestors
+        linked by active cross-host descendants."""
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
             if self.read_roster_pass is not None:
                 data = await self.read_roster_pass(
@@ -419,6 +421,7 @@ class HostLocalAPI:
                     is_focused=lambda agent: any(
                         focus.matches(agent, self.alias_for(agent)) for focus in focuses
                     ),
+                    keep_hidden=keep_hidden,
                 )
                 agents, workers = data.agents, data.workers
                 birth, nested, records = data.birth, data.nested, data.records

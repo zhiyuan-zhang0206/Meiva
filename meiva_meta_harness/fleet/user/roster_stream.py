@@ -9,12 +9,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import UUID7, BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from base.daemon.http_transport import IteratorBody, RouteAnswer
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
@@ -55,6 +55,31 @@ class _Wire(BaseModel):
 class PeerRosterRequest(_Wire):
     ingress: str
     focuses: tuple[RosterFocus, ...]
+    ancestors: tuple[UUID7, ...] = ()
+
+
+def _required_hidden_ancestors(
+    snapshots: tuple[LocalRosterSnapshot, ...],
+    births: Mapping[UUID, UUID | None],
+) -> frozenset[UUID]:
+    """Hidden ancestors connecting active cross-host workers up to their nearest listed row."""
+    listed = {row.agent for snap in snapshots for row in snap.agents}
+    parents: dict[UUID, UUID] = {child: parent for child, parent in births.items() if parent}
+    for snap in snapshots:
+        parents.update(snap.parents)
+        parents.update(snap.nested)
+    required: set[UUID] = set()
+    for snap in snapshots:
+        for item in snap.workers:
+            if not item.worker.active:
+                continue
+            current: UUID | None = item.parent
+            seen: set[UUID] = set()
+            while current is not None and current not in seen and current not in listed:
+                seen.add(current)
+                required.add(current)
+                current = parents.get(current)
+    return frozenset(required)
 
 
 class PeerRosterFrame(_Wire):
@@ -261,7 +286,9 @@ class RosterStreams:
         self.silent: set[str] = set()
         self._pages: set[asyncio.Event] = set()
         self._focuses: Counter[RosterFocus] = Counter()
+        self._ancestors: frozenset[UUID] = frozenset()
         self._dialled: frozenset[RosterFocus] = frozenset()
+        self._dialled_ancestors: frozenset[UUID] = frozenset()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._closing: asyncio.TimerHandle | None = None
 
@@ -270,11 +297,13 @@ class RosterStreams:
             page.set()
 
     def _dial(self) -> None:
-        """A task per peer, asking for the focuses the pages have now. A restart for a new focus
-        keeps what the peer said until its new first frame replaces it."""
+        """A task per peer, asking for the focuses and cross-host hidden ancestors the pages need.
+        A restart keeps what the peer said until its new first frame replaces it."""
         wanted = frozenset(self._focuses)
-        restart = wanted != self._dialled
+        wanted_ancestors = self._ancestors
+        restart = wanted != self._dialled or wanted_ancestors != self._dialled_ancestors
         self._dialled = wanted
+        self._dialled_ancestors = wanted_ancestors
         relay = self.relay
         if relay is None or (exchange := relay.exchange) is None:
             return
@@ -316,7 +345,11 @@ class RosterStreams:
             delay = min(2 * delay, _RECONNECT_MAX_S)
 
     async def _read(self, node: str, exchange: AgentMessagePeerExchange) -> None:
-        request = PeerRosterRequest(ingress=self.feed.api.node, focuses=tuple(self._dialled))
+        request = PeerRosterRequest(
+            ingress=self.feed.api.node,
+            focuses=tuple(self._dialled),
+            ancestors=tuple(sorted(self._dialled_ancestors)),
+        )
         # Each Host owns its own part, so this is a held read from its owner.
         async with await stream_owner(
             exchange, node, ROSTER_STREAM_PEER_PATH, request.model_dump_json().encode()
@@ -407,6 +440,10 @@ class RosterStreams:
             )
             births = self.relay.births
         merged.snapshots, merged.silent, merged.at = snapshots, silent, loop.time()
+        required = _required_hidden_ancestors(snapshots, births)
+        if required != self._ancestors:
+            self._ancestors = required
+            self._dial()
         merged.rows = {str(row["agent"]): row for row in roster_rows(focus, snapshots, births)}
 
     async def receive(self, body: bytes) -> RouteAnswer:
@@ -421,7 +458,7 @@ class RosterStreams:
         # A Host that woke up asks nobody by itself until something on it needs to. Its asking
         # here is how this one learns it is back.
         self._on_peer_connected()
-        frames = self._own_frames(request.focuses)
+        frames = self._own_frames(request.focuses, frozenset(request.ancestors))
 
         async def close() -> None:
             with suppress(RuntimeError):
@@ -429,10 +466,12 @@ class RosterStreams:
 
         return 200, IteratorBody(frames, close), _CONTENT
 
-    async def _own_frames(self, focuses: tuple[RosterFocus, ...]) -> AsyncGenerator[bytes]:
+    async def _own_frames(
+        self, focuses: tuple[RosterFocus, ...], ancestors: frozenset[UUID] = frozenset()
+    ) -> AsyncGenerator[bytes]:
         """This Host's part for a peer. It passes on nobody else's."""
         changed = asyncio.Event()
-        stop = self.feed.watch(focuses, changed)
+        stop = self.feed.watch(focuses, changed, keep_hidden=ancestors)
         sent = _Sent({})
         try:
             while True:

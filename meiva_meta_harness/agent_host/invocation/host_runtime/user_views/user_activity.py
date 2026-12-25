@@ -208,6 +208,7 @@ class UserActivity:
         include_schedules: bool,
         include_workers: bool,
         prune_idle: bool = False,
+        keep_hidden: frozenset[UUID] = frozenset(),
     ) -> LiveUserAgent:
         """Add what the Agent's harness and the Agents below it run."""
         harness_items = items.get(row.agent, ())
@@ -229,7 +230,10 @@ class UserActivity:
         _ = harness.pop(row.agent, None)
         if prune_idle:
             below, harness = prune_idle_workers(
-                below, harness, {agent: item.above for agent, item in identities.items()}
+                below,
+                harness,
+                {agent: item.above for agent, item in identities.items()},
+                keep_hidden=keep_hidden,
             )
         return row.model_copy(
             update={
@@ -295,6 +299,7 @@ class UserActivity:
         roster_flags: Mapping[UUID, RosterFlags],
         shells: Mapping[UUID, int],
         is_focused: Callable[[UUID], bool],
+        keep_hidden: frozenset[UUID],
     ) -> tuple[list[UUID], list[UUID]]:
         state = str(self.writes.node.agent_state_dir)
         return select_cold_candidates(
@@ -311,6 +316,7 @@ class UserActivity:
                 [f"{state}/{agent}/agent.db" for agent in agents_seq]
             ),
             heard_from=self.writes.changes.heard_from(),
+            keep_hidden=keep_hidden,
         )
 
     async def _hydrate_skipped_with_work(
@@ -409,6 +415,7 @@ class UserActivity:
             tuple[UUID, ...],
         ],
         is_focused: Callable[[UUID], bool] = not_focused,
+        keep_hidden: frozenset[UUID] = frozenset(),
     ) -> RosterPassData:
         """Read a Host's roster rows, remote-root hidden workers, and registry state in one pass:
         one `host.db` read, one `shells.sqlite3` read, and `agent.db` opens only for visible,
@@ -430,23 +437,19 @@ class UserActivity:
                     birth[agent] = identity.parent
             shells = self._running_shells(local_agents)
             candidates, skipped_host = self._select_cold_candidates(
-                local_agents, workers_map, hosted, roster_flags, shells, is_focused
+                local_agents, workers_map, hosted, roster_flags, shells, is_focused, keep_hidden
             )
-            return (
-                hosted,
-                birth,
-                nested,
-                workers_map,
-                self._records(candidates, hosted),
-                shells,
-                skipped_host,
-            )
+            recs = self._records(candidates, hosted)
+            return hosted, birth, nested, workers_map, recs, shells, skipped_host
 
         hosted, birth, nested, workers_map, records, shells, skipped_host = await asyncio.to_thread(
             prepare
         )
         items = await self._hydrate_skipped_with_work(skipped_host, workers_map, hosted, records)
-        prepared = self._build_prepared_roster(
+        # Keep `_build_prepared_roster` off the event loop: it can check bridge bindings in host.db
+        # and fetch worker records absent from `local_agents`.
+        prepared = await asyncio.to_thread(
+            self._build_prepared_roster,
             local_agents,
             capabilities,
             hosted,
@@ -474,6 +477,7 @@ class UserActivity:
                 include_schedules=True,
                 include_workers=True,
                 prune_idle=True,
+                keep_hidden=keep_hidden,
             )
             for row in prepared.rows
         )
@@ -484,6 +488,7 @@ class UserActivity:
             remote_workers,
             remote_harness,
             {agent: item.above for agent, item in prepared.remote_identities.items()},
+            keep_hidden=keep_hidden,
         )
         workers = (
             _observations(remote_workers, remote_harness, prepared.remote_identities)
@@ -491,12 +496,7 @@ class UserActivity:
             else ()
         )
         return RosterPassData(
-            agents=agents,
-            workers=workers,
-            birth=prepared.birth,
-            nested=prepared.nested,
-            hosted=prepared.hosted,
-            records=prepared.records,
+            agents, workers, prepared.birth, prepared.nested, prepared.hosted, prepared.records
         )
 
     def _workers_of(

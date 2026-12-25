@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
@@ -43,9 +43,10 @@ def needs_cold_record(
     is_focused: Callable[[UUID], bool],
     version: int | None,
     heard_from: int | None,
+    keep_hidden: Collection[UUID] = (),
 ) -> bool:
     """Whether `agent.db` must be opened on this roster pass instead of skipping it lazily."""
-    if not is_born_hidden or is_focused(agent) or agent in roster_flags:
+    if not is_born_hidden or is_focused(agent) or agent in roster_flags or agent in keep_hidden:
         return True
     found = hosted.get(agent)
     if found is not None and found.runner is not Runner.HOST:
@@ -68,6 +69,7 @@ def select_cold_candidates(
     is_focused: Callable[[UUID], bool],
     versions: Sequence[int | None],
     heard_from: int | None,
+    keep_hidden: Collection[UUID] = (),
 ) -> tuple[list[UUID], list[UUID]]:
     """Split `agents_seq` into `(must_open, skipped_host)` for cold `read_roster_pass`."""
     wanted = {
@@ -83,6 +85,7 @@ def select_cold_candidates(
             is_focused=is_focused,
             version=version,
             heard_from=heard_from,
+            keep_hidden=keep_hidden,
         )
     }
     add_hidden_ancestors(wanted, above_map, born_displayed, hosted)
@@ -149,12 +152,18 @@ def prune_idle_workers(
     below: Mapping[UUID, LiveDescendant],
     harness: Mapping[UUID, tuple[LiveDescendant, ...]],
     above_map: Mapping[UUID, tuple[UUID, ...]],
+    *,
+    keep_hidden: Collection[UUID] = (),
 ) -> tuple[dict[UUID, LiveDescendant], dict[UUID, tuple[LiveDescendant, ...]]]:
     """Keep active hidden workers, active harness descendants, and their hidden ancestor chains."""
     active_harness = {
         owner: kept for owner, listed in harness.items() if (kept := active_harness_closure(listed))
     }
-    seeds = {agent for agent, worker in below.items() if worker.active or agent in active_harness}
+    seeds = {
+        agent
+        for agent, worker in below.items()
+        if worker.active or agent in active_harness or agent in keep_hidden
+    }
     keep = _kept_workers(seeds, below, above_map)
     return (
         {agent: worker for agent, worker in below.items() if agent in keep},
