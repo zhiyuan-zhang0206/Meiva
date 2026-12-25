@@ -1,3 +1,4 @@
 [uses]
 "test_protocol.py" = ["record_order_fixture.py"]
+"test_protocol_reconciliation.py" = ["record_order_fixture.py", "test_protocol.py"]
 "test_replay.py" = ["record_order_fixture.py"]

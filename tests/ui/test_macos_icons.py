@@ -5,10 +5,11 @@ import plistlib
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from ui.app.macos import bundle_icons
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -86,8 +87,13 @@ def test_compile_icon_bundle_rejects_old_actool_and_emits_overlay(tmp_path: Path
     assert assets_car.is_file()
     assert overlay_path.is_file()
     assert "--app-icon" in calls[1]
-    overlay = json.loads(overlay_path.read_text(encoding="utf-8"))
-    assert overlay["bundle"]["icon"][-1] == str(assets_car.resolve())
+    overlay = object_of(json.loads, overlay_path.read_text(encoding="utf-8"))
+    assert is_object_dict(overlay)
+    bundle = overlay["bundle"]
+    assert is_object_dict(bundle)
+    icons = bundle["icon"]
+    assert is_object_list(icons)
+    assert icons[-1] == str(assets_car.resolve())
 
 
 def test_verify_macos_app_bundle_enforces_ats_car_plist_and_dark_entries(tmp_path: Path) -> None:
@@ -97,7 +103,7 @@ def test_verify_macos_app_bundle_enforces_ats_car_plist_and_dark_entries(tmp_pat
     (resources / "icon.icns").write_bytes(b"icns\x00\x00\x00\x08")
     (resources / "Assets.car").write_bytes(b"compiled-car")
     plist_path = app / "Contents" / "Info.plist"
-    base_plist: dict[str, Any] = {
+    base_plist: dict[str, object] = {
         "NSAppTransportSecurity": {"NSAllowsArbitraryLoadsInWebContent": True},
         "CFBundleIconName": "AppIcon",
         "CFBundleIconFile": "icon.icns",

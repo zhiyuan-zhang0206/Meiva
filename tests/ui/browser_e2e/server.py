@@ -18,16 +18,19 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 from uuid import UUID
 
 import httpx
 import uvicorn
+from pydantic import TypeAdapter
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_mapping, object_of
 from meiva_meta_harness.browser_http.contracts import routes
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.file_stream import file_stream, fixed_stream
@@ -60,10 +63,13 @@ _KEEPALIVE_SECONDS = 5.0
 _STARTUP_TIMEOUT_SECONDS = 45.0
 
 
+_SOCKET_ADDR = TypeAdapter(tuple[str, int])
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+        return _SOCKET_ADDR.validate_python(object_of(sock.getsockname))[1]
 
 
 def _node_binary() -> Path:
@@ -132,14 +138,18 @@ async def _sse_stream(
             cleanup()
 
 
+def _path_param(request: Request, name: str) -> str:
+    value = object_mapping(request.path_params)[name]
+    assert isinstance(value, str), f"expected str path param {name!r}, got {value!r}"
+    return value
+
+
 async def _json_body(request: Request) -> dict[str, object]:
     raw = await request.body()
     if not raw:
         return {}
-    loaded: object = json.loads(raw.decode("utf-8"))
-    if not isinstance(loaded, dict):
-        return {}
-    return {str(key): value for key, value in cast("dict[object, object]", loaded).items()}
+    loaded = object_of(json.loads, raw.decode("utf-8"))
+    return loaded if is_object_dict(loaded) else {}
 
 
 def _media_query(request: Request) -> FileMediaQuery:
@@ -205,10 +215,10 @@ def _core_routes(state: MockClusterState) -> list[Route]:
 
 def _agent_routes(state: MockClusterState) -> list[Route]:
     async def agent_timeline(request: Request) -> Response:
-        return JSONResponse(state.timeline_page(request.path_params["agent"]))
+        return JSONResponse(state.timeline_page(_path_param(request, "agent")))
 
     async def agent_stream(request: Request) -> Response:
-        agent_id = request.path_params["agent"]
+        agent_id = _path_param(request, "agent")
         queue: asyncio.Queue[str] = asyncio.Queue()
         subscribers = state.agent_subscribers.setdefault(agent_id, set())
         subscribers.add(queue)
@@ -236,17 +246,17 @@ def _agent_routes(state: MockClusterState) -> list[Route]:
 
     async def agent_inbox(request: Request) -> Response:
         body = await _json_body(request)
-        return JSONResponse(state.record_inbox_message(request.path_params["agent"], body))
+        return JSONResponse(state.record_inbox_message(_path_param(request, "agent"), body))
 
     async def agent_fork(request: Request) -> Response:
         body = await _json_body(request)
-        status, payload = state.record_fork(request.path_params["agent"], body)
+        status, payload = state.record_fork(_path_param(request, "agent"), body)
         return JSONResponse(payload, status_code=status)
 
     async def agent_view(request: Request) -> Response:
         return JSONResponse(
             {
-                "agent": request.path_params["agent"],
+                "agent": _path_param(request, "agent"),
                 "chat_view": {
                     "hidden": False,
                     "unread": False,
@@ -274,7 +284,7 @@ def _file_routes(state: MockClusterState) -> list[Route]:
     policy = LinkedFilePolicy(user_home=state.home, darwin=sys.platform == "darwin")
 
     async def agent_workspace_doc(request: Request) -> Response:
-        if request.path_params["kind"] != "to-user":
+        if _path_param(request, "kind") != "to-user":
             return JSONResponse({"error": "document unavailable"}, status_code=404)
         doc_path = state.workspace / "to_user.md"
         stat_info = doc_path.stat()
@@ -285,11 +295,11 @@ def _file_routes(state: MockClusterState) -> list[Route]:
 
     async def agent_files(request: Request) -> Response:
         mode: Literal["list", "content"] = (
-            "list" if request.path_params["mode"] == "list" else "content"
+            "list" if _path_param(request, "mode") == "list" else "content"
         )
         params = request.query_params
         query = HostWorkspaceRead(
-            agent=UUID(request.path_params["agent"]),
+            agent=UUID(_path_param(request, "agent")),
             mode=mode,
             path=params.get("path", ""),
             source_item_id=params.get("source_item_id"),
@@ -458,7 +468,9 @@ def _wait_ready(origin: str) -> str:
             try:
                 resp = client.get(f"{origin}/")
                 if resp.status_code == 200:
-                    return resp.headers.get("content-security-policy", "")
+                    csp = object_of(resp.headers.get, "content-security-policy", "")
+                    assert isinstance(csp, str)
+                    return csp
                 last_error = f"HTTP {resp.status_code}"
             except httpx.HTTPError as exc:
                 last_error = str(exc)

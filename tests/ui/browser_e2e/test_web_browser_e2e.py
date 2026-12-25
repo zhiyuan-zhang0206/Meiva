@@ -8,13 +8,15 @@ import time
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 from playwright.sync_api import Browser, FrameLocator, Page, ViewportSize, expect, sync_playwright
+from pydantic import TypeAdapter
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.domain.to_user.file_stream import HTML_QUOTE_BRIDGE_SCRIPT
 
 from .mock_state import (
@@ -34,10 +36,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
 
 
+_BACKGROUNDS = TypeAdapter(dict[str, str | None])
+
+
 def _sent_quote(body: dict[str, object]) -> dict[str, object]:
     raw = body.get("quote")
-    assert isinstance(raw, dict), body
-    return {str(key): value for key, value in cast("dict[object, object]", raw).items()}
+    assert is_object_dict(raw), body
+    return raw
 
 
 @dataclass(slots=True)
@@ -136,7 +141,8 @@ def _assert_popover_clamped(page: Page) -> None:
 
 
 def _select_text_in_locator(page: Page, selector: str) -> str:
-    selected = page.evaluate(
+    selected = object_of(
+        page.evaluate,
         """(sel) => {
             const el = document.querySelector(sel);
             if (!el) throw new Error("Missing element: " + sel);
@@ -282,7 +288,8 @@ def _assert_malicious_html_isolated(
     malicious_frame = page.frame_locator('[data-testid="workspace-html"]')
     probe_el = malicious_frame.locator("#probe-result")
     expect(probe_el).not_to_have_text("pending", timeout=10_000)
-    probe = json.loads(probe_el.inner_text())
+    probe = object_of(json.loads, probe_el.inner_text())
+    assert is_object_dict(probe), probe
     assert probe["origin"] == "null", probe
     assert probe["parentBlocked"] is True, probe
     assert probe["cookieBlocked"] is True, probe
@@ -337,7 +344,11 @@ def test_html_preview_postmessage_quote_and_security_isolation(
     deadline = time.monotonic() + 3.0
     remaining = ""
     while time.monotonic() < deadline:
-        remaining = frame.locator("body").evaluate("() => window.getSelection()?.toString() ?? ''")
+        remaining = object_of(
+            frame.locator("body").evaluate,
+            "() => window.getSelection()?.toString() ?? ''",
+        )
+        assert isinstance(remaining, str), remaining
         if remaining == "":
             break
         page.wait_for_timeout(50)
@@ -693,15 +704,18 @@ def test_dark_mode_html_iframe_transparent_and_sandboxed(
         "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
     )
 
-    backgrounds = page.evaluate(
-        """() => {
-            const iframe = document.querySelector('[data-testid="workspace-html"]');
-            const container = document.querySelector('[data-testid="workspace-file-view"]');
-            return {
-                iframeBg: iframe ? getComputedStyle(iframe).backgroundColor : null,
-                containerBg: container ? getComputedStyle(container).backgroundColor : null,
-            };
-        }"""
+    backgrounds = _BACKGROUNDS.validate_python(
+        object_of(
+            page.evaluate,
+            """() => {
+                const iframe = document.querySelector('[data-testid="workspace-html"]');
+                const container = document.querySelector('[data-testid="workspace-file-view"]');
+                return {
+                    iframeBg: iframe ? getComputedStyle(iframe).backgroundColor : null,
+                    containerBg: container ? getComputedStyle(container).backgroundColor : null,
+                };
+            }""",
+        )
     )
     assert backgrounds["iframeBg"] is not None
     assert backgrounds["containerBg"] is not None
