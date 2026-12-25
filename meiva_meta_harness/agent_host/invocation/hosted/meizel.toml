@@ -1,4 +1,6 @@
-exports = ["rows.py", "tests"]
+exports = ["inbound.py", "roster_flags.py", "rows.py", "sync.py", "tests"]
 
 [uses]
+"inbound.py" = ["rows.py"]
+"roster_flags.py" = ["rows.py"]
 "tests" = ["rows.py"]

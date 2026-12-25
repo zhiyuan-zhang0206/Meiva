@@ -2,9 +2,12 @@ exports = ["mapping.py", "user_view.py", "v4_store.py", "visibility.py"]
 
 [uses]
 "mapping.py" = ["v4_store.py"]
-"v4_store.py" = ["user_view.py", "visibility.py"]
+"v4_codec.py" = ["visibility.py"]
+"v4_queries.py" = ["v4_codec.py"]
+"v4_store.py" = ["user_view.py", "v4_codec.py", "v4_queries.py"]
 "tests" = ["mapping.py", "v4_store.py", "visibility.py"]
 
 [purity]
 "__init__.py" = "strict"
+"v4_codec.py" = "strict"
 "visibility.py" = "strict"
