@@ -34,7 +34,7 @@ class LedgerRow(Protocol):
     def row(self) -> Mapping[str, object]: ...
 
 
-_FAILED = frozenset({"ERROR", "INVALID", "FAILED", "CANCELED", "CANCELLED"})
+AGY_FAILED_STATUSES = frozenset({"ERROR", "INVALID", "FAILED", "CANCELED", "CANCELLED"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +47,7 @@ class AgyLedgerTurn:
     started_raw: object
     ended_raw: object
     failure_detail: str | None
+    pending_failure: bool = False
 
 
 # meiva:note
@@ -59,15 +60,13 @@ type _Opener = Literal["input", "foreign", "cli"]
 
 class _State:
     __slots__ = (
+        "closed",
         "end",
         "ended",
+        "failed_offset",
         "failure",
-        "has_planner",
-        "last_kind",
         "name",
         "origin",
-        "planner_status",
-        "planner_tools",
         "planners",
         "start",
         "started",
@@ -84,10 +83,12 @@ class _State:
         self.started = None
         self.ended = None
         self.failure: str | None = None
-        self.last_kind: str | None = None
-        self.planner_status: object = None
-        self.planner_tools: object = None
-        self.has_planner = False
+        self.failed_offset: int | None = None
+        self.closed = False
+
+    @property
+    def pending_failure(self) -> bool:
+        return not self.closed and self.failed_offset is not None
 
 
 def _stamp(row: Mapping[str, object]) -> object:
@@ -97,13 +98,25 @@ def _stamp(row: Mapping[str, object]) -> object:
     )
 
 
-def _terminal(state: _State) -> Literal["completed", "failed"] | None:
-    if state.has_planner:
-        if state.planner_status in _FAILED:
-            return "failed"
-        if state.planner_status == "DONE" and not state.planner_tools:
-            return "completed"
-    return "failed" if state.last_kind == "ERROR_MESSAGE" else None
+def _emit_turn_end(
+    entries: list[AnyEntry], state: _State, offset: int, reason: TurnEndReason
+) -> None:
+    state.closed = True
+    entries.append(
+        TurnEnd(
+            key=f"{state.name}:end:{offset}",
+            order=Order(offset, 999),
+            record=MAIN_RECORD,
+            turn=state.name,
+            reason=reason,
+        )
+    )
+
+
+def _flush_pending_failure(entries: list[AnyEntry], state: _State | None) -> None:
+    if state is None or state.closed or state.failed_offset is None:
+        return
+    _emit_turn_end(entries, state, state.failed_offset, TurnEndReason.FAILED)
 
 
 def _open_state(
@@ -139,27 +152,23 @@ def _add_entries(
     raw = _stamp(row.row)
     state.started = raw if state.started is None else state.started
     state.ended = raw if raw is not None else state.ended
+    if state.closed:
+        return
     kind = row.row.get("type")
-    state.last_kind = kind if isinstance(kind, str) else None
     if kind == "PLANNER_RESPONSE":
-        state.has_planner = True
-        state.planners.append(row.offset)
-        state.planner_status = row.row.get("status")
-        state.planner_tools = row.row.get("tool_calls")
-        state.end = row.end
-    terminal = _terminal(state)
-    if terminal is not None:
-        entries.append(
-            TurnEnd(
-                key=f"{state.name}:end:{row.offset}",
-                order=Order(row.offset, 999),
-                record=MAIN_RECORD,
-                turn=state.name,
-                reason=(
-                    TurnEndReason.COMPLETED if terminal == "completed" else TurnEndReason.FAILED
-                ),
-            )
-        )
+        status = row.row.get("status")
+        if status in AGY_FAILED_STATUSES:
+            state.failed_offset = row.offset
+        elif status == "DONE":
+            state.planners.append(row.offset)
+            state.end = row.end
+            # A completed planner step supersedes any earlier transient error in this turn.
+            state.failed_offset = None
+            state.failure = None
+            if not row.row.get("tool_calls"):
+                _emit_turn_end(entries, state, row.offset, TurnEndReason.COMPLETED)
+    elif kind == "ERROR_MESSAGE":
+        state.failed_offset = row.offset
 
 
 type _Sink = tuple[list[AnyEntry], dict[str, _State], list[str]]
@@ -173,13 +182,9 @@ def _human_row(
     sink: _Sink,
 ) -> _State:
     entries, states, order = sink
+    _flush_pending_failure(entries, current)
     key = wires.get(human.wire_id) if isinstance(human.wire_id, str) else None
-    if (
-        key is not None
-        and current is not None
-        and current.origin == "input"
-        and _terminal(current) is None
-    ):
+    if key is not None and current is not None and current.origin == "input" and not current.closed:
         current.steered.append(row.offset)
         _add_entries(entries, row, (human,), current, steered=human)
         return current
@@ -195,7 +200,8 @@ def _notice_row(
     sink: _Sink,
 ) -> _State:
     entries, states, order = sink
-    if current is None or _terminal(current) is not None:
+    _flush_pending_failure(entries, current)
+    if current is None or current.closed:
         current = _open_state(row, "cli", states, order)
     _add_entries(entries, row, (notice,), current)
     return current
@@ -204,7 +210,7 @@ def _notice_row(
 def _row_failure_detail(row: Mapping[str, object]) -> str | None:
     kind = row.get("type")
     status = row.get("status")
-    if kind == "PLANNER_RESPONSE" and status in _FAILED:
+    if kind == "PLANNER_RESPONSE" and status in AGY_FAILED_STATUSES:
         error = row.get("error")
         if isinstance(error, str) and error.strip():
             return error.strip()
@@ -226,11 +232,16 @@ def _other_row(
     current: _State,
     entries: list[AnyEntry],
 ) -> None:
-    failure = next((entry for entry in parsed if isinstance(entry, Failure)), None)
-    if failure is not None and failure.message.strip():
-        current.failure = failure.message
-    elif (fallback := _row_failure_detail(row.row)) is not None:
-        current.failure = fallback
+    if not current.closed:
+        failure = next((entry for entry in parsed if isinstance(entry, Failure)), None)
+        if failure is not None and failure.message.strip():
+            current.failure = failure.message
+        elif (fallback := _row_failure_detail(row.row)) is not None:
+            current.failure = fallback
+        if failure is not None:
+            # Defer ERROR_MESSAGE until the turn actually ends; otherwise Projector._close
+            # latches a transient retryable error as FAILED before a later DONE planner arrives.
+            parsed = tuple(entry for entry in parsed if not isinstance(entry, Failure))
     _add_entries(entries, row, parsed, current)
 
 
@@ -270,6 +281,7 @@ def agy_ledger(rows: Sequence[LedgerRow], input_keys: Sequence[str]) -> tuple[Ag
             state.started,
             state.ended,
             state.failure,
+            pending_failure=state.pending_failure,
         )
         for name in order
         if (state := states[name]).name in by_name
