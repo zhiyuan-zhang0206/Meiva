@@ -8,7 +8,7 @@ import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { SidebarOpenButton } from "@/components/agent-sidebar/sidebar-open-button";
 import { cn } from "@/lib/format/utils";
 import { COLUMN_TITLE_BAR_CLASS, FLEX, ICON_SIZE_CLASS, MIN_W_0 } from "@/lib/layout/layout";
-import { FILES_SHARED_CONTEXT, HIDE_SHARED_CONTEXT } from "@/lib/shared-copy";
+import { HIDE_SHARED_CONTEXT } from "@/lib/shared-copy";
 
 export function fileName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
@@ -79,7 +79,7 @@ export function ContextTabs({ children }: { children: ReactNode }) {
         MIN_W_0,
       )}
     >
-      <div role="tablist" aria-label={FILES_SHARED_CONTEXT} className={cn("w-max items-center gap-0.5 py-1", FLEX)}>
+      <div role="tablist" aria-label="Workbench tabs" className={cn("w-max items-center gap-0.5 py-1", FLEX)}>
         {children}
       </div>
     </div>
@@ -113,11 +113,11 @@ export function ContextTab({ selected, onSelect, children }: {
 }
 
 // meiva:note
-// The panel's one bar, the height of the conversation's header bar so both rules meet in one line
-// (the edges did not line up). Left: the files as tabs, the conversation's
-// to-user document first and always there (it is the panel's home), then the workspace browser
-// and each opened file, closable; or the inspector's title while it is on. Right: fill the page,
-// the inspector, and collapsing the panel.
+// The Workbench's single bar, matching the Conversation header bar's height so both rules meet in
+// one line. Left: the files as tabs, the conversation's to-user document first and always there
+// (it is the Workbench's home), then the workspace browser and each opened file, closable; or the
+// Inspector's title while it is on. Right: fill the page, the Inspector toggle, and collapsing the
+// Workbench.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse, onOpenSidebar, maximized, onMaximize }: {
   mobile: boolean;
@@ -147,7 +147,7 @@ export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse
       <div className={cn("ml-auto shrink-0 items-center gap-0.5", FLEX)}>
         {mobile || inspecting ? null : (
           <SidebarIconButton
-            label={maximized ? "Back to the side panel" : "Fill the page"}
+            label={maximized ? "Back to Workbench" : "Fill the page"}
             aria-pressed={maximized}
             onClick={onMaximize}
           >

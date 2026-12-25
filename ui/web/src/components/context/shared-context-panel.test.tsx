@@ -472,8 +472,9 @@ it("exits the Files tab back to to_user.md when documentFocusToken increments", 
     />,
   );
   expect(await screen.findByRole("heading", { name: "Shared home" })).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Workbench" })).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Files" }));
-  expect(await screen.findByTestId("files-empty-state")).toBeTruthy();
+  expect((await screen.findByTestId("files-empty-state")).textContent).toBe("Select a file to view");
   view.rerender(
     <CurrentSharedContextPanel
       metadata={{ node: "mini", harness: "codex" }}

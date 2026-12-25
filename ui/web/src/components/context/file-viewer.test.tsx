@@ -33,6 +33,8 @@ describe("panel bar", () => {
     const shown = screen.getAllByRole("tab");
     expect(shown.map((tab) => tab.textContent)).toEqual(["Shared context", "main.py", "notes.md"]);
     expect(shown[2].getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tablist", { name: "Workbench tabs" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide workbench" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Close notes.md" }));
     fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));

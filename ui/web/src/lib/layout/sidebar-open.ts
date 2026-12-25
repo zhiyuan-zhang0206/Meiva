@@ -1,5 +1,5 @@
 // meiva:note
-// Open/closed is a view state of this browser, like the right panel's open state
+// Open/closed is a view state of this browser, like the Workbench's open state
 // (lib/context/context-panel-open.ts) and the column widths beside it
 // (lib/layout/panel-layout-storage.ts), not a preference to sync across devices:
 // collapsing the left sidebar is a local workspace toggle and the header button

@@ -31,8 +31,8 @@ import { FILES_SHARED_CONTEXT } from "@/lib/shared-copy";
 const RESIZE_STEP_PX = 16;
 
 // meiva:note
-// The right panel is an Antigravity-style file viewer: one bar of tabs and controls aligned with
-// the conversation's header, a unified address/info bar beneath it, then the file preview on the
+// The Workbench is an Antigravity-style file viewer: one bar of tabs and controls aligned with
+// the Conversation header, a unified address/info bar beneath it, then the file view on the
 // left and a resizable workspace file tree on the right: always there on Files, and beside a file or
 // document for as long as the reader keeps it open (a right-side drawer on mobile).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
@@ -242,7 +242,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
                       data-testid="files-empty-state"
                       className={cn("items-center justify-center px-8 py-20 text-center text-[13px] text-muted-foreground", FLEX, FLEX_1)}
                     >
-                      Select a file to preview
+                      Select a file to view
                     </div>
                   ) : <ToUserDocumentView key={documentKey} document={document}
                     failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
@@ -330,11 +330,11 @@ function ContextFrame({ mobile, inspecting, onClose, onInspect, children }: {
           ? "fixed inset-x-0 top-0 z-50 w-[var(--visual-viewport-width,100%)] h-[var(--visual-viewport-height,100dvh)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))]"
           : "h-full",
       )}
-      aria-label="To user"
+      aria-label="Workbench"
     >
       {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("shrink-0 items-center justify-between border-b px-3 text-xs", BAR_HEIGHT_CLASS, FLEX)}>
-        <SidebarIconButton label="Back to messages" onClick={onClose} className={cn("items-center gap-2", FLEX)}>
-          <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />Back to messages
+        <SidebarIconButton label="Back to conversation" onClick={onClose} className={cn("items-center gap-2", FLEX)}>
+          <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />Back to conversation
         </SidebarIconButton>
         {onInspect ? (
           <SidebarIconButton

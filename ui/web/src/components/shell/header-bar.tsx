@@ -29,7 +29,7 @@ interface Props {
   // meiva:note
   // A control that belongs to the viewport's right edge rather than to the
   // centred conversation column: the home page passes the reopen control of a
-  // collapsed right panel here.
+  // collapsed Workbench here.
   // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
   pinnedRight?: ReactNode;
   children?: ReactNode;
