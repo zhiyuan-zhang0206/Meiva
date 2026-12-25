@@ -894,7 +894,224 @@ fn peer_bind_validation_and_subprocess_stage_builder_fail_closed() {
         Duration::from_secs(5),
     );
     let err = builder
-        .build(tmp.path.as_path(), REL_B, SHA_B, false, &cfg)
+        .build(tmp.path.as_path(), REL_B, SHA_B, false, &[], &cfg)
         .expect_err("missing stage builder must fail closed");
     assert!(err.contains("failed spawning"), "{err}");
+}
+
+#[test]
+fn subprocess_stage_records_prune_summary_and_stays_fail_soft_on_prune_error() {
+    for (label, prune_json, expected_status, expect_error) in [
+        (
+            "prune-ok",
+            r#"{"status":"ok","removed":{"releases":["rel-old"],"staging":["stale"]}}"#,
+            "ok",
+            false,
+        ),
+        (
+            "prune-fail-soft",
+            r#"{"status":"failed","removed":{"releases":["rel-old"]},"errors":{"harness":"read-only"}}"#,
+            "failed",
+            true,
+        ),
+    ] {
+        let tmp = TempDir::new(label);
+        let user_home = tmp.path.join("user");
+        let host_home = tmp.path.join("host");
+        let agents_dir = user_home.join("Library").join("LaunchAgents");
+        fs::create_dir_all(&agents_dir).expect("agents dir");
+        fs::create_dir_all(&host_home).expect("host dir");
+        write_file(
+            &host_home.join("meiva.token"),
+            format!("{TEST_TOKEN}\n").as_bytes(),
+            0o600,
+        );
+        let host_json = json!({
+            "node": "demo",
+            "cluster": "test",
+            "port": 18281,
+            "deploy": {
+                "python_bin": "/opt/toolchain/bin/python3.12",
+                "uv_bin": "/opt/toolchain/bin/uv",
+                "host_label": "meiva.host.demo",
+                "min_free_mb": 128,
+                "host": {"browser_session_db": host_home.join("state/sessions.sqlite3").display().to_string()}
+            }
+        });
+        write_file(
+            &host_home.join("host.json"),
+            serde_json::to_string_pretty(&host_json)
+                .expect("json")
+                .as_bytes(),
+            0o600,
+        );
+        let layout = HostLayout::new(host_home.clone());
+        let rel_a = layout.releases_dir().join(REL_A);
+        write_file(
+            &rel_a.join(RELEASE_RECORD),
+            release_record_json(SHA_A).as_bytes(),
+            0o644,
+        );
+        atomic_symlink(&layout.current_link(), &rel_a).expect("current symlink");
+        let resolved_host = fs::canonicalize(&host_home).expect("canon host");
+        let host_str = resolved_host.display().to_string();
+        let node_entry = resolved_host
+            .join("bin")
+            .join("node_entry.py")
+            .display()
+            .to_string();
+        write_plist(
+            &agents_dir.join("meiva.host.demo.plist"),
+            "meiva.host.demo",
+            &[
+                "/opt/toolchain/bin/python3.12",
+                &node_entry,
+                "--home",
+                &host_str,
+            ],
+        );
+
+        let keep_capture = tmp.path.join("keep.json");
+        let script = tmp.path.join("stage.sh");
+        let rel_dir = layout.releases_dir().join(REL_B);
+        let script_body = format!(
+            "#!/bin/sh\nmkdir -p '{}'\ncp \"$1/{RELEASE_RECORD}\" '{}/{RELEASE_RECORD}'\nprintf '%s' \"$8\" > '{}'\nprintf '{{\"staged_bridges\":[],\"prune\":{prune_json},\"prune_s\":0.321}}\\n'\n",
+            rel_dir.display(),
+            rel_dir.display(),
+            keep_capture.display(),
+        );
+        write_file(&script, script_body.as_bytes(), 0o755);
+
+        let config = load_root_config(&host_home, &user_home, Some(agents_dir)).expect("cfg");
+        let supervisor = Arc::new(FakeSupervisor::new(config.host_home.clone()));
+        let _ = supervisor.seed_running("meiva.host.demo", Some(REL_A), vec![18281]);
+        let runtime = Arc::new(RootRuntime {
+            config: config.clone(),
+            supervisor,
+            prober: Arc::new(FakeHostProber::new(config.host_home)),
+            clock: Arc::new(FakeClock::new()),
+            stage_builder: Arc::new(SubprocessStageBuilder::new(
+                Some(script),
+                Duration::from_secs(5),
+            )),
+            uid: 501,
+            root_pid: std::process::id(),
+            root_sha: Some(SHA_A.to_owned()),
+            op_delay: Duration::ZERO,
+        });
+        let server = RootServer::bind("127.0.0.1:0", runtime, 256 * 1024).expect("bind");
+        let port = server.port();
+        let auth = format!("Bearer {TEST_TOKEN}");
+        let record_b = release_record_json(SHA_B);
+        let archive_b = build_archive(&[(
+            RELEASE_RECORD,
+            EntryType::Regular,
+            record_b.as_bytes(),
+            None,
+        )]);
+
+        let (code, body) = http_call(
+            port,
+            "POST",
+            ROOT_STAGE_PATH,
+            &[
+                ("Authorization", &auth),
+                (ROOT_RELEASE_ID_HEADER, REL_B),
+                (ROOT_RELEASE_SHA_HEADER, SHA_B),
+            ],
+            &archive_b,
+        );
+        assert_eq!(code, 200, "{body}");
+        let reply: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(reply["ok"], true);
+        assert!(reply.get("prune").is_none());
+        assert!(reply.get("prune_s").is_none());
+
+        let keep: Vec<String> =
+            serde_json::from_str(&fs::read_to_string(&keep_capture).expect("read keep"))
+                .expect("json");
+        assert_eq!(keep.len(), 2, "{keep:?}");
+        assert!(
+            keep.iter()
+                .any(|s| s.starts_with("upload-") && s.ends_with(".tar.gz")),
+            "{keep:?}"
+        );
+        assert!(keep.iter().any(|s| s == &format!("root-stage-{REL_B}")));
+
+        let status_path = layout.deploy_runs_dir().join(format!("{REL_B}.json"));
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(&status_path).expect("read status"))
+                .expect("json");
+        assert_eq!(doc["prune_pending"], false);
+        assert_eq!(doc["prune"]["status"], expected_status);
+        assert_eq!(doc["stage_timings"]["prune_s"], 0.321);
+        if expect_error {
+            assert_eq!(doc["prune"]["errors"]["harness"], "read-only");
+        } else {
+            assert!(doc["prune"].get("errors").is_none());
+        }
+
+        // Subsequent activate preserves `prune` and `stage_timings.prune_s`.
+        let (act_code, act_body) = http_call(
+            port,
+            "POST",
+            ROOT_ACTIVATE_PATH,
+            &[("Authorization", &auth)],
+            format!(r#"{{"release_id":"{REL_B}","include_bridges":false,"force":true}}"#)
+                .as_bytes(),
+        );
+        assert_eq!(act_code, 200, "{act_body}");
+        let after_doc: Value =
+            serde_json::from_str(&fs::read_to_string(&status_path).expect("read status"))
+                .expect("json");
+        assert_eq!(after_doc["status"], "active");
+        assert_eq!(after_doc["prune_pending"], false);
+        assert_eq!(after_doc["prune"]["status"], expected_status);
+        assert_eq!(after_doc["stage_timings"]["prune_s"], 0.321);
+
+        server.shutdown();
+    }
+}
+
+#[test]
+fn back_to_back_mutations_never_return_spurious_409() {
+    let env = TestEnv::new("serial-race", false, Duration::ZERO, 256 * 1024);
+    let port = env.server.port();
+    let auth = env.auth();
+    let evil = build_raw_traversal_archive("../escape.txt", b"boom");
+
+    for iter in 0..100 {
+        let (code, body) = http_call(
+            port,
+            "POST",
+            ROOT_STAGE_PATH,
+            &[
+                ("Authorization", &auth),
+                (ROOT_RELEASE_ID_HEADER, REL_B),
+                (ROOT_RELEASE_SHA_HEADER, SHA_B),
+            ],
+            &evil,
+        );
+        assert_eq!(code, 400, "iter={iter} stage body={body}");
+
+        let (code, body) = http_call(
+            port,
+            "POST",
+            ROOT_STOP_PATH,
+            &[("Authorization", &auth)],
+            br#"{"drain_timeout_s":0.0}"#,
+        );
+        assert_eq!(code, 200, "iter={iter} stop body={body}");
+
+        let (code, body) = http_call(
+            port,
+            "POST",
+            ROOT_START_PATH,
+            &[("Authorization", &auth)],
+            b"{}",
+        );
+        assert_eq!(code, 200, "iter={iter} start body={body}");
+    }
+
+    env.server.shutdown();
 }

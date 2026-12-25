@@ -1,6 +1,6 @@
 //! Pluggable stage builders delegating Python/Node artifact builds to single-source Python code.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -9,10 +9,10 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::RootConfig;
-use crate::fs_ops::HostLayout;
+use crate::fs_ops::{round_ms, HostLayout};
 use crate::plist::discover_bridges;
 
 /// Matches `DEPLOY_UV_PNPM_TIMEOUT_S` in `base/host/env/process_lifecycle.py`.
@@ -21,17 +21,19 @@ const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_ERROR_TAIL_BYTES: usize = 4 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
-/// Invokes the single-source Python stage steps once and exits immediately, freeing Python RSS.
+/// Invokes the single-source Python stage and prune steps once and exits, freeing Python RSS.
 const PYTHON_STAGE_ENTRYPOINT: &str = "\
-import dataclasses, json, sys
+import dataclasses, json, sys, time
 from pathlib import Path
-from meiva_meta_harness.host_deploy import default_run_subprocess
+from meiva_meta_harness.host_deploy import HostLayout, default_run_subprocess, elapsed_seconds
 from meiva_meta_harness.host_root.config import load_root_config
-from meiva_meta_harness.host_root.staging import default_stage_steps
+from meiva_meta_harness.host_root.staging import default_stage_steps, run_default_prune_steps
 
-source_root, release_id, sha, host_home, user_home, agents_dir, bridges_flag = sys.argv[1:8]
+source_root, release_id, sha, host_home, user_home, agents_dir, bridges_flag, keep_staging_json = sys.argv[1:9]
 config = load_root_config(Path(host_home), user_home=Path(user_home))
 config = dataclasses.replace(config, agents_dir=Path(agents_dir))
+layout = HostLayout(config.host_home)
+keep_staging = json.loads(keep_staging_json)
 steps = default_stage_steps()
 src = Path(source_root)
 _ = steps.stage_harness(src, sha, config, default_run_subprocess)
@@ -43,8 +45,38 @@ bridges = (
     if bridges_flag == 'true'
     else []
 )
-sys.stdout.write(json.dumps({'staged_bridges': bridges}) + '\\n')
+t_prune = time.monotonic()
+try:
+    prune = run_default_prune_steps(
+        config=config,
+        layout=layout,
+        release_id=release_id,
+        sha=sha,
+        keep_staging=keep_staging,
+    ).to_json()
+except Exception as exc:
+    prune = {'status': 'failed', 'removed': {}, 'errors': {'prune': str(exc)}}
+prune_s = elapsed_seconds(t_prune, time.monotonic())
+sys.stdout.write(json.dumps({'staged_bridges': bridges, 'prune': prune, 'prune_s': prune_s}) + '\\n')
 ";
+
+/// Serializable summary matching `StagePruneSummary.to_json()` in `host_root/staging.py`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StagePruneSummary {
+    pub status: String,
+    pub removed: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub errors: BTreeMap<String, String>,
+}
+
+/// Result of staging a source tree across all units, plus online prune results when run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StageBuildResult {
+    pub staged_bridges: Vec<String>,
+    pub prune: Option<StagePruneSummary>,
+    pub prune_s: Option<f64>,
+}
 
 /// Stage builder responsible for turning an extracted source tree into a runnable release.
 pub trait StageBuilder: Send + Sync {
@@ -54,14 +86,17 @@ pub trait StageBuilder: Send + Sync {
         release_id: &str,
         sha: &str,
         include_bridges: bool,
+        keep_staging: &[String],
         config: &RootConfig,
-    ) -> Result<Vec<String>, String>;
+    ) -> Result<StageBuildResult, String>;
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StageBuilderOutput {
     staged_bridges: Vec<String>,
+    prune: StagePruneSummary,
+    prune_s: f64,
 }
 
 /// One-shot subprocess builder delegating `.venv`, web pool, and `host_units` builds to Python.
@@ -197,7 +232,7 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<Option<i32>
     }
 }
 
-fn parse_stage_output(stdout: &[u8]) -> Result<Vec<String>, String> {
+fn parse_stage_output(stdout: &[u8]) -> Result<StageBuildResult, String> {
     let text = String::from_utf8_lossy(stdout);
     let last_line = text
         .lines()
@@ -207,7 +242,17 @@ fn parse_stage_output(stdout: &[u8]) -> Result<Vec<String>, String> {
         .ok_or_else(|| "stage subprocess exited 0 without JSON output on stdout".to_owned())?;
     let parsed: StageBuilderOutput = serde_json::from_str(last_line)
         .map_err(|err| format!("stage subprocess returned invalid JSON output: {err}"))?;
-    Ok(parsed.staged_bridges)
+    if !parsed.prune_s.is_finite() || parsed.prune_s < 0.0 {
+        return Err(format!(
+            "stage subprocess returned invalid prune_s: {}",
+            parsed.prune_s
+        ));
+    }
+    Ok(StageBuildResult {
+        staged_bridges: parsed.staged_bridges,
+        prune: Some(parsed.prune),
+        prune_s: Some(round_ms(parsed.prune_s)),
+    })
 }
 
 fn spawn_with_etxtbsy_retry(cmd: &mut Command, program: &Path) -> Result<Child, String> {
@@ -243,9 +288,12 @@ impl StageBuilder for SubprocessStageBuilder {
         release_id: &str,
         sha: &str,
         include_bridges: bool,
+        keep_staging: &[String],
         config: &RootConfig,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<StageBuildResult, String> {
         let (program, prefix_args) = self.resolve_program(config);
+        let keep_staging_json = serde_json::to_string(keep_staging)
+            .map_err(|err| format!("failed serializing keep_staging: {err}"))?;
         let mut cmd = Command::new(&program);
         let _ = cmd
             .args(&prefix_args)
@@ -256,6 +304,7 @@ impl StageBuilder for SubprocessStageBuilder {
             .arg(&config.user_home)
             .arg(&config.agents_dir)
             .arg(if include_bridges { "true" } else { "false" })
+            .arg(&keep_staging_json)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -315,8 +364,9 @@ impl StageBuilder for FakeStageBuilder {
         release_id: &str,
         _sha: &str,
         include_bridges: bool,
+        _keep_staging: &[String],
         config: &RootConfig,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<StageBuildResult, String> {
         let layout = HostLayout::new(config.host_home.clone());
         let release_dir = layout.releases_dir().join(release_id);
         if release_dir.exists() {
@@ -332,7 +382,11 @@ impl StageBuilder for FakeStageBuilder {
         } else {
             Vec::new()
         };
-        Ok(bridges)
+        Ok(StageBuildResult {
+            staged_bridges: bridges,
+            prune: None,
+            prune_s: None,
+        })
     }
 }
 
@@ -393,15 +447,26 @@ mod tests {
         let script = write_script(
             &dir,
             "stage-ok.sh",
-            "#!/bin/sh\nprintf 'progress line\\n'\nprintf '{\"staged_bridges\":[\"%s:%s\"]}\\n' \"$2\" \"$7\"\n",
+            "#!/bin/sh\nprintf 'progress line\\n'\nprintf '{\"staged_bridges\":[\"%s:%s\"],\"prune\":{\"status\":\"ok\",\"removed\":{\"releases\":[\"old\"]}},\"prune_s\":0.1254}\\n' \"$2\" \"$7\"\nprintf '%s' \"$8\" > \"$1/keep.json\"\n",
         );
         let cfg = test_config(&dir);
+        let keep = vec!["upload-1.tar.gz".to_owned(), "root-stage-rel-1".to_owned()];
         let builder = SubprocessStageBuilder::new(Some(script), Duration::from_secs(5));
-        let bridges = builder
-            .build(&dir, "rel-1", "a".repeat(40).as_str(), true, &cfg)
+        let out = builder
+            .build(&dir, "rel-1", "a".repeat(40).as_str(), true, &keep, &cfg)
             .expect("stage ok");
-        assert_eq!(bridges, vec!["rel-1:true"]);
+        assert_eq!(out.staged_bridges, vec!["rel-1:true"]);
+        assert_eq!(out.prune_s, Some(0.125));
+        let prune = out.prune.expect("prune summary");
+        assert_eq!(prune.status, "ok");
+        assert_eq!(prune.removed.get("releases"), Some(&vec!["old".to_owned()]));
+        assert!(prune.errors.is_empty());
+        let saved_keep: Vec<String> =
+            serde_json::from_str(&fs::read_to_string(dir.join("keep.json")).expect("read keep"))
+                .expect("json");
+        assert_eq!(saved_keep, keep);
         assert!(PYTHON_STAGE_ENTRYPOINT.contains("steps.stage_rust_pools("));
+        assert!(PYTHON_STAGE_ENTRYPOINT.contains("run_default_prune_steps("));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -410,28 +475,61 @@ mod tests {
         let dir = temp_dir("err");
         let cfg = test_config(&dir);
         let sha = "a".repeat(40);
+        let keep: Vec<String> = Vec::new();
 
         let fail_script = write_script(&dir, "fail.sh", "#!/bin/sh\necho boom >&2\nexit 7\n");
         let err = SubprocessStageBuilder::new(Some(fail_script), Duration::from_secs(5))
-            .build(&dir, "rel-1", &sha, false, &cfg)
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
             .expect_err("nonzero must fail");
         assert!(err.contains("exit code 7") && err.contains("boom"), "{err}");
 
         let slow_script = write_script(&dir, "slow.sh", "#!/bin/sh\nsleep 10\n");
         let err = SubprocessStageBuilder::new(Some(slow_script), Duration::from_millis(120))
-            .build(&dir, "rel-1", &sha, false, &cfg)
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
             .expect_err("timeout must fail");
         assert!(err.contains("timed out"), "{err}");
 
         let bad_json = write_script(&dir, "bad.sh", "#!/bin/sh\necho not-json\n");
         let err = SubprocessStageBuilder::new(Some(bad_json), Duration::from_secs(5))
-            .build(&dir, "rel-1", &sha, false, &cfg)
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
             .expect_err("bad json must fail");
         assert!(err.contains("invalid JSON"), "{err}");
 
+        let missing_prune = write_script(
+            &dir,
+            "missing-prune.sh",
+            "#!/bin/sh\nprintf '{\"staged_bridges\":[]}\\n'\n",
+        );
+        let err = SubprocessStageBuilder::new(Some(missing_prune), Duration::from_secs(5))
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
+            .expect_err("missing prune must fail");
+        assert!(err.contains("invalid JSON"), "{err}");
+
+        let neg_prune_s = write_script(
+            &dir,
+            "neg-prune.sh",
+            "#!/bin/sh\nprintf '{\"staged_bridges\":[],\"prune\":{\"status\":\"ok\",\"removed\":{}},\"prune_s\":-0.5}\\n'\n",
+        );
+        let err = SubprocessStageBuilder::new(Some(neg_prune_s), Duration::from_secs(5))
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
+            .expect_err("negative prune_s must fail");
+        assert!(err.contains("invalid prune_s"), "{err}");
+
+        let failed_prune = write_script(
+            &dir,
+            "failed-prune.sh",
+            "#!/bin/sh\nprintf '{\"staged_bridges\":[],\"prune\":{\"status\":\"failed\",\"removed\":{\"releases\":[\"old\"]},\"errors\":{\"harness\":\"denied\"}},\"prune_s\":0.2}\\n'\n",
+        );
+        let out = SubprocessStageBuilder::new(Some(failed_prune), Duration::from_secs(5))
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
+            .expect("prune error must stay fail-soft");
+        let prune = out.prune.expect("prune summary");
+        assert_eq!(prune.status, "failed");
+        assert_eq!(prune.errors.get("harness"), Some(&"denied".to_owned()));
+
         let missing = dir.join("does-not-exist");
         let err = SubprocessStageBuilder::new(Some(missing), Duration::from_secs(5))
-            .build(&dir, "rel-1", &sha, false, &cfg)
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
             .expect_err("missing bin must fail");
         assert!(err.contains("failed spawning"), "{err}");
 
@@ -441,7 +539,7 @@ mod tests {
             "#!/bin/sh\ni=0; while [ $i -lt 500 ]; do printf 'xxxxxxxxxx' >&2; i=$((i+1)); done\nexit 3\n",
         );
         let err = SubprocessStageBuilder::new(Some(noisy), Duration::from_secs(5))
-            .build(&dir, "rel-1", &sha, false, &cfg)
+            .build(&dir, "rel-1", &sha, false, &keep, &cfg)
             .expect_err("noisy nonzero must fail");
         assert!(err.contains("exit code 3") && err.contains("..."), "{err}");
 

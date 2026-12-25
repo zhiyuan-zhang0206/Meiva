@@ -112,6 +112,7 @@ pub fn record_stage_timings(
     sha: &str,
     stage_timings: &Map<String, Value>,
     now: SystemTime,
+    extra: &Map<String, Value>,
 ) {
     let mut updates = Map::new();
     updates.insert("release_id".to_owned(), Value::from(release_id));
@@ -121,6 +122,9 @@ pub fn record_stage_timings(
         Value::Object(stage_timings.clone()),
     );
     updates.insert("staged_at".to_owned(), Value::from(format_utc_iso(now)));
+    for (k, v) in extra {
+        updates.insert(k.clone(), v.clone());
+    }
     merge_deploy_status_fields(status_path, &updates);
 }
 

@@ -25,8 +25,10 @@ from meiva_meta_harness.host_deploy import (
 from meiva_meta_harness.host_root.bridges import bridge_releases_dir
 from meiva_meta_harness.host_root.config import RootConfig, load_root_config
 from meiva_meta_harness.host_root.staging import (
+    StagePruneSummary,
     StageSteps,
     default_stage_steps,
+    run_default_prune_steps,
     stage_release,
 )
 
@@ -471,3 +473,114 @@ def test_stage_release_prune_oserror_does_not_fail_stage(tmp_path: Path) -> None
     stage_timings = _OBJ.validate_python(doc["stage_timings"])
     assert "prune_s" in stage_timings
     assert "rust_build_s" not in stage_timings
+
+
+def test_run_default_prune_steps_returns_serializable_summary(tmp_path: Path) -> None:
+    config = _config_with_keep(tmp_path, keep_releases=1)
+    layout = HostLayout(config.host_home)
+    sha_unused, sha_old, sha_prev, sha_cur, sha_new = (
+        "0" * 40,
+        "1" * 40,
+        "2" * 40,
+        "3" * 40,
+        "4" * 40,
+    )
+    bridges_dir, harness_releases, staging, archive = _seed_online_prune_world(
+        config,
+        layout,
+        sha_unused=sha_unused,
+        sha_old=sha_old,
+        sha_prev=sha_prev,
+        sha_cur=sha_cur,
+        sha_new=sha_new,
+    )
+    _ = _seed_host_release(
+        layout, "rel-new", sha_new, pool="pool-cur", rust_pool="rust-new", mtime=5
+    )
+    new_bridge = bridges_dir / "rel-new"
+    new_bridge.mkdir(parents=True)
+    os.utime(new_bridge, (5, 5))
+    new_harness = harness_releases / sha_new
+    new_harness.mkdir(parents=True)
+    os.utime(new_harness, (5, 5))
+
+    summary = run_default_prune_steps(
+        config=config,
+        layout=layout,
+        release_id="rel-new",
+        sha=sha_new,
+        keep_staging=(archive.name,),
+    )
+    assert isinstance(summary, StagePruneSummary)
+    assert summary.status == "ok"
+    assert summary.errors == {}
+    payload = summary.to_json()
+    assert payload["status"] == "ok"
+    assert "errors" not in payload
+    removed = _OBJ.validate_python(payload["removed"])
+    assert removed["releases"] == ["rel-old"]
+    assert removed["bridges"] == ["rel-old"]
+    assert set(TypeAdapter(list[str]).validate_python(removed["harness"])) == {sha_unused, sha_old}
+    assert set(TypeAdapter(list[str]).validate_python(removed["staging"])) == {
+        "root-stage-stale",
+        "upload-stale.tar.gz",
+    }
+    _assert_online_prune_fs(
+        layout,
+        bridges_dir,
+        harness_releases,
+        staging,
+        archive,
+        sha_unused=sha_unused,
+        sha_old=sha_old,
+        sha_prev=sha_prev,
+        sha_cur=sha_cur,
+        sha_new=sha_new,
+    )
+
+
+def test_run_default_prune_steps_isolates_single_step_failure(tmp_path: Path) -> None:
+    config = _config_with_keep(tmp_path, keep_releases=1)
+    layout = HostLayout(config.host_home)
+    sha_unused, sha_old, sha_prev, sha_cur, sha_new = (
+        "0" * 40,
+        "1" * 40,
+        "2" * 40,
+        "3" * 40,
+        "4" * 40,
+    )
+    bridges_dir, harness_releases, staging, archive = _seed_online_prune_world(
+        config,
+        layout,
+        sha_unused=sha_unused,
+        sha_old=sha_old,
+        sha_prev=sha_prev,
+        sha_cur=sha_cur,
+        sha_new=sha_new,
+    )
+    harness_releases.chmod(0o500)
+    try:
+        summary = run_default_prune_steps(
+            config=config,
+            layout=layout,
+            release_id="rel-new",
+            sha=sha_new,
+            keep_staging=(archive.name,),
+        )
+    finally:
+        harness_releases.chmod(0o755)
+
+    assert summary.status == "failed"
+    assert set(summary.errors) == {"harness"}
+    payload = summary.to_json()
+    assert payload["status"] == "failed"
+    assert set(_OBJ.validate_python(payload["errors"])) == {"harness"}
+    assert summary.removed["releases"] == ["rel-old"]
+    assert summary.removed["bridges"] == ["rel-old"]
+    assert set(summary.removed["staging"]) == {"root-stage-stale", "upload-stale.tar.gz"}
+    assert not (layout.releases_dir / "rel-old").exists()
+    assert not (bridges_dir / "rel-old").exists()
+    assert not (staging / "upload-stale.tar.gz").exists()
+    assert archive.is_file()
+    assert (harness_releases / sha_unused).is_dir()
+    assert (harness_releases / sha_old).is_dir()

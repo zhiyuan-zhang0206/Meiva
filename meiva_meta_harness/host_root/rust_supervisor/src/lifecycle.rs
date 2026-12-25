@@ -802,14 +802,20 @@ pub fn stage_release(
             )));
         }
         let extract_s = elapsed_seconds(t_extract, rt.clock.monotonic_s());
+        let keep_staging: Vec<String> = [archive_path.file_name(), extract_dir.file_name()]
+            .into_iter()
+            .flatten()
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
         let t_build = rt.clock.monotonic_s();
-        let staged_bridges = rt
+        let build_out = rt
             .stage_builder
             .build(
                 &source_root,
                 &valid_id,
                 &valid_sha,
                 include_bridges,
+                &keep_staging,
                 &rt.config,
             )
             .map_err(StageError::Internal)?;
@@ -818,7 +824,17 @@ pub fn stage_release(
         let mut stage_timings = Map::new();
         stage_timings.insert("extract_s".to_owned(), Value::from(extract_s));
         stage_timings.insert("build_s".to_owned(), Value::from(build_s));
+        if let Some(prune_s) = build_out.prune_s {
+            stage_timings.insert("prune_s".to_owned(), Value::from(prune_s));
+        }
         stage_timings.insert("total_s".to_owned(), Value::from(total_s));
+        let mut extra = Map::new();
+        if let Some(prune) = &build_out.prune {
+            extra.insert("prune_pending".to_owned(), Value::from(false));
+            if let Ok(val) = serde_json::to_value(prune) {
+                extra.insert("prune".to_owned(), val);
+            }
+        }
         let status_path = layout.deploy_runs_dir().join(format!("{valid_id}.json"));
         record_stage_timings(
             &status_path,
@@ -826,8 +842,18 @@ pub fn stage_release(
             &valid_sha,
             &stage_timings,
             rt.clock.now_utc(),
+            &extra,
         );
-        Ok(staged_bridges)
+        if let Some(prune) = &build_out.prune {
+            let timings_json =
+                serde_json::to_string(&Value::Object(stage_timings)).unwrap_or_default();
+            eprintln!(
+                "stage_release complete release_id={valid_id} sha={} stage_timings={timings_json} prune_status={}",
+                &valid_sha[..10],
+                prune.status
+            );
+        }
+        Ok(build_out.staged_bridges)
     })();
     let _ = fs::remove_dir_all(&extract_dir);
 

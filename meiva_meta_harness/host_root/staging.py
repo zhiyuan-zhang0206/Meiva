@@ -69,7 +69,9 @@ StagePruneFn = Callable[[RootConfig, HostLayout, str, str, Collection[str]], dic
 
 
 @dataclass(frozen=True, slots=True)
-class _PruneSummary:
+class StagePruneSummary:
+    """Structured outcome of running online stage release cleanup steps."""
+
     status: str
     removed: dict[str, list[str]]
     errors: dict[str, str]
@@ -393,14 +395,14 @@ def _link_name(link: Path) -> str | None:
     return None if target is None else target.name
 
 
-def _run_default_prune_steps(
+def run_default_prune_steps(
     *,
     config: RootConfig,
     layout: HostLayout,
     release_id: str,
     sha: str,
     keep_staging: Collection[str],
-) -> _PruneSummary:
+) -> StagePruneSummary:
     """Run all online stage cleanup steps with per-step error isolation."""
     keep = config.deploy.keep_releases
     removed: dict[str, list[str]] = {}
@@ -456,7 +458,7 @@ def _run_default_prune_steps(
         "staging",
         lambda: {"staging": prune_stale_staging(layout, keep=keep_staging)},
     )
-    return _PruneSummary(
+    return StagePruneSummary(
         status="failed" if errors else "ok",
         removed=removed,
         errors=errors,
@@ -471,9 +473,9 @@ def _run_stage_prune(
     release_id: str,
     sha: str,
     keep_staging: Collection[str],
-) -> _PruneSummary:
+) -> StagePruneSummary:
     if prune is None:
-        return _run_default_prune_steps(
+        return run_default_prune_steps(
             config=config,
             layout=layout,
             release_id=release_id,
@@ -484,8 +486,8 @@ def _run_stage_prune(
         removed = prune(config, layout, release_id, sha, keep_staging)
     except Exception as exc:
         _log.warning("Stage prune failed for %s", release_id, exc_info=True)
-        return _PruneSummary(status="failed", removed={}, errors={"prune": str(exc)})
-    return _PruneSummary(status="ok", removed=dict(removed), errors={})
+        return StagePruneSummary(status="failed", removed={}, errors={"prune": str(exc)})
+    return StagePruneSummary(status="ok", removed=dict(removed), errors={})
 
 
 def _record_stage_outcome(
@@ -493,7 +495,7 @@ def _record_stage_outcome(
     status_path: Path,
     release_id: str,
     sha: str,
-    prune_summary: _PruneSummary,
+    prune_summary: StagePruneSummary,
     stage_timings: dict[str, float],
     t_total: float | None,
     monotonic: Monotonic | None,
@@ -611,10 +613,12 @@ __all__ = [
     "RustPoolStageFn",
     "StageOutcome",
     "StagePruneFn",
+    "StagePruneSummary",
     "StageSteps",
     "WebPoolStageFn",
     "default_stage_steps",
     "extract_release_archive",
     "render_release_units",
+    "run_default_prune_steps",
     "stage_release",
 ]
