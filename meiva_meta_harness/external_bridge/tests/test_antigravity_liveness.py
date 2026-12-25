@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import json
 import sys
+import tracemalloc
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -20,7 +22,10 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import AntigravityServer
-from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
+from meiva_meta_harness.external_bridge.core.antigravity_record import (
+    AntigravityRecord,
+    DescendantTranscriptTracker,
+)
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
@@ -430,3 +435,215 @@ async def test_session_observe_parent_waiting_for_dependents_is_not_working() ->
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         session = AntigravitySession("cascade-example", http, connect, server=server)
         assert await session.observe() == ("idle", {})
+
+
+def _settled_child_rows(cid: str, turns: int) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    step = 1
+    for t in range(turns):
+        rows.append(
+            {
+                "step_index": step,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": f"2026-12-21T09:{t % 60:02d}:00Z",
+                "tool_calls": [
+                    {
+                        "name": "run_command",
+                        "args": {"CommandLine": "echo " + ("x" * 120), "toolSummary": f"s-{t}"},
+                    }
+                ],
+            }
+        )
+        step += 1
+        rows.append(
+            {
+                "step_index": step,
+                "type": "GENERIC",
+                "status": "DONE",
+                "created_at": f"2026-12-21T09:{t % 60:02d}:01Z",
+                "content": "Command exited with code 0.\nCommand output:\nok\n",
+            }
+        )
+        step += 1
+    rows.append(
+        {
+            "step_index": step,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:00:00Z",
+            "content": "Finished.",
+            "tool_calls": [],
+        }
+    )
+    return rows
+
+
+def test_descendant_tracker_settles_and_skips_io(tmp_path: Path) -> None:
+    path = _write_transcript(tmp_path, "c-settled", _settled_child_rows("c-settled", turns=5))
+    tracker = DescendantTranscriptTracker()
+    now_ts = datetime(2026, 12, 21, 10, 0, 10, tzinfo=UTC).timestamp()
+
+    assert tracker.probe("c-settled", path, now=now_ts) == (False, False, ())
+    entry = tracker._entries["c-settled"]
+    assert not hasattr(entry, "parser")
+    assert not hasattr(entry, "background")
+
+    with _spy_opens(path) as opened:
+        assert tracker.probe("c-settled", path, now=now_ts + 5.0) == (False, False, ())
+    assert opened == []
+
+
+def test_descendant_tracker_timer_rescan_incremental_and_expiry(tmp_path: Path) -> None:
+    base_ts = datetime(2026, 12, 21, 10, 0, tzinfo=UTC).timestamp()
+    path = _write_transcript(tmp_path, "c-timer", _settled_child_rows("c-timer", turns=2))
+    tracker = DescendantTranscriptTracker()
+
+    assert tracker.probe("c-timer", path, now=base_ts + 10.0) == (False, False, ())
+    assert not hasattr(tracker._entries["c-timer"], "parser")
+
+    # Appending a live timer to a previously settled transcript rescans and tracks it.
+    _append_transcript(
+        path,
+        {
+            "step_index": 6,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:01:00Z",
+            "tool_calls": [
+                {"name": "schedule", "args": {"DurationSeconds": 120, "Prompt": "check again"}}
+            ],
+        },
+    )
+    _append_transcript(
+        path,
+        {
+            "step_index": 7,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:01:01Z",
+            "content": "Tool is running as a background task with task id: c-timer/task-7\n",
+        },
+    )
+    _append_transcript(
+        path,
+        {
+            "step_index": 8,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:01:02Z",
+            "content": "Waiting.",
+            "tool_calls": [],
+        },
+    )
+    has_sched, has_bg, items = tracker.probe("c-timer", path, now=base_ts + 70.0)
+    assert (has_sched, has_bg) == (True, False)
+    assert len(items) == 1
+    active = tracker._entries["c-timer"]
+    parser_before = getattr(active, "parser", None)
+    assert parser_before is not None
+    assert getattr(active, "background", None) is not None
+
+    # Unsettled append stays incremental (reuses the same parser instance).
+    _append_transcript(
+        path,
+        {
+            "step_index": 9,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:01:10Z",
+            "content": "Still waiting.",
+            "tool_calls": [],
+        },
+    )
+    has_sched, has_bg, _ = tracker.probe("c-timer", path, now=base_ts + 80.0)
+    assert (has_sched, has_bg) == (True, False)
+    assert getattr(tracker._entries["c-timer"], "parser", None) is parser_before
+
+    # Advancing now past timer due + reply wait settles the cached entry without file I/O.
+    with _spy_opens(path) as opened:
+        assert tracker.probe("c-timer", path, now=base_ts + 400.0) == (False, False, ())
+    assert opened == []
+    assert not hasattr(tracker._entries["c-timer"], "parser")
+    assert not hasattr(tracker._entries["c-timer"], "background")
+
+
+def test_descendant_tracker_command_rescan_and_completion(tmp_path: Path) -> None:
+    base_ts = datetime(2026, 12, 21, 10, 0, tzinfo=UTC).timestamp()
+    path = _write_transcript(tmp_path, "c-cmd", _settled_child_rows("c-cmd", turns=2))
+    tracker = DescendantTranscriptTracker()
+
+    assert tracker.probe("c-cmd", path, now=base_ts + 10.0) == (False, False, ())
+    assert not hasattr(tracker._entries["c-cmd"], "parser")
+
+    _append_transcript(
+        path,
+        {
+            "step_index": 6,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:10:00Z",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "sleep 60", "toolSummary": "bg"}}
+            ],
+        },
+    )
+    _append_transcript(
+        path,
+        {
+            "step_index": 7,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:10:01Z",
+            "content": "Tool is running as a background task with task id: c-cmd/task-7\n",
+        },
+    )
+    has_sched, has_bg, bg_items = tracker.probe("c-cmd", path, now=base_ts + 610.0)
+    assert (has_sched, has_bg) == (False, True)
+    assert len(bg_items) == 1
+    assert hasattr(tracker._entries["c-cmd"], "parser")
+
+    _append_transcript(
+        path,
+        {
+            "step_index": 8,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": "2026-12-21T10:10:20Z",
+            "content": (
+                "<SYSTEM_MESSAGE>\n"
+                "[Message] timestamp=2026-12-21T10:10:20Z sender=c-cmd/task-7 "
+                "priority=MESSAGE_PRIORITY_HIGH "
+                'content=Task id "c-cmd/task-7" finished with result:\ndone\n'
+                "</SYSTEM_MESSAGE>"
+            ),
+        },
+    )
+    assert tracker.probe("c-cmd", path, now=base_ts + 625.0) == (False, False, ())
+    assert not hasattr(tracker._entries["c-cmd"], "parser")
+    assert not hasattr(tracker._entries["c-cmd"], "background")
+
+
+def test_descendant_tracker_settled_cache_memory_is_bounded(tmp_path: Path) -> None:
+    now_ts = datetime(2026, 12, 21, 11, 0, tzinfo=UTC).timestamp()
+    paths: list[tuple[str, Path]] = []
+    for index in range(50):
+        cid = f"child-{index:03d}"
+        paths.append((cid, _write_transcript(tmp_path, cid, _settled_child_rows(cid, turns=60))))
+
+    _ = gc.collect()
+    tracemalloc.start()
+    try:
+        tracker = DescendantTranscriptTracker()
+        for cid, path in paths:
+            assert tracker.probe(cid, path, now=now_ts) == (False, False, ())
+        _ = gc.collect()
+        current, _peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert all(not hasattr(entry, "parser") for entry in tracker._entries.values())
+    assert all(not hasattr(entry, "background") for entry in tracker._entries.values())
+    # 50 settled entries hold only file fingerprints (~10-20 KiB), never parsers/backgrounds.
+    assert current < 256 * 1024

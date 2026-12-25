@@ -412,6 +412,15 @@ def _before_newer_input(block: Block, through: int) -> tuple[Block, bool]:
     return block, False
 
 
+@dataclass(frozen=True, slots=True)
+class _SettledDescendant:
+    """Minimal fingerprint kept after a descendant transcript has no live work."""
+
+    file_id: str
+    size: int
+    mtime_ns: int
+
+
 @dataclass(slots=True)
 class _DescendantTranscriptState:
     file_id: str
@@ -423,11 +432,18 @@ class _DescendantTranscriptState:
     last_row_ts: float
 
 
+type _DescendantCacheEntry = _SettledDescendant | _DescendantTranscriptState
+
+
 @dataclass(slots=True)
 class DescendantTranscriptTracker:
-    """Incrementally track schedules and detached commands in descendant transcripts."""
+    """Incrementally track schedules and detached commands in descendant transcripts.
 
-    _entries: dict[str, _DescendantTranscriptState] = field(default_factory=dict, init=False)
+    Settled entries (no pending schedule or background command) drop their parser and
+    background state, keeping only the file fingerprint until the file changes.
+    """
+
+    _entries: dict[str, _DescendantCacheEntry] = field(default_factory=dict, init=False)
 
     def clear(self) -> None:
         self._entries.clear()
@@ -458,14 +474,29 @@ class DescendantTranscriptTracker:
             and cached.size == info.st_size
             and cached.mtime_ns == info.st_mtime_ns
         ):
-            return self._probed(cascade_id, cached, now=now)
+            if isinstance(cached, _SettledDescendant):
+                return False, False, ()
+            return self._store_state(cascade_id, cached, now=now)
         state = self._sync(cascade_id, path, info, file_id, cached, now=now)
         if state is None:
-            return (
-                (False, False, ()) if cached is None else self._probed(cascade_id, cached, now=now)
+            if cached is None or isinstance(cached, _SettledDescendant):
+                return False, False, ()
+            return self._probed(cascade_id, cached, now=now)
+        return self._store_state(cascade_id, state, now=now)
+
+    def _store_state(
+        self, cascade_id: str, state: _DescendantTranscriptState, *, now: float | None
+    ) -> tuple[bool, bool, tuple[BackgroundItem, ...]]:
+        result = self._probed(cascade_id, state, now=now)
+        if not result[0] and not result[1]:
+            self._entries[cascade_id] = _SettledDescendant(
+                file_id=state.file_id,
+                size=state.size,
+                mtime_ns=state.mtime_ns,
             )
-        self._entries[cascade_id] = state
-        return self._probed(cascade_id, state, now=now)
+        else:
+            self._entries[cascade_id] = state
+        return result
 
     def _sync(
         self,
@@ -473,17 +504,16 @@ class DescendantTranscriptTracker:
         path: Path,
         info: stat_result,
         file_id: str,
-        cached: _DescendantTranscriptState | None,
+        cached: _DescendantCacheEntry | None,
         *,
         now: float | None,
     ) -> _DescendantTranscriptState | None:
-        same_append = (
-            cached is not None
+        if (
+            isinstance(cached, _DescendantTranscriptState)
             and cached.file_id == file_id
             and info.st_size > cached.size
             and info.st_size >= cached.offset
-        )
-        if same_append and cached is not None:
+        ):
             offset = cached.offset
             parser = cached.parser
             background = cached.background
