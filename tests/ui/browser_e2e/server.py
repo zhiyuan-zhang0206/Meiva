@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -30,14 +31,16 @@ from starlette.routing import Route
 from meiva_meta_harness.browser_http.contracts import routes
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.file_stream import file_stream, fixed_stream
+from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import (
     FileMediaQuery,
     HostWorkspaceRead,
+    WorkspaceDirectoryError,
     open_host_file,
     read_host_workspace,
 )
 
-from .mock_state import MockClusterState, write_fixture_workspace
+from .mock_state import MockClusterState, write_fixture_home, write_fixture_workspace
 
 _NOT_BUILT = shutil.ignore_patterns("node_modules", ".next", "coverage", "*.test.*")
 _HOP_BY_HOP = frozenset(
@@ -221,6 +224,8 @@ def _agent_routes(state: MockClusterState) -> list[Route]:
         )
 
     async def agent_questions(_request: Request) -> Response:
+        if state.fail_questions:
+            return JSONResponse({"error": "questions unavailable"}, status_code=503)
         return JSONResponse({"open": []})
 
     async def agent_steps(_request: Request) -> Response:
@@ -266,6 +271,8 @@ def _agent_routes(state: MockClusterState) -> list[Route]:
 
 
 def _file_routes(state: MockClusterState) -> list[Route]:
+    policy = LinkedFilePolicy(user_home=state.home, darwin=sys.platform == "darwin")
+
     async def agent_workspace_doc(request: Request) -> Response:
         if request.path_params["kind"] != "to-user":
             return JSONResponse({"error": "document unavailable"}, status_code=404)
@@ -289,7 +296,11 @@ def _file_routes(state: MockClusterState) -> list[Route]:
             via=params.getlist("via"),
         )
         try:
-            result = await asyncio.to_thread(read_host_workspace, state.workspace, query)
+            result = await asyncio.to_thread(
+                read_host_workspace, state.workspace, query, policy=policy
+            )
+        except WorkspaceDirectoryError:
+            return JSONResponse({"code": "file_is_directory"}, status_code=400)
         except FileNotFoundError:
             return JSONResponse({"code": "file_not_found"}, status_code=404)
         except ValueError:
@@ -300,8 +311,14 @@ def _file_routes(state: MockClusterState) -> list[Route]:
         query = _media_query(request)
         hold = FileHold()
         try:
-            opened = await asyncio.to_thread(open_host_file, state.workspace, query, hold)
+            opened = await asyncio.to_thread(
+                open_host_file, state.workspace, query, hold, policy=policy
+            )
             stream = file_stream(opened, query)
+        except WorkspaceDirectoryError:
+            hold.release()
+            empty = fixed_stream(400, b"", "application/octet-stream")
+            return Response(b"", status_code=empty.status, media_type=empty.content_type)
         except FileNotFoundError:
             hold.release()
             empty = fixed_stream(404, b"", "application/octet-stream")
@@ -457,7 +474,8 @@ def start_harness(repo_root: Path) -> Generator[BrowserE2EHarness]:
     with tempfile.TemporaryDirectory(dir=scratch, prefix="web-browser-e2e-") as made:
         temp_root = Path(made)
         workspace = write_fixture_workspace(temp_root / "workspace")
-        state = MockClusterState(workspace=workspace)
+        home = write_fixture_home(temp_root / "home")
+        state = MockClusterState(workspace=workspace, home=home)
         web_dir = _prepare_web_dir(repo_root, temp_root)
         next_port = _free_port()
         proxy_port = _free_port()

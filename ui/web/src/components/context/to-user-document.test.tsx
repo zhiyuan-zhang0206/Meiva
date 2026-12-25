@@ -105,4 +105,62 @@ describe("To user Markdown", () => {
       text: "## Summary",
     });
   });
+
+  it("keeps cached document visible silently when a background refresh fails", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    renderWithBrowser(
+      <WallClockProvider wallNow={() => Date.now()}>
+        <QueryClientProvider client={qc}>
+          <ToUserDocumentView
+            document={documentFixture("## Cached Summary")}
+            failure={{ status: 503, retryable: true }}
+            pending={false}
+            onRetry={vi.fn()}
+          />
+        </QueryClientProvider>
+      </WallClockProvider>,
+      { browser: fakeBrowser({ href: HOME }) },
+    );
+
+    expect(screen.getByRole("heading", { name: "Cached Summary" })).toBeTruthy();
+    expect(screen.queryByTestId("document-stale")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers Retry only for retryable cold load failures", () => {
+    const onRetry = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const view = renderWithBrowser(
+      <WallClockProvider wallNow={() => Date.now()}>
+        <QueryClientProvider client={qc}>
+          <ToUserDocumentView
+            document={undefined}
+            failure={{ status: 503, retryable: true }}
+            pending={false}
+            onRetry={onRetry}
+          />
+        </QueryClientProvider>
+      </WallClockProvider>,
+      { browser: fakeBrowser({ href: HOME }) },
+    );
+
+    expect(screen.getByTestId("document-failure")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    view.rerender(
+      <WallClockProvider wallNow={() => Date.now()}>
+        <QueryClientProvider client={qc}>
+          <ToUserDocumentView
+            document={undefined}
+            failure={{ status: 403, retryable: false }}
+            pending={false}
+            onRetry={onRetry}
+          />
+        </QueryClientProvider>
+      </WallClockProvider>,
+    );
+    expect(screen.getByTestId("document-failure")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
 });

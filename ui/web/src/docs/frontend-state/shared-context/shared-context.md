@@ -185,8 +185,10 @@ empty state, never nothing. Legacy `to_user.html` files are no longer read. Agen
 agents to rewrite their current shared context into Markdown. Removed stored
 format pins are ignored by the existing config-pin resolver.
 
-A failed refresh keeps the previous document visible with a stale snapshot
-notice. A failed initial read shows the error in the document area. Files must remain
+A failed background refresh keeps the previous document visible silently
+(Tier 0 in [Error states](../../frontend-components/error-states.md)). A failed
+initial read shows `InlineError` in the document area (with `Retry` when
+retryable). Files must remain
 available on their source machine.
 This is not an offline document store or an archival snapshot.
 

@@ -22,6 +22,9 @@ TO_USER_PATH = "to_user.md"
 SOURCE_FILE_PATH = "src/app.py"
 DASHBOARD_HTML_PATH = "reports/dashboard.html"
 MALICIOUS_HTML_PATH = "reports/malicious.html"
+SUBDIR_README_PATH = "subdir/readme.md"
+HOME_NOTES_DIR = "external_notes"
+HOME_GUIDE_PATH = "external_notes/nested/guide.md"
 
 TO_USER_MARKDOWN = """\
 # Release Summary
@@ -30,6 +33,23 @@ Deployment checks completed cleanly for the browser regression harness.
 
 - **Status**: Ready for verification
 - **Coverage**: Markdown quoting, source line ranges, and sandboxed HTML previews
+- [Source file](src/app.py)
+- [Subdir with slash](./subdir/)
+- [Subdir without slash](./subdir)
+- [Home dir](~/external_notes/)
+- [Home guide](~/external_notes/nested/guide.md)
+"""
+
+SUBDIR_README_MARKDOWN = """\
+# Subdir Notes
+
+Directory listing fixture for Workbench regression coverage.
+"""
+
+HOME_GUIDE_MARKDOWN = """\
+# External Guide
+
+Fixture file stored under the simulated host home directory.
 """
 
 SOURCE_CODE_PYTHON = """\
@@ -144,12 +164,22 @@ def write_fixture_workspace(root: Path) -> Path:
         SOURCE_FILE_PATH: SOURCE_CODE_PYTHON,
         DASHBOARD_HTML_PATH: DASHBOARD_HTML,
         MALICIOUS_HTML_PATH: MALICIOUS_HTML,
+        SUBDIR_README_PATH: SUBDIR_README_MARKDOWN,
     }
     for rel_path, body in files.items():
         target = root / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(body.encode("utf-8"))
     return root
+
+
+def write_fixture_home(home: Path) -> Path:
+    """Populate a deterministic simulated host home directory outside the workspace."""
+    home.mkdir(parents=True, exist_ok=True)
+    target = home / HOME_GUIDE_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(HOME_GUIDE_MARKDOWN.encode("utf-8"))
+    return home
 
 
 def _roster_agent(
@@ -247,12 +277,14 @@ class MockClusterState:
     """Mutable deterministic state shared between the ASGI proxy and E2E assertions."""
 
     workspace: Path
+    home: Path
     agents: dict[str, dict[str, object]] = field(default_factory=dict)
     timelines: dict[str, list[dict[str, object]]] = field(default_factory=dict)
     revs: dict[str, int] = field(default_factory=dict)
     inbox_seq: int = 0
     balance_refresh_calls: int = 0
     balance_refresh_status: Literal[200, 429] = 200
+    fail_questions: bool = False
     api_agents_calls: int = 0
     fork_requests: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     inbox_requests: list[tuple[str, dict[str, object]]] = field(default_factory=list)
@@ -285,6 +317,7 @@ class MockClusterState:
         self.inbox_seq = 0
         self.balance_refresh_calls = 0
         self.balance_refresh_status = 200
+        self.fail_questions = False
         self.api_agents_calls = 0
         self.fork_requests.clear()
         self.inbox_requests.clear()
