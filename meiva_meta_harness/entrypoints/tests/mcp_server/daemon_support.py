@@ -5,10 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -62,14 +61,14 @@ def scope(daemon_wide: daemon_mod.DaemonWide) -> daemon_mod.Scope:
     )
 
 
-def write_servers(home: Path, servers: dict[str, dict[str, Any]]) -> None:
+def write_servers(home: Path, servers: Mapping[str, Mapping[str, object]]) -> None:
     (home / "mcp.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
 
 
 # meiva:note
 # A `.mcp.json` entry that launches the fixture server; `env` steers it (see `mcp_fixture_server.py`).
-def fixture_entry(*, shared: bool = False, **env: Path | int) -> dict[str, Any]:
-    entry: dict[str, Any] = {
+def fixture_entry(*, shared: bool = False, **env: Path | int) -> dict[str, object]:
+    entry: dict[str, object] = {
         "command": sys.executable,
         "args": [str(FIXTURE_SERVER)],
         "env": {name.upper(): str(value) for name, value in env.items()},
@@ -113,7 +112,7 @@ async def served_connection(daemon: daemon_mod.DaemonWide) -> AsyncGenerator[Lin
 
 # meiva:note
 # One request over an open client and its response, with a generous bound for a first spawn.
-async def ask(peer: LinePeer, method: str, server: str = "", **params: Any) -> dict[str, Any]:
-    request: dict[str, Any] = {"id": 1, "method": method, "params": {"server": server, **params}}
+async def ask(peer: LinePeer, method: str, server: str = "", **params: object) -> dict[str, object]:
+    request: dict[str, object] = {"id": 1, "method": method, "params": {"server": server, **params}}
     peer.send(request)
     return await peer.receive(timeout=30)

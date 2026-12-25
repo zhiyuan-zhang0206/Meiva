@@ -14,6 +14,8 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.commit_signal import on_commit
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -54,7 +56,8 @@ _SESSION = BridgeClaim(
 
 def _boot(request: BirthRequest, workspaces: Path) -> ManagedBirthState:
     # A restart reads the claimed Agent with the config, so its executable is in host.json.
-    node = json.loads(request.config.read_text())
+    node = object_of(json.loads, request.config.read_text())
+    assert is_object_dict(node)
     node["codex"] = str(Path("/usr/bin/false").resolve())
     _ = request.config.write_text(json.dumps(node))
     config = read_config(request.config, home=request.home).model_copy(

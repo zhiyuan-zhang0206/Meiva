@@ -8,7 +8,6 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import psutil
 import pytest
@@ -17,6 +16,8 @@ from mcp.types import TextContent
 
 import meiva.mcps.browser as browser_mod
 import meiva_meta_harness.entrypoints.mcp_server as daemon_mod
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
 from base.paths import chrome_mcp_socket, computer_mcp_socket
 from meiva.mcps.config import MCPError
@@ -212,10 +213,12 @@ async def _start_connect_child(
 
 # meiva:note
 # What the connect child printed once it finished.
-async def _connect_outcome(child: asyncio.subprocess.Process) -> dict[str, Any]:
+async def _connect_outcome(child: asyncio.subprocess.Process) -> dict[str, object]:
     stdout, stderr = await child.communicate()
     assert child.returncode == 0, stderr.decode()[-700:]
-    return json.loads(stdout.decode().strip().splitlines()[-1])
+    parsed = object_of(json.loads, stdout.decode().strip().splitlines()[-1])
+    assert is_object_dict(parsed)
+    return parsed
 
 
 # meiva:note
@@ -303,14 +306,15 @@ async def test_a_dead_endpoint_fails_fast(unit_home: Path, config: DaemonConfig)
 # meiva:note
 # Serve a line-protocol service on `path` that answers every request with an empty ok result after `delay_s`, recording what it received.
 async def line_service(
-    path: Path, received: list[dict[str, Any]], *, delay_s: float = 0.0
+    path: Path, received: list[dict[str, object]], *, delay_s: float = 0.0
 ) -> asyncio.AbstractServer:
     path.parent.mkdir(parents=True, exist_ok=True)
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             while line := await reader.readline():
-                request = json.loads(line)
+                request = object_of(json.loads, line)
+                assert is_object_dict(request)
                 received.append(request)
                 await asyncio.sleep(delay_s)
                 result: object = (
@@ -333,7 +337,7 @@ async def line_service(
 async def test_a_browser_server_is_dialed_directly(unit_home: Path, short_dir: Path) -> None:
     config = daemon_config(short_dir)
     write_servers(unit_home, {"chrome": {"command": "must-not-run", "shared": "browser"}})
-    received: list[dict[str, Any]] = []
+    received: list[dict[str, object]] = []
     server = await line_service(chrome_mcp_socket(short_dir, CDP_PORT), received)
     try:
         session, stack = await daemon_mod.connect_server("chrome", config, {})
@@ -358,10 +362,10 @@ async def test_browser_connections_each_keep_their_own_socket(
 ) -> None:
     daemon = daemon_mod.DaemonWide(config=daemon_config(short_dir))
     write_servers(unit_home, {"chrome": {"command": "must-not-run", "shared": "browser"}})
-    received: list[dict[str, Any]] = []
+    received: list[dict[str, object]] = []
     server = await line_service(chrome_mcp_socket(short_dir, CDP_PORT), received, delay_s=0.05)
 
-    async def one_connection() -> dict[str, Any]:
+    async def one_connection() -> dict[str, object]:
         async with served_connection(daemon) as peer:
             return await ask(
                 peer, "call_tool", "chrome", tool="navigate", args={"url": "https://x"}
@@ -386,7 +390,7 @@ async def test_the_computer_service_hears_which_agent_called(
 ) -> None:
     daemon = daemon_mod.DaemonWide(config=daemon_config(short_dir))
     write_servers(unit_home, {"computer_use": {"command": "x", "shared": "computer_use"}})
-    received: list[dict[str, Any]] = []
+    received: list[dict[str, object]] = []
     server = await line_service(Path(computer_mcp_socket(short_dir)), received)
     try:
         async with served_connection(daemon) as peer:
@@ -414,7 +418,7 @@ async def test_a_request_without_an_agent_id_reaches_the_browser_service_without
 ) -> None:
     daemon = daemon_mod.DaemonWide(config=daemon_config(short_dir))
     write_servers(unit_home, {"chrome": {"command": "x", "shared": "browser"}})
-    received: list[dict[str, Any]] = []
+    received: list[dict[str, object]] = []
     server = await line_service(chrome_mcp_socket(short_dir, CDP_PORT), received)
     try:
         async with served_connection(daemon) as peer:

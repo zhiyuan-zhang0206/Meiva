@@ -9,6 +9,8 @@ from pathlib import Path
 import psutil
 
 import meiva_meta_harness.entrypoints.mcp_server as daemon_mod
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.paths import mcp_daemon_shared_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
@@ -58,12 +60,14 @@ async def test_run_daemon_replaces_a_leftover_file_and_serves_over_the_socket(
         request = {"id": 42, "method": "list_tools", "params": {"server": "fs"}}
         writer.write((json.dumps(request) + "\n").encode())
         await writer.drain()
-        response = json.loads(await asyncio.wait_for(reader.readline(), 30))
+        response = object_of(json.loads, await asyncio.wait_for(reader.readline(), 30))
     finally:
         writer.close()
         await stop(daemon_task)
 
+    assert is_object_dict(response)
     assert response["id"] == 42 and response["ok"] is True
+    assert is_object_list(response["result"]) and is_object_dict(response["result"][0])
     assert response["result"][0]["name"] == "echo"
     assert not Path(socket_path).exists()
 

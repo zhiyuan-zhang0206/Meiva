@@ -28,6 +28,8 @@ from base.api_contracts.host.root import (
     RootLifecycleReply,
     RootLifecycleRequest,
 )
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
@@ -493,7 +495,8 @@ def test_a_web_server_without_a_label_in_host_json_is_the_one_of_this_host(
 ) -> None:
     machine = _Machine(tmp_path)
     usual = "meiva.web.mini"
-    document = json.loads((machine.home / "host.json").read_text())
+    document = object_of(json.loads, (machine.home / "host.json").read_text())
+    assert is_object_dict(document) and is_object_dict(document["deploy"])
     if ours:
         document["deploy"]["web_label"] = usual
         machine.save(document)

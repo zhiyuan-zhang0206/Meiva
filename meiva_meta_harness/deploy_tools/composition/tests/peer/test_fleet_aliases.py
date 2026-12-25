@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     CLAIM_TTL_S,
@@ -62,7 +64,9 @@ class _Fleet:
 
     async def _handle(self, request: httpx.Request) -> httpx.Response:
         node = request.url.host
-        kind = str(json.loads(request.content)["kind"])
+        payload = object_of(json.loads, request.content)
+        assert is_object_dict(payload) and isinstance(payload["kind"], str)
+        kind = payload["kind"]
         if node in self.down or (node, kind) in self.deaf:
             raise httpx.ConnectError("unreachable", request=request)
         status, body, content_type = await self.hosts[node].receive(request.content)

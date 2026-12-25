@@ -145,9 +145,12 @@ def test_pools_hit_miss_server_file_rewrite_and_gc(tmp_path: Path) -> None:
         is True
     )
     assert calls.count("install") == 1 and calls.count("build") == 1
-    server = json.loads((r2 / "ui/web/.next/required-server-files.json").read_text())
+    server = TypeAdapter(dict[str, object]).validate_json(
+        (r2 / "ui/web/.next/required-server-files.json").read_text()
+    )
+    server_config = TypeAdapter(dict[str, object]).validate_python(server["config"])
     expected = str((r2 / "ui" / "web").resolve())
-    assert server["appDir"] == expected and server["config"]["outputFileTracingRoot"] == expected
+    assert server["appDir"] == expected and server_config["outputFileTracingRoot"] == expected
     assert (r2 / "ui/web/node_modules").resolve() == (r1 / "ui/web/node_modules").resolve()
     assert (r2 / "ui/web/node_modules").resolve().name == "node_modules"
     r3 = _web_release(tmp_path / "rel", "r3", "v2")

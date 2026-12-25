@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import cast
 
 import psutil
+from pydantic import TypeAdapter
 
 import meiva_meta_harness.entrypoints.mcp_server as daemon_mod
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva.mcps.policy import RetryPolicy
 from meiva.mcps.tests.line_streams import line_pair
 from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
@@ -19,15 +21,19 @@ from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
     write_servers,
 )
 
+_TOOLS = TypeAdapter(list[dict[str, object]])
+
 
 async def test_handle_client_lists_tools(unit_home: Path, scope: daemon_mod.Scope) -> None:
     write_servers(unit_home, {"fs": fixture_entry()})
     async with served_client(scope) as peer:
         response = await ask(peer, "list_tools", "fs")
     assert response["id"] == 1 and response["ok"] is True
-    names = [tool["name"] for tool in response["result"]]
+    tools = _TOOLS.validate_python(response["result"])
+    names = [tool["name"] for tool in tools]
     assert names == ["echo", "pid", "fail", "noop", "bump", "bump_then_die", "exit_soon"]
-    echo = response["result"][0]
+    echo = tools[0]
+    assert is_object_dict(echo["input_schema"])
     assert echo["input_schema"]["properties"] == {"text": {"title": "Text", "type": "string"}}
     assert set(echo) == {"name", "description", "input_schema"}
 
@@ -63,6 +69,7 @@ async def test_a_wrong_typed_args_field_is_an_error_response(
         assert response["error"] == "TypeError: args is str, not an object"
         after = await ask(peer, "call_tool", "fs", tool="echo", args={"text": "still here"})
     assert after["ok"] is True
+    assert is_object_dict(after["result"])
     assert after["result"]["content"] == [{"type": "text", "text": "still here"}]
 
 
@@ -76,8 +83,10 @@ async def test_a_tool_error_is_data_the_client_judges(
     async with served_client(scope) as peer:
         response = await ask(peer, "call_tool", "fs", tool="fail")
     assert response["ok"] is True
-    assert response["result"]["isError"] is True
-    assert response["result"]["content"][0]["type"] == "text"
+    result = response["result"]
+    assert is_object_dict(result) and result["isError"] is True
+    assert is_object_list(result["content"]) and is_object_dict(result["content"][0])
+    assert result["content"][0]["type"] == "text"
 
 
 # meiva:note
@@ -204,12 +213,13 @@ async def test_a_started_call_whose_reply_is_lost_is_never_replayed(
     async with served_client(scope) as peer:
         lost = await ask(peer, "call_tool", "fs", tool="bump_then_die")
         assert lost["ok"] is False
-        assert "result unknown" in lost["error"]
+        assert isinstance(lost["error"], str) and "result unknown" in lost["error"]
         assert scope.local.sessions == {}
         again = await ask(peer, "call_tool", "fs", tool="bump")
     # meiva:note
     # one per call, no replay
     assert effects.read_text().splitlines() == ["effect", "effect"]
+    assert is_object_dict(again["result"])
     assert again["result"]["structuredContent"] == {"result": 2}
     assert len(started_pids(spawn_log)) == 2
 

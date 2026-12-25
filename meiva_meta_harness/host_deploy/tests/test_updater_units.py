@@ -166,7 +166,7 @@ def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
     assert (layout.bin_dir / "node_entry.py").read_text() == LAUNCHERS["node_entry.py"]
     assert len(_reloads(supervisor, _HOST)) == 1
     assert (layout.releases_dir / "rel-old").is_dir()
-    doc = json.loads((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
+    doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
     assert doc["status"] == "failed" and doc["ok"] is False
     assert doc["restarted_services"] == ["host"] and doc["failed_service"] == "host"
     assert doc["current_target"] == str(layout.releases_dir / "rel-new")
@@ -288,5 +288,5 @@ def test_a_sidecar_without_configuration_is_stopped_and_removed(tmp_path: Path) 
     assert _state(supervisor, "mcp-daemon") is ServiceState.NOT_LOADED
     assert _state(supervisor, "memory-search") is ServiceState.NOT_LOADED
     assert supervisor.status(ServiceRef(_BRIDGE, 501)).pid == 101
-    doc = json.loads((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
+    doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
     assert doc["removed_services"] == ["mcp-daemon", "memory-search"]
