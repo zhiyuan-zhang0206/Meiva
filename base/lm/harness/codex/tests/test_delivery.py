@@ -3,13 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     AckSignal,
+    ArpEvent,
     AssistantText,
     HarnessCause,
     InputInContext,
@@ -22,18 +22,26 @@ from base.api_contracts.harness.arp.events import (
     TurnOrigin,
     TurnStarted,
 )
-from base.lm.harness.codex.frames import INTERNAL_ERROR, INVALID_REQUEST, JsonRpcError
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
+from base.lm.harness.codex.frames import (
+    INTERNAL_ERROR,
+    INVALID_REQUEST,
+    JsonObject,
+    JsonRpcError,
+    as_object,
+)
 from base.lm.harness.codex.tests.support import Harness, replay, start
 from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 from base.lm.harness.delivery.tests.sent import send
 
 
-async def seen(harness: Harness, kind: type) -> list[Any]:
+async def seen[E: ArpEvent](harness: Harness, kind: type[E]) -> list[E]:
     await asyncio.sleep(0.01)
     return harness.of(kind)
 
 
-async def kinds(harness: Harness, *types: type) -> list[type]:
+async def kinds(harness: Harness, *types: type[ArpEvent]) -> list[type[ArpEvent]]:
     await asyncio.sleep(0.01)
     return [type(event) for event in harness.events if isinstance(event, types)]
 
@@ -212,11 +220,16 @@ async def test_a_turn_the_server_began_is_observed_attributed_and_completed_once
         await harness.stop()
 
 
-def _sample_blocks(name: str) -> tuple[list[dict[str, Any]], tuple[Any, ...]]:
+def _sample_blocks(name: str) -> tuple[list[JsonObject], tuple[TextBlock | ImageBlock, ...]]:
     path = Path(__file__).parent / "fixtures" / "multi_block_input.json"
-    sent: list[dict[str, Any]] = json.loads(path.read_text())["sent"][name]
+    parsed = object_of(json.loads, path.read_text())
+    raw_sent = as_object(as_object(parsed).get("sent")).get(name)
+    assert is_object_list(raw_sent)
+    sent: list[JsonObject] = [as_object(item) for item in raw_sent]
     blocks = tuple(
-        TextBlock(b["text"]) if b["type"] == "text" else ImageBlock(*_split_data_url(b["url"]))
+        TextBlock(str(b["text"]))
+        if b["type"] == "text"
+        else ImageBlock(*_split_data_url(str(b["url"])))
         for b in sent
     )
     return sent, blocks
@@ -256,7 +269,7 @@ async def test_steer_addresses_a_provider_owned_turn_and_reports_native_refusal_
                 "turn": {"id": "native-turn", "status": "inProgress", "items": []},
             },
         )
-        opened = await harness.wait_for(lambda event: isinstance(event, TurnStarted))
+        opened = await harness.wait_for_event(TurnStarted)
         assert isinstance(opened, TurnStarted) and opened.origin is TurnOrigin.HARNESS
         native = HarnessInput.of("native-steer", "also do this")
         assert await harness.session.steer(SteerCommand(native, opened.turn_id, opened.generation))

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from base.lm.harness.cancel import CancelReport
-from base.lm.harness.codex.config import (
+from base.lm.harness.codex.app_server.config import (
     CHILD_SILENCE_SECONDS,
     DEFAULT_BINARY,
     CodexConfig,

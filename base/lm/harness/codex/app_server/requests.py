@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from base.lm.harness.codex.config import CodexConfig
+from base.lm.harness.codex.app_server.config import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from base.lm.harness.codex.mapping import approval_denial
 from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock

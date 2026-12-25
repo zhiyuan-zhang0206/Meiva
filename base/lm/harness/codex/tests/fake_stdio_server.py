@@ -13,6 +13,9 @@ import time
 from pathlib import Path
 from typing import cast
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+
 
 def _bytes_param(message: dict[str, object]) -> int:
     params = message.get("params")
@@ -122,12 +125,18 @@ def main() -> None:
         out.write(json.dumps(message) + "\n")
         out.flush()
 
+    def _parse_object(raw_line: str) -> dict[str, object]:
+        parsed = object_of(json.loads, raw_line)
+        if not is_object_dict(parsed):
+            raise ValueError(f"expected JSON object frame, got {type(parsed).__name__}")
+        return parsed
+
     for line in sys.stdin:
-        message = json.loads(line)
+        message = _parse_object(line)
         method = message.get("method")
         request_id = message.get("id")
         if method in ("initialize", "environment"):
-            send({"jsonrpc": "2.0", "id": request_id, "result": utility_reply(method)})
+            send({"jsonrpc": "2.0", "id": request_id, "result": utility_reply(str(method))})
         elif method in ("thread/start", "thread/resume"):
             _ = out.write(
                 "".join(json.dumps(frame) + "\n" for frame in open_thread_frames(request_id))
@@ -142,7 +151,7 @@ def main() -> None:
                     "params": {"command": "echo hi"},
                 }
             )
-            answer = json.loads(sys.stdin.readline())
+            answer = _parse_object(sys.stdin.readline())
             send({"jsonrpc": "2.0", "id": request_id, "result": {"answer": answer.get("result")}})
         elif method == "boom":
             send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "boom"}})

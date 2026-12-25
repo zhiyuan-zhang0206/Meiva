@@ -21,6 +21,7 @@ from base.host.env.process_lifecycle import WORKLOAD_NICE, ProcessKind, stop_pla
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
+from base.lm.harness.codex.app_server.transport import MAX_FRAME_BYTES, StdioAppServer
 from base.lm.harness.codex.frames import (
     JsonObject,
     TransportClosedError,
@@ -28,11 +29,10 @@ from base.lm.harness.codex.frames import (
 )
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.support import ScriptedProbe
-from base.lm.harness.codex.transport import MAX_FRAME_BYTES, StdioAppServer
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 
-SERVER = Path(__file__).with_name("fake_stdio_server.py")
+SERVER = Path(__file__).resolve().parents[1] / "fake_stdio_server.py"
 
 
 def transport(
@@ -99,15 +99,20 @@ async def test_stderr_drains_oversized_lines_and_logs_following_diagnostics(
         assert await server.request("stderr_flood", {"bytes": 32 * 1024}) == {}
     finally:
         await server.close()
-    rows = [record for record in loguru_records if record["message"].startswith("codex stderr: ")]
-    assert [record["message"] for record in rows] == [
+    all_stderr = [msg for msg in loguru_records.messages() if msg.startswith("codex stderr: ")]
+    info_stderr = [
+        msg for msg in loguru_records.messages("INFO") if msg.startswith("codex stderr: ")
+    ]
+    assert all_stderr == [
         "codex stderr: [stderr line exceeded the pipe reader limit]",
         "codex stderr: startup diagnostic",
         "codex stderr: " + "x" * 4096 + " [stderr line truncated]",
         "codex stderr: startup diagnostic",
     ]
-    assert all(record["extra"]["agent_id"] == 123 for record in rows)
-    assert all(record["level"].name == "INFO" for record in rows)
+    assert info_stderr == all_stderr
+    extras = loguru_records.extras(level="INFO", message="codex stderr: ")
+    assert len(extras) == 4
+    assert all(extra.get("agent_id") == 123 for extra in extras)
 
 
 async def test_close_reaps_app_server_while_descendant_keeps_stderr_open(tmp_path: Path) -> None:

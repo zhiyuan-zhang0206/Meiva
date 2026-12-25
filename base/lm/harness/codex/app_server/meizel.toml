@@ -1,0 +1,14 @@
+exports = ["admission.py", "commands.py", "config.py", "operations.py", "requests.py", "transport.py"]
+
+[uses]
+"requests.py" = ["config.py"]
+"transport.py" = ["config.py"]
+
+[purity]
+"__init__.py" = "strict"
+"admission.py" = "strict"
+"commands.py" = "strict"
+"config.py" = "strict"
+"operations.py" = { mode = "off", why = "awaits the app-server compaction request, holds the pending compaction through its attributed turn and gates pending commands on the process tree; the RPC call and process probes are shells" }
+"requests.py" = "strict"
+"transport.py" = { mode = "off", why = "the shell that owns the app-server child: it spawns the process, writes lines to its stdin, reads its stdout and correlates replies with the requests that are waiting; the JSON-RPC frames, the classification of one stdin line and the reply-to-result rule are decided in frames.py" }

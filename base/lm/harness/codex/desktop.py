@@ -12,7 +12,14 @@ from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.host.boundary.json_values import is_object_list
 from base.lm.harness.delivery import HarnessInput
 
-from .admission import rejection_reason
+from .app_server.admission import rejection_reason
+from .app_server.requests import (
+    INITIALIZED,
+    initialize_request,
+    steer_request,
+    turn_start_request,
+)
+from .app_server.transport import AppServerTransport
 from .frames import (
     INVALID_REQUEST,
     JsonObject,
@@ -21,13 +28,6 @@ from .frames import (
     as_object,
     as_text,
 )
-from .requests import (
-    INITIALIZED,
-    initialize_request,
-    steer_request,
-    turn_start_request,
-)
-from .transport import AppServerTransport
 
 # `notLoaded` is a closed thread: its history is readable, and `thread/resume` loads it.
 type ThreadStatus = Literal["idle", "active", "notLoaded"]

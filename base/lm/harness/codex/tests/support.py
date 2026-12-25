@@ -4,11 +4,12 @@ import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, Unpack
 
-from base.api_contracts.harness.arp.events import UnsolicitedSink
+from base.api_contracts.harness.arp.events import ArpEvent, UnsolicitedSink
 from base.clock.tests.fakes import system_clock
-from base.host.boundary.json_values import is_object_list
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.lm.harness.base_session import SessionAuthority, SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.frames import as_object, as_text
@@ -16,6 +17,24 @@ from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.process import SIGKILL
 from base.lm.harness.registry import FileSessionRegistry
+from base.lm.harness.session.mcp_server import StdioMcpServer
+
+
+class CodexConfigOverrides(TypedDict, total=False):
+    model: str | None
+    reasoning_effort: str | None
+    service_tier: str | None
+    sandbox: str
+    approval_policy: str
+    approval_decision: str
+    binary: str
+    extra_args: tuple[str, ...]
+    startup_timeout_seconds: float
+    cancel_settle_seconds: float
+    max_buffered_events: int
+    oom_score_adj: int | None
+    developer_instructions: str | None
+    mcp_servers: tuple[StdioMcpServer, ...]
 
 
 # meiva:note
@@ -35,11 +54,22 @@ def turn_text(params: object) -> str:
 # against any turn name.
 def replay(server: FakeAppServer, fixture: str, group: str, *, turn: str | None = None) -> None:
     path = Path(__file__).parent / "fixtures" / f"{fixture}.json"
-    frames = json.loads(path.read_text())["frames"][group]
+    parsed = object_of(json.loads, path.read_text())
+    frames = as_object(as_object(parsed).get("frames")).get(group)
+    if not is_object_list(frames):
+        raise ValueError(f"fixture {fixture!r} group {group!r} is not a list of frames")
     text = json.dumps(frames)
     text = text.replace("$thread", server.thread_id).replace("$turn", turn or server.current_turn)
-    for frame in json.loads(text):
-        server.emit(frame["method"], frame["params"])
+    replaced = object_of(json.loads, text)
+    if not is_object_list(replaced):
+        raise ValueError(f"replayed fixture {fixture!r} group {group!r} is not a list of frames")
+    for frame in replaced:
+        obj = as_object(frame)
+        method = obj.get("method")
+        params = obj.get("params")
+        if not isinstance(method, str) or not is_object_dict(params):
+            raise ValueError(f"invalid frame in fixture {fixture!r} group {group!r}: {frame!r}")
+        server.emit(method, params)
 
 
 class ScriptedProbe:
@@ -86,14 +116,14 @@ class Harness:
         self.session = session
         self.server = server
         self.probe = probe
-        self.events: list[Any] = []
+        self.events: list[ArpEvent] = []
         self._drain: asyncio.Task[None] = asyncio.create_task(self._collect())
 
     async def _collect(self) -> None:
         async for event in self.session.events():
             self.events.append(event)
 
-    def of(self, kind: type) -> list[Any]:
+    def of[E: ArpEvent](self, kind: type[E]) -> list[E]:
         return [event for event in self.events if isinstance(event, kind)]
 
     async def wait_until(self, predicate: Callable[[], bool], *, timeout: float = 2.0) -> None:
@@ -101,7 +131,9 @@ class Harness:
             while not predicate():
                 await asyncio.sleep(0.002)
 
-    async def wait_for(self, predicate: Callable[[Any], bool], *, timeout: float = 2.0) -> Any:
+    async def wait_for(
+        self, predicate: Callable[[ArpEvent], bool], *, timeout: float = 2.0
+    ) -> ArpEvent:
         deadline = asyncio.get_running_loop().time() + timeout
         while asyncio.get_running_loop().time() < deadline:
             for event in self.events:
@@ -109,6 +141,21 @@ class Harness:
                     return event
             await asyncio.sleep(0.002)
         raise AssertionError(f"no matching event within {timeout}s; saw {self.events!r}")
+
+    async def wait_for_event[E: ArpEvent](
+        self,
+        kind: type[E],
+        predicate: Callable[[E], bool] | None = None,
+        *,
+        timeout: float = 2.0,
+    ) -> E:
+        deadline = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < deadline:
+            for event in self.events:
+                if isinstance(event, kind) and (predicate is None or predicate(event)):
+                    return event
+            await asyncio.sleep(0.002)
+        raise AssertionError(f"no matching {kind.__name__} within {timeout}s; saw {self.events!r}")
 
     async def turn_started(self, count: int = 1, *, timeout: float = 2.0) -> None:
         deadline = asyncio.get_running_loop().time() + timeout
@@ -124,10 +171,8 @@ class Harness:
         await asyncio.gather(self._drain, return_exceptions=True)
 
 
-def config(tmp_path: Path, **overrides: Any) -> CodexConfig:
-    values: dict[str, Any] = {"cwd": tmp_path}
-    values.update(overrides)
-    return CodexConfig(**values)
+def config(tmp_path: Path, **overrides: Unpack[CodexConfigOverrides]) -> CodexConfig:
+    return CodexConfig(cwd=tmp_path, **overrides)
 
 
 async def start(
@@ -142,7 +187,7 @@ async def start(
     observe_pid: bool = True,
     clock: SessionClock | None = None,
     authority: SessionAuthority | None = None,
-    **config_overrides: Any,
+    **config_overrides: Unpack[CodexConfigOverrides],
 ) -> Harness:
     fake = server if server is not None else FakeAppServer(pid=CODEX_PID if observe_pid else None)
     scripted_probe = probe if probe is not None else ScriptedProbe()
