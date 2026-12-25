@@ -16,6 +16,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 _REFUSAL = (
     "{path}: Invalid `signature` in `thinking` block. The block is bound to a different "
@@ -198,7 +199,7 @@ def prefix_checking_api(script: list[RunCode | Say]) -> Generator[PrefixChecking
             pass
 
         def do_POST(self) -> None:
-            body: object = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = object_of(json.loads, self.rfile.read(int(self.headers["Content-Length"])))
             assert is_object_dict(body)
             status, kind, payload = api.answer(body)
             self.send_response(status)
