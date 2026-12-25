@@ -1,0 +1,5 @@
+[uses]
+"test_agy_projection_records.py" = ["projection_fixture.py"]
+"test_external_projection_errors.py" = ["projection_fixture.py"]
+"test_external_projection_follow.py" = ["projection_fixture.py"]
+"test_projection_records.py" = ["projection_fixture.py"]

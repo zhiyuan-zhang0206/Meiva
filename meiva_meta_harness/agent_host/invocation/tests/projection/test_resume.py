@@ -35,6 +35,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import prov
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import (
+    fixed_now,
+    fixture_host,
+    seeded_registry,
+    submit_chat,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
@@ -55,13 +61,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 from meiva_meta_harness.agent_host.invocation.tests.record_projection import store_scan
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
-
-from ..host_runtime.tests.host_fixture import (
-    fixed_now,
-    fixture_host,
-    seeded_registry,
-    submit_chat,
-)
 
 _SESSION = "00000000-0000-4000-8000-00000000f010"
 
