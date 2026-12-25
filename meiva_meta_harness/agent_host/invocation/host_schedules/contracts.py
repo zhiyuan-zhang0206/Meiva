@@ -170,7 +170,9 @@ def run_view_of(run: RunRow) -> ScheduleRunView:
     ok = None if run.state is RunState.RUNNING else run.state is RunState.SUCCEEDED
     note = (
         None
-        if run.state in {RunState.RUNNING, RunState.SUCCEEDED}
+        if run.state is RunState.RUNNING
+        else run.error
+        if run.state is RunState.SUCCEEDED
         else run.error or run.state.value
     )
     return ScheduleRunView(

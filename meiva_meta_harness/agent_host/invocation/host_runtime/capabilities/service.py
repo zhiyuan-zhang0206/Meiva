@@ -290,16 +290,22 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     # meiva:note
     # An agent's schedule is stored in its own `agent.db`. It delivers a message from the agent, or
     # runs a script as the agent, which only an SDK caller on this host can ask for.
-    # A caller with no `agent.db` (an `/mcp` identity) creates a host schedule, which delivers as
-    # `machine-schedule:<node>` through the node outbox to a local or remote agent.
+    # A caller with no `agent.db` (an `/mcp` or `/mcp/local` identity) creates a host schedule,
+    # which delivers as `machine-schedule:<node>` to a local or remote agent; only `/mcp/local`
+    # passes `allow_script=True` so remote OAuth clients on `/mcp` can never submit code.
     async def create_schedule(
-        self, spec: ScheduleSpec, *, creator: UUID | None, external: str | None = None
+        self,
+        spec: ScheduleSpec,
+        *,
+        creator: UUID | None,
+        external: str | None = None,
+        allow_script: bool = False,
     ) -> dict[str, object]:
-        if spec.script is not None and creator is None:
-            raise ValueError("only an agent of this host creates a script schedule")
+        if spec.script is not None and creator is None and not allow_script:
+            raise ValueError("only an agent of this host or /mcp/local creates a script schedule")
         target = (
             await self.resolve_agent(schedule_target(spec, creator))
-            if spec.script is None
+            if spec.script is None or spec.target is not None
             else None
         )
 

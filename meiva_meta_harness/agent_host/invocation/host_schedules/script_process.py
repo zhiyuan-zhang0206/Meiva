@@ -6,18 +6,84 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO, Final, NamedTuple
+from uuid import UUID
+
+import psutil
 
 from base.clock import Timers
+from base.host.env.agent_env import (
+    AGENT_ID_ENV,
+    HOST_NAME_ENV,
+    HOST_SCHEDULE_SDK_SOCKET_ENV,
+    HOST_SDK_SOCKET_ENV,
+    SCHEDULE_ID_ENV,
+    SCHEDULE_RESULT_PATH_ENV,
+    SCHEDULED_FOR_ENV,
+)
 from base.host.env.lifecycle import stop_process, wait_until_exited
-from base.host.env.process_lifecycle import ProcessKind, StopReason, stop_plan
+from base.host.env.process_lifecycle import ProcessKind, StopReason, spawn_plan, stop_plan
+from base.host.env.processes import ProcessHomes, process_environment
+from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import ProcessControl
 
-from .plan import RunObservation, RunVerdict, settle_run
-from .run_files import ClaimUnverifiableError, claimed_process
-from .store import RunRow
+from .plan import RunObservation, RunState, RunVerdict, settle_run
+from .run_files import ClaimUnverifiableError, claimed_process, write_claim
+from .store import RunRow, ScheduleRow, format_instant
+
+RUNNER_MODULE: Final[str] = "meiva_meta_harness.agent_host.invocation.host_schedules.script_runner"
+
+
+class ScriptAbandonedError(RuntimeError):
+    """The script started and was stopped because its process could not be recorded."""
+
+
+class RunsNotEndedError(RuntimeError):
+    """A script run started here may still go on, so what asked for its end must wait."""
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptLaunch:
+    interpreter: Path
+    environ: Mapping[str, str]
+    work_root: Path
+    homes: ProcessHomes
+    node: str
+    sdk_socket: Path
+    # The workspace an agent is registered with now; raises `LookupError` for an unknown agent.
+    agent_workspace: Callable[[UUID], Path]
+    # Reads the release's built-in scripts by name, for rows whose `script_ref` is
+    # `builtin:<name>`. Read at each fire, so a list that cannot be read fails only such a fire.
+    builtins: Callable[[], Mapping[str, Path]] = field(default=dict[str, Path])
+
+
+class ScheduleRun(NamedTuple):
+    """One script run: owner UUID (None for the node's), schedule id, and nominal slot."""
+
+    owner: UUID | None
+    schedule_id: int
+    nominal: datetime
+
+
+type RegisterProcess = Callable[[int, ScheduleRun], None]
+
+
+def operation_key(scope: UUID | None, schedule_id: int, nominal: datetime) -> str:
+    owner = "node" if scope is None else str(scope)
+    return f"schedule:{owner}:{schedule_id}:{format_instant(nominal)}"
+
+
+def interrupted_verdict(reason: str) -> RunVerdict:
+    return RunVerdict(kill=True, state=RunState.INTERRUPTED, error=reason)
+
+
+def going_on_reason(slot: ScheduleRun, run: ScriptRun) -> str:
+    return f"a run of schedule {slot.schedule_id} of {slot.owner or 'this node'}: {run.going_on}"
 
 
 # meiva:note
@@ -33,6 +99,7 @@ class ScriptRun:
     deadline: datetime
     verdict: RunVerdict | None = None
     going_on: str = ""
+    result_path: Path | None = None
 
     # How a run that this host started has ended, or None while it goes on.
     def look(self, now: datetime) -> RunVerdict | None:
@@ -45,6 +112,67 @@ class ScriptRun:
                 returncode=returncode,
             )
         )
+
+
+def build_script_environment(
+    *,
+    owner: UUID | None,
+    nominal: datetime,
+    row: ScheduleRow,
+    result_path: Path,
+    node: str,
+    sdk_socket: Path,
+    environ: Mapping[str, str],
+    homes: ProcessHomes,
+) -> dict[str, str]:
+    """Build the closed environment for one scheduled Python script child."""
+    facts = {
+        HOST_NAME_ENV: node,
+        HOST_SCHEDULE_SDK_SOCKET_ENV: str(sdk_socket),
+        "TZ": row.trigger.timezone,
+        SCHEDULE_ID_ENV: str(row.id),
+        SCHEDULED_FOR_ENV: format_instant(nominal),
+        SCHEDULE_RESULT_PATH_ENV: str(result_path),
+    }
+    if owner is not None:
+        # An agent's script calls the SDK as its owner; its messages name the schedule.
+        facts[AGENT_ID_ENV] = str(owner)
+        facts[HOST_SDK_SOCKET_ENV] = str(sdk_socket)
+    return process_environment(
+        ProcessKind.SCHEDULE,
+        environ=environ,
+        homes=homes,
+        launch_facts=facts,
+    )
+
+
+def spawn_script_child(
+    *,
+    interpreter: Path,
+    isolated: bool,
+    script_file: str,
+    workdir: Path,
+    environment: Mapping[str, str],
+    log: BinaryIO,
+) -> subprocess.Popen[bytes]:
+    """Launch `script_file` through `script_runner` in its own process group."""
+    isolation = ("-I",) if isolated else ()
+    return subprocess.Popen(  # noqa: S603 - the interpreter and a fixed module
+        [str(interpreter), *isolation, "-B", "-m", RUNNER_MODULE, script_file],
+        cwd=workdir,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=spawn_plan(ProcessKind.SCHEDULE).start_new_session,
+    )
+
+
+def record_script_claim(workdir: Path, node: str, pid: int) -> None:
+    """Persist the birth claim for a live child process; skip if already exited."""
+    with suppress(psutil.NoSuchProcess):
+        birth = OwnedProcess.capture(psutil.Process(pid))
+        write_claim(workdir, node, birth)
 
 
 # meiva:note

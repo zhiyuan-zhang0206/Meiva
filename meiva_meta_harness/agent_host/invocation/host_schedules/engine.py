@@ -2,33 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import subprocess
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
-from typing import Final, NamedTuple, Protocol
+from typing import Final, Protocol
 from uuid import UUID
 
-import psutil
-
+from base.api_contracts.host.schedule_capability import ScheduleRunResult
 from base.clock import Timers
-from base.host.env.agent_env import (
-    AGENT_ID_ENV,
-    HOST_NAME_ENV,
-    HOST_SCHEDULE_SDK_SOCKET_ENV,
-    HOST_SDK_SOCKET_ENV,
-    SCHEDULE_ID_ENV,
-    SCHEDULED_FOR_ENV,
-)
-from base.host.env.process_lifecycle import ProcessKind, spawn_plan
-from base.host.env.processes import ProcessHomes, process_environment
-from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import ProcessControl
 from meiva_meta_harness.domain.inbox.host_write import (
     MESSAGE_REFUSALS,
@@ -36,6 +22,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 
 from .builtins import BUILTIN_PREFIX
+from .failure_notices import format_failure, settle_failure
 from .plan import (
     RETRY_WINDOW,
     FireDecision,
@@ -46,14 +33,51 @@ from .plan import (
     decide_fire,
 )
 from .run_files import (
+    allocate_result_path,
     clear_claim,
-    read_told,
+    clear_stale_results,
+    consume_result_file,
+    remove_result_file,
     schedule_directories,
-    write_claim,
-    write_told,
 )
 from .run_records import AgentRuns, MachineRuns, RunRecords
-from .script_process import ScriptRun, ScriptStop
+from .script_process import (
+    RegisterProcess as RegisterProcess,
+)
+from .script_process import (
+    RunsNotEndedError as RunsNotEndedError,
+)
+from .script_process import (
+    ScheduleRun as ScheduleRun,
+)
+from .script_process import (
+    ScriptAbandonedError as ScriptAbandonedError,
+)
+from .script_process import (
+    ScriptLaunch as ScriptLaunch,
+)
+from .script_process import (
+    ScriptRun,
+    ScriptStop,
+    build_script_environment,
+    record_script_claim,
+    spawn_script_child,
+)
+from .script_process import (
+    going_on_reason as _going_on,
+)
+from .script_process import (
+    interrupted_verdict as _interrupted,
+)
+from .script_process import (
+    operation_key as operation_key,
+)
+from .script_result import (
+    DEFAULT_MAX_CONCURRENT_SCRIPTS,
+    decide_script_outcome,
+    resolve_wake_target,
+    should_defer_for_concurrency,
+)
 from .store import (
     RUNS_KEPT,
     NewSchedule,
@@ -91,9 +115,6 @@ LOG_FILE: Final[str] = "latest.log"
 _NO_PROCESS: Final[int] = 2**31 - 1
 # Where an agent's scripts run, under its workspace.
 AGENT_WORK_DIRECTORY: Final[str] = "schedules"
-# How much of a failed run's output (`latest.log`) its error carries.
-_FAILURE_TAIL_LINES: Final[int] = 20
-_FAILURE_TAIL_BYTES: Final[int] = 2000
 
 
 class ScheduleNotFoundError(LookupError): ...
@@ -118,11 +139,6 @@ class ScheduleDatabases(Protocol):
 _NOTICE_WINDOW: Final[timedelta] = timedelta(days=7)
 
 
-# The script was started and then stopped because its process could not be recorded. It may have
-# done part of its work, so its slot is over.
-class ScriptAbandonedError(RuntimeError): ...
-
-
 # After these a fire is not tried again. Any other failure, a local one too, may pass.
 _FINAL: Final = (*MESSAGE_REFUSALS, ScriptAbandonedError)
 
@@ -136,72 +152,6 @@ class MessageSink(Protocol):
     def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None: ...
 
     def from_node(self, target: UUID, key: str, content: str) -> None: ...
-
-
-@dataclass(frozen=True, slots=True)
-class ScriptLaunch:
-    interpreter: Path
-    environ: Mapping[str, str]
-    work_root: Path
-    homes: ProcessHomes
-    node: str
-    sdk_socket: Path
-    # The workspace an agent is registered with now; raises `LookupError` for an unknown agent.
-    agent_workspace: Callable[[UUID], Path]
-    # Reads the release's built-in scripts by name, for rows whose `script_ref` is
-    # `builtin:<name>`. Read at each fire, so a list that cannot be read fails only such a fire.
-    builtins: Callable[[], Mapping[str, Path]] = field(default=dict[str, Path])
-
-
-# One script run: the agent that owns the schedule (None for the node's), its id and its slot.
-class ScheduleRun(NamedTuple):
-    owner: UUID | None
-    schedule_id: int
-    nominal: datetime
-
-
-# Tells the host SDK which process a run is.
-type RegisterProcess = Callable[[int, ScheduleRun], None]
-
-
-class RunsNotEndedError(RuntimeError):
-    """A script run that was started here may still go on, so what asked for its end must wait."""
-
-
-def _interrupted(reason: str) -> RunVerdict:
-    return RunVerdict(kill=True, state=RunState.INTERRUPTED, error=reason)
-
-
-def _going_on(slot: ScheduleRun, run: ScriptRun) -> str:
-    return f"a run of schedule {slot.schedule_id} of {slot.owner or 'this node'}: {run.going_on}"
-
-
-def _log_tail(path: Path) -> str:
-    try:
-        with path.open("rb") as stream:
-            size = stream.seek(0, os.SEEK_END)
-            _ = stream.seek(max(0, size - _FAILURE_TAIL_BYTES))
-            raw = stream.read()
-    except OSError:
-        return ""
-    lines = raw.decode("utf-8", errors="replace").strip().splitlines()
-    return "\n".join(lines[-_FAILURE_TAIL_LINES:])
-
-
-def _failure_notice(row: ScheduleRow, error: str) -> str:
-    name = f"schedule {row.id} ({row.name})"
-    if row.action == "message":
-        what = f"Your {name} did not deliver its message to agent {row.target_agent_uuid}: {error}"
-    else:
-        log = f"{AGENT_WORK_DIRECTORY}/{row.id}/{LOG_FILE} in your workspace"
-        what = f"The script of your {name} failed: {error}\n\nIts output is in {log}."
-    if row.trigger.kind == "at":
-        after = "It was due once and is now stopped. Start it again to repeat it at once."
-    else:
-        after = (
-            "The schedule keeps its times. You are not told of further failures until it succeeds."
-        )
-    return f"{what}\n\n{after}"
 
 
 # The slot a due schedule fires for. A one-shot keeps `run_at` while `next_fire_at` moves from
@@ -220,11 +170,6 @@ def _is_pending(row: ScheduleRow, now: datetime) -> bool:
         return True
     fired = row.last_fired_at is not None and row.last_fired_at >= run_at
     return not fired and row.last_error is None and now - run_at < RETRY_WINDOW
-
-
-def operation_key(scope: ScheduleScope, schedule_id: int, nominal: datetime) -> str:
-    owner = "node" if scope is None else str(scope)
-    return f"schedule:{owner}:{schedule_id}:{format_instant(nominal)}"
 
 
 class _WorkerLock:
@@ -265,6 +210,7 @@ class HostScheduleEngine:
     process_control: ProcessControl
     register_process: RegisterProcess | None = None
     wake: Callable[[], None] = field(default=lambda: None, repr=False)
+    max_concurrent_scripts: int = DEFAULT_MAX_CONCURRENT_SCRIPTS
     _lock: _WorkerLock = field(default_factory=_WorkerLock, init=False, repr=False)
     _due: dict[ScheduleScope, datetime | None] = field(default_factory=dict, init=False)
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
@@ -280,6 +226,10 @@ class HostScheduleEngine:
     _recovered: set[ScheduleScope] = field(default_factory=set[ScheduleScope], init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
 
+    def __post_init__(self) -> None:
+        if self.max_concurrent_scripts < 1:
+            raise ValueError("max_concurrent_scripts must be >= 1")
+
     # ---- lifecycle -------------------------------------------------------------------------
 
     def recover(self) -> None:
@@ -289,6 +239,8 @@ class HostScheduleEngine:
         with self._lock:
             self._recovered.clear()
             self._recover_active()
+            active = {run.result_path for run in self._runs.values() if run.result_path is not None}
+            clear_stale_results(self.launch.work_root, active)
 
     def _recover_active(self) -> None:
         for scope in (None, *self.databases.active_agents()):
@@ -394,6 +346,7 @@ class HostScheduleEngine:
                 why = self._stop_process(run.directory, run.child, wait=True)
                 if why is None:
                     del self._runs[slot]
+                    remove_result_file(run.result_path)
                     _ = self._end_interrupted(slot.owner, run.record, reason)
                     continue
                 self._keep(slot, replace(run, verdict=_interrupted(reason)), why)
@@ -523,6 +476,15 @@ class HostScheduleEngine:
         decision = decide_fire(next_fire_at=row.next_fire_at, running=running, now=now)
         if decision is FireDecision.NOT_DUE:
             return
+        if (
+            decision is FireDecision.FIRE
+            and row.action == "script"
+            and should_defer_for_concurrency(
+                active_scripts=len(self._runs),
+                max_concurrent=self.max_concurrent_scripts,
+            )
+        ):
+            return
         failure = self._attempt(slot, row, decision, now)
         upcoming, error = advance(row.trigger, nominal=slot.nominal, now=now), None
         tell_owner = False
@@ -642,25 +604,6 @@ class HostScheduleEngine:
     def _directory(self, scope: ScheduleScope, schedule_id: int) -> Path:
         return self._records(scope).root / str(schedule_id)
 
-    def _environment(self, slot: ScheduleRun, row: ScheduleRow) -> dict[str, str]:
-        facts = {
-            HOST_NAME_ENV: self.launch.node,
-            HOST_SCHEDULE_SDK_SOCKET_ENV: str(self.launch.sdk_socket),
-            "TZ": row.trigger.timezone,
-            SCHEDULE_ID_ENV: str(row.id),
-            SCHEDULED_FOR_ENV: format_instant(slot.nominal),
-        }
-        if slot.owner is not None:
-            # An agent's script calls the SDK as its owner; its messages name the schedule.
-            facts[AGENT_ID_ENV] = str(slot.owner)
-            facts[HOST_SDK_SOCKET_ENV] = str(self.launch.sdk_socket)
-        return process_environment(
-            ProcessKind.SCHEDULE,
-            environ=self.launch.environ,
-            homes=self.launch.homes,
-            launch_facts=facts,
-        )
-
     def _start_script(self, slot: ScheduleRun, row: ScheduleRow, now: datetime) -> None:
         if any(end[:2] == slot[:2] for end in self._unrecorded):
             raise OSError("the end of the previous run cannot be recorded")
@@ -668,33 +611,42 @@ class HostScheduleEngine:
         workdir = self._directory(slot.owner, row.id)
         workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         _ = (workdir / SCRIPT_FILE).write_text(text, encoding="utf-8")
-        # An agent's script may import modules it keeps beside it.
-        isolated = ("-I",) if slot.owner is None else ()
-        environment = self._environment(slot, row)
+        result_path = allocate_result_path(
+            self.launch.work_root, operation_key(slot.owner, slot.schedule_id, slot.nominal)
+        )
+        environment = build_script_environment(
+            owner=slot.owner,
+            nominal=slot.nominal,
+            row=row,
+            result_path=result_path,
+            node=self.launch.node,
+            sdk_socket=self.launch.sdk_socket,
+            environ=self.launch.environ,
+            homes=self.launch.homes,
+        )
         records = self._records(slot.owner)
         record = RunRow(row.id, slot.nominal, RunState.RUNNING, _NO_PROCESS, now, None, None)
         with (workdir / LOG_FILE).open("wb") as log:
             records.start(record)
             try:
-                child = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name
-                    [str(self.launch.interpreter), *isolated, "-B", SCRIPT_FILE],
-                    cwd=workdir,
-                    env=environment,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=spawn_plan(ProcessKind.SCHEDULE).start_new_session,
+                child = spawn_script_child(
+                    interpreter=self.launch.interpreter,
+                    # An agent's script may import modules it keeps beside it.
+                    isolated=slot.owner is None,
+                    script_file=SCRIPT_FILE,
+                    workdir=workdir,
+                    environment=environment,
+                    log=log,
                 )
             except Exception:
+                remove_result_file(result_path)
                 records.withdraw(record)
                 raise
         record = replace(record, pgid=child.pid)
-        run = ScriptRun(record, workdir, child, now + timedelta(seconds=row.timeout_seconds))
+        deadline = now + timedelta(seconds=row.timeout_seconds)
+        run = ScriptRun(record, workdir, child, deadline, result_path=result_path)
         try:
-            # A process that is already gone needs no claim.
-            with suppress(psutil.NoSuchProcess):
-                birth = OwnedProcess.capture(psutil.Process(child.pid))
-                write_claim(workdir, self.launch.node, birth)
+            record_script_claim(workdir, self.launch.node, child.pid)
             records.launched(record)
             if self.register_process is not None:
                 self.register_process(child.pid, slot)
@@ -702,13 +654,15 @@ class HostScheduleEngine:
             error = f"stopped after its start, it may have run: {type(exc).__name__}: {exc}"
             why = self._stop_process(workdir, child, wait=True)
             if why is None:
+                remove_result_file(result_path)
                 _ = self._finish(slot.owner, self._ended(record, RunState.FAILED, error))
             else:
                 verdict = RunVerdict(kill=True, state=RunState.FAILED, error=error)
                 self._keep(slot, replace(run, verdict=verdict), why)
             raise ScriptAbandonedError(error) from exc
         except BaseException:
-            _ = self._stop_process(workdir, child, wait=True)
+            if self._stop_process(workdir, child, wait=True) is None:
+                remove_result_file(result_path)
             raise
         self._runs[slot] = run
 
@@ -745,28 +699,102 @@ class HostScheduleEngine:
             wait = leaving or not stopped_before
             why = self._stop_process(run.directory, run.child, wait=wait)
             if why is None:
-                self._close(slot, run.record, verdict, now, tell=not leaving)
+                self._close(slot, run, verdict, now, tell=not leaving)
             elif why != run.going_on:
                 self._keep(slot, replace(run, verdict=verdict), why)
 
-    # Nothing of the run is left: record how it ended.
+    # Nothing of the run is left: record how it ended and settle any ScheduleRunResult.
     def _close(
-        self, slot: ScheduleRun, record: RunRow, verdict: RunVerdict, now: datetime, *, tell: bool
+        self, slot: ScheduleRun, run: ScriptRun, verdict: RunVerdict, now: datetime, *, tell: bool
     ) -> None:
         if verdict.state is RunState.INTERRUPTED:
-            # Until its end is recorded it stays, and is looked at again.
-            if self._end_interrupted(slot.owner, record, verdict.error or "interrupted"):
+            if self._end_interrupted(slot.owner, run.record, verdict.error or "interrupted"):
+                remove_result_file(run.result_path)
                 del self._runs[slot]
             return
         del self._runs[slot]
-        failed = verdict.state is RunState.FAILED
-        error = self._failure(slot, verdict.error or "failed") if failed else verdict.error
-        ended = self._ended(record, verdict.state, error)
-        recorded = self._finish(slot.owner, ended)
-        if not recorded:
+        if verdict.state is RunState.SUCCEEDED:
+            raw_result, read_error = consume_result_file(run.result_path)
+            outcome = decide_script_outcome(
+                returncode=0, raw_result=raw_result, read_error=read_error
+            )
+            if outcome.state is RunState.SUCCEEDED and outcome.result is not None:
+                self._close_structured(slot, run.record, outcome.result, now, tell=tell)
+                self.wake()
+                return
+            reason = outcome.error or "invalid schedule result"
+        else:
+            remove_result_file(run.result_path)
+            reason = verdict.error or "failed"
+        self._close_failed(slot, run.record, reason, now, tell=tell)
+        self.wake()
+
+    def _close_structured(
+        self,
+        slot: ScheduleRun,
+        record: RunRow,
+        result: ScheduleRunResult,
+        now: datetime,
+        *,
+        tell: bool,
+    ) -> None:
+        if result.message is not None:
+            try:
+                self._deliver_script_wake(slot, result.message)
+            except Exception as exc:
+                self._close_failed(
+                    slot,
+                    record,
+                    f"wake delivery failed: {type(exc).__name__}: {exc}",
+                    now,
+                    tell=tell,
+                )
+                return
+        ended = self._ended(record, RunState.SUCCEEDED, result.note)
+        if not self._finish(slot.owner, ended):
             self._unrecorded[slot] = ended
-        if recorded or failed:
-            self._settle(slot, error, now, tell=tell)
+        self._commit_script_action(slot, result.action, now)
+
+    def _close_failed(
+        self, slot: ScheduleRun, record: RunRow, reason: str, now: datetime, *, tell: bool
+    ) -> None:
+        error = self._failure(slot, reason)
+        ended = self._ended(record, RunState.FAILED, error)
+        if not self._finish(slot.owner, ended):
+            self._unrecorded[slot] = ended
+        self._settle(slot, error, now, tell=tell, ended=ended)
+
+    def _deliver_script_wake(self, slot: ScheduleRun, message: str) -> None:
+        row = self.read(slot.owner, slot.schedule_id)
+        target = resolve_wake_target(
+            target_agent_uuid=row.target_agent_uuid,
+            owner=slot.owner,
+            creator_uuid=creator_uuid_of(row),
+        )
+        if target is None:
+            raise ValueError("ScheduleRunResult.wake() requires a target agent")
+        key = operation_key(slot.owner, slot.schedule_id, slot.nominal)
+        with suppress(OperationKeyConflictError):
+            if slot.owner is None:
+                self.sink.from_node(target, key, message)
+            else:
+                self.sink.from_agent(slot.owner, target, key, message)
+
+    def _commit_script_action(self, slot: ScheduleRun, action: str, now: datetime) -> None:
+        try:
+            with self._transaction(slot.owner) as conn:
+                if action == "cancel":
+                    _ = delete_schedule(conn, slot.schedule_id, host=slot.owner is None)
+                    self._due[slot.owner] = next_due(conn)
+                elif action == "stop":
+                    set_schedule_enabled(
+                        conn, slot.schedule_id, next_fire_at=None, now=now, clear_error=True
+                    )
+                    self._due[slot.owner] = next_due(conn)
+                else:
+                    set_last_error(conn, slot.schedule_id, error=None, now=now)
+        except Exception as exc:
+            _log.warning("The outcome of %s is not stored: %s", slot, exc)
 
     # meiva:note
     # Write the ends that could not be recorded. A success counts for the schedule only once it is
@@ -781,7 +809,15 @@ class HostScheduleEngine:
     # meiva:note
     # Every settled run writes its schedule's row, a success too: the write is what the listings of
     # an `agent.db` notice, since an agent's run itself is recorded in a file.
-    def _settle(self, slot: ScheduleRun, error: str | None, now: datetime, *, tell: bool) -> None:
+    def _settle(
+        self,
+        slot: ScheduleRun,
+        error: str | None,
+        now: datetime,
+        *,
+        tell: bool,
+        ended: RunRow | None = None,
+    ) -> None:
         try:
             with self._transaction(slot.owner) as conn:
                 set_last_error(conn, slot.schedule_id, error=error, now=now)
@@ -789,66 +825,51 @@ class HostScheduleEngine:
         except Exception as exc:
             _log.warning("The outcome of %s is not stored: %s", slot, exc)
             return
-        if tell and error is not None and row is not None:
-            self._tell_owner(slot, row, error)
+        if error is None or row is None:
+            return
+        self._settle_failure(slot, row, error, now, tell=tell, ended=ended)
 
-    # meiva:note
-    # Wake the owner of a schedule that starts to fail: its message was not delivered, or its script
-    # did not start, ran past its time or exited with an error. A schedule of the machine belongs to
-    # the `/mcp` caller that created it; one the release or a user created has no one to wake. An
-    # outage has one notice under one key. Until the owner's inbox takes it, it is sent again: a
-    # recurring schedule's at its next failure, a one-shot's at each rescan.
+    def _settle_failure(
+        self,
+        slot: ScheduleRun,
+        row: ScheduleRow,
+        error: str,
+        now: datetime,
+        *,
+        tell: bool,
+        ended: RunRow | None,
+    ) -> None:
+        unrecorded = tuple(
+            run for other, run in self._unrecorded.items() if other[:2] == (slot.owner, row.id)
+        )
+        settle_failure(
+            scope=slot.owner,
+            row=row,
+            error=error,
+            now=now,
+            tell=tell,
+            ended=ended,
+            unrecorded=unrecorded,
+            told=self._told,
+            directory_for=self._directory,
+            records_for=self._records,
+            transaction=self._transaction,
+            due=self._due,
+            send_agent=self.sink.from_agent,
+            send_node=self.sink.from_node,
+            work_dir=AGENT_WORK_DIRECTORY,
+            log_file=LOG_FILE,
+        )
+
     def _tell_owner(self, slot: ScheduleRun, row: ScheduleRow, error: str) -> None:
-        scope, creator = slot.owner, creator_uuid_of(row)
-        if scope is None and creator is None:
-            return
-        try:
-            directory = self._directory(scope, row.id)
-            outage = self._outage(scope, row)
-            if outage in (self._told.get((scope, row.id)), read_told(directory)):
-                return
-            key = f"{operation_key(scope, row.id, outage)}:failed"
-            # A conflict means that the owner has this outage's notice, with an earlier error.
-            with suppress(OperationKeyConflictError):
-                if scope is not None:
-                    self.sink.from_agent(scope, scope, key, _failure_notice(row, error))
-                elif creator is not None:
-                    self.sink.from_node(UUID(creator), key, _failure_notice(row, error))
-        except Exception as exc:
-            _log.warning("The owner of %s was not told that it fails: %s", slot, exc)
-            return
-        self._told[scope, row.id] = outage
-        try:
-            write_told(directory, outage)
-        except OSError as exc:
-            _log.warning("The notice about %s is not recorded: %s", slot, exc)
+        self._settle_failure(slot, row, error, self.now(), tell=True, ended=None)
 
-    # meiva:note
-    # The name of the outage a failing schedule is in: the instant of a one-shot, else the last
-    # success or, before any, the creation. It is read from what is stored anyway, so it is the
-    # same after a restart and when nothing can be written in the schedule's directory.
-    def _outage(self, scope: ScheduleScope, row: ScheduleRow) -> datetime:
-        if row.trigger.run_at is not None:
-            return row.trigger.run_at
-        if row.action == "message":
-            return row.last_fired_at or row.created_at
-        unrecorded = [run for slot, run in self._unrecorded.items() if slot[:2] == (scope, row.id)]
-        runs = (*unrecorded, *self._records(scope).recent(row.id, limit=RUNS_KEPT))
-        successes = (run.nominal_fire_at for run in runs if run.state is RunState.SUCCEEDED)
-        return next(successes, row.created_at)
-
-    # meiva:note
-    # A failed run's error carries the end of what the script printed (its traceback goes to
-    # `latest.log`), bounded, so `meiva schedules get` and `runs` show the real cause and the
-    # host log names it too, not only an exit status.
     def _failure(self, slot: ScheduleRun, verdict: str) -> str:
         try:
-            tail = _log_tail(self.log_file(slot.owner, slot.schedule_id))
+            log_path: Path | None = self.log_file(slot.owner, slot.schedule_id)
         except LookupError:
-            tail = ""
-        error = verdict if not tail else f"{verdict}: {tail}"
-        _log.warning("Schedule %s of %s failed: %s", slot.schedule_id, slot.owner or "node", error)
-        return error
+            log_path = None
+        return format_failure(slot.owner, slot.schedule_id, verdict, log_path)
 
     def running_slot(self, pid: int) -> ScheduleRun | None:
         with self._lock:

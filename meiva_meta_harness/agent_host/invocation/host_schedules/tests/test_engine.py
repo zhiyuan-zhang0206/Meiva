@@ -240,7 +240,13 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
     )
     outcome = object_of(json.loads, line.removeprefix("CONTRACT "))
     assert is_object_dict(outcome)
-    assert outcome.pop("environment") == {
+    environment = outcome.pop("environment")
+    assert is_object_dict(environment)
+    result_path = environment.pop("MEIVA_SCHEDULE_RESULT_PATH")
+    assert isinstance(result_path, str)
+    assert Path(result_path).parent == launch.work_root / ".results"
+    assert result_path.endswith(".json")
+    assert environment == {
         "PATH": os.defpath,
         "LC_CTYPE": "C.UTF-8",
         "HOME": str(tmp_path),

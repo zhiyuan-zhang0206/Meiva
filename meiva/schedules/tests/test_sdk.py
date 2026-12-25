@@ -87,10 +87,13 @@ def test_create_and_lifecycle_calls_are_host_requests() -> None:
         named,
         9,
     ]
-    assert [(r.trigger_kind, r.script) for r in scripts if isinstance(r, CreateSchedule)] == [
-        ("every", "print(1)"),
-        ("cron", "print(2)"),
-        ("at", "print(3)"),
+    assert [
+        (r.trigger_kind, r.script, r.target) for r in scripts if isinstance(r, CreateSchedule)
+    ] == [
+        ("every", "print(1)", None),
+        ("every", "print(4)", 9),
+        ("cron", "print(2)", None),
+        ("at", "print(3)", None),
     ]
     assert [(a.schedule_id, a.operation) for a in actions if isinstance(a, ManageSchedule)] == [
         (7, "disable"),
@@ -112,8 +115,8 @@ def test_sdk_rejects_invalid_local_inputs_before_transport() -> None:
     for script, message in ((None, None), ("print(1)", "wake")):
         with pytest.raises(ValueError, match="exactly one of script or message"):
             _ = schedules.every(60, name="unclear", script=script, message=message)
-    with pytest.raises(ValueError, match="names its own targets"):
-        _ = schedules.every(60, name="aimed", script="print(1)", target_agent_id=9)
+    assert "ScheduleRunResult" in schedules.__all_for_meiva__
+    assert schedules.ScheduleRunResult.noop().action == "continue"
     with pytest.raises(ValueError, match="timezone-aware"):
         _ = schedules.at(
             datetime(2026, 11, 17),  # noqa: DTZ001 — the naive instant is the input under test

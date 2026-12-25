@@ -35,6 +35,7 @@ from base.host.env.agent_env import (
     MEIVA_PYTHON_ENV,
     MEIVA_PYTHON_EXECUTABLE_ENV,
     SCHEDULE_ID_ENV,
+    SCHEDULE_RESULT_PATH_ENV,
     SCHEDULED_FOR_ENV,
 )
 from base.host.env.credential_contract import AGENT_AUTH_ENV, FORBIDDEN_ENV_NAMES, AgentAuthEnv
@@ -385,6 +386,7 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
                 LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
                 LaunchFact(SCHEDULE_ID_ENV, _INTEGER_FACT),
                 LaunchFact(SCHEDULED_FOR_ENV),
+                LaunchFact(SCHEDULE_RESULT_PATH_ENV, _PATH_FACT, required=False),
             ),
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,

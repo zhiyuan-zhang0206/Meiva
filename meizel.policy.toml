@@ -37,6 +37,7 @@ peer-request-owners = "names"
 "meiva_harness/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
 "meiva_meta_harness/cli/commands/harness.py" = "runs the Python file or stdin the user names, inside a harness attachment: the user-authored program is run content, not a dependency of this repository"
 "scripts/audit/module_moves.py" = "imports the old and new module names the user passes on the command line"
+"meiva_meta_harness/agent_host/invocation/host_schedules/script_runner.py" = "executes one scheduled Python script file and optionally invokes its top-level run()"
 "tests/ci/test_structure_codegen.py" = "executes the codegen selection script embedded in the CI workflow"
 
 [dynamic-attrs]

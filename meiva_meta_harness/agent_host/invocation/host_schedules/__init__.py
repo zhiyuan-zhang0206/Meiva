@@ -20,10 +20,13 @@ from .engine import (
     ScriptLaunch,
     operation_key,
 )
+from .script_result import AGENT_FAILURE_BREAKER_THRESHOLD, DEFAULT_MAX_CONCURRENT_SCRIPTS
 from .service import HostSchedulesService
 from .store import NewSchedule, ScheduleRow
 
 __all__ = [
+    "AGENT_FAILURE_BREAKER_THRESHOLD",
+    "DEFAULT_MAX_CONCURRENT_SCRIPTS",
     "HOST_SCHEDULES_PEER_PATH",
     "Builtin",
     "BuiltinsReconciled",

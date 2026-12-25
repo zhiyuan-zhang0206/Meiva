@@ -39,6 +39,7 @@ from base.api_contracts.host.peer_capability import (
 from base.api_contracts.host.schedule_capability import (
     CapabilityScheduleActionRow,
     CapabilityScheduleRow,
+    CreateLocalScheduleQuery,
     CreateScheduleQuery,
     GetScheduleQuery,
     ListSchedulesQuery,
@@ -125,6 +126,7 @@ from .handlers import (
     close_question_mcp,
     close_user_question_sdk,
     complete_background_shell_sdk,
+    create_schedule_local_mcp,
     create_schedule_mcp,
     create_schedule_sdk,
     directory_mcp,
@@ -672,8 +674,37 @@ def provider_tools(*, service_available: bool) -> tuple[str, ...]:
     return tuple(name for key, name in PROVIDER_TOOL_NAMES if key in keys)
 
 
+_LOCAL_CREATE_SCHEDULE_DESCRIPTION = (
+    "Create a schedule on this host with trigger_kind ('at', 'cron', or 'every'). Pass exactly "
+    "one of `message` (with `target_agent`) or Python `script` (which may define `def run()` "
+    "returning `ScheduleRunResult`, optionally naming `target_agent` as default wake target; "
+    "if omitted, `wake()` targets `caller`). timezone is an IANA name and defaults to this "
+    "host's system timezone."
+)
+
+
+def _local_create_schedule_tool(service: HostCapabilityService) -> McpTool:
+    async def call(query: BaseModel, context: McpToolContext) -> BaseModel:
+        if not isinstance(query, CreateLocalScheduleQuery):
+            raise TypeError(f"Expected CreateLocalScheduleQuery, got {type(query).__name__}")
+        external = await admit_mcp_caller("optional", query, context)
+        return await create_schedule_local_mcp(service, query, external)
+
+    return McpTool.bind(
+        CREATE_SCHEDULE.key,
+        _LOCAL_CREATE_SCHEDULE_DESCRIPTION,
+        CreateLocalScheduleQuery,
+        CapabilityScheduleRow,
+        call,
+    )
+
+
 def local_mcp_tools(service: HostCapabilityService, claim: McpTool) -> tuple[McpTool, ...]:
-    return (claim, *mcp_tools(service))
+    local_create = _local_create_schedule_tool(service)
+    base_tools = tuple(
+        local_create if tool.name == CREATE_SCHEDULE.key else tool for tool in mcp_tools(service)
+    )
+    return (claim, *base_tools)
 
 
 def mcp_tools(service: HostCapabilityService) -> tuple[McpTool, ...]:
