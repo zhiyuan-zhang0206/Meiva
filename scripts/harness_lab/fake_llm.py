@@ -14,7 +14,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TypeGuard
@@ -248,6 +248,20 @@ def _format_sse(event: str | None, payload: dict[str, object] | str) -> bytes:
     return ("\n".join(lines) + "\n\n").encode("utf-8")
 
 
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
+class _CliArgs(argparse.Namespace):
+    scenario: str
+    port: int
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scenario = "multi_block_thinking"
+        self.port = 0
+
+
 def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
     return isinstance(value, dict)
 
@@ -452,8 +466,11 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
 
         def _drop_socket(self) -> None:
             self.close_connection = True
-            with contextlib.suppress(OSError):
-                self.connection.shutdown(socket.SHUT_RDWR)
+            attrs = _object_of(vars, self)
+            conn = attrs.get("connection") if _is_raw_dict(attrs) else None
+            if isinstance(conn, socket.socket):
+                with contextlib.suppress(OSError):
+                    conn.shutdown(socket.SHUT_RDWR)
 
         def _read_json_body(self) -> dict[str, object] | None:
             transfer = (self.headers.get("Transfer-Encoding") or "").lower()
@@ -465,7 +482,7 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 raw = self.rfile.read(length) if length > 0 else b""
             if not raw:
                 return None
-            decoded: object = json.loads(raw.decode("utf-8"))
+            decoded = _object_of(json.loads, raw.decode("utf-8"))
             if _is_raw_dict(decoded):
                 return {str(k): v for k, v in decoded.items()}
             return {"_value": decoded}
@@ -910,8 +927,8 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument(
         "--port", type=int, default=0, help="TCP port (0 = ephemeral free port)."
     )
-    args = parser.parse_args(argv)
-    with FakeLLMServer(str(args.scenario), port=int(args.port)) as server:
+    args = parser.parse_args(argv, namespace=_CliArgs())
+    with FakeLLMServer(args.scenario, port=args.port) as server:
         print(f"fake_llm listening on {server.base_url} (scenario={args.scenario})", flush=True)
         with contextlib.suppress(KeyboardInterrupt):
             while True:

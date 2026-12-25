@@ -22,6 +22,8 @@ from typing import TypeGuard
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from base.host.boundary.options import options
+from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.transcript.window import EntryParser as ClaudeEntryParser
 from base.lm.harness.codex.transcript.window import EntryParser as CodexEntryParser
 from base.lm.harness.session.transcript.drafts import AnomalyReport
@@ -98,7 +100,7 @@ def _read_file_rows(jsonl_text: str) -> list[FileRow]:
         end = offset + len(raw_bytes)
         stripped = raw_line.strip()
         if stripped:
-            parsed: object = json.loads(stripped)
+            parsed = object_of(json.loads, stripped)
             if _is_raw_dict(parsed):
                 rows.append(
                     FileRow(offset=offset, end=end, row={str(k): v for k, v in parsed.items()})
@@ -373,6 +375,16 @@ def record_scenario(
     )
 
 
+@dataclass(frozen=True)
+class _CliArgs:
+    provider: str
+    scenario: str | None
+    verify: bool
+    verify_file: Path | None
+    output: Path | None
+    timeout: float
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Record and verify a CLI against FakeLLMServer.")
     _ = parser.add_argument(
@@ -410,10 +422,10 @@ def main(argv: list[str] | None = None) -> int:
         default=45.0,
         help="Subprocess timeout in seconds.",
     )
-    args = parser.parse_args(argv)
+    args = options(parser.parse_args(argv), _CliArgs)
     if args.verify_file is not None:
-        text = Path(args.verify_file).read_text(encoding="utf-8")
-        result = verify_transcript(str(args.provider), text)
+        text = args.verify_file.read_text(encoding="utf-8")
+        result = verify_transcript(args.provider, text)
         print(
             json.dumps(
                 {
@@ -432,11 +444,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.scenario is None:
         parser.error("Provide either --scenario or --verify-file")
     recorded = record_scenario(
-        str(args.provider),
-        str(args.scenario),
-        verify=bool(args.verify),
+        args.provider,
+        args.scenario,
+        verify=args.verify,
         output_dir=args.output,
-        timeout=float(args.timeout),
+        timeout=args.timeout,
     )
     verify_payload: dict[str, object] | None = None
     if recorded.verify is not None:

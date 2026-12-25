@@ -11,7 +11,7 @@ import json
 import stat
 import tempfile
 import zipfile
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -57,6 +57,10 @@ class LoadedDataset:
     root: Path
     cases: tuple[TranscriptCase, ...]
     source_is_archive: bool
+
+
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
 
 
 def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
@@ -177,7 +181,7 @@ def parse_manifest(root: Path) -> tuple[TranscriptCase, ...]:
     """Read and strictly validate ``manifest.json`` under ``root``."""
     manifest_path = _resolve_inside(root, MANIFEST_NAME, field_name=MANIFEST_NAME)
     try:
-        parsed: object = json.loads(manifest_path.read_text(encoding="utf-8"))
+        parsed = _object_of(json.loads, manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise DatasetError(f"Failed to parse {MANIFEST_NAME}: {error}") from error
     if not _is_raw_dict(parsed):

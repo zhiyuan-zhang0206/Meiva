@@ -4,12 +4,38 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse
+from typing import TypeGuard
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from scripts.harness_lab.fake_llm import FakeLLMServer
 from scripts.harness_lab.scenarios import SCENARIOS
+
+
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_raw_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _json_dict(raw: str) -> dict[str, object]:
+    decoded = object_of(json.loads, raw)
+    assert _is_raw_dict(decoded)
+    return {str(k): v for k, v in decoded.items()}
+
+
+def _content_blocks(payload: dict[str, object]) -> list[dict[str, object]]:
+    content = payload.get("content")
+    assert _is_raw_list(content)
+    blocks: list[dict[str, object]] = []
+    for item in content:
+        assert _is_raw_dict(item)
+        blocks.append({str(k): v for k, v in item.items()})
+    return blocks
 
 
 def _post_raw(url: str, payload: dict[str, object]) -> tuple[int, str, dict[str, str]]:
@@ -21,7 +47,9 @@ def _post_raw(url: str, payload: dict[str, object]) -> tuple[int, str, dict[str,
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310 -- loopback test URL
+        raw_resp = object_of(urllib.request.urlopen, req, timeout=5)
+        assert isinstance(raw_resp, HTTPResponse)
+        with raw_resp as resp:
             headers = {k.lower(): v for k, v in resp.headers.items()}
             return resp.status, resp.read().decode("utf-8"), headers
     except urllib.error.HTTPError as err:
@@ -78,10 +106,12 @@ def test_non_streaming_fallback_drops_first_sse_then_serves_json() -> None:
         )
         assert status2 == 200
         assert "application/json" in headers2["content-type"]
-        parsed = json.loads(body2)
+        parsed = _json_dict(body2)
         assert parsed["type"] == "message"
         assert parsed["stop_reason"] == "end_turn"
-        assert any("Fallback response complete." in b.get("text", "") for b in parsed["content"])
+        assert any(
+            "Fallback response complete." in str(b.get("text", "")) for b in _content_blocks(parsed)
+        )
 
 
 def test_parallel_tool_calls_advances_steps() -> None:
@@ -95,8 +125,8 @@ def test_parallel_tool_calls_advances_steps() -> None:
             },
         )
         assert status1 == 200
-        first = json.loads(body1)
-        tool_blocks = [b for b in first["content"] if b["type"] == "tool_use"]
+        first = _json_dict(body1)
+        tool_blocks = [b for b in _content_blocks(first) if b["type"] == "tool_use"]
         assert len(tool_blocks) == 2
         assert first["stop_reason"] == "tool_use"
 
@@ -109,9 +139,9 @@ def test_parallel_tool_calls_advances_steps() -> None:
             },
         )
         assert status2 == 200
-        second = json.loads(body2)
+        second = _json_dict(body2)
         assert second["stop_reason"] == "end_turn"
-        assert "Both alpha and beta completed." in second["content"][0]["text"]
+        assert "Both alpha and beta completed." in str(_content_blocks(second)[0]["text"])
 
 
 @pytest.mark.parametrize(

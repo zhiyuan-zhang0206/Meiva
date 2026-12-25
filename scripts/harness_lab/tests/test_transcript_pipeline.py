@@ -4,9 +4,11 @@ import json
 import stat
 import zipfile
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from scripts.harness_lab.collect_dataset import (
     CaseSpec,
     PrivacyGuardError,
@@ -137,8 +139,18 @@ def test_validate_relative_path_and_manifest_schema(tmp_path: Path) -> None:
 
     bool_turns_dir = tmp_path / "bool_turns"
     _ = _write_minimal_case(bool_turns_dir)
-    manifest = json.loads((bool_turns_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
-    manifest["cases"][0]["expected_min_turns"] = True
+
+    def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+        return isinstance(value, dict)
+
+    def _is_raw_list(value: object) -> TypeGuard[list[object]]:
+        return isinstance(value, list)
+
+    manifest = object_of(json.loads, (bool_turns_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert _is_raw_dict(manifest)
+    cases = manifest["cases"]
+    assert _is_raw_list(cases) and _is_raw_dict(cases[0])
+    cases[0]["expected_min_turns"] = True
     _ = (bool_turns_dir / MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(DatasetError, match="expected_min_turns"), load_dataset(bool_turns_dir):
         pass
