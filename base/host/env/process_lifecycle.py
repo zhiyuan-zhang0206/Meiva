@@ -451,6 +451,7 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
                 request=StopRequest.PTY_CLOSE,
                 kill_wait_s=3.0,
             ),
+            _WORKLOAD_OPTIONS,
         ),
         (ProcessKind.WEB, None): _unit(),
         (ProcessKind.PERMISSIONS_HELPER, None): _unit(unit_policy=UnitPolicy.PERMISSIONS_HELPER),

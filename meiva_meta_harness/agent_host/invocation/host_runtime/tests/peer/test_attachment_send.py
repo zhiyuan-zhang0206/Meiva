@@ -1,6 +1,7 @@
 """A message with files: what is on disk and in the database when a step fails."""
 
 import base64
+import fcntl
 import json
 import os
 from collections.abc import Callable
@@ -201,8 +202,33 @@ async def test_a_copy_that_was_killed_does_not_stop_the_next_one(
     assert list(directory.iterdir()) == [placed]
 
 
-def _open_handles() -> int:
-    return sum(1 for _ in Path("/dev/fd").iterdir())
+def _open_handles(root: Path) -> int:
+    """Count open FDs referencing paths under `root` to ignore unrelated process activity."""
+    prefix = f"{root.resolve()}{os.sep}"
+    proc_fd = Path("/proc/self/fd")
+    if proc_fd.is_dir():
+        count = 0
+        for entry in proc_fd.iterdir():
+            try:
+                target = str(entry.readlink())
+            except OSError:
+                continue
+            if target.startswith(prefix):
+                count += 1
+        return count
+    f_getpath = getattr(fcntl, "F_GETPATH", None)
+    if not isinstance(f_getpath, int):
+        raise TypeError("platform exposes no open-FD path inspection")
+    count = 0
+    for entry in Path("/dev/fd").iterdir():
+        try:
+            raw = fcntl.fcntl(int(entry.name), f_getpath, bytes(1024))
+        except (OSError, ValueError):
+            continue
+        target = raw.split(b"\0", 1)[0].decode("utf-8", errors="surrogateescape")
+        if target.startswith(prefix):
+            count += 1
+    return count
 
 
 async def test_a_directory_with_the_name_of_the_file_leaves_no_open_handle(tmp_path: Path) -> None:
@@ -210,11 +236,11 @@ async def test_a_directory_with_the_name_of_the_file_leaves_no_open_handle(tmp_p
     (directory / "notes.txt").mkdir(parents=True)
     with pytest.raises(IsADirectoryError):
         _ = await _send(writes, workspace)
-    before = _open_handles()
-    for _ in range(3):
+    before = _open_handles(tmp_path)
+    for _ in range(10):
         with pytest.raises(IsADirectoryError):
             _ = await _send(writes, workspace)
-    assert _open_handles() == before
+    assert _open_handles(tmp_path) == before
     assert _accepted(writes) == (0, 0)
 
 

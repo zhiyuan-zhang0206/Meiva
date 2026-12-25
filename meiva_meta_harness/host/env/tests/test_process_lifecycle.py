@@ -128,6 +128,7 @@ def test_unit_lifecycle_yields_canonical_plist_values() -> None:
 def test_nice_policy_covers_only_agent_workload_kinds() -> None:
     assert WORKLOAD_NICE == 10
     workload_keys: set[tuple[ProcessKind, str | None]] = {
+        (ProcessKind.AGENT_SHELL, None),
         (ProcessKind.MEIVA_HARNESS, None),
         (ProcessKind.EXEC_CHILD, None),
         (ProcessKind.SCHEDULE, None),

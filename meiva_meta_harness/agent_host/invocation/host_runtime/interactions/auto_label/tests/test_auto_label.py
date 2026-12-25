@@ -155,6 +155,7 @@ def test_system_prompt_validates_bounds() -> None:
 
 def test_build_request_payload_disables_thinking() -> None:
     payload = build_request_payload("Fix CI checks")
+    assert DEFAULT_AUTO_LABEL_MAX_TOKENS == 128
     assert payload["model"] == DEFAULT_AUTO_LABEL_MODEL
     assert payload["max_tokens"] == DEFAULT_AUTO_LABEL_MAX_TOKENS
     assert payload["thinking"] == {"type": "disabled"}

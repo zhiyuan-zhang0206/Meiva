@@ -26,6 +26,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
     HostRegistry,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
+from meiva_meta_harness.agent_host.invocation.hosted.rows import write_roster_flags
 from meiva_meta_harness.agent_host.transfer.manifest import Root
 from meiva_meta_harness.agent_host.transfer.pack import (
     PackItem,
@@ -411,5 +412,8 @@ class SourceHost:
             )
         self.shells.forget(agent)
         self.workers.harness.store.forget(agent)
+        # Drop cached cold-roster flags before removing the registry row so no stale row remains.
+        with self.registry.write() as conn:
+            write_roster_flags(conn, agent, (False, False))
         # The row last: until it is gone this Host still says it has the Agent.
         self.registry.remove(agent)

@@ -232,6 +232,9 @@ async def test_fork_origin_and_roster_flags_survive_move(tmp_path: Path) -> None
                 ),
                 now=now,
             )
+        alpha.writes.sync_roster_flags(AGENT)
+        with HOST_DB.read(alpha.home / "state" / "host.db", timeout_s=2) as conn:
+            assert read_roster_flags(conn) == {AGENT: (True, True)}
 
         await alpha.source.move(
             AGENT, "beta", "carry metadata", Direct(beta.target), lambda _: None
@@ -240,6 +243,8 @@ async def test_fork_origin_and_roster_flags_survive_move(tmp_path: Path) -> None
         moved = beta.registry.entry(AGENT)
         assert moved is not None
         assert moved.fork_origin == origin
+        with HOST_DB.read(alpha.home / "state" / "host.db", timeout_s=2) as conn:
+            assert read_roster_flags(conn) == {}
         with HOST_DB.read(beta.home / "state" / "host.db", timeout_s=2) as conn:
             assert read_roster_flags(conn) == {AGENT: (True, True)}
         with AGENT_DB.read(beta.agent_db(), timeout_s=2) as conn:
