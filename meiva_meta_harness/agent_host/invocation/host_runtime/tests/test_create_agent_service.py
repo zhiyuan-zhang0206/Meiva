@@ -24,8 +24,10 @@ from base.api_contracts.host.create_agent import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     CREATION_DISABLED,
+    CatalogueUnreadError,
     HarnessRestartCatalogue,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import sdk_refusal
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.create_agent import (
     HostCreateAgentService,
 )
@@ -372,3 +374,125 @@ async def test_catalogue_caches_for_15_minutes_and_refusal_hints_skip_cold_probe
     now += timedelta(seconds=1)
     _ = await catalogue.inspect(Harness.MEIVA)
     assert len(meiva_calls.read_text(encoding="utf-8").splitlines()) == 2
+
+
+async def test_unread_catalogue_is_not_cached_while_signed_out_is_cached(
+    tmp_path: Path,
+) -> None:
+    calls = tmp_path / "agy-calls"
+    mode = tmp_path / "agy-mode"
+    _ = mode.write_text("unread", encoding="utf-8")
+    agy_bin = tmp_path / "agy"
+    _ = agy_bin.write_text(
+        f"""#!/bin/sh
+echo x >> '{calls}'
+mode=$(cat '{mode}')
+if [ "$mode" = "unread" ]; then
+  exit 1
+fi
+if [ "$mode" = "signed_out" ]; then
+  echo "authentication required" >&2
+  exit 1
+fi
+echo 'gemini-3.1-pro-high  Gemini fixture'
+""",
+        encoding="utf-8",
+    )
+    agy_bin.chmod(0o755)
+    now = datetime(2026, 12, 26, tzinfo=UTC)
+    catalogue = HarnessRestartCatalogue(
+        HostConfig(node="mini", cluster="fixture", port=1, antigravity=agy_bin),
+        tmp_path,
+        host_home=tmp_path,
+        meiva_home=tmp_path,
+        environ={},
+        meiva_harness_environ={"PATH": "/usr/bin:/bin"},
+        clock=lambda: now,
+        uid=os.geteuid(),
+    )
+
+    # Transient unread failure is not cached: next call re-probes immediately without clock advance.
+    with pytest.raises(CatalogueUnreadError):
+        _ = await catalogue.check_model(Harness.ANTIGRAVITY, "gemini-3.1-pro", None)
+    assert len(calls.read_text(encoding="utf-8").splitlines()) == 1
+
+    _ = mode.write_text("ok", encoding="utf-8")
+    assert await catalogue.check_model(Harness.ANTIGRAVITY, "gemini-3.1-pro", None) == (
+        "gemini-3.1-pro",
+        None,
+    )
+    assert len(calls.read_text(encoding="utf-8").splitlines()) == 2
+
+    # Deterministic signed-out refusal stays cached for the full 15-minute TTL.
+    now += timedelta(minutes=15)
+    _ = mode.write_text("signed_out", encoding="utf-8")
+    first = await catalogue.inspect(Harness.ANTIGRAVITY)
+    assert first.launchable is False
+    assert len(calls.read_text(encoding="utf-8").splitlines()) == 3
+
+    _ = mode.write_text("ok", encoding="utf-8")
+    now += timedelta(minutes=14, seconds=59)
+    second = await catalogue.inspect(Harness.ANTIGRAVITY)
+    assert second == first
+    assert len(calls.read_text(encoding="utf-8").splitlines()) == 3
+
+    now += timedelta(seconds=1)
+    recovered = await catalogue.inspect(Harness.ANTIGRAVITY)
+    assert recovered.launchable is True
+    assert len(calls.read_text(encoding="utf-8").splitlines()) == 4
+
+
+def test_host_sdk_refusal_classifies_catalogue_unread_as_unavailable() -> None:
+    unread = sdk_refusal(CatalogueUnreadError("agy models did not answer in time (18s)"))
+    assert unread is not None
+    assert unread.reason == "unavailable"
+
+    invalid = sdk_refusal(ValueError("does not offer model 'missing'"))
+    assert invalid is not None
+    assert invalid.reason == "invalid_request"
+
+
+async def test_create_agent_returns_503_on_catalogue_unread() -> None:
+    class _FailingBirth:
+        def __init__(self, error: Exception) -> None:
+            self._error = error
+
+        async def create_user_agent(
+            self,
+            *,
+            harness: Harness,
+            model: str,
+            reasoning_effort: str | None,
+            label: str | None,
+        ) -> tuple[object, int | None]:
+            del harness, model, reasoning_effort, label
+            raise self._error
+
+    submission = CreateAgentSubmission(
+        machine="mini",
+        harness=Harness.ANTIGRAVITY,
+        model="gemini-3.1-pro",
+    )
+    svc_unread = HostCreateAgentService(
+        node="mini",
+        known_hosts=frozenset({"mini"}),
+        catalogue=_FakeCatalogue(),  # type: ignore[arg-type]
+        birth_service=_FailingBirth(CatalogueUnreadError("antigravity could not be probed")),  # type: ignore[arg-type]
+        pull_peers=_make_service([]).pull_peers,
+        create_remote=None,
+    )
+    status, body, _ = await svc_unread.create(submission)
+    assert status == 503
+    assert "could not be probed" in json.loads(body)["error"]
+
+    svc_invalid = HostCreateAgentService(
+        node="mini",
+        known_hosts=frozenset({"mini"}),
+        catalogue=_FakeCatalogue(),  # type: ignore[arg-type]
+        birth_service=_FailingBirth(ValueError("unknown model")),  # type: ignore[arg-type]
+        pull_peers=_make_service([]).pull_peers,
+        create_remote=None,
+    )
+    status_bad, body_bad, _ = await svc_invalid.create(submission)
+    assert status_bad == 400
+    assert "unknown model" in json.loads(body_bad)["error"]

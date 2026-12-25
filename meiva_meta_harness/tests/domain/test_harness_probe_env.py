@@ -71,7 +71,7 @@ def test_antigravity_probe_times_out_after_one_bounded_attempt(
 
     assert len(calls) == 1
     assert row.status == "unknown"
-    assert "did not answer in time" in row.reason
+    assert f"did not answer in time ({calls[0]:g}s)" in row.reason
 
 
 def _inspecting_runner(

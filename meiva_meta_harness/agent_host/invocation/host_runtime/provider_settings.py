@@ -343,7 +343,11 @@ class HarnessRestartCatalogue:
             cached = self._cache.get(harness)
             if cached is None or now - cached[0] >= _RESTART_CATALOGUE_TTL:
                 reading = await asyncio.to_thread(self._read_option, harness)
-                self._cache[harness] = (now, reading)
+                # Cache only deterministic results; transient timeouts/unread probes must retry.
+                if reading.unread:
+                    _ = self._cache.pop(harness, None)
+                else:
+                    self._cache[harness] = (now, reading)
             else:
                 _, reading = cached
         return reading

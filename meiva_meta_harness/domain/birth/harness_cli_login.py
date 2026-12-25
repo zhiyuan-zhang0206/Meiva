@@ -137,9 +137,9 @@ def cli_login(
     runner: CliRunner | None = None,
 ) -> LoginEvidence:
     args = _CLI_STATUS_ARGS[harness]
+    timeout = _LOGIN_TIMEOUTS[harness]
     try:
         argv = [binary, *args]
-        timeout = _LOGIN_TIMEOUTS[harness]
         if runner is None:
             done = run_bounded(
                 ProcessKind.EXTERNAL_PROBE,
@@ -154,7 +154,8 @@ def cli_login(
             done = runner(argv, capture_output=True, text=True, timeout=timeout, env=environment)
     except subprocess.TimeoutExpired:
         return LoginEvidence(
-            signed_in=None, detail=f"`{binary} {' '.join(args)}` did not answer in time"
+            signed_in=None,
+            detail=f"`{binary} {' '.join(args)}` did not answer in time ({timeout:g}s)",
         )
     except OSError as exc:
         return LoginEvidence(
