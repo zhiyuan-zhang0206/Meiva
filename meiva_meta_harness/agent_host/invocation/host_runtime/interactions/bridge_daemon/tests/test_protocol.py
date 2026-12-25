@@ -31,6 +31,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeStatus,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from base.lm.pricing.archive import load_price_book
@@ -175,10 +176,15 @@ async def _events(client: httpx.AsyncClient, *payloads: BridgePayload) -> httpx.
 def _operation_id(writes: HostLocalWrites, inbox_id: int) -> str:
     """The id that the Bridge sends the message under, and the CLI records."""
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        row = conn.execute(
-            "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (inbox_id,)
-        ).fetchone()
-    return str(row[0])
+        match object_of(
+            conn.execute(
+                "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (inbox_id,)
+            ).fetchone
+        ):
+            case (str(operation_id),):
+                return operation_id
+            case other:
+                raise AssertionError(f"expected one str inbox_operation_id, got {other!r}")
 
 
 @pytest.mark.parametrize(
@@ -333,10 +339,8 @@ async def test_a_record_item_read_under_another_turn_stays_one_row(tmp_path: Pat
             )
             assert (await _events(client, reading)).status_code == 204
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        rows = conn.execute("SELECT item_id, turn_id FROM timeline_items").fetchall()
-    assert [tuple(row) for row in rows] == [
-        (f"br:{_SCOPE.binding_id}:h7.0.0", f"br:{_SCOPE.binding_id}:turn-2")
-    ]
+        rows = object_of(conn.execute("SELECT item_id, turn_id FROM timeline_items").fetchall)
+    assert rows == [(f"br:{_SCOPE.binding_id}:h7.0.0", f"br:{_SCOPE.binding_id}:turn-2")]
 
 
 async def test_a_joined_record_row_without_an_input_id_stays_joined(tmp_path: Path) -> None:
@@ -355,8 +359,8 @@ async def test_a_joined_record_row_without_an_input_id_stays_joined(tmp_path: Pa
         again = recorded.model_copy(update={"input_key": None})
         assert (await _events(client, again)).status_code == 204
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        rows = conn.execute("SELECT item_id FROM timeline_items").fetchall()
-    assert [tuple(row) for row in rows] == [(f"inbox:{inbox_id}",)]
+        rows = object_of(conn.execute("SELECT item_id FROM timeline_items").fetchall)
+    assert rows == [(f"inbox:{inbox_id}",)]
 
 
 async def test_an_item_that_does_not_say_what_it_follows_is_refused(tmp_path: Path) -> None:

@@ -7,7 +7,6 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from http.client import HTTPMessage
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -106,7 +105,7 @@ class FakeUrlOpener:
 
     def __call__(
         self, target: str | urllib.request.Request, timeout: float
-    ) -> AbstractContextManager[Any]:
+    ) -> AbstractContextManager[FakeResponse]:
         request = target if isinstance(target, urllib.request.Request) else None
         url = request.full_url if request is not None else str(target)
         data = request.data if request is not None else None

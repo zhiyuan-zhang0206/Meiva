@@ -10,6 +10,8 @@ import httpx
 import pytest
 
 from base.api_contracts.memory_search import MemoryContextBlock, memory_content_hash
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory import (
     search_memory,
 )
@@ -74,10 +76,17 @@ async def test_two_stage_search_overfetches_refills_and_reranks(tmp_path: Path) 
             ]
             return httpx.Response(200, json={"hits": hits, "embedding_space": _SPACE})
         assert request.url.path == "/v1/rerank"
-        body = json.loads(request.content)
+        body = object_of(json.loads, request.content)
+        assert is_object_dict(body)
         assert body["purpose"] == "search"
         assert body["context_blocks"] == [{"path": "notes/prior.md", "snippet": "already covered"}]
-        assert [c["path"] for c in body["candidates"]] == ["notes/beta.md"]
+        candidates = body["candidates"]
+        assert is_object_list(candidates)
+        candidate_paths: list[object] = []
+        for candidate in candidates:
+            assert is_object_dict(candidate)
+            candidate_paths.append(candidate["path"])
+        assert candidate_paths == ["notes/beta.md"]
         return httpx.Response(
             200,
             json={"hits": [{"path": "notes/beta.md", "score": 0.88, "cosine": 0.42}]},
