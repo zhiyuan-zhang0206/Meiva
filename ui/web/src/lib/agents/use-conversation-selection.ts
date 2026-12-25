@@ -6,7 +6,7 @@ import type { BrowserStorage } from "../browser/browser";
 import { useBrowser } from "../browser/browser-provider";
 import { NEW_AGENT_PARAM, NEW_AGENT_VALUE, parseConversationAddress, readConversationAddress, readsNewAgent } from "../browser/navigation/navigation";
 import { liveConversationAddress, type ConversationAddress, type LiveConversationLink } from "../contracts/types";
-import { VIEW_LINES_PARAM, VIEW_PARAM } from "../context/reference-url";
+import { withWorkspaceFileHistoryState } from "../context/live-workspace-tab";
 import { useStore } from "../state/store";
 
 const ACTIVE_ID_KEY = "meiva.active.agent_id";
@@ -37,9 +37,9 @@ function viewKey(creatingAgent: boolean, id: ConversationAddress | null): ViewKe
 }
 
 // meiva:note
-// Rewrites `url` to address the view, leaving it untouched when it already does so the open file
-// (`view`, `lines`) survives a re-render. A different view drops the file: it belongs to the
-// conversation that was open.
+// Rewrites `url` to address the view, leaving it untouched when it already does. Switching views
+// clears the open workspace file from the new history entry's state while leaving earlier entries
+// untouched.
 function addressView(url: URL, creatingAgent: boolean, id: ConversationAddress | null): void {
   const values = url.searchParams.getAll("agent_id");
   const selected = id === null ? null : String(id);
@@ -50,8 +50,6 @@ function addressView(url: URL, creatingAgent: boolean, id: ConversationAddress |
   if (same) return;
   url.searchParams.delete("agent_id");
   url.searchParams.delete(NEW_AGENT_PARAM);
-  url.searchParams.delete(VIEW_PARAM);
-  url.searchParams.delete(VIEW_LINES_PARAM);
   if (creatingAgent) url.searchParams.set(NEW_AGENT_PARAM, NEW_AGENT_VALUE);
   else if (selected !== null) url.searchParams.set("agent_id", selected);
 }
@@ -120,11 +118,7 @@ export function useConversationSelection(liveAgents: readonly LiveConversationLi
     const push = !traversal.current && previous !== null && view !== null && previous !== view;
     traversal.current = false;
     if (url.href === location.href) return;
-    const rawState: unknown = navigation.state();
-    const historyState: Record<string, unknown> =
-      typeof rawState === "object" && rawState !== null && !Array.isArray(rawState)
-        ? { ...rawState }
-        : {};
+    const historyState = withWorkspaceFileHistoryState(navigation.state(), undefined);
     if (push) navigation.push(url.href, historyState);
     else navigation.replace(url.href, historyState);
   }, [activeId, creatingAgent, navigation, selectionStorage]);

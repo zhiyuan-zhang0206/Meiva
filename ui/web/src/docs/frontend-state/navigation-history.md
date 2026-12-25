@@ -1,29 +1,17 @@
 # Panel navigation history
 
-The panel's reading position is the URL, not component state:
-`?agent_id=<agent>&file=<name>&file=<name>` is the chain from `to_user.md` to
-the document on screen. An element is the file's readable name — from the
-workspace root, or absolute for a file outside it — and keeps its `/` in the
-address bar, so a copied link says which file it opens instead of carrying a
-digest. Every in-app navigation — a linked Markdown document,
-or the home control — pushes a history entry, so browser Back returns to the
-previous document instead of leaving the app and Forward returns to the one just
-opened. A reload or a shared link restores the same chain.
+The selected home view is in the URL (`?agent_id=<agent>` or `?new=1`), while the
+workspace file open in the right panel lives in browser `history.state` under
+`meivaWorkspaceFile` — keeping the address bar clean while preserving native
+Back/Forward traversal and same-tab reload recovery.
 
-`popstate` is the only way a traversal reaches the component: it re-reads the
-chain from the location, so the view and the address bar cannot disagree. The
-panel's own Back control follows the same semantics — it calls `history.back()`
-for an entry this panel pushed (the entry's history state carries the marker) and
-otherwise rewrites the current entry to the parent, because a deep link has no
-in-app entry to return to. Selecting another agent drops the previous chain; it
-belongs to the agent that was open. Selecting an agent is itself a history
-entry: two agents selected in a row read as A -> B, so
-browser Back opens A again and Forward returns to B. `?agent_id=` stays the
-source of truth and a `popstate` traversal writes the selected agent back into
-the store instead of pushing the entry it just restored; only a change between
-two selected agents pushes, because the agent the app opens on rewrites its own
-entry in place and must not leave a duplicate behind it. External links keep opening in a new tab and
-non-Markdown resources keep their own document.
+Selecting an agent is a history entry: two agents selected in a row read as
+A -> B, so browser Back opens A again and Forward returns to B. `?agent_id=`
+stays the source of truth and a `popstate` traversal writes the selected agent
+back into the store instead of pushing the entry it just restored; only a change
+between two selected agents pushes, because the agent the app opens on rewrites
+its own entry in place and must not leave a duplicate behind it. External links
+keep opening in a new tab.
 
 The New Agent view has its own address, `?new=1`, with no `agent_id` (a sidebar `+`
 that leaves the previous `agent_id` behind makes a reload reopen that agent). The center pane
@@ -44,24 +32,28 @@ reads. A UUID opens a live conversation only when the authorized live roster
 contains that exact UUID. The sidebar does not infer an alias or grant action
 permissions from a row's presence.
 
-A link from before the panel had tabs carries a to-user chain (`?agent_id=…&file=…&file=…`). It
-opens the chain's last file as a tab; the panel's next navigation writes the entry with `view`.
-
-A file open in the viewer is in the URL:
-`&view=<path>&view_agent=<machine>&lines=<range>`. The conversation is `agent_id`; `view_agent` is
-the agent whose machine reads a path outside every workspace, normally the same agent, another one
-when the address bar browsed up from another agent's workspace.
+A workspace file open in the right panel is stored in the current history entry's
+`history.state.meivaWorkspaceFile` (`{ scope, path, lineRange?, sourceItemId?, via? }`),
+leaving the URL untouched:
 
 - **Opening.** Opening a file, from the panel, a conversation message or a link inside another file,
-  pushes an entry. During a pending switch, opening a file from the conversation still on screen
-  selects that conversation and records it in the file's history entry. Only a new line range in
-  the same file within the current conversation replaces the entry.
-- **Browser Back and Forward.** These move between viewed files and back to the document.
+  pushes a history entry on the same URL carrying that entry's own cloned `history.state` (preserving
+  any router fields on it). Opening a different line range or source inside the same tab replaces
+  the current entry instead of stacking duplicates.
+- **Browser Back and Forward.** These trigger `popstate`, restoring the file stored on the target
+  entry (or returning to `to_user.md` / `Files` when that entry has no `meivaWorkspaceFile`).
+- **Reload.** Reloading the current browser tab preserves `history.state` and restores the active
+  file for the matching agent scope.
+- **Closing a tab.** Closing the active tab replaces the current entry with the previous open tab
+  (or clears `meivaWorkspaceFile` when closing the last tab). Closing an inactive tab updates only
+  the in-memory tab strip.
+- **Switching agents.** `useConversationSelection` clears `meivaWorkspaceFile` on the new entry it
+  pushes or replaces while leaving earlier history entries untouched, so navigating Back from Agent
+  B to Agent A restores the file that was open in Agent A.
 - **Panel controls.** The panel has no Back or Home of its own. Its first tab, the to-user document,
-  is home, and selecting a tab is an entry like opening a file.
-- **Closing the panel.** Closing drops the file from the current entry.
-- **Opening a link.** A reloaded or shared address opens the same file.
-- **Switching agents.** Selecting another agent drops the file, as it drops the chain.
+  is home, and returning to it pushes an entry with `meivaWorkspaceFile` removed.
 
-`useWorkspaceFileHistory` (mounted once by the home view) is the binding between the viewer's store
-and the page history.
+`useLiveWorkspaceTabs` (`ui/web/src/app/live-conversation/workspace-tabs.ts`) is the binding between
+the panel's tabs and `history.state`, and `useConversationSelection`
+(`ui/web/src/lib/agents/use-conversation-selection.ts`) owns `?agent_id=` / `?new=1` and clears
+`meivaWorkspaceFile` on view changes.

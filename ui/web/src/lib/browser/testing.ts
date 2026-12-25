@@ -73,8 +73,10 @@ export interface FakeIdleRequest {
 
 export interface FakeBrowser extends Browser {
   href(): string;
-  moveTo(href: string): void;
-  traverse(href: string): void;
+  moveTo(href: string, state?: unknown): void;
+  traverse(href: string, state?: unknown): void;
+  back(): void;
+  forward(): void;
   answerMedia(query: string, matches: boolean): void;
   // meiva:note
   // Answer the next viewport read, and tell whoever subscribed that it moved.
@@ -165,7 +167,10 @@ export function fakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
   // page the test runs on, so `pageLocation` always receives an absolute address.
   const base = live?.location.href ?? "http://fake.local/";
   let href = options.href === undefined ? base : new URL(options.href, base).href;
-  let historyState: unknown = null;
+  let historyEntries: { href: string; state: unknown }[] = [{ href, state: null }];
+  let historyIndex = 0;
+  const cloneState = (value: unknown): unknown => (value === undefined ? null : structuredClone(value));
+  const currentEntry = () => historyEntries[historyIndex] ?? { href, state: null };
   let refused = false;
   let acceptsClipboard = true;
   let acceptsConfirm = true;
@@ -265,21 +270,24 @@ export function fakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
   const fake: FakeBrowser = {
     selection: { read: () => null, subscribe: () => () => undefined },
     navigation: {
-      location: (): PageLocation => pageLocation(href),
-      state: () => historyState,
+      location: (): PageLocation => pageLocation(currentEntry().href),
+      state: () => cloneState(currentEntry().state),
       assign(url) {
         actions.assigned.push(url);
         href = resolve(url);
+        historyEntries = [{ href, state: null }];
+        historyIndex = 0;
       },
       push(url, state) {
         actions.pushed.push({ url, state });
         href = resolve(url);
-        historyState = state;
+        historyEntries = [...historyEntries.slice(0, historyIndex + 1), { href, state: cloneState(state) }];
+        historyIndex = historyEntries.length - 1;
       },
       replace(url, state) {
         actions.replaced.push({ url, state });
         href = resolve(url);
-        historyState = state;
+        historyEntries[historyIndex] = { href, state: cloneState(state) };
       },
       back() {
         actions.backs += 1;
@@ -432,12 +440,29 @@ export function fakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
     fetch:
       options.fetch ??
       ((url) => Promise.reject(new Error(`unanswered browser.fetch in test: ${url}`))),
-    href: () => href,
-    moveTo(next) {
+    href: () => currentEntry().href,
+    moveTo(next, state) {
       href = resolve(next);
+      historyEntries[historyIndex] = {
+        href,
+        state: state === undefined ? currentEntry().state : cloneState(state),
+      };
     },
-    traverse(next) {
+    traverse(next, state) {
       href = resolve(next);
+      historyEntries[historyIndex] = { href, state: cloneState(state) };
+      for (const listener of [...traverseListeners]) listener();
+    },
+    back() {
+      if (historyIndex === 0) return;
+      historyIndex -= 1;
+      href = currentEntry().href;
+      for (const listener of [...traverseListeners]) listener();
+    },
+    forward() {
+      if (historyIndex >= historyEntries.length - 1) return;
+      historyIndex += 1;
+      href = currentEntry().href;
       for (const listener of [...traverseListeners]) listener();
     },
     answerViewport(reading) {

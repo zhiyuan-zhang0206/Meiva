@@ -34,9 +34,9 @@ server reads `to_user.md`; there is no format setting, HTML frame, publication
 registry or database content copy. `ChatMarkdown` owns typography, GFM, CJK
 behavior and safe links for both conversation and document surfaces. The document
 explicitly skips raw HTML. External links open in a new tab; linked Markdown
-opens in the panel and is pushed into browser history (`?agent_id=…&file=…`),
-so Back and Forward walk the same chain and a reload or a shared link restores
-it; [panel navigation history](../navigation-history.md)
+opens as a tab in the panel and is recorded in browser `history.state` (leaving
+the URL clean), so Back and Forward move between opened files and a same-tab
+reload restores the active file; [panel navigation history](../navigation-history.md)
 owns that contract. Other files open or download through the authenticated `files` route.
 
 The document response maps Markdown link/image destinations to readable file names.
