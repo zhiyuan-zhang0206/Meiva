@@ -1,9 +1,9 @@
-"""Single adapter boundary between `scripts/` (plus `tests/ci/`) and `meizel.api`.
+"""Single adapter boundary between `scripts/` (plus `tests/ci/`) and the `meizel` CLI.
 
-Stdlib/git/TOML helpers that do not need `meizel`'s Python rule engine live here
-locally so callers never import `meizel.api` directly. The remaining `meizel.api`
-symbols imported below are the exact contract `meizel` Phase 3b must replace
-with CLI JSON outputs (or retire) — see `scripts/docs/meizel-adapter.md`.
+Stdlib/git/TOML helpers live here locally, and policy parsing, structure budgets,
+and Python import/`TYPE_CHECKING` facts are delegated to `python -m meizel ... --json`
+so zero Python source files under this repository import `meizel` internals — see
+`scripts/docs/meizel-adapter.md`.
 """
 
 from __future__ import annotations
@@ -11,40 +11,25 @@ from __future__ import annotations
 import ast
 import errno
 import functools
+import json
 import os
 import stat
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TypeGuard
-
-from meizel.api import (
-    MeizelError,
-    Sources,
-    Universe,
-    allowances,
-    limits,
-    load_manifests,
-    load_policy,
-    load_universe,
-    scan_tree,
-    type_checking_in_scope,
-    type_checking_lines,
-    type_checking_violations,
-)
-from meizel.api import (
-    tracked_children as _meizel_tracked_children,
-)
 
 from scripts.rules.contracts import POLICY, ImportFact, PolicyLike, is_test_path, object_of
 
 __all__ = [
     "POLICY",
     "ROLE_NAMES",
+    "BudgetReport",
     "Roles",
     "SourceTree",
     "StructureToolError",
@@ -59,6 +44,7 @@ __all__ = [
     "is_object_list",
     "is_repo_test_file",
     "is_test_path",
+    "load_budgets",
     "load_policy_allowances",
     "load_type_scan_context",
     "parse_policy",
@@ -527,34 +513,202 @@ def python_files(tree: SourceTree, roots: Iterable[Path]) -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
-# Remaining `meizel.api` surface (Phase 3b migration boundary)
+# `meizel` CLI JSON adapter (zero `meizel` Python imports)
 # ---------------------------------------------------------------------------
+
+_TYPE_CHECKING_MESSAGE = (
+    "`if TYPE_CHECKING:` is banned — import the real type at its light owner. Runtime type-hint "
+    "introspection cannot resolve a type-only import; keep heavy construction in its factory "
+    "rather than hiding its type. Why: this is an application, not a library: every dependency "
+    "loads on the runtime path anyway, so the guard saves no work here and costs the annotations "
+    "— the checker reads a type the running process never imported, and whoever guards here owns "
+    "a type nothing outside the checker can produce. See docs/conventions/python-conventions.md "
+    "(no `if TYPE_CHECKING:`)."
+)
+_BUILTIN_RULE_SECTIONS: Mapping[str, Mapping[str, str]] = {"type-checking": {"files": "reasons"}}
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetReport:
+    """Structured result returned by `meizel budgets check --json`."""
+
+    files: set[Path]
+    violations: list[str]
+    warnings: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class _Policy:
+    sections: Mapping[str, Mapping[str, str]] = field(default_factory=dict[str, Mapping[str, str]])
+    listed: Mapping[tuple[str, str], Mapping[str, str]] = field(
+        default_factory=dict[tuple[str, str], Mapping[str, str]]
+    )
+    named: Mapping[tuple[str, str], tuple[str, ...]] = field(
+        default_factory=dict[tuple[str, str], tuple[str, ...]]
+    )
+
+    def section_shape(self, rule: str, section: str) -> str | None:
+        rule_sections = _BUILTIN_RULE_SECTIONS.get(rule) or self.sections.get(rule, {})
+        return rule_sections.get(section, rule_sections.get("*"))
+
+    def _known(self, rule: str, section: str, *shapes: str) -> None:
+        if (rule in _BUILTIN_RULE_SECTIONS or rule in self.sections) and (
+            self.section_shape(rule, section) not in shapes
+        ):
+            raise KeyError(f"{POLICY} has no {' or '.join(shapes)} section [{rule}] {section}")
+
+    def reasons(self, rule: str, section: str) -> dict[str, str]:
+        self._known(rule, section, "reasons", "readers")
+        return dict(self.listed.get((rule, section), {}))
+
+    def names(self, rule: str, section: str) -> tuple[str, ...]:
+        self._known(rule, section, "names")
+        return self.named.get((rule, section), ())
+
+
+def _run_meizel(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 — invokes installed meizel CLI via own interpreter
+        [sys.executable, "-m", "meizel", "--repo", str(repo_root), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _decode_json_object(raw: str, label: str) -> Mapping[str, object]:
+    try:
+        payload = object_of(json.loads, raw)
+    except json.JSONDecodeError as exc:
+        raise StructureToolError(f"{label} returned invalid JSON: {exc}") from exc
+    if not is_mapping(payload):
+        raise StructureToolError(f"{label} returned a non-object JSON payload")
+    return payload
+
+
+def _cli_error(result: subprocess.CompletedProcess[str], label: str) -> str:
+    return result.stderr.strip() or result.stdout.strip() or f"{label} exited {result.returncode}"
+
+
+def _str_list_field(payload: Mapping[str, object], key: str, label: str) -> list[str]:
+    value = payload.get(key)
+    if not _is_str_list(value):
+        raise StructureToolError(f"{label} payload field {key!r} must be a list of strings")
+    return value
+
+
+def _str_map(value: object, label: str) -> dict[str, str]:
+    if not is_mapping(value) or not all(isinstance(v, str) for v in value.values()):
+        raise StructureToolError(f"{label} must be a mapping of string values")
+    return {k: str(v) for k, v in value.items()}
+
+
+def _is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _nested_str_tables(raw: object, label: str) -> Mapping[str, Mapping[str, object]]:
+    if not is_mapping(raw):
+        raise StructureToolError(f"{label} must be a mapping of rule tables")
+    out: dict[str, Mapping[str, object]] = {}
+    for rule, table in raw.items():
+        if not is_mapping(table):
+            raise StructureToolError(f"{label} invalid table for {rule!r}")
+        out[rule] = table
+    return out
+
+
+def _policy_from_payload(payload: Mapping[str, object]) -> _Policy:
+    if not payload.get("present"):
+        return _Policy()
+    label = "meizel policy show"
+    raw_sections = payload.get("sections")
+    if not is_mapping(raw_sections):
+        raise StructureToolError(f"{label} payload must contain sections")
+    sections = {r: _str_map(t, f"{label} sections.{r}") for r, t in raw_sections.items()}
+    listed = {
+        (r, s): _str_map(e, f"{label} [{r}.{s}]")
+        for r, t in _nested_str_tables(payload.get("listed"), f"{label} listed").items()
+        for s, e in t.items()
+    }
+    named: dict[tuple[str, str], tuple[str, ...]] = {}
+    for r, t in _nested_str_tables(payload.get("named"), f"{label} named").items():
+        for s, items in t.items():
+            if not _is_str_list(items):
+                raise StructureToolError(f"{label} invalid named list for [{r}] {s}")
+            named[(r, s)] = tuple(items)
+    return _Policy(sections=sections, listed=listed, named=named)
 
 
 def parse_policy(text: str) -> tuple[PolicyLike, list[str]]:
-    """Parse and validate `meizel.policy.toml` text via `meizel.api.allowances`."""
-    return allowances.parse(text)
+    """Parse and validate `meizel.policy.toml` text via `meizel policy show --json`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _ = (Path(tmp) / POLICY).write_text(text, encoding="utf-8")
+        result = _run_meizel(Path(tmp), "policy", "show", "--json")
+    if result.returncode == 0:
+        return _policy_from_payload(_decode_json_object(result.stdout, "meizel policy show")), []
+    if result.returncode == 2:
+        return _Policy(), [_cli_error(result, "meizel policy show").removeprefix(f"{POLICY}: ")]
+    raise StructureToolError(_cli_error(result, "meizel policy show"))
 
 
 def load_policy_allowances(repo_root: Path) -> PolicyLike:
-    """Load `repo_root/meizel.policy.toml`, returning an empty policy if absent."""
-    path = repo_root / POLICY
-    if not path.is_file():
-        return allowances.Policy()
-    policy, problems = allowances.parse(path.read_bytes().decode("utf-8"))
-    if problems:
-        raise ValueError(f"{POLICY}: {problems[0]}")
-    return policy
+    """Load `repo_root/meizel.policy.toml` via `meizel policy show --json`."""
+    result = _run_meizel(repo_root, "policy", "show", "--json")
+    if result.returncode == 0:
+        return _policy_from_payload(_decode_json_object(result.stdout, "meizel policy show"))
+    if result.returncode == 2:
+        raise ValueError(_cli_error(result, "meizel policy show"))
+    raise StructureToolError(_cli_error(result, "meizel policy show"))
+
+
+def load_budgets(
+    targets: list[Path],
+    directory_targets: list[Path],
+    repo_root: Path,
+    structure_dirs: tuple[str, ...],
+    *,
+    changed: Collection[str] = frozenset(),
+) -> BudgetReport:
+    """Run `meizel budgets check --json` once and return judged files, violations, and warnings."""
+    args = ["budgets", "check"]
+    if directory_targets == targets:
+        args.extend(str(target) for target in targets)
+    elif directory_targets != [repo_root]:
+        raise StructureToolError("budget target scope mismatch")
+    for directory in structure_dirs:
+        args.extend(("--structure-dir", directory))
+    args.append("--json")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=True) as changed_file:
+        if changed:
+            _ = changed_file.write("\n".join(sorted(changed)) + "\n")
+            changed_file.flush()
+            args.extend(("--changed-files", changed_file.name))
+        result = _run_meizel(repo_root, *args)
+    if result.returncode not in (0, 1):
+        raise StructureToolError(_cli_error(result, "meizel budgets check"))
+    payload = _decode_json_object(result.stdout, "meizel budgets check")
+    raw_files = payload.get("files")
+    if not is_object_list(raw_files):
+        raise StructureToolError("meizel budgets check payload field 'files' must be a list")
+    files = {
+        repo_root / str(e["path"])
+        for e in raw_files
+        if is_mapping(e) and isinstance(e.get("path"), str)
+    }
+    if len(files) != len(raw_files):
+        raise StructureToolError("meizel budgets check payload 'files' entry is invalid")
+    return BudgetReport(
+        files=files,
+        violations=_str_list_field(payload, "violations", "meizel budgets check"),
+        warnings=_str_list_field(payload, "warnings", "meizel budgets check"),
+    )
 
 
 def budget_files(
     targets: list[Path], repo_root: Path, structure_dirs: tuple[str, ...]
 ) -> set[Path]:
     """Python files governed by the line budget under `targets`."""
-    try:
-        return limits.budget_files(targets, repo_root, structure_dirs)
-    except MeizelError as exc:
-        raise StructureToolError(str(exc)) from exc
+    return load_budgets(targets, targets, repo_root, structure_dirs).files
 
 
 def check_budgets(
@@ -565,60 +719,234 @@ def check_budgets(
     *,
     changed: Collection[str] = frozenset(),
 ) -> tuple[list[str], list[str]]:
-    """Evaluate file-line and directory-entry budgets via `meizel.api.limits`."""
-    try:
-        return limits.check(targets, directory_targets, repo_root, structure_dirs, changed=changed)
-    except MeizelError as exc:
-        raise StructureToolError(str(exc)) from exc
+    """Evaluate file-line and directory-entry budgets via `meizel budgets check --json`."""
+    report = load_budgets(targets, directory_targets, repo_root, structure_dirs, changed=changed)
+    return report.violations, report.warnings
 
 
 def tracked_children(listing: str) -> dict[str, set[str]]:
     """Map tracked directory paths to their direct entries (excluding `meizel.toml`)."""
-    return _meizel_tracked_children(listing)
+    if listing and not listing.endswith("\0"):
+        raise ValueError("tracked Git paths are not NUL-terminated")
+    children: dict[str, set[str]] = {}
+    for name in listing.split("\0")[:-1]:
+        path = PurePosixPath(name)
+        if not path.parts or path.is_absolute() or ".." in path.parts or path.as_posix() != name:
+            raise ValueError(f"invalid tracked Git path: {name!r}")
+        if path.name == _MANIFEST:
+            continue
+        for depth, child in enumerate(path.parts):
+            children.setdefault("/".join(path.parts[:depth]), set()).add(child)
+    return children
+
+
+def _type_checking_in_scope(rel_path: str, packages: tuple[str, ...]) -> bool:
+    return rel_path == "conftest.py" or (
+        rel_path.endswith(".py")
+        and not rel_path.rsplit("/", 1)[-1].startswith("test_")
+        and rel_path.split("/", 1)[0] in packages
+    )
+
+
+def _ancestor_dirs(paths: Iterable[str]) -> frozenset[str]:
+    dirs: set[str] = {""}
+    for path in paths:
+        parent = path.rpartition("/")[0]
+        while parent and parent not in dirs:
+            dirs.add(parent)
+            parent = parent.rpartition("/")[0]
+    return frozenset(dirs)
+
+
+def _dotted_name(node: ast.expr, aliases: Mapping[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        prefix = _dotted_name(node.value, aliases)
+        return f"{prefix}.{node.attr}" if prefix is not None else None
+    return None
+
+
+def _import_aliases(tree: ast.Module) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                local = a.asname or a.name.split(".", 1)[0]
+                aliases[local] = a.name if a.asname else local
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            for a in node.names:
+                if a.name != "*":
+                    aliases[a.asname or a.name] = f"{node.module}.{a.name}"
+    return aliases
+
+
+def _untracked_tc_errors(
+    rel: str, tree: ast.Module, allowed: frozenset[str], packages: tuple[str, ...]
+) -> list[str]:
+    if rel in allowed or not _type_checking_in_scope(rel, packages):
+        return []
+    aliases = _import_aliases(tree)
+    lines = sorted(
+        {
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.If)
+            and _dotted_name(node.test, aliases) == "typing.TYPE_CHECKING"
+        }
+    )
+    return [f"{rel}:{line}: {_TYPE_CHECKING_MESSAGE}" for line in lines]
+
+
+def _resolve_module(dotted: str, admitted: Collection[str]) -> str | None:
+    base = dotted.replace(".", "/")
+    return next((p for p in (f"{base}.py", f"{base}/__init__.py") if p in admitted), None)
+
+
+def _import_from_facts(
+    rel: str, node: ast.ImportFrom, pkg_parts: list[str], admitted: Collection[str]
+) -> list[ImportFact]:
+    if node.level > 0:
+        up = node.level - 1
+        if up > len(pkg_parts):
+            return []
+        prefix = ".".join(pkg_parts[: len(pkg_parts) - up])
+        module = f"{prefix}.{node.module}" if prefix and node.module else (node.module or prefix)
+    else:
+        module = node.module or ""
+    if not module:
+        return []
+    facts: list[ImportFact] = []
+    pkg_names: list[str] = []
+    for alias in node.names:
+        if (sub := _resolve_module(f"{module}.{alias.name}", admitted)) is not None:
+            facts.append(ImportFact(rel, sub, node.lineno, ()))
+        elif alias.name != "*":
+            pkg_names.append(alias.name)
+    if pkg_names and (dst := _resolve_module(module, admitted)) is not None:
+        facts.append(ImportFact(rel, dst, node.lineno, tuple(pkg_names)))
+    return facts
+
+
+def _untracked_import_facts(
+    rel: str, tree: ast.Module, admitted: Collection[str]
+) -> list[ImportFact]:
+    """Resolve direct imports for working-tree files not yet present in `git ls-files`."""
+    facts: list[ImportFact] = []
+    pkg_parts = rel.split("/")[:-1]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            facts.extend(
+                ImportFact(rel, dst, node.lineno, ())
+                for alias in node.names
+                if (dst := _resolve_module(alias.name, admitted)) is not None
+            )
+        elif isinstance(node, ast.ImportFrom):
+            facts.extend(_import_from_facts(rel, node, pkg_parts, admitted))
+    return facts
 
 
 @dataclass(frozen=True)
 class TypeScanContext:
-    """Adapter around `meizel`'s Python scanner for `TYPE_CHECKING` and import facts."""
+    """Adapter around `meizel facts --lang python --json` for `TYPE_CHECKING` and import facts."""
 
-    _universe: Universe
-    _sources: Sources
-    _policy: allowances.Policy
+    _repo_root: Path
+    policy: PolicyLike
+    universe_files: frozenset[str]
+    universe_dirs: frozenset[str]
+    _admitted_files: frozenset[str]
+    _scanned_files: frozenset[str]
+    _facts_by_src: Mapping[str, tuple[ImportFact, ...]]
+    _tc_errors_by_path: Mapping[str, tuple[str, ...]]
     _allowed: frozenset[str]
     _packages: tuple[str, ...]
     files: set[Path]
 
-    @property
-    def policy(self) -> PolicyLike:
-        return self._policy
-
-    @property
-    def universe_files(self) -> Collection[str]:
-        return self._universe.files
-
-    @property
-    def universe_dirs(self) -> frozenset[str]:
-        return self._universe.dirs
-
-    def load_text(self, rel: str) -> str:
-        return self._universe.repo.load_text(rel)
+    def load_text(self, rel: str) -> str | None:
+        return read_utf8_text(source_tree(self._repo_root), self._repo_root / rel)
 
     def in_scope(self, path: Path, rel: str) -> bool:
-        return path in self.files and type_checking_in_scope(rel, self._packages)
+        return path in self.files and _type_checking_in_scope(rel, self._packages)
 
     def scan(self, rel: str, tree: ast.Module) -> tuple[list[str], list[ImportFact]]:
-        walrus = any(isinstance(node, ast.NamedExpr) for node in ast.walk(tree))
-        scanned = scan_tree(
-            self._universe, rel, tree, self._sources, walrus=walrus, policy=self._policy
+        if rel in self._scanned_files:
+            return list(self._tc_errors_by_path.get(rel, ())), list(self._facts_by_src.get(rel, ()))
+        # Untracked working-tree `.py` fallback: `meizel facts` indexes git-tracked paths only.
+        return (
+            _untracked_tc_errors(rel, tree, self._allowed, self._packages),
+            _untracked_import_facts(rel, tree, self._admitted_files),
         )
-        tc_errors = [
-            f"{rel}:{line}: {message}"
-            for line, message in type_checking_violations(
-                type_checking_lines(scanned), rel, self._allowed, self._packages
-            )
-        ]
-        facts = [ImportFact(f.src, f.dst, f.line, f.names) for f in scanned.facts]
-        return tc_errors, facts
+
+
+def _facts_targets(
+    argv: list[str], repo_root: Path, universe_files: frozenset[str], universe_dirs: frozenset[str]
+) -> list[str]:
+    targets: list[str] = []
+    for arg in argv:
+        try:
+            rel = Path(arg).resolve().relative_to(repo_root).as_posix()
+        except ValueError:
+            continue
+        if rel == ".":
+            return []
+        if rel in universe_files or rel in universe_dirs:
+            targets.append(rel)
+    return sorted(set(targets))
+
+
+def _fact_from_row(row: object, label: str) -> ImportFact:
+    if not is_mapping(row):
+        raise StructureToolError(f"{label} payload 'facts' entry must be an object")
+    src, dst, line, names = row.get("src"), row.get("dst"), row.get("line"), row.get("names", [])
+    if not (
+        isinstance(src, str) and isinstance(dst, str) and _is_int(line) and _is_str_list(names)
+    ):
+        raise StructureToolError(f"{label} payload 'facts' entry is invalid")
+    return ImportFact(src, dst, line, tuple(names))
+
+
+def _tc_from_row(row: object, label: str) -> tuple[str, str] | None:
+    if not is_mapping(row):
+        raise StructureToolError(f"{label} payload 'type_checking' entry must be an object")
+    path, line, msg, ok = row.get("path"), row.get("line"), row.get("message"), row.get("allowed")
+    if not (
+        isinstance(path, str) and _is_int(line) and isinstance(msg, str) and isinstance(ok, bool)
+    ):
+        raise StructureToolError(f"{label} payload 'type_checking' entry is invalid")
+    return None if ok else (path, f"{path}:{line}: {msg}")
+
+
+def _parse_facts(
+    payload: Mapping[str, object],
+) -> tuple[
+    frozenset[str],
+    tuple[str, ...],
+    frozenset[str],
+    dict[str, tuple[ImportFact, ...]],
+    dict[str, tuple[str, ...]],
+]:
+    label = "meizel facts"
+    scanned = frozenset(_str_list_field(payload, "files", label))
+    packages = tuple(_str_list_field(payload, "type_checking_packages", label))
+    allowed = frozenset(_str_list_field(payload, "type_checking_allowed", label))
+    raw_facts, raw_tc = payload.get("facts"), payload.get("type_checking")
+    if not (is_object_list(raw_facts) and is_object_list(raw_tc)):
+        raise StructureToolError(f"{label} payload must contain 'facts' and 'type_checking' lists")
+    facts_grouped: dict[str, list[ImportFact]] = {}
+    for row in raw_facts:
+        fact = _fact_from_row(row, label)
+        facts_grouped.setdefault(fact.src, []).append(fact)
+    tc_grouped: dict[str, list[str]] = {}
+    for row in raw_tc:
+        if (item := _tc_from_row(row, label)) is not None:
+            tc_grouped.setdefault(item[0], []).append(item[1])
+    return (
+        scanned,
+        packages,
+        allowed,
+        {k: tuple(v) for k, v in facts_grouped.items()},
+        {k: tuple(v) for k, v in tc_grouped.items()},
+    )
 
 
 def load_type_scan_context(
@@ -626,38 +954,42 @@ def load_type_scan_context(
     repo_root: Path,
     *,
     iter_py_files: Callable[[list[Path], Path], list[Path]],
+    policy: PolicyLike | None = None,
 ) -> tuple[TypeScanContext | None, list[str]]:
-    """Load `meizel` universe, policy and manifests needed to scan one checkout."""
-    universe = load_universe(repo_root)
-    policy, policy_problems = load_policy(universe)
-    manifests, manifest_problems = load_manifests(universe, policy.state_kinds)
-    if manifest_problems or policy_problems:
-        return None, [
-            f"{diag.path}:{diag.line}: {diag.message}"
-            for diag in [*manifest_problems, *policy_problems]
-        ]
-    root_manifest = manifests.get("")
-    type_packages = select_packages(
-        root_manifest.roles if root_manifest else {},
-        "application",
-        "standalone",
-        "tooling",
-        "templates",
-        "tests",
+    """Load `meizel facts --lang python --json` and tracked universe metadata for one checkout."""
+    universe_files = frozenset(tracked_files(repo_root, regular=True))
+    universe_dirs = _ancestor_dirs(universe_files)
+    targets = _facts_targets(argv, repo_root, universe_files, universe_dirs) if argv else []
+    result = _run_meizel(repo_root, "facts", "--lang", "python", "--json", *targets)
+    if result.returncode == 2:
+        return None, [line for line in _cli_error(result, "meizel facts").splitlines() if line]
+    if result.returncode != 0:
+        raise StructureToolError(_cli_error(result, "meizel facts"))
+    scanned, type_packages, allowed, facts_by_src, tc_by_path = _parse_facts(
+        _decode_json_object(result.stdout, "meizel facts")
     )
     roots = (
         [Path(arg).resolve() for arg in argv]
         if argv
-        else [repo_root / directory for directory in type_packages] + [repo_root / "conftest.py"]
+        else [repo_root / d for d in type_packages] + [repo_root / "conftest.py"]
     )
+    files = set(iter_py_files(roots, repo_root))
+    admitted = universe_files | {
+        p.relative_to(repo_root).as_posix() for p in files if p.is_relative_to(repo_root)
+    }
     return (
         TypeScanContext(
-            _universe=universe,
-            _sources=Sources(),
-            _policy=policy,
-            _allowed=frozenset(policy.reasons("type-checking", "files")),
+            _repo_root=repo_root,
+            policy=policy if policy is not None else load_policy_allowances(repo_root),
+            universe_files=universe_files,
+            universe_dirs=universe_dirs,
+            _admitted_files=admitted,
+            _scanned_files=scanned,
+            _facts_by_src=facts_by_src,
+            _tc_errors_by_path=tc_by_path,
+            _allowed=allowed,
             _packages=type_packages,
-            files=set(iter_py_files(roots, repo_root)),
+            files=files,
         ),
         [],
     )
