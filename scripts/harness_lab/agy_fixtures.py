@@ -17,6 +17,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from base.host.boundary.options import options
 from base.lm.harness.antigravity.transcript import agy_ledger
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
@@ -535,16 +536,23 @@ def verify_agy_fixture(name: str) -> tuple[str, ...]:
     return tuple(turn.turn.status.value for turn in turns)
 
 
+@dataclass(frozen=True)
+class _CliArgs:
+    scenario: str | None
+    all: bool
+    output: Path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate sanitized Antigravity golden fixtures.")
     _ = parser.add_argument("--scenario", choices=sorted(AGY_SCENARIOS), default=None)
     _ = parser.add_argument("--all", action="store_true", help="Write all built-in fixtures.")
     _ = parser.add_argument("--output", type=Path, required=True, help="Target fixture root dir.")
-    args = parser.parse_args(argv)
+    args = options(parser.parse_args(argv), _CliArgs)
     if args.all:
         names = sorted(AGY_SCENARIOS)
     elif args.scenario is not None:
-        names = [str(args.scenario)]
+        names = [args.scenario]
     else:
         parser.error("Provide --scenario or --all")
     written = [str(write_agy_fixture(name, args.output)) for name in names]

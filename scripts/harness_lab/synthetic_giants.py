@@ -25,6 +25,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemMeta,
     TimelineItemStatus,
 )
+from base.host.boundary.options import options
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
     record_sent_input,
@@ -902,6 +903,12 @@ def append_agy_probe_turn(
     return len(payload)
 
 
+@dataclass(frozen=True)
+class _CliArgs:
+    out: Path
+    scale: Literal["small", "full"]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate synthetic giant-transcript datasets.")
     _ = parser.add_argument("--out", required=True, type=Path, help="Output directory path.")
@@ -911,7 +918,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="small",
         help="Size preset ('small' for CI, 'full' for 30+ MiB stress).",
     )
-    args = parser.parse_args(argv)
+    args = options(parser.parse_args(argv), _CliArgs)
     manifest = generate_synthetic_dataset(args.out, scale=args.scale)
     print(f"Generated synthetic dataset manifest: {manifest}")
     return 0

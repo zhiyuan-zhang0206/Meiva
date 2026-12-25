@@ -33,6 +33,8 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemStatus,
 )
 from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.options import options
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
 from base.lm.harness.antigravity.transcript.snapshot import IncrementalTranscriptReader
 from base.lm.harness.antigravity.transcript.window import EntryParser as AgyEntryParser
@@ -220,7 +222,7 @@ def _parse_json_dict(raw: bytes) -> dict[str, object] | None:
     if not stripped:
         return None
     try:
-        parsed: object = json.loads(stripped)
+        parsed = object_of(json.loads, stripped)
     except json.JSONDecodeError:
         return None
     return {str(k): v for k, v in parsed.items()} if is_object_dict(parsed) else None
@@ -350,7 +352,7 @@ def _draft_kind_to_v4(raw: str) -> TimelineItemKind:
 
 
 def _scalar_int(conn: sqlite3.Connection, sql: str) -> int:
-    raw: object = conn.execute(sql).fetchone()
+    raw = object_of(conn.execute(sql).fetchone)
     return raw[0] if isinstance(raw, tuple) and raw and isinstance(raw[0], int) else 0
 
 
@@ -885,6 +887,15 @@ def format_json(report: StressReport) -> str:
     return json.dumps(payload, indent=2) + "\n"
 
 
+@dataclass(frozen=True)
+class _CliArgs:
+    synthetic: bool
+    dataset: Path | None
+    scale: str
+    format: str
+    json_out: Path | None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run Meiva's real transcript readers against synthetic or external datasets."
@@ -895,20 +906,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     _ = parser.add_argument("--scale", choices=("small", "full"), default="small")
     _ = parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     _ = parser.add_argument("--json-out", type=Path, default=None)
-    args = parser.parse_args(argv)
+    args = options(parser.parse_args(argv), _CliArgs)
 
-    if bool(args.synthetic):
+    if args.synthetic:
         scale: Scale = "full" if args.scale == "full" else "small"
         report = run_synthetic_suite(scale=scale)
     else:
-        raw_dataset = args.dataset if isinstance(args.dataset, Path) else None
-        source = resolve_dataset_source(raw_dataset, environ=os.environ)
+        source = resolve_dataset_source(args.dataset, environ=os.environ)
         if source is None:
             parser.error("Provide --synthetic, --dataset <path>, or set MEIVA_TRANSCRIPT_DATASET")
         report = run_dataset_suite(source)
 
     json_text = format_json(report)
-    if isinstance(args.json_out, Path):
+    if args.json_out is not None:
         _ = args.json_out.write_text(json_text, encoding="utf-8")
     _ = sys.stdout.write(json_text if args.format == "json" else format_markdown(report))
     return 0 if report.ok else 1

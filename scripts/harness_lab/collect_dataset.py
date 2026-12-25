@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -126,6 +126,26 @@ def assert_outside_repo(output_path: Path, *, repo_root: Path = _REPO_ROOT) -> P
     return resolved
 
 
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
+class _CliArgs(argparse.Namespace):
+    case: list[str]
+    subagent: list[str]
+    description: list[str]
+    sanitize: bool
+    out: Path
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.case = []
+        self.subagent = []
+        self.description = []
+        self.sanitize = False
+        self.out = Path()
+
+
 def _sanitize_file(src: Path, dst: Path, sanitizer: Sanitizer) -> None:
     if src.suffix.lower() == ".jsonl":
         out_lines: list[str] = []
@@ -135,7 +155,7 @@ def _sanitize_file(src: Path, dst: Path, sanitizer: Sanitizer) -> None:
                 if not stripped:
                     continue
                 try:
-                    parsed: object = json.loads(stripped)
+                    parsed = _object_of(json.loads, stripped)
                 except json.JSONDecodeError:
                     out_lines.append(sanitizer.sanitize_text(stripped))
                 else:
@@ -324,7 +344,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="Output .zip file or empty directory (must be outside the repository).",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=_CliArgs())
 
     subagents_by_id: dict[str, list[Path]] = {}
     for raw_sub in args.subagent:

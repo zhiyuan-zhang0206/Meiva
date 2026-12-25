@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TypeGuard
@@ -35,6 +35,10 @@ _EPOCH_SEC_FIELDS = frozenset({"started_at", "completed_at", "startedAt", "compl
 _EPOCH_MS_FIELDS = frozenset(
     {"started_at_ms", "completed_at_ms", "startedAtMs", "completedAtMs", "sentAtMs", "startTime"}
 )
+
+
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
 
 
 def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
@@ -147,7 +151,7 @@ class Sanitizer:
             stripped = raw_line.strip()
             if not stripped:
                 continue
-            parsed = json.loads(stripped)
+            parsed = _object_of(json.loads, stripped)
             cleaned = self.sanitize_value(parsed)
             out_lines.append(json.dumps(cleaned, ensure_ascii=False))
         return "\n".join(out_lines) + ("\n" if out_lines else "")

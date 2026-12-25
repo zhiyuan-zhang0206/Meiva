@@ -1,9 +1,29 @@
 from __future__ import annotations
 
 import json
+from typing import TypeGuard
 
+from base.host.boundary.untyped import object_of
 from scripts.harness_lab.record_cli import verify_transcript
 from scripts.harness_lab.sanitize import Sanitizer, find_leaks
+
+
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_raw_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    assert _is_raw_dict(value)
+    return {str(k): v for k, v in value.items()}
+
+
+def _as_list(value: object) -> list[object]:
+    assert _is_raw_list(value)
+    return list(value)
 
 
 def test_sanitizer_preserves_cross_file_id_and_timestamp_consistency() -> None:
@@ -50,15 +70,18 @@ def test_sanitizer_preserves_cross_file_id_and_timestamp_consistency() -> None:
             ("dev-laptop.local", "<HOST>"),
         )
     )
-    clean_stream = json.loads(sanitizer.sanitize_jsonl(stream_raw).strip())
-    clean_record = json.loads(sanitizer.sanitize_jsonl(record_raw).strip())
+    clean_stream = _as_dict(object_of(json.loads, sanitizer.sanitize_jsonl(stream_raw).strip()))
+    clean_record = _as_dict(object_of(json.loads, sanitizer.sanitize_jsonl(record_raw).strip()))
+    stream_msg = _as_dict(clean_stream["message"])
+    record_msg = _as_dict(clean_record["message"])
+    stream_content = _as_list(stream_msg["content"])
 
     assert clean_stream["session_id"] == clean_record["sessionId"]
-    assert clean_stream["message"]["id"] == clean_record["message"]["id"]
-    assert clean_stream["message"]["content"][1]["id"] == clean_record["message"]["tool_id"]
+    assert stream_msg["id"] == record_msg["id"]
+    assert _as_dict(stream_content[1])["id"] == record_msg["tool_id"]
     assert clean_stream["timestamp"] == clean_record["timestamp"]
     assert clean_stream["started_at"] == clean_record["started_at"]
-    assert clean_stream["message"]["content"][0]["signature"] == "<signature>"
+    assert _as_dict(stream_content[0])["signature"] == "<signature>"
     assert clean_stream["cwd"] == "<WORKSPACE>"
     assert clean_stream["api_key"] == "<REDACTED_KEY>"
     assert clean_stream["auth"] == "Bearer <REDACTED_KEY>"
