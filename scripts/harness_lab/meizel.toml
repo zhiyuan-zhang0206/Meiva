@@ -1,0 +1,10 @@
+exports = ["fake_llm.py", "record_cli.py", "sanitize.py", "scenarios.py"]
+
+[uses]
+"fake_llm.py" = ["scenarios.py"]
+"record_cli.py" = ["fake_llm.py", "sanitize.py", "scenarios.py"]
+"tests" = ["fake_llm.py", "record_cli.py", "sanitize.py", "scenarios.py"]
+
+[roots]
+"fake_llm.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
+"record_cli.py" = { kinds = ["argv", "environ", "home", "platform", "clock", "random"], why = "CLI recorder entrypoint launches an isolated local CLI binary inside a temporary directory, collects machine-local terms solely to redact and leak-check them, and timestamps source.json metadata" }
