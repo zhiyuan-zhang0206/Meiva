@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 import pytest
 
@@ -66,8 +66,24 @@ def status_check_rollup_entry(
 APP_CHECK = status_check_rollup_entry("GitGuardian Security Checks", "SUCCESS", workflow="")
 
 
+class GhFixture(Protocol):
+    def __call__(
+        self,
+        checks: list[dict[str, object]],
+        mergeable: str = "MERGEABLE",
+        *,
+        scheduled: list[str] | None = None,
+        main_completed: bool = True,
+        is_draft: bool = False,
+        runs_rc: int = 0,
+        main_rc: int = 0,
+        stuck: list[status.LimboRun] | None = None,
+        limbo_rc: int = 0,
+    ) -> Host: ...
+
+
 @pytest.fixture
-def gh() -> Callable[..., Host]:
+def gh() -> GhFixture:
     def install(
         checks: list[dict[str, object]],
         mergeable: str = "MERGEABLE",
@@ -98,7 +114,7 @@ def gh() -> Callable[..., Host]:
 # --- the regression this file exists for ---
 
 
-def test_app_check_alone_is_not_green(gh: Any) -> None:
+def test_app_check_alone_is_not_green(gh: GhFixture) -> None:
     """Actions never ran, an app check passed."""
     host = gh([APP_CHECK], scheduled=[])
     r = status.check_ci("886", host=host, clock=TEST_CLOCK, workflows=True)
@@ -107,7 +123,7 @@ def test_app_check_alone_is_not_green(gh: Any) -> None:
     assert "DID NOT RUN" in r.summary()
 
 
-def test_app_check_alone_is_green_when_repo_has_no_workflows(gh: Any) -> None:
+def test_app_check_alone_is_green_when_repo_has_no_workflows(gh: GhFixture) -> None:
     """A repo with no workflow files is legitimately green on app checks alone."""
     host = gh([APP_CHECK])
     assert (
@@ -119,7 +135,7 @@ def test_app_check_alone_is_green_when_repo_has_no_workflows(gh: Any) -> None:
 # --- the verdicts that must not regress ---
 
 
-def test_full_green_suite(gh: Any) -> None:
+def test_full_green_suite(gh: GhFixture) -> None:
     host = gh(
         [
             status_check_rollup_entry("changes (path filter)", "SUCCESS"),
@@ -133,7 +149,7 @@ def test_full_green_suite(gh: Any) -> None:
     assert len(r.passed) == 4
 
 
-def test_failure_wins_over_the_workflow_guard(gh: Any) -> None:
+def test_failure_wins_over_the_workflow_guard(gh: GhFixture) -> None:
     """A real failure must report FAILED, never the did-not-run verdict."""
     host = gh([APP_CHECK, status_check_rollup_entry("backend (pytest + pyright)", "FAILURE")])
     r = status.check_ci("1", host=host, clock=TEST_CLOCK, workflows=True)
@@ -141,7 +157,7 @@ def test_failure_wins_over_the_workflow_guard(gh: Any) -> None:
     assert r.failed == [{"name": "backend (pytest + pyright)", "conclusion": "FAILURE"}]
 
 
-def test_pending_wins_over_the_workflow_guard(gh: Any) -> None:
+def test_pending_wins_over_the_workflow_guard(gh: GhFixture) -> None:
     """Still-running checks mean wait, not did-not-run."""
     host = gh([APP_CHECK, status_check_rollup_entry("backend", "", status="IN_PROGRESS")])
     assert (
@@ -150,7 +166,7 @@ def test_pending_wins_over_the_workflow_guard(gh: Any) -> None:
     )
 
 
-def test_unknown_conclusion_counts_as_pending(gh: Any) -> None:
+def test_unknown_conclusion_counts_as_pending(gh: GhFixture) -> None:
     """A COMPLETED check with an unrecognized conclusion must not read as green."""
     host = gh([status_check_rollup_entry("weird", "SOMETHING_NEW")])
     r = status.check_ci("1", host=host, clock=TEST_CLOCK, workflows=True)
@@ -158,7 +174,7 @@ def test_unknown_conclusion_counts_as_pending(gh: Any) -> None:
     assert r.pending == ["weird"]
 
 
-def test_merge_conflict_short_circuits(gh: Any) -> None:
+def test_merge_conflict_short_circuits(gh: GhFixture) -> None:
     host = gh([status_check_rollup_entry("backend", "SUCCESS")], mergeable="CONFLICTING")
     assert (
         status.check_ci("1", host=host, clock=TEST_CLOCK, workflows=True).verdict
@@ -175,7 +191,7 @@ def test_merge_conflict_short_circuits(gh: Any) -> None:
     ],
 )
 def test_status_context_bucketing(
-    gh: Any,
+    gh: GhFixture,
     context: str,
     state: str,
     verdict: CIStatus,
@@ -184,7 +200,7 @@ def test_status_context_bucketing(
 ) -> None:
     """Commit statuses have context+state, not check-run keys; one must not
     become a phantom '?' pending check (five PRs froze)."""
-    status_ctx = {
+    status_ctx: dict[str, object] = {
         "__typename": "StatusContext",
         "context": context,
         "state": state,
@@ -202,7 +218,7 @@ def test_status_context_bucketing(
         assert expected in result.passed
 
 
-def test_stale_cancelled_run_loses_to_newer_success_of_same_name(gh: Any) -> None:
+def test_stale_cancelled_run_loses_to_newer_success_of_same_name(gh: GhFixture) -> None:
     """cancel-in-progress leaves a CANCELLED run and a SUCCESS run of the same
     name on one SHA; GitHub treats them as one logical check whose state is
     the newest run's."""
@@ -225,7 +241,7 @@ def test_stale_cancelled_run_loses_to_newer_success_of_same_name(gh: Any) -> Non
     assert r.completed.count("backend serial (flaky)") == 1
 
 
-def test_empty_rollup(gh: Any) -> None:
+def test_empty_rollup(gh: GhFixture) -> None:
     """Empty rollup and the runs probe confirms nothing is scheduled: the real
     NO_CHECKS."""
     host = gh([])
@@ -235,7 +251,7 @@ def test_empty_rollup(gh: Any) -> None:
     )
 
 
-def test_empty_rollup_with_a_queued_run_is_pending_not_no_checks(gh: Any) -> None:
+def test_empty_rollup_with_a_queued_run_is_pending_not_no_checks(gh: GhFixture) -> None:
     """Two seconds after a push the rollup was
     still empty while Actions was moments from attaching its checks (the run read
     `in_progress` ten seconds later). An empty rollup with a run in flight is the
@@ -248,7 +264,7 @@ def test_empty_rollup_with_a_queued_run_is_pending_not_no_checks(gh: Any) -> Non
     assert r.pending == ["CI"]
 
 
-def test_empty_rollup_with_an_unanswerable_probe_is_error(gh: Any) -> None:
+def test_empty_rollup_with_an_unanswerable_probe_is_error(gh: GhFixture) -> None:
     """The runs probe failing must not read as a settled NO_CHECKS — the exact
     verdict this probe exists to rule out when checks may still be attaching."""
     host = gh([], runs_rc=1)
@@ -278,7 +294,7 @@ def test_gh_failure_is_an_error() -> None:
 # there sends it off to investigate a CI that is simply still starting.
 
 
-def test_queued_run_with_no_check_yet_is_pending_not_did_not_run(gh: Any) -> None:
+def test_queued_run_with_no_check_yet_is_pending_not_did_not_run(gh: GhFixture) -> None:
     host = gh([APP_CHECK], scheduled=["CI"])
 
     r = status.check_ci("901", host=host, clock=TEST_CLOCK, workflows=True)
@@ -287,7 +303,7 @@ def test_queued_run_with_no_check_yet_is_pending_not_did_not_run(gh: Any) -> Non
     assert "DID NOT RUN" not in r.summary()
 
 
-def test_partial_suite_green_with_a_run_still_queued_is_pending(gh: Any) -> None:
+def test_partial_suite_green_with_a_run_still_queued_is_pending(gh: GhFixture) -> None:
     """Guardrails / e2e / contracts had attached and
     passed while the main CI run was still queued and had attached nothing. The
     rollup alone looked complete and green; only the runs API shows the missing
@@ -321,7 +337,7 @@ def test_partial_suite_green_with_a_run_still_queued_is_pending(gh: Any) -> None
     )
 
 
-def test_partial_suite_green_with_an_unanswerable_probe_is_error(gh: Any) -> None:
+def test_partial_suite_green_with_an_unanswerable_probe_is_error(gh: GhFixture) -> None:
     """Closed asymmetry (QA review): every attached check passed but
     the probe cannot confirm nothing is still queued. None must not read as
     green — ERROR (unknown) makes --wait print the reason and exit 3 when it
@@ -339,7 +355,7 @@ def test_partial_suite_green_with_an_unanswerable_probe_is_error(gh: Any) -> Non
     assert "probe" in r.error_detail
 
 
-def test_early_green_window_without_the_main_run_is_not_green(gh: Any) -> None:
+def test_early_green_window_without_the_main_run_is_not_green(gh: GhFixture) -> None:
     """A PR can have only passing app/proof checks before CI registers; wait it
     out until the main run is visible rather than calling that narrow window green."""
     checks = [
@@ -361,7 +377,7 @@ def test_early_green_window_without_the_main_run_is_not_green(gh: Any) -> None:
     )
 
 
-def test_main_workflow_probe_failure_is_error(gh: Any) -> None:
+def test_main_workflow_probe_failure_is_error(gh: GhFixture) -> None:
     """An unanswerable main-workflow probe is unknown, never a green verdict."""
     host = gh(
         [status_check_rollup_entry("backend", "SUCCESS")],
@@ -385,7 +401,7 @@ def core_rollup(conclusion: str, *, classify: str = "SKIPPED") -> list[dict[str,
     ]
 
 
-def test_draft_pr_with_skipped_core_suite_is_not_ready(gh: Any) -> None:
+def test_draft_pr_with_skipped_core_suite_is_not_ready(gh: GhFixture) -> None:
     host = gh(core_rollup("SKIPPED"), is_draft=True, scheduled=[], main_completed=True)
     result = status.check_ci("3313", host=host, clock=TEST_CLOCK, workflows=True)
     assert result.verdict is CIStatus.NOT_READY
@@ -394,7 +410,7 @@ def test_draft_pr_with_skipped_core_suite_is_not_ready(gh: Any) -> None:
     assert result.core_skipped == [c["name"] for c in core_rollup("SKIPPED")[2:4]]
 
 
-def test_ready_transition_with_draft_skipped_core_is_pending(gh: Any) -> None:
+def test_ready_transition_with_draft_skipped_core_is_pending(gh: GhFixture) -> None:
     host = gh(core_rollup("SKIPPED"), is_draft=False, scheduled=[], main_completed=False)
     result = status.check_ci("3313", host=host, clock=TEST_CLOCK, workflows=True)
     assert result.verdict is CIStatus.PENDING
@@ -403,7 +419,7 @@ def test_ready_transition_with_draft_skipped_core_is_pending(gh: Any) -> None:
     assert result.core_skipped and "all green" not in result.summary()
 
 
-def test_path_filtered_core_skip_with_a_ran_main_run_stays_green(gh: Any) -> None:
+def test_path_filtered_core_skip_with_a_ran_main_run_stays_green(gh: GhFixture) -> None:
     checks = [
         *core_rollup("SKIPPED", classify="SUCCESS"),
         status_check_rollup_entry("repo language (no raw CJK)", "SUCCESS"),
@@ -415,7 +431,7 @@ def test_path_filtered_core_skip_with_a_ran_main_run_stays_green(gh: Any) -> Non
     )
 
 
-def test_runs_api_failure_keeps_the_conservative_verdict(gh: Any) -> None:
+def test_runs_api_failure_keeps_the_conservative_verdict(gh: GhFixture) -> None:
     """A probe that cannot answer must not invent a reason to wait — an
     unreachable API is not evidence that CI is coming. Without any attached
     workflow check the not-green NO_WORKFLOW_RUNS verdict is kept, exactly as
@@ -429,7 +445,9 @@ def test_runs_api_failure_keeps_the_conservative_verdict(gh: Any) -> None:
     )
 
 
-def completed_process_stub(stdout: str = "", returncode: int = 0) -> Any:
+def completed_process_stub(
+    stdout: str = "", returncode: int = 0
+) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess([], returncode, stdout, "boom")
 
 
@@ -459,7 +477,7 @@ def poll() -> Callable[..., Host]:
 
 
 @pytest.fixture
-def diag_gh() -> Any:
+def diag_gh() -> Callable[[list[tuple[str, str]]], Host]:
     """Stub the gh/git subprocess for --diagnose: canned responses keyed by a
     substring of the command line, consumed in call order (first entry whose
     key matches the current call)."""
@@ -571,7 +589,7 @@ def limbo_result(
     pending: list[str] | None = None,
     limbo: list[status.LimboRun] | None = None,
     failed: list[status.FailedCheck] | None = None,
-) -> Any:
+) -> status.CIResult:
     return status.CIResult(
         verdict=CIStatus.PENDING,
         pending=list(pending or []),

@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from typing import Protocol
 
+import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from numpy.typing import NDArray
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva_meta_harness.derived.memory_search.app import build_app
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
@@ -17,7 +23,51 @@ _FP = "test:gemini:dim=8"
 _MAX_BATCH_ROWS = 6
 
 
-def _vec(seed: int) -> np.ndarray:
+def _basis_list(index: int, dim: int = _DIM) -> list[float]:
+    values = [0.0] * dim
+    values[index] = 1.0
+    return values
+
+
+class _JsonResponse(Protocol):
+    def json(self) -> object: ...
+
+
+def _json_dict(response: _JsonResponse) -> dict[str, object]:
+    payload = object_of(response.json)
+    assert is_object_dict(payload)
+    return payload
+
+
+def _json_hits(body: dict[str, object]) -> list[dict[str, object]]:
+    raw_hits = body["hits"]
+    assert is_object_list(raw_hits)
+    hits: list[dict[str, object]] = []
+    for raw_hit in raw_hits:
+        assert is_object_dict(raw_hit)
+        hits.append(raw_hit)
+    return hits
+
+
+def _json_object(raw: str | bytes) -> dict[str, object]:
+    import json
+
+    payload = object_of(json.loads, raw)
+    assert is_object_dict(payload)
+    return payload
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    assert is_object_dict(value)
+    return value
+
+
+def _as_list(value: object) -> list[object]:
+    assert is_object_list(value)
+    return value
+
+
+def _vec(seed: int) -> NDArray[np.float32]:
     rng = np.random.default_rng(seed)
     return rng.standard_normal(_DIM).astype(np.float32)
 
@@ -91,12 +141,11 @@ def test_delete_stale_batch_removes_tail_and_persists(tmp_path: Path) -> None:
 
 def test_search_honors_chunks_per_path(tmp_path: Path) -> None:
     with _client(tmp_path) as client:
-        axis = np.eye(_DIM, dtype=np.float32)
         for path, idx, vector in [
-            ("long.md", 0, axis[0]),
-            ("long.md", 1, axis[1]),
-            ("long.md", 2, axis[2]),
-            ("other.md", 0, axis[3]),
+            ("long.md", 0, _basis_list(0)),
+            ("long.md", 1, _basis_list(1)),
+            ("long.md", 2, _basis_list(2)),
+            ("other.md", 0, _basis_list(3)),
         ]:
             assert (
                 client.post(
@@ -107,16 +156,16 @@ def test_search_honors_chunks_per_path(tmp_path: Path) -> None:
                         "content_hash": "h",
                         "kind": "body",
                         "chunk_idx": idx,
-                        "vector": vector.tolist(),
+                        "vector": vector,
                     },
                 ).status_code
                 == 200
             )
-        query = (1.0 * axis[0] + 0.7 * axis[1] + 0.2 * axis[2] + 0.85 * axis[3]).tolist()
-        body = client.post(
-            "/v1/search", json={"vector": query, "k": 5, "chunks_per_path": 2}
-        ).json()
-        assert [(h["path"], h["chunk_idx"]) for h in body["hits"]] == [
+        query = [1.0, 0.7, 0.2, 0.85, 0.0, 0.0, 0.0, 0.0]
+        body = _json_dict(
+            client.post("/v1/search", json={"vector": query, "k": 5, "chunks_per_path": 2})
+        )
+        assert [(h["path"], h["chunk_idx"]) for h in _json_hits(body)] == [
             ("long.md", 0),
             ("other.md", 0),
             ("long.md", 1),
@@ -280,8 +329,8 @@ def test_reads_keep_serving_the_committed_snapshot_during_save(tmp_path: Path) -
     ):
         assert client.post("/v1/upsert", json=_upsert_body("a.md", 0)).status_code == 200
         query = {"vector": _vec(0).tolist(), "k": 5}
-        old_hits = client.post("/v1/search", json=query).json()
-        old_stats = client.get("/stats").json()
+        old_hits = object_of(client.post("/v1/search", json=query).json)
+        old_stats = object_of(client.get("/stats").json)
         rows = [_upsert_body("a.md", 1, mtime=2), _upsert_body("b.md", 2)]
         write = requests.submit(client.post, "/v1/upsert_batch", json={"rows": rows})
         try:
@@ -296,7 +345,7 @@ def test_reads_keep_serving_the_committed_snapshot_during_save(tmp_path: Path) -
         finally:
             release.set()
         assert write.result(timeout=5).status_code == 200
-        hits = client.post("/v1/search", json=query).json()["hits"]
+        hits = _json_hits(_json_dict(client.post("/v1/search", json=query)))
         assert {hit["path"] for hit in hits} == {"a.md", "b.md"}
         assert client.get("/v1/meta").json()["a.md"] == [2.0, "hash-1", _FP]
         assert client.get("/stats").json()["rows"] == 2
@@ -319,9 +368,9 @@ def test_failed_replace_leaves_live_and_persisted_snapshot_intact(tmp_path: Path
     ) as client:
         assert client.post("/v1/upsert", json=_upsert_body("a.md", 0)).status_code == 200
         query = {"vector": _vec(0).tolist(), "k": 5}
-        old_hits = client.post("/v1/search", json=query).json()
-        old_stats = client.get("/stats").json()
-        old_meta = client.get("/v1/meta").json()
+        old_hits = object_of(client.post("/v1/search", json=query).json)
+        old_stats = object_of(client.get("/stats").json)
+        old_meta = object_of(client.get("/v1/meta").json)
         fail = True
         rows = [_upsert_body("a.md", 1, mtime=2), _upsert_body("b.md", 2)]
         assert client.post("/v1/upsert_batch", json={"rows": rows}).status_code == 500
@@ -334,7 +383,7 @@ def test_failed_replace_leaves_live_and_persisted_snapshot_intact(tmp_path: Path
         assert reopened.all_meta() == store.all_meta()
         fail = False
         assert client.post("/v1/upsert", json=_upsert_body("c.md", 3)).status_code == 200
-        assert set(client.get("/v1/meta").json()) == {"a.md", "c.md"}
+        assert set(_json_dict(client.get("/v1/meta"))) == {"a.md", "c.md"}
 
 
 def test_upsert_and_delete_reject_absolute_or_escaping_paths(tmp_path: Path) -> None:
@@ -426,9 +475,9 @@ def test_search_text_single_hop_returns_content_hash_and_embedding_space(tmp_pat
             json={"query": "hello", "k": 2},
         )
         assert resp.status_code == 200
-        body = resp.json()
+        body = _json_dict(resp)
         assert body["embedding_space"] == _FP
-        assert [(h["path"], h["content_hash"]) for h in body["hits"]] == [
+        assert [(h["path"], h["content_hash"]) for h in _json_hits(body)] == [
             ("notes/a.md", "hash-a"),
             ("notes/b.md", "hash-b"),
         ]
@@ -460,10 +509,6 @@ def test_search_text_single_hop_returns_content_hash_and_embedding_space(tmp_pat
 def test_search_text_uses_gemini_query_embedder_and_returns_raw_cosine_scores(
     tmp_path: Path,
 ) -> None:
-    import json
-
-    import httpx
-
     from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
     from base.embeddings.gemini import ENDPOINT, GeminiQueryEmbedder
 
@@ -478,14 +523,17 @@ def test_search_text_uses_gemini_query_embedder_and_returns_raw_cosine_scores(
 
     def respond(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        payload = json.loads(request.content.decode("utf-8"))
-        text = payload["requests"][0]["content"]["parts"][0]["text"]
+        payload = _json_object(request.content.decode("utf-8"))
+        requests_list = _as_list(payload["requests"])
+        content = _as_dict(_as_dict(requests_list[0])["content"])
+        parts = _as_list(content["parts"])
+        text = _as_dict(parts[0])["text"]
         if text == "zero":
             vec = [0.0] * dim
         elif text == "nan":
             return httpx.Response(200, content=b'{"embeddings":[{"values":[1e309]}]}')
         else:
-            vec = doc_a.tolist()
+            vec = _basis_list(0, dim)
         return httpx.Response(200, json={"embeddings": [{"values": vec}]})
 
     embedder = GeminiQueryEmbedder(
@@ -501,27 +549,29 @@ def test_search_text_uses_gemini_query_embedder_and_returns_raw_cosine_scores(
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         resp = client.post("/v1/search_text", json={"query": "hello", "k": 2})
         assert resp.status_code == 200
-        body = resp.json()
+        body = _json_dict(resp)
+        hits = _json_hits(body)
         assert body["embedding_space"] == fp
-        assert [h["path"] for h in body["hits"]] == ["notes/a.md", "notes/b.md"]
-        assert body["hits"][0]["score"] == pytest.approx(1.0)
-        assert body["hits"][1]["score"] == pytest.approx(0.6)
+        assert [h["path"] for h in hits] == ["notes/a.md", "notes/b.md"]
+        assert hits[0]["score"] == pytest.approx(1.0)
+        assert hits[1]["score"] == pytest.approx(0.6)
         assert client.post("/v1/search_text", json={"query": "zero", "k": 2}).status_code == 503
         assert client.post("/v1/search_text", json={"query": "nan", "k": 2}).status_code == 503
 
     assert str(seen[0].url) == ENDPOINT
     assert seen[0].headers["x-goog-api-key"] == "fixture-gemini-key"
-    req_body = json.loads(seen[0].content.decode("utf-8"))
-    assert req_body["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
-    assert req_body["requests"][0]["outputDimensionality"] == dim
+    req_body = _json_object(seen[0].content.decode("utf-8"))
+    req_item = _as_dict(_as_list(req_body["requests"])[0])
+    assert req_item["taskType"] == "RETRIEVAL_QUERY"
+    assert req_item["outputDimensionality"] == dim
 
 
 def test_stage1_excludes_navigation_notes_and_given_paths(tmp_path: Path) -> None:
     dim = 4
     fp = "test:stage1:dim=4"
     query_vec = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
-    low_doc = np.array([0.55, float(np.sqrt(1.0 - 0.55**2)), 0.0, 0.0], dtype=np.float32)
-    high_doc = np.array([0.85, float(np.sqrt(1.0 - 0.85**2)), 0.0, 0.0], dtype=np.float32)
+    low_doc = np.array([0.55, math.sqrt(1.0 - 0.55 * 0.55), 0.0, 0.0], dtype=np.float32)
+    high_doc = np.array([0.85, math.sqrt(1.0 - 0.85 * 0.85), 0.0, 0.0], dtype=np.float32)
 
     class FixedEmbedder:
         async def embed_query_async(self, text: str) -> np.ndarray:
@@ -541,8 +591,9 @@ def test_stage1_excludes_navigation_notes_and_given_paths(tmp_path: Path) -> Non
             json={"query": "deploy gateway", "k": 20, "exclude": ["notes/seen.md"]},
         )
     assert response.status_code == 200
-    assert [h["path"] for h in response.json()["hits"]] == ["notes/low.md"]
-    assert response.json()["hits"][0]["score"] == pytest.approx(0.55, abs=1e-4)
+    hits = _json_hits(_json_dict(response))
+    assert [h["path"] for h in hits] == ["notes/low.md"]
+    assert hits[0]["score"] == pytest.approx(0.55, abs=1e-4)
 
 
 def test_stage2_rerank_prompt_and_validation() -> None:
@@ -598,10 +649,6 @@ def test_stage2_rerank_prompt_and_validation() -> None:
 
 
 def test_stage2_rerank_endpoint_ordering_auth_and_errors(tmp_path: Path) -> None:
-    import json
-
-    import httpx
-
     from base.api_contracts.memory_search import MemoryContextBlock, RerankCandidate
     from meiva_meta_harness.derived.memory_search.decision_client import GeminiDecisionReranker
     from meiva_meta_harness.derived.memory_search.rerank import (
@@ -619,9 +666,9 @@ def test_stage2_rerank_endpoint_ordering_auth_and_errors(tmp_path: Path) -> None
 
     def respond(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        body = json.loads(request.content.decode("utf-8"))
+        body = _json_object(request.content.decode("utf-8"))
         assert body["model"] == DECISIONS_MODEL
-        query_text = str(body["input"][0]["text"])
+        query_text = str(_as_dict(_as_list(body["input"])[0])["text"])
         if "timeout-me" in query_text:
             raise httpx.ReadTimeout("timeout", request=request)
         if "http-500" in query_text:

@@ -13,11 +13,10 @@ three things hold, and the lints below are held to all of them:
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from types import ModuleType
+from typing import Protocol
 
 import pytest
 
@@ -69,9 +68,14 @@ def test_changed_scope_rejects_a_path_that_does_not_exist(tmp_path: Path) -> Non
 # ── every lint: the same verdict for a changed file, none for an unchanged one ───
 
 
+class LintMain(Protocol):
+    def __call__(self, argv: list[str], *, repo_root: Path) -> int: ...
+
+
 @dataclass
 class Case:
-    module: ModuleType
+    name: str
+    main: LintMain
     bad_path: str
     bad_source: str
     clean_path: str = ""
@@ -88,12 +92,14 @@ _TAILNET_IP = ".".join(["100", "64", "1", "2"])  # spelled in pieces: the lint s
 
 CASES = [
     Case(
-        time_bomb,
+        "time_bomb",
+        time_bomb.main,
         "tests/test_a.py",
         "def test_x():\n    f(since='2026-09-06')\n",
     ),
     Case(
-        lint_no_tailnet,
+        "lint_no_tailnet",
+        lint_no_tailnet.main,
         "docs/a.md",
         f"see {_TAILNET_IP}\n",
         needs_git=True,
@@ -128,9 +134,12 @@ def _write(root: Path, rel: str, text: str) -> None:
     (root / rel).write_text(text, encoding="utf-8")
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.module.__name__.rsplit(".", 1)[-1])
+def _case_id(case: Case) -> str:
+    return case.name
+
+
+@pytest.mark.parametrize("case", CASES, ids=_case_id)
 def test_only_judges_exactly_the_changed_files(case: Case, fake_repo: Path) -> None:
-    lint = case.module
     if case.needs_git:
         subprocess.run(["git", "init", "-q"], cwd=fake_repo, check=True)
     _write(fake_repo, case.bad_path, case.bad_source)
@@ -141,7 +150,7 @@ def test_only_judges_exactly_the_changed_files(case: Case, fake_repo: Path) -> N
     if case.needs_git:
         subprocess.run(["git", "add", "--", "."], cwd=fake_repo, check=True)
 
-    main: Callable[[list[str]], int] = partial(lint.main, repo_root=fake_repo)
+    main = partial(case.main, repo_root=fake_repo)
     assert main([]) == 1, "the sample must be a violation the full scan reports"
     assert main(["--only", case.bad_path]) == 1, "a changed file gets the full scan's verdict"
     assert main(["--only", case.clean()]) == 0, "a file that did not change is not judged"

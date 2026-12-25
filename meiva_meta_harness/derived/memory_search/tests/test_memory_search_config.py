@@ -11,6 +11,8 @@ import httpx
 import pytest
 
 from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
 from meiva_meta_harness.derived.memory_search import daemon
 from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
@@ -45,8 +47,19 @@ async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_pat
             base_url=f"http://127.0.0.1:{config.memory_search_port}",
             headers={"x-meiva-embedding-space": descriptor.fingerprint},
         ) as client:
-            schemas = (await client.get("/openapi.json")).json()["components"]["schemas"]
-            meta = (await client.get("/v1/meta")).json()
+            openapi = object_of((await client.get("/openapi.json")).json)
+            assert is_object_dict(openapi)
+            components = openapi["components"]
+            assert is_object_dict(components)
+            schemas = components["schemas"]
+            assert is_object_dict(schemas)
+            search_body = schemas["SearchBody"]
+            assert is_object_dict(search_body)
+            properties = search_body["properties"]
+            assert is_object_dict(properties)
+            vector_prop = properties["vector"]
+            assert is_object_dict(vector_prop)
+            meta = object_of((await client.get("/v1/meta")).json)
             too_wide = await client.post(
                 "/v1/search", json={"vector": [0.0] * (descriptor.dim + 1), "k": 1}
             )
@@ -54,7 +67,7 @@ async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_pat
     finally:
         server.should_exit = True
         await serving
-    assert schemas["SearchBody"]["properties"]["vector"]["maxItems"] == descriptor.dim
+    assert vector_prop["maxItems"] == descriptor.dim
     assert meta == {}
     assert too_wide.status_code == 422
     assert unconfigured_text.status_code == 503

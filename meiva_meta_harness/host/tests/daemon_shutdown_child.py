@@ -3,9 +3,10 @@ import os
 import signal
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import FrameType, FunctionType
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 MARKERS_ENV = "DAEMON_SHUTDOWN_TEST_MARKERS"
 INTERNAL_STOP_ENV = "DAEMON_SHUTDOWN_TEST_INTERNAL_STOP"
@@ -15,7 +16,7 @@ WEDGE_SECONDS = 600.0
 
 
 class DaemonModule(Protocol):
-    run: Any
+    run: Callable[..., Awaitable[None]]
 
     def main(self) -> None: ...
 

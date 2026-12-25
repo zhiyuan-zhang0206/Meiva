@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable
-from typing import Any
 
 import pytest
 
 from base.clock import Clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.system.hostport import Host
 from meiva_meta_harness.host.net.tests.fake_url_opener import FakeUrlOpener
 from meiva_meta_harness.host.system.tests.fake_commands import fake_host
@@ -19,6 +20,7 @@ from scripts.ci.pull_requests.tests.test_ci_monitor import (
     APP_CHECK,
     TEST_CLOCK,
     CIStatus,
+    GhFixture,
     core_rollup,
     status_check_rollup_entry,
 )
@@ -162,7 +164,7 @@ def test_wait_timeout_while_pending_exits_one(
     assert "timed out" in capsys.readouterr().err
 
 
-def test_one_shot_behavior_unchanged(gh: Any, capsys: pytest.CaptureFixture[str]) -> None:
+def test_one_shot_behavior_unchanged(gh: GhFixture, capsys: pytest.CaptureFixture[str]) -> None:
     """Legacy contract: without --wait, a PENDING probe prints and exits 0 —
     a one-shot query, not a poller."""
     host = gh([APP_CHECK, status_check_rollup_entry("backend", "", status="IN_PROGRESS")])
@@ -191,7 +193,9 @@ def test_pending_is_not_terminal() -> None:
     assert not CIStatus.PENDING.is_terminal
 
 
-def test_json_probe_carries_terminal_flag(gh: Any, capsys: pytest.CaptureFixture[str]) -> None:
+def test_json_probe_carries_terminal_flag(
+    gh: GhFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
     """The --json one-shot output includes `terminal`, so a subprocess-based
     watcher can decide without re-deriving the verdict domain."""
     host = gh([APP_CHECK, status_check_rollup_entry("backend (pytest + pyright)", "SUCCESS")])
@@ -206,14 +210,15 @@ def test_json_probe_carries_terminal_flag(gh: Any, capsys: pytest.CaptureFixture
         )
         == 0
     )
-    payload = json.loads(capsys.readouterr().out)
+    payload = object_of(json.loads, capsys.readouterr().out)
+    assert is_object_dict(payload)
     assert payload["verdict"] == "all_passed"
     assert payload["terminal"] is True
     assert "gate_checks" not in payload
 
 
 def test_json_probe_reports_draft_and_core_skipped(
-    gh: Any, capsys: pytest.CaptureFixture[str]
+    gh: GhFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     host = gh(core_rollup("SKIPPED"), is_draft=True, main_completed=True)
     assert (
@@ -227,7 +232,8 @@ def test_json_probe_reports_draft_and_core_skipped(
         )
         == 1
     )
-    payload = json.loads(capsys.readouterr().out)
+    payload = object_of(json.loads, capsys.readouterr().out)
+    assert is_object_dict(payload)
     assert payload["verdict"] == "not_ready"
     assert payload["terminal"] is True
     assert payload["is_draft"] is True

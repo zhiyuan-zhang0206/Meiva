@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import os
 import random
 import subprocess
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
 from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 
@@ -42,7 +44,11 @@ def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> N
         body = b""
         while time.monotonic() < deadline and proc.poll() is None:
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as r:
+                opened = object_of(
+                    urllib.request.urlopen, f"http://127.0.0.1:{port}/healthz", timeout=2
+                )
+                assert isinstance(opened, http.client.HTTPResponse)
+                with opened as r:
                     body = r.read()
                     break
             except (urllib.error.URLError, OSError):

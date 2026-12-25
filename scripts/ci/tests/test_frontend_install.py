@@ -7,6 +7,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
 _ROOT = Path(__file__).resolve().parents[3]
 _ACTION = _ROOT / ".github/actions/pnpm-install/action.yml"
 
@@ -22,9 +25,17 @@ _ACTION = _ROOT / ".github/actions/pnpm-install/action.yml"
 def test_install_executes_bounded_attempts(
     tmp_path: Path, mode: str, expected: int, attempts: int
 ) -> None:
-    action = yaml.safe_load(_ACTION.read_text())
-    step = action["runs"]["steps"][0]
+    action = object_of(yaml.safe_load, _ACTION.read_text())
+    assert is_object_dict(action)
+    runs = action["runs"]
+    assert is_object_dict(runs)
+    steps = runs["steps"]
+    assert is_object_list(steps)
+    step = steps[0]
+    assert is_object_dict(step)
     assert step["working-directory"] == "ui/web"
+    script = step["run"]
+    assert isinstance(script, str)
     pnpm = tmp_path / "pnpm"
     pnpm.write_text(
         "#!/bin/bash\n"
@@ -50,7 +61,7 @@ def test_install_executes_bounded_attempts(
     # Execute the checked-in action, with only test-owned executables on the path.
     # meiva:link .github/actions/pnpm-install/action.yml
     result = subprocess.run(  # noqa: S603
-        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        ["bash", "-eo", "pipefail", "-c", script],
         cwd=tmp_path,
         env={**os.environ, "PATH": f"{tmp_path}:/usr/bin:/bin", "MODE": mode, "CALLS": str(calls)},
         capture_output=True,

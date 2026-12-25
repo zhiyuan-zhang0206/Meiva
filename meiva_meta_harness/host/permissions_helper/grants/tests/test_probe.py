@@ -5,7 +5,6 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -14,6 +13,8 @@ import pytest
 # poll loop reaches its deadline, and the test can read what it slept on. `meiva_meta_harness.host` may not
 # import `base.clock` (that edge would close the cycle `clock -> config -> ... -> host`), so this
 # test keeps its own double of the two verbs.
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
 from base.paths import repo_root
 from meiva_meta_harness.host.permissions_helper.client import (
     PermissionsHelperError,
@@ -85,7 +86,12 @@ class FakeHelper:
         stderr: str,
     ) -> SpawnResult:
         self.spawned.append(list(argv))
-        services = json.loads(argv[2])
+        raw_services = object_of(json.loads, argv[2])
+        assert is_object_list(raw_services)
+        services: list[str] = []
+        for item in raw_services:
+            assert isinstance(item, str)
+            services.append(item)
         Path(argv[3]).write_text(
             json.dumps({service: {"code": self._codes[service]} for service in services})
         )
@@ -166,7 +172,15 @@ def test_a_helper_that_does_not_answer_is_unavailable_not_denied(tmp_path: Path)
 
 def test_an_old_helper_build_is_a_setup_error_the_caller_must_fix(tmp_path: Path) -> None:
     class OldHelper(FakeHelper):
-        def spawn_process(self, *args: object, **kwargs: object) -> Any:
+        def spawn_process(
+            self,
+            name: str,
+            argv: list[str],
+            env: dict[str, str],
+            cwd: str,
+            stdout: str,
+            stderr: str,
+        ) -> SpawnResult:
             raise PermissionsHelperError("unknown method: spawn")
 
     with pytest.raises(probe.PermissionsProbeError) as caught:
@@ -183,7 +197,15 @@ def test_an_old_helper_build_is_a_setup_error_the_caller_must_fix(tmp_path: Path
 
 def test_a_probe_child_that_never_writes_times_out(tmp_path: Path) -> None:
     class Silent(FakeHelper):
-        def spawn_process(self, *args: object, **kwargs: object) -> Any:
+        def spawn_process(
+            self,
+            name: str,
+            argv: list[str],
+            env: dict[str, str],
+            cwd: str,
+            stdout: str,
+            stderr: str,
+        ) -> SpawnResult:
             return {"pid": 1, "reused": False, "create_time": 123.5}
 
     helper = Silent(codes=_codes(0))

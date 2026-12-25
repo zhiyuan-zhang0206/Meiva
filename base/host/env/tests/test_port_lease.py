@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.tests import port_lease
 
@@ -71,29 +73,41 @@ def _lease_children(
         yield children
 
 
+def _parse_ports(raw: str | bytes) -> list[int]:
+    parsed = object_of(json.loads, raw)
+    assert is_object_list(parsed)
+    ports: list[int] = []
+    for item in parsed:
+        assert isinstance(item, int) and not isinstance(item, bool)
+        ports.append(item)
+    return ports
+
+
 # meiva:note
 # Read complete reports without closing stdin, with one deadline for the whole group.
 def _lease_reports(children: list[subprocess.Popen[bytes]]) -> list[list[int]]:
     reports: dict[int, list[int]] = {}
     pending = {child.pid: b"" for child in children}
+    children_by_fd: dict[int, subprocess.Popen[bytes]] = {}
     deadline = time.monotonic() + 120
     with selectors.DefaultSelector() as ready:
         for child in children:
             assert child.stdout is not None
-            ready.register(child.stdout, selectors.EVENT_READ, child)
+            children_by_fd[child.stdout.fileno()] = child
+            ready.register(child.stdout, selectors.EVENT_READ)
         while len(reports) < len(children):
             remaining = deadline - time.monotonic()
             assert remaining > 0, "lease children did not report before the deadline"
             readable = ready.select(timeout=remaining)
             assert readable, "lease children did not report before the deadline"
             for key, _ in readable:
-                child: subprocess.Popen[bytes] = key.data
+                child = children_by_fd[key.fd]
                 chunk = os.read(key.fd, 4096)
                 assert chunk, f"lease child {child.pid} exited before reporting"
                 pending[child.pid] += chunk
                 if b"\n" in pending[child.pid]:
                     line = pending[child.pid].split(b"\n", 1)[0]
-                    reports[child.pid] = json.loads(line)
+                    reports[child.pid] = _parse_ports(line)
                     ready.unregister(key.fileobj)
     return [reports[child.pid] for child in children]
 
@@ -167,7 +181,9 @@ def test_a_lease_is_registered_while_its_holder_lives_and_reaped_after_it_dies()
         cwd=_REPO_ROOT,
     )
     assert child.stdout is not None
-    leased = json.loads(child.stdout.readline())
+    raw_leased = object_of(child.stdout.readline)
+    assert isinstance(raw_leased, str)
+    leased = _parse_ports(raw_leased)
     assert len(leased) == 2
     assert (port_lease.registry_dir() / f"lease-{child.pid}.json").is_file()
     assert port_lease.live_holders().get(child.pid) == leased

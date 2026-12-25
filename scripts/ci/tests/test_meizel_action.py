@@ -7,14 +7,25 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import yaml
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_ACTION: dict[str, Any] = yaml.safe_load(
-    (_REPO_ROOT / ".github/actions/meizel/action.yml").read_text(encoding="utf-8")
-)
+
+
+def _load_action() -> dict[str, object]:
+    raw = object_of(
+        yaml.safe_load,
+        (_REPO_ROOT / ".github/actions/meizel/action.yml").read_text(encoding="utf-8"),
+    )
+    assert is_object_dict(raw)
+    return raw
+
+
+_ACTION = _load_action()
 
 
 def _install_fake_python3(bin_dir: Path, log_path: Path, *, create_bin: bool) -> None:
@@ -61,7 +72,14 @@ def _run_action(
         "GITHUB_ENV": str(github_env),
         "GITHUB_PATH": str(github_path),
     }
-    script = str(_ACTION["runs"]["steps"][0]["run"])
+    runs = _ACTION["runs"]
+    assert is_object_dict(runs)
+    steps = runs["steps"]
+    assert is_object_list(steps)
+    step = steps[0]
+    assert is_object_dict(step)
+    script = step["run"]
+    assert isinstance(script, str)
     return subprocess.run(  # noqa: S603 - executes the action shell step with synthetic pyproject
         ["bash", "-e", "-c", script], cwd=repo, env=env, capture_output=True, text=True, check=False
     )
@@ -80,9 +98,14 @@ def test_passes_all_platform_marker_pins_and_exports_bin(tmp_path: Path) -> None
     )
     result = _run_action(tmp_path, pyproject_text=pyproject)
     assert result.returncode == 0, result.stderr
-    recorded: dict[str, Any] = json.loads((tmp_path / "pip_log.json").read_text(encoding="utf-8"))
-    assert "--no-deps" in recorded["args"]
-    assert recorded["reqs"].splitlines() == pins
+    recorded = object_of(json.loads, (tmp_path / "pip_log.json").read_text(encoding="utf-8"))
+    assert is_object_dict(recorded)
+    args = recorded["args"]
+    reqs = recorded["reqs"]
+    assert is_object_list(args)
+    assert isinstance(reqs, str)
+    assert "--no-deps" in args
+    assert reqs.splitlines() == pins
     target = tmp_path / "runner-temp" / "meizel-site"
     assert (tmp_path / "github_env").read_text(encoding="utf-8") == f"PYTHONPATH={target}\n"
     assert (tmp_path / "github_path").read_text(encoding="utf-8") == f"{target / 'bin'}\n"

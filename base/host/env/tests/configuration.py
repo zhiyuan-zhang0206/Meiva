@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import fields
-from typing import Any
 
 import pytest
 
@@ -81,7 +80,7 @@ def setting_values() -> SettingValues:
 # A `(domain, field)` reader returning the owning default, with optional `domain__field=value`
 # overrides for one test.
 # meiva:link tests/docs/test-fixtures/history-dump-isolation.md
-def defaults(**changes: Any) -> Callable[[str, str], Any]:
+def defaults(**changes: object) -> Callable[[str, str], object]:
     # The suite isolates two production defaults: history dumping stays off and a normal
     # execution times out at 60s so timeout tests stay short. Production owns the defaults.
     suite: dict[str, object] = {"history_dump_enabled": False, "exec_timeout_seconds": 60.0}
@@ -97,7 +96,7 @@ def defaults(**changes: Any) -> Callable[[str, str], Any]:
             )
         explicit[field] = value
 
-    def read(domain: str, field: str) -> Any:
+    def read(domain: str, field: str) -> object:
         if field in explicit:
             return explicit[field]
         if field in suite:
@@ -107,7 +106,7 @@ def defaults(**changes: Any) -> Callable[[str, str], Any]:
     return read
 
 
-def model_overrides(**changes: Any) -> ModelOverrides:
+def model_overrides(**changes: object) -> ModelOverrides:
     known = {field.name for field in fields(ModelOverrides)}
     unknown = sorted(set(changes) - known)
     if unknown:
