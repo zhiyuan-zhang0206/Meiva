@@ -30,7 +30,13 @@ from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
-from base.lm.harness.antigravity.config import AntigravityConfig
+from base.lm.harness.antigravity.config import (
+    ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS,
+    AntigravityConfig,
+    antigravity_usage_command,
+    resolve_antigravity_cli_model,
+    split_antigravity_model_effort,
+)
 from base.lm.harness.antigravity.tests.fake_agy import declare_child
 from base.lm.harness.antigravity.tests.support import (
     Harness,
@@ -41,7 +47,12 @@ from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.process import PsutilChildProbe
-from base.lm.harness.session.acp.transport import MAX_FRAME_BYTES, AcpRequestError
+from base.lm.harness.session.acp.transport import (
+    MAX_FRAME_BYTES,
+    AcpRequestError,
+    StdioMcpServer,
+    StdioMcpToolScope,
+)
 from base.lm.harness.session.failure import HarnessConfigurationError
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -74,19 +85,73 @@ def test_argv_selects_acp_and_preserves_permission_policy(tmp_path: Path) -> Non
     assert config.command() == ("fake", "acp", "--dangerously-skip-permissions", "--stdio")
 
 
-async def test_startup_rejects_earlier_cli_that_preempts_steer(tmp_path: Path) -> None:
-    config = AntigravityConfig(
-        cwd=tmp_path,
-        executable=(sys.executable, str(FAKE_CLI)),
-        extra_args=("--test-legacy",),
+@pytest.mark.parametrize(
+    "flag", ["--test-legacy", "--test-agy-version=1.5.14", "--test-agy-version=1.6.1"]
+)
+async def test_startup_rejects_earlier_cli_that_preempts_steer(tmp_path: Path, flag: str) -> None:
+    transport = _transport(
+        AntigravityConfig(
+            cwd=tmp_path, executable=(sys.executable, str(FAKE_CLI)), extra_args=(flag,)
+        )
     )
-    transport = _transport(config)
     await transport.start()
     try:
-        with pytest.raises(RuntimeError, match=r"lossless ACP steering requires agy 1\.5\.14"):
+        with pytest.raises(RuntimeError, match=r"lossless ACP steering requires agy 1\.6\.2"):
             _ = await transport.open_session(resume=None)
     finally:
         await transport.close()
+
+
+def test_usage_command_uses_native_subcommand_with_leading_log_file(tmp_path: Path) -> None:
+    exe, log = tmp_path / "agy", tmp_path / "agy-usage.log"
+    assert antigravity_usage_command(exe) == (str(exe), "usage", "--output-format", "json")
+    assert antigravity_usage_command(exe, log_file=log) == (
+        str(exe),
+        "--log-file",
+        str(log),
+        "usage",
+        "--output-format",
+        "json",
+    )
+
+
+def test_cli_model_effort_levels_cover_none_and_max() -> None:
+    for level in ("none", "low", "medium", "high", "xhigh", "max"):
+        assert (
+            resolve_antigravity_cli_model(f"gemini-4-neon-{level}", "medium")
+            == "gemini-4-neon-medium"
+        )
+    assert resolve_antigravity_cli_model("gemini-4-neon", "none") == "gemini-4-neon-none"
+    assert resolve_antigravity_cli_model("gemini-4-neon", "max") == "gemini-4-neon-max"
+    assert {"none", "max"}.isdisjoint(ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS)
+    assert split_antigravity_model_effort("qwen3.8-max") == ("qwen3.8-max", None)
+
+
+async def test_open_session_with_mcp_scopes_uses_default_lazy_loading(tmp_path: Path) -> None:
+    server = StdioMcpServer(name="chrome", command=Path(sys.executable), args=("-c", "pass"))
+    scopes = (
+        StdioMcpToolScope(server, "mcp_chrome", (), lambda _p, _s: False),
+        StdioMcpToolScope(server, "mcp_chrome_alt", (), lambda _p, _s: False),
+    )
+    transport = AgyTransport(
+        AntigravityConfig(cwd=tmp_path, executable=(sys.executable, str(FAKE_CLI))),
+        environ={"HOME": str(tmp_path)},
+        owner_uid=os.getuid(),
+        generation_id=uuid4().hex,
+        clock=system_clock(),
+        mcp_scopes=scopes,
+    )
+    await transport.start()
+    try:
+        with pytest.raises(ValueError, match="owns the session server list"):
+            _ = await transport.open_session(resume=None, mcp_servers=(server,))
+        assert await transport.open_session(resume=None) == "conv-acp"
+    finally:
+        await transport.close()
+    frames = [json.loads(line) for line in (tmp_path / "frames.jsonl").read_text().splitlines()]
+    [open_frame] = [frame for frame in frames if frame.get("method") == "session/new"]
+    assert [entry["name"] for entry in open_frame["params"]["mcpServers"]] == ["chrome"]
+    assert "_meta" not in open_frame["params"]
 
 
 async def test_cli_that_cannot_start_acp_reports_version_exit_and_stderr(
@@ -101,7 +166,7 @@ async def test_cli_that_cannot_start_acp_reports_version_exit_and_stderr(
     await transport.start(agent_id=456)
     try:
         with pytest.raises(
-            RuntimeError, match=r"(?s)requires agy 1\.5\.14.*exit=2.*unknown command acp"
+            RuntimeError, match=r"(?s)requires agy 1\.6\.2.*exit=2.*unknown command acp"
         ):
             _ = await transport.open_session(resume=None)
     finally:

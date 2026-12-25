@@ -117,7 +117,7 @@ async def run_mock_acp() -> None:
             result: dict[str, object]
             match request.method:
                 case "initialize":
-                    result = {"protocolVersion": 1, "agentInfo": {"version": "1.5.30"}}
+                    result = {"protocolVersion": 1, "agentInfo": {"version": "1.6.2"}}
                 case "session/new":
                     assert params.session_id == SESSION_ID
                     descriptors = params.mcp_servers

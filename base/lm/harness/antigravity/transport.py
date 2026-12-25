@@ -243,17 +243,15 @@ class AgyTransport:
         self._initialized = initialized
         return initialized
 
-    def _session_setup(
-        self, mcp_servers: tuple[StdioMcpServer, ...]
-    ) -> tuple[tuple[StdioMcpServer, ...], dict[str, object] | None]:
+    def _session_setup(self, mcp_servers: tuple[StdioMcpServer, ...]) -> tuple[StdioMcpServer, ...]:
         scopes = self._mcp_scopes
-        metadata: dict[str, object] | None = None
         if scopes:
             if mcp_servers:
                 raise ValueError("An Antigravity MCP tool scope owns the session server list")
-            mcp_servers = tuple(dict.fromkeys(scope.server for scope in scopes))
-            metadata = {"antigravity": {"eagerMcpServers": [server.name for server in mcp_servers]}}
-        return mcp_servers, metadata
+            # Keep client-configured MCP servers on `agy acp`'s default lazy loading via
+            # `call_mcp_tool` (1.5.26+) rather than forcing every tool schema into the prompt.
+            return tuple(dict.fromkeys(scope.server for scope in scopes))
+        return mcp_servers
 
     def _log_startup(
         self,
@@ -283,11 +281,9 @@ class AgyTransport:
         opening = self._clock.monotonic()
         _ = await self.initialize()
         initialized_at = self._clock.monotonic()
-        mcp_servers, metadata = self._session_setup(mcp_servers)
+        mcp_servers = self._session_setup(mcp_servers)
         try:
-            session_id = await self.acp.open_session(
-                resume=resume, mcp_servers=mcp_servers, metadata=metadata
-            )
+            session_id = await self.acp.open_session(resume=resume, mcp_servers=mcp_servers)
         except AcpRequestError as exc:
             if resume is None or exc.code != _ACP_RESOURCE_NOT_FOUND:
                 raise

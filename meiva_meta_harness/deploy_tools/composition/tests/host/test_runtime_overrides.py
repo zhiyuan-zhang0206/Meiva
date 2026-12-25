@@ -660,7 +660,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
     launched = request.home / "agy-launched"
     executable = request.home / "agy-fixture"
     _ = executable.write_text(
-        '#!/bin/sh\nif [ "$1" = "-p" ] && [ "$2" = "/usage" ]; then exit 0; fi\n'
+        '#!/bin/sh\nif [ "$1" = "usage" ] || { [ "$1" = "--log-file" ] && [ "$3" = "usage" ]; }; then exit 0; fi\n'
         f": > '{launched}'\n",
         encoding="utf-8",
     )

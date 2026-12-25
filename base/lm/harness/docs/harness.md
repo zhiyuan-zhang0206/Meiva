@@ -165,7 +165,7 @@ seen before a truncation or replacement is not reported again when the prefix re
 `ContextUsage` is emitted
 whenever the provider reports a new reading; `session.context_usage()` returns the last
 one. Codex's `thread/compact/start` is verified in the 0.166.0 app-server schema and
-Antigravity dispatches `/compact` over ACP; its session startup gate (`agy` 1.5.14 or
+Antigravity dispatches `/compact` over ACP; its session startup gate (`agy` 1.6.2 or
 later) is the only version check.
 
 `HarnessCompactError` and its `CompactWhileRunningError` subclass are exported from

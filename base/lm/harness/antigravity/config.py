@@ -18,7 +18,7 @@ from base.lm.harness.antigravity.background import (
 # Use the full model id from `agy models` for ACP session configuration.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 DEFAULT_MODEL = "gemini-4-neon-high"
-MINIMUM_ACP_VERSION = (1, 5, 14)
+MINIMUM_ACP_VERSION = (1, 6, 2)
 ANTIGRAVITY_EFFORT_ORDER: tuple[str, ...] = (
     "minimal",
     "low",
@@ -35,7 +35,7 @@ ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS: tuple[str, ...] = (
     "high",
     "xhigh",
 )
-_CLI_MODEL_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh")
+_CLI_MODEL_EFFORT_LEVELS: tuple[str, ...] = ("none", "low", "medium", "high", "xhigh", "max")
 
 
 def agent_version(initialized: dict[str, object]) -> str | None:
@@ -87,8 +87,10 @@ def resolve_antigravity_cli_model(model: str, reasoning_effort: str | None = Non
 # the same invocation.
 # meiva:link meiva_meta_harness/agent_host/invocation/docs/subscription-balances.md
 def antigravity_usage_command(executable: Path, *, log_file: Path | None = None) -> tuple[str, ...]:
-    command = (str(executable), "-p", "/usage", "--output-format", "json", "--mode", "plan")
-    return command if log_file is None else (*command, "--log-file", str(log_file))
+    prefix = (
+        (str(executable),) if log_file is None else (str(executable), "--log-file", str(log_file))
+    )
+    return (*prefix, "usage", "--output-format", "json")
 
 
 # meiva:note
