@@ -2,7 +2,11 @@ exports = ["catalog.py", "convergence.py"]
 
 [uses]
 "__init__.py" = ["catalog.py", "convergence.py"]
-"convergence.py" = ["catalog.py"]
+"artifacts.py" = ["catalog.py", "policy.py"]
+"convergence.py" = ["artifacts.py", "catalog.py", "policy.py", "updaters.py"]
+"policy.py" = ["catalog.py"]
+"updaters.py" = ["artifacts.py", "catalog.py", "policy.py"]
 
 [purity]
 "catalog.py" = "strict"
+"policy.py" = "strict"
