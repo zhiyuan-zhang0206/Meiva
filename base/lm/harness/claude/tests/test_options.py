@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.options import build_child_env, build_cli_args
 from base.lm.harness.session.mcp_server import StdioMcpServer
@@ -141,3 +143,43 @@ def test_build_child_env_preserves_closed_env_and_drops_sdk_version(tmp_path: Pa
     assert env["CLAUDE_CODE_SILENT_TURN_REMINDER"] == "0"
     assert env["PWD"] == str(tmp_path)
     assert "CLAUDE_AGENT_SDK_VERSION" not in env
+
+
+def test_build_cli_args_passes_optional_21358_flags(tmp_path: Path) -> None:
+    default_args = build_cli_args(BridgeConfig(cwd=tmp_path), cli_path="/bin/claude")
+    assert "--exclude-dynamic-system-prompt-sections" not in default_args
+    assert "--autocompact" not in default_args
+    assert "--fallback-model" not in default_args
+
+    config = BridgeConfig(
+        cwd=tmp_path,
+        model="claude-sonnet-5-6",
+        exclude_dynamic_system_prompt_sections=True,
+        autocompact_tokens=100_000,
+        fallback_model="claude-opus-5-6,claude-haiku-5-5",
+    )
+    args = build_cli_args(config, cli_path="/bin/claude")
+    assert "--exclude-dynamic-system-prompt-sections" in args
+    assert args[args.index("--autocompact") + 1] == "100000"
+    assert args[args.index("--fallback-model") + 1] == "claude-opus-5-6,claude-haiku-5-5"
+
+    # CLI accepts fallback_model equal to model without error.
+    same = BridgeConfig(cwd=tmp_path, model="claude-sonnet-5-6", fallback_model="claude-sonnet-5-6")
+    same_args = build_cli_args(same, cli_path="/bin/claude")
+    assert same_args[same_args.index("--fallback-model") + 1] == "claude-sonnet-5-6"
+
+
+@pytest.mark.parametrize("bad_tokens", [99_999, 50_000, 0, -1, True, False])
+def test_bridge_config_rejects_invalid_autocompact_tokens(tmp_path: Path, bad_tokens: int) -> None:
+    with pytest.raises(ValueError, match="autocompact_tokens must be an integer >= 100000"):
+        _ = BridgeConfig(cwd=tmp_path, autocompact_tokens=bad_tokens)
+
+
+@pytest.mark.parametrize(
+    "bad_fallback", ["", "   ", "claude-opus-5-6,", ",claude-opus-5-6", "a, ,b"]
+)
+def test_bridge_config_rejects_blank_fallback_model_entries(
+    tmp_path: Path, bad_fallback: str
+) -> None:
+    with pytest.raises(ValueError, match="fallback_model must be a non-empty"):
+        _ = BridgeConfig(cwd=tmp_path, fallback_model=bad_fallback)

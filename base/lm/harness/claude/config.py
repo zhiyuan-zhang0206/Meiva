@@ -8,6 +8,21 @@ from pathlib import Path
 from base.lm.harness.session.mcp_server import StdioMcpServer
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
+MIN_AUTOCOMPACT_TOKENS = 100_000
+
+
+def _validate_autocompact_tokens(tokens: int | None) -> None:
+    if tokens is not None and (type(tokens) is not int or tokens < MIN_AUTOCOMPACT_TOKENS):
+        raise ValueError(
+            f"autocompact_tokens must be an integer >= {MIN_AUTOCOMPACT_TOKENS}, got {tokens!r}"
+        )
+
+
+def _validate_fallback_model(model: str | None) -> None:
+    if model is not None and any(not part.strip() for part in model.split(",")):
+        raise ValueError(
+            "fallback_model must be a non-empty model name or comma-separated list of model names"
+        )
 
 
 # meiva:note
@@ -42,6 +57,9 @@ class BridgeConfig:
     oom_score_adj: int | None = None
     new_session_id: str | None = None
     system_prompt_append: str | None = None
+    exclude_dynamic_system_prompt_sections: bool = False
+    autocompact_tokens: int | None = None
+    fallback_model: str | None = None
     mcp_servers: tuple[StdioMcpServer, ...] = ()
     allowed_tools: tuple[str, ...] = ()
 
@@ -52,6 +70,8 @@ class BridgeConfig:
             raise ValueError(
                 f"oom_score_adj must be an integer between 0 and 1000, got {self.oom_score_adj!r}"
             )
+        _validate_autocompact_tokens(self.autocompact_tokens)
+        _validate_fallback_model(self.fallback_model)
         if (
             isinstance(self.max_buffer_size, bool)
             or not isinstance(self.max_buffer_size, int)
