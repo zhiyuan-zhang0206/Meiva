@@ -1,0 +1,3 @@
+{"t": 1.0, "method": "item/completed", "params": {"item": {"type": "contextCompaction", "id": "10000001-0000-4000-8000-000000000001"}}}
+{"t": 2.0, "method": "item/agentMessage/delta", "params": {"itemId": "msg_lab_01", "delta": "MEIVA_DISPLAY_TO_USER\nResumed after context compaction."}}
+{"t": 3.0, "method": "item/completed", "params": {"item": {"type": "agentMessage", "id": "msg_lab_01", "text": "MEIVA_DISPLAY_TO_USER\nResumed after context compaction."}}}

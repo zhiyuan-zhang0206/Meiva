@@ -25,18 +25,6 @@ class ContentBlock:
 
 
 @dataclass(frozen=True, slots=True)
-class TurnStep:
-    """One synthetic model response within a scenario."""
-
-    blocks: tuple[ContentBlock, ...]
-    stop_reason: str = "end_turn"
-    input_tokens: int = 12
-    output_tokens: int = 8
-    pause_after_first_delta: bool = False
-    pause_timeout_seconds: float = 30.0
-
-
-@dataclass(frozen=True, slots=True)
 class ErrorSpec:
     """Structured HTTP error response emitted by the fake server."""
 
@@ -44,6 +32,22 @@ class ErrorSpec:
     error_type: str
     message: str
     retry_after: str | None = None
+    extra_headers: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TurnStep:
+    """One synthetic model response or injected fault within a scenario."""
+
+    blocks: tuple[ContentBlock, ...] = ()
+    stop_reason: str = "end_turn"
+    input_tokens: int = 12
+    output_tokens: int = 8
+    pause_after_first_delta: bool = False
+    pause_timeout_seconds: float = 30.0
+    error: ErrorSpec | None = None
+    truncate_sse_after_deltas: int = 0
+    extra_sse_events: tuple[tuple[str | None, dict[str, object]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +219,245 @@ SCENARIOS: dict[str, Scenario] = {
                 stop_reason="end_turn",
                 pause_after_first_delta=True,
                 pause_timeout_seconds=30.0,
+            ),
+        ),
+    ),
+    "api_error_429_transient": Scenario(
+        name="api_error_429_transient",
+        description="Emits one HTTP 429 with Retry-After and rate-limit headers, then recovers.",
+        prompt="Run a synthetic transient 429 recovery check.",
+        steps=(
+            TurnStep(
+                error=ErrorSpec(
+                    status_code=429,
+                    error_type="rate_limit_error",
+                    message="Synthetic transient rate limit.",
+                    retry_after="0",
+                    extra_headers=(
+                        ("anthropic-ratelimit-requests-remaining", "0"),
+                        ("x-ratelimit-remaining-requests", "0"),
+                    ),
+                )
+            ),
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="MEIVA_DISPLAY_TO_USER\nRecovered after transient 429.",
+                    ),
+                ),
+                stop_reason="end_turn",
+            ),
+        ),
+    ),
+    "api_error_500_mid_session": Scenario(
+        name="api_error_500_mid_session",
+        description="Executes one tool call, then fails mid-session with HTTP 500 api_error.",
+        prompt="Run echo before-500 then observe a mid-session 500 error.",
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="tool_use",
+                        tool_id="toolu_synth_500",
+                        tool_name="Bash",
+                        tool_input={"command": "echo before-500"},
+                    ),
+                ),
+                stop_reason="tool_use",
+            ),
+            TurnStep(
+                error=ErrorSpec(
+                    status_code=500,
+                    error_type="api_error",
+                    message="Synthetic internal server error mid-session.",
+                )
+            ),
+        ),
+    ),
+    "api_error_502_mid_session": Scenario(
+        name="api_error_502_mid_session",
+        description="Executes one tool call, then fails mid-session with HTTP 502 bad gateway.",
+        prompt="Run echo before-502 then observe a mid-session 502 error.",
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="tool_use",
+                        tool_id="toolu_synth_502",
+                        tool_name="Bash",
+                        tool_input={"command": "echo before-502"},
+                    ),
+                ),
+                stop_reason="tool_use",
+            ),
+            TurnStep(
+                error=ErrorSpec(
+                    status_code=502,
+                    error_type="api_error",
+                    message="Synthetic bad gateway mid-session.",
+                )
+            ),
+        ),
+    ),
+    "api_error_529_overloaded": Scenario(
+        name="api_error_529_overloaded",
+        description="Executes one tool call, then fails mid-session with HTTP 529 overloaded.",
+        prompt="Run echo before-529 then observe a mid-session 529 overload.",
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="tool_use",
+                        tool_id="toolu_synth_529",
+                        tool_name="Bash",
+                        tool_input={"command": "echo before-529"},
+                    ),
+                ),
+                stop_reason="tool_use",
+            ),
+            TurnStep(
+                error=ErrorSpec(
+                    status_code=529,
+                    error_type="overloaded_error",
+                    message="Synthetic overloaded error mid-session.",
+                    retry_after="0",
+                )
+            ),
+        ),
+    ),
+    "mid_stream_tcp_reset": Scenario(
+        name="mid_stream_tcp_reset",
+        description=(
+            "Sends one SSE delta then drops the TCP socket before message_stop/"
+            "response.completed, then succeeds on retry."
+        ),
+        prompt="Test mid-stream TCP reset recovery.",
+        sse_chunk_size=10,
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="Partial delta before abrupt TCP disconnect.",
+                    ),
+                ),
+                truncate_sse_after_deltas=1,
+            ),
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="MEIVA_DISPLAY_TO_USER\nRecovered after mid-stream reset.",
+                    ),
+                ),
+                stop_reason="end_turn",
+            ),
+        ),
+    ),
+    "context_compaction_resume": Scenario(
+        name="context_compaction_resume",
+        description="Returns a compaction summary step followed by resumed work.",
+        prompt="Summarize prior context then continue the synthetic check.",
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="Compaction summary: prior synthetic check succeeded.",
+                    ),
+                ),
+                stop_reason="end_turn",
+            ),
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="MEIVA_DISPLAY_TO_USER\nResumed work after compaction.",
+                    ),
+                ),
+                stop_reason="end_turn",
+            ),
+        ),
+    ),
+    "parallel_tool_error_recovery": Scenario(
+        name="parallel_tool_error_recovery",
+        description="Two parallel shell calls (one OK, one exit 1 error) followed by recovery.",
+        prompt="Run echo alpha and false in parallel, then recover.",
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="thinking",
+                        text="Running one succeeding and one failing tool call in parallel.",
+                    ),
+                    ContentBlock(
+                        kind="tool_use",
+                        tool_id="toolu_synth_ok",
+                        tool_name="Bash",
+                        tool_input={"command": "echo alpha"},
+                    ),
+                    ContentBlock(
+                        kind="tool_use",
+                        tool_id="toolu_synth_err",
+                        tool_name="Bash",
+                        tool_input={"command": "false"},
+                    ),
+                ),
+                stop_reason="tool_use",
+            ),
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="MEIVA_DISPLAY_TO_USER\nalpha succeeded and false error was handled.",
+                    ),
+                ),
+                stop_reason="end_turn",
+            ),
+        ),
+    ),
+    "control_char_prompt": Scenario(
+        name="control_char_prompt",
+        description="PR #216: prompt containing raw C0 control bytes (BS and BEL).",
+        prompt="Check control\x08\x08char\x07handling.",
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="MEIVA_DISPLAY_TO_USER\nControl-byte prompt handled.",
+                    ),
+                ),
+                stop_reason="end_turn",
+            ),
+        ),
+    ),
+    "interleaved_sse_notifications": Scenario(
+        name="interleaved_sse_notifications",
+        description="PR #234: emits interleaved out-of-order notification frames mid-stream.",
+        prompt="Observe interleaved server notifications during streaming.",
+        sse_chunk_size=14,
+        steps=(
+            TurnStep(
+                blocks=(
+                    ContentBlock(
+                        kind="text",
+                        text="MEIVA_DISPLAY_TO_USER\nFinished despite interleaved notifications.",
+                    ),
+                ),
+                stop_reason="end_turn",
+                extra_sse_events=(
+                    ("ping", {"type": "ping"}),
+                    (
+                        "notification",
+                        {
+                            "type": "notification",
+                            "method": "account/rateLimits/updated",
+                            "params": {"rateLimits": {"primary": {"usedPercent": 42}}},
+                        },
+                    ),
+                ),
             ),
         ),
     ),

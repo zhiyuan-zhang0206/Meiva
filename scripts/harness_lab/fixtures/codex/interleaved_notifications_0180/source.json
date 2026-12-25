@@ -1,0 +1,8 @@
+{
+  "provider": "codex",
+  "cli": "codex-cli 0.180.0",
+  "scenario": "interleaved_notifications_0180",
+  "expected_status": "completed",
+  "stream_format": "app_server",
+  "origin": "synthetic PR #234 Codex 0.180.0 interleaved server notifications fixture"
+}

@@ -1,0 +1,14 @@
+{
+  "provider": "codex",
+  "cli": "codex-cli 0.180.0",
+  "scenario": "multi_block_thinking",
+  "recorded_at": "2026-01-01T00:00:00+00:00",
+  "exit_code": 0,
+  "requests": [
+    {
+      "path": "/v1/responses",
+      "stream": true
+    }
+  ],
+  "origin": "synthetic local FakeLLMServer recording (codex-cli 0.180.0), sanitized and compacted"
+}

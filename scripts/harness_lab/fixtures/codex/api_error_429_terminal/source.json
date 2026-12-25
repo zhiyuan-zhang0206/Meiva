@@ -1,0 +1,34 @@
+{
+  "provider": "codex",
+  "cli": "codex-cli 0.180.0",
+  "scenario": "api_error_429_terminal",
+  "recorded_at": "2026-01-01T00:00:00+00:00",
+  "exit_code": 1,
+  "requests": [
+    {
+      "path": "/v1/responses",
+      "stream": true
+    },
+    {
+      "path": "/v1/responses",
+      "stream": true
+    },
+    {
+      "path": "/v1/responses",
+      "stream": true
+    },
+    {
+      "path": "/v1/responses",
+      "stream": true
+    },
+    {
+      "path": "/v1/responses",
+      "stream": true
+    },
+    {
+      "path": "/v1/responses",
+      "stream": true
+    }
+  ],
+  "origin": "synthetic local FakeLLMServer recording (codex-cli 0.180.0), sanitized and compacted"
+}

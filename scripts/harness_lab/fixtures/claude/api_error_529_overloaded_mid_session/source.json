@@ -1,0 +1,8 @@
+{
+  "provider": "claude",
+  "cli": "2.1.358 (Claude Code)",
+  "scenario": "api_error_529_overloaded_mid_session",
+  "expected_status": "failed",
+  "expected_failure_substring": "overloaded_error (HTTP 529)",
+  "origin": "derived from real claude 2.1.358 tool + isApiErrorMessage recordings (PR #225 blank-content 529)"
+}

@@ -7,23 +7,38 @@ against a programmable Fake LLM API server.
 
 - `scenarios.py`: Declarative synthetic scenarios (all prompts, model output, tool calls, and
   errors are synthesized in code so no real user or production text ever enters a recording).
-  - `multi_block_thinking` — thinking block plus hidden and displayed text blocks.
-  - `non_streaming_fallback` — drops the first SSE stream before `message_stop` to trigger a
-    non-streaming JSON retry.
-  - `tool_use_and_steer` — emits a shell `tool_use` block, then handles the follow-up turn.
-  - `parallel_tool_calls` — emits two parallel `tool_use` blocks in one assistant message.
-  - `api_error_400`, `api_error_429`, `model_not_found` — structured HTTP error responses.
-  - `slow_stream_interrupt` — sends the first SSE delta and blocks until released or disconnected.
+  - Core scenarios: `multi_block_thinking`, `non_streaming_fallback`, `tool_use_and_steer`,
+    `parallel_tool_calls`, `api_error_400`, `api_error_429`, `model_not_found`,
+    `slow_stream_interrupt`.
+  - Fault-matrix scenarios: `api_error_429_transient` (429 + `Retry-After` + rate-limit headers
+    then recover), `api_error_500_mid_session`, `api_error_502_mid_session`,
+    `api_error_529_overloaded`, `mid_stream_tcp_reset` (truncated SSE before `message_stop` /
+    `response.completed` then recover), `context_compaction_resume`,
+    `parallel_tool_error_recovery`, `control_char_prompt` (PR #216), and
+    `interleaved_sse_notifications` (PR #234).
 - `fake_llm.py`: Thread-backed HTTP/SSE server bound to `127.0.0.1` supporting:
   - `POST /v1/messages` (Anthropic Messages API, SSE and non-streaming JSON)
   - `POST /v1/messages/count_tokens`
-  - `POST /v1/responses` (OpenAI Responses API, SSE and non-streaming JSON)
+  - `POST /v1/responses` (OpenAI Responses API, SSE and non-streaming JSON, auto-mapping `Bash`
+    to `exec_command` when the caller advertises `exec_command`)
   - `POST /v1/chat/completions` (OpenAI Chat Completions API, SSE and non-streaming JSON)
   - `GET /health`
-- `sanitize.py`: Deterministic sanitizer and leak detector (`find_leaks`) that remaps UUIDs,
-  provider IDs (`msg_`, `toolu_`, `call_`, `resp_`, `rs_`, `fc_`), ISO-8601 and epoch
-  timestamps, signatures, API keys, and machine-local paths/usernames/hostnames while keeping
-  references consistent across `stream.jsonl` and `record.jsonl`.
+  - Per-step HTTP error injection with `Retry-After` and custom rate-limit headers, mid-stream
+    SSE truncation, and interleaved extra SSE events.
+- `agy_fixtures.py`: Deterministic sanitized Antigravity (`agy` 1.6.4) fixture generator and
+  verifier covering transient retries (PR #239), blank terminal planner failures (PR #225),
+  exhausted retry chains, nested subagent/timer/crash tails, corrupt JSONL restart recovery,
+  control-byte prompt round-trips (PR #216), and display/hide visibility split with system wake
+  filtering.
+- `fixtures/`: Compact sanitized Golden Replay Fault Matrix bundles (23 scenarios across
+  `claude/`, `codex/`, and `antigravity/`, total < 200 KB) replayed offline in real SQLite
+  `agent.db` by
+  `meiva_meta_harness/agent_host/invocation/tests/record_recovery/test_golden_fault_matrix.py`.
+- `sanitize.py`: Deterministic sanitizer and leak detector (`find_leaks`) that remaps UUIDs
+  (including prefixed `retained_<uuid>`), provider IDs (`msg_`, `toolu_`, `call_`, `resp_`,
+  `rs_`, `fc_`, `ctc_`, `ctco_`), ISO-8601 and epoch timestamps, signatures, emails, API keys
+  (`sk-`, `rk-`, `pk-`, `AIza`, `ya29.`), and machine-local paths/usernames/hostnames while
+  keeping references consistent across `stream.jsonl` and `record.jsonl`.
 - `record_cli.py`: Drives local `claude` or `codex` CLIs in an isolated temporary `HOME`, config
   directory, and workspace at $0 API cost, sanitizes outputs, and verifies transcripts through
   Meiva's `EntryParser` and `Projector`.
@@ -51,7 +66,10 @@ For Codex:
 
 `record_cli.py` launches `claude` with `--bare` and an isolated `CLAUDE_CONFIG_DIR`, and `codex`
 with an isolated `CODEX_HOME` pointing at `http://127.0.0.1:<port>/v1` (`wire_api = "responses"`).
-Neither mode reads or modifies real user settings or credentials.
+Neither mode reads or modifies real user settings or credentials. Note that `codex exec` `0.180.0`
+stamps `task_started.turn_attribution.turn_trigger = "exec"`, whereas `codex app-server` `0.180.0`
+(used in production) stamps `null`; `test_golden_fault_matrix.py` normalizes that single field
+when replaying `codex exec` captures through `codex_record.py`.
 
 ## Pre-upgrade CLI check
 

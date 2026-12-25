@@ -1,0 +1,24 @@
+{
+  "provider": "antigravity",
+  "cli": "1.6.4",
+  "scenario": "corrupt_final_jsonl_restart_recovery",
+  "description": "Skips corrupt JSONL line and recovers clean continuation turn on restart.",
+  "prompts": [
+    "Run first turn before corrupt tail.",
+    "Continue cleanly after restart."
+  ],
+  "expected_statuses": [
+    "completed",
+    "completed"
+  ],
+  "expected_origins": [
+    "input",
+    "input"
+  ],
+  "strip_control_bytes": false,
+  "writer_alive": false,
+  "corrupt_tail_line": "{\"step_index\":99,\"type\":\"PLANNER_RESPONSE\",\"content\":\"half",
+  "unterminated_tail_prefix": "{\"step_index\":100,\"type\":\"PLANNER_RESPONSE\",\"truncated\":true",
+  "expect_display_split": false,
+  "origin": "synthetic deterministic Antigravity transcript fixture"
+}

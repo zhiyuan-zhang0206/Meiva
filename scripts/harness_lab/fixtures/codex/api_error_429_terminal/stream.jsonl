@@ -1,0 +1,10 @@
+{"type": "thread.started", "thread_id": "10000001-0000-4000-8000-000000000001"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "Model metadata for `gpt-fake` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.", "severity": "warning"}}
+{"type": "turn.started"}
+{"type": "error", "message": "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"}
+{"type": "error", "message": "Reconnecting... 2/5 (exceeded retry limit, last status: 429 Too Many Requests)"}
+{"type": "error", "message": "Reconnecting... 3/5 (exceeded retry limit, last status: 429 Too Many Requests)"}
+{"type": "error", "message": "Reconnecting... 4/5 (exceeded retry limit, last status: 429 Too Many Requests)"}
+{"type": "error", "message": "Reconnecting... 5/5 (exceeded retry limit, last status: 429 Too Many Requests)"}
+{"type": "error", "message": "exceeded retry limit, last status: 429 Too Many Requests. Try again at 2026-01-01 13:22:36 UTC."}
+{"type": "turn.failed", "error": {"message": "exceeded retry limit, last status: 429 Too Many Requests. Try again at 2026-01-01 13:22:36 UTC."}}

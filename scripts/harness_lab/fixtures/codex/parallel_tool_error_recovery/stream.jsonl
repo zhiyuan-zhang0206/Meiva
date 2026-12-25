@@ -1,0 +1,10 @@
+{"type": "thread.started", "thread_id": "10000001-0000-4000-8000-000000000001"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "Model metadata for `gpt-fake` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.", "severity": "warning"}}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"id": "item_1", "type": "reasoning", "text": "Running one succeeding and one failing tool call in parallel."}}
+{"type": "item.started", "item": {"id": "item_2", "type": "command_execution", "command": "/bin/zsh -lc false", "aggregated_output": "", "exit_code": null, "status": "in_progress"}}
+{"type": "item.started", "item": {"id": "item_3", "type": "command_execution", "command": "/bin/zsh -lc 'echo alpha'", "aggregated_output": "", "exit_code": null, "status": "in_progress"}}
+{"type": "item.completed", "item": {"id": "item_2", "type": "command_execution", "command": "/bin/zsh -lc false", "aggregated_output": "", "exit_code": 1, "status": "failed"}}
+{"type": "item.completed", "item": {"id": "item_3", "type": "command_execution", "command": "/bin/zsh -lc 'echo alpha'", "aggregated_output": "alpha\n", "exit_code": 0, "status": "completed"}}
+{"type": "item.completed", "item": {"id": "item_4", "type": "agent_message", "text": "MEIVA_DISPLAY_TO_USER\nalpha succeeded and false error was handled."}}
+{"type": "turn.completed", "usage": {"input_tokens": 24, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 16, "reasoning_output_tokens": 0}}

@@ -1,0 +1,6 @@
+{"type": "thread.started", "thread_id": "10000001-0000-4000-8000-000000000001"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "Model metadata for `gpt-fake` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.", "severity": "warning"}}
+{"type": "turn.started"}
+{"type": "error", "message": "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"}
+{"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "MEIVA_DISPLAY_TO_USER\nRecovered after transient 429."}}
+{"type": "turn.completed", "usage": {"input_tokens": 12, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 8, "reasoning_output_tokens": 0}}

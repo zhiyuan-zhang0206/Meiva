@@ -1,0 +1,1 @@
+{"t": 2.0, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 120, "outputTokens": 24, "cachedReadTokens": 40, "cachedWriteTokens": 0, "thoughtTokens": 6, "totalTokens": 184}}, "id": 4}

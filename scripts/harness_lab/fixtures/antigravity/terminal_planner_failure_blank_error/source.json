@@ -1,0 +1,21 @@
+{
+  "provider": "antigravity",
+  "cli": "1.6.4",
+  "scenario": "terminal_planner_failure_blank_error",
+  "description": "PR #225: terminal PLANNER_RESPONSE(status=FAILED) without error text.",
+  "prompts": [
+    "Trigger blank terminal planner failure."
+  ],
+  "expected_statuses": [
+    "failed"
+  ],
+  "expected_origins": [
+    "input"
+  ],
+  "strip_control_bytes": false,
+  "writer_alive": false,
+  "corrupt_tail_line": null,
+  "unterminated_tail_prefix": null,
+  "expect_display_split": false,
+  "origin": "synthetic deterministic Antigravity transcript fixture"
+}

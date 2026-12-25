@@ -1,0 +1,3 @@
+{"t": 2.0, "method": "session/update", "params": {"sessionId": "$session", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "MEIVA_DISPLAY_TO_USER\nTurn one persisted."}}}}
+{"t": 5.0, "method": "session/update", "params": {"sessionId": "$session", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "MEIVA_DISPLAY_TO_USER\nTurn two recovered after corrupt line."}}}}
+{"t": 6.0, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 120, "outputTokens": 24, "cachedReadTokens": 40, "cachedWriteTokens": 0, "thoughtTokens": 6, "totalTokens": 184}}, "id": 4}

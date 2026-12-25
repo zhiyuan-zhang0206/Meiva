@@ -1,0 +1,24 @@
+{
+  "provider": "antigravity",
+  "cli": "1.6.4",
+  "scenario": "terminal_error_exhausted_retries",
+  "description": "PR #239 + #225: attempts 1..8 flush latest error when next input starts.",
+  "prompts": [
+    "First prompt hits exhausted retries.",
+    "Second prompt succeeds after failure."
+  ],
+  "expected_statuses": [
+    "failed",
+    "completed"
+  ],
+  "expected_origins": [
+    "input",
+    "input"
+  ],
+  "strip_control_bytes": false,
+  "writer_alive": false,
+  "corrupt_tail_line": null,
+  "unterminated_tail_prefix": null,
+  "expect_display_split": false,
+  "origin": "synthetic deterministic Antigravity transcript fixture"
+}

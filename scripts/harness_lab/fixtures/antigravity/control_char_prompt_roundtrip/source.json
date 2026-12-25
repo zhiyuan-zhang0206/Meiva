@@ -1,0 +1,21 @@
+{
+  "provider": "antigravity",
+  "cli": "1.6.4",
+  "scenario": "control_char_prompt_roundtrip",
+  "description": "PR #216: strips C0/DEL control bytes before hashing so input stays bound.",
+  "prompts": [
+    "Check control\b\bchar\u0007handling."
+  ],
+  "expected_statuses": [
+    "completed"
+  ],
+  "expected_origins": [
+    "input"
+  ],
+  "strip_control_bytes": true,
+  "writer_alive": false,
+  "corrupt_tail_line": null,
+  "unterminated_tail_prefix": null,
+  "expect_display_split": false,
+  "origin": "synthetic deterministic Antigravity transcript fixture"
+}
