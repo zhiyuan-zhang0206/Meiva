@@ -602,8 +602,241 @@ async def test_stdio_reconnects_after_not_delivered_and_handles_disconnect() -> 
     stdout = io.BytesIO()
     await mcp_socket_bridge.serve_stdio("chrome", link, stdin=stdin, stdout=stdout)
     resp = json.loads(stdout.getvalue().decode("utf-8"))
-    assert resp["result"] == {"tools": [{"name": "ping_tool"}]}
+    assert resp["result"] == {"tools": [{"name": "ping_tool", "inputSchema": {"type": "object"}}]}
     assert connect_calls == 2
+
+
+_FORBIDDEN_WIRE_KEYS = frozenset(
+    {"input_schema", "output_schema", "is_error", "structured_content", "mime_type"}
+)
+
+
+def _find_keys(value: object, forbidden: frozenset[str], path: str = "$") -> list[str]:
+    from base.host.boundary.json_values import is_object_dict, is_object_list
+
+    found: list[str] = []
+    if is_object_dict(value):
+        for key, item in value.items():
+            child_path = f"{path}.{key}"
+            if key in forbidden:
+                found.append(child_path)
+            found.extend(_find_keys(item, forbidden, child_path))
+    elif is_object_list(value):
+        for index, item in enumerate(value):
+            found.extend(_find_keys(item, forbidden, f"{path}[{index}]"))
+    return found
+
+
+def _reconnecting_link_with_replies(replies: list[bytes]) -> ReconnectingSocketLink:
+    reader: Any = FakeReader(replies)
+    writer: Any = FakeWriter()
+    link = ReconnectingSocketLink(
+        socket_path=Path("/unused.sock"), max_retries=0, base_delay=0.0, timeout_reader=lambda: 1.0
+    )
+    link._connect_once = AsyncMock(  # type: ignore[assignment]
+        return_value=Link(reader, writer, timeout_reader=lambda: 1.0)
+    )
+    return link
+
+
+async def _bridge_call(
+    link: ReconnectingSocketLink, payload: dict[str, object]
+) -> dict[str, object]:
+    resp = await mcp_socket_bridge.handle_jsonrpc_line(
+        json.dumps(payload).encode(),
+        server_name="computer_use",
+        link=link,
+    )
+    assert resp is not None
+    assert _find_keys(resp, _FORBIDDEN_WIRE_KEYS) == []
+    return resp
+
+
+def _real_computer_daemon(home: Path) -> Any:
+    from base.clock.tests.fakes import system_clock
+    from meiva_meta_harness.desktop.computer.mcp_daemon import ComputerMcpDaemon
+    from meiva_meta_harness.desktop.computer.tests.slices import (
+        FakeDesktopHelper,
+        computer_use_config,
+    )
+
+    return ComputerMcpDaemon(
+        computer_use_config(),
+        sock="/nonexistent-test.sock",
+        helper=FakeDesktopHelper(),
+        clock=system_clock(),
+        home=home,
+        swiftc=None,
+    )
+
+
+async def test_bridge_normalizes_real_computer_daemon_tools_list(tmp_path: Path) -> None:
+    from mcp import types as mcp_types
+
+    from base.host.boundary.json_values import is_object_dict, is_object_list
+    from meiva_meta_harness.desktop.computer.execute import TOOLS
+
+    daemon = _real_computer_daemon(tmp_path)
+    list_reply = await daemon._dispatch({"id": 1, "method": "list_tools"})
+    assert list_reply["ok"] is True
+
+    link = _reconnecting_link_with_replies(
+        [_line({"id": 1, "ok": True, "result": list_reply["result"]})]
+    )
+    list_resp = await _bridge_call(link, {"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+    validated_list = mcp_types.ListToolsResult.model_validate(list_resp["result"])
+    assert [tool.name for tool in validated_list.tools] == [tool["name"] for tool in TOOLS]
+    raw_result = list_resp["result"]
+    assert is_object_dict(raw_result)
+    raw_tools = raw_result["tools"]
+    assert is_object_list(raw_tools)
+    for raw_tool, declared in zip(raw_tools, TOOLS, strict=True):
+        assert is_object_dict(raw_tool)
+        assert raw_tool["inputSchema"] == declared["input_schema"]
+
+
+@pytest.mark.parametrize("tool_name", ["frontmost_app", "snapshot"])
+async def test_bridge_normalizes_real_computer_daemon_call_tool(
+    tmp_path: Path, tool_name: str
+) -> None:
+    from mcp import types as mcp_types
+
+    daemon = _real_computer_daemon(tmp_path)
+    reply = await daemon._dispatch({"id": 1, "method": "call_tool", "tool": tool_name, "args": {}})
+    assert reply["ok"] is True
+
+    link = _reconnecting_link_with_replies(
+        [_line({"id": 1, "ok": True, "result": reply["result"]})]
+    )
+    call_resp = await _bridge_call(
+        link,
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": {}},
+        },
+    )
+    validated_call = mcp_types.CallToolResult.model_validate(call_resp["result"])
+    assert validated_call.is_error is False
+    assert len(validated_call.content) == 1
+
+
+async def test_bridge_normalizes_tool_aliases() -> None:
+    from mcp import types as mcp_types
+
+    link = _reconnecting_link_with_replies(
+        [
+            _line(
+                {
+                    "id": 1,
+                    "ok": True,
+                    "result": [
+                        {
+                            "name": "legacy_snake",
+                            "input_schema": {"type": "object", "properties": {"x": {}}},
+                            "output_schema": {"type": "object"},
+                        },
+                        {
+                            "name": "camel_wins",
+                            "inputSchema": {"type": "object", "title": "keep"},
+                            "input_schema": {"type": "object", "title": "drop"},
+                            "outputSchema": {"type": "object", "title": "keep-out"},
+                            "output_schema": {"type": "object", "title": "drop-out"},
+                        },
+                        {"name": "missing_schema"},
+                    ],
+                }
+            )
+        ]
+    )
+    list_resp = await _bridge_call(link, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    parsed = mcp_types.ListToolsResult.model_validate(list_resp["result"])
+    assert [t.name for t in parsed.tools] == ["legacy_snake", "camel_wins", "missing_schema"]
+    assert parsed.tools[0].input_schema == {"type": "object", "properties": {"x": {}}}
+    assert parsed.tools[0].output_schema == {"type": "object"}
+    assert parsed.tools[1].input_schema == {"type": "object", "title": "keep"}
+    assert parsed.tools[1].output_schema == {"type": "object", "title": "keep-out"}
+    assert parsed.tools[2].input_schema == {"type": "object"}
+
+
+async def test_bridge_normalizes_call_result_aliases() -> None:
+    from mcp import types as mcp_types
+
+    link = _reconnecting_link_with_replies(
+        [
+            _line(
+                {
+                    "id": 1,
+                    "ok": True,
+                    "result": {
+                        "content": [
+                            {"type": "image", "data": "aGVsbG8=", "mime_type": "image/png"},
+                            {
+                                "type": "image",
+                                "data": "aGVsbG8=",
+                                "mimeType": "image/jpeg",
+                                "mime_type": "image/png",
+                            },
+                            {"type": "audio", "data": "aGVsbG8=", "mime_type": "audio/wav"},
+                            {
+                                "type": "resource",
+                                "resource": {
+                                    "uri": "file:///tmp/x.txt",
+                                    "text": "hi",
+                                    "mime_type": "text/plain",
+                                },
+                            },
+                        ],
+                        "is_error": True,
+                        "structured_content": {"ok": False},
+                    },
+                }
+            )
+        ]
+    )
+    snake_call = await _bridge_call(
+        link, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "snap"}}
+    )
+    parsed = mcp_types.CallToolResult.model_validate(snake_call["result"])
+    assert parsed.is_error is True
+    assert parsed.structured_content == {"ok": False}
+    assert isinstance(parsed.content[0], mcp_types.ImageContent)
+    assert parsed.content[0].mime_type == "image/png"
+    assert isinstance(parsed.content[1], mcp_types.ImageContent)
+    assert parsed.content[1].mime_type == "image/jpeg"
+    assert isinstance(parsed.content[2], mcp_types.AudioContent)
+    assert parsed.content[2].mime_type == "audio/wav"
+    assert isinstance(parsed.content[3], mcp_types.EmbeddedResource)
+    assert parsed.content[3].resource.mime_type == "text/plain"
+
+
+async def test_bridge_preserves_camelcase_over_snake_case_in_call_result() -> None:
+    from mcp import types as mcp_types
+
+    link = _reconnecting_link_with_replies(
+        [
+            _line(
+                {
+                    "id": 1,
+                    "ok": True,
+                    "result": {
+                        "content": [{"type": "text", "text": "ok"}],
+                        "isError": False,
+                        "is_error": True,
+                        "structuredContent": {"winner": "camel"},
+                        "structured_content": {"winner": "snake"},
+                    },
+                }
+            )
+        ]
+    )
+    precedence_call = await _bridge_call(
+        link, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "echo"}}
+    )
+    parsed = mcp_types.CallToolResult.model_validate(precedence_call["result"])
+    assert parsed.is_error is False
+    assert parsed.structured_content == {"winner": "camel"}
 
 
 @pytest.mark.parametrize("target", ["browser", "computer"])
