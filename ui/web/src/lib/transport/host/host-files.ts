@@ -13,7 +13,7 @@ import {
 export type FileRequest = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
 export interface HostWorkspace {
-  list(path: string | undefined, signal: AbortSignal): Promise<WorkspaceDirListing>;
+  list(path: string | undefined, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<WorkspaceDirListing>;
   content(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<WorkspaceFileResponse>;
   /** Address of the file's own bytes, for `src` and download links; the node serves byte ranges. */
   url(path: string, sourceItemId?: string, via?: readonly string[]): string;

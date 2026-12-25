@@ -1,5 +1,5 @@
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, type RenderOptions, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, type RenderOptions, screen, within } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import type { AgentUuid, BackendTimelineItem } from "@/lib/contracts/types";
 import { LiveChatViewProvider, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { ApiError } from "@/lib/transport/api";
 import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
+import { readWorkspaceFileHistoryState, withWorkspaceFileHistoryState } from "@/lib/context/live-workspace-tab";
 
 notifyManager.setScheduler((cb) => {
   cb();
@@ -488,4 +489,201 @@ it("exits the Files tab back to to_user.md when documentFocusToken increments", 
     />,
   );
   expect(await screen.findByRole("heading", { name: "Shared home" })).toBeTruthy();
+});
+
+it("opens home-rooted directory links, strips root prefix in path bar, switches file tree root, and falls back on file_is_directory", async () => {
+  const modified_at = "2026-12-25T16:00:00Z";
+  const homeRoot = { kind: "home", path: "/Users/demo", agent_id: null } as const;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    url: (path) => `/api/agents/${AGENT}/files/media?path=${encodeURIComponent(path)}`,
+    content: (path) => {
+      if (path === "~/project/docs") {
+        return Promise.reject(new ApiError(400, "Directories cannot be opened as a file.", { code: "file_is_directory" }));
+      }
+      return Promise.resolve({
+        path,
+        root: homeRoot,
+        name: "guide.md",
+        extension: ".md",
+        size: 12,
+        binary: false,
+        content: "# Guide body",
+        modified_at,
+      });
+    },
+    list: (path) => {
+      const clean = (path ?? "").replace(/\/+$/, "");
+      if (clean === "/Users/demo") {
+        return Promise.resolve({
+          path: "/Users/demo",
+          root: homeRoot,
+          parent: "/Users",
+          truncated: false,
+          entries: [{ path: "/Users/demo/project", name: "project", kind: "dir", size: null, modified_at }],
+        });
+      }
+      if (clean === "/Users/demo/project") {
+        return Promise.resolve({
+          path: "/Users/demo/project",
+          root: homeRoot,
+          parent: "/Users/demo",
+          truncated: false,
+          entries: [{ path: "/Users/demo/project/docs", name: "docs", kind: "dir", size: null, modified_at }],
+        });
+      }
+      return Promise.resolve({
+        path: "/Users/demo/project/docs",
+        root: homeRoot,
+        parent: "/Users/demo/project",
+        truncated: false,
+        entries: [{ path: "/Users/demo/project/docs/guide.md", name: "guide.md", kind: "file", size: 12, modified_at }],
+      });
+    },
+  };
+  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () => Promise.resolve({
+    content: "# Home\n[Docs](~/project/docs)",
+    modified_at,
+  });
+
+  function Panel() {
+    const [active, setActive] = useState<LiveContinuationView["workspaceFile"]>();
+    const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([]);
+    return (
+      <CurrentSharedContextPanel
+        metadata={{ node: "mini", harness: "codex" }}
+        conversation={{
+          agent: AGENT,
+          workspace,
+          readDocument,
+          workspaceFile: active,
+          workspaceTabs: tabs,
+          openWorkspaceFile: (path, lineRange, sourceItemId, via, kind) => {
+            const next = path ? { path, lineRange, sourceItemId, via, kind } : undefined;
+            setActive(next);
+            if (next) setTabs((old) => [...old.filter((t) => t.path !== path), next]);
+          },
+          closeWorkspaceTab: (file) => {
+            setTabs((old) => old.filter((t) => t !== file));
+            setActive(undefined);
+          },
+        }}
+        mobile={false}
+        inspecting={false}
+        onDocument={vi.fn()}
+        onClose={vi.fn()}
+        onInspect={vi.fn()}
+      />
+    );
+  }
+
+  renderPanel(<Panel />);
+  fireEvent.click(await screen.findByRole("link", { name: "Docs" }));
+
+  // Smoothly switches to directory view without error, hides Download button, and switches tree root to ~.
+  expect(await screen.findByTestId("workspace-dir-view")).toBeTruthy();
+  expect(await screen.findByRole("listitem")).toBeTruthy();
+  expect(screen.queryByTestId("file-download-button")).toBeNull();
+  const pathBar = screen.getByTestId("path-bar");
+  expect(pathBar.textContent).toContain("~");
+  expect(pathBar.textContent).toContain("project");
+  expect(pathBar.textContent).toContain("docs");
+  expect(pathBar.textContent).not.toContain("/Users/demo");
+  fireEvent.click(screen.getByRole("button", { name: "Show file tree" }));
+  const fileTree = screen.getByTestId("file-tree");
+  expect((await within(fileTree).findByTestId("file-tree-root-label")).textContent).toBe("~");
+  expect(await within(fileTree).findByRole("button", { name: "project" })).toBeTruthy();
+  const docsButton = await within(fileTree).findByRole("button", { name: "docs" });
+  expect(docsButton.closest('[role="treeitem"]')?.getAttribute("aria-selected")).toBe("true");
+
+  // Clicking a file in the directory listing opens it while keeping the ~ tree rooted.
+  fireEvent.click(within(screen.getByTestId("workspace-dir-view")).getByRole("button", { name: /guide\.md/ }));
+  expect(await screen.findByRole("heading", { name: "Guide body" })).toBeTruthy();
+  expect(screen.getByTestId("file-tree-root-label").textContent).toBe("~");
+  expect(screen.getByTestId("file-download-button")).toBeTruthy();
+});
+
+it("navigates from a top-level workspace folder via .. to ./ with a Workspace tab and valid history.state", async () => {
+  const modified_at = "2026-12-25T16:00:00Z";
+  const workspaceRoot = { kind: "workspace", path: "", agent_id: null } as const;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
+    content: () => Promise.reject(new Error("should not call content for directories")),
+    list: (path) => {
+      const clean = (path ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+      if (clean === "src") {
+        return Promise.resolve({
+          path: "src",
+          root: workspaceRoot,
+          parent: "",
+          truncated: false,
+          entries: [{ path: "src/app.py", name: "app.py", kind: "file", size: 42, modified_at }],
+        });
+      }
+      return Promise.resolve({
+        path: "",
+        root: workspaceRoot,
+        parent: null,
+        truncated: false,
+        entries: [{ path: "src", name: "src", kind: "dir", size: null, modified_at }],
+      });
+    },
+  };
+  const openSpy = vi.fn();
+  const scope = `${AGENT}:mini`;
+
+  function Panel() {
+    const [active, setActive] = useState<LiveContinuationView["workspaceFile"]>({ path: "src/", kind: "dir" });
+    const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([{ path: "src/", kind: "dir" }]);
+    return (
+      <CurrentSharedContextPanel
+        metadata={{ node: "mini", harness: "codex" }}
+        conversation={{
+          agent: AGENT,
+          workspace,
+          readDocument: emptyDocument,
+          workspaceFile: active,
+          workspaceTabs: tabs,
+          openWorkspaceFile: (path, lineRange, sourceItemId, via, kind) => {
+            openSpy(path, lineRange, sourceItemId, via, kind);
+            const next = path ? { path, lineRange, sourceItemId, via, kind } : undefined;
+            setActive(next);
+            if (next) {
+              setTabs((old) => [...old.filter((t) => t.path !== path), next]);
+              window.history.pushState(
+                withWorkspaceFileHistoryState(window.history.state, {
+                  scope,
+                  path: next.path,
+                  ...(next.kind === "dir" ? { kind: "dir" as const } : {}),
+                }),
+                "",
+                window.location.href,
+              );
+            }
+          },
+          closeWorkspaceTab: (file) => {
+            setTabs((old) => old.filter((t) => t !== file));
+            setActive(undefined);
+          },
+        }}
+        mobile={false}
+        inspecting={false}
+        onDocument={vi.fn()}
+        onClose={vi.fn()}
+        onInspect={vi.fn()}
+      />
+    );
+  }
+
+  renderPanel(<Panel />);
+  const parentRow = await screen.findByTestId("dir-parent-row");
+  fireEvent.click(parentRow);
+
+  expect(openSpy).toHaveBeenLastCalledWith("./", undefined, undefined, undefined, "dir");
+  expect(await screen.findByRole("tab", { name: "Workspace" })).toBeTruthy();
+  expect(screen.queryByTestId("dir-parent-row")).toBeNull();
+  expect(readWorkspaceFileHistoryState(window.history.state)).toEqual({
+    scope,
+    path: "./",
+    kind: "dir",
+  });
 });

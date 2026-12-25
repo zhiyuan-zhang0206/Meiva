@@ -56,6 +56,7 @@ export interface LiveWorkspaceFile {
   readonly sourceItemId?: string;
   readonly anchor?: string;
   readonly via?: readonly string[];
+  readonly kind?: "dir";
 }
 
 export interface HostCommandCatalog {
@@ -85,7 +86,13 @@ export interface LiveContinuationView {
   readonly workspaceFile?: LiveWorkspaceFile;
   readonly workspaceTabs?: readonly LiveWorkspaceFile[];
   readonly closeWorkspaceTab?: (file: LiveWorkspaceFile) => void;
-  readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
+  readonly openWorkspaceFile?: (
+    path: string | undefined,
+    lineRange?: string,
+    sourceItemId?: string,
+    via?: readonly string[],
+    kind?: "dir",
+  ) => void;
   readonly readDocument?: (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => Promise<LiveWorkspaceDocument>;
   readonly readActivity?: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
   readonly available: boolean;

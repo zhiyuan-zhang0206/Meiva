@@ -105,7 +105,7 @@ def _open_context_panel(page: Page) -> None:
     toggle = page.get_by_test_id("context-panel-toggle")
     if toggle.count() > 0 and toggle.is_visible():
         toggle.click()
-    expect(page.get_by_role("tablist", name="Shared context")).to_be_visible(timeout=10_000)
+    expect(page.get_by_role("tablist", name="Workbench tabs")).to_be_visible(timeout=10_000)
 
 
 def _open_workspace_file(page: Page, folder: str, filename: str) -> None:

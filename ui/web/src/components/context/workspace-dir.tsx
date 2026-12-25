@@ -2,10 +2,12 @@
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { ChevronRight, File, Folder } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { encodeFile } from "@/lib/context/reference-url";
 import type { WorkspaceDirListing } from "@/lib/contracts/types";
+
+export type FileRoot = WorkspaceDirListing["root"];
 import { cn } from "@/lib/format/utils";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 import { FILES_EMPTY_FOLDER, FILES_PATH, LOADING, UNREADABLE_FILE, filesTruncated } from "@/lib/shared-copy";
@@ -23,16 +25,55 @@ export function workspaceDirScopeKey(scope: string) {
   return [WORKSPACE_DIR_QUERY_PREFIX, scope] as const;
 }
 
-export function workspaceDirQueryKey(scope: string, path: string | undefined) {
-  return [WORKSPACE_DIR_QUERY_PREFIX, scope, path ?? ""] as const;
+export function rootLabelOf(root: FileRoot | undefined, absoluteOutside = false): string {
+  if (root?.kind === "home") return "~";
+  if (root?.kind === "machine" || absoluteOutside) return "/";
+  return "Workspace";
 }
 
-export function ancestorDirPaths(filePath: string): string[] {
-  const clean = filePath.split("#", 1)[0].trim();
+export function rootBasePath(root: FileRoot | undefined, absoluteOutside = false): string {
+  if (root?.kind === "home") return root.path;
+  if (root?.kind === "machine") return root.path || "/";
+  return absoluteOutside ? "/" : "";
+}
+
+export function rootRelativeParts(fullPath: string, root: FileRoot | undefined): string[] {
+  const clean = fullPath.split("#", 1)[0];
+  if (root?.kind === "home" && root.path) {
+    const base = root.path.replace(/\/+$/, "");
+    if (clean === base) return [];
+    if (clean.startsWith(`${base}/`)) {
+      return clean.slice(base.length + 1).split("/").filter(Boolean);
+    }
+  }
+  if (root?.kind === "workspace") {
+    if (root.path && clean.startsWith(`${root.path}/`)) {
+      return clean.slice(root.path.length + 1).split("/").filter(Boolean);
+    }
+    return clean.replace(/^\.\//, "").split("/").filter(Boolean);
+  }
+  return clean.split("/").filter(Boolean);
+}
+
+export function workspaceDirQueryKey(
+  scope: string,
+  path: string | undefined,
+  sourceItemId?: string,
+  via?: readonly string[],
+) {
+  const base = [WORKSPACE_DIR_QUERY_PREFIX, scope, path ?? ""] as const;
+  if (sourceItemId === undefined && (!via || via.length === 0)) return base;
+  return [...base, sourceItemId ?? "", via ?? []] as const;
+}
+
+export function ancestorDirPaths(targetPath: string, root?: FileRoot): string[] {
+  const clean = targetPath.split("#", 1)[0].trim().replace(/\/+$/, "");
   if (!clean || clean.includes("://")) return [];
-  const absolute = clean.startsWith("/");
-  const stripped = absolute ? clean.slice(1) : clean.replace(/^\.\//, "");
-  const segments = stripped.split("/").filter(Boolean).map((segment) => {
+  const rootKind = root?.kind ?? (clean.startsWith("/") ? "machine" : "workspace");
+  const trimmedRoot = root?.path.replace(/\/+$/, "") ?? "";
+  const rootPath = trimmedRoot.length > 0 ? trimmedRoot : rootKind === "machine" ? "/" : "";
+  const effectiveRoot: FileRoot = root ?? { kind: rootKind, path: rootPath, agent_id: null };
+  const segments = rootRelativeParts(clean, effectiveRoot).map((segment) => {
     try {
       return decodeURIComponent(segment);
     } catch {
@@ -41,20 +82,34 @@ export function ancestorDirPaths(filePath: string): string[] {
   });
   if (segments.some((segment) => segment === "..")) return [];
   const dirs = segments.slice(0, -1);
-  const paths: string[] = [absolute ? "/" : ""];
-  const prefix = absolute ? "/" : "";
+  const paths: string[] = [rootKind === "workspace" ? "" : rootPath];
   for (let index = 0; index < dirs.length && paths.length < MAX_ANCESTOR_PREFETCH; index += 1) {
-    paths.push(`${prefix}${dirs.slice(0, index + 1).join("/")}`);
+    const rel = dirs.slice(0, index + 1).join("/");
+    if (rootKind === "workspace") paths.push(rel);
+    else if (rootKind === "machine") paths.push(`${rootPath === "/" ? "" : rootPath}/${rel}`);
+    else paths.push(`${rootPath}/${rel}`);
   }
   return paths;
 }
 
-export function workspaceDirQueryOptions(workspace: HostWorkspace, scope: string, path: string | undefined) {
+export function workspaceDirQueryOptions(
+  workspace: HostWorkspace,
+  scope: string,
+  path: string | undefined,
+  sourceItemId?: string,
+  via?: readonly string[],
+) {
   const dirKey = path ?? "";
+  const hasSource = sourceItemId !== undefined || Boolean(via?.length);
   return {
-    queryKey: workspaceDirQueryKey(scope, dirKey),
+    queryKey: workspaceDirQueryKey(scope, dirKey, sourceItemId, via),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      workspace.list(dirKey === "" ? undefined : encodeFile(dirKey), signal),
+      workspace.list(
+        dirKey === "" ? undefined : (hasSource ? dirKey : encodeFile(dirKey)),
+        signal,
+        sourceItemId,
+        via,
+      ),
     staleTime: WORKSPACE_DIR_STALE_TIME_MS,
     gcTime: WORKSPACE_DIR_GC_TIME_MS,
     refetchOnWindowFocus: false as const,
@@ -132,13 +187,15 @@ export interface WorkspaceDirBranchProps {
   depth: number;
   visible: boolean;
   selected?: string;
+  expandPaths?: ReadonlySet<string>;
+  expandToken?: string;
   variant: "tree" | "menu";
   choose: (path: string) => void;
   onFileChosen?: () => void;
 }
 
 // meiva:note
-// Shared in-place directory tree used by both the persistent right-hand file tree
+// Shared in-place directory tree used by both the persistent Workbench file tree
 // and breadcrumb folder dropdowns. Entries cache generously, prefetch immediate
 // children and hovered folders, and suppress immediate spinner flashes on fast loads.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
@@ -149,12 +206,31 @@ export function WorkspaceDirBranch({
   depth,
   visible,
   selected,
+  expandPaths,
+  expandToken,
   variant,
   choose,
   onFileChosen,
 }: WorkspaceDirBranchProps) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => (
+    visible && expandPaths ? new Set(expandPaths) : new Set()
+  ));
+  const appliedTokenRef = useRef<string | undefined>(visible ? expandToken : undefined);
+  useEffect(() => {
+    if (!visible || !expandPaths || !expandToken || appliedTokenRef.current === expandToken) return;
+    appliedTokenRef.current = expandToken;
+    setOpen((prev) => {
+      let next: Set<string> | null = null;
+      for (const candidate of expandPaths) {
+        if (candidate && !prev.has(candidate)) {
+          next ??= new Set(prev);
+          next.add(candidate);
+        }
+      }
+      return next ?? prev;
+    });
+  }, [visible, expandPaths, expandToken]);
   const listing = useQuery({
     ...workspaceDirQueryOptions(workspace, scope, path),
     enabled: visible,
@@ -202,7 +278,12 @@ export function WorkspaceDirBranch({
     );
   }
 
-  const normalizedSelected = selected?.replace(/^\.\//, "").split("#", 1)[0];
+  const normalizedSelected = selected?.replace(/^\.\//, "").split("#", 1)[0].replace(/\/+$/, "");
+  const isEntrySelected = (entryPath: string): boolean => {
+    if (!normalizedSelected) return false;
+    const cleanEntry = entryPath.replace(/\/+$/, "");
+    return normalizedSelected === encodeFile(cleanEntry) || normalizedSelected === cleanEntry;
+  };
   const toggleDir = (entryPath: string) => {
     setOpen((state) => {
       const next = new Set(state);
@@ -221,7 +302,7 @@ export function WorkspaceDirBranch({
         {listing.data.entries.map((entry) => {
           const isDir = entry.kind === "dir";
           const expanded = open.has(entry.path);
-          const isSelected = !isDir && normalizedSelected === encodeFile(entry.path);
+          const isSelected = isEntrySelected(entry.path);
           return (
             <Fragment key={entry.path}>
               <button
@@ -287,7 +368,7 @@ export function WorkspaceDirBranch({
       {listing.data.entries.map((entry) => {
         const isDir = entry.kind === "dir";
         const expanded = open.has(entry.path);
-        const isSelected = !isDir && normalizedSelected === encodeFile(entry.path);
+        const isSelected = isEntrySelected(entry.path);
         return (
           <li key={entry.path} role="treeitem" aria-expanded={isDir ? expanded : undefined} aria-selected={isSelected}>
             <button
@@ -325,6 +406,8 @@ export function WorkspaceDirBranch({
                 depth={depth + 1}
                 visible={visible}
                 selected={selected}
+                expandPaths={expandPaths}
+                expandToken={expandToken}
                 variant="tree"
                 choose={choose}
               />

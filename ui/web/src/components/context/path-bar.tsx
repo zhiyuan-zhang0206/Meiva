@@ -6,6 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { SIDEBAR_ICON_CLASS, SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { isWorkspaceDirTarget } from "@/lib/context/live-workspace-tab";
 import { encodeFile } from "@/lib/context/reference-url";
 import type { HostWorkspace } from "@/lib/transport/host/host-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
@@ -14,7 +15,17 @@ import { formatRelative } from "@/lib/format/time";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { FILES_PATH } from "@/lib/shared-copy";
-import { ancestorDirPaths, prefetchDirPaths, WorkspaceDirBranch, workspaceDirScopeKey } from "./workspace-dir";
+import {
+  ancestorDirPaths,
+  type FileRoot,
+  prefetchDirPaths,
+  rootBasePath,
+  rootLabelOf,
+  rootRelativeParts,
+  WorkspaceDirBranch,
+  workspaceDirQueryOptions,
+  workspaceDirScopeKey,
+} from "./workspace-dir";
 
 // meiva:note
 // One height whether the bar shows the path or edits it, so clicking it does not move the file
@@ -81,17 +92,19 @@ export function FixedDocumentPath({ documentModifiedAt }: { documentModifiedAt: 
 // tooltip). Clicking a segment opens an in-place expanding folder tree. The right side hosts file
 // metadata, the monochrome download, refresh, and tree toggle icons.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = false, documentModifiedAt, choose, treeVisible, onToggleTree, onRefreshDocument }: {
+export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = false, documentModifiedAt, choose, treeVisible, onToggleTree, onRefreshDocument, onResolved }: {
   workspace: HostWorkspace;
   scope: string;
   file?: LiveWorkspaceFile;
   browsingRoot?: boolean;
   documentModifiedAt?: string | null;
-  choose: (path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
+  choose: (path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[], kind?: "dir") => void;
   treeVisible?: boolean;
   onToggleTree?: () => void;
   onRefreshDocument?: () => Promise<unknown>;
+  onResolved?: (info: { root: FileRoot; path: string } | undefined) => void;
 }) {
+  const isDir = isWorkspaceDirTarget(file);
   const queryClient = useQueryClient();
   const now = useWallDate();
   const [editing, setEditing] = useState<string | null>(null);
@@ -123,10 +136,10 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
   }, [menu]);
 
   const fileQueryKey = useMemo(
-    () => (file
+    () => (file && !isDir
       ? (["workspace-file", scope, file.path, ...(file.sourceItemId ? [file.sourceItemId, file.via] : [])] as const)
       : undefined),
-    [scope, file],
+    [scope, file, isDir],
   );
   const content = useQuery({
     queryKey: fileQueryKey ?? (["workspace-file", scope, undefined] as const),
@@ -134,35 +147,62 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
       if (!file) throw new Error("A workspace file is required.");
       return workspace.content(file.path, signal, file.sourceItemId, file.via);
     },
-    enabled: file !== undefined,
+    enabled: file !== undefined && !isDir,
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchOnMount: file?.sourceItemId ? "always" : true,
   });
-  const data = content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)
+  const dirListing = useQuery({
+    ...workspaceDirQueryOptions(workspace, scope, file?.path, file?.sourceItemId, file?.via),
+    enabled: file !== undefined && isDir,
+  });
+  const data = isDir || content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)
     ? undefined : content.data;
-  const canonical = data?.path;
-  const writablePath = file?.path ?? DOCUMENT_FILENAME;
-  const inside = data?.root.kind === "workspace" && canonical !== undefined
-    ? data.root.path ? canonical.slice(data.root.path.length + 1) : canonical
-    : undefined;
-  const rawPath = browsingRoot && !file ? "" : (inside ?? canonical ?? writablePath.split("#", 1)[0]);
-  const parts = rawPath.split("/").filter(Boolean);
-  const dirs = parts.slice(0, -1);
-  const leaf = parts.at(-1);
-  const absoluteOutside = inside === undefined && canonical?.startsWith("/") === true;
-  const rootFolder = absoluteOutside ? "/" : "";
-  const rootLabel = absoluteOutside ? "/" : "Workspace";
-  const prefix = absoluteOutside ? "/" : "";
-  const dirPath = (count: number) => `${prefix}${dirs.slice(0, count).join("/")}`;
-  const fullPath = `${prefix}${parts.join("/")}`;
-  const hiddenDirs = dirs.length > 2 ? dirs.slice(1, -1) : [];
-  const updated = file ? data?.modified_at : browsingRoot ? undefined : documentModifiedAt;
+  const activeRoot = isDir ? dirListing.data?.root : data?.root;
+  const canonical = isDir ? dirListing.data?.path : data?.path;
 
   useEffect(() => {
-    if (!file || !canonical || inside !== undefined || !absoluteOutside) return;
-    void prefetchDirPaths(queryClient, workspace, scope, ancestorDirPaths(canonical));
-  }, [file, canonical, inside, absoluteOutside, queryClient, workspace, scope]);
+    if (!onResolved) return;
+    if (!file) {
+      onResolved(undefined);
+      return;
+    }
+    if (activeRoot && canonical !== undefined) {
+      onResolved({ root: activeRoot, path: canonical });
+    }
+  }, [file, activeRoot, canonical, onResolved]);
+
+  const writablePath = file?.path ?? DOCUMENT_FILENAME;
+  const isWorkspaceRoot = activeRoot?.kind === "workspace";
+  const isHomeRoot = activeRoot?.kind === "home";
+  const isMachineRoot = activeRoot?.kind === "machine";
+  const absoluteOutside = !isWorkspaceRoot && !isHomeRoot && (isMachineRoot || canonical?.startsWith("/") === true);
+  const rootLabel = rootLabelOf(activeRoot, absoluteOutside);
+  const rootFolder = rootBasePath(activeRoot, absoluteOutside);
+  const rawFallback = browsingRoot && !file ? "" : writablePath.split("#", 1)[0];
+  const parts = browsingRoot && !file
+    ? []
+    : canonical !== undefined
+      ? rootRelativeParts(canonical, activeRoot)
+      : rootRelativeParts(rawFallback, activeRoot);
+  const dirs = parts.slice(0, -1);
+  const leaf = parts.at(-1);
+  const prefix = isHomeRoot && activeRoot.path
+    ? `${activeRoot.path.replace(/\/+$/, "")}/`
+    : isMachineRoot
+      ? `${(activeRoot.path || "/").replace(/\/+$/, "")}/`
+      : absoluteOutside ? "/" : "";
+  const dirPath = (count: number) => `${prefix}${dirs.slice(0, count).join("/")}`;
+  const fullPath = isHomeRoot
+    ? (parts.length ? `~/${parts.join("/")}` : "~")
+    : `${absoluteOutside ? "/" : ""}${parts.join("/")}`;
+  const hiddenDirs = dirs.length > 2 ? dirs.slice(1, -1) : [];
+  const updated = isDir ? undefined : file ? data?.modified_at : browsingRoot ? undefined : documentModifiedAt;
+
+  useEffect(() => {
+    if (!file || !canonical || !activeRoot || activeRoot.kind === "workspace") return;
+    void prefetchDirPaths(queryClient, workspace, scope, ancestorDirPaths(canonical, activeRoot));
+  }, [file, canonical, activeRoot, queryClient, workspace, scope]);
 
   const toggleFolder = (path: string) => setMenu((current) => (
     current?.kind === "folder" && current.path === path ? null : { kind: "folder", path }
@@ -252,10 +292,10 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
                 {rootLabel}
               </button>
               {dirs.length <= 2 ? (
-                dirs.map((name, index) => renderDirSegment(name, dirPath(index + 1), !absoluteOutside || index > 0))
+                dirs.map((name, index) => renderDirSegment(name, dirPath(index + 1), isHomeRoot || !absoluteOutside || index > 0))
               ) : (
                 <>
-                  {renderDirSegment(dirs[0], dirPath(1), !absoluteOutside)}
+                  {renderDirSegment(dirs[0], dirPath(1), isHomeRoot || !absoluteOutside)}
                   <span aria-hidden className="shrink-0">/</span>
                   <button
                     type="button"
@@ -272,7 +312,8 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
                   {renderDirSegment(dirs[dirs.length - 1], dirPath(dirs.length))}
                 </>
               )}
-              {(!absoluteOutside || dirs.length > 0) && <span aria-hidden className="shrink-0">/</span>}
+              {(isHomeRoot || !absoluteOutside || dirs.length > 0) && leaf && <span aria-hidden className="shrink-0">/</span>}
+              {(!leaf && !isHomeRoot && (!absoluteOutside || dirs.length > 0)) && <span aria-hidden className="shrink-0">/</span>}
             </div>
             {leaf && (
               <span
@@ -294,7 +335,7 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
           <div className={cn("shrink-0 items-center gap-1 pl-2", FLEX)}>
             {data && <span className="hidden whitespace-nowrap font-sans text-[10px] @[340px]:inline">{formatFileSize(data.size)}</span>}
             {updated && <span className="hidden whitespace-nowrap font-sans text-[10px] @[460px]:inline">{`Updated ${formatRelative(updated, now)}`}</span>}
-            {file && data && (
+            {file && data && !isDir && (
               <a
                 href={`${workspace.url(file.path, file.sourceItemId, file.via)}&download=1`}
                 download={data.name}

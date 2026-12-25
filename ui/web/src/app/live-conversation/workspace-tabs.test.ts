@@ -174,3 +174,49 @@ it("deduplicates host-doc synthesized sourceItemId with direct workspace files w
   expect(view.result.current.tabs).toHaveLength(2);
   expect(view.result.current.active).toMatchObject({ path: "src/app.py#L8-L9", sourceItemId: "reply-item-1" });
 });
+
+it("stores directory tabs in history.state, deduplicates trailing slashes, and restores on Back and reload", () => {
+  const start = "https://meiva.test/?agent_id=305";
+  const scope = "agent:node:3";
+  const page = fakeBrowser({ href: start });
+  const mount = () => renderHook(() => useLiveWorkspaceTabs(scope), { wrapper: pageWrapper(page) });
+  const view = mount();
+
+  act(() => view.result.current.open("~/project/docs/"));
+  expectCleanUrl(page.href(), start);
+  expect(view.result.current.active).toMatchObject({ path: "~/project/docs/", kind: "dir" });
+  expect(readWorkspaceFileHistoryState(page.navigation.state())).toEqual({
+    scope,
+    path: "~/project/docs/",
+    kind: "dir",
+  });
+
+  // Upgrading a slashless path that turned out to be a directory replaces the same tab.
+  act(() => view.result.current.open("~/project/docs", undefined, undefined, undefined, "dir"));
+  expect(view.result.current.tabs).toHaveLength(1);
+  expect(page.actions.pushed).toHaveLength(1);
+  expect(page.actions.replaced).toHaveLength(1);
+
+  // Opening a file inside the directory pushes a new entry; Back returns to the directory.
+  act(() => view.result.current.open("/Users/demo/project/docs/guide.md"));
+  expect(view.result.current.active?.kind).toBeUndefined();
+  act(() => page.back());
+  expectCleanUrl(page.href(), start);
+  expect(view.result.current.active).toMatchObject({ path: "~/project/docs", kind: "dir" });
+
+  view.unmount();
+  const reloaded = mount();
+  expect(reloaded.result.current.active).toMatchObject({ path: "~/project/docs", kind: "dir" });
+
+  // Navigating up to the workspace root stores "./" so history.state validates and restores on reload.
+  act(() => reloaded.result.current.open("./", undefined, undefined, undefined, "dir"));
+  expectCleanUrl(page.href(), start);
+  expect(readWorkspaceFileHistoryState(page.navigation.state())).toEqual({
+    scope,
+    path: "./",
+    kind: "dir",
+  });
+  reloaded.unmount();
+  const reloadedRoot = mount();
+  expect(reloadedRoot.result.current.active).toMatchObject({ path: "./", kind: "dir" });
+});
