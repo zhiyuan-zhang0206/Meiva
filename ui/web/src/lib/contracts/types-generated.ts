@@ -214,7 +214,16 @@ export interface components {
             quiet_seconds: number | null;
             messages: number;
         };
-        HostChatQuote: {
+        HostChatQuote: components["schemas"]["HostMessageQuote"] | components["schemas"]["HostFileQuote"];
+        HostFileQuote: {
+            kind: "file";
+            path: string;
+            text: string;
+            line_range?: string | null;
+            source_item_id?: string | null;
+            via?: string[] | null;
+        };
+        HostMessageQuote: {
             source_item_id: string;
             role: "user" | "assistant";
             text: string;

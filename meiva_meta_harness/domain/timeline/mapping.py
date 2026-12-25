@@ -11,7 +11,7 @@ from base.agents.messages.envelope import REPLY_SOURCE
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import HostChatQuote
+from base.api_contracts.conversation.quote import parse_host_chat_quote
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineBodyState,
     TimelineItemKind,
@@ -97,7 +97,7 @@ def _inbox_meta(
     if send_id is not None:
         fields["browser_send_id"] = send_id
     if is_object_dict(raw_quote := payload.get("quote")):
-        fields["quote"] = HostChatQuote.model_validate(raw_quote)
+        fields["quote"] = parse_host_chat_quote(raw_quote)
     if is_object_list(raw_attachments := payload.get("attachments")):
         fields["attachments"] = tuple(
             AttachmentInfo.model_validate_json(json.dumps(item)) for item in raw_attachments

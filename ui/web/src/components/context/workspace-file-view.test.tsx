@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import type { WorkspaceFileResponse } from "@/lib/contracts/types";
+import type { AgentUuid, WorkspaceFileResponse } from "@/lib/contracts/types";
 import { deferred } from "@/test-support/deferred";
+import { HTML_SELECTION_CLEAR_TYPE, HTML_SELECTION_MESSAGE_TYPE } from "@/components/quote/quote-popover";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
 import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
@@ -263,5 +264,252 @@ describe("WorkspaceFileView", () => {
     const code = await screen.findByTestId("workspace-code-content");
     expect(code.textContent).toContain("<h1>Interactive Report</h1>");
     expect(screen.queryByTestId("workspace-html")).toBeNull();
+  });
+
+  function controlledSelection() {
+    let activeRange: Range | null = null;
+    const listeners = new Set<() => void>();
+    const base = fakeBrowser();
+    const browser = {
+      ...base,
+      selection: {
+        read: () => activeRange,
+        subscribe: (_root: Element, onChange: () => void) => {
+          listeners.add(onChange);
+          return () => {
+            listeners.delete(onChange);
+          };
+        },
+      },
+    };
+    return {
+      browser,
+      select(range: Range) {
+        range.getBoundingClientRect = () => ({
+          x: 20, y: 30, left: 20, top: 30, right: 120, bottom: 50, width: 100, height: 20, toJSON: () => ({}),
+        });
+        activeRange = range;
+        act(() => listeners.forEach((cb) => cb()));
+      },
+    };
+  }
+
+  it("quotes workspace markdown, strips synthetic host-doc ids, and preserves real timeline provenance", async () => {
+    const agent: AgentUuid = "0190a000-0000-7000-8000-000000000007";
+    const onQuote = vi.fn();
+    const sel = controlledSelection();
+    const view = renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "docs/notes.md", sourceItemId: `host-doc:${agent}:0:to-user` }}
+        agentId={agent}
+        onQuote={onQuote}
+        user={{
+          scope: "agent:node:1",
+          choose: vi.fn(),
+          workspace: {
+            list: vi.fn(),
+            content: vi.fn(() => Promise.resolve(response({
+              path: "docs/notes.md", name: "notes.md", extension: ".md",
+              content: "## Notes\n\nBody text", size: 20, binary: false,
+            }))),
+            url: vi.fn((target: string) => `/media?path=${target}`),
+          },
+        }}
+      />,
+      { wrapper: TestWrapper, browser: sel.browser },
+    );
+    const heading = await screen.findByRole("heading", { name: "Notes" });
+    view.container.querySelector("section")!.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 500, width: 600, height: 500, toJSON: () => ({}),
+    });
+    const range = document.createRange();
+    range.setStart(heading.firstChild!, 0);
+    range.setEnd(heading.firstChild!, 5);
+    sel.select(range);
+    fireEvent.click(screen.getByRole("button", { name: "Quote selection" }));
+    expect(onQuote).toHaveBeenCalledWith({
+      kind: "file",
+      source_agent_id: agent,
+      path: "docs/notes.md",
+      text: "## Notes",
+    });
+    cleanup();
+
+    const onLinkedQuote = vi.fn();
+    const sel2 = controlledSelection();
+    const view2 = renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "/tmp/shared.md", sourceItemId: "pub:r1", via: ["docs/index.md"] }}
+        agentId={agent}
+        onQuote={onLinkedQuote}
+        user={{
+          scope: "agent:node:1",
+          choose: vi.fn(),
+          workspace: {
+            list: vi.fn(),
+            content: vi.fn(() => Promise.resolve({
+              root: { kind: "machine" as const, path: "/", agent_id: null },
+              path: "/tmp/shared.md", name: "shared.md", extension: ".md",
+              content: "Linked line", size: 11, binary: false, modified_at: "2026-11-07T12:00:00Z",
+            })),
+            url: vi.fn((target: string) => `/media?path=${target}`),
+          },
+        }}
+      />,
+      { wrapper: TestWrapper, browser: sel2.browser },
+    );
+    const text = await screen.findByText("Linked line");
+    view2.container.querySelector("section")!.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 500, width: 600, height: 500, toJSON: () => ({}),
+    });
+    const r2 = document.createRange();
+    r2.setStart(text.firstChild!, 0);
+    r2.setEnd(text.firstChild!, 6);
+    sel2.select(r2);
+    fireEvent.click(screen.getByRole("button", { name: "Quote selection" }));
+    expect(onLinkedQuote).toHaveBeenCalledWith({
+      kind: "file",
+      source_agent_id: agent,
+      path: "/tmp/shared.md",
+      text: "Linked",
+      source_item_id: "pub:r1",
+      via: ["docs/index.md"],
+    });
+  });
+
+  it("disables quoting for non-workspace files opened without a timeline source_item_id", async () => {
+    const agent: AgentUuid = "0190a000-0000-7000-8000-000000000007";
+    const onQuote = vi.fn();
+    const sel = controlledSelection();
+    renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "/tmp/outside.md" }}
+        agentId={agent}
+        onQuote={onQuote}
+        user={{
+          scope: "agent:node:1",
+          choose: vi.fn(),
+          workspace: {
+            list: vi.fn(),
+            content: vi.fn(() => Promise.resolve({
+              root: { kind: "machine" as const, path: "/", agent_id: null },
+              path: "/tmp/outside.md", name: "outside.md", extension: ".md",
+              content: "Outside note", size: 12, binary: false, modified_at: "2026-11-07T12:00:00Z",
+            })),
+            url: vi.fn((target: string) => `/media?path=${target}`),
+          },
+        }}
+      />,
+      { wrapper: TestWrapper, browser: sel.browser },
+    );
+    const text = await screen.findByText("Outside note");
+    const r = document.createRange();
+    r.selectNodeContents(text);
+    sel.select(r);
+    expect(screen.queryByTestId("quote-selection-popover")).toBeNull();
+  });
+
+  it("quotes source code lines with fenced markdown and exact line_range", async () => {
+    const agent: AgentUuid = "0190a000-0000-7000-8000-000000000007";
+    const onQuote = vi.fn();
+    const sel = controlledSelection();
+    const view = renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "src/app.py" }}
+        agentId={agent}
+        onQuote={onQuote}
+        user={{
+          scope: "agent:node:1",
+          choose: vi.fn(),
+          workspace: {
+            list: vi.fn(),
+            content: vi.fn(() => Promise.resolve(response({
+              path: "src/app.py", name: "app.py", extension: ".py",
+              content: "x = 1\ny = '```'\nreturn x", size: 24, binary: false,
+            }))),
+            url: vi.fn((target: string) => `/media?path=${target}`),
+          },
+        }}
+      />,
+      { wrapper: TestWrapper, browser: sel.browser },
+    );
+    const code = await screen.findByTestId("workspace-code-content");
+    view.container.querySelector("section")!.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 500, width: 600, height: 500, toJSON: () => ({}),
+    });
+    const line1 = code.querySelector('[data-line-number="1"] [data-code-line]')!;
+    const line2 = code.querySelector('[data-line-number="2"] [data-code-line]')!;
+    const r = document.createRange();
+    r.setStart(line1, 0);
+    r.setEnd(line2, line2.childNodes.length);
+    sel.select(r);
+    fireEvent.click(screen.getByRole("button", { name: "Quote selection" }));
+    expect(onQuote).toHaveBeenCalledWith({
+      kind: "file",
+      source_agent_id: agent,
+      path: "src/app.py",
+      text: "````python\nx = 1\ny = '```'\n````",
+      line_range: "L1-L2",
+    });
+  });
+
+  it("quotes sandboxed HTML preview selections only from the preview iframe window", async () => {
+    const agent: AgentUuid = "0190a000-0000-7000-8000-000000000007";
+    const onQuote = vi.fn();
+    const view = renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "reports/dashboard.html" }}
+        agentId={agent}
+        onQuote={onQuote}
+        user={{
+          scope: "agent:node:1",
+          choose: vi.fn(),
+          workspace: {
+            list: vi.fn(),
+            content: vi.fn(() => Promise.resolve(response({
+              path: "reports/dashboard.html", name: "dashboard.html", extension: ".html",
+              content: "<h1>Dashboard</h1>", size: 18, binary: false,
+            }))),
+            url: vi.fn((target: string) => `/media?path=${target}`),
+          },
+        }}
+      />,
+      { wrapper: TestWrapper },
+    );
+    const frame = await screen.findByTestId("workspace-html");
+    view.container.querySelector("section")!.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 500, width: 600, height: 500, toJSON: () => ({}),
+    });
+    frame.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 500, width: 600, height: 500, toJSON: () => ({}),
+    });
+    const postMessage = vi.fn();
+    const ownWin = { postMessage } as unknown as Window;
+    const spoofWin = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(frame, "contentWindow", { value: ownWin, configurable: true });
+    const rect = { left: 20, top: 30, right: 120, bottom: 50, width: 100, height: 20 };
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: spoofWin,
+        data: { type: HTML_SELECTION_MESSAGE_TYPE, text: "spoofed", rect },
+      }));
+    });
+    expect(screen.queryByTestId("quote-selection-popover")).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: ownWin,
+        data: { type: HTML_SELECTION_MESSAGE_TYPE, text: "Revenue up 12%", rect },
+      }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Quote selection" }));
+    expect(onQuote).toHaveBeenCalledWith({
+      kind: "file",
+      source_agent_id: agent,
+      path: "reports/dashboard.html",
+      text: "Revenue up 12%",
+    });
+    expect(postMessage).toHaveBeenCalledWith({ type: HTML_SELECTION_CLEAR_TYPE }, "*");
   });
 });

@@ -448,3 +448,43 @@ it("offers the previewed file as a plain download link", async () => {
   expect(downloadButton.getAttribute("href")).toBe("/media?path=report&download=1");
   expect(downloadButton.getAttribute("download")).toBe("shared-context-panel.tsx");
 });
+
+it("exits the Files tab back to to_user.md when documentFocusToken increments", async () => {
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list: () => Promise.resolve({ path: "", root, parent: null, truncated: false, entries: [] }),
+    content: vi.fn(),
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
+  };
+  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () =>
+    Promise.resolve({ content: "# Shared home", modified_at });
+  const view = renderPanel(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{ agent: AGENT, workspace, readDocument, openWorkspaceFile: vi.fn() }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+      documentFocusToken={0}
+    />,
+  );
+  expect(await screen.findByRole("heading", { name: "Shared home" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(await screen.findByTestId("files-empty-state")).toBeTruthy();
+  view.rerender(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{ agent: AGENT, workspace, readDocument, openWorkspaceFile: vi.fn() }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+      documentFocusToken={1}
+    />,
+  );
+  expect(await screen.findByRole("heading", { name: "Shared home" })).toBeTruthy();
+});

@@ -1,5 +1,9 @@
 export const quoteExcluded = "input,textarea,button,[role=button],[contenteditable],[data-quote-exclude]";
 
+export function parentElement(node: Node): Element | null {
+  return node instanceof Element ? node : node.parentElement;
+}
+
 
 const textEscapes = /[\\`*_{}[\]<>|~$]/g;
 
@@ -15,7 +19,7 @@ function delimit(text: string, mark: string): string {
   return text.replace(/\S(?:[\s\S]*\S)?/, (value) => mark + value + mark);
 }
 
-function fence(text: string, min: number): string {
+export function codeFence(text: string, min: number): string {
   return "`".repeat(Math.max(min, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)));
 }
 
@@ -41,13 +45,13 @@ function codeBlock(pre: Element): string {
   const lines = Array.from(pre.children).filter((child) => child.tagName === "DIV");
   const text = lines.length ? lines.map(codeText).join("\n") : codeText(pre);
   if (!text.trim()) return "";
-  const mark = fence(text, 3);
+  const mark = codeFence(text, 3);
   return block(`${mark}${language}\n${text}\n${mark}`);
 }
 
 function inlineCode(text: string): string {
   if (!text.trim()) return text;
-  const mark = fence(text, 1);
+  const mark = codeFence(text, 1);
   const pad = /^[ `]|[ `]$/.test(text) ? " " : "";
   return mark + pad + text + pad + mark;
 }

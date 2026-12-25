@@ -22,7 +22,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { descendantTree } from "@/lib/agents/descendants";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import { isAgentUuid, type AgentUuid, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
+import { fileQuoteLineParam, isAgentUuid, type AgentUuid, type ConversationAddress, type HostFileQuote, type LiveConversationLink } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -114,6 +114,9 @@ export function HomePageView(props: HomePageProps) {
   const session = useBrowser().session;
   const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
   const [activityFocus, setActivityFocus] = useState<{ agent: AgentUuid; section: ActivitySection } | null>(null);
+  const [documentFocusToken, setDocumentFocusToken] = useState(0);
+  const composerRef = useRef<ComposerHandle>(null);
+  const acceptQuote = useCallback((quote: ChatQuote) => composerRef.current?.quote(quote), []);
   const current = continuation?.address === selectedAddress && continuation.inspector ? continuation : undefined;
   const choiceKey = current && `meiva.live-chat.context:${current.agent}`;
   const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
@@ -162,6 +165,28 @@ export function HomePageView(props: HomePageProps) {
       setMobileContextOpen(false);
     }
   };
+  const acceptContextQuote = useCallback((quote: ChatQuote) => {
+    acceptQuote(quote);
+    if (!isLarge) setMobileContextOpen(false);
+  }, [acceptQuote, isLarge]);
+  const openFileQuote = useCallback((quote: HostFileQuote) => {
+    if (!current) return;
+    if (quote.path === "to_user.md" && !quote.source_item_id && !quote.line_range) {
+      current.openWorkspaceFile?.(undefined);
+      setCurrentChoice(false);
+      setDocumentFocusToken((token) => token + 1);
+      openContext();
+      return;
+    }
+    current.openWorkspaceFile?.(
+      quote.path,
+      fileQuoteLineParam(quote.line_range),
+      quote.source_item_id ?? undefined,
+      quote.via ?? undefined,
+    );
+    if (currentInspecting) setCurrentChoice(false);
+    openContext();
+  }, [current, currentInspecting, openContext, setCurrentChoice]);
 
   const sidebarColumn = (
     <ErrorBoundary diagnostics={diagnostics}>
@@ -201,6 +226,9 @@ export function HomePageView(props: HomePageProps) {
         activityFocus={activityFocus}
         onShowActivity={showLiveActivity}
         onActivityShown={clearActivityFocus}
+        composerRef={composerRef}
+        onQuote={acceptQuote}
+        onOpenFileQuote={current ? openFileQuote : undefined}
         bfcacheId={bfcacheId}
         HeaderBar={HeaderBar}
         TimelineView={TimelineView}
@@ -219,6 +247,8 @@ export function HomePageView(props: HomePageProps) {
         inspecting={currentInspecting}
         onDocument={() => setCurrentChoice(false)}
         onInspect={() => setCurrentChoice(!currentInspecting)}
+        onQuote={current.available ? acceptContextQuote : undefined}
+        documentFocusToken={documentFocusToken}
       />
     </ErrorBoundary>
   ) : null;
@@ -260,6 +290,9 @@ interface HomeContentProps {
   activityFocus: { agent: AgentUuid; section: ActivitySection } | null;
   onShowActivity: (agent: AgentUuid, section: ActivitySection) => void;
   onActivityShown: () => void;
+  composerRef: React.RefObject<ComposerHandle | null>;
+  onQuote: (quote: ChatQuote) => void;
+  onOpenFileQuote?: (quote: HostFileQuote) => void;
   bfcacheId: string;
   HeaderBar: HeaderBarSlot;
   TimelineView: TimelineViewSlot;
@@ -283,6 +316,9 @@ function HomeContent({
   activityFocus,
   onShowActivity,
   onActivityShown,
+  composerRef,
+  onQuote: acceptQuote,
+  onOpenFileQuote,
   bfcacheId,
   HeaderBar,
   TimelineView,
@@ -302,9 +338,7 @@ function HomeContent({
     () => ({ state: "enabled", session: browser.session, now: wallNow }),
     [browser.session, wallNow],
   );
-  const composerRef = useRef<ComposerHandle>(null);
   const [sendScrollSignal, setSendScrollSignal] = useState(0);
-  const acceptQuote = useCallback((quote: ChatQuote) => composerRef.current?.quote(quote), []);
 
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
@@ -408,6 +442,7 @@ function HomeContent({
             onReadingTail={resumed?.onReadingTail}
             quoteAgent={resumed?.agent}
             onQuote={resumed?.available ? acceptQuote : undefined}
+            onOpenFileQuote={onOpenFileQuote}
             bottomOverlayHeight={bottomOverlayHeight}
           />
           <HeaderBar

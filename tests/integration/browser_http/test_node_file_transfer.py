@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
-from base.api_contracts.conversation.quote import HostChatQuote
+from base.api_contracts.conversation.quote import HostChatQuote, HostMessageQuote
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.domain.upload_delivery.host_attachments import CHUNK_BYTES
@@ -347,7 +347,7 @@ async def test_files_and_chat_attachments_follow_the_host_over_real_http(
                 f"prior:{_PRIOR}",
                 "Earlier report.",
             )
-            quote = HostChatQuote(
+            quote = HostMessageQuote(
                 source_item_id=f"prior:{_PRIOR}",
                 role="assistant",
                 text="Earlier report.",

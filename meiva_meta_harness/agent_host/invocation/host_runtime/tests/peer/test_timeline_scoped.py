@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import HostChatQuote
+from base.api_contracts.conversation.quote import HostFileQuote, HostMessageQuote
 from base.api_contracts.conversation.timeline_v4 import (
     RunStateFrame,
     TimelineItemKind,
@@ -96,23 +96,70 @@ async def test_single_table_page_and_quote_admission(tmp_path: Path) -> None:
         writes,
         OriginPrincipal("user"),
         AGENT,
-        HostChatQuote(source_item_id="inbox:1", text="hello", role="user"),
+        HostMessageQuote(source_item_id="inbox:1", text="hello", role="user"),
     )
     assert await valid_host_quote(
         writes,
         OriginPrincipal("user"),
         AGENT,
-        HostChatQuote(source_item_id="pub:r1", text="world", role="assistant"),
+        HostMessageQuote(source_item_id="pub:r1", text="world", role="assistant"),
     )
     assert not await valid_host_quote(
         writes,
         OriginPrincipal("user"),
         AGENT,
-        HostChatQuote(source_item_id="inbox:1", text="hello", role="assistant"),
+        HostMessageQuote(source_item_id="inbox:1", text="hello", role="assistant"),
     )
     assert not await valid_host_quote(
         writes,
         OriginPrincipal("user"),
         AGENT,
-        HostChatQuote(source_item_id="missing:1", text="x", role="user"),
+        HostMessageQuote(source_item_id="missing:1", text="x", role="user"),
+    )
+    # File quotes: workspace-relative paths without source_item_id pass boundary checks;
+    # traversals, absolute paths, home paths, URLs, and orphan `via` fail closed.
+    assert await valid_host_quote(
+        writes,
+        OriginPrincipal("user"),
+        AGENT,
+        HostFileQuote(kind="file", path="to_user.md", text="status"),
+    )
+    assert await valid_host_quote(
+        writes,
+        OriginPrincipal("user"),
+        AGENT,
+        HostFileQuote(kind="file", path="src/app.py", text="x = 1", line_range="L10-L12"),
+    )
+    for bad_path in ("../secret", "a/../../etc/passwd", "/etc/passwd", "~/secret", "file:///a"):
+        assert not await valid_host_quote(
+            writes,
+            OriginPrincipal("user"),
+            AGENT,
+            HostFileQuote(kind="file", path=bad_path, text="x"),
+        )
+    assert not await valid_host_quote(
+        writes,
+        OriginPrincipal("user"),
+        AGENT,
+        HostFileQuote(kind="file", path="docs/a.md", text="x", via=("index.md",)),
+    )
+    assert await valid_host_quote(
+        writes,
+        OriginPrincipal("user"),
+        AGENT,
+        HostFileQuote(
+            kind="file",
+            path="/opt/shared name.md",
+            text="linked",
+            source_item_id="pub:r1",
+            via=("index.md",),
+        ),
+    )
+    assert not await valid_host_quote(
+        writes,
+        OriginPrincipal("user"),
+        AGENT,
+        HostFileQuote(
+            kind="file", path="/opt/shared.md", text="linked", source_item_id="missing:1"
+        ),
     )

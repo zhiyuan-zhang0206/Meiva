@@ -155,7 +155,22 @@ export type CreateAgentResultWire = Schemas["CreateAgentResult"];
 
 export type CommandItem = Schemas["CommandItem"];
 
-export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, type QuoteWire, isHostQuote } from "./types-quote";
+export {
+  type ChatQuote,
+  type HostFileQuote,
+  type HostFileQuoteWire,
+  type HostMessageQuote,
+  type HostMessageQuoteWire,
+  type HostQuote,
+  type HostQuoteInput,
+  type Quote,
+  type QuoteWire,
+  fileQuoteLineParam,
+  isHostFileQuote,
+  isHostMessageQuote,
+  isHostQuote,
+  toHostQuoteInput,
+} from "./types-quote";
 
 export { MAX_LABEL_LENGTH, validateLabelDraft } from "./label";
 export { agentLivenessState, isAgentActive, isAgentWorking, withRunState, type AgentLivenessState, type AgentRunState } from "./liveness";

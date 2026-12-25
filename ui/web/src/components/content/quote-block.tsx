@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
-import type { ChatQuote } from "@/lib/contracts/types";
+import { isHostFileQuote, type ChatQuote } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 
@@ -38,7 +38,9 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
       stopContent();
     };
   }, [browser, expanded, quote.text]);
-  const source = `Quoted · ${quote.author}`;
+  const source = isHostFileQuote(quote)
+    ? `Quoted · ${quote.path}${quote.line_range ? `#${quote.line_range}` : ""}`
+    : `Quoted · ${quote.author}`;
   return (
     <div
       data-quote-exclude

@@ -57,10 +57,26 @@ Each resource is bounded by `settings.to_user.max_resource_bytes` (64 MiB by def
 The current transport buffers a bounded resource; it does not support ranges or large
 media streaming.
 Markdown stays capped by the configured `settings.to_user` limits — 1 MiB per
-document, 1024 local references and 16 linked-document hops by default. The
-response that serves those files returns HTML as an attachment under the passive
-CSP without script permission. The workspace viewer renders only Markdown, images
-and videos; HTML and HTM open as source code, and other binary files offer download.
+document, 1024 local references and 16 linked-document hops by default. The default response for those files returns HTML as an attachment under the
+passive CSP without script permission. Adding `preview=1` (used by the workspace
+viewer when no `#L...` line range is requested) serves `.html` / `.htm` inline
+inside an opaque `null`-origin sandboxed iframe (`sandbox allow-scripts
+allow-forms allow-popups allow-popups-to-escape-sandbox`, no `allow-same-origin`
+or `allow-top-navigation`, `connect-src 'none'`, `frame-ancestors 'self'`) with a
+distinct preview `ETag` and a streaming selection-bridge `<script>` appended
+after the file bytes. The bridge relays only rendered selection text and
+viewport coordinates via `postMessage`, and the parent validates `event.source
+=== iframe.contentWindow` strictly before showing the shared `Quote selection`
+popover. Downloads (`&download=1`) and non-HTML files serve raw unmodified bytes.
+The workspace viewer renders Markdown, sandboxed HTML previews, images, video,
+audio, PDF (the browser's viewer) and source code with line ranges; other binary
+files offer a download. Selecting rendered content in `to_user.md`, Markdown
+files, source code / plain text files (capturing `data-line-number` ranges and
+fenced code blocks for non-`text` languages), or sandboxed HTML previews opens
+the shared `Quote selection` popover (`components/quote/`) and attaches a
+structured file quote (`kind: "file"`) to the composer. Clicking a file quote in
+chat reopens that file (and highlights its line range) in the panel, or returns
+to the `to_user.md` tab for unlinked `to_user.md` quotes.
 Each file the viewer opens is a browser history entry, so Back and Forward move
 between viewed files ([panel navigation history](../navigation-history.md)).
 

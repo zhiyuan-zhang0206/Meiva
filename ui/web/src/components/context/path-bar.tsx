@@ -58,11 +58,13 @@ function FolderMenu({ start, onClose, workspace, scope, selected, choose }: {
   );
 }
 
+export const DOCUMENT_FILENAME = "to_user.md";
+
 export function FixedDocumentPath({ documentModifiedAt }: { documentModifiedAt: string | null | undefined }) {
   const now = useWallDate();
   return (
     <div data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
-      <span className={cn("px-0.5 text-foreground", FLEX_1)}>to_user.md</span>
+      <span className={cn("px-0.5 text-foreground", FLEX_1)}>{DOCUMENT_FILENAME}</span>
       {documentModifiedAt && (
         <span className="shrink-0 whitespace-nowrap pl-2 font-sans text-[10px]">
           {`Updated ${formatRelative(documentModifiedAt, now)}`}
@@ -140,7 +142,7 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
   const data = content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)
     ? undefined : content.data;
   const canonical = data?.path;
-  const writablePath = file?.path ?? "to_user.md";
+  const writablePath = file?.path ?? DOCUMENT_FILENAME;
   const inside = data?.root.kind === "workspace" && canonical !== undefined
     ? data.root.path ? canonical.slice(data.root.path.length + 1) : canonical
     : undefined;
