@@ -2,7 +2,7 @@
 # `meiva agents` — reading and messaging agents through the Node gateway, and the local Agent
 # Host's runtime verbs.
 #
-# `ls`, `timeline`, `send`, `label`, `questions` and `answer` are clients of this machine's Node
+# `ls`, `timeline`, `send`, `label`, `hide`, `unhide`, `nest`, `questions` and `answer` are clients of this machine's Node
 # gateway /api/agents surface, found from the local Node home's token (`node_connection`). `configure` talks to the local Agent Host
 # (`host_parsers`). Handlers lazy-import their implementation so parser building never loads
 # Settings (see ``meiva_meta_harness.cli.main`` module docstring).
@@ -32,7 +32,17 @@ def _integer_or_uuid(value: str) -> int | UUID:
     return agent
 
 
-_NODE_COMMANDS = {"ls", "send", "label", "nest", "timeline", "questions", "answer"}
+_NODE_COMMANDS = {
+    "ls",
+    "send",
+    "label",
+    "hide",
+    "unhide",
+    "nest",
+    "timeline",
+    "questions",
+    "answer",
+}
 # The `meiva agents` verbs that speak to the local Agent Host through its `--host-config`.
 _HOST_COMMANDS = {"configure", "transfer"}
 
@@ -175,6 +185,29 @@ def _add_label_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     parser.set_defaults(func=_h_node)
 
 
+def _add_visibility_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    for verb, summary in (
+        ("hide", "hide one or more agents from the user chat list"),
+        ("unhide", "show one or more hidden agents in the user chat list"),
+    ):
+        parser = sub.add_parser(verb, help=summary)
+        parser.add_argument(
+            "agent_ids",
+            nargs="+",
+            metavar="ID",
+            type=_integer_or_uuid,
+            help="agent alias or UUID",
+        )
+        parser.add_argument(
+            "--json",
+            action="store_true",
+            dest="as_json",
+            default=False,
+            help="print machine-readable JSON",
+        )
+        parser.set_defaults(func=_h_node)
+
+
 def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     listing = sub.add_parser("questions", help="one agent's open questions (meiva.ui.ask)")
     listing.add_argument("agent_id", type=_integer_or_uuid, help="agent alias or UUID")
@@ -212,8 +245,8 @@ def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPars
 def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_p = sub.add_parser(
         "agents",
-        help="read and message agents: ls / timeline / send / label / nest / questions / "
-        "answer / configure",
+        help="read and message agents: ls / timeline / send / label / hide / unhide / nest / "
+        "questions / answer / configure",
         allow_abbrev=False,
     )
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
@@ -222,6 +255,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_timeline_parser(agents_sub)
     _add_send_parser(agents_sub)
     _add_label_parser(agents_sub)
+    _add_visibility_parsers(agents_sub)
     _add_nest_parser(agents_sub)
     _add_questions_parsers(agents_sub)
 

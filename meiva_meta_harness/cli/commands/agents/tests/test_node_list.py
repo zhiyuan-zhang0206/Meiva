@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from uuid import UUID
 
 import httpx
 import pytest
@@ -11,10 +12,12 @@ from meiva_meta_harness.cli.commands.agents.node_client import (
     ListOptions,
     NestOptions,
     TimelineOptions,
+    VisibilityOptions,
     print_agents,
     print_timeline,
     set_label,
     set_nest,
+    set_visibility,
 )
 
 _CODEX_WORKER = "0198c1a0-0000-7000-8000-000000000002"
@@ -227,3 +230,77 @@ def test_ls_shows_the_settings_that_wait_for_the_end_of_the_turn(
     header, shown = out.splitlines()
     assert header.split("\t")[-1] == "after_turn" and shown.split("\t")[-1] == text
     assert err == ""
+
+
+def _chat_view_receipt(agent: str, *, hidden: bool) -> dict[str, object]:
+    return {
+        "agent": agent,
+        "chat_view": {
+            "hidden": hidden,
+            "unread": False,
+            "seen_seq": "0",
+            "manual_unread_revision": None,
+            "has_open_question": False,
+        },
+    }
+
+
+def test_hide_and_unhide_accept_aliases_and_uuids_and_emit_text_or_json(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    seen: list[tuple[str, object]] = []
+    replies = {
+        "/api/agents/9126/view": httpx.Response(
+            200, json=_chat_view_receipt(_CODEX_WORKER, hidden=True)
+        ),
+        f"/api/agents/{_NATIVE}/view": httpx.Response(
+            200, json=_chat_view_receipt(_NATIVE, hidden=True)
+        ),
+    }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return replies[request.url.path]
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    code = set_visibility(
+        client,
+        VisibilityOptions(agent_ids=[9126, UUID(_NATIVE)], as_json=False),
+        hidden=True,
+    )
+    assert code == 0
+    assert seen == [
+        ("/api/agents/9126/view", {"action": "set_chat_visibility", "hidden": True}),
+        (f"/api/agents/{_NATIVE}/view", {"action": "set_chat_visibility", "hidden": True}),
+    ]
+    assert capsys.readouterr().out.splitlines() == [
+        f"{_CODEX_WORKER}\thidden",
+        f"{_NATIVE}\thidden",
+    ]
+
+    replies["/api/agents/9126/view"] = httpx.Response(
+        200, json=_chat_view_receipt(_CODEX_WORKER, hidden=False)
+    )
+    code = set_visibility(client, VisibilityOptions(agent_ids=[9126], as_json=True), hidden=False)
+    assert code == 0
+    assert json.loads(capsys.readouterr().out) == [_chat_view_receipt(_CODEX_WORKER, hidden=False)]
+
+
+def test_hide_reports_partial_failures_and_exits_nonzero(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/agents/404/view":
+            return httpx.Response(404, json={"error": "no agent holds this number"})
+        return httpx.Response(200, json=_chat_view_receipt(_NATIVE, hidden=True))
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    code = set_visibility(
+        client,
+        VisibilityOptions(agent_ids=[404, UUID(_NATIVE)], as_json=True),
+        hidden=True,
+    )
+    out, err = capsys.readouterr()
+    assert code == 1
+    assert json.loads(out) == [_chat_view_receipt(_NATIVE, hidden=True)]
+    assert err == "meiva agents hide: 404: no agent holds this number\n"

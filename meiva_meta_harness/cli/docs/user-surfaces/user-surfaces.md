@@ -30,6 +30,12 @@
   roster shows the new label from the next read. The agent can update the same field with
   MCP `set_label(caller, label)`, where `caller` is its UUID. The last write wins. The label is
   at most 256 printable characters; the command prints `uuid / label` as the host stored it.
+- `meiva agents hide ID [ID ...] [--json]` / `meiva agents unhide ID [ID ...] [--json]` updates
+  one or more agents' user chat-list visibility through `POST /api/agents/{agent}/view`
+  (`set_chat_visibility`). Each `ID` is an agent alias or UUIDv7, resolved by the host. Text mode
+  prints `uuid / hidden` or `uuid / visible` per succeeded target; `--json` prints a JSON array of
+  `ChatViewReceipt` payloads on stdout. Failures are reported per target on stderr, remaining
+  targets are still processed, and the command exits 1 if any target fails.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   agent's runtime for subsequent turns (`--clear` restores the birth configuration). During a turn
   the change is saved, stderr says so, and it applies when the turn ends. It posts to

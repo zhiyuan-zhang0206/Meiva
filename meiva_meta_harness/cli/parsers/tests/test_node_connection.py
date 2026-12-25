@@ -107,3 +107,21 @@ def test_local_host_verbs_take_no_node_connection(tmp_path: Path) -> None:
     connection = node_connection(argv, {}, user_home=tmp_path)
     assert connection is not None
     assert connection[1] is None
+
+
+@pytest.mark.parametrize("verb", ["hide", "unhide"])
+def test_agents_visibility_verbs_parse_multiple_targets_and_json(verb: str, tmp_path: Path) -> None:
+    token = _token(tmp_path / "meiva.token")
+    _host_json(tmp_path)
+    target_uuid = "0198c1a0-0000-7000-8000-000000000001"
+    argv = ["agents", verb, "9126", target_uuid, "--json"]
+    connection = node_connection(argv, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path)
+    assert connection == (argv, LocalHostConnection(token, 8280))
+    assert connection is not None
+    args = parse_args(argv, node_connection=connection[1])
+    assert args.agents_cmd == verb
+    assert args.as_json is True
+    assert [str(item) for item in args.agent_ids] == ["9126", target_uuid]
+
+    with pytest.raises(SystemExit, match="2"):
+        _ = parse_args(["agents", verb], node_connection=connection[1])
