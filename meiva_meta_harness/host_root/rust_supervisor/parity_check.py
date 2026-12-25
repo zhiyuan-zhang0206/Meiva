@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
+from pydantic import TypeAdapter
 
 from base.api_contracts.host.root import (
     ROOT_ACTIVATE_PATH,
@@ -72,8 +73,8 @@ _ROLLBACK_PATH = "/root/v1/rollback"
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
-        host_port: tuple[str, int] = sock.getsockname()
-        return host_port[1]
+        _, port = TypeAdapter(tuple[str, int]).validate_python(sock.getsockname())
+        return port
 
 
 def _ensure_release_binary() -> Path:
@@ -451,7 +452,9 @@ def main() -> int:
             refused = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers=auth)
             _require("unsafe token mode should return 503", ok=refused.status_code == 503)
             _ = RootErrorReply.model_validate_json(refused.content)
-    sys.stdout.write("parity_check: all /root/v1/* Pydantic and RootControlClient checks passed\n")
+    _ = sys.stdout.write(
+        "parity_check: all /root/v1/* Pydantic and RootControlClient checks passed\n"
+    )
     return 0
 
 
