@@ -8,6 +8,7 @@ import shlex
 import stat
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -16,6 +17,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from base.api_contracts.conversation.live_chat import SetChatVisibility
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.host.agent_roster import (
     AgentRosterEnvelope,
@@ -33,7 +35,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import host_json_document
 from meiva_meta_harness.agent_host.moving.contracts import MOVE_PATH, MoveLine
-from meiva_meta_harness.browser_http.contracts.receipts import CompactQueuedReceipt, SendReceipt
+from meiva_meta_harness.browser_http.contracts.receipts import (
+    ChatViewReceipt,
+    CompactQueuedReceipt,
+    SendReceipt,
+)
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.host.host_bootstrap import (
     DEFAULT_HOST_PORT,
@@ -66,7 +72,9 @@ _SEND_RECEIPT: TypeAdapter[SendReceipt | CompactQueuedReceipt] = TypeAdapter(
 @dataclass(frozen=True)
 class _Connection:
     node_connection: LocalHostConnection
-    agents_cmd: Literal["ls", "timeline", "send", "label", "nest", "questions", "answer"]
+    agents_cmd: Literal[
+        "ls", "timeline", "send", "label", "hide", "unhide", "nest", "questions", "answer"
+    ]
 
 
 @dataclass(frozen=True)
@@ -86,6 +94,12 @@ class TimelineOptions:
 class LabelOptions:
     agent_id: int | UUID
     text: str
+
+
+@dataclass(frozen=True)
+class VisibilityOptions:
+    agent_ids: list[int | UUID]
+    as_json: bool = False
 
 
 @dataclass(frozen=True)
@@ -224,6 +238,63 @@ def set_label(client: httpx.Client, opts: LabelOptions) -> None:
         raise ValueError(f"label refused: {error.error or error.code}")
     reply = LabelResult.model_validate_json(response.raise_for_status().content)
     print(f"{reply.agent}\t{reply.label or '-'}")
+
+
+def _visibility_error(response: httpx.Response) -> str:
+    if response.status_code in {400, 403, 404, 409, 422}:
+        with suppress(ValidationError):
+            error = BrowserError.model_validate_json(response.content)
+            return error.error or error.code or _node_http_error(response)
+    return _node_http_error(response)
+
+
+def set_visibility(client: httpx.Client, opts: VisibilityOptions, *, hidden: bool) -> int:
+    verb = "hide" if hidden else "unhide"
+    payload = SetChatVisibility(action="set_chat_visibility", hidden=hidden).model_dump(mode="json")
+    results: list[dict[str, object]] = []
+    failed = False
+    for target in opts.agent_ids:
+        try:
+            response = client.post(f"{_AGENTS}/{target}/view", json=payload)
+            if response.status_code in {400, 403, 404, 409, 422}:
+                print(
+                    f"meiva agents {verb}: {target}: {_visibility_error(response)}",
+                    file=sys.stderr,
+                )
+                failed = True
+                continue
+            receipt = ChatViewReceipt.model_validate_json(response.raise_for_status().content)
+        except ValidationError as exc:
+            print(f"meiva agents {verb}: {target}: invalid host response: {exc}", file=sys.stderr)
+            failed = True
+            continue
+        except httpx.HTTPStatusError as exc:
+            print(
+                f"meiva agents {verb}: {target}: {_visibility_error(exc.response)}",
+                file=sys.stderr,
+            )
+            failed = True
+            continue
+        except httpx.TimeoutException:
+            print(
+                f"meiva agents {verb}: {target}: host did not answer in time "
+                f"({GATEWAY_TIMEOUT_S:g} s)",
+                file=sys.stderr,
+            )
+            failed = True
+            continue
+        except httpx.RequestError:
+            print(f"meiva agents {verb}: {target}: host is unreachable", file=sys.stderr)
+            failed = True
+            continue
+        if opts.as_json:
+            results.append(receipt.model_dump(mode="json"))
+        else:
+            state = "hidden" if receipt.chat_view.hidden else "visible"
+            print(f"{receipt.agent}\t{state}")
+    if opts.as_json:
+        print(json.dumps(results))
+    return 1 if failed else 0
 
 
 def _roster_uuid(client: httpx.Client, target: int | UUID) -> UUID:
@@ -436,25 +507,36 @@ def _node_http_error(response: httpx.Response) -> str:
     return status if reason is None else f"{status}: {reason}"
 
 
+def _dispatch_node_command(
+    client: httpx.Client, connection: _Connection, args: argparse.Namespace
+) -> int:
+    match connection.agents_cmd:
+        case "ls":
+            print_agents(client, options(args, ListOptions))
+        case "timeline":
+            print_timeline(client, options(args, TimelineOptions))
+        case "send":
+            _send(client, options(args, _SendOptions))
+        case "label":
+            set_label(client, options(args, LabelOptions))
+        case "hide":
+            return set_visibility(client, options(args, VisibilityOptions), hidden=True)
+        case "unhide":
+            return set_visibility(client, options(args, VisibilityOptions), hidden=False)
+        case "nest":
+            set_nest(client, options(args, NestOptions))
+        case "questions":
+            print_questions(client, options(args, QuestionsOptions))
+        case "answer":
+            return answer_questions(client, options(args, AnswerOptions))
+    return 0
+
+
 def run_node_command(args: argparse.Namespace) -> int:
     connection = options(args, _Connection)
     try:
         with open_node_gateway(connection.node_connection) as client:
-            match connection.agents_cmd:
-                case "ls":
-                    print_agents(client, options(args, ListOptions))
-                case "timeline":
-                    print_timeline(client, options(args, TimelineOptions))
-                case "send":
-                    _send(client, options(args, _SendOptions))
-                case "label":
-                    set_label(client, options(args, LabelOptions))
-                case "nest":
-                    set_nest(client, options(args, NestOptions))
-                case "questions":
-                    print_questions(client, options(args, QuestionsOptions))
-                case "answer":
-                    return answer_questions(client, options(args, AnswerOptions))
+            return _dispatch_node_command(client, connection, args)
     except ValidationError as exc:
         print(
             f"meiva agents: invalid host configuration or response: {exc}",
@@ -476,4 +558,3 @@ def run_node_command(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         print(f"meiva agents: {exc}", file=sys.stderr)
         return 1
-    return 0
