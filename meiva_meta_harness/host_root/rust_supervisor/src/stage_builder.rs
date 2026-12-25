@@ -210,6 +210,32 @@ fn parse_stage_output(stdout: &[u8]) -> Result<Vec<String>, String> {
     Ok(parsed.staged_bridges)
 }
 
+fn spawn_with_etxtbsy_retry(cmd: &mut Command, program: &Path) -> Result<Child, String> {
+    // On Linux, concurrent fork+exec from sibling threads can briefly retain an O_CLOEXEC
+    // writable fd to a newly written script and return ETXTBSY before the sibling exec closes it.
+    let mut last_err = None;
+    for attempt in 0..5 {
+        match cmd.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if err.raw_os_error() == Some(libc::ETXTBSY) && attempt < 4 => {
+                last_err = Some(err);
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => {
+                return Err(format!(
+                    "failed spawning stage subprocess {}: {err}",
+                    program.display()
+                ));
+            }
+        }
+    }
+    Err(format!(
+        "failed spawning stage subprocess {}: {}",
+        program.display(),
+        last_err.map_or_else(|| "text file busy".to_owned(), |e| e.to_string())
+    ))
+}
+
 impl StageBuilder for SubprocessStageBuilder {
     fn build(
         &self,
@@ -235,12 +261,7 @@ impl StageBuilder for SubprocessStageBuilder {
             .stderr(Stdio::piped())
             .process_group(0);
 
-        let mut child = cmd.spawn().map_err(|err| {
-            format!(
-                "failed spawning stage subprocess {}: {err}",
-                program.display()
-            )
-        })?;
+        let mut child = spawn_with_etxtbsy_retry(&mut cmd, &program)?;
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
         let stdout_reader =
