@@ -521,7 +521,7 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
     prompt = "fixture self restart"
     handoff_text = (
         "Harness switched from claude_code to antigravity because "
-        "the Agent requested a switch at turn end."
+        "the Agent requested a switch at turn end.\n\nFixture letter for the next harness."
     )
 
     async with _host(request.home, request.config, config.port) as client:
@@ -558,7 +558,8 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
         (transcript,) = (request.home / ".gemini/antigravity-cli/brain").glob(
             "*/.system_generated/logs/transcript_full.jsonl"
         )
-        assert "Fixture letter for the next harness." in transcript.read_text()
+        given = transcript.read_text().splitlines()[0]
+        assert given.count("Fixture letter for the next harness.") == 1
 
 
 async def test_an_exhausted_subscription_balance_does_not_change_delivery(

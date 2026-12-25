@@ -35,3 +35,12 @@ From the repository root, regenerate the file with
 compares the generated JSON byte for byte and validates both cases with the owner model.
 The [web transport test](../../../../ui/web/src/lib/transport/host/web-wire.test.ts)
 applies the running client's readers to the same cases.
+
+## Harness switch rows
+
+[harness_handoff_pages.json](harness_handoff_pages.json) holds the timeline page that a Host serves
+after a harness switch, with and without a letter to the successor. Regenerate it with
+`.venv/bin/python -m meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.test_handoff_rows`.
+The Python test runs the switch and compares the result byte for byte; the
+[web test](../../../../ui/web/src/app/live-conversation/timeline/harness-handoff.test.tsx) draws the
+same rows.

@@ -240,8 +240,8 @@ describe("detail-block duration display", () => {
           makeItem({
             item_id: "e1.sw",
             kind: "system_note",
-            source: "harness_switch",
-            payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
+            source: "harness_handoff",
+            payload: "Harness switched from antigravity to claude_code because the user requested a harness switch.",
             started_at: iso(-22 * 3_600_000),
             ended_at: iso(-22 * 3_600_000),
           }),

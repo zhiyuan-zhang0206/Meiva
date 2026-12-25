@@ -94,7 +94,7 @@ describe("the span of a work block", () => {
   it("leaves out standing context, a harness switch and an earlier failure", () => {
     const old = { started_at: iso(-3_600), ended_at: iso(-3_600), created_at: iso(-3_600) };
     expect(spans([
-      item("system_note", { ...old, show_timestamp: false }), item("system_note", { ...old, source: "harness_switch" }),
+      item("system_note", { ...old, show_timestamp: false }), item("system_note", { ...old, source: "harness_handoff" }),
       step(0, 4),
     ])).toEqual([[0, 4]]);
     expect(spans([item("system_note", { ...old, source: "status:failed", status: "failed" }), step(0, 4)])).toEqual([[0, 4]]);

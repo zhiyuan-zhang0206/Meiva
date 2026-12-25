@@ -22,16 +22,14 @@ describe("classifyMarker", () => {
     expect(classifyMarker(null, "error:boom")).toEqual({ kind: "error" });
   });
 
-  it("gives the harness switch block its own card", () => {
-    expect(classifyMarker("harness_switch", "Switched harness: meiva -> codex")).toEqual({
+  it("gives a harness switch its own card, also when the text names no harnesses", () => {
+    const text = "Harness switched from meiva to codex because the user requested a harness switch.";
+    expect(classifyMarker("harness_handoff", text)).toEqual({
       kind: "harness_switch",
       transition: { from: "meiva", to: "codex" },
     });
-    expect(
-      classifyMarker("harness_switch", "[Harness switched from 'antigravity' to 'claude_code' by yourself]\nreason"),
-    ).toEqual({ kind: "harness_switch", transition: { from: "antigravity", to: "claude_code" } });
-    expect(classifyMarker("harness_switch", "Switched harness")).toEqual({ kind: "harness_switch", transition: null });
-    expect(isSilentMarker("harness_switch", "cancelled")).toBe(false);
+    expect(classifyMarker("harness_handoff", "cancelled")).toEqual({ kind: "harness_switch", transition: null });
+    expect(isSilentMarker("harness_handoff", "cancelled")).toBe(false);
   });
 
   it("maps the Host's turn status sources to the interrupt and error cards", () => {

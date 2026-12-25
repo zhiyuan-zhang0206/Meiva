@@ -1,6 +1,7 @@
 exports = ["message-placement.ts", "timeline-cache.ts", "timeline-view-model.ts", "timeline.ts"]
 
 [uses]
+"harness-handoff.test.tsx" = ["timeline-view-model.ts", "timeline.ts"]
 "message-placement.test.ts" = ["message-placement.ts"]
 "timeline.test.ts" = ["timeline.ts", "timeline-view-model.ts"]
 "timeline.ts" = []

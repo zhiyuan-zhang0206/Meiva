@@ -9,7 +9,7 @@
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isEphemeralMarkerId } from "@/lib/fold";
 
-import { FAILURE_SOURCE, HARNESS_SWITCH_SOURCE } from "./marker-classify";
+import { FAILURE_SOURCE, HARNESS_HANDOFF_SOURCE } from "./marker-classify";
 import { parseServerTimestampMs } from "./reasoning-clock";
 
 export interface WorkSpan {
@@ -34,7 +34,7 @@ const overMs = (item: BackendTimelineItem): number | null =>
 function isTimed(item: BackendTimelineItem): boolean {
   if (isEphemeralMarkerId(item.item_id)) return false;
   return item.kind !== "system_note" ||
-    (item.show_timestamp && item.source !== HARNESS_SWITCH_SOURCE && item.source !== FAILURE_SOURCE);
+    (item.show_timestamp && item.source !== HARNESS_HANDOFF_SOURCE && item.source !== FAILURE_SOURCE);
 }
 
 const isMessage = (item: BackendTimelineItem): boolean =>

@@ -58,7 +58,7 @@ export function harnessSwitchBody(payload: string): string {
   if (parsed === null) return payload;
   const from = harnessDisplayName(parsed.from);
   const to = harnessDisplayName(parsed.to);
-  return `Switched harness: ${from} → ${to}${parsed.tail}${parsed.rest}`;
+  return `Harness switched from ${from} to ${to}${parsed.rest}`;
 }
 
 const MEMORY_META: MarkerVisual = { icon: NotebookText, title: "Memory" };
