@@ -339,6 +339,8 @@ class SqliteWritePool:
         self._lock = Lock()
         self._cond = Condition(self._lock)
         self._checked_out = 0
+        self._closing_slots = 0
+        self._closing_paths: dict[Path, int] = {}
         self._idle: OrderedDict[Path, _PooledWrite] = OrderedDict()
 
     @contextmanager
@@ -365,7 +367,7 @@ class SqliteWritePool:
                 if conn.in_transaction:
                     with suppress(sqlite3.Error):
                         _ = conn.execute("ROLLBACK")
-                conn.close()
+                self._close_active(database, conn)
                 raise
             if body_ok:
                 commit_ok = False
@@ -376,7 +378,7 @@ class SqliteWritePool:
                     if conn.in_transaction:
                         with suppress(sqlite3.Error):
                             _ = conn.execute("ROLLBACK")
-                    conn.close()
+                    self._close_active(database, conn)
                     raise
                 finally:
                     # Match `_write_transaction`: a COMMIT that raises may still have reached disk.
@@ -392,23 +394,58 @@ class SqliteWritePool:
             if not checked_in:
                 self._release_slot()
 
+    def _mark_closing_locked(self, path: Path) -> None:
+        self._closing_paths[path] = self._closing_paths.get(path, 0) + 1
+
+    def _finish_closing(self, paths: list[Path], *, release_slots: int = 0) -> None:
+        if not paths and not release_slots:
+            return
+        with self._cond:
+            for path in paths:
+                remaining = self._closing_paths[path] - 1
+                if remaining == 0:
+                    del self._closing_paths[path]
+                else:
+                    self._closing_paths[path] = remaining
+            self._closing_slots -= release_slots
+            self._cond.notify_all()
+
+    def _close_active(self, path: Path, conn: sqlite3.Connection) -> None:
+        with self._cond:
+            self._mark_closing_locked(path)
+        try:
+            conn.close()
+        finally:
+            self._finish_closing([path])
+
+    def _close_victims(
+        self, victims: list[tuple[Path, sqlite3.Connection]], *, release_slots: int = 0
+    ) -> None:
+        if not victims:
+            return
+        try:
+            for _, victim in victims:
+                with suppress(sqlite3.Error):
+                    victim.close()
+        finally:
+            self._finish_closing([path for path, _ in victims], release_slots=release_slots)
+
     def _checkout(
         self, database: Path, *, dev: int, ino: int, darwin: bool, timeout_s: float
     ) -> sqlite3.Connection:
-        stale: _PooledWrite | None = None
-        to_close: list[sqlite3.Connection] = []
+        victims: list[tuple[Path, sqlite3.Connection]] = []
         with self._cond:
-            while self._checked_out >= self._max_connections:
+            while (
+                database in self._closing_paths
+                or self._checked_out >= self._max_connections
+                or (
+                    database not in self._idle
+                    and not self._idle
+                    and self._checked_out + self._closing_slots >= self._max_connections
+                )
+            ):
                 _ = self._cond.wait()
             entry = self._idle.pop(database, None)
-            if entry is None:
-                # Reserve a slot and evict LRU idle handles before opening a replacement so
-                # total open FDs stay within `max_connections` even transiently.
-                while self._checked_out + len(self._idle) >= self._max_connections:
-                    _, evicted = self._idle.popitem(last=False)
-                    to_close.append(evicted.conn)
-            self._checked_out += 1
-        try:
             if entry is not None:
                 if (
                     entry.dev == dev
@@ -416,14 +453,25 @@ class SqliteWritePool:
                     and entry.darwin == darwin
                     and entry.timeout_s == timeout_s
                 ):
+                    self._checked_out += 1
                     return entry.conn
-                stale = entry
-            for victim in to_close:
-                with suppress(sqlite3.Error):
-                    victim.close()
-            if stale is not None:
-                with suppress(sqlite3.Error):
-                    stale.conn.close()
+                victims.append((database, entry.conn))
+                self._mark_closing_locked(database)
+            else:
+                # Reserve a slot and evict LRU idle handles before opening a replacement so
+                # total open FDs stay within `max_connections` even transiently.
+                while (
+                    self._checked_out + len(self._idle) + self._closing_slots
+                    >= self._max_connections
+                ):
+                    evicted_path, evicted = self._idle.popitem(last=False)
+                    victims.append((evicted_path, evicted.conn))
+                    self._mark_closing_locked(evicted_path)
+            self._checked_out += 1
+        try:
+            # Close evicted/stale handles before opening any replacement so SQLite's POSIX
+            # deferred-close (`pInode->pUnused`) cannot pin an old FD alongside a reopened inode.
+            self._close_victims(victims)
             conn = _open_write_connection(
                 database, darwin=darwin, timeout_s=timeout_s, check_same_thread=False
             )
@@ -431,7 +479,7 @@ class SqliteWritePool:
             try:
                 _ = conn.execute(f"PRAGMA cache_size={-self._cache_kib}")
             except BaseException:
-                conn.close()
+                self._close_active(database, conn)
                 raise
             return conn
         except BaseException:
@@ -441,38 +489,45 @@ class SqliteWritePool:
     def _release_slot(self) -> None:
         with self._cond:
             self._checked_out -= 1
-            self._cond.notify()
+            self._cond.notify_all()
 
     def _checkin(self, database: Path, entry: _PooledWrite) -> None:
-        to_close: list[sqlite3.Connection] = []
+        victims: list[tuple[Path, sqlite3.Connection]] = []
         with self._cond:
             replaced = self._idle.pop(database, None)
             if replaced is not None:
-                to_close.append(replaced.conn)
+                victims.append((database, replaced.conn))
+                self._mark_closing_locked(database)
             self._idle[database] = entry
             self._checked_out -= 1
-            while len(self._idle) + self._checked_out > self._max_connections:
-                _, evicted = self._idle.popitem(last=False)
-                to_close.append(evicted.conn)
-            self._cond.notify()
-        for conn in to_close:
-            with suppress(sqlite3.Error):
-                conn.close()
+            while len(self._idle) + self._checked_out + self._closing_slots > self._max_connections:
+                evicted_path, evicted = self._idle.popitem(last=False)
+                victims.append((evicted_path, evicted.conn))
+                self._mark_closing_locked(evicted_path)
+            self._closing_slots += len(victims)
+            if not victims:
+                self._cond.notify_all()
+        self._close_victims(victims, release_slots=len(victims))
 
     def evict(self, database: Path) -> None:
-        with self._lock:
+        victims: list[tuple[Path, sqlite3.Connection]] = []
+        with self._cond:
             entry = self._idle.pop(database, None)
-        if entry is not None:
-            with suppress(sqlite3.Error):
-                entry.conn.close()
+            if entry is not None:
+                victims.append((database, entry.conn))
+                self._mark_closing_locked(database)
+                self._closing_slots += 1
+        self._close_victims(victims, release_slots=len(victims))
 
     def close(self) -> None:
-        with self._lock:
-            entries = list(self._idle.values())
+        victims: list[tuple[Path, sqlite3.Connection]] = []
+        with self._cond:
+            for path, entry in self._idle.items():
+                victims.append((path, entry.conn))
+                self._mark_closing_locked(path)
             self._idle.clear()
-        for entry in entries:
-            with suppress(sqlite3.Error):
-                entry.conn.close()
+            self._closing_slots += len(victims)
+        self._close_victims(victims, release_slots=len(victims))
 
 
 @contextmanager

@@ -16,7 +16,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig, JsonRpcError
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
+from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe, turn_text
 from base.lm.system_note import context_window_key
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
@@ -63,7 +63,9 @@ def _row(kind: str, **payload: object) -> dict[str, object]:
 
 class _RolloutAppServer(FakeAppServer):
     def __init__(self, provider_home: Path, thread_id: str) -> None:
-        super().__init__(thread_id=thread_id)
+        # No real OS process backs the fake transport; otherwise HarnessProcessRecord captures
+        # and signals any live host process whose PID happens to match CODEX_PID.
+        super().__init__(thread_id=thread_id, pid=None)
         self.rollout = (
             provider_home
             / "sessions"
@@ -264,7 +266,6 @@ def _codex_delivery(
         settings=prompt_settings(None if decisions is None else write_credentials(root)),
     )
     probe = ScriptedProbe()
-    probe.alive.add(CODEX_PID)
     server.probe = probe
 
     def open_codex(config: HostHarnessConfig, clock: SessionClock) -> CodexSession:
@@ -458,7 +459,7 @@ async def test_codex_offers_a_skill_again_when_its_input_was_rejected(tmp_path: 
         turn_id, _key, _prompt = await server.wait_turn(1)
         decisions.score = _likes_review
         server.steer_error = JsonRpcError(-32600, "no active turn to steer")
-        _ = accept(writes, "Review this", InboxDelivery.STEER)
+        reviewed = accept(writes, "Review this", InboxDelivery.STEER)
         await wait_for(lambda: "turn/steer" in server.methods(), "Codex did not steer")
         await wait_for(
             lambda: len(delivery.running_inputs(AGENT)) == 1, "The steer did not return to pending"
@@ -467,6 +468,8 @@ async def test_codex_offers_a_skill_again_when_its_input_was_rejected(tmp_path: 
         turn_id, _key, prompt = await server.wait_turn(2)
         assert "Review this" in prompt and "meiva.skills.review" in prompt
         server.complete_turn(turn_id, "reviewed")
+        _ = await wait_turn(writes, reviewed, status=ProjectedTurnStatus.COMPLETED)
+        assert server.pid is None
     finally:
         stop.set()
         wake.set()
