@@ -1,0 +1,68 @@
+{
+  "letter": {
+    "active_turn_id": null,
+    "head_rev": "1",
+    "head_seq": "1",
+    "items": [
+      {
+        "body_state": "available",
+        "created_at": "2026-12-21T00:00:00Z",
+        "ended_at": null,
+        "inbox_id": 1,
+        "item_id": "inbox:1",
+        "kind": "system_note",
+        "meta": {
+          "delivery": "steer"
+        },
+        "note_harness": null,
+        "note_type": "platform_notice",
+        "parent_item_id": null,
+        "payload": "Harness switched from claude_code to codex because the Agent requested a switch at turn end.\n\n## Where things stand\n\nThe **parser** is done; the tests for `load_config` still fail.\n\n1. Fix the default port.\n2. Run the suite again.\n\nHarness switched from here to there because this line is part of the letter.",
+        "rev": "1",
+        "seq": "1",
+        "show_timestamp": true,
+        "source": "harness_handoff",
+        "started_at": null,
+        "status": "pending",
+        "turn_id": null
+      }
+    ],
+    "next_after_seq": null,
+    "next_before_seq": null,
+    "run_status": "idle",
+    "server_now": "2026-12-21T00:00:00Z"
+  },
+  "no_letter": {
+    "active_turn_id": null,
+    "head_rev": "1",
+    "head_seq": "1",
+    "items": [
+      {
+        "body_state": "available",
+        "created_at": "2026-12-21T00:00:00Z",
+        "ended_at": null,
+        "inbox_id": 1,
+        "item_id": "inbox:1",
+        "kind": "system_note",
+        "meta": {
+          "delivery": "steer"
+        },
+        "note_harness": null,
+        "note_type": "platform_notice",
+        "parent_item_id": null,
+        "payload": "Harness switched from claude_code to codex because the user requested a harness switch.",
+        "rev": "1",
+        "seq": "1",
+        "show_timestamp": true,
+        "source": "harness_handoff",
+        "started_at": null,
+        "status": "pending",
+        "turn_id": null
+      }
+    ],
+    "next_after_seq": null,
+    "next_before_seq": null,
+    "run_status": "idle",
+    "server_now": "2026-12-21T00:00:00Z"
+  }
+}

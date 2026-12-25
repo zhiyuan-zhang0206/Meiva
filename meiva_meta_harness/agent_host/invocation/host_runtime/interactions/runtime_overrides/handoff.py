@@ -18,7 +18,6 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.host.boundary.untyped import object_of
-from base.lm.system_note import wrap_system_note
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
@@ -184,6 +183,16 @@ def _recent_exchanges(
     return tuple(reversed(exchanges)), unreadable
 
 
+def _shown_handoff(facts: HandoffFacts) -> str:
+    """What the timeline shows of the switch; the harness reads the notes in the payload instead.
+
+    `parseHarnessSwitch` in the web UI reads the first line."""
+    switch = (
+        f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."
+    )
+    return switch if facts.letter is None else f"{switch}\n\n{facts.letter}"
+
+
 async def prepare_handoff(
     reader: ProjectionReader,
     agent: UUID,
@@ -203,9 +212,7 @@ async def prepare_handoff(
         OriginPrincipal("system"),
         OperationKey(f"harness-switch:{revision}"),
         InboxKind.HARNESS_HANDOFF,
-        wrap_system_note(
-            f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."
-        ),
+        _shown_handoff(facts),
         _PAYLOAD.dump_json({"notes": notes}).decode(),
     )
 

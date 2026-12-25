@@ -4,7 +4,8 @@ export type NoteTag = (typeof NOTE_TAGS)[number];
 
 const NOTE_TAG_SET: ReadonlySet<string> = new Set(NOTE_TAGS);
 const ARCHIVED_TASK_NOTE = "task";
-export const HARNESS_SWITCH_SOURCE = "harness_switch";
+// Written by the Host when an Agent changes harness (runtime_overrides/handoff.py).
+export const HARNESS_HANDOFF_SOURCE = "harness_handoff";
 // Written by the Host when a turn fails, when the Agent is not started again, and when something is
 // missing here (turn_rows.py, stop_note.py, refusal_note.py, timeline_display.py).
 export const FAILURE_SOURCE = "status:failed";
@@ -42,24 +43,16 @@ export interface HarnessSwitch {
 }
 
 export interface ParsedHarnessSwitch extends HarnessSwitch {
-  readonly tail: string;
+  /** Why it switched, and the letter to the successor when there is one. */
   readonly rest: string;
 }
 
-const SWITCH_LINE = /^Switched harness: (\S+) -> (\S+)(.*)$/u;
-const SWITCH_NOTE_LINE = /^\[Harness switched from '([^']+)' to '([^']+)'(.*)\]$/u;
+const SWITCH_LINE = /^Harness switched from (\S+) to (\S+)(?= because )/u;
 
 export function parseHarnessSwitch(payload: string): ParsedHarnessSwitch | null {
-  const lineEnd = payload.indexOf("\n");
-  const first = lineEnd === -1 ? payload : payload.slice(0, lineEnd);
-  const match = SWITCH_LINE.exec(first) ?? SWITCH_NOTE_LINE.exec(first);
+  const match = SWITCH_LINE.exec(payload);
   if (!match) return null;
-  return {
-    from: match[1],
-    to: match[2],
-    tail: match[3],
-    rest: lineEnd === -1 ? "" : payload.slice(lineEnd),
-  };
+  return { from: match[1], to: match[2], rest: payload.slice(match[0].length) };
 }
 
 export type MarkerClass =
@@ -81,7 +74,7 @@ export function classifyMarker(source: string | null, payload?: string): MarkerC
   if (source === "background_task" || source === "task-notification") {
     return { kind: "background_task" };
   }
-  if (source === HARNESS_SWITCH_SOURCE) {
+  if (source === HARNESS_HANDOFF_SOURCE) {
     const parsed = parseHarnessSwitch(payload ?? "");
     return {
       kind: "harness_switch",
@@ -127,7 +120,7 @@ export function isSilentMarker(source: string | null, payload: string): boolean 
   if (source === NOW_SHOWN_SOURCE) return true;
   if (
     source === ARCHIVED_TASK_NOTE ||
-    source === HARNESS_SWITCH_SOURCE ||
+    source === HARNESS_HANDOFF_SOURCE ||
     (source !== null && isNoteTag(source))
   ) {
     return false;

@@ -203,7 +203,8 @@ turn ends, before it takes the next input. It survives a Host restart.
   letter. A request for the harness that runs now drops the switch.
 - The reply of `configure` carries it as `pending_runtime`, and so do the roster row and the
   `after_turn` column of `meiva agents ls`.
-- The handoff note is written when the switch happens, so it describes the finished turn.
+- The handoff note is written when the switch happens, so it describes the finished turn. The
+  timeline shows the reason and the letter; the harness reads the letter once, with its first input.
 - If the change is refused when the turn has ended, for example because the other CLI was logged out,
   it is over: the Agent works on with its present settings and a system notice, which the timeline
   shows, says why. The notice opens a turn only after a self-restart, whose Agent has stopped

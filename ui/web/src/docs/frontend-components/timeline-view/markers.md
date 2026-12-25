@@ -52,17 +52,18 @@ notice that the timeline refused
 is shown, the note gets the source `now_shown`, and `isSilentMarker` hides it. The row itself stays,
 because the change feed cannot tell a client to drop one.
 
-The source `harness_switch` marks a harness epoch's start. It is
-classified by source before the `NoteTag` check, so it renders whether or not the
-generated vocabulary lists it, as a `Harness switch` (`ArrowLeftRight`) card.
-`parseHarnessSwitch`
-reads the two harnesses from a first line `Switched harness: a -> b` (or from the
-`[Harness switched from 'a' to 'b' ...]` note shape), and the collapsed title becomes
-`Harness switch · A → B` with each harness shown by its display name
-(`lib/harness/harness.ts:harnessDisplayName`; an unknown value is shown as it is). The
-expanded body rewrites that first line the same way (`harnessSwitchBody`) and keeps the
-rest. A payload that names no harnesses keeps the plain `Harness switch` title and its
-own text. It is an ordinary work-level row: it folds into the surrounding Work Block beside
+The Host writes a row with the source `harness_handoff` when an Agent changes harness
+(`meiva_meta_harness/agent_host/invocation/host_runtime/interactions/runtime_overrides/handoff.py`).
+It is classified by source and renders as a `Harness switch` (`ArrowLeftRight`) card. The text is
+`Harness switched from a to b because <reason>.`, followed by a blank line and the predecessor's
+letter when there is one. `parseHarnessSwitch` reads the two harnesses from the first line, and the
+collapsed title becomes `Harness switch · A → B` with each harness shown by its display name
+(`lib/harness/harness.ts:harnessDisplayName`; an unknown value is shown as it is). The expanded
+body shows the reason with the same names (`harnessSwitchBody`), then the whole letter as Markdown.
+A text that names no harnesses keeps the plain `Harness switch` title and is shown as it is.
+Tests on both sides share the rows in
+[harness_handoff_pages.json](../../../../../../base/api_contracts/tests/fixtures/harness_handoff_pages.json).
+It is an ordinary work-level row: it folds into the surrounding Work Block beside
 thinking and tool rows, starts collapsed, and adds no divider and no primary message:
 a switch draws no boundary. It is a wake marker for active-time summaries, so the idle gap between the
 two sessions is not counted as work: `work-span.ts` treats it as standing context, so it never
