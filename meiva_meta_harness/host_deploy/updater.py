@@ -58,7 +58,7 @@ from .fs_ops import (
 )
 from .host_check import AnsweringHost, SettingsRead, answering_host, require_updated
 from .host_units import HostUnits, remove_replaced
-from .installed import InstalledServices
+from .internal.installed import InstalledServices
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,

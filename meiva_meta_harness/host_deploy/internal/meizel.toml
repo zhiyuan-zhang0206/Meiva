@@ -1,0 +1,11 @@
+exports = ["__init__.py", "deploy_inputs.py", "deploy_prune.py", "installed.py", "shared_pools.py"]
+
+[uses]
+"deploy_prune.py" = ["shared_pools.py"]
+"shared_pools.py" = ["deploy_inputs.py"]
+
+[purity]
+"__init__.py" = "strict"
+
+[roots]
+"shared_pools.py" = { kinds = ["environ", "pid", "platform"], why = "pool builds run uv and pnpm under the process environment, stage into pid-unique temp dirs before an atomic rename, and clone .next with copy-on-write on Darwin" }

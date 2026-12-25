@@ -23,7 +23,7 @@ from .beside_core import BesideCore
 from .config import rule
 from .contracts import HostLayout
 from .fs_ops import write_bytes_atomic
-from .installed import (
+from .internal.installed import (
     Definition,
     InstalledService,
     InstalledServices,
