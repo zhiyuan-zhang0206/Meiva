@@ -1,0 +1,370 @@
+//! Bootstrap configuration loading, bearer-token reading, and release record parsing.
+
+use std::fs::{self, OpenOptions};
+use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::fs_ops::resolve_path;
+use crate::wire::{
+    validate_node_name, ReleaseRecord, DEFAULT_BROWSER_PORT, DEFAULT_KEEP_RELEASES,
+    DEFAULT_MIN_FREE_MB, DEFAULT_ROOT_PORT, DEFAULT_WEB_PORT, RELEASE_RECORD,
+};
+
+const MAX_TOKEN_BYTES: usize = 1024;
+const MEIVA_TOKEN_FILE_NAME: &str = "meiva.token";
+
+#[derive(Debug, Clone)]
+pub struct RootConfig {
+    pub node: String,
+    pub host_home: PathBuf,
+    pub user_home: PathBuf,
+    pub meiva_home: PathBuf,
+    pub config_path: PathBuf,
+    pub agents_dir: PathBuf,
+    pub local_port: u16,
+    pub browser_port: u16,
+    pub web_port: u16,
+    pub bind_host: String,
+    pub root_port: u16,
+    pub host_label: String,
+    pub web_label: Option<String>,
+    pub keep_releases: usize,
+    pub min_free_mb: u64,
+    pub python_bin: PathBuf,
+    pub meiva_harness_executable: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawHostJson {
+    node: String,
+    port: u16,
+    #[serde(default)]
+    peer: Option<RawPeerConfig>,
+    #[serde(default)]
+    deploy: Option<RawDeployConfig>,
+    #[serde(default)]
+    meiva_harness_executable: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawPeerConfig {
+    #[serde(default = "default_loopback")]
+    host: String,
+    port: u16,
+    #[serde(default)]
+    protected_peer_network: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawDeployConfig {
+    python_bin: PathBuf,
+    host_label: String,
+    #[serde(default)]
+    web_label: Option<String>,
+    #[serde(default = "default_browser_port")]
+    browser_port: u16,
+    #[serde(default = "default_web_port")]
+    web_port: u16,
+    #[serde(default = "default_root_port")]
+    root_port: u16,
+    #[serde(default = "default_keep_releases")]
+    keep_releases: usize,
+    #[serde(default = "default_min_free_mb")]
+    min_free_mb: u64,
+    #[serde(default)]
+    meiva_home: Option<PathBuf>,
+}
+
+fn default_loopback() -> String {
+    "127.0.0.1".to_owned()
+}
+
+const fn default_browser_port() -> u16 {
+    DEFAULT_BROWSER_PORT
+}
+
+const fn default_web_port() -> u16 {
+    DEFAULT_WEB_PORT
+}
+
+const fn default_root_port() -> u16 {
+    DEFAULT_ROOT_PORT
+}
+
+const fn default_keep_releases() -> usize {
+    DEFAULT_KEEP_RELEASES
+}
+
+const fn default_min_free_mb() -> u64 {
+    DEFAULT_MIN_FREE_MB
+}
+
+pub fn default_agents_dir(user_home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        user_home.join("Library").join("LaunchAgents")
+    } else {
+        user_home.join(".config").join("systemd").join("user")
+    }
+}
+
+/// Resolve `host_home` from explicit flag, `MEIVA_NODE_HOME`, or `<user_home>/.meiva/host`.
+pub fn resolve_host_home(
+    explicit: Option<PathBuf>,
+    env_value: Option<&str>,
+    user_home: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        return Ok(resolve_path(&path));
+    }
+    if let Some(raw) = env_value {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
+                user_home.join(rest)
+            } else if trimmed == "~" {
+                user_home.to_path_buf()
+            } else {
+                PathBuf::from(trimmed)
+            };
+            if !expanded.is_absolute() {
+                return Err(format!(
+                    "MEIVA_NODE_HOME must be an absolute path, got {trimmed:?}"
+                ));
+            }
+            return Ok(resolve_path(&expanded));
+        }
+    }
+    Ok(resolve_path(&user_home.join(".meiva").join("host")))
+}
+
+fn parse_cidr(raw: &str) -> Result<(IpAddr, u8), String> {
+    let (addr_s, prefix_s) = raw
+        .split_once('/')
+        .ok_or_else(|| format!("Invalid CIDR network: {raw:?}"))?;
+    let addr: IpAddr = addr_s
+        .parse()
+        .map_err(|_| format!("Invalid CIDR address: {raw:?}"))?;
+    let prefix: u8 = prefix_s
+        .parse()
+        .map_err(|_| format!("Invalid CIDR prefix: {raw:?}"))?;
+    let max_bits = match addr {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    };
+    if prefix > max_bits {
+        return Err(format!("CIDR prefix out of range: {raw:?}"));
+    }
+    Ok((addr, prefix))
+}
+
+fn ip_in_cidr(addr: IpAddr, net: IpAddr, prefix: u8) -> bool {
+    match (addr, net) {
+        (IpAddr::V4(a), IpAddr::V4(n)) => {
+            if prefix == 0 {
+                return true;
+            }
+            let mask = u32::MAX << (32 - prefix);
+            (u32::from(a) & mask) == (u32::from(n) & mask)
+        }
+        (IpAddr::V6(a), IpAddr::V6(n)) => {
+            if prefix == 0 {
+                return true;
+            }
+            let mask = u128::MAX << (128 - prefix);
+            (u128::from(a) & mask) == (u128::from(n) & mask)
+        }
+        _ => false,
+    }
+}
+
+fn is_global_v4(addr: Ipv4Addr) -> bool {
+    !(addr.is_private()
+        || addr.is_loopback()
+        || addr.is_link_local()
+        || addr.is_broadcast()
+        || addr.is_documentation()
+        || addr.is_unspecified()
+        || addr.is_multicast()
+        || matches!(addr.octets(), [100, 64..=127, _, _]))
+}
+
+fn is_global_v6(addr: Ipv6Addr) -> bool {
+    let seg0 = addr.segments()[0];
+    let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+    let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+    !(addr.is_loopback()
+        || addr.is_unspecified()
+        || addr.is_multicast()
+        || is_unique_local
+        || is_link_local)
+}
+
+/// Validate plaintext peer bind host matching `meiva_meta_harness/fleet/config.py`.
+pub fn validate_peer_bind(host: &str, protected_network: Option<&str>) -> Result<IpAddr, String> {
+    let addr: IpAddr = host
+        .parse()
+        .map_err(|_| format!("Invalid peer.host IP address: {host:?}"))?;
+    if addr.is_loopback() {
+        return Ok(addr);
+    }
+    let Some(net_raw) = protected_network else {
+        return Err(
+            "Plaintext peer listener must bind to loopback or its protected peer network"
+                .to_owned(),
+        );
+    };
+    let (net_addr, prefix) = parse_cidr(net_raw)?;
+    let is_global = match addr {
+        IpAddr::V4(v4) => is_global_v4(v4),
+        IpAddr::V6(v6) => is_global_v6(v6),
+    };
+    if !ip_in_cidr(addr, net_addr, prefix)
+        || is_global
+        || addr.is_multicast()
+        || addr.is_unspecified()
+    {
+        return Err(
+            "Plaintext peer listener must bind to loopback or its protected peer network"
+                .to_owned(),
+        );
+    }
+    Ok(addr)
+}
+
+/// Load `RootConfig` from `<host_home>/host.json` with optional `agents_dir` override.
+pub fn load_root_config(
+    host_home: &Path,
+    user_home: &Path,
+    agents_dir_override: Option<PathBuf>,
+) -> Result<RootConfig, String> {
+    let resolved_host = resolve_path(host_home);
+    let resolved_user = resolve_path(user_home);
+    let config_path = resolved_host.join("host.json");
+    if !config_path.is_file() {
+        return Err(format!(
+            "Host config does not exist: {}",
+            config_path.display()
+        ));
+    }
+    let raw_text = fs::read_to_string(&config_path)
+        .map_err(|err| format!("Failed reading {}: {err}", config_path.display()))?;
+    let parsed: RawHostJson = serde_json::from_str(&raw_text)
+        .map_err(|err| format!("Invalid {}: {err}", config_path.display()))?;
+    let node = validate_node_name(&parsed.node)?;
+    let deploy = parsed
+        .deploy
+        .ok_or_else(|| format!("{} has no deploy section", config_path.display()))?;
+    if deploy.host_label.is_empty() {
+        return Err("deploy.host_label must be non-empty".to_owned());
+    }
+    if deploy.keep_releases < 1 || deploy.keep_releases > 20 {
+        return Err(format!(
+            "deploy.keep_releases must be in 1..=20, got {}",
+            deploy.keep_releases
+        ));
+    }
+    if deploy.min_free_mb < 128 {
+        return Err(format!(
+            "deploy.min_free_mb must be >= 128, got {}",
+            deploy.min_free_mb
+        ));
+    }
+    for (name, port) in [
+        ("local port", parsed.port),
+        ("browser_port", deploy.browser_port),
+        ("web_port", deploy.web_port),
+    ] {
+        if deploy.root_port == port {
+            return Err(format!(
+                "deploy.root_port ({port}) must be distinct from {name}"
+            ));
+        }
+    }
+    let bind_host = match &parsed.peer {
+        None => "127.0.0.1".to_owned(),
+        Some(peer) => {
+            if deploy.root_port == peer.port {
+                return Err(format!(
+                    "deploy.root_port ({}) must be distinct from peer.port",
+                    deploy.root_port
+                ));
+            }
+            if peer.port == parsed.port {
+                return Err("local and peer listeners must have distinct ports".to_owned());
+            }
+            let _ = validate_peer_bind(&peer.host, peer.protected_peer_network.as_deref())?;
+            peer.host.clone()
+        }
+    };
+    let meiva_home = deploy
+        .meiva_home
+        .map_or_else(|| resolved_user.join(".meiva"), |p| resolve_path(&p));
+    let agents_dir = agents_dir_override.unwrap_or_else(|| default_agents_dir(&resolved_user));
+    Ok(RootConfig {
+        node,
+        host_home: resolved_host,
+        user_home: resolved_user,
+        meiva_home,
+        config_path,
+        agents_dir,
+        local_port: parsed.port,
+        browser_port: deploy.browser_port,
+        web_port: deploy.web_port,
+        bind_host,
+        root_port: deploy.root_port,
+        host_label: deploy.host_label,
+        web_label: deploy.web_label,
+        keep_releases: deploy.keep_releases,
+        min_free_mb: deploy.min_free_mb,
+        python_bin: deploy.python_bin,
+        meiva_harness_executable: parsed.meiva_harness_executable,
+    })
+}
+
+/// Strictly read `<host_home>/meiva.token` without following symlinks.
+///
+/// Returns `None` if missing, a symlink, non-regular, group/world accessible, oversized,
+/// non-ASCII, empty, or containing internal whitespace.
+pub fn read_bearer_token(host_home: &Path) -> Option<String> {
+    let token_path = host_home.join(MEIVA_TOKEN_FILE_NAME);
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(token_path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || (meta.mode() & 0o077) != 0 {
+        return None;
+    }
+    let mut buf = Vec::new();
+    let mut limited = (&mut file).take((MAX_TOKEN_BYTES + 1) as u64);
+    limited.read_to_end(&mut buf).ok()?;
+    if buf.len() > MAX_TOKEN_BYTES {
+        return None;
+    }
+    if !buf.is_ascii() {
+        return None;
+    }
+    let text = std::str::from_utf8(&buf).ok()?.trim();
+    if text.is_empty() || text.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
+/// Read and validate `<release_dir>/.meiva-release.json`.
+///
+/// Returns `Ok(None)` when the record file does not exist and `Err` when it exists but is invalid.
+pub fn read_release_record(release_dir: &Path) -> Result<Option<ReleaseRecord>, String> {
+    let path = release_dir.join(RELEASE_RECORD);
+    let raw = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    ReleaseRecord::parse_strict(&raw, &path.display().to_string()).map(Some)
+}
