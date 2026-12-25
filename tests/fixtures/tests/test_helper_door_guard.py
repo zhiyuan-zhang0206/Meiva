@@ -2,6 +2,8 @@
 # The real door is inspected without calling it. A pure Python fixture door proves collection,
 # native admission, failure recovery and repeated-session cleanup without native effects.
 
+from pathlib import Path
+
 import pytest
 
 _CONFTEST = """
@@ -161,3 +163,275 @@ def test_collection_and_test_lifecycle_admit_only_explicit_native_proofs(
     result.assert_outcomes(passed=6, failed=1, errors=1, skipped=1)
     assert "deliberate-setup-failure" in result.stdout.str()
     assert "deliberate-call-failure" in result.stdout.str()
+
+
+def test_find_spec_handles_pytest_package_dir_argument(
+    pytester: pytest.Pytester,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    _ = pytester.makeconftest(_CONFTEST)
+    _ = pytester.makepyfile(
+        test_find_spec=f"""
+import importlib.util
+from inspect import unwrap
+from pathlib import Path
+
+import pytest
+
+from tests.fixtures.guards import HelperDoorGuard
+
+REPO_ROOT = Path({str(repo_root)!r})
+
+
+def test_wraps_package_when_pytest_passes_package_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    package_dir = tmp_path / "pkg" / "sub" / "fake_door"
+    package_dir.mkdir(parents=True)
+    init_file = package_dir / "__init__.py"
+    init_file.write_text("def converge() -> str:\\n    return 'real'\\n", encoding="utf-8")
+
+    guard = HelperDoorGuard("pkg.sub.fake_door")
+    try:
+        spec = guard.find_spec("pkg.sub.fake_door", [str(package_dir)])
+        assert spec is not None
+        assert spec.loader is not None
+        assert spec.origin == str(init_file)
+
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, "pkg.sub.fake_door", module)
+        spec.loader.exec_module(module)
+        assert module.converge is not unwrap(module.converge)
+        with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
+            module.converge()
+    finally:
+        guard.close()
+
+
+def test_wraps_real_door_path_without_executing_it() -> None:
+    package_dir = REPO_ROOT / "meiva_meta_harness" / "desktop" / "permissions_helper"
+    door_name = "meiva_meta_harness.desktop.permissions_helper"
+
+    guard = HelperDoorGuard(door_name)
+    try:
+        spec = guard.find_spec(door_name, [str(package_dir)])
+        assert spec is not None
+        assert spec.loader is not None
+        assert spec.origin == str(package_dir / "__init__.py")
+        assert type(spec.loader).__module__ == "tests.fixtures.guards"
+    finally:
+        guard.close()
+
+
+def test_ignores_unrelated_sibling_module_on_parent_retry(tmp_path: Path) -> None:
+    parent_dir = tmp_path / "other"
+    decoy_dir = parent_dir / "fake_door"
+    decoy_dir.mkdir(parents=True)
+    sibling = parent_dir / "fake_door.py"
+    sibling.write_text("def converge() -> str:\\n    return 'sibling'\\n", encoding="utf-8")
+    wrong_name_dir = parent_dir / "not_fake_door"
+    wrong_name_dir.mkdir()
+
+    guard = HelperDoorGuard("other.fake_door")
+    try:
+        assert guard.find_spec("other.fake_door", [str(decoy_dir)]) is None
+        assert guard.find_spec("other.fake_door", [str(wrong_name_dir)]) is None
+    finally:
+        guard.close()
+"""
+    )
+
+    result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
+
+    result.assert_outcomes(passed=3)
+
+
+def test_pytest_parent_package_conftest_load_stays_guarded(
+    pytester: pytest.Pytester,
+) -> None:
+    _ = pytester.makeconftest(
+        _CONFTEST
+        + """
+def pytest_configure(config):
+    from tests.fixtures.guards import HelperDoorGuard
+    config.pluginmanager.register(
+        HelperDoorGuard("sample_pkg.sample_door"),
+        "sample-door-guard",
+    )
+"""
+    )
+    pkg_dir = pytester.path / "sample_pkg"
+    door_dir = pkg_dir / "sample_door"
+    tests_dir = door_dir / "tests"
+    tests_dir.mkdir(parents=True)
+    _ = (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    _ = (door_dir / "__init__.py").write_text(
+        "def converge() -> str:\n    return 'real'\n",
+        encoding="utf-8",
+    )
+    _ = (tests_dir / "conftest.py").write_text("", encoding="utf-8")
+    _ = (tests_dir / "test_door.py").write_text(
+        """
+from inspect import unwrap
+import pytest
+
+def test_door_loaded_via_parent_package_is_guarded():
+    from sample_pkg import sample_door
+    assert sample_door.converge is not unwrap(sample_door.converge)
+    with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
+        sample_door.converge()
+""",
+        encoding="utf-8",
+    )
+
+    result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
+
+    result.assert_outcomes(passed=1)
+
+
+def test_setup_fails_loudly_when_door_bypasses_guard(
+    pytester: pytest.Pytester,
+) -> None:
+    _ = pytester.makeconftest(
+        _CONFTEST
+        + """
+def pytest_configure(config):
+    from tests.fixtures.guards import HelperDoorGuard
+    config.pluginmanager.register(HelperDoorGuard("bypass_door"), "bypass-door-guard")
+"""
+    )
+    door_file = pytester.path / "bypass_door.py"
+    _ = door_file.write_text("def converge() -> str:\n    return 'real'\n", encoding="utf-8")
+    _ = pytester.makepyfile(
+        test_bypass="""
+import importlib.util
+from pathlib import Path
+import sys
+
+spec = importlib.util.spec_from_file_location(
+    "bypass_door",
+    str(Path(__file__).resolve().with_name("bypass_door.py")),
+)
+assert spec is not None and spec.loader is not None
+mod = importlib.util.module_from_spec(spec)
+sys.modules["bypass_door"] = mod
+spec.loader.exec_module(mod)
+
+def test_should_error_in_setup():
+    pass
+"""
+    )
+
+    result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
+
+    result.assert_outcomes(errors=1)
+    assert "HelperDoorGuard bypassed" in result.stdout.str()
+
+
+def test_reload_keeps_door_guarded(
+    pytester: pytest.Pytester,
+) -> None:
+    _ = pytester.makeconftest(
+        _CONFTEST
+        + """
+def pytest_configure(config):
+    from tests.fixtures.guards import HelperDoorGuard
+    config.pluginmanager.register(HelperDoorGuard("reload_door"), "reload-door-guard")
+"""
+    )
+    reload_file = pytester.path / "reload_door.py"
+    _ = reload_file.write_text("def converge() -> str:\n    return 'real'\n", encoding="utf-8")
+    _ = pytester.makepyfile(
+        test_reload="""
+import importlib
+from inspect import unwrap
+import pytest
+import reload_door
+
+def test_00_reload_door():
+    reloaded = importlib.reload(reload_door)
+    assert reloaded.converge is not unwrap(reloaded.converge)
+    with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
+        reloaded.converge()
+
+def test_10_next_test_stays_guarded():
+    with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
+        reload_door.converge()
+"""
+    )
+
+    result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
+
+    result.assert_outcomes(passed=2)
+
+
+def test_setup_fails_loudly_when_unwrapped_callable_is_restored(
+    pytester: pytest.Pytester,
+) -> None:
+    _ = pytester.makeconftest(
+        _CONFTEST
+        + """
+def pytest_configure(config):
+    from tests.fixtures.guards import HelperDoorGuard
+    config.pluginmanager.register(HelperDoorGuard("unwrapped_door"), "unwrapped-door-guard")
+"""
+    )
+    door_file = pytester.path / "unwrapped_door.py"
+    _ = door_file.write_text("def converge() -> str:\n    return 'real'\n", encoding="utf-8")
+    _ = pytester.makepyfile(
+        test_unwrapped="""
+from inspect import unwrap
+import unwrapped_door
+
+unwrapped_door.converge = unwrap(unwrapped_door.converge)
+
+def test_should_error_in_setup():
+    pass
+"""
+    )
+
+    result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
+
+    result.assert_outcomes(errors=1)
+    assert "HelperDoorGuard bypassed" in result.stdout.str()
+
+
+def test_setup_allows_module_fixture_override_of_guarded_door(
+    pytester: pytest.Pytester,
+) -> None:
+    _ = pytester.makeconftest(
+        _CONFTEST
+        + """
+def pytest_configure(config):
+    from tests.fixtures.guards import HelperDoorGuard
+    config.pluginmanager.register(HelperDoorGuard("mocked_door"), "mocked-door-guard")
+"""
+    )
+    _ = pytester.makepyfile(
+        mocked_door="def converge() -> str:\n    return 'real'\n",
+        test_override="""
+import pytest
+import mocked_door
+
+@pytest.fixture(scope="module", autouse=True)
+def patch_door():
+    original = mocked_door.converge
+    mocked_door.converge = lambda: "fake"
+    try:
+        yield
+    finally:
+        mocked_door.converge = original
+
+def test_00_uses_override():
+    assert mocked_door.converge() == "fake"
+
+def test_10_still_uses_override_without_false_positive():
+    assert mocked_door.converge() == "fake"
+""",
+    )
+
+    result = pytester.runpytest_subprocess("-q", "-o", "addopts=")
+
+    result.assert_outcomes(passed=2)
