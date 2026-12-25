@@ -122,6 +122,11 @@ can record one just as for a failure of its provider. So the Host decides by its
 record says `failed`, and stay so when the same record is read again. A turn whose end the Host had seen
 or stored before the stop is in neither, and keeps its failure.
 
+This needs the row before the record is read. The Host can hand over an input, stop, and only then
+read the event that says its turn began. That turn's row is marked as stopped from the start. No live
+read of the record runs while the session is being closed, except for a turn whose end the session has
+just reported: the close waits for one that began before, and reads the record itself after the last event.
+
 A replay preserves an existing reply item and its timeline sequence. A projected
 reply's `created_at` is its record turn's end time, so a turn first projected long
 after it ran keeps its original time. Its `started_at` is when the Host saw the first

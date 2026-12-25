@@ -135,7 +135,7 @@ class LiveTurn:
     def provider_turn(self) -> ProviderTurn:
         return ProviderTurn(self.session_id, self.provider_turn_id)
 
-    def open_turn(self, session: HarnessSession | None, at: str) -> OpenTurn:
+    def open_turn(self, session: HarnessSession | None, at: str, stop: TurnStop | None) -> OpenTurn:
         return OpenTurn(
             "meiva" if session is None else Harness(session.harness).value,
             self.session_id,
@@ -144,6 +144,7 @@ class LiveTurn:
             at,
             # A turn the user stopped is not resumed.
             () if self.cancelled else tuple(sorted(self.members)),
+            stop,
         )
 
 

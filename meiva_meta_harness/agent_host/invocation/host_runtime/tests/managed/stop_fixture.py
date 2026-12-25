@@ -11,7 +11,7 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
-from base.api_contracts.harness.arp.events import TurnFaulted
+from base.api_contracts.harness.arp.events import ArpEvent, TurnFaulted
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.protocol import HarnessSession
@@ -151,6 +151,15 @@ class RecordedDriver(ScriptedDriver):
         self.recorded = True
         # The record says that the turn failed.
         self.fails = False
+        # What the Host does with an event or a read of the live record takes as long as these.
+        self.on_event: Callable[[ArpEvent], Awaitable[None]] | None = None
+        self.on_live_read: Callable[[], Awaitable[None]] | None = None
+
+    @override
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
+        if self.on_event is not None:
+            await self.on_event(event)
+        return await super().observe_event(agent, session, event)
 
     @override
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
@@ -168,6 +177,8 @@ class RecordedDriver(ScriptedDriver):
         terminal: Terminal | None,
         submitted: tuple[HarnessTurn, ...],
     ) -> RecordDrain:
+        if writer_alive and self.on_live_read is not None:
+            await self.on_live_read()
         ids = tuple(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
         if not self._ended.over or not ids or not self.recorded:
             return RecordDrain(frozenset())

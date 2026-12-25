@@ -9,7 +9,14 @@ import pytest
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
-from base.api_contracts.harness.arp.events import TurnFaulted, TurnOrigin, TurnStarted
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextCompacted,
+    ContextUsage,
+    TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -114,6 +121,56 @@ async def test_a_turn_that_ran_at_the_stop_was_interrupted_whatever_error_it_rec
     [note] = stop_notes(writes)
     assert f"inbox #{inbox_id}" in note
     assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.INTERRUPTED, "Turn interrupted.")
+
+
+@pytest.mark.parametrize("reads", ["none", "since before the close", "asked during the close"])
+async def test_a_turn_whose_start_the_host_reads_after_the_stop_was_interrupted(
+    tmp_path: Path, reads: Literal["none", "since before the close", "asked during the close"]
+) -> None:
+    """The Host is still busy with an earlier event when it hands over the input and then stops. It
+    may be reading the record meanwhile, which holds the error before the Host knows of the turn."""
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "long work")
+    session = RecordedSession("antigravity", "never")
+    driver = RecordedDriver(writes, session)
+    driver.fails = True
+    closing, reading = asyncio.Event(), asyncio.Event()
+
+    async def close() -> None:
+        session.over = True
+        closing.set()
+
+    async def handle(event: ArpEvent) -> None:
+        if isinstance(event, ContextUsage):
+            _ = await closing.wait()
+            await asyncio.sleep(0.05)
+
+    async def read() -> None:
+        reading.set()
+        await asyncio.sleep(0.05)
+
+    session.on_close, driver.on_event = close, handle
+    usage = ContextUsage(used_tokens=1, window_tokens=2)
+    if reads == "since before the close":
+        driver.on_live_read = read
+        session.stream.put_nowait(ContextCompacted())
+    session.stream.put_nowait(usage)
+    if reads == "asked during the close":
+        session.stream.put_nowait(ContextCompacted())
+        session.stream.put_nowait(usage)
+    service = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "selection")
+    wake, stop = asyncio.Event(), asyncio.Event()
+    worker = asyncio.create_task(service.run_inbox(AGENT, wake, stop))
+    async with asyncio.timeout(5):
+        while not session.inputs or (driver.on_live_read is not None and not reading.is_set()):
+            await asyncio.sleep(0.001)
+        assert service.running_turn_id(AGENT) is None
+        stop.set()
+        await worker
+    [note] = stop_notes(writes)
+    assert f"inbox #{inbox_id}" in note
+    assert ended_as(writes, inbox_id) == (ProjectedTurnStatus.INTERRUPTED, "Turn interrupted.")
+    assert open_turn(writes) is None
 
 
 async def test_a_turn_that_failed_before_the_stop_is_not_resumed(tmp_path: Path) -> None:
