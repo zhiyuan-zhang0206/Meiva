@@ -33,7 +33,7 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
       <ul aria-label="Sidebar roster">
         <LiveAgentTree rows={visibleAgentTree(agents).roots} active={10} onSelect={vi.fn()} />
       </ul>
-      <DescendantTree nodes={descendantTree(root, agents, undefined)} total={2} onSelect={onSelect} />
+      <DescendantTree nodes={descendantTree(root, agents, undefined)} onSelect={onSelect} />
     </LiveChatViewProvider>,
     { wallNow: () => 0 },
   );

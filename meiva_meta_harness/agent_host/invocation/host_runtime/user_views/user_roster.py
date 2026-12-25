@@ -25,9 +25,6 @@ _JSON = "application/json"
 type _GraphKey = UUID | tuple[UUID, str]
 type _Harness = Mapping[UUID, Mapping[str, LiveDescendant]]
 
-# How many descendants a roster row lists. The counts cover all of them.
-MAX_LISTED_DESCENDANTS = 64
-
 
 @dataclass(frozen=True, slots=True)
 class AgentRoute:
@@ -54,8 +51,9 @@ def _host_observations(row: LiveUserAgent) -> tuple[WorkerObservation, ...]:
 
 
 def _worker_children(
-    entries: dict[UUID, LiveUserAgent],
+    entries: Mapping[UUID, LiveUserAgent],
     local_children: tuple[WorkerObservation, ...],
+    listed: Mapping[UUID, LiveUserAgent],
 ) -> dict[UUID, dict[UUID, LiveDescendant]]:
     children: dict[UUID, dict[UUID, LiveDescendant]] = {}
     observations = (
@@ -64,7 +62,7 @@ def _worker_children(
     )
     for item in observations:
         child = item.worker
-        if child.agent is not None and child.agent != item.parent and child.agent not in entries:
+        if child.agent is not None and child.agent != item.parent and child.agent not in listed:
             children.setdefault(item.parent, {})[child.agent] = child
     for agent, row in entries.items():
         if (
@@ -112,6 +110,7 @@ def _worker_order(worker: LiveDescendant) -> tuple[bool, float, str]:
 def _hidden_workers(
     children: Mapping[UUID, Mapping[UUID, LiveDescendant]],
     entries: Mapping[UUID, LiveUserAgent],
+    listed: Mapping[UUID, LiveUserAgent],
 ) -> tuple[dict[UUID, LiveDescendant], defaultdict[UUID, set[UUID]]]:
     hidden: dict[UUID, LiveDescendant] = {}
     parents: defaultdict[UUID, set[UUID]] = defaultdict(set)
@@ -119,8 +118,11 @@ def _hidden_workers(
         for worker in workers.values():
             if worker.agent is not None and not worker.display_to_user:
                 parents[worker.agent].add(parent)
-                if worker.agent not in entries:
+                if worker.agent not in listed:
                     hidden[worker.agent] = worker
+    for agent, row in entries.items():
+        if agent not in listed and row.worker is not None:
+            _ = hidden.setdefault(agent, row.worker)
     return hidden, parents
 
 
@@ -179,13 +181,20 @@ def _build_liveness_nodes(
     harness: _Harness,
     parents: Mapping[UUID, UUID],
     hidden_parents: Mapping[UUID, set[UUID]],
+    *,
+    live_children: Mapping[UUID, list[UUID]] | None = None,
 ) -> list[NodeActivityFacts[_GraphKey]]:
-    live_children = _live_children_map(set(entries) | set(hidden), hidden, parents, hidden_parents)
+    edges_map = (
+        _live_children_map(set(entries) | set(hidden), hidden, parents, hidden_parents)
+        if live_children is None
+        else live_children
+    )
     nodes: list[NodeActivityFacts[_GraphKey]] = []
-    rows: dict[UUID, LiveDescendant | LiveUserAgent] = {**entries, **hidden}
+    # Prefer the authoritative LiveUserAgent record when a hidden agent is also in entries.
+    rows: dict[UUID, LiveDescendant | LiveUserAgent] = {**hidden, **entries}
     for agent, record in rows.items():
         edges = _harness_edges(agent, harness.get(agent, {}))
-        below: tuple[_GraphKey, ...] = (*live_children.get(agent, ()), *edges[None])
+        below: tuple[_GraphKey, ...] = (*edges_map.get(agent, ()), *edges[None])
         nodes.append(_node_facts(agent, record, below))
         nodes.extend(
             _node_facts((agent, external_id), child, tuple(edges[external_id]))
@@ -256,7 +265,7 @@ class _Forest:
         seen: set[UUID] = {agent}
         # Each is an Agent or a harness descendant, with the Agent that runs or parents it.
         level: list[tuple[UUID, str | None]] = [(agent, None)]
-        while level and len(listed) < MAX_LISTED_DESCENDANTS:
+        while level:
             found: list[tuple[LiveDescendant, tuple[UUID, str | None]]] = []
             for owner, external_id in level:
                 above = external_id or (None if owner == agent else str(owner))
@@ -274,7 +283,7 @@ class _Forest:
             active.sort(key=lambda one: _worker_order(one[0]), reverse=True)
             listed.extend(node for node, _ in active)
             level = [key for _, key in active]
-        return tuple(listed[:MAX_LISTED_DESCENDANTS])
+        return tuple(listed)
 
 
 def _visible_entry(agent: UUID, row: LiveUserAgent, forest: _Forest) -> dict[str, object]:
@@ -335,18 +344,6 @@ def visible_roster(
     focus: RosterFocus | None = None,
     parent_links: Mapping[UUID, UUID] | None = None,
 ) -> list[dict[str, object]]:
-    children = _worker_children(entries, local_children)
-    hidden, hidden_parents = _hidden_workers(children, entries)
-    parents = _merged_parent_links(entries, local_children, children, parent_links)
-    harness = _harness_children(entries, local_children)
-    solved = derive_liveness_graph(
-        _build_liveness_nodes(entries, hidden, harness, parents, hidden_parents)
-    )
-    hidden_children: defaultdict[UUID, set[UUID]] = defaultdict(set)
-    for child, above in hidden_parents.items():
-        for parent in above:
-            hidden_children[parent].add(child)
-    forest = _Forest(hidden, hidden_children, harness, solved)
     listed = {
         agent: row
         for agent, row in entries.items()
@@ -354,6 +351,19 @@ def visible_roster(
         or row.worker.display_to_user
         or (focus is not None and focus.matches(agent, row.alias))
     }
+    children = _worker_children(entries, local_children, listed)
+    hidden, hidden_parents = _hidden_workers(children, entries, listed)
+    parents = _merged_parent_links(entries, local_children, children, parent_links)
+    harness = _harness_children(entries, local_children)
+    live_children = _live_children_map(set(entries) | set(hidden), hidden, parents, hidden_parents)
+    solved = derive_liveness_graph(
+        _build_liveness_nodes(
+            entries, hidden, harness, parents, hidden_parents, live_children=live_children
+        )
+    )
+    forest = _Forest(
+        hidden, {owner: set(kids) for owner, kids in live_children.items()}, harness, solved
+    )
     visible_ids = set(listed)
     visible: list[dict[str, object]] = []
     for agent, row in listed.items():

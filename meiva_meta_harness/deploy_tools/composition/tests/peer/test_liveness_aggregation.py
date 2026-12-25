@@ -537,3 +537,154 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
     subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert sorted(str(s.get("label")) for s in subagents) == ["Active harness", "Active worker"]
     assert row["active_descendants_count"] == 2
+
+
+def test_visible_roster_lists_all_active_descendants_without_cap() -> None:
+    from base.api_contracts.conversation.live_chat import WorkerObservation
+
+    count = 70
+    observations = tuple(
+        WorkerObservation(
+            parent=_ROOT_211,
+            worker=LiveDescendant(
+                source="harness",
+                external_id=f"sub-{i}",
+                label=f"Subagent {i}",
+                status="running",
+                harness=Harness.CODEX,
+                node="mini",
+                working=True,
+                active=True,
+                liveness="working",
+            ),
+        )
+        for i in range(count)
+    )
+    entries = {
+        _ROOT_211: LiveUserAgent(
+            agent=_ROOT_211,
+            alias="211",
+            status="idling",
+            harness=Harness.CODEX,
+            node="mini",
+            working=False,
+            active=True,
+            liveness="active",
+            capabilities=LiveOperations(stop=True),
+            worker_observations=observations,
+        )
+    }
+    (row,) = visible_roster(entries, ())
+    listed = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
+    assert row["active_descendants_count"] == count
+    assert len(listed) == count
+
+
+def test_hidden_entry_not_in_listed_appears_under_parent_descendants_unless_focused() -> None:
+    from base.api_contracts.conversation.live_chat import LiveAgentParent, WorkerObservation
+    from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
+        RosterFocus,
+    )
+
+    nested_hidden = UUID("019e0000-0000-7000-8000-000000000214")
+    hidden_worker = LiveDescendant(
+        source="platform",
+        agent=_ACTIVE_HIDDEN,
+        alias="212",
+        label="Hidden entry worker",
+        status="running",
+        harness=Harness.CODEX,
+        node="mini",
+        display_to_user=False,
+        working=True,
+        active=True,
+        liveness="working",
+    )
+    entries = {
+        _ROOT_211: LiveUserAgent(
+            agent=_ROOT_211,
+            alias="211",
+            status="idling",
+            harness=Harness.CODEX,
+            node="mini",
+            working=False,
+            active=True,
+            liveness="active",
+            capabilities=LiveOperations(stop=True),
+        ),
+        _ACTIVE_HIDDEN: LiveUserAgent(
+            agent=_ACTIVE_HIDDEN,
+            alias="212",
+            parent=LiveAgentParent(agent=_ROOT_211, alias="211"),
+            worker=hidden_worker,
+            status="running",
+            harness=Harness.CODEX,
+            node="mini",
+            working=True,
+            active=True,
+            liveness="working",
+            capabilities=LiveOperations(stop=True),
+            worker_observations=(
+                WorkerObservation(
+                    parent=_ACTIVE_HIDDEN,
+                    worker=LiveDescendant(
+                        source="platform",
+                        agent=nested_hidden,
+                        label="Nested hidden worker",
+                        status="running",
+                        harness=Harness.CODEX,
+                        node="mini",
+                        display_to_user=False,
+                        working=True,
+                        active=True,
+                        liveness="working",
+                    ),
+                ),
+                WorkerObservation(
+                    parent=_ACTIVE_HIDDEN,
+                    worker=LiveDescendant(
+                        source="harness",
+                        external_id="sub-under-hidden",
+                        label="Harness under hidden",
+                        status="running",
+                        harness=Harness.CODEX,
+                        node="mini",
+                        working=True,
+                        active=True,
+                        liveness="working",
+                    ),
+                ),
+            ),
+        ),
+    }
+
+    # Unfocused: hidden entry is NOT a top-level roster row, and appears (with its nested
+    # hidden and harness children) under its parent's descendants, matching the count exactly.
+    (root_row,) = visible_roster(entries, ())
+    assert root_row["agent"] == str(_ROOT_211)
+    assert root_row["active_descendants_count"] == 3
+    listed = TypeAdapter(list[dict[str, object]]).validate_python(root_row["descendants"])
+    assert {
+        str(one.get("agent") or one.get("external_id")): one.get("parent_id") for one in listed
+    } == {
+        str(_ACTIVE_HIDDEN): None,
+        str(nested_hidden): str(_ACTIVE_HIDDEN),
+        "sub-under-hidden": str(_ACTIVE_HIDDEN),
+    }
+
+    # Focused: hidden entry becomes a top-level row and is NOT duplicated under parent.
+    rows = {
+        str(row["agent"]): row
+        for row in visible_roster(entries, (), focus=RosterFocus(agent=_ACTIVE_HIDDEN))
+    }
+    assert set(rows) == {str(_ROOT_211), str(_ACTIVE_HIDDEN)}
+    assert rows[str(_ROOT_211)]["active_descendants_count"] == 3
+    assert "descendants" not in rows[str(_ROOT_211)]
+    child_listed = TypeAdapter(list[dict[str, object]]).validate_python(
+        rows[str(_ACTIVE_HIDDEN)]["descendants"]
+    )
+    assert rows[str(_ACTIVE_HIDDEN)]["active_descendants_count"] == 2
+    assert {str(one.get("agent") or one.get("external_id")) for one in child_listed} == {
+        str(nested_hidden),
+        "sub-under-hidden",
+    }

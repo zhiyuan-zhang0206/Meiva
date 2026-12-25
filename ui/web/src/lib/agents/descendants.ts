@@ -124,11 +124,6 @@ export function descendantTree(
   ];
 }
 
-/** Every row of the tree, parents first. */
-export function flattenDescendants(nodes: readonly DescendantNode[]): DescendantNode[] {
-  return nodes.flatMap((node) => [node, ...flattenDescendants(node.children)]);
-}
-
 /** How a row is named where it stands alone. */
 export function descendantName(node: DescendantNode): string {
   return [node.alias == null ? null : `#${node.alias}`, node.label].filter(Boolean).join(" · ");
