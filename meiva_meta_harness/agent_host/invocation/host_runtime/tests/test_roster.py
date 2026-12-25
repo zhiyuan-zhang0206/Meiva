@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import replace
 from datetime import timedelta, timezone
@@ -5,6 +6,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
@@ -36,6 +38,7 @@ from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from ..capabilities.user.capability import UserLabels
 from ..config import AgentConfig
+from ..interactions.auto_label.service import AutoLabelService
 from ..interactions.user_routing.agent_ref import with_agent_refs
 from ..routes import LocalRoutes
 from ..user_views.agent_label import timeline_sender_lookup
@@ -330,6 +333,71 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
     status, refused = await label(9126, "two\nlines")
     assert status == 400, refused
     assert await roster_label() is None
+
+
+async def test_first_user_message_auto_labels_unlabeled_agent_in_roster(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    seen: list[httpx.Request] = []
+    labeled = asyncio.Event()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "Fix CI check"}]})
+
+    auto_label = AutoLabelService(
+        writes,
+        birth_label=lambda _a: None,
+        is_top_level=lambda _a: True,
+        api_key="test-key",
+        transport=httpx.MockTransport(respond),
+        on_labeled=lambda _a: labeled.set(),
+    )
+    routes = LocalRoutes(
+        writes,
+        RecordedTurns(),
+        {AGENT: Harness.CODEX},
+        OriginPrincipal("user:fixture"),
+        alias_for={AGENT: 9126}.get,
+        projection=ProjectionReader(writes, now=fixed_now),
+        auto_label=auto_label,
+    )
+    route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
+
+    async def roster_label() -> JsonValue:
+        status, body = (await route_map["POST", "/host-local/roster"](b"{}"))[:2]
+        assert status == 200
+        (row,) = _ROWS.validate_json(body)["agents"]
+        return row["label"]
+
+    assert await roster_label() is None
+    send_body = json.dumps(
+        {
+            "agent": str(AGENT),
+            "operation_key": "first-msg",
+            "content": "Please fix the CI check",
+        }
+    ).encode()
+    with writes.changes.hear_commits(tmp_path.resolve()):
+        status, _ = (await route_map["POST", "/host-local/inbox"](send_body))[:2]
+        assert status == 200
+        _ = await asyncio.wait_for(labeled.wait(), timeout=5.0)
+        assert len(seen) == 1
+        assert await roster_label() == "Fix CI check"
+
+        # Clear the label and send a second message: auto-label must never re-trigger.
+        clear_body = json.dumps({"agent": str(AGENT), "label": ""}).encode()
+        assert (await route_map["POST", "/host-local/label"](clear_body))[0] == 200
+        second_body = json.dumps(
+            {
+                "agent": str(AGENT),
+                "operation_key": "second-msg",
+                "content": "Another message",
+            }
+        ).encode()
+        assert (await route_map["POST", "/host-local/inbox"](second_body))[0] == 200
+        assert len(seen) == 1
+        assert await roster_label() is None
+    await auto_label.close()
 
 
 def _show(home: Path, agent: UUID, *, shown: bool) -> None:

@@ -14,6 +14,7 @@ from meiva.support.to_user.document import read_workspace_document, workspace_do
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachedReceipt,
+    AttachmentSend,
     QuoteUnavailableError,
     UserAttachments,
 )
@@ -40,6 +41,7 @@ from ..capabilities.user.contracts import (
     user_json,
     user_receipt,
 )
+from .auto_label.service import AutoLabelService
 from .quote_admission import valid_host_quote
 
 _DOCUMENT_BYTES = 1 << 20
@@ -76,6 +78,7 @@ class UserFiles:
     policy: LinkedFilePolicy | None = None
     alias: int | None = None
     on_attachment_committed: Callable[[], None] | None = None
+    auto_label: AutoLabelService | None = None
 
     async def respond(
         self, action: Literal["workspace_document", "workspace_files", "attachment"], raw: bytes
@@ -142,8 +145,16 @@ class UserFiles:
         except OSError as error:
             return _file_failure(error)
         if isinstance(result, AttachedReceipt):
-            if result.result.inserted and self.on_attachment_committed is not None:
-                self.on_attachment_committed()
+            if result.result.inserted:
+                if self.on_attachment_committed is not None:
+                    self.on_attachment_committed()
+                if self.auto_label is not None:
+                    content = AttachmentSend.model_validate_json(raw).content
+                    prompt = await asyncio.to_thread(
+                        self.auto_label.check_prompt, self.agent, content
+                    )
+                    if prompt is not None:
+                        _ = self.auto_label.schedule(self.agent, prompt)
             receipt = user_receipt(result.result.receipt)
             return user_json(
                 200,

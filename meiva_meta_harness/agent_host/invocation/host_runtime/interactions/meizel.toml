@@ -1,13 +1,13 @@
-exports = ["activity.py", "activity_contracts.py", "bridge_daemon", "external_mcp_bridge.py", "file_routes.py", "fork.py", "host_shells.py", "mcp_ops", "questions.py", "quote_admission.py", "runtime_overrides", "sdk_contracts.py", "steps.py", "tests", "usage_ledger.py", "user_routing"]
+exports = ["activity.py", "activity_contracts.py", "auto_label", "bridge_daemon", "external_mcp_bridge.py", "file_routes.py", "fork.py", "host_shells.py", "mcp_ops", "questions.py", "quote_admission.py", "runtime_overrides", "sdk_contracts.py", "steps.py", "tests", "usage_ledger.py", "user_routing"]
 
 [uses]
 "activity.py" = ["activity_contracts.py", "activity_turns.py", "usage_ledger.py"]
 "external_mcp_bridge.py" = ["bridge_daemon", "mcp_ops", "questions.py", "steps.py"]
-"file_routes.py" = ["quote_admission.py"]
+"file_routes.py" = ["auto_label", "quote_admission.py"]
 "mcp_ops" = ["bridge_daemon"]
 "runtime_overrides" = ["questions.py"]
 "tests" = ["bridge_daemon", "file_routes.py", "mcp_ops", "runtime_overrides", "steps.py", "usage_ledger.py", "user_routing"]
-"user_routing" = ["file_routes.py", "questions.py", "steps.py", "usage_ledger.py"]
+"user_routing" = ["auto_label", "file_routes.py", "questions.py", "steps.py", "usage_ledger.py"]
 
 [purity]
 "__init__.py" = "strict"

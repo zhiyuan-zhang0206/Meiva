@@ -481,6 +481,9 @@ root = "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests
 root = "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/auto_label/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/bridge_daemon/tests"
 
 [[tool.pyright.executionEnvironments]]

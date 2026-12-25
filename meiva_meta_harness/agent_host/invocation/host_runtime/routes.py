@@ -113,6 +113,7 @@ from .capabilities.user.contracts import (
 )
 from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
 from .config import AgentConfig
+from .interactions.auto_label.service import AutoLabelService
 from .interactions.fork import fork_error_status
 from .interactions.questions import HostQuestions
 from .interactions.quote_admission import valid_host_quote
@@ -226,6 +227,7 @@ class LocalRoutes(UserRouteActions):
     user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     notifications: HostNotifications | None = None
+    auto_label: AutoLabelService | None = None
     _roster: RosterCache[tuple[UUID, RosterFacts]] = field(default_factory=RosterCache, init=False)
     _turn_starts: SeenTurnStarts = field(default_factory=SeenTurnStarts, init=False)
 
@@ -477,7 +479,7 @@ class LocalRoutes(UserRouteActions):
                     409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
                 )
 
-        def commit() -> tuple[DeliveryResult, TimelineItemV4 | None]:
+        def commit() -> tuple[DeliveryResult, TimelineItemV4 | None, str | None]:
             request = InboundRequest(
                 agent,
                 self.local_principal,
@@ -489,20 +491,32 @@ class LocalRoutes(UserRouteActions):
             )
             result = self.writes.accept(request)
             item: TimelineItemV4 | None = None
-            if result.inserted and self.watch is not None:
+            label_prompt: str | None = None
+            if result.inserted and (
+                self.watch is not None
+                or (
+                    self.auto_label is not None
+                    and self.auto_label.is_candidate(agent, message.content)
+                )
+            ):
                 with self.writes.local_turn_transaction(agent, write=False) as (
                     conn,
                     _,
                 ):
-                    item = TimelineStoreV4().get_item_by_inbox_id(conn, result.receipt.inbox_id)
-            return result, item
+                    if self.watch is not None:
+                        item = TimelineStoreV4().get_item_by_inbox_id(conn, result.receipt.inbox_id)
+                    if self.auto_label is not None:
+                        label_prompt = self.auto_label.check_in_conn(agent, conn, message.content)
+            return result, item, label_prompt
 
-        result, item = await asyncio.to_thread(commit)
+        result, item, label_prompt = await asyncio.to_thread(commit)
         if result.inserted:
             if self.watch is not None and item is not None:
                 self.watch.publish_upsert(agent, item)
             if self.on_user_send is not None:
                 await asyncio.to_thread(self.on_user_send, agent)
+            if self.auto_label is not None and label_prompt is not None:
+                _ = self.auto_label.schedule(agent, label_prompt)
         return _json(
             200, send_receipt(result.receipt, inserted=result.inserted).model_dump(mode="json")
         )
