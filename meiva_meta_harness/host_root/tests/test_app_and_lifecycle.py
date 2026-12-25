@@ -644,6 +644,27 @@ def test_a_release_is_active_without_the_bridges_it_cannot_move(tmp_path: Path) 
     assert harness.bridge_plist.read_bytes() == before
 
 
+def test_an_activation_fails_closed_when_release_is_not_staged(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path)
+    reply = activate_release(
+        harness.root, RootActivateRequest(release_id="rel-missing"), effects=harness.effects
+    )
+    assert reply.ok is False
+    assert reply.error is not None
+    assert "Staged release not found" in reply.error
+    assert harness.activate_specs == []
+
+    incomplete = harness.host_home / "releases" / "rel-norecord"
+    incomplete.mkdir(parents=True)
+    reply_incomplete = activate_release(
+        harness.root, RootActivateRequest(release_id="rel-norecord"), effects=harness.effects
+    )
+    assert reply_incomplete.ok is False
+    assert reply_incomplete.error is not None
+    assert "Staged release not found" in reply_incomplete.error
+    assert harness.activate_specs == []
+
+
 def test_an_activation_fails_when_another_release_serves_after_its_bridges(tmp_path: Path) -> None:
     harness = _Harness(tmp_path)
     _stage_release(harness)

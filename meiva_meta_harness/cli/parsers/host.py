@@ -78,14 +78,16 @@ def _h_update(args: argparse.Namespace) -> int:
 
     timeout_s: float | None = getattr(args, "timeout_s", None)
     hosts, all_hosts = _targets(args)
+    raw_repo: Path | None = getattr(args, "repo", None)
     required: dict[str, object] = vars(args)
     return cmd_host_update(
         runtime_of(args),
         hosts=hosts,
         all_hosts=all_hosts,
-        repo=Path(str(required["repo"])),
+        repo=raw_repo,
         ref=str(required["ref"]),
         stage_only=bool(getattr(args, "stage_only", False)),
+        activate_only=bool(getattr(args, "activate_only", False)),
         force=bool(getattr(args, "force", False)),
         skip_bridges=bool(getattr(args, "skip_bridges", False)),
         timeout_s=timeout_s,
@@ -147,19 +149,26 @@ def add_host_lifecycle_parsers(sub: argparse._SubParsersAction[argparse.Argument
     _ = update.add_argument(
         "--repo",
         type=Path,
-        required=True,
-        help="git repository path to archive",
+        default=None,
+        help="git repository path to archive (optional with --activate-only and a full commit SHA or rel-<10hex>)",
     )
     _ = update.add_argument(
         "--ref",
         required=True,
-        help="git ref or commit to deploy",
+        help="git ref or commit to deploy (without --repo in --activate-only: full 40-char SHA or rel-<10hex>)",
     )
-    _ = update.add_argument(
+    mode = update.add_mutually_exclusive_group()
+    _ = mode.add_argument(
         "--stage-only",
         action="store_true",
         default=False,
         help="upload and stage the release without activating it",
+    )
+    _ = mode.add_argument(
+        "--activate-only",
+        action="store_true",
+        default=False,
+        help="activate a previously staged release without packing or staging",
     )
     _ = update.add_argument(
         "--force",

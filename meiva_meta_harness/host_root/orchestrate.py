@@ -397,7 +397,8 @@ def _activate_phase(
     targets: Sequence[RootTarget],
     client: RootControlClient,
     *,
-    archive: ReleaseArchive,
+    release_id: str,
+    sha: str | None,
     req: RootActivateRequest,
     monotonic: Monotonic | None = None,
 ) -> FleetOperationResult:
@@ -410,17 +411,49 @@ def _activate_phase(
     ok = all(item.ok for item in ordered)
     active_count = sum(1 for item in ordered if item.ok)
     summary = (
-        f"updated {active_count}/{len(ordered)} host(s) to {archive.release_id}"
+        f"updated {active_count}/{len(ordered)} host(s) to {release_id}"
         if ok
-        else f"update incomplete: {active_count}/{len(ordered)} host(s) active on {archive.release_id}"
+        else f"update incomplete: {active_count}/{len(ordered)} host(s) active on {release_id}"
     )
     return FleetOperationResult(
         action="update",
         ok=ok,
         hosts=ordered,
-        release_id=archive.release_id,
-        sha=archive.sha,
+        release_id=release_id,
+        sha=sha,
         summary=_with_degraded(summary, ordered),
+    )
+
+
+def fleet_activate(
+    targets: Sequence[RootTarget],
+    client: RootControlClient,
+    *,
+    release_id: str,
+    sha: str | None = None,
+    force: bool = False,
+    include_bridges: bool = True,
+    drain_timeout_s: float = 120.0,
+    health_timeout_s: float = 180.0,
+    web_health_timeout_s: float = 30.0,
+    monotonic: Monotonic | None = None,
+) -> FleetOperationResult:
+    """Activate an already-staged release across remotes before local without staging."""
+    activate_req = RootActivateRequest(
+        release_id=release_id,
+        include_bridges=include_bridges,
+        force=force,
+        drain_timeout_s=0.0 if force else drain_timeout_s,
+        health_timeout_s=health_timeout_s,
+        web_health_timeout_s=web_health_timeout_s,
+    )
+    return _activate_phase(
+        targets,
+        client,
+        release_id=release_id,
+        sha=sha,
+        req=activate_req,
+        monotonic=monotonic,
     )
 
 
@@ -462,20 +495,24 @@ def fleet_update(
             summary=f"staged {archive.release_id} on {len(ordered)} host(s)",
         )
 
-    activate_req = RootActivateRequest(
+    return fleet_activate(
+        targets,
+        client,
         release_id=archive.release_id,
-        include_bridges=include_bridges,
+        sha=archive.sha,
         force=force,
-        drain_timeout_s=0.0 if force else drain_timeout_s,
+        include_bridges=include_bridges,
+        drain_timeout_s=drain_timeout_s,
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,
+        monotonic=monotonic,
     )
-    return _activate_phase(targets, client, archive=archive, req=activate_req, monotonic=monotonic)
 
 
 __all__ = [
     "FleetOperationResult",
     "HostOperationResult",
+    "fleet_activate",
     "fleet_start",
     "fleet_status",
     "fleet_stop",

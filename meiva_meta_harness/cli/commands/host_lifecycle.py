@@ -16,9 +16,15 @@ from meiva_meta_harness.host_root.archive import (
     ArchiveGitRunner,
     build_release_archive,
     default_archive_git,
+    resolve_release_ref,
 )
 from meiva_meta_harness.host_root.client import RootControlClient
-from meiva_meta_harness.host_root.orchestrate import fleet_start, fleet_stop, fleet_update
+from meiva_meta_harness.host_root.orchestrate import (
+    fleet_activate,
+    fleet_start,
+    fleet_stop,
+    fleet_update,
+)
 from meiva_meta_harness.host_root.targets import (
     RootTarget,
     parse_host_selector,
@@ -95,9 +101,10 @@ def cmd_host_update(
     *,
     hosts: Sequence[str] | None = None,
     all_hosts: bool = False,
-    repo: Path,
+    repo: Path | None = None,
     ref: str,
     stage_only: bool = False,
+    activate_only: bool = False,
     force: bool = False,
     skip_bridges: bool = False,
     timeout_s: float | None = None,
@@ -105,27 +112,66 @@ def cmd_host_update(
     root_client: RootControlClient | None = None,
     run_git: ArchiveGitRunner = default_archive_git,
 ) -> int:
+    if stage_only and activate_only:
+        return emit_error(
+            runtime,
+            label="meiva update",
+            exc=ValueError("--stage-only and --activate-only are mutually exclusive"),
+            as_json=as_json,
+        )
+    if not activate_only and repo is None:
+        return emit_error(
+            runtime,
+            label="meiva update",
+            exc=ValueError("--repo is required unless --activate-only is set"),
+            as_json=as_json,
+        )
     try:
-        targets = _resolve_targets(runtime, hosts, all_hosts=all_hosts)
-        with runtime.scratch.make(prefix="meiva-release-") as scratch_dir:
-            archive = build_release_archive(
-                repo,
-                ref,
-                scratch_dir / "release.tar.gz",
-                run_git=run_git,
-            )
+        health_timeout_s = 180.0 if timeout_s is None else timeout_s
+        web_health_timeout_s = 30.0 if timeout_s is None else timeout_s
+        if activate_only:
+            release_id, sha = resolve_release_ref(ref, repo_path=repo, run_git=run_git)
+            targets = _resolve_targets(runtime, hosts, all_hosts=all_hosts)
             with client_context(root_client) as client:
-                result = fleet_update(
+                result = fleet_activate(
                     targets,
                     client,
-                    archive=archive,
-                    stage_only=stage_only,
+                    release_id=release_id,
+                    sha=sha,
                     force=force,
                     include_bridges=not skip_bridges,
-                    health_timeout_s=180.0 if timeout_s is None else timeout_s,
-                    web_health_timeout_s=30.0 if timeout_s is None else timeout_s,
+                    health_timeout_s=health_timeout_s,
+                    web_health_timeout_s=web_health_timeout_s,
                     monotonic=runtime.timers.monotonic,
                 )
+        elif repo is None:
+            return emit_error(
+                runtime,
+                label="meiva update",
+                exc=ValueError("--repo is required unless --activate-only is set"),
+                as_json=as_json,
+            )
+        else:
+            targets = _resolve_targets(runtime, hosts, all_hosts=all_hosts)
+            with runtime.scratch.make(prefix="meiva-release-") as scratch_dir:
+                archive = build_release_archive(
+                    repo,
+                    ref,
+                    scratch_dir / "release.tar.gz",
+                    run_git=run_git,
+                )
+                with client_context(root_client) as client:
+                    result = fleet_update(
+                        targets,
+                        client,
+                        archive=archive,
+                        stage_only=stage_only,
+                        force=force,
+                        include_bridges=not skip_bridges,
+                        health_timeout_s=health_timeout_s,
+                        web_health_timeout_s=web_health_timeout_s,
+                        monotonic=runtime.timers.monotonic,
+                    )
     except (OSError, RuntimeError, ValueError) as exc:
         return emit_error(runtime, label="meiva update", exc=exc, as_json=as_json)
     print(format_operation_result(result, as_json=as_json), file=runtime.terminal.stdout)

@@ -89,6 +89,9 @@ class _FleetParsedArgs(argparse.Namespace):
     hosts: list[str]
     all_hosts: bool
     as_json: bool
+    repo: Path | None
+    stage_only: bool
+    activate_only: bool
 
 
 def _init_repo(repo: Path) -> str:
@@ -198,6 +201,18 @@ def test_the_parser_refuses_conflicting_targets_and_bad_timeouts() -> None:
     assert parsed.as_json is True
     with pytest.raises(SystemExit):
         _ = parser.parse_args(["update", *target, "--all", "--hosts", "air"])
+
+    with pytest.raises(SystemExit) as mode_exit:
+        _ = parser.parse_args(["update", *target, "--stage-only", "--activate-only"])
+    assert mode_exit.value.code == 2
+
+    parsed_act = _FleetParsedArgs()
+    _ = parser.parse_args(
+        ["update", "--ref", "rel-0123456789", "--activate-only"], namespace=parsed_act
+    )
+    assert parsed_act.repo is None
+    assert parsed_act.activate_only is True
+    assert parsed_act.stage_only is False
 
     for bad in ("0", "-5", "nan", "inf"):
         with pytest.raises(SystemExit) as exited:
@@ -310,6 +325,113 @@ def test_fleet_update_cli_stage_abort_and_remote_before_local(
         )
         act_nodes = [n for n, p, _ in calls if p == ROOT_ACTIVATE_PATH]
         assert act_nodes == ["air", "mini"]
+
+
+def _forbid_git(_repo: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    raise AssertionError(f"git should not be called: {argv}")
+
+
+def test_update_activate_only_rejects_bad_flags_and_refs(
+    command_runtime: CommandRuntime, tmp_path: Path
+) -> None:
+    rt, _host_home = _setup_runtime(command_runtime, tmp_path)
+    sha = "0123456789abcdef" + "0" * 24
+    calls: list[tuple[str, str, dict[str, object] | None]] = []
+
+    with httpx.Client(transport=_mock_transport(calls)) as http:
+        client = RootControlClient(client=http)
+        assert (
+            cmd_host_update(
+                rt,
+                ref=sha.upper(),
+                stage_only=True,
+                activate_only=True,
+                root_client=client,
+                run_git=_forbid_git,
+            )
+            == 1
+        )
+        assert cmd_host_update(rt, ref=sha, root_client=client, run_git=_forbid_git) == 1
+        for bad_ref in ("main", "HEAD", sha[:10], "rel-123", ""):
+            assert (
+                cmd_host_update(
+                    rt,
+                    ref=bad_ref,
+                    activate_only=True,
+                    root_client=client,
+                    run_git=_forbid_git,
+                )
+                == 1
+            )
+    assert calls == []
+
+
+def test_update_activate_only_skips_pack_and_stage(
+    command_runtime: CommandRuntime, tmp_path: Path
+) -> None:
+    rt, _host_home = _setup_runtime(command_runtime, tmp_path)
+    sha = "0123456789abcdef" + "0" * 24
+    calls: list[tuple[str, str, dict[str, object] | None]] = []
+
+    with httpx.Client(transport=_mock_transport(calls)) as http:
+        client = RootControlClient(client=http)
+        assert (
+            cmd_host_update(
+                rt,
+                ref=sha.upper(),
+                activate_only=True,
+                all_hosts=True,
+                as_json=True,
+                root_client=client,
+                run_git=_forbid_git,
+            )
+            == 0
+        )
+        assert [(n, p) for n, p, _ in calls] == [
+            ("air", ROOT_ACTIVATE_PATH),
+            ("mini", ROOT_ACTIVATE_PATH),
+        ]
+        assert calls[0][2] is not None and calls[0][2]["release_id"] == f"rel-{sha[:10]}"
+
+        calls.clear()
+        assert (
+            cmd_host_update(
+                rt,
+                ref=f"rel-{sha[:10].upper()}",
+                activate_only=True,
+                root_client=client,
+                run_git=_forbid_git,
+            )
+            == 0
+        )
+        assert [(n, p) for n, p, _ in calls] == [("mini", ROOT_ACTIVATE_PATH)]
+        assert calls[0][2] is not None and calls[0][2]["release_id"] == f"rel-{sha[:10]}"
+
+    repo = tmp_path / "repo"
+    repo_sha = _init_repo(repo)
+    seen_git: list[list[str]] = []
+
+    def tracking_git(repo_path: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        seen_git.append(argv)
+        return subprocess.run(argv, cwd=repo_path, check=False, capture_output=True, text=True)  # noqa: S603
+
+    calls.clear()
+    with httpx.Client(transport=_mock_transport(calls)) as http:
+        client = RootControlClient(client=http)
+        assert (
+            cmd_host_update(
+                rt,
+                repo=repo,
+                ref="HEAD",
+                activate_only=True,
+                root_client=client,
+                run_git=tracking_git,
+            )
+            == 0
+        )
+    assert [(n, p) for n, p, _ in calls] == [("mini", ROOT_ACTIVATE_PATH)]
+    assert calls[0][2] is not None and calls[0][2]["release_id"] == f"rel-{repo_sha[:10]}"
+    assert seen_git == [["git", "rev-parse", "--verify", "HEAD^{commit}"]]
 
 
 def test_root_install_defaults_to_the_selected_release_interpreter(
