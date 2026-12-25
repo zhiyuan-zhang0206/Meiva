@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import ast
 import json
+import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from scripts.rules import meizel_adapter
 from scripts.rules.meizel_adapter import (
+    StructureToolError,
     load_policy_allowances,
+    load_type_scan_context,
+    python_files,
     resolve_meizel_command,
     run_meizel,
+    source_tree,
 )
 
 
@@ -197,3 +205,62 @@ def test_meizel_adapter_preserves_public_surface() -> None:
         meizel_adapter.tracked_files,
     )
     assert len(exported) == len(expected)
+
+
+def _git(root: Path, *args: str) -> None:
+    _ = subprocess.run(  # noqa: S603 — fixed git argv for isolated test repo
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=Adapter test",
+            "-c",
+            "user.email=adapter-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_load_type_scan_context_scans_untracked_via_meizel_facts(tmp_path: Path) -> None:
+    _ = (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    _ = (tmp_path / "meizel.toml").write_text('[roles]\napplication = ["base"]\n', encoding="utf-8")
+    pkg = tmp_path / "base"
+    pkg.mkdir()
+    _ = (pkg / "__init__.py").write_text("", encoding="utf-8")
+    _ = (pkg / "dep.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "add", ".gitignore", "meizel.toml", "base/__init__.py", "base/dep.py")
+    _git(tmp_path, "commit", "--quiet", "-m", "fixture")
+
+    untracked_src = (
+        "from typing import TYPE_CHECKING\n"
+        "from base.dep import VALUE\n"
+        "if TYPE_CHECKING:\n"
+        "    import decimal\n"
+    )
+    untracked = pkg / "fresh.py"
+    _ = untracked.write_text(untracked_src, encoding="utf-8")
+    ignored = tmp_path / "ignored.py"
+    _ = ignored.write_text("if True:\n    pass\n", encoding="utf-8")
+
+    context, problems = load_type_scan_context(
+        [str(untracked)],
+        tmp_path,
+        iter_py_files=lambda roots, root: python_files(source_tree(root), roots),
+    )
+    assert problems == []
+    assert context is not None
+    assert "base/fresh.py" in context.universe_files
+    assert "ignored.py" not in context.universe_files
+    assert context.in_scope(untracked, "base/fresh.py")
+    tc_errors, facts = context.scan("base/fresh.py", ast.parse(untracked_src))
+    assert any("base/fresh.py:3:" in msg and "TYPE_CHECKING" in msg for msg in tc_errors)
+    assert any(fact.src == "base/fresh.py" and fact.dst == "base/dep.py" for fact in facts)
+    with pytest.raises(StructureToolError, match=r"did not scan base/missing\.py"):
+        _ = context.scan("base/missing.py", ast.parse(""))

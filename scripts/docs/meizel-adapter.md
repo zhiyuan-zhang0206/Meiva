@@ -1,7 +1,7 @@
 # `meizel` Adapter and Phase 3b Completion
 
 `scripts/rules/meizel_adapter.py` is the single adapter boundary between
-`scripts/` (plus `tests/ci/`) and the `meizel` CLI (pinned to `v0.15.0`
+`scripts/` (plus `tests/ci/`) and the `meizel` CLI (pinned to `v0.16.0`
 prebuilt Rust wheels bundling `meizel-rs`). Pure stdlib contracts consumed by
 `strict` rule modules live beside it in `scripts/rules/contracts.py` with zero
 `meizel` imports and zero I/O.
@@ -56,32 +56,39 @@ imports nothing from `meizel` or `scripts.rules`.
      `Universe`, `load_manifests`, `load_policy`, `load_universe`, `scan_tree`,
      `type_checking_in_scope`, `type_checking_lines`,
      `type_checking_violations`)** ->
-     `python -m meizel --repo <root> facts --lang python --json [tracked_targets...]`
+     `meizel facts --lang python --include-untracked --json [targets...]`
      wrapped behind `TypeScanContext` / `load_type_scan_context`.
 
 `scripts/rules/meizel.toml` declares `meizel_adapter.py` under `[roots]` with
 `kinds = ["environ", "pid", "random"]` because it is the single CLI boundary
-invoking `sys.executable -m meizel` and staging ephemeral policy /
-changed-file inputs with `tempfile`.
+invoking `meizel-rs` (or `sys.executable -m meizel`) and staging ephemeral
+policy / changed-file inputs with `tempfile`.
 
-Note on untracked working-tree `.py` files: `meizel facts --lang python --json`
-indexes git-tracked paths only. For untracked files admitted locally before
-`git add`, `TypeScanContext.scan` runs a small stdlib AST fallback for
-`if TYPE_CHECKING:` and direct `Import`/`ImportFrom` boundary checks until
-`meizel facts` supports untracked inputs.
+`meizel v0.16.0` added `--include-untracked` to `meizel facts --lang python`,
+so `scripts/rules/untracked_scan.py` (the temporary stdlib AST fallback used
+under `v0.15.0`) has been deleted. `load_type_scan_context` passes
+`--include-untracked` unconditionally so non-ignored untracked working-tree
+`.py` files are analyzed by the same Rust engine as tracked files (while
+gitignored untracked files stay excluded and `git add -f` tracked files stay
+included). `TypeScanContext.scan` fails loudly with `StructureToolError` if
+asked for a path not present in the `meizel facts` result.
 
-## `meizel check` Speed (`v0.14.0` -> `v0.15.0`, same worktree)
+## `meizel check` Speed (`v0.15.0` -> `v0.16.0`, same worktree)
 
 | Command | Median (ms) | Notes |
 | --- | ---: | --- |
-| `v0.14.0` `python -m meizel check` | `1674.4` | runs `[1058.5, 1674.4, 2131.2]` |
-| `v0.15.0` `python -m meizel --no-cache check` | `1197.3` | runs `[1061.6, 1197.3, 1239.0]` |
-| `v0.15.0` `python -m meizel check` (warm) | `403.1` | runs `[398.9, 403.1, 403.9]` (`4.2x` vs `v0.14.0`; includes Python startup) |
-| `v0.15.0` `meizel-rs --no-cache check` | `1111.3` | runs `[987.7, 1111.3, 1412.1]` |
-| `v0.15.0` `meizel-rs check` (warm) | `110.1` | runs `[96.3, 110.1, 222.0]` (`15.2x` vs `v0.14.0`) |
+| `v0.14.0` `python -m meizel check` | `1674.4` | historical baseline `[1058.5, 1674.4, 2131.2]` |
+| `v0.15.0` `meizel-rs --no-cache check` | `253.3` | same worktree `[1198.9, 253.3, 249.8]` (first run cold OS page cache) |
+| `v0.15.0` `meizel-rs check` (warm) | `336.2` | same worktree `[330.9, 338.7, 336.2]` |
+| `v0.16.0` `meizel-rs check` (cold empty cache) | `1060.4` | populates sharded cache |
+| `v0.16.0` `meizel-rs --no-cache check` | `228.0` | same worktree `[221.2, 229.3, 228.0]` |
+| `v0.16.0` `meizel-rs check` (1-file edit incremental) | `176.0` | same worktree `[176.0, 175.8, 177.0]`; revert `178.4` |
+| `v0.16.0` `meizel-rs check` (0-file warm) | `27.3` | same worktree `[29.0, 27.6, 27.3, 27.1, 27.3]` (`12.3x` vs `v0.15.0` warm) |
+| `v0.16.0` `python -m meizel check` (warm) | `109.7` | same worktree `[112.5, 109.5, 109.7]` (includes Python startup) |
 
-Warm `meizel-rs` subcommand medians on this checkout:
-`policy show --json` `59.3 ms`, `budgets check --json` `197.9 ms`,
-`facts --lang python --json` `237.4 ms`.
+Warm `v0.16.0` `meizel-rs` subcommand medians on this checkout:
+`policy show --json` `15.4 ms`, `budgets check --json` `73.6 ms`,
+`facts --lang python --json` (cached) `51.7 ms`,
+`facts --lang python --include-untracked --json` (uncached) `207.8 ms`.
 
 Parent: [structure-tools](structure-tools.md).

@@ -5,7 +5,6 @@ exports = ["contracts.py", "language", "meizel_adapter.py", "owners", "state"]
 "contracts.py" = "strict"
 "meizel_payloads.py" = "strict"
 "path_values.py" = "strict"
-"untracked_scan.py" = "strict"
 
 [roots]
 "meizel_adapter.py" = { kinds = ["environ", "pid", "random"], why = "the single CLI adapter boundary invoking the installed `meizel-rs` / `meizel` binary and staging ephemeral policy/changed-file inputs with `tempfile`" }
@@ -13,10 +12,9 @@ exports = ["contracts.py", "language", "meizel_adapter.py", "owners", "state"]
 [uses]
 "checkout_values.py" = ["contracts.py", "path_values.py"]
 "language" = ["contracts.py", "meizel_adapter.py"]
-"meizel_adapter.py" = ["checkout_values.py", "contracts.py", "meizel_payloads.py", "path_values.py", "source_tree.py", "untracked_scan.py"]
+"meizel_adapter.py" = ["checkout_values.py", "contracts.py", "meizel_payloads.py", "path_values.py", "source_tree.py"]
 "meizel_payloads.py" = ["checkout_values.py", "contracts.py", "path_values.py"]
 "owners" = ["contracts.py", "meizel_adapter.py"]
 "source_tree.py" = ["checkout_values.py", "contracts.py", "path_values.py"]
 "state" = ["contracts.py", "meizel_adapter.py"]
 "tests" = ["meizel_adapter.py"]
-"untracked_scan.py" = ["contracts.py"]
