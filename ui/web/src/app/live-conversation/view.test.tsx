@@ -671,7 +671,6 @@ describe("useLiveConversation optimistic question submission", () => {
         <UnifiedComposerDock
           agentId={row.agent}
           questions={conv.pendingQuestions}
-          questionsFailed={conv.questionsFailed}
           answerQuestions={conv.answerQuestions}
           onQuestionsSettled={conv.refreshQuestions}
           onQuestionsChanged={conv.applyQuestions}

@@ -359,10 +359,15 @@ describe("UnifiedComposerDock", () => {
     expect(selectedTabs()).toEqual([pending]);
   });
 
-  it("shows failed question queue notice without dropping stale questions", () => {
-    renderDock({ questions: [makeQuestion(1)], questionsFailed: true });
-    expect(screen.getByRole("status").textContent).toBe("Could not load pending questions.");
+  it("hides the Questions tab and renders no load-failure notice when there are no open questions", () => {
+    const view = renderDock({ shells: [makeShell(1)] });
+    expect(screen.queryByTestId("dock-tab-questions")).toBeNull();
+    expect(screen.queryByText("Could not load pending questions.")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    view.rerender(<UnifiedComposerDock agentId={AGENT_A} questions={[makeQuestion(1)]} />);
     expect(screen.getByTestId("dock-tab-questions")).toBeTruthy();
+    expect(screen.queryByText("Could not load pending questions.")).toBeNull();
   });
 });
 

@@ -434,7 +434,6 @@ export function useLiveConversation(
     loadOlder,
     submit,
     pendingQuestions,
-    questionsFailed: questions.isError,
     questionFeedback,
     inFlightQuestionIds,
     answerQuestions,

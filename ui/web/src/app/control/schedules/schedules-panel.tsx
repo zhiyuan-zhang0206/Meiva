@@ -17,6 +17,7 @@ import type { NodeSchedulesSnapshot, ScheduleSummary } from "@/lib/contracts/typ
 import { errMsg } from "@/lib/contracts/errors";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import { RETRY } from "@/lib/shared-copy";
 import { useStore } from "@/lib/state/store";
 import { useApi, usePage } from "@/lib/transport/transport-context";
 import { usePageVisible } from "@/lib/transport/page-visible";
@@ -42,7 +43,7 @@ export function SchedulesPanel() {
   const { page } = usePage();
   const watched = usePageVisible(page) && visible;
 
-  const { data: snapshot, isLoading, error } = useQuery({
+  const { data: snapshot, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: SCHEDULES_QUERY_KEY,
     queryFn: ({ signal }): Promise<NodeSchedulesSnapshot> => client.nodeSchedules.list(signal),
     enabled: visible,
@@ -99,10 +100,14 @@ export function SchedulesPanel() {
       </div>
     );
   }
-  if (error) {
+  // Tier 0 on background refresh failure: keep cached schedules silently.
+  // Tier 1 on cold failure with no cached data: show an inline error with Retry.
+  if (!snapshot && error) {
     return (
       <div className={cn("p-8 justify-center", FLEX)}>
-        <InlineError>{"Couldn't load schedules — retrying…"}</InlineError>
+        <InlineError onRetry={() => void refetch()} retryDisabled={isFetching} retryLabel={RETRY}>
+          {"Could not load schedules."}
+        </InlineError>
       </div>
     );
   }

@@ -57,7 +57,6 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly maxWidthCss?: string;
   /** Absent until they have loaded. */
   readonly questions?: readonly T[];
-  readonly questionsFailed?: boolean;
   readonly answerQuestions?: QuestionBatchAnswer<T>;
   readonly answerable?: boolean;
   readonly onQuestionsSettled?: (ids: number[]) => void | Promise<void>;
@@ -92,7 +91,6 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   agentId,
   maxWidthCss,
   questions: loadedQuestions,
-  questionsFailed = false,
   answerQuestions,
   answerable = true,
   onQuestionsSettled,
@@ -122,7 +120,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   const panelBodyRef = useRef<HTMLDivElement>(null);
 
   const queuedPending = useMemo(() => userPending(pendingMessages), [pendingMessages]);
-  const hasQuestionsTab = questions.length > 0 || questionsFailed;
+  const hasQuestionsTab = questions.length > 0;
   const stepCount = steps?.steps.length ?? 0;
   const doneCount = useMemo(
     () => (steps?.steps ?? []).filter((step) => step.status === "done").length,
@@ -199,16 +197,6 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     }
   }
 
-  const [prevQuestionsFailed, setPrevQuestionsFailed] = useState(kept?.questionsFailed ?? false);
-  if (prevQuestionsFailed !== questionsFailed) {
-    setPrevQuestionsFailed(questionsFailed);
-    if (!prevQuestionsFailed && questionsFailed) {
-      setSelectedTab("questions");
-      setExpanded(true);
-      setOpenedForPending(false);
-    }
-  }
-
   const sectionToOpen = focusSection && visibleTabs.includes(focusSection) ? focusSection : null;
   const [openedSection, setOpenedSection] = useState<ActivitySection | null>(null);
   if (openedSection !== sectionToOpen) {
@@ -236,10 +224,9 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
       forPending: openedForPending,
       questionsCollapsed,
       questions: openQuestions === "" ? [] : openQuestions.split(",").map(Number),
-      questionsFailed,
       savedAt: wallNow(),
     });
-  }, [session, wallNow, agentId, expanded, selectedTab, openedForPending, questionsCollapsed, openQuestions, questionsFailed]);
+  }, [session, wallNow, agentId, expanded, selectedTab, openedForPending, questionsCollapsed, openQuestions]);
 
   const activeTab: DockTabId | null = selectedTab !== null && visibleTabs.includes(selectedTab)
     ? selectedTab
@@ -313,16 +300,9 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
           hidden={!open}
           className="border-b border-border/40"
         >
-          {hasQuestionsTab && (
+          {hasQuestionsTab && canAnswerQuestions && (
             <div hidden={activeTab !== "questions"}>
-              {questionsFailed && (
-                <p role="status" className="px-4 py-2.5 text-xs text-muted-foreground">
-                  {"Could not load pending questions."}
-                </p>
-              )}
-              {questions.length > 0 && canAnswerQuestions && (
-                <QuestionBatchBody batch={questionBatch} showAskedAt />
-              )}
+              <QuestionBatchBody batch={questionBatch} showAskedAt />
             </div>
           )}
           {open && activeTab === "steps" && (
@@ -386,7 +366,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                 >
                   <CircleHelp aria-hidden className="size-3.5 shrink-0" />
                   <span className={nameClass}>Questions</span>
-                  {questions.length > 0 && <span className="tabular-nums">{questions.length}</span>}
+                  <span className="tabular-nums">{questions.length}</span>
                 </button>
               )}
               {hasStepsTab && (

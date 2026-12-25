@@ -102,7 +102,6 @@ export interface LiveContinuationView {
   readonly canSend: boolean;
   readonly canStop: boolean;
   readonly pendingQuestions?: readonly QuestionDisplay[];
-  readonly questionsFailed?: boolean;
   readonly questionFeedback?: QuestionSubmitFeedback;
   readonly inFlightQuestionIds?: readonly number[];
   readonly answerQuestions?: (
