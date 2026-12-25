@@ -16,10 +16,12 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.db.sqlite.schema import SqliteSchema
+from base.host.boundary.untyped import object_sequence
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from meiva.support.host_sdk import RestartSelf
@@ -113,10 +115,14 @@ async def _letters_of_the_next_turn(agent: RuntimeAgent) -> list[str]:
 
 def _handoffs(agent: RuntimeAgent) -> int:
     with agent.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        ((count,),) = conn.execute(
-            "SELECT count(*) FROM host_inbox WHERE kind = 'harness_handoff'"
-        ).fetchall()
-    return int(count)
+        ((count,),) = TypeAdapter(list[tuple[int]]).validate_python(
+            object_sequence(
+                conn.execute(
+                    "SELECT count(*) FROM host_inbox WHERE kind = 'harness_handoff'"
+                ).fetchall()
+            )
+        )
+    return count
 
 
 async def _user_switches(tmp_path: Path) -> RuntimeAgent:

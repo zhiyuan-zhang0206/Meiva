@@ -187,8 +187,10 @@ def test_migration_names_record_items_by_their_place_in_the_record(tmp_path: Pat
 
     assert AGENT_DB.migrate_existing(database, darwin=False, timeout_s=0)
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        rows = conn.execute("SELECT item_id, parent_item_id FROM timeline_items ORDER BY seq")
-        assert [tuple(row) for row in rows] == [
+        rows = conn.execute(
+            "SELECT item_id, parent_item_id FROM timeline_items ORDER BY seq"
+        ).fetchall()
+        assert list(object_sequence(rows)) == [
             (f"{b}:h0.0.0", None),
             # A second row of one record item keeps its name; the newest takes the short one.
             (f"{b}:turn-a:h5.0.0", f"{b}:h0.0.0"),

@@ -54,8 +54,8 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
 from ..host_fixture import fixture_host, submit_chat
-from .session_fixture import inbound_request
-from .stop_fixture import (
+from ..managed.session_fixture import inbound_request
+from ..managed.stop_fixture import (
     AT,
     RecordedDriver,
     RecordedSession,

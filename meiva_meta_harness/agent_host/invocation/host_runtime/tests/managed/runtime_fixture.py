@@ -9,8 +9,11 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
+from pydantic import TypeAdapter
+
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
@@ -187,10 +190,14 @@ class RuntimeAgent:
     def notices(self) -> list[tuple[str, bool]]:
         """What the Agent was told, and whether it opens a turn."""
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            rows = conn.execute(
-                "SELECT content, payload_json FROM host_inbox WHERE kind = 'system_notice'"
-            ).fetchall()
-        return [(str(content), payload is None) for content, payload in rows]
+            rows = TypeAdapter(list[tuple[str, str | None]]).validate_python(
+                object_sequence(
+                    conn.execute(
+                        "SELECT content, payload_json FROM host_inbox WHERE kind = 'system_notice'"
+                    ).fetchall()
+                )
+            )
+        return [(content, payload is None) for content, payload in rows]
 
     def letter(self) -> str:
         pin = self.harnesses.store.pin(AGENT)

@@ -10,6 +10,7 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
@@ -18,6 +19,7 @@ from base.api_contracts.host.ancestor_wire import (
     ANCESTOR_LEVELS_MAX,
     AncestorLayer,
 )
+from base.host.boundary.untyped import object_sequence
 from base.host.env.agent_slices import AgentSlices
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.inherited_memory import (
@@ -197,12 +199,20 @@ def _block_cap(**pins: object) -> int:
 
 def _notices(writes: HostLocalWrites) -> list[str]:
     with writes.read_agent(_CHILD) as conn:
-        return [row[0] for row in conn.execute("SELECT content FROM host_inbox ORDER BY id")]
+        rows = TypeAdapter(list[tuple[str]]).validate_python(
+            object_sequence(conn.execute("SELECT content FROM host_inbox ORDER BY id").fetchall())
+        )
+    return [content for (content,) in rows]
 
 
 def _payloads(writes: HostLocalWrites) -> list[str | None]:
     with writes.read_agent(_CHILD) as conn:
-        return [row[0] for row in conn.execute("SELECT payload_json FROM host_inbox ORDER BY id")]
+        rows = TypeAdapter(list[tuple[str | None]]).validate_python(
+            object_sequence(
+                conn.execute("SELECT payload_json FROM host_inbox ORDER BY id").fetchall()
+            )
+        )
+    return [payload for (payload,) in rows]
 
 
 async def _finish_fills(service: InheritedMemory) -> None:

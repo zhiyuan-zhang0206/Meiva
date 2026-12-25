@@ -29,9 +29,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 
-from ..capabilities.directory import collect_agents_page
-from ..user_views.agent_label import RosterFacts, ShownLabels
-from ..user_views.chat_view import write_chat_view
+from ...capabilities.directory import collect_agents_page
+from ...user_views.agent_label import RosterFacts, ShownLabels
+from ...user_views.chat_view import write_chat_view
 
 _BORN = datetime(2026, 12, 1, tzinfo=UTC)
 
