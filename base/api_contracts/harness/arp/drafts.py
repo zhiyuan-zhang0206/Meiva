@@ -93,6 +93,17 @@ class ToolResult:
 
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
+class ToolProgress:
+    """Intermediate progress message emitted while a long-running tool call executes."""
+
+    turn_id: Nonempty
+    tool_use_id: Nonempty
+    message: str
+    type: Literal["tool_progress"] = field(default="tool_progress", kw_only=True)
+
+
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
 class TimelineItemAdded:
     """A finished item in the form and under the id its record will carry."""
 
@@ -108,4 +119,4 @@ def command_output_text(output: str, exit_code: int | None) -> str:
 
 
 def is_droppable(event: object) -> bool:
-    return isinstance(event, (TextDelta, ReasoningDelta))
+    return isinstance(event, (TextDelta, ReasoningDelta, ToolProgress))

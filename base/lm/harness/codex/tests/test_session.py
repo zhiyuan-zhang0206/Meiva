@@ -11,10 +11,13 @@ from base.api_contracts.harness.arp.events import (
     AssistantText,
     ContextCompacted,
     ContextUsage,
+    ModelRerouted,
+    RateLimitObserved,
     ReasoningDelta,
     SessionBound,
     SessionStarted,
     TextDelta,
+    ToolProgress,
     ToolResult,
     ToolUse,
     TurnCompleted,
@@ -23,13 +26,14 @@ from base.api_contracts.harness.arp.events import (
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError, RequestParams
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start
-from base.lm.harness.delivery.tests.sent import send
+from base.lm.harness.delivery.tests.sent import send, send_nowait
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.failure import (
     CompactWhileRunningError,
     HarnessCompactError,
     HarnessConfigurationError,
 )
+from base.log import logger
 
 
 async def test_selected_model_and_effort_reach_every_codex_turn(tmp_path: Path) -> None:
@@ -492,4 +496,150 @@ async def test_compact_transport_close_during_request_raises(tmp_path: Path) -> 
         with pytest.raises(HarnessCompactError, match="closed during compaction"):
             await task
     finally:
+        await harness.stop()
+
+
+async def test_rate_limits_emit_even_while_turn_start_is_in_flight(tmp_path: Path) -> None:
+    server = FakeAppServer()
+    server.turn_start_gate = asyncio.get_running_loop().create_future()
+    harness = await start(tmp_path, server=server)
+    try:
+        ticket = send_nowait(harness, "hello")
+        await harness.wait_until(lambda: bool(server.params_for("turn/start")))
+        server.emit(
+            "account/rateLimits/updated",
+            {
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": {"usedPercent": 55, "resetsAt": 1797613200},
+                }
+            },
+        )
+        observed = await harness.wait_for(lambda event: isinstance(event, RateLimitObserved))
+        assert observed == RateLimitObserved(
+            status="allowed",
+            utilization=0.55,
+            resets_at=1797613200,
+            rate_limit_type="primary",
+            session_id="thread-1",
+        )
+        server.turn_start_gate.set_result(None)
+        await harness.turn_started()
+        server.complete()
+        _ = await asyncio.wait_for(ticket.outcome(), 2)
+    finally:
+        await harness.stop()
+
+
+async def test_0180_notifications_and_elicitation_and_service_tier(tmp_path: Path) -> None:
+    messages: list[tuple[str, str]] = []
+    handler_id = logger.add(
+        lambda msg: messages.append((msg.record["level"].name, msg.record["message"]))
+    )
+    harness = await start(tmp_path, service_tier="fast")
+    try:
+        assert harness.server.params_for("thread/start")[0]["serviceTier"] == "fast"
+        ticket = await send(harness, "run mcp tool")
+        await harness.turn_started()
+        assert harness.server.params_for("turn/start")[0]["serviceTier"] == "fast"
+        started = harness.of(TurnStarted)[0]
+        turn_id = harness.server.current_turn
+
+        harness.server.emit(
+            "model/rerouted",
+            {
+                "threadId": "thread-1",
+                "turnId": turn_id,
+                "fromModel": "gpt-fake",
+                "toModel": "gpt-safe",
+                "reason": "highRiskCyberActivity",
+            },
+        )
+        rerouted = await harness.wait_for(lambda event: isinstance(event, ModelRerouted))
+        assert harness.session.model == "gpt-safe"
+        assert rerouted == ModelRerouted(
+            from_model="gpt-fake",
+            to_model="gpt-safe",
+            reason="highRiskCyberActivity",
+            turn_id=started.turn_id,
+            session_id="thread-1",
+        )
+
+        harness.server.emit(
+            "item/mcpToolCall/progress",
+            {
+                "threadId": "thread-1",
+                "turnId": turn_id,
+                "itemId": "mcp-42",
+                "message": "Fetching results",
+            },
+        )
+        harness.server.emit(
+            "item/mcpToolCall/progress",
+            {
+                "threadId": "thread-other",
+                "turnId": turn_id,
+                "itemId": "mcp-foreign",
+                "message": "Should be ignored",
+            },
+        )
+        progress = await harness.wait_for(lambda event: isinstance(event, ToolProgress))
+        assert progress == ToolProgress(
+            turn_id=started.turn_id, tool_use_id="mcp-42", message="Fetching results"
+        )
+        assert harness.of(ToolProgress) == [progress]
+
+        harness.server.emit(
+            "model/safetyBuffering/updated",
+            {
+                "threadId": "thread-1",
+                "turnId": turn_id,
+                "model": "gpt-safe",
+                "showBufferingUi": True,
+                "fasterModel": "gpt-fast",
+                "reasons": ["policy"],
+                "useCases": ["security"],
+            },
+        )
+        harness.server.emit(
+            "modelProvider/authRecoveryStarted",
+            {
+                "threadId": "thread-1",
+                "turnId": turn_id,
+                "provider": "openai",
+                "message": "Refreshing session",
+            },
+        )
+        harness.server.emit(
+            "modelProvider/authRecoveryCompleted",
+            {
+                "threadId": "thread-1",
+                "turnId": turn_id,
+                "provider": "openai",
+                "message": "Session refreshed",
+            },
+        )
+
+        reply = await harness.server.ask(
+            "mcpServer/elicitation/request",
+            {"serverName": "docs", "mode": "form", "message": "Provide token"},
+        )
+        assert reply == {"action": "decline"}
+
+        harness.server.message("done")
+        harness.server.complete()
+        outcome = await asyncio.wait_for(ticket.outcome(), 2)
+        assert outcome.permission_denials == ("mcp elicitation: docs",)
+
+        assert any(level == "WARNING" and "rerouted" in text for level, text in messages)
+        assert any(level == "WARNING" and "safety buffering" in text for level, text in messages)
+        assert any(
+            level == "WARNING" and "auth recovery started" in text for level, text in messages
+        )
+        assert any(
+            level == "INFO" and "auth recovery completed" in text for level, text in messages
+        )
+        assert any(level == "WARNING" and "MCP elicitation" in text for level, text in messages)
+    finally:
+        logger.remove(handler_id)
         await harness.stop()

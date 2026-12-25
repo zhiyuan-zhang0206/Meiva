@@ -155,6 +155,18 @@ def _extract_codex_efforts(raw_efforts: object) -> tuple[str, ...]:
     return _dedupe_strings(names)
 
 
+def _extract_codex_service_tiers(raw_tiers: object) -> tuple[str, ...]:
+    if not _is_list(raw_tiers):
+        return ()
+    names: list[str] = []
+    for entry in raw_tiers:
+        if _is_mapping(entry):
+            tier_id = _non_empty_str(entry.get("id"))
+            if tier_id is not None:
+                names.append(tier_id)
+    return _dedupe_strings(names)
+
+
 def _parse_codex_item(item: object) -> tuple[ProbedHarnessModel, bool] | None:
     if not _is_mapping(item) or item.get("hidden") is True:
         return None
@@ -163,10 +175,19 @@ def _parse_codex_item(item: object) -> tuple[ProbedHarnessModel, bool] | None:
         return None
     efforts = _extract_codex_efforts(item.get("supportedReasoningEfforts"))
     default_effort = _choose_effort_default(efforts, item.get("defaultReasoningEffort"))
+    service_tiers = _extract_codex_service_tiers(item.get("serviceTiers"))
+    raw_default_tier = _non_empty_str(item.get("defaultServiceTier"))
+    default_tier = (
+        raw_default_tier
+        if raw_default_tier is not None and raw_default_tier in service_tiers
+        else None
+    )
     model = ProbedHarnessModel(
         id=model_id,
         reasoning_effort_options=efforts,
         reasoning_effort_default=default_effort,
+        service_tier_options=service_tiers,
+        service_tier_default=default_tier,
     )
     return model, item.get("isDefault") is True
 

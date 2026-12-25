@@ -10,7 +10,9 @@ from base.lm.harness.codex.requests import (
     RequestAnswer,
     answer_request,
     open_thread_request,
+    turn_start_request,
 )
+from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session.mcp_server import StdioMcpServer
 
 
@@ -137,3 +139,35 @@ def test_a_thread_mounts_the_callers_mcp_servers_beside_its_own_config() -> None
                 "env": {"SOCKET": "/s"},
             },
         }
+
+
+def test_mcp_elicitation_request_is_explicitly_declined() -> None:
+    declined = answer_request(
+        "mcpServer/elicitation/request",
+        {"serverName": "chrome", "mode": "form", "message": "login"},
+        decision="accept",
+    )
+    assert declined == RequestAnswer({"action": "decline"}, "mcp elicitation: chrome")
+    unnamed = answer_request("mcpServer/elicitation/request", {}, decision="decline")
+    assert unnamed == RequestAnswer({"action": "decline"}, "mcp elicitation")
+
+
+def test_service_tier_is_passed_only_when_non_empty() -> None:
+    for resume in (None, "thread-old"):
+        _, params = open_thread_request(
+            resume, CodexConfig(cwd=Path("/workspace"), service_tier=" fast ")
+        )
+        assert params["serviceTier"] == "fast"
+        _, blank_params = open_thread_request(
+            resume, CodexConfig(cwd=Path("/workspace"), service_tier="   ")
+        )
+        assert "serviceTier" not in blank_params
+
+    _, turn_params = turn_start_request(
+        "thread-1", HarnessInput.of("k-1", "run"), service_tier="ultrafast"
+    )
+    assert turn_params["serviceTier"] == "ultrafast"
+    _, unset_turn_params = turn_start_request(
+        "thread-1", HarnessInput.of("k-2", "run"), service_tier="  "
+    )
+    assert "serviceTier" not in unset_turn_params

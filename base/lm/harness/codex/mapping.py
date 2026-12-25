@@ -175,6 +175,9 @@ def approval_denial(method: str, params: RequestParams) -> str:
         return "file change"
     if method == "item/permissions/requestApproval":
         return "permissions"
+    if method == "mcpServer/elicitation/request":
+        server = _as_text(params.get("serverName"))
+        return f"mcp elicitation: {server}" if server else "mcp elicitation"
     return method
 
 

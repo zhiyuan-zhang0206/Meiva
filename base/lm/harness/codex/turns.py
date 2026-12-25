@@ -15,6 +15,12 @@ class NotificationKind(StrEnum):
     ITEM_STARTED = "item_started"
     ITEM_COMPLETED = "item_completed"
     USAGE = "usage"
+    RATE_LIMITS = "rate_limits"
+    MODEL_REROUTED = "model_rerouted"
+    MCP_TOOL_PROGRESS = "mcp_tool_progress"
+    SAFETY_BUFFERING = "safety_buffering"
+    AUTH_RECOVERY_STARTED = "auth_recovery_started"
+    AUTH_RECOVERY_COMPLETED = "auth_recovery_completed"
     TURN_STARTED = "turn_started"
     TURN_COMPLETED = "turn_completed"
     ERROR = "error"
@@ -28,7 +34,13 @@ _KINDS = {
     "item/agentMessage/delta": NotificationKind.TEXT_DELTA,
     "item/started": NotificationKind.ITEM_STARTED,
     "item/completed": NotificationKind.ITEM_COMPLETED,
+    "item/mcpToolCall/progress": NotificationKind.MCP_TOOL_PROGRESS,
     "thread/tokenUsage/updated": NotificationKind.USAGE,
+    "account/rateLimits/updated": NotificationKind.RATE_LIMITS,
+    "model/rerouted": NotificationKind.MODEL_REROUTED,
+    "model/safetyBuffering/updated": NotificationKind.SAFETY_BUFFERING,
+    "modelProvider/authRecoveryStarted": NotificationKind.AUTH_RECOVERY_STARTED,
+    "modelProvider/authRecoveryCompleted": NotificationKind.AUTH_RECOVERY_COMPLETED,
     "turn/started": NotificationKind.TURN_STARTED,
     "turn/completed": NotificationKind.TURN_COMPLETED,
     "error": NotificationKind.ERROR,

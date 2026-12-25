@@ -17,6 +17,11 @@ into.
 | `item/completed` (`reasoning`) | `ReasoningText` when text is available |
 | `item/completed` (`contextCompaction`) | `ContextCompacted` |
 | `thread/tokenUsage/updated` | per-turn `Usage`, accumulated by `turns.TurnRecord` into `SessionTotals`; `ContextUsage` from `last.totalTokens` and `modelContextWindow` |
+| `account/rateLimits/updated` | one `RateLimitObserved` per valid `primary`/`secondary` window (or one `rejected` event when `rateLimitReachedType` / `spendControlReached` fires with no window); bypasses turn-start buffering because it is connection-scoped |
+| `model/rerouted` | updates `CodexSession.model`, logs a warning, and emits `ModelRerouted` |
+| `item/mcpToolCall/progress` | `ToolProgress` (droppable under backpressure) for the attributed turn |
+| `model/safetyBuffering/updated` | structured log only (warning when `showBufferingUi=true`, else info) |
+| `modelProvider/authRecoveryStarted`, `modelProvider/authRecoveryCompleted` | structured log only (warning on start, info on completion) |
 | `turn/started` during launch | provisional interrupt target |
 | `turn/completed` naming our turn | `TurnCompleted` (`status` → `subtype`, `interrupted` from the provider status) |
 | `turn/completed` naming any other turn | `UnsolicitedOutput(source="turn/completed")` carrying that turn's reply |
@@ -32,7 +37,7 @@ compaction: its `item/completed` (`contextCompaction`) emits `ContextCompacted` 
 `turn/completed` completes the pending `compact()` call, without opening, settling or billing a
 harness turn.
 
-Plan, image, queue and rate-limit notifications have no timeline activity mapping.
+Plan, image and queue notifications have no timeline activity mapping.
 
 The authoritative `turn/start` response binds the turn before
 buffered notifications are dispatched.
