@@ -552,12 +552,19 @@ def main(
     commands: dict[tuple[str, ...], set[str]] | None = None,
     docs: Sequence[Path] | None = None,
 ) -> int:
-    repo = repo.absolute()
+    if not repo.is_absolute():
+        raise ValueError(f"repo path must be absolute: {repo}")
     cmds = dict(meiva_flags() if commands is None else commands)
     for script in (repo / "scripts").glob("*.sh"):
         cmds[(script.name,)] = shell_flags(script)
 
-    doc_list = tracked_docs(repo) if docs is None else [doc.absolute() for doc in docs]
+    if docs is None:
+        doc_list = tracked_docs(repo)
+    else:
+        for doc in docs:
+            if not doc.is_absolute():
+                raise ValueError(f"doc path must be absolute: {doc}")
+        doc_list = list(docs)
     nodes = okf_nodes(repo)
     problems: list[str] = []
     for doc in doc_list:
@@ -597,4 +604,9 @@ def main(
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(docs=[Path(arg) for arg in sys.argv[1:]] or None))
+    raise SystemExit(
+        main(
+            docs=[Path(arg) if Path(arg).is_absolute() else REPO / arg for arg in sys.argv[1:]]
+            or None
+        )
+    )

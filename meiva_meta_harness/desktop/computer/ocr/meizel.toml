@@ -1,5 +1,2 @@
 [uses]
 "tests" = ["__init__.py"]
-
-[debt.ambient-read]
-"__init__.py#environ shutil.which()" = { count = 1, owner = "meiva_meta_harness/desktop/computer/ocr", until = "waits for `_binary` to take the program path, or the search path, from its caller: it asks PATH for the program itself" }

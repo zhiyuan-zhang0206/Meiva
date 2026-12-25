@@ -47,11 +47,13 @@ class GapRead:
     error: str | None
 
 
-def read_screen(helper: ScreenHelper, agent_id: UUID | None, *, stamp: str, home: Path) -> GapRead:
+def read_screen(
+    helper: ScreenHelper, agent_id: UUID | None, *, stamp: str, home: Path, swiftc: str | None
+) -> GapRead:
     """Capture the screen and OCR it; an OCR failure is reported, not raised."""
     path, _size, scale, _pixels = capture_screen(helper, agent_id, stamp=stamp, home=home)
     try:
-        return GapRead(ocr_mod.ocr_image(path, home=home), scale, None)
+        return GapRead(ocr_mod.ocr_image(path, home=home, swiftc=swiftc), scale, None)
     except ocr_mod.OcrError as e:
         return GapRead([], scale, str(e))
 

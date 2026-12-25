@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import random
 from collections.abc import Mapping, Sequence
 from sqlite3 import Connection
 from typing import Annotated, NamedTuple
@@ -181,15 +180,6 @@ class MeivaHarnessCheckpointCodec(BaseCheckpointSaver[str]):
             )
             for idx, (channel, value) in enumerate(writes)
         ]
-
-    def get_next_version(self, current: str | None, channel: None) -> str:  # noqa: ARG002
-        if current is None:
-            current_v = 0
-        elif isinstance(current, int):
-            current_v = current
-        else:
-            current_v = int(current.split(".")[0])
-        return f"{current_v + 1:032}.{random.random():016}"  # noqa: S311
 
 
 class SQLiteCheckpointStore(MeivaHarnessCheckpointCodec):

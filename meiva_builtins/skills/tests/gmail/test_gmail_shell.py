@@ -220,7 +220,12 @@ def _process(tmp_path: Path) -> Any:
         security_cmd=str(tmp_path / "no-security"),
         keychain_timeout_s=1.0,
     )
-    return feed.Process(auth=sources, mirror_root=tmp_path / "mirror", now_ts=NOW_TS)
+    return feed.Process(
+        auth=sources,
+        mirror_root=tmp_path / "mirror",
+        now_ts=NOW_TS,
+        message_id_local="tok-1",
+    )
 
 
 def test_main_send_dry_run_prints_the_composed_message(
@@ -233,6 +238,7 @@ def test_main_send_dry_run_prints_the_composed_message(
     assert data["subject"] == "Test"
     assert data["to"] == "test@example.com"
     assert data["from"] == "me@example.com"
+    assert data["message_id"] == "tok-1@example.com"
     assert "Hello world" in data["body"]
 
 
@@ -299,6 +305,8 @@ def test_cli_send_dry_run(tmp_path: Path) -> None:
     assert data["subject"] == "Test"
     assert data["to"] == "test@example.com"
     assert data["from"] == "env@example.com"
+    assert data["message_id"].endswith("@example.com")
+    assert "." in data["message_id"].split("@", 1)[0]
     assert "Hello world" in data["body"]
 
 

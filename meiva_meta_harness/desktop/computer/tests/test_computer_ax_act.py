@@ -186,6 +186,7 @@ def daemon(app: FakeAxApp) -> ComputerMcpDaemon:
         helper=app,
         clock=system_clock(),
         home=meiva_home(),
+        swiftc=None,
     )
 
 

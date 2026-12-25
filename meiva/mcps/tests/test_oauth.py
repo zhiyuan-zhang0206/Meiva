@@ -234,3 +234,47 @@ def test_token_auth_basic_shim_keeps_client_secret_post_body(unit_home: Path) ->
     assert data["client_id"] == "cid"
     assert data["client_secret"] == _CLIENT_SECRET
     assert "Authorization" not in headers
+
+
+async def test_oauth_http_client_wires_injected_open_browser(unit_home: Path) -> None:
+    from mcp.client.auth import OAuthClientProvider
+
+    opened: list[str] = []
+
+    def record(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    def fail(url: str) -> bool:
+        raise RuntimeError(f"cannot open {url}")
+
+    client = await oauth_mod.oauth_http_client(
+        "https://mcp.example.test/mcp",
+        "example",
+        {},
+        unit_home,
+        open_browser=record,
+    )
+    try:
+        assert isinstance(client.auth, OAuthClientProvider)
+        handler = client.auth.context.redirect_handler
+        assert handler is not None
+        await handler("https://issuer.test/auth")
+        assert opened == ["https://issuer.test/auth"]
+    finally:
+        await client.aclose()
+
+    failing = await oauth_mod.oauth_http_client(
+        "https://mcp.example.test/mcp",
+        "example",
+        {},
+        unit_home,
+        open_browser=fail,
+    )
+    try:
+        assert isinstance(failing.auth, OAuthClientProvider)
+        handler = failing.auth.context.redirect_handler
+        assert handler is not None
+        await handler("https://issuer.test/auth")
+    finally:
+        await failing.aclose()

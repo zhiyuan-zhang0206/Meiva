@@ -31,6 +31,7 @@ import asyncio
 import json
 import os
 import sys
+import webbrowser
 from collections.abc import Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
@@ -307,7 +308,9 @@ async def connect_http(
         if plan.oauth:
             from meiva.mcps.oauth import oauth_http_client
 
-            http_client = await oauth_http_client(plan.url, plan.server, oauth_locks, home)
+            http_client = await oauth_http_client(
+                plan.url, plan.server, oauth_locks, home, open_browser=webbrowser.open
+            )
         else:
             http_client = (
                 create_mcp_http_client(headers=dict(plan.headers)) if plan.headers else None

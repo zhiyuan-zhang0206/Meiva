@@ -1,4 +1,5 @@
 import asyncio
+import random
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -51,15 +52,29 @@ class SQLiteCheckpointAccess:
 
 class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
     def __init__(
-        self, access: SQLiteCheckpointAccess, *, serde: JsonPlusSerializer | None = None
+        self,
+        access: SQLiteCheckpointAccess,
+        *,
+        serde: JsonPlusSerializer | None = None,
+        rng: random.Random,
     ) -> None:
         self._codec = serde or JsonPlusSerializer(
             allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES
         )
         super().__init__(serde=self._codec)
         self._access = access
+        self._rng = rng
         self._write_order = asyncio.Lock()
         self._input_writes: dict[tuple[str, str], list[FinalWrites]] = {}
+
+    def get_next_version(self, current: str | None, channel: None) -> str:  # noqa: ARG002
+        if current is None:
+            current_v = 0
+        elif isinstance(current, int):
+            current_v = current
+        else:
+            current_v = int(current.split(".")[0])
+        return f"{current_v + 1:032}.{self._rng.random():016}"
 
     def _check_scope(self, config: RunnableConfig) -> tuple[str, str | None]:
         thread, namespace, checkpoint_id = checkpoint_coordinates(config)

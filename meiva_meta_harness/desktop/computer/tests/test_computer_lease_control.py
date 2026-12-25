@@ -86,6 +86,7 @@ async def test_default_600s_lease_and_180s_in_band_reminder(
         helper=FakeDesktopHelper(),
         clock=_clock_for(timers),
         home=tmp_path,
+        swiftc=None,
     )
     assert session.DEFAULT_LEASE_S == 600.0
     first_data = await _call_ok(daemon, 1, "click", {"x": 10, "y": 20}, agent_id)
@@ -110,6 +111,7 @@ async def test_a_host_without_a_desktop_leaves_no_ghost_lease(tmp_path: Path) ->
         helper=None,
         clock=_clock_for(timers),
         home=tmp_path,
+        swiftc=None,
     )
     for tool in ("snapshot", "acquire_control"):
         refused = await daemon._dispatch(

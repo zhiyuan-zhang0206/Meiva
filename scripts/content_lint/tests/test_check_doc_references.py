@@ -143,3 +143,11 @@ def test_relocated_history_is_exempt_but_live_docs_still_fail(tmp_path: Path, ax
     assert check_doc_references.main(repo=tmp_path, commands={}, docs=[live]) == 1
     assert is_frozen(history.relative_to(tmp_path).as_posix())
     assert not is_frozen(live.relative_to(tmp_path).as_posix())
+
+
+def test_main_rejects_relative_repo_and_doc_paths(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="repo path must be absolute"):
+        check_doc_references.main(repo=Path("relative/repo"), commands={}, docs=[])
+
+    with pytest.raises(ValueError, match="doc path must be absolute"):
+        check_doc_references.main(repo=tmp_path, commands={}, docs=[Path("relative/doc.md")])

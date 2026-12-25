@@ -59,6 +59,7 @@ def computer_daemon(
         helper=helper if helper is not None else FakeHelper(),
         clock=clock if clock is not None else system_clock(),
         home=meiva_home() if home is None else home,
+        swiftc=None,
     )
 
 

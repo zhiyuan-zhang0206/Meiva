@@ -358,7 +358,8 @@ class HarnessRuntime:
                 self._require_write_transaction,
                 self._settle,
                 context_window=self._catalog.context_windows.get(spec.model),
-            )
+            ),
+            rng=self._rng,
         )
         ctx = self._context(scope)
         graph = build_graph(saver, self._features, parent=self._parent(), rng=self._rng)

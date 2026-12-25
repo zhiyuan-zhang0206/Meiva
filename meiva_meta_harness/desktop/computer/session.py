@@ -357,6 +357,7 @@ class DesktopState:
         *,
         stamp: str,
         home: Path,
+        swiftc: str | None,
     ) -> tuple[dict[str, object] | None, str | None, bool]:
         if agent_id is not None and self.mouse_holder not in (None, agent_id):
             _ = self.release_held_mouse(helper, f"screen passed to agent {agent_id}")
@@ -372,6 +373,7 @@ class DesktopState:
                 ax_session=self.ax_session,
                 stamp=stamp,
                 home=home,
+                swiftc=swiftc,
             )
             self.track_effects(tool, tool_args, result)
             self.track_mouse_hold(tool, agent_id, result)

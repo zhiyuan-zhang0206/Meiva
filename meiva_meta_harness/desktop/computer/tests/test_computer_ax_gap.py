@@ -160,6 +160,7 @@ async def test_include_ocr_gap_appends_only_the_text_the_tree_misses(
             helper=fake_ax,
             clock=system_clock(),
             home=meiva_home(),
+            swiftc=None,
         ),
         "ax_tree",
         {"include_ocr_gap": True},
@@ -179,6 +180,7 @@ async def test_ocr_failure_is_soft_the_tree_is_still_returned(fake_ax: FakeAxHel
             helper=fake_ax,
             clock=system_clock(),
             home=meiva_home(),
+            swiftc=None,
         ),
         "ax_tree",
         {"include_ocr_gap": True},
@@ -197,6 +199,7 @@ async def test_the_gap_needs_a_whole_window_read(fake_ax: FakeAxHelper, gap: Fak
                 helper=fake_ax,
                 clock=system_clock(),
                 home=meiva_home(),
+                swiftc=None,
             ),
             "ax_tree",
             {"include_ocr_gap": True, "scope": "e1"},
@@ -212,6 +215,7 @@ async def test_a_px_press_clicks_the_text_center_in_logical_points(
         helper=fake_ax,
         clock=system_clock(),
         home=meiva_home(),
+        swiftc=None,
     )
     await call(daemon, "ax_tree", {"include_ocr_gap": True})
     out = await call(daemon, "ax_act", {"id": "px:1", "action": "press"})
@@ -246,6 +250,7 @@ async def test_px_elements_only_press_and_only_the_latest_ones(
         helper=fake_ax,
         clock=system_clock(),
         home=meiva_home(),
+        swiftc=None,
     )
     await call(daemon, "ax_tree", {"include_ocr_gap": True})
     with pytest.raises(ComputerUseError):
@@ -262,6 +267,7 @@ async def test_a_later_ax_tree_without_the_gap_retires_the_px_ids(
         helper=fake_ax,
         clock=system_clock(),
         home=meiva_home(),
+        swiftc=None,
     )
     await call(daemon, "ax_tree", {"include_ocr_gap": True})
     await call(daemon, "ax_tree")

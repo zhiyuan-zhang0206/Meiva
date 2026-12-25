@@ -52,7 +52,7 @@ def test_parses_tsv_lines_zh_en(tmp_path: Path) -> None:
         "\u4f60\u597d\u4e16\u754c\t10.0\t20.0\t100.0\t30.0\nHello\t200.5\t400.25\t80.0\t20.0\n"
     )
     binary = _script(tmp_path / "ocr", f'cat "{out_file}"')
-    items = ocr_image("/tmp/x.png", binary=binary, home=meiva_home())  # noqa: S108
+    items = ocr_image("/tmp/x.png", binary=binary, swiftc=None, home=meiva_home())  # noqa: S108
     assert items == [
         {"text": "\u4f60\u597d\u4e16\u754c", "x": 10.0, "y": 20.0, "w": 100.0, "h": 30.0},
         {"text": "Hello", "x": 200.5, "y": 400.25, "w": 80.0, "h": 20.0},
@@ -62,13 +62,13 @@ def test_parses_tsv_lines_zh_en(tmp_path: Path) -> None:
 def test_nonzero_exit_raises(tmp_path: Path) -> None:
     binary = _script(tmp_path / "ocr", 'echo "boom" >&2\nexit 1')
     with pytest.raises(OcrError, match="boom"):
-        ocr_image("/tmp/x.png", binary=binary, home=meiva_home())  # noqa: S108
+        ocr_image("/tmp/x.png", binary=binary, swiftc=None, home=meiva_home())  # noqa: S108
 
 
 def test_timeout_raises(tmp_path: Path) -> None:
     binary = _script(tmp_path / "ocr", "sleep 5")
     with pytest.raises(OcrError, match="timed out"):
-        ocr_image("/tmp/x.png", binary=binary, timeout=0.05, home=meiva_home())  # noqa: S108
+        ocr_image("/tmp/x.png", binary=binary, swiftc=None, timeout=0.05, home=meiva_home())  # noqa: S108
 
 
 def test_swiftc_failure_raises(tmp_path: Path) -> None:
@@ -82,3 +82,9 @@ def test_swiftc_failure_raises(tmp_path: Path) -> None:
             swiftc=str(compiler),
             home=meiva_home(),
         )
+
+
+def test_none_swiftc_does_not_probe_path(tmp_path: Path) -> None:
+    bin_path, src_path = _stale_pair(tmp_path, "rebuild_none")
+    with pytest.raises(OcrError, match="swiftc"):
+        ocr_image("/tmp/x.png", binary=bin_path, source=src_path, swiftc=None, home=meiva_home())  # noqa: S108

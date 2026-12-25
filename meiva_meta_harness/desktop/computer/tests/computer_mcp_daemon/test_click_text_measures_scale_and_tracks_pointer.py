@@ -204,6 +204,7 @@ async def test_run_raises_stream_limit_for_large_snapshots() -> None:
             helper=FakeHelper(),
             clock=system_clock(),
             home=meiva_home(),
+            swiftc=None,
             config=computer_use_config(),
         )
     )
@@ -264,6 +265,7 @@ async def test_shutdown_cancels_active_clients() -> None:
             helper=FakeHelper(),
             clock=system_clock(),
             home=meiva_home(),
+            swiftc=None,
         )
         # A client handler that never returns unless cancelled — the persistent
         # SDK connection equivalent (a real client sits in handle()'s readline).
