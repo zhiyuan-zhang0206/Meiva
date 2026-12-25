@@ -128,6 +128,10 @@ class SelfTimelineRead(_Wire):
     page: TimelinePageV4
 
 
+def _missing(value: object) -> bool:
+    return value is None
+
+
 class SpawnAgent(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_CATALOGUE_TIMEOUT_SECONDS
     action: Literal["spawn"] = "spawn"
@@ -138,9 +142,7 @@ class SpawnAgent(_Wire):
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False
-    fork_from: UUID7 | AgentAlias | str | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    fork_from: UUID7 | AgentAlias | str | None = Field(default=None, exclude_if=_missing)
 
     @model_validator(mode="after")
     def _require_fresh_fields(self) -> "SpawnAgent":
@@ -328,10 +330,6 @@ class InterruptAgent(_Wire):
 
 
 type HostAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
-
-
-def _missing(value: object) -> bool:
-    return value is None
 
 
 def _complete(hosts: tuple[str, ...]) -> bool:

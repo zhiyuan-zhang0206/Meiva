@@ -6,14 +6,19 @@
 # meiva:link meiva/self/README.md
 
 import sys
+from collections.abc import Callable
 from operator import attrgetter
+
+
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
 
 
 def main() -> None:
     sys.path.insert(0, sys.argv[1])
     import meiva
 
-    meiva.help(attrgetter(sys.argv[2])(meiva))
+    meiva.help(_object_of(attrgetter(sys.argv[2]), meiva))
     for call in (lambda: meiva.self.attach("x.png"), lambda: meiva.self.compact("summary")):
         try:
             call()

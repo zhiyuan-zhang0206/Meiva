@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
+
+from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import BaseMessage
+from langchain_core.outputs import ChatResult
 
 from meiva.support.context import MeivaContext
 
@@ -16,12 +20,25 @@ _CANARY = "sk-CANARY-DO-NOT-LEAK"
 # each field and its kind, so no value a secret rides in reaches a log line. A handle prints its
 # own type, never its repr; a collection prints how many entries it holds.
 def test_the_repr_shows_what_a_field_is_and_never_what_it_holds() -> None:
-    class _Model:
+    class _Model(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "canary"
+
+        def _generate(
+            self,
+            messages: list[BaseMessage],
+            stop: list[str] | None = None,
+            run_manager: CallbackManagerForLLMRun | None = None,
+            **kwargs: object,
+        ) -> ChatResult:
+            raise AssertionError("not called")
+
         def __repr__(self) -> str:
             return _CANARY
 
     context = MeivaContext(
-        llm=cast("Any", _Model()),
+        llm=_Model(),
         meiva_home=Path("/meiva-home"),
         environ={
             "ANTHROPIC_API_KEY": _CANARY,

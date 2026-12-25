@@ -90,7 +90,7 @@ def test_an_external_harness_shell_shows_workspace_skills_from_live_host_identit
                 server.listen(4)
                 ready.set()
                 while not stop.is_set():
-                    conn, _ = server.accept()
+                    conn = server.accept()[0]
                     with conn:
                         if stop.is_set():
                             break

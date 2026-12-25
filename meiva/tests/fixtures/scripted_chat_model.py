@@ -13,8 +13,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterator
-from typing import Annotated, Any
+from collections.abc import Callable, Iterator, Sequence
+from typing import Annotated, TypeGuard
 
 import pytest
 from langchain_core.callbacks import CallbackManagerForLLMRun
@@ -37,6 +37,18 @@ OVERRIDE = "meiva.tests.fixtures.scripted_chat_model:scripted"
 type Reply = str | AIMessage | Exception | Callable[[list[BaseMessage]], str]
 
 
+def _is_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return _is_dict(value) and all(isinstance(key, str) for key in value)
+
+
+def _is_object_sequence(value: object) -> TypeGuard[Sequence[object]]:
+    return isinstance(value, list)
+
+
 class Script:
     def __init__(self, replies: tuple[Reply, ...]) -> None:
         if not replies:
@@ -53,13 +65,15 @@ class Script:
     def texts(self, request: int = -1) -> list[str]:
         texts: list[str] = []
         for message in self.requests[request]:
-            content = message.content
-            blocks: list[Any] = content if isinstance(content, list) else [content]
-            texts.extend(
-                block if isinstance(block, str) else block["text"]
-                for block in blocks
-                if isinstance(block, str) or block.get("type") == "text"
-            )
+            content: object = message.content
+            blocks: Sequence[object] = content if _is_object_sequence(content) else [content]
+            for block in blocks:
+                if isinstance(block, str):
+                    texts.append(block)
+                elif _is_object_dict(block) and block.get("type") == "text":
+                    text = block["text"]
+                    assert isinstance(text, str)
+                    texts.append(text)
         return texts
 
 
@@ -77,7 +91,7 @@ class ScriptedChatModel(BaseChatModel):
         messages: list[BaseMessage],
         stop: list[str] | None = None,
         run_manager: CallbackManagerForLLMRun | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ChatResult:
         reply = self.script.take(messages)
         if isinstance(reply, Exception):

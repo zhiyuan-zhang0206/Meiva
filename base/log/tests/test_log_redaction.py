@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeGuard
 from uuid import UUID
 
 from base.log.redaction import REDACTED
@@ -20,6 +22,29 @@ from base.paths import logs_dir
 
 _CHILD = Path(__file__).with_name("redaction_child.py")
 _OWN_SINK_CHILD = Path(__file__).with_name("own_sink_child.py")
+
+
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
+def _is_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return _is_dict(value) and all(isinstance(key, str) for key in value)
+
+
+def _json_records(text: str) -> list[dict[str, object]]:
+    records: list[dict[str, object]] = []
+    for line in text.splitlines():
+        row = _object_of(json.loads, line)
+        assert _is_object_dict(row)
+        record = row["record"]
+        assert _is_object_dict(record)
+        records.append(record)
+    return records
 
 
 # meiva:note
@@ -31,12 +56,13 @@ def test_a_process_writes_secret_named_fields_masked_to_its_own_file(tmp_path: P
     )
 
     written = (logs_dir(home=tmp_path) / f"agent-{UUID(int=7)}.log").read_text()
-    records = [json.loads(line)["record"] for line in written.splitlines()]
+    records = _json_records(written)
 
     assert "fixture-value-mapping" not in written
     assert "fixture-value-argument" not in written
     assert [record["message"] for record in records] == ["structured payload"]
     extra = records[0]["extra"]
+    assert _is_object_dict(extra)
     assert extra["token"] == REDACTED
     assert extra["password"] == REDACTED
     assert extra["api"] == {"gateway": "0e03", "token": REDACTED}

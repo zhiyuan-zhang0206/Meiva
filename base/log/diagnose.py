@@ -32,8 +32,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from importlib.metadata import version
-from typing import Protocol
+from typing import TypeGuard
 
 from loguru import logger
 from loguru._handler import Handler
@@ -41,26 +42,40 @@ from loguru._handler import Handler
 __all__ = ["diagnosing_handler_ids", "disable_frame_variable_rendering"]
 
 
-class _ExceptionFormatter(Protocol):
-    # meiva:note
-    # The one attribute of loguru's exception formatter this module reads. loguru publishes no type
-    # for it, so the protocol names the shape the guard depends on instead of typing it `object`.
-    _diagnose: bool
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
+def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
+    return isinstance(value, Mapping)
 
 
 def _handler_items() -> list[tuple[int, Handler]]:
-    registry = getattr(getattr(logger, "_core", None), "handlers", None)
-    if registry is None:
+    core = _object_of(getattr, logger, "_core", None)
+    registry = _object_of(getattr, core, "handlers", None)
+    if not _is_mapping(registry):
         raise RuntimeError(
             f"loguru {version('loguru')} no longer exposes its handler registry where "
             "base.log.diagnose reads it: update this module to the new location before any process "
             "claims its sinks do not render frame variables"
         )
-    return [(int(handler_id), handler) for handler_id, handler in dict(registry).items()]
+    items: list[tuple[int, Handler]] = []
+    for raw_id, handler in list(registry.items()):
+        if (
+            not isinstance(raw_id, int)
+            or isinstance(raw_id, bool)
+            or not isinstance(handler, Handler)
+        ):
+            raise TypeError(
+                f"loguru {version('loguru')} handler registry entry has unexpected type "
+                f"({type(raw_id).__name__}, {type(handler).__name__}): update base.log.diagnose"
+            )
+        items.append((raw_id, handler))
+    return items
 
 
-def _formatter(handler: Handler) -> _ExceptionFormatter:
-    formatter = getattr(handler, "_exception_formatter", None)
+def _formatter(handler: Handler) -> object:
+    formatter = _object_of(getattr, handler, "_exception_formatter", None)
     if formatter is None:
         raise RuntimeError(
             f"a loguru {version('loguru')} handler has no exception formatter: base.log.diagnose "
@@ -70,15 +85,20 @@ def _formatter(handler: Handler) -> _ExceptionFormatter:
     return formatter
 
 
-def _diagnose_of(formatter: _ExceptionFormatter) -> bool:
-    diagnose = getattr(formatter, "_diagnose", None)
+def _diagnose_of(formatter: object) -> bool:
+    diagnose = _object_of(getattr, formatter, "_diagnose", None)
     if diagnose is None:
         raise RuntimeError(
             f"loguru {version('loguru')} no longer exposes a handler's `diagnose` flag where "
             "base.log.diagnose reads it: update this module to the new location before any process "
             "claims its sinks do not render frame variables"
         )
-    return bool(diagnose)
+    if not isinstance(diagnose, bool):
+        raise TypeError(
+            f"loguru {version('loguru')} handler `diagnose` flag has unexpected type "
+            f"{type(diagnose).__name__}: expected bool"
+        )
+    return diagnose
 
 
 # meiva:note
