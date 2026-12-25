@@ -2,8 +2,11 @@
 //!
 //! Resolves the target in order:
 //! 1. `MEIVA_PYTHON_CLI` environment variable (must be an existing executable file path).
-//! 2. Sibling `<release>/.venv/bin/python -m meiva_meta_harness.cli` relative to the
-//!    canonicalized executable path (`<release>/bin/meiva` or `<release>/meiva`).
+//! 2. Sibling `<release>/.venv/bin/python -P -m meiva_meta_harness.cli`, found by walking
+//!    `argv[0]` (resolved via `PATH` or `cwd`) and `current_exe()` **hop-by-hop** across symlinks
+//!    rather than jumping directly via `canonicalize()`. That ensures a double symlink such as
+//!    `<release>/bin/meiva -> ../rust-bin/meiva -> ../../shared/rust-builds/<hash>/bin/meiva`
+//!    resolves `<release>/.venv/bin/python` instead of the shared build pool directory.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const PYTHON_CLI_ENV: &str = "MEIVA_PYTHON_CLI";
+const MAX_SYMLINK_HOPS: usize = 16;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct PassthroughTarget {
@@ -25,20 +29,70 @@ fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
 }
 
-fn sibling_python_candidates(exe_path: &Path) -> Vec<PathBuf> {
-    let resolved = fs::canonicalize(exe_path).unwrap_or_else(|_| exe_path.to_path_buf());
-    let mut candidates = Vec::with_capacity(2);
-    if let Some(exe_dir) = resolved.parent() {
-        if let Some(release_dir) = exe_dir.parent() {
-            candidates.push(release_dir.join(".venv").join("bin").join("python"));
-        }
-        candidates.push(exe_dir.join(".venv").join("bin").join("python"));
+fn resolve_argv0(argv0: &Path, env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    if argv0.as_os_str().is_empty() {
+        return None;
     }
-    candidates
+    if argv0.is_absolute() {
+        return Some(argv0.to_path_buf());
+    }
+    if argv0.components().count() > 1 {
+        return std::env::current_dir().ok().map(|cwd| cwd.join(argv0));
+    }
+    let path_var = env.get("PATH")?;
+    for dir in std::env::split_paths(path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(argv0);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn venv_python_near(link_or_file: &Path) -> Option<PathBuf> {
+    let dir = link_or_file.parent()?;
+    let mut candidates = Vec::with_capacity(2);
+    if let Some(release_dir) = dir.parent() {
+        candidates.push(release_dir.join(".venv").join("bin").join("python"));
+    }
+    candidates.push(dir.join(".venv").join("bin").join("python"));
+    candidates.into_iter().find(|p| is_executable_file(p))
+}
+
+fn walk_symlinks_for_venv(start: &Path) -> Option<PathBuf> {
+    let mut current = start.to_path_buf();
+    for _ in 0..=MAX_SYMLINK_HOPS {
+        if let Some(python) = venv_python_near(&current) {
+            return Some(python);
+        }
+        let meta = fs::symlink_metadata(&current).ok()?;
+        if !meta.file_type().is_symlink() {
+            return None;
+        }
+        let target = fs::read_link(&current).ok()?;
+        current = if target.is_absolute() {
+            target
+        } else {
+            current.parent()?.join(target)
+        };
+    }
+    None
+}
+
+fn python_prefix_args() -> Vec<OsString> {
+    vec![
+        OsString::from("-P"),
+        OsString::from("-m"),
+        OsString::from("meiva_meta_harness.cli"),
+    ]
 }
 
 pub fn resolve_passthrough_target(
     exe_path: &Path,
+    argv0: Option<&Path>,
     env: &BTreeMap<String, String>,
 ) -> Result<PassthroughTarget, String> {
     let self_canonical = fs::canonicalize(exe_path).ok();
@@ -64,14 +118,19 @@ pub fn resolve_passthrough_target(
         });
     }
 
-    for python in sibling_python_candidates(exe_path) {
-        if is_executable_file(&python) {
+    let mut roots = Vec::with_capacity(2);
+    if let Some(raw_argv0) = argv0 {
+        if let Some(resolved) = resolve_argv0(raw_argv0, env) {
+            roots.push(resolved);
+        }
+    }
+    roots.push(exe_path.to_path_buf());
+
+    for root in roots {
+        if let Some(python) = walk_symlinks_for_venv(&root) {
             return Ok(PassthroughTarget {
                 program: python,
-                prefix_args: vec![
-                    OsString::from("-m"),
-                    OsString::from("meiva_meta_harness.cli"),
-                ],
+                prefix_args: python_prefix_args(),
             });
         }
     }
@@ -85,10 +144,11 @@ pub fn resolve_passthrough_target(
 /// stdio descriptors, environment, exit code, and signals.
 pub fn exec_passthrough(
     exe_path: &Path,
+    argv0: Option<&Path>,
     orig_args: &[String],
     env: &BTreeMap<String, String>,
 ) -> String {
-    let target = match resolve_passthrough_target(exe_path, env) {
+    let target = match resolve_passthrough_target(exe_path, argv0, env) {
         Ok(t) => t,
         Err(err) => return err,
     };
@@ -129,7 +189,7 @@ mod tests {
             PYTHON_CLI_ENV.to_string(),
             mock.to_string_lossy().to_string(),
         );
-        let resolved = resolve_passthrough_target(&self_bin, &env).unwrap();
+        let resolved = resolve_passthrough_target(&self_bin, None, &env).unwrap();
         assert_eq!(
             resolved,
             PassthroughTarget {
@@ -142,7 +202,7 @@ mod tests {
             PYTHON_CLI_ENV.to_string(),
             self_bin.to_string_lossy().to_string(),
         );
-        assert!(resolve_passthrough_target(&self_bin, &env)
+        assert!(resolve_passthrough_target(&self_bin, None, &env)
             .unwrap_err()
             .contains("same meiva binary"));
 
@@ -150,7 +210,7 @@ mod tests {
             PYTHON_CLI_ENV.to_string(),
             dir.join("missing").to_string_lossy().to_string(),
         );
-        assert!(resolve_passthrough_target(&self_bin, &env)
+        assert!(resolve_passthrough_target(&self_bin, None, &env)
             .unwrap_err()
             .contains("not executable"));
 
@@ -158,28 +218,55 @@ mod tests {
     }
 
     #[test]
-    fn discovers_sibling_release_venv_python_even_through_symlink() {
-        let dir = temp_dir("venv");
-        let release = dir.join("release");
-        let real_bin = release.join("bin/meiva");
-        let venv_python = release.join(".venv/bin/python");
-        let symlink_bin = dir.join("link/meiva");
-        touch_exec(&real_bin);
-        touch_exec(&venv_python);
-        fs::create_dir_all(symlink_bin.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&real_bin, &symlink_bin).unwrap();
+    fn walks_double_symlink_and_finds_release_venv_before_shared_pool() {
+        let dir = temp_dir("double-link");
+        let host = dir.join("host");
+        let pool_bin = host.join("shared/rust-builds/abc123/bin/meiva");
+        let decoy_venv = host.join("shared/rust-builds/abc123/.venv/bin/python");
+        let release = host.join("releases/rel-1");
+        let release_rust_link = release.join("rust-bin/meiva");
+        let release_bin_link = release.join("bin/meiva");
+        let release_venv = release.join(".venv/bin/python");
+        let user_bin_dir = dir.join("local-bin");
+        let user_link = user_bin_dir.join("meiva");
 
-        let env = BTreeMap::new();
-        let resolved = resolve_passthrough_target(&symlink_bin, &env).unwrap();
+        touch_exec(&pool_bin);
+        touch_exec(&decoy_venv);
+        touch_exec(&release_venv);
+        fs::create_dir_all(release_rust_link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(
+            "../../../shared/rust-builds/abc123/bin/meiva",
+            &release_rust_link,
+        )
+        .unwrap();
+        fs::create_dir_all(release_bin_link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("../rust-bin/meiva", &release_bin_link).unwrap();
+        std::os::unix::fs::symlink(&release, host.join("current")).unwrap();
+        fs::create_dir_all(&user_bin_dir).unwrap();
+        std::os::unix::fs::symlink(host.join("current/bin/meiva"), &user_link).unwrap();
+
+        let mut env = BTreeMap::new();
+        env.insert(
+            "PATH".to_string(),
+            user_bin_dir.to_string_lossy().to_string(),
+        );
+        // Simulate Linux /proc/self/exe returning the fully resolved shared-pool target while
+        // argv[0] is bare `meiva` on PATH.
+        let resolved =
+            resolve_passthrough_target(&pool_bin, Some(Path::new("meiva")), &env).unwrap();
         assert_eq!(
-            resolved,
-            PassthroughTarget {
-                program: fs::canonicalize(&venv_python).unwrap(),
-                prefix_args: vec![
-                    OsString::from("-m"),
-                    OsString::from("meiva_meta_harness.cli"),
-                ],
-            }
+            fs::canonicalize(&resolved.program).unwrap(),
+            fs::canonicalize(&release_venv).unwrap()
+        );
+        assert_eq!(resolved.prefix_args, python_prefix_args());
+
+        // Also works when invoked directly through `<release>/bin/meiva`.
+        let direct =
+            resolve_passthrough_target(&pool_bin, Some(&release_bin_link), &BTreeMap::new())
+                .unwrap();
+        assert_eq!(
+            fs::canonicalize(&direct.program).unwrap(),
+            fs::canonicalize(&release_venv).unwrap()
         );
 
         let _ = fs::remove_dir_all(&dir);

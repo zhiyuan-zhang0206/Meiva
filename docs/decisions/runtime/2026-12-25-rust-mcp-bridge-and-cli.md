@@ -25,10 +25,11 @@ Python runtime paths yet:
     `MEIVA_HOST_SDK_SOCKET` / `MEIVA_HOME`, bounded 64 MiB line reads, 60 s monotonic deadline,
     no-retry-after-write semantics, browser-only upstream rejection retry, and clean EOF /
     `SIGTERM` shutdown).
-  - Paired with `meiva_meta_harness/desktop/rust_bridge_bin.py`, a temporary opt-in resolver
-    gated by `MEIVA_RUST_MCP_BRIDGE` or an installed sibling binary at
-    `meiva_meta_harness/desktop/rust_bridge/meiva-mcp-bridge` until release packaging ships
-    the compiled binary.
+  - Paired with `meiva_meta_harness/desktop/rust_bridge_bin.py`, which checks release-staged
+    `<release_dir>/rust-bin/meiva-mcp-bridge` (matching
+    `meiva_meta_harness/host_deploy/shared_pools.py:RUST_BIN_DIR`) first, then an installed
+    sibling binary at `meiva_meta_harness/desktop/rust_bridge/meiva-mcp-bridge`, with
+    `MEIVA_RUST_MCP_BRIDGE` override and transparent fallback to the Python wrappers when absent.
 - `meiva_meta_harness/cli/rust_client/` -> `meiva` (package `meiva-cli`, binary `meiva`)
   - Dependencies: `libc`, `serde_json` (synchronous loopback `TcpStream` HTTP/1.1 with
     `Content-Length` and chunked-transfer decoding; no TLS, no DNS, no proxy env, no redirects).
@@ -39,9 +40,15 @@ Python runtime paths yet:
       loopback HTTP/1.1 with strict `host.json` + `meiva.token` (mode `0600`, `O_NOFOLLOW`) checks.
     - Empty invocations, `-h`/`--help`, unimplemented commands/subcommands, and any unrecognized
       flag replace the current process via POSIX `exec` (`CommandExt::exec`) with the same
-      release's Python CLI (`MEIVA_PYTHON_CLI`, or canonicalized sibling
-      `<release>/.venv/bin/python -m meiva_meta_harness.cli`), preserving `argv[1..]`,
-      stdin/stdout/stderr, exit codes, and signals with zero parent-process overhead.
+      release's Python CLI (`MEIVA_PYTHON_CLI`, or sibling
+      `<release>/.venv/bin/python -P -m meiva_meta_harness.cli` located by walking `argv[0]` and
+      `current_exe()` hop-by-hop across symlinks so `<release>/bin/meiva -> ../rust-bin/meiva ->
+      ../../shared/rust-builds/<hash>/bin/meiva` resolves `<release>/.venv/bin/python` rather than
+      the shared pool directory), preserving `argv[1..]`, stdin/stdout/stderr, exit codes, and
+      signals with zero parent-process overhead.
+  - `meiva_meta_harness/host_deploy/meiva_entry.py:write_release_entry` links
+    `<release>/bin/meiva` to `../rust-bin/meiva` when staged (after `install_rust_output` in
+    `meiva_meta_harness/host_root/staging.py`), falling back to `../.venv/bin/meiva` otherwise.
 
 ## Note on env var name
 
@@ -71,14 +78,14 @@ canonical `MEIVA_CHROME_MCP_SOCKET` constant and does not accept an invented ali
    (`meiva`), strict no-retry-after-write delivery guarantees (avoiding double-execution of
    browser/computer tool calls), and strict `0600`/`O_NOFOLLOW` token handling. Failure modes
    we now own: maintaining wire/flag parity with the Python reference implementations until
-   cutover, cross-target binary packaging (macOS arm64/x86_64, Linux) in the follow-up Rust
-   foundation PR, and ensuring Python wheels exclude Rust crate manifests (`Cargo.toml`
-   currently matches `.toml` in `packaging/package_files.py:_RUNTIME_SUFFIXES`).
+   cutover, and cross-target binary packaging (macOS arm64/x86_64, Linux) if binaries are
+   distributed prebuilt (PR #248 already handles `Cargo.toml` wheel exclusion and host-side
+   shared `rust-builds` compilation).
 5. **Limit signal and exit** —
-   - *Cutover (no permanent dual implementations)*: once the follow-up Rust foundation PR adds
-     cross-target binary packaging and CI gates (`.github/workflows/`, `packaging/package_files.py`),
-     ship `meiva-mcp-bridge` and `bin/meiva` in every release archive, **delete**
-     `meiva_meta_harness/desktop/browser/mcp_wrapper.py`,
+   - *Cutover (no permanent dual implementations)*: PR #248 landed the Rust CI lane
+     (`CI/rust (fmt + clippy + test + build + parity)`), shared `rust-builds` pool
+     (`<release_dir>/rust-bin/<binary_name>`), and `Cargo.toml` wheel exclusion. Once both crates
+     ship in release archives, **delete** `meiva_meta_harness/desktop/browser/mcp_wrapper.py`,
      `meiva_meta_harness/desktop/computer/mcp_wrapper.py`,
      `meiva_meta_harness/desktop/rust_bridge_bin.py`, and the stdio server loop in
      `meiva_meta_harness/desktop/mcp_socket_bridge.py` so only the Rust MCP bridge remains.

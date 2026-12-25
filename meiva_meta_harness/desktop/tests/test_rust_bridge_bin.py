@@ -66,3 +66,31 @@ def test_explicit_env_path_selects_binary_or_fails_fast(tmp_path: Path) -> None:
             environ={RUST_MCP_BRIDGE_ENV: str(tmp_path / "missing-bridge")},
             base_dir=tmp_path,
         )
+
+
+def test_prefers_release_rust_bin_from_python_or_explicit_release_dir(tmp_path: Path) -> None:
+    release = tmp_path / "releases" / "rel-1"
+    python = _touch_executable(release / ".venv" / "bin" / "python")
+    staged = _touch_executable(release / "rust-bin" / "meiva-mcp-bridge")
+    sibling_dir = tmp_path / "desktop"
+    _ = _touch_executable(sibling_dir / "rust_bridge" / "meiva-mcp-bridge")
+
+    assert resolve_mcp_bridge_command(
+        "browser",
+        python=python,
+        environ={},
+        base_dir=sibling_dir,
+        release_dir=release,
+    ) == (staged, ("--kind", "browser"))
+    assert resolve_mcp_bridge_command(
+        "computer",
+        python=python,
+        environ={},
+    ) == (staged, ("--kind", "computer"))
+    assert resolve_mcp_bridge_command(
+        "computer",
+        python=python,
+        environ={RUST_MCP_BRIDGE_ENV: "0"},
+        base_dir=sibling_dir,
+        release_dir=release,
+    ) == (python, ("-m", "meiva_meta_harness.desktop.computer.mcp_wrapper"))

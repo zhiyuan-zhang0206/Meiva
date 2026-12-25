@@ -106,8 +106,93 @@ sys.exit(7)
     let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         parsed,
-        serde_json::json!(["-m", "meiva_meta_harness.cli", "root", "status", "--json"])
+        serde_json::json!([
+            "-P",
+            "-m",
+            "meiva_meta_harness.cli",
+            "root",
+            "status",
+            "--json"
+        ])
     );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn exec_passthrough_handles_double_symlink_into_shared_rust_pool() {
+    let dir = temp_dir("double-symlink-pool");
+    let host = dir.join("host");
+    let pool_bin = host.join("shared/rust-builds/deadbeef01234567/bin/meiva");
+    let decoy_venv = host.join("shared/rust-builds/deadbeef01234567/.venv/bin/python");
+    let release = host.join("releases/rel-42");
+    let release_rust_link = release.join("rust-bin/meiva");
+    let release_bin_link = release.join("bin/meiva");
+    let release_venv_dir = release.join(".venv/bin");
+    let user_bin_dir = dir.join("user-bin");
+    let user_link = user_bin_dir.join("meiva");
+
+    fs::create_dir_all(pool_bin.parent().unwrap()).unwrap();
+    fs::copy(meiva_bin(), &pool_bin).unwrap();
+    fs::set_permissions(&pool_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    fs::create_dir_all(decoy_venv.parent().unwrap()).unwrap();
+    write_mock_script(
+        decoy_venv.parent().unwrap(),
+        "python",
+        "#!/usr/bin/env python3\nimport sys\nsys.exit(99)\n",
+    );
+
+    fs::create_dir_all(&release_venv_dir).unwrap();
+    write_mock_script(
+        &release_venv_dir,
+        "python",
+        r#"#!/usr/bin/env python3
+import json, sys
+print(json.dumps(sys.argv[1:]))
+sys.exit(9)
+"#,
+    );
+
+    fs::create_dir_all(release_rust_link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(
+        "../../../shared/rust-builds/deadbeef01234567/bin/meiva",
+        &release_rust_link,
+    )
+    .unwrap();
+    fs::create_dir_all(release_bin_link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../rust-bin/meiva", &release_bin_link).unwrap();
+    std::os::unix::fs::symlink(&release, host.join("current")).unwrap();
+    fs::create_dir_all(&user_bin_dir).unwrap();
+    std::os::unix::fs::symlink(host.join("current/bin/meiva"), &user_link).unwrap();
+
+    let expected = serde_json::json!(["-P", "-m", "meiva_meta_harness.cli", "root", "status"]);
+    let bare_path = format!(
+        "{}:{}",
+        user_bin_dir.display(),
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string())
+    );
+    for (program, path_env) in [
+        (release_bin_link.as_path(), ""),
+        (user_link.as_path(), ""),
+        (std::path::Path::new("meiva"), bare_path.as_str()),
+    ] {
+        let mut cmd = Command::new(program);
+        cmd.args(["root", "status"]).env_remove("MEIVA_PYTHON_CLI");
+        if !path_env.is_empty() {
+            cmd.env("PATH", path_env);
+        }
+        let output = cmd.output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(9),
+            "program={} stderr={}",
+            program.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(parsed, expected);
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }

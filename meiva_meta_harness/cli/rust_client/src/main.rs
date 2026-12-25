@@ -266,7 +266,8 @@ fn dispatch(args: &[String], env: &BTreeMap<String, String>) -> Result<i32, Stri
     match parse_route(args)? {
         Route::Passthrough => {
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("meiva"));
-            Err(exec_passthrough(&exe, args, env))
+            let argv0 = std::env::args_os().next().map(PathBuf::from);
+            Err(exec_passthrough(&exe, argv0.as_deref(), args, env))
         }
         Route::Status { as_json } => cmd_status(env, as_json),
         Route::Machines { as_json } => cmd_machines(env, as_json),
