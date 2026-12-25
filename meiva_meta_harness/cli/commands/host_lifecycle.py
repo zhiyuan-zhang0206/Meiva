@@ -124,6 +124,7 @@ def cmd_host_update(
                     include_bridges=not skip_bridges,
                     health_timeout_s=180.0 if timeout_s is None else timeout_s,
                     web_health_timeout_s=30.0 if timeout_s is None else timeout_s,
+                    monotonic=runtime.timers.monotonic,
                 )
     except (OSError, RuntimeError, ValueError) as exc:
         return emit_error(runtime, label="meiva update", exc=exc, as_json=as_json)

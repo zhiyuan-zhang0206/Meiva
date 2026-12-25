@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import shutil
 import subprocess
 import tarfile
@@ -20,7 +22,9 @@ from base.host.env.lifecycle import child_environment, run_bounded
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind, deploy_timeout_s
 from meiva_meta_harness.host.git.gitenv import git_env
 
-from .contracts import DeployResult, PruneResult
+from .contracts import DeployResult, HostLayout, LastStopRecord, PruneResult
+
+_log = logging.getLogger(__name__)
 
 
 def atomic_symlink(link: Path, target: Path) -> None:
@@ -46,6 +50,61 @@ def write_text_atomic(path: Path, text: str, *, mode: int = 0o644) -> None:
     write_bytes_atomic(path, text.encode("utf-8"), mode=mode)
 
 
+def elapsed_seconds(start: float, end: float) -> float:
+    """Return non-negative elapsed seconds rounded to millisecond precision."""
+    return round(max(0.0, end - start), 3)
+
+
+def format_utc_iso(dt: datetime) -> str:
+    """Format a datetime as UTC ISO-8601 with a trailing `Z`."""
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def parse_utc_iso(raw: object) -> datetime | None:
+    """Parse a timezone-aware ISO-8601 string into UTC, or return None if invalid."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def wall_elapsed_seconds(start: datetime, end: datetime, *, label: str = "metric") -> float | None:
+    """Return wall-clock elapsed seconds, or None (with warning) if the clock went backward."""
+    seconds = (end.astimezone(UTC) - start.astimezone(UTC)).total_seconds()
+    if seconds < 0:
+        _log.warning(
+            "Ignoring negative cross-step timing %s (start=%s end=%s)",
+            label,
+            format_utc_iso(start),
+            format_utc_iso(end),
+        )
+        return None
+    return round(seconds, 3)
+
+
+def _as_non_negative_float(raw: object) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    val = float(raw)
+    if not math.isfinite(val) or val < 0:
+        return None
+    return round(val, 3)
+
+
+def _as_non_negative_int(raw: object) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
+
+
 def write_deploy_status(
     status_path: Path,
     result: DeployResult,
@@ -60,7 +119,7 @@ def write_deploy_status(
         "previous_target": result.previous_target,
         "message": result.message,
         "degraded": list(result.degraded),
-        "updated_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "updated_at": format_utc_iso(now),
     }
     if extra:
         payload.update(extra)
@@ -75,6 +134,147 @@ def read_deploy_status(status_path: Path) -> dict[str, object] | None:
     except (OSError, ValueError):
         return None
     return parsed if is_object_dict(parsed) else None
+
+
+def read_stage_timings(status_path: Path) -> dict[str, float] | None:
+    """Return validated `stage_timings` from an existing deploy-run record, if present."""
+    doc = read_deploy_status(status_path)
+    if doc is None:
+        return None
+    raw = doc.get("stage_timings")
+    if not is_object_dict(raw):
+        return None
+    parsed: dict[str, float] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str):
+            continue
+        number = _as_non_negative_float(value)
+        if number is not None:
+            parsed[key] = number
+    return parsed or None
+
+
+def merge_deploy_status_fields(status_path: Path, fields: Mapping[str, object]) -> None:
+    """Best-effort atomic update of top-level keys in a deploy-run status JSON file."""
+    try:
+        doc = read_deploy_status(status_path) or {}
+        doc.update(fields)
+        write_text_atomic(status_path, json.dumps(doc, indent=2) + "\n")
+    except OSError:
+        _log.warning("Could not update deploy status metrics at %s", status_path, exc_info=True)
+
+
+def record_stage_timings(
+    status_path: Path,
+    *,
+    release_id: str,
+    sha: str,
+    stage_timings: Mapping[str, float],
+    now: datetime,
+) -> None:
+    """Persist `stage_timings` into `state/deploy-runs/<release_id>.json` without failing stage."""
+    merge_deploy_status_fields(
+        status_path,
+        {
+            "release_id": release_id,
+            "commit_sha": sha,
+            "stage_timings": dict(stage_timings),
+            "staged_at": format_utc_iso(now),
+        },
+    )
+
+
+def write_last_stop(layout: HostLayout, record: LastStopRecord) -> None:
+    """Atomically write `last-stop.json`; never raise so metrics cannot break `meiva stop`."""
+    payload: dict[str, object] = {
+        "stopped_at": format_utc_iso(record.stopped_at),
+        "quiesce_started_at": (
+            None if record.quiesce_started_at is None else format_utc_iso(record.quiesce_started_at)
+        ),
+        "quiesce_s": record.quiesce_s,
+        "quiesce_drained": record.quiesce_drained,
+        "quiesce_remaining_turns": record.quiesce_remaining_turns,
+        "stop_total_s": record.stop_total_s,
+        "previous_release": record.previous_release,
+    }
+    try:
+        write_text_atomic(layout.last_stop_path, json.dumps(payload, indent=2) + "\n")
+    except OSError:
+        _log.warning("Could not write %s", layout.last_stop_path, exc_info=True)
+
+
+def read_last_stop(layout: HostLayout) -> LastStopRecord | None:
+    """Read and validate `last-stop.json`, returning None with warning when corrupt."""
+    path = layout.last_stop_path
+    if not path.is_file():
+        return None
+    try:
+        parsed = object_of(json.loads, path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _log.warning("Ignoring unreadable or corrupt %s", path, exc_info=True)
+        return None
+    if not is_object_dict(parsed):
+        _log.warning("Ignoring non-object %s", path)
+        return None
+    stopped_at = parse_utc_iso(parsed.get("stopped_at"))
+    if stopped_at is None:
+        _log.warning("Ignoring %s with missing or invalid stopped_at", path)
+        return None
+    drained_raw = parsed.get("quiesce_drained")
+    prev_raw = parsed.get("previous_release")
+    return LastStopRecord(
+        stopped_at=stopped_at,
+        quiesce_started_at=parse_utc_iso(parsed.get("quiesce_started_at")),
+        quiesce_s=_as_non_negative_float(parsed.get("quiesce_s")),
+        quiesce_drained=drained_raw if isinstance(drained_raw, bool) else None,
+        quiesce_remaining_turns=_as_non_negative_int(parsed.get("quiesce_remaining_turns")),
+        stop_total_s=_as_non_negative_float(parsed.get("stop_total_s")),
+        previous_release=prev_raw if isinstance(prev_raw, str) else None,
+    )
+
+
+def clear_last_stop(layout: HostLayout) -> None:
+    """Delete `last-stop.json` if present; never raise on cleanup failure."""
+    try:
+        layout.last_stop_path.unlink(missing_ok=True)
+    except OSError:
+        _log.warning("Could not remove %s", layout.last_stop_path, exc_info=True)
+
+
+def build_cross_step_downtime(
+    last_stop: LastStopRecord,
+    *,
+    host_ready_at: datetime | None,
+    services_ready_at: datetime | None,
+    activate_started_at: datetime | None = None,
+) -> dict[str, float]:
+    """Compute cross-step downtime metrics from `last-stop.json`, omitting negative values."""
+    metrics: dict[str, float] = {}
+    if activate_started_at is not None:
+        gap = wall_elapsed_seconds(
+            last_stop.stopped_at, activate_started_at, label="pre_activate_gap_s"
+        )
+        if gap is not None:
+            metrics["pre_activate_gap_s"] = gap
+    if host_ready_at is not None:
+        offline = wall_elapsed_seconds(
+            last_stop.stopped_at, host_ready_at, label="offline_window_s"
+        )
+        if offline is not None:
+            metrics["offline_window_s"] = offline
+    if services_ready_at is not None:
+        ready = wall_elapsed_seconds(
+            last_stop.stopped_at, services_ready_at, label="offline_to_services_ready_s"
+        )
+        if ready is not None:
+            metrics["offline_to_services_ready_s"] = ready
+    if last_stop.quiesce_started_at is not None and host_ready_at is not None:
+        freeze = wall_elapsed_seconds(
+            last_stop.quiesce_started_at, host_ready_at, label="end_to_end_turn_freeze_s"
+        )
+        if freeze is not None:
+            metrics["end_to_end_turn_freeze_s"] = freeze
+    return metrics
 
 
 def default_run_subprocess(

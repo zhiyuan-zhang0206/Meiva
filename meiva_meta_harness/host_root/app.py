@@ -166,6 +166,8 @@ def _stage_response(
             config=host.wanted(),
             run_subprocess=effects.run_subprocess,
             steps=effects.stage_steps,
+            monotonic=effects.monotonic,
+            clock=effects.clock,
         )
     except ValueError as exc:
         reply = RootStageReply(

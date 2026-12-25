@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
@@ -33,6 +35,7 @@ from .contracts import (
     DeployResult,
     HealthProbe,
     HostLayout,
+    LastStopRecord,
     Monotonic,
     Sleep,
     SubprocessRunner,
@@ -41,9 +44,15 @@ from .contracts import (
 from .deploy_prune import PruneFn, prune_superseded, run_post_active_prune
 from .fs_ops import (
     atomic_symlink,
+    build_cross_step_downtime,
+    clear_last_stop,
     default_health_probe,
     default_probe_url,
     default_run_subprocess,
+    elapsed_seconds,
+    read_deploy_status,
+    read_last_stop,
+    read_stage_timings,
     read_symlink_target,
     write_deploy_status,
 )
@@ -166,6 +175,9 @@ class _Activation:
         probe_url: UrlProbe,
         http_post: HttpPost,
         status_path: Path,
+        activate_started_monotonic: float,
+        activate_started_at: datetime,
+        last_stop: LastStopRecord | None,
     ) -> None:
         self.spec = spec
         self.layout = HostLayout(Path(spec.host_home).resolve())
@@ -180,6 +192,18 @@ class _Activation:
         self.beside = BesideCore(monotonic, sleep)
         self.units = spec.units.specs(self.agents_dir(), uid=spec.uid)
         self.host = self.units["host"]
+        self.t_act_start = activate_started_monotonic
+        self.wall_act_start = activate_started_at
+        self.last_stop = last_stop
+        self.timings: dict[str, float] = {}
+        self.quiesce_info: dict[str, object] | None = None
+        self.was_stopped_before_activate = False
+        self.t_quiesce_start: float | None = None
+        self.t_stop_start: float | None = None
+        self.t_host_ready: float | None = None
+        self.t_services_ready: float | None = None
+        self.wall_host_ready: datetime | None = None
+        self.wall_services_ready: datetime | None = None
 
     def agents_dir(self) -> Path:
         spec = self.spec
@@ -195,7 +219,7 @@ class _Activation:
             probe=self.probe_health,
         )
 
-    def quiesce(self, service: ServiceRef) -> None:
+    def quiesce(self, service: ServiceRef) -> HostQuiesceReply:
         """Ask a running Host to stop admitting turns before it is stopped."""
         spec = self.spec
         host = self.answering(service)
@@ -225,6 +249,7 @@ class _Activation:
             raise RuntimeError("host quiesce reply does not match its contract") from exc
         if not reply.ok or not reply.quiescing:
             raise RuntimeError("host did not enter quiesce")
+        return reply
 
     def host_health(self) -> HostHealth | None:
         host = self.answering(self.host.service)
@@ -264,13 +289,18 @@ class _Activation:
     def start_units(self, release: Path) -> tuple[str, ...]:
         """Start the Host, then restart everything beside it. Raises when the Host's core does not
         serve; returns what else does not work."""
+        t_start_host = self.monotonic()
         self.spec.units.install_launchers(self.layout)
         _ = self.supervisor.reload(self.host)
         self.restarted.append("host")
         self.host_state = HostState.STARTED
         self.wait_host_healthy()
+        self.t_host_ready = self.monotonic()
+        self.wall_host_ready = self.clock()
+        self.timings["start_host_s"] = elapsed_seconds(t_start_host, self.t_host_ready)
         self.spec.settings.require_used_by(self.answering(self.host.service))
         self.beside.expect("host", self.host_services_down)
+        t_beside = self.monotonic()
         for kind, unit in self.units.items():
             if kind == "host":
                 continue
@@ -279,8 +309,28 @@ class _Activation:
                 self.restarted.append(kind)
                 self.beside.expect(kind, partial(self._down, kind, unit.service.label, release))
         degraded = self.beside.settle(self.spec.web_health_timeout_s)
+        self.t_services_ready = self.monotonic()
+        self.wall_services_ready = self.clock()
+        self.timings["start_beside_s"] = elapsed_seconds(t_beside, self.t_services_ready)
         health = require_updated(self.host_health(), self.spec.commit_sha)
         return (*self.spec.units.problem_lines(), *degraded, *health.agents_left_out())
+
+    def _quiesce_running(self, running: list[ServiceRef]) -> None:
+        t_quiesce = self.monotonic()
+        self.t_quiesce_start = t_quiesce
+        self.quiesce_info = {"forced": False, "drained": None, "remaining_turns": None}
+        replies: list[HostQuiesceReply] = []
+        try:
+            for service in running:
+                self.host_state = HostState.ASKED_TO_STOP
+                replies.append(self.quiesce(service))
+        finally:
+            self.timings["quiesce_s"] = elapsed_seconds(t_quiesce, self.monotonic())
+        self.quiesce_info = {
+            "forced": False,
+            "drained": all(reply.drained for reply in replies),
+            "remaining_turns": sum(reply.running_turns for reply in replies),
+        }
 
     # meiva:note
     # `current` moves only while no Host runs. Wherever an update is interrupted, a running Host is
@@ -291,16 +341,58 @@ class _Activation:
         running = [
             one for one in hosts if self.supervisor.status(one).state is ServiceState.RUNNING
         ]
-        for service in () if self.spec.force else running:
-            self.host_state = HostState.ASKED_TO_STOP
-            self.quiesce(service)
+        self.was_stopped_before_activate = not running
+        if self.spec.force:
+            self.quiesce_info = {"forced": True, "drained": None, "remaining_turns": None}
+        elif running:
+            self._quiesce_running(running)
         # The turns may have taken long to end.
         self.spec.settings.require_unedited()
+        t_stop = self.monotonic()
+        self.t_stop_start = t_stop
         if running:
             self.host_state = HostState.ASKED_TO_STOP
         for service in hosts:
             self.supervisor.stop(service)
+        self.timings["stop_host_s"] = elapsed_seconds(t_stop, self.monotonic())
         self.host_state = HostState.STOPPED
+
+    def build_downtime(self) -> dict[str, object]:
+        """Build single-step and optional cross-step downtime metrics collected so far."""
+        anchor = (
+            self.t_act_start
+            if self.was_stopped_before_activate or self.t_stop_start is None
+            else self.t_stop_start
+        )
+        freeze_anchor = anchor if self.t_quiesce_start is None else self.t_quiesce_start
+        downtime: dict[str, object] = {
+            "was_stopped_before_activate": self.was_stopped_before_activate,
+        }
+        if self.t_host_ready is not None:
+            downtime["host_downtime_s"] = elapsed_seconds(anchor, self.t_host_ready)
+            downtime["turn_freeze_s"] = elapsed_seconds(freeze_anchor, self.t_host_ready)
+        if self.t_services_ready is not None:
+            downtime["service_downtime_s"] = elapsed_seconds(anchor, self.t_services_ready)
+        if self.last_stop is not None:
+            downtime.update(
+                build_cross_step_downtime(
+                    self.last_stop,
+                    host_ready_at=self.wall_host_ready,
+                    services_ready_at=self.wall_services_ready,
+                    activate_started_at=self.wall_act_start,
+                )
+            )
+        return downtime
+
+    def metrics_extra(self) -> dict[str, object]:
+        """Return metrics fields (`timings`, `downtime`, optional `quiesce`) for status JSON."""
+        extra: dict[str, object] = {
+            "timings": dict(self.timings),
+            "downtime": self.build_downtime(),
+        }
+        if self.quiesce_info is not None:
+            extra["quiesce"] = dict(self.quiesce_info)
+        return extra
 
     def switch_release(self, release: Path) -> None:
         prior = read_symlink_target(self.layout.current_link)
@@ -329,12 +421,14 @@ class _Activation:
         if not release_dir.is_dir():
             raise FileNotFoundError(f"Staged release not found: {release_dir}")
         self.stop_hosts()
+        t_switch = self.monotonic()
         self.switch_release(release_dir)
         with self.beside.step("the meiva command"):
             _ = point_path_entry(Path(spec.user_home), layout.current_link)
         removed = remove_replaced(
             spec.installed, spec.units, supervisor=self.supervisor, beside=self.beside
         )
+        self.timings["switch_release_s"] = elapsed_seconds(t_switch, self.monotonic())
         degraded = self.start_units(release_dir)
         message = f"Activated release {spec.release_id}"
         if degraded:
@@ -360,6 +454,37 @@ class _Activation:
         )
 
 
+def _base_status_extra(status_path: Path, commit_sha: str) -> dict[str, object]:
+    base_extra: dict[str, object] = {"commit_sha": commit_sha}
+    prior_stage_timings = read_stage_timings(status_path)
+    if prior_stage_timings is not None:
+        base_extra["stage_timings"] = prior_stage_timings
+    prior_doc = read_deploy_status(status_path)
+    prior_staged_at = prior_doc.get("staged_at") if prior_doc is not None else None
+    if isinstance(prior_staged_at, str):
+        base_extra["staged_at"] = prior_staged_at
+    return base_extra
+
+
+def _log_activation_metrics(
+    release_id: str, status: str, status_path: Path, fallback: dict[str, object]
+) -> None:
+    doc = read_deploy_status(status_path)
+    summary = {
+        "timings": doc.get("timings") if doc is not None else fallback.get("timings"),
+        "downtime": doc.get("downtime") if doc is not None else fallback.get("downtime"),
+    }
+    quiesce = doc.get("quiesce") if doc is not None else fallback.get("quiesce")
+    if quiesce is not None:
+        summary["quiesce"] = quiesce
+    _log.info(
+        "activate_release complete release_id=%s status=%s metrics=%s",
+        release_id,
+        status,
+        json.dumps(summary, sort_keys=True),
+    )
+
+
 def run_transient_update(
     spec: ActivateSpec,
     *,
@@ -376,11 +501,14 @@ def run_transient_update(
     layout = HostLayout(Path(spec.host_home).resolve())
     status_path = layout.deploy_runs_dir / f"{spec.release_id}.json"
     with file_lock(layout.activation_lock):
+        t_act_start = monotonic()
+        wall_act_start = clock()
+        last_stop = read_last_stop(layout)
         cur, prev = (
             read_symlink_target(layout.current_link),
             read_symlink_target(layout.previous_link),
         )
-        base_extra: dict[str, object] = {"commit_sha": spec.commit_sha}
+        base_extra = _base_status_extra(status_path, spec.commit_sha)
         write_deploy_status(
             status_path,
             DeployResult(
@@ -390,7 +518,7 @@ def run_transient_update(
                 previous_target=str(prev) if prev else None,
                 message=f"Activating release {spec.release_id}",
             ),
-            now=clock(),
+            now=wall_act_start,
             extra=base_extra,
         )
         activation = _Activation(
@@ -404,6 +532,9 @@ def run_transient_update(
             probe_url=probe_url,
             http_post=http_post,
             status_path=status_path,
+            activate_started_monotonic=t_act_start,
+            activate_started_at=wall_act_start,
+            last_stop=last_stop,
         )
         try:
             result, extra = activation.run_activation()
@@ -416,19 +547,25 @@ def run_transient_update(
                 "failed_service": "host" if activation.restarted else None,
                 "host_state": activation.host_state,
             }
+        activation.timings["total_s"] = elapsed_seconds(t_act_start, monotonic())
+        metrics = activation.metrics_extra()
         ok = result.status == "active"
         write_deploy_status(
             status_path,
             result,
             now=clock(),
-            extra={**base_extra, **extra, "ok": ok, "prune_pending": ok},
+            extra={**base_extra, **extra, **metrics, "ok": ok, "prune_pending": ok},
         )
         if ok:
+            clear_last_stop(layout)
             run_post_active_prune(
                 spec.release_id,
                 spec.keep_releases,
                 activation.layout,
                 status_path=status_path,
                 prune=prune,
+                monotonic=monotonic,
+                total_start=t_act_start,
             )
+        _log_activation_metrics(spec.release_id, result.status, status_path, metrics)
         return result
