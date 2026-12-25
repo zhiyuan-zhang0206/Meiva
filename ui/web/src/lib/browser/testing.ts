@@ -113,6 +113,7 @@ export interface FakeBrowserOptions {
   // the test to fire; `immediate` runs the work at once, for a page whose deferred subtrees must
   // mount in the same commit.
   readonly idle?: "live" | "manual" | "immediate";
+  readonly fetch?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
 interface Backing {
@@ -428,6 +429,9 @@ export function fakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
         actions.revokedUrls.push(url);
       },
     },
+    fetch:
+      options.fetch ??
+      ((url) => Promise.reject(new Error(`unanswered browser.fetch in test: ${url}`))),
     href: () => href,
     moveTo(next) {
       href = resolve(next);

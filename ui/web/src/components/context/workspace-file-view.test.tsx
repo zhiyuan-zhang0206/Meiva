@@ -6,6 +6,7 @@ import type { WorkspaceFileResponse } from "@/lib/contracts/types";
 import { deferred } from "@/test-support/deferred";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
+import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
 import { WorkspaceFileView } from "./workspace-file-view";
 import { renderWithBrowser } from "@/test-support/render";
 import { WallClockProvider } from "@/lib/transport/transport-context";
@@ -26,7 +27,7 @@ function response(fields: Omit<WorkspaceFileResponse, "root" | "modified_at"> & 
   return { root, modified_at: "2026-11-07T12:00:00Z", ...fields };
 }
 
-function show(path: string, read: () => Promise<WorkspaceFileResponse>) {
+function show(path: string, read: () => Promise<WorkspaceFileResponse>, browser?: FakeBrowser) {
   return renderWithBrowser(
     <WorkspaceFileView
       target={{ path }}
@@ -34,7 +35,7 @@ function show(path: string, read: () => Promise<WorkspaceFileResponse>) {
         list: vi.fn(), content: vi.fn(read), url: vi.fn((target: string) => `/media?path=${target}`),
       } }}
     />,
-    { wrapper: TestWrapper },
+    { wrapper: TestWrapper, browser },
   );
 }
 
@@ -92,6 +93,99 @@ describe("WorkspaceFileView", () => {
 
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     expect(screen.queryByText("Download file")).toBeNull();
+  });
+
+  it("wraps .svg files as image/svg+xml blobs for ZoomableImage and its lightbox", async () => {
+    const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" width="756pt" height="561.6pt" viewBox="0 0 756 561.6"></svg>';
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(new Blob([svgBody], { type: "application/octet-stream" }), {
+          status: 200,
+          headers: { "Content-Type": "application/octet-stream" },
+        }),
+      ),
+    );
+    const browser = fakeBrowser({ fetch: fetchMock });
+    const createdBlobs: Blob[] = [];
+    const origCreate = browser.objectUrls.create.bind(browser.objectUrls);
+    browser.objectUrls.create = (blob) => {
+      createdBlobs.push(blob);
+      return origCreate(blob);
+    };
+
+    renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "charts/plot.svg" }}
+        user={{
+          scope: "agent:node:1",
+          choose: vi.fn(),
+          workspace: {
+            list: vi.fn(),
+            content: vi.fn(() =>
+              Promise.resolve(
+                response({
+                  path: "charts/plot.svg",
+                  name: "plot.svg",
+                  extension: ".svg",
+                  content: svgBody,
+                  size: svgBody.length,
+                  binary: false,
+                }),
+              ),
+            ),
+            url: vi.fn((target: string) => `/media?path=${target}`),
+          },
+        }}
+      />,
+      { wrapper: TestWrapper, browser },
+    );
+
+    const img = await screen.findByRole("img", { name: "plot.svg" });
+    const src = img.getAttribute("src");
+    expect(src).toMatch(/^blob:/);
+    expect(createdBlobs).toHaveLength(1);
+    expect(createdBlobs[0].type).toBe("image/svg+xml");
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/media?path=charts/plot.svg&v="),
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+
+    fireEvent.click(screen.getByTestId("zoomable-image"));
+    const lightbox = await screen.findByTestId("image-lightbox");
+    expect(lightbox.querySelector("img")?.getAttribute("src")).toBe(src);
+  });
+
+  it("reports the node's reason when fetching an SVG fails and retries on Refresh", async () => {
+    const svgFile = response({
+      path: "charts/plot.svg",
+      name: "plot.svg",
+      extension: ".svg",
+      content: "<svg/>",
+      size: 6,
+      binary: false,
+    });
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(new Blob(["<svg xmlns=\"http://www.w3.org/2000/svg\"/>"], { type: "application/octet-stream" }), {
+          status: 200,
+          headers: { "Content-Type": "application/octet-stream" },
+        }),
+      );
+    const read = vi
+      .fn<() => Promise<WorkspaceFileResponse>>()
+      .mockResolvedValueOnce(svgFile)
+      .mockRejectedValueOnce(new Error("The agent's host is temporarily unreachable."))
+      .mockResolvedValue(svgFile);
+    show("charts/plot.svg", read, fakeBrowser({ fetch: fetchMock }));
+
+    expect(await screen.findByText("The agent's host is temporarily unreachable.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const img = await screen.findByRole("img", { name: "plot.svg" });
+    expect(img.getAttribute("src")).toMatch(/^blob:/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("ends a video's request when its view goes away", async () => {

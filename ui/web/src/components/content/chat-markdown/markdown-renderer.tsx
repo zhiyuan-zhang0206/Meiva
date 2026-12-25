@@ -13,7 +13,9 @@ import remarkGfm from "remark-gfm";
 import type { Plugin, PluggableList } from "unified";
 
 import { CopyButton } from "@/components/content/copy-button";
-import { isFilePath } from "@/components/content/file-path-utils";
+import { isFilePath, isSvgPath } from "@/components/content/file-path-utils";
+import { Spinner } from "@/components/ui/spinner";
+import { useSvgImageUrl } from "@/lib/context/host-file-url";
 import { encodeFile } from "@/lib/context/reference-url";
 import { mayBeMarkdownMetadata } from "@/lib/markdown/streaming-repair";
 import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
@@ -148,12 +150,31 @@ export interface UserImages {
   via?: readonly string[];
 }
 
+function SvgUserImage({ url, alt }: { url: string; alt?: string }) {
+  const svg = useSvgImageUrl(url, true);
+  if (svg.error) return <span>{alt}</span>;
+  if (!svg.url) {
+    return (
+      <span
+        data-testid="svg-image-loading"
+        aria-label={alt !== undefined && alt !== "" ? alt : "Loading image"}
+        className="inline-flex items-center align-middle"
+      >
+        <Spinner className="size-3.5" />
+      </span>
+    );
+  }
+  return <MarkdownZoomableImage src={svg.url} alt={alt} />;
+}
+
 function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserImages }) {
   const path = hostResourcePath(user, src);
   const workspace = user.workspace;
-  return path !== null && workspace
-    ? <MarkdownZoomableImage src={workspace.url(path, user.sourceItemId, user.via)} alt={alt} />
-    : <span>{alt}</span>;
+  if (path === null || !workspace) return <span>{alt}</span>;
+  const url = workspace.url(path, user.sourceItemId, user.via);
+  return isSvgPath(path)
+    ? <SvgUserImage url={url} alt={alt} />
+    : <MarkdownZoomableImage src={url} alt={alt} />;
 }
 
 function hostResourcePath(user: UserImages, reference: string): string | null {

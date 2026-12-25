@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { fakeBrowser } from "@/lib/browser/testing";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -47,6 +49,68 @@ describe("ChatMarkdown", () => {
     const image = await screen.findByRole("img", { name: "plot" });
     expect(image.getAttribute("src")).toBe("/media?path=./plot.png");
     expect(workspace.content).not.toHaveBeenCalled();
+  });
+
+  it("wraps host SVG bytes as image/svg+xml for inline <img> rendering", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" width="12pt" height="8pt" viewBox="0 0 12 8"></svg>';
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(new Blob([svgBody], { type: "application/octet-stream" }), {
+          status: 200,
+          headers: { "Content-Type": "application/octet-stream" },
+        }),
+      ),
+    );
+    const browser = fakeBrowser({ fetch: fetchMock });
+    const createdBlobs: Blob[] = [];
+    const origCreate = browser.objectUrls.create.bind(browser.objectUrls);
+    browser.objectUrls.create = (blob) => {
+      createdBlobs.push(blob);
+      return origCreate(blob);
+    };
+    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
+
+    renderMarkdown(
+      <QueryClientProvider client={qc}>
+        <ChatMarkdown
+          content="![routing](./charts/routing.svg)"
+          userImages={{ workspace, scope: "agent:node:1", base: "" }}
+          onOpenFile={() => undefined}
+        />
+      </QueryClientProvider>,
+      { browser },
+    );
+
+    const image = await screen.findByRole("img", { name: "routing" });
+    expect(fetchMock).toHaveBeenCalledWith("/media?path=./charts/routing.svg", expect.objectContaining({ credentials: "same-origin" }));
+    expect(image.getAttribute("src")).toMatch(/^blob:/);
+    expect(createdBlobs).toHaveLength(1);
+    expect(createdBlobs[0].type).toBe("image/svg+xml");
+    expect(await createdBlobs[0].text()).toBe(svgBody);
+    expect(workspace.content).not.toHaveBeenCalled();
+  });
+
+  it("falls back to alt text when fetching a host SVG fails", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const browser = fakeBrowser({
+      fetch: vi.fn(() => Promise.resolve(new Response("missing", { status: 404 }))),
+    });
+    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
+
+    renderMarkdown(
+      <QueryClientProvider client={qc}>
+        <ChatMarkdown
+          content="![missing chart](./charts/missing.svg)"
+          userImages={{ workspace, scope: "agent:node:1", base: "" }}
+          onOpenFile={() => undefined}
+        />
+      </QueryClientProvider>,
+      { browser },
+    );
+
+    expect(await screen.findByText("missing chart")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "missing chart" })).toBeNull();
   });
 
   it("opens one reply-authored file in place with its original href and line range", () => {

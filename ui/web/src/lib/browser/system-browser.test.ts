@@ -106,6 +106,7 @@ function pageOf(overrides: Partial<LivePage> = {}): LivePage {
     localStorage: () => storageOf(),
     createObjectUrl: () => "blob:page",
     revokeObjectUrl: () => undefined,
+    fetch: () => Promise.reject(new Error("unused fetch in pageOf")),
     sessionStorage: () => storageOf(),
     matchMedia: (query) => ({
       matches: query === "(min-width: 768px)",

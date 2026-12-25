@@ -98,6 +98,17 @@ export function isAudioExtension(ext: string): boolean {
   return AUDIO_EXTENSIONS.includes(ext.toLowerCase());
 }
 
+export function isSvgPath(path: string): boolean {
+  const clean = path.split(/[?#]/, 1)[0];
+  let decoded = clean;
+  try {
+    decoded = decodeURIComponent(clean);
+  } catch {
+    // Keep the raw string when percent-encoding is malformed.
+  }
+  return decoded.toLowerCase().endsWith(".svg");
+}
+
 const LINE_RANGE_RE = /#L?(\d+)(?:-L?(\d+))?$/i;
 const NON_FILE_SCHEME_RE = /^(?!file:\/\/)[a-z][a-z0-9+.-]+:/i;
 
