@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
 import type { OlderLoadOrigin } from "@/lib/timeline/timeline-plan";
+import { useWallNow } from "@/lib/transport/transport-context";
 
 import {
   RELOAD_RESTORE_MAX_OLDER_ITEMS,
@@ -78,6 +79,7 @@ export function usePlacement({
   threadKey, entryKey, reloadRestore, items, loading, revalidating, hasMoreOlder, loadingOlder,
   onLoadOlder, reveal, isMetadataOnly, openingShown, anchor, filling,
 }: Args): Placement {
+  const wallNow = useWallNow();
   const [machine] = useState(() => new PlacementMachine(initialGoal(readMemoryPlace(entryKey, threadKey), threadKey, reloadRestore), BOUNDS));
   const snapshot = useSyncExternalStore(machine.subscribe, machine.snapshot, machine.snapshot);
 
@@ -85,11 +87,11 @@ export function usePlacement({
     threadKey, reloadRestore, items, loading, revalidating, hasMoreOlder, loadingOlder,
     canLoadOlder: Boolean(onLoadOlder), reveal, isMetadataOnly, now: 0, filling,
   };
-  const live = useRef({ inputs, onLoadOlder });
+  const live = useRef({ inputs, onLoadOlder, wallNow });
   useLayoutEffect(() => {
-    live.current = { inputs, onLoadOlder };
+    live.current = { inputs, onLoadOlder, wallNow };
   });
-  const current = useCallback((): PlacementInputs => ({ ...live.current.inputs, now: Date.now() }), []);
+  const current = useCallback((): PlacementInputs => ({ ...live.current.inputs, now: live.current.wallNow() }), []);
 
   const effects = useMemo<PlacementEffects>(() => ({
     place: anchor.place,

@@ -45,15 +45,17 @@ function isCoreKey(
   return Object.hasOwn(TIMELINE_NOTE_REGISTRY.core, value);
 }
 
+const HARNESS_NOTE_REGISTRY: Readonly<
+  Record<string, Readonly<Record<string, HarnessNoteDescriptorWire>>>
+> = TIMELINE_NOTE_REGISTRY.harnesses;
+
 export function lookupNoteDescriptor(
   noteType: string | null | undefined,
   noteHarness: string | null | undefined,
 ): HarnessNoteDescriptorWire {
   if (!noteType) return TIMELINE_NOTE_REGISTRY.default;
   if (noteHarness && isHarnessKey(noteHarness)) {
-    const byType = TIMELINE_NOTE_REGISTRY.harnesses[noteHarness] as Readonly<
-      Record<string, HarnessNoteDescriptorWire>
-    >;
+    const byType = HARNESS_NOTE_REGISTRY[noteHarness];
     if (Object.hasOwn(byType, noteType)) {
       return byType[noteType];
     }

@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { useLayoutEffect, useRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { useTimelineWindow, type WindowGroup } from "./use-timeline-window";
 
@@ -67,18 +67,27 @@ function installLayout(viewport: HTMLElement) {
     set: (value: number) => { scrollTop = value; },
   });
   Object.defineProperty(viewport, "clientHeight", { configurable: true, value: VIEWPORT_PX });
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    if (this === viewport) return { top: 0, bottom: VIEWPORT_PX, height: VIEWPORT_PX } as DOMRect;
-    const content = viewport.firstElementChild as HTMLElement;
-    const children = Array.from(content.children) as HTMLElement[];
-    const heightOf = (child: HTMLElement) => child.dataset.spacer === undefined
-      ? REAL_HEIGHT_PX
-      : Number.parseFloat(child.style.height);
-    const index = children.indexOf(this);
-    if (index < 0) return { top: 0, bottom: 0, height: 0 } as DOMRect;
-    let top = -scrollTop;
-    for (let before = 0; before < index; before++) top += heightOf(children[before]) + GAP_PX;
-    return { top, bottom: top + heightOf(this), height: heightOf(this) } as DOMRect;
+  const prevRect = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
+  onTestFinished(() => {
+    if (prevRect) Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", prevRect);
+    else Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
+  });
+  Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", {
+    configurable: true,
+    writable: true,
+    value(this: HTMLElement) {
+      if (this === viewport) return { top: 0, bottom: VIEWPORT_PX, height: VIEWPORT_PX } as DOMRect;
+      const content = viewport.firstElementChild as HTMLElement;
+      const children = Array.from(content.children) as HTMLElement[];
+      const heightOf = (child: HTMLElement) => child.dataset.spacer === undefined
+        ? REAL_HEIGHT_PX
+        : Number.parseFloat(child.style.height);
+      const index = children.indexOf(this);
+      if (index < 0) return { top: 0, bottom: 0, height: 0 } as DOMRect;
+      let top = -scrollTop;
+      for (let before = 0; before < index; before++) top += heightOf(children[before]) + GAP_PX;
+      return { top, bottom: top + heightOf(this), height: heightOf(this) } as DOMRect;
+    },
   });
 }
 
@@ -86,11 +95,14 @@ describe("useTimelineWindow", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("settles when the reader's row sits below unmeasured rows far taller than their estimate", () => {
-    vi.stubGlobal("ResizeObserver", class {
+    const prevResizeObserver = globalThis.ResizeObserver;
+    onTestFinished(() => { globalThis.ResizeObserver = prevResizeObserver; });
+    globalThis.ResizeObserver = class {
       observe = vi.fn();
       unobserve = vi.fn();
       disconnect = vi.fn();
-    });
+      takeRecords() { return []; }
+    };
     const onWrite = vi.fn();
     const { getByTestId } = render(<Harness onWrite={onWrite} />);
     installLayout(getByTestId("viewport"));
@@ -101,6 +113,5 @@ describe("useTimelineWindow", () => {
     const writes = onWrite.mock.calls.length;
     for (let pass = 0; pass < 4; pass++) act(() => { getByTestId("viewport").dispatchEvent(new Event("scroll")); });
     expect(onWrite.mock.calls.length).toBe(writes);
-    vi.unstubAllGlobals();
   });
 });

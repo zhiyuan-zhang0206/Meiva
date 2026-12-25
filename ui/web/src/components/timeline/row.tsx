@@ -8,7 +8,7 @@ import { FLEX, HUMAN_MESSAGE_TEXT_CLASS, MIN_W_0 } from "@/lib/layout/layout";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { QuoteCard, QuoteTarget } from "./view/quote/quote";
+import { QuoteCard, QuoteTarget } from "./quote/quote";
 import { isChatQuote } from "@/lib/transport/host/live";
 
 import { CopyButton } from "./buttons";
@@ -58,6 +58,7 @@ export const TimelineRow = memo(function TimelineRow({
   copyable,
   onToggle,
   displayRank,
+  onUnknownKind,
 }: {
   item: BackendTimelineItem;
   config: CardConfig | null;
@@ -69,6 +70,7 @@ export const TimelineRow = memo(function TimelineRow({
   copyable: boolean;
   onToggle: (id: string, currentlyExpanded: boolean) => void;
   displayRank?: number;
+  onUnknownKind?: (kind: string) => void;
 }) {
   const browser = useBrowser();
   const quoteTarget = useContext(QuoteTarget);
@@ -103,7 +105,8 @@ export const TimelineRow = memo(function TimelineRow({
   }, []);
 
   if (!isRenderedKind(item.kind)) {
-    console.warn("[timeline] TimelineRow: unknown item kind", item.kind);
+    if (onUnknownKind) onUnknownKind(item.kind);
+    else console.warn("[timeline] TimelineRow: unknown item kind", item.kind);
   }
   if (isSilentTimelineItem(item)) {
     return null;

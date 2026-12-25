@@ -1,0 +1,288 @@
+import { fireEvent, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanupTimelineTest, makeItem, renderTimeline as render, timelineLayout } from "../view/timeline-test-mock";
+import { TimelineView } from "..";
+afterEach(cleanupTimelineTest);
+describe("continuous compact history", () => {
+  it("renders each segment in order without compact separators", () => {
+    const items = [
+      makeItem({
+        item_id: "s2.older-boundary.0.0",
+        kind: "system_note",
+        source: "memory",
+        payload: "standing context",
+      }),
+      makeItem({
+        item_id: "s2.older-boundary.1.0",
+        kind: "system_note", note_type: "compact_summary", note_harness: "meiva",
+        payload: "older summary",
+      }),
+      makeItem({ item_id: "s2.older-boundary.2.0", kind: "assistant_message", payload: "older" }),
+      makeItem({
+        item_id: "s1.newer-boundary.0.0",
+        kind: "system_note", note_type: "compact_summary", note_harness: "meiva",
+        payload: "newer summary",
+      }),
+      makeItem({ item_id: "s1.newer-boundary.1.0", kind: "assistant_message", payload: "newer" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "current" }),
+    ];
+    const { container } = render(<TimelineView items={items} />);
+    expect(screen.queryByTestId("compact-history-divider")).toBeNull();
+    expect(screen.queryByText("Original history before compact")).toBeNull();
+    expect(screen.queryByText("Context compacted")).toBeNull();
+    const timelineColumn = container.querySelector('[role="log"]');
+    expect(timelineColumn).not.toBeNull();
+    const renderedOrder = Array.from(timelineColumn?.querySelectorAll(":scope > [data-virtual-group] > *") ?? [])
+      .filter(
+        (node) =>
+          node.hasAttribute("data-item-id") ||
+          node.getAttribute("data-testid") === "compact-history-divider",
+      )
+      .map((node) =>
+        node.getAttribute("data-testid") === "compact-history-divider"
+          ? `divider:${node.getAttribute("data-segment-rank")}`
+          : node.getAttribute("data-item-id"),
+      );
+    expect(renderedOrder).toEqual([
+      "s2.older-boundary.0.0",
+      "s2.older-boundary.2.0",
+      "s1.newer-boundary.0.0",
+      "s1.newer-boundary.1.0",
+      "1.0",
+    ]);
+    const mergedFirstTurn = container.querySelector('[data-item-id="s2.older-boundary.0.0"]');
+    expect(mergedFirstTurn?.getAttribute("data-turn-member-ids")).toBe(
+      "s2.older-boundary.0.0 s2.older-boundary.1.0",
+    );
+  });
+  it("merges adjacent secondary items across compact summaries, historical segments, and silent markers into one single TurnBlock", () => {
+    const items = [
+      makeItem({ item_id: "s1.prev.0.0", kind: "system_note", source: "memory", payload: "mem 1", created_at: "2026-05-15T12:00:00Z" }),
+      makeItem({ item_id: "s1.prev.0.1", kind: "system_note", source: "timezone", payload: "tz", created_at: "2026-05-15T12:00:00Z" }),
+      makeItem({ item_id: "s1.prev.1.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "summary 1", created_at: "2026-05-15T12:00:00Z" }),
+      makeItem({ item_id: "s1.prev.2.0", kind: "reasoning", payload: "t1", created_at: "2026-05-15T12:00:04Z", started_at: "2026-05-15T12:00:00Z", ended_at: "2026-05-15T12:00:04Z" }),
+      makeItem({ item_id: "s1.prev.2.1", kind: "tool_call", payload: "x = 1", created_at: "2026-05-15T12:00:06Z", started_at: "2026-05-15T12:00:04Z", ended_at: "2026-05-15T12:00:06Z" }),
+      makeItem({ item_id: "s1.prev.2.2", kind: "tool_call_output", payload: "ok", created_at: "2026-05-15T12:00:07Z", started_at: "2026-05-15T12:00:06Z", ended_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "_marker.compact_done", kind: "system_note", source: null, payload: "compact_done", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "0.0", kind: "system_note", note_type: "platform_notice", payload: "sys", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "1.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "summary 2", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "2.0", kind: "system_note", source: "memory", payload: "mem 2", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "3.0", kind: "reasoning", payload: "t2", created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:07Z", ended_at: "2026-05-15T12:00:10Z" }),
+      makeItem({ item_id: "3.1", kind: "assistant_message", payload: "internal note", reply_mode: "prefix", created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:10Z", ended_at: "2026-05-15T12:00:10Z" }),
+      makeItem({ item_id: "4.0", kind: "assistant_message", payload: "final user reply", reply_mode: "naive", created_at: "2026-05-15T12:00:10Z" }),
+    ];
+    const { container } = render(<TimelineView items={items} />);
+    const turns = container.querySelectorAll("[data-turn-id]");
+    expect(turns).toHaveLength(1);
+    expect(turns[0].getAttribute("data-turn-member-ranks")).toContain("1:s1.prev.0.0");
+    expect(turns[0].getAttribute("data-turn-member-ranks")).toContain("0:3.1");
+    expect(turns[0].textContent).toContain("Worked for 10s");
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    expect(turns[0].textContent).toContain("2 compact summaries");
+  });
+  it("lets a keyboard user request older messages without a wheel gesture", () => {
+    const loadOlder = vi.fn();
+    render(<TimelineView items={[makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })]} hasMoreOlder onLoadOlder={loadOlder} />);
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+  it("does not auto-load without older pages, and not while a load is already in flight", () => {
+    const layout = timelineLayout();
+    const loadOlder = vi.fn();
+    const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
+    const { rerender } = render(<TimelineView items={items} onLoadOlder={loadOlder} />);
+    layout.scrollTo(0);
+    expect(loadOlder).not.toHaveBeenCalled();
+    rerender(<TimelineView items={items} hasMoreOlder loadingOlder onLoadOlder={loadOlder} />);
+    layout.scrollTo(100);
+    layout.scrollTo(0);
+    expect(loadOlder).not.toHaveBeenCalled();
+  });
+});
+
+describe("ItemView: inbound_chat images", () => {
+  it("attach item starts collapsed inside the turn and renders data-URI images raw once expanded", () => {
+    render(
+      <TimelineView
+        items={[
+          makeItem({
+            kind: "system_note", note_type: "attach", note_harness: "meiva",
+            payload: "Files attached during this turn:\n- [1] render.png (image/png, 1.2 KiB)",
+            images: ["data:image/png;base64,iVBORw0KGgo="],
+          }),
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    expect(screen.queryByAltText("attached image")).toBeNull();
+    fireEvent.click(screen.getByTestId("card-toggle"));
+    const img = screen.getByAltText("attached image");
+    expect(img.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(screen.getByText(/render.png/)).toBeTruthy();
+  });
+  it("image-only inbound hides the [image] placeholder text but shows the thumbnail", () => {
+    render(
+      <TimelineView
+        items={[
+          makeItem({
+            kind: "user_message",
+            source: "user",
+            payload: "[image]",
+            images: ["/api/agents/7/uploads/a.png"],
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByAltText("attached image")).toBeTruthy();
+    expect(screen.queryByText("[image]")).toBeNull();
+  });
+
+  it("keeps the upload message text and shows each previewable image once", () => {
+    const payload = "Files uploaded with the next message (on main-mini):\n- diagram.png (image/png, 4 KiB): /tmp/b/diagram.png";
+    render(
+      <TimelineView
+        items={[
+          makeItem({
+            item_id: "10.0",
+            kind: "system_note",
+            note_type: "platform_notice",
+            source: "system:upload",
+            payload,
+            files: [
+              {
+                name: "diagram.png",
+                size: 4096,
+                content_type: "image/png",
+                url: "/api/keyed/v1/agents/7/uploads/b/objects/0",
+              },
+              {
+                name: "spec.pdf",
+                size: 8192,
+                content_type: "application/pdf",
+                url: "/api/keyed/v1/agents/7/uploads/b/objects/1",
+              },
+            ],
+          }),
+          makeItem({
+            item_id: "11.0",
+            kind: "user_message",
+            source: "user",
+            payload: "[files]",
+          }),
+        ]}
+      />,
+    );
+    expect(screen.queryByText("[files]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Context/i }));
+    expect(screen.queryByTestId("chat-markdown")).toBeNull();
+    fireEvent.click(screen.getByTestId("card-toggle"));
+    expect(screen.getByTestId("chat-markdown").textContent).toBe(payload);
+    expect(screen.queryByRole("link", { name: "diagram.png" })).toBeNull();
+    expect(screen.getByRole("link", { name: "spec.pdf" }).getAttribute("href"))
+      .toContain("/api/keyed/v1/agents/7/uploads/b/objects/1");
+    const img = screen.getByAltText("diagram.png");
+    expect(img.getAttribute("src")).toContain("/api/keyed/v1/agents/7/uploads/b/objects/0");
+    fireEvent.click(screen.getByRole("button", { name: "diagram.png" }));
+    expect(screen.getByTestId("attach-lightbox")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.error(img);
+    expect(screen.queryByAltText("diagram.png")).toBeNull();
+    expect(screen.getByRole("link", { name: "diagram.png" }).getAttribute("href"))
+      .toContain("/api/keyed/v1/agents/7/uploads/b/objects/0");
+  });
+});
+
+describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
+  const NOTICE = "Files attached during this turn:";
+  const LINE1 = '- [1] screen.png (image/png, 12.3 KiB) — "shot A"';
+  const LINE2 = '- [2] chart.png (image/png, 45.6 KiB) — "chart B"';
+  const IMG1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+  const IMG2 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB";
+  const payload = `${NOTICE}\n${LINE1}\n${LINE2}`;
+  const imgs = () => screen.getAllByAltText("attached image");
+  const orderOf = (el: Element) => {
+    const all = Array.from(document.body.querySelectorAll("*"));
+    return all.indexOf(el);
+  };
+  const renderAttach = (item: ReturnType<typeof makeItem>) => {
+    render(<TimelineView items={[item]} />);
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    fireEvent.click(screen.getByTestId("card-toggle"));
+  };
+  it("renders a skipped (no-image) line in place without shifting alignment", () => {
+    const skipped = "- [2] notes.pdf (application/pdf, 2.0 KiB) — not delivered: your model cannot receive pdf";
+    renderAttach(
+      makeItem({
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
+        payload: `${NOTICE}\n${LINE1}\n${skipped}\n${LINE2}`,
+        images: [IMG1, IMG2],
+        image_captions: [LINE1, LINE2],
+      }),
+    );
+    const line1 = screen.getByText(LINE1);
+    const sk = screen.getByText(skipped);
+    const line2 = screen.getByText(LINE2);
+    const [img1, img2] = imgs();
+    expect(orderOf(line1)).toBeLessThan(orderOf(img1));
+    expect(orderOf(img1)).toBeLessThan(orderOf(sk));
+    expect(orderOf(sk)).toBeLessThan(orderOf(line2));
+    expect(orderOf(line2)).toBeLessThan(orderOf(img2));
+  });
+  it("clicking a thumbnail opens the lightbox; backdrop click and Escape close it", () => {
+    renderAttach(
+      makeItem({
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
+        payload,
+        images: [IMG1, IMG2],
+        image_captions: [LINE1, LINE2],
+      }),
+    );
+    expect(screen.queryByTestId("attach-lightbox")).toBeNull();
+    expect(screen.getAllByTestId("attach-thumbnail")[0].querySelector("img")?.getAttribute("loading")).toBe("eager");
+    fireEvent.click(screen.getAllByTestId("attach-thumbnail")[0]);
+    const lightbox = screen.getByTestId("attach-lightbox");
+    expect(lightbox.querySelector("img")?.getAttribute("src")).toBe(IMG1);
+    expect(lightbox.querySelector("img")?.getAttribute("loading")).toBe("lazy");
+    fireEvent.click(lightbox);
+    expect(screen.queryByTestId("attach-lightbox")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("attach-thumbnail")[1]);
+    expect(screen.getByTestId("attach-lightbox")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("attach-lightbox")).toBeNull();
+  });
+  it("lightbox traps focus while open and returns it to the trigger on close", () => {
+    renderAttach(
+      makeItem({
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
+        payload,
+        images: [IMG1, IMG2],
+        image_captions: [LINE1, LINE2],
+      }),
+    );
+    const [thumb0, thumb1] = screen.getAllByTestId("attach-thumbnail");
+    fireEvent.click(thumb0);
+    const lightbox = screen.getByTestId("attach-lightbox");
+    expect(document.activeElement).toBe(lightbox);
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.keyDown(lightbox, { key: "Tab" });
+    expect(document.activeElement).toBe(lightbox);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("attach-lightbox")).toBeNull();
+    expect(document.activeElement).toBe(thumb0);
+    expect(document.body.style.overflow).toBe("");
+    fireEvent.click(thumb1);
+    expect(document.activeElement).toBe(screen.getByTestId("attach-lightbox"));
+  });
+  it("legacy attach (images without image_captions) still renders thumbnails without navigation", () => {
+    renderAttach(
+      makeItem({
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
+        payload,
+        images: [IMG1, IMG2],
+        image_captions: null,
+      }),
+    );
+    expect(imgs()).toHaveLength(2);
+    expect(document.body.querySelector('a[href^="data:image"]')).toBeNull();
+  });
+});

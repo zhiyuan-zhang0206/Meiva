@@ -1,3 +1,5 @@
+import { createContext, useContext } from "react";
+
 // meiva:note
 // The arrow's ride to the tail is timed here rather than by the browser's smooth scroll, whose
 // duration grows with the distance without bound ("sometimes it reaches the
@@ -20,10 +22,25 @@ export function rideProgress(elapsed: number, duration: number): number {
   return 1 - (1 - t) ** 3;
 }
 
+export interface RideClock {
+  readonly frame: (callback: () => void) => number;
+  readonly cancel: (id: number) => void;
+  readonly now: () => number;
+}
+
 // meiva:note
-// The ride's frames and clock. A test's layout model replaces them to step a ride deterministically.
-export const rideClock = {
+// The ride's frames and clock. A test's layout model provides its own through RideClockProvider to
+// step a ride deterministically without mutating module state.
+export const DEFAULT_RIDE_CLOCK: RideClock = {
   frame: (callback: () => void): number => requestAnimationFrame(callback),
   cancel: (id: number): void => cancelAnimationFrame(id),
   now: (): number => performance.now(),
 };
+
+const RideClockContext = createContext<RideClock>(DEFAULT_RIDE_CLOCK);
+
+export const RideClockProvider = RideClockContext.Provider;
+
+export function useRideClock(): RideClock {
+  return useContext(RideClockContext);
+}

@@ -6,7 +6,7 @@ import { BAR_HEIGHT_PX, BAR_STICKY_TOP_GAP_PX } from "@/lib/layout/layout";
 import { bottomZone, type StickyThresholds } from "@/lib/layout/sticky";
 
 import { expandedTurnHeader, findRowNode, offsetOf, READING_TOP_PX, readRowAnchor, rowOf, TAIL, type RowRef, type ViewAnchor } from "./dom";
-import { rideClock, rideDuration, rideProgress } from "./ride";
+import { rideDuration, rideProgress, useRideClock } from "./ride";
 
 // meiva:note
 // The one writer of the timeline's scrollTop. The anchor is the reader's place; after every commit
@@ -88,6 +88,11 @@ export function useViewportAnchor({
   wrapperRef, viewportRef, contentRef, overlaySlackRef, runwayRef, olderAbove = false, onReaderInRunway, overlayHeight = 0,
   thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
 }: Args): { controls: ViewportAnchor; atEnd: boolean; dragging: boolean } {
+  const rideClock = useRideClock();
+  const rideClockRef = useRef(rideClock);
+  useLayoutEffect(() => {
+    rideClockRef.current = rideClock;
+  });
   const anchorRef = useRef<ViewAnchor | null>(null);
   const lastWrittenRef = useRef<number | null>(null);
   const scrollbarDraggingRef = useRef(false);
@@ -371,7 +376,7 @@ export function useViewportAnchor({
   const finishRide = useCallback(() => {
     const ride = rideRef.current;
     if (!ride) return;
-    rideClock.cancel(ride.frame);
+    rideClockRef.current.cancel(ride.frame);
     rideRef.current = null;
     apply();
     latest.current.onRideEnd?.();
@@ -380,7 +385,7 @@ export function useViewportAnchor({
   const cancelRide = useCallback(() => {
     const ride = rideRef.current;
     if (!ride) return;
-    rideClock.cancel(ride.frame);
+    rideClockRef.current.cancel(ride.frame);
     rideRef.current = null;
   }, []);
 
@@ -408,16 +413,16 @@ export function useViewportAnchor({
     if (!scrollbarDraggingRef.current && options.smooth && anchor.kind === "tail") {
       const target = naturalEnd(vp);
       if (Math.abs(vp.scrollTop - target) > 1) {
-        const ride = { frame: 0, from: vp.scrollTop, start: rideClock.now(), duration: rideDuration(target - vp.scrollTop) };
+        const ride = { frame: 0, from: vp.scrollTop, start: rideClockRef.current.now(), duration: rideDuration(target - vp.scrollTop) };
         const tick = () => {
           if (rideRef.current !== ride) return;
-          const progress = rideProgress(rideClock.now() - ride.start, ride.duration);
+          const progress = rideProgress(rideClockRef.current.now() - ride.start, ride.duration);
           write(vp, ride.from + (naturalEnd(vp) - ride.from) * progress);
           if (progress >= 1) finishRide();
-          else ride.frame = rideClock.frame(tick);
+          else ride.frame = rideClockRef.current.frame(tick);
         };
         rideRef.current = ride;
-        ride.frame = rideClock.frame(tick);
+        ride.frame = rideClockRef.current.frame(tick);
         refreshEnd(vp);
         return;
       }
@@ -551,7 +556,7 @@ export function useViewportAnchor({
       refreshEnd(vp);
     };
     const onScrollbar = (event: PointerEvent) => {
-      if (event.button !== 0 || !(event.target as Element | null)?.closest('[data-slot="scroll-area-scrollbar"]')) return;
+      if (event.button !== 0 || !(event.target instanceof Element) || !event.target.closest('[data-slot="scroll-area-scrollbar"]')) return;
       cancelRide();
       scrollbarDraggingRef.current = true;
       setScrollbarDragging(true);

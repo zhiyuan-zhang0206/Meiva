@@ -1,0 +1,13 @@
+exports = ["dom.ts", "ride.ts", "rows.ts", "saved.ts", "unread.ts", "use-placement.ts", "use-viewport-anchor.ts"]
+
+[uses]
+"overlay.test.ts" = ["unread.ts"]
+"placement.test.ts" = ["dom.ts", "placement.ts", "saved.ts", "unread.ts"]
+"placement.ts" = ["dom.ts", "rows.ts", "saved.ts", "unread.ts"]
+"rows.test.ts" = ["rows.ts"]
+"rows.ts" = ["dom.ts"]
+"saved.test.ts" = ["saved.ts"]
+"saved.ts" = ["dom.ts", "rows.ts"]
+"unread.ts" = ["dom.ts", "rows.ts", "saved.ts"]
+"use-placement.ts" = ["dom.ts", "placement.ts", "rows.ts", "saved.ts", "unread.ts", "use-viewport-anchor.ts"]
+"use-viewport-anchor.ts" = ["dom.ts", "ride.ts"]

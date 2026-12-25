@@ -41,10 +41,31 @@ interface MeivaHarnessLocator {
 function meivaHarnessLocator(value: string): MeivaHarnessLocator | null {
   try {
     const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (byte) => byte.charCodeAt(0));
-    const locator = JSON.parse(new TextDecoder().decode(bytes)) as Partial<Record<keyof MeivaHarnessLocator, unknown>> | null;
-    return locator?.version === 1 && locator.source === "meiva" && typeof locator.agent_id === "number" &&
-      typeof locator.epoch === "string" && typeof locator.block === "number" &&
-      (typeof locator.message_id === "string" || typeof locator.inbound_id === "number") ? locator as MeivaHarnessLocator : null;
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    if (
+      !("version" in parsed) || parsed.version !== 1 ||
+      !("source" in parsed) || parsed.source !== "meiva" ||
+      !("agent_id" in parsed) || typeof parsed.agent_id !== "number" ||
+      !("epoch" in parsed) || typeof parsed.epoch !== "string" ||
+      !("block" in parsed) || typeof parsed.block !== "number"
+    ) {
+      return null;
+    }
+    const checkpointId = "checkpoint_id" in parsed && typeof parsed.checkpoint_id === "string" ? parsed.checkpoint_id : undefined;
+    const messageId = "message_id" in parsed && typeof parsed.message_id === "string" ? parsed.message_id : undefined;
+    const inboundId = "inbound_id" in parsed && typeof parsed.inbound_id === "number" ? parsed.inbound_id : undefined;
+    if (messageId === undefined && inboundId === undefined) return null;
+    return {
+      version: 1,
+      source: "meiva",
+      agent_id: parsed.agent_id,
+      epoch: parsed.epoch,
+      block: parsed.block,
+      ...(checkpointId !== undefined ? { checkpoint_id: checkpointId } : {}),
+      ...(messageId !== undefined ? { message_id: messageId } : {}),
+      ...(inboundId !== undefined ? { inbound_id: inboundId } : {}),
+    };
   } catch {
     return null;
   }

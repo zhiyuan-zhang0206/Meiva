@@ -1,0 +1,4 @@
+exports = ["quote.tsx"]
+
+[uses]
+"quote.test.ts" = ["quote.tsx"]

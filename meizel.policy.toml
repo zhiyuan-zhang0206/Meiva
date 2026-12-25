@@ -388,11 +388,9 @@ inlined-env-roots = [
 package-dir = [
     "ui/web",
 ]
-# `ui/web/src/components` is enumerated child by child: every subdirectory is judged except
-# `timeline`, whose view tests import the package door and close a local cycle the checker cannot
-# record on first adoption (see the debt-gate note in docs/checker/typescript.meiva.okf.md). Add
-# every new subdirectory here: a file placed directly in `components/` belongs to no scope and is
-# not judged.
+# `ui/web/src/components` is enumerated child by child: every subdirectory is judged. Add every
+# new subdirectory here: a file placed directly in `components/` belongs to no scope and is not
+# judged.
 scopes = [
     "ui/web/next.config.ts",
     "ui/web/scripts",
@@ -410,6 +408,7 @@ scopes = [
     "ui/web/src/components/ops",
     "ui/web/src/components/quote",
     "ui/web/src/components/shell",
+    "ui/web/src/components/timeline",
     "ui/web/src/components/ui",
     "ui/web/src/lib",
     "ui/web/src/proxy.ts",

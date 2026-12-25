@@ -26,8 +26,10 @@ export const LIFECYCLE_TAGS = [
 
 export type LifecycleTag = (typeof LIFECYCLE_TAGS)[number];
 
+const LIFECYCLE_TAG_SET: ReadonlySet<string> = new Set(LIFECYCLE_TAGS);
+
 function isLifecycleTag(s: string): s is LifecycleTag {
-  return (LIFECYCLE_TAGS as readonly string[]).includes(s);
+  return LIFECYCLE_TAG_SET.has(s);
 }
 
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/markers.md
