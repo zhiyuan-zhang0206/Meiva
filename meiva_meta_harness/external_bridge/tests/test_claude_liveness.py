@@ -580,3 +580,10 @@ async def test_a_busy_session_with_a_stopped_main_loop_reports_its_live_backgrou
         assert await cycle() == ("running", True, {"fg"})
         _append(transcript, [_result(31, "fg", status="completed")])
         assert await cycle() == ("running", True, set())
+
+
+def test_a_row_without_a_stamp_does_not_date_later_history_at_the_read_time(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(path, [{"type": "last-prompt"}, *_monitor(1, "mon", timeout_ms=60_000)])
+
+    assert _items(path, _epoch(19, 30)) == {}

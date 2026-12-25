@@ -64,11 +64,6 @@ def _iso_utc(stamp: datetime | None) -> str | None:
     return stamp.astimezone(UTC).isoformat() if stamp is not None else None
 
 
-def _row_epoch(value: object, fallback: float) -> float:
-    parsed = stamp_of(value)
-    return parsed.timestamp() if parsed is not None else fallback
-
-
 def _payload(draft: TimelineDraft) -> str:
     text = draft.payload
     if draft.kind is DraftKind.TOOL_CALL:
@@ -373,11 +368,13 @@ class ClaudeRecord:
         return projection
 
     def _process_block(self, block: Block, *, release_held: bool) -> list[BridgePayload]:
-        fallback = self.clock() if self.clock is not None else self._last_row_ts
         entries: list[AnyEntry] = []
         for row in block.rows:
             raw = row.row
-            self._last_row_ts = max(self._last_row_ts, _row_epoch(raw.get("timestamp"), fallback))
+            # A row without a stamp happened after the last stamped one, not when it is read.
+            stamp = stamp_of(raw.get("timestamp"))
+            if stamp is not None:
+                self._last_row_ts = max(self._last_row_ts, stamp.timestamp())
             self._observe_cwd_and_wire(raw, row)
             self._observe_call_started(raw)
             self.liveness.observe_row(raw, ts=self._last_row_ts or None)
