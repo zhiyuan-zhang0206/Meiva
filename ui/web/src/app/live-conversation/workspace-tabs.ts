@@ -3,14 +3,13 @@
 import { useEffect, useState } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
-import { VIEW_LINES_PARAM, VIEW_PARAM } from "@/lib/context/reference-url";
+import {
+  readWorkspaceFileHistoryState,
+  withWorkspaceFileHistoryState,
+  workspaceTabKey,
+  type WorkspaceFileHistoryState,
+} from "@/lib/context/live-workspace-tab";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
-
-const SCOPE = "view_scope";
-const SOURCE = "view_source";
-const VIA = "view_via";
-const PARAMS = [VIEW_PARAM, VIEW_LINES_PARAM, SCOPE, SOURCE, VIA, "view_agent"];
 
 function selection(path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]): LiveWorkspaceFile {
   const fragment = path.includes("#") ? path.slice(path.indexOf("#") + 1) : "";
@@ -23,6 +22,35 @@ function selection(path: string, lineRange?: string, sourceItemId?: string, via?
     }
   }
   return { path, lineRange, sourceItemId, anchor, via };
+}
+
+function historyEntry(scope: string, file: LiveWorkspaceFile | undefined): WorkspaceFileHistoryState | undefined {
+  if (!file) return undefined;
+  return {
+    scope,
+    path: file.path,
+    ...(file.lineRange !== undefined ? { lineRange: file.lineRange } : {}),
+    ...(file.sourceItemId !== undefined ? { sourceItemId: file.sourceItemId } : {}),
+    ...(file.via !== undefined && file.via.length > 0 ? { via: file.via } : {}),
+  };
+}
+
+function sameHistoryEntry(
+  a: WorkspaceFileHistoryState | undefined,
+  b: WorkspaceFileHistoryState | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (
+    a.scope !== b.scope ||
+    a.path !== b.path ||
+    a.lineRange !== b.lineRange ||
+    a.sourceItemId !== b.sourceItemId
+  ) {
+    return false;
+  }
+  const viaA = a.via ?? [];
+  const viaB = b.via ?? [];
+  return viaA.length === viaB.length && viaA.every((step, index) => step === viaB[index]);
 }
 
 export function useLiveWorkspaceTabs(scope: string | undefined) {
@@ -54,22 +82,16 @@ export function useLiveWorkspaceTabs(scope: string | undefined) {
     const restore = () => {
       const where = navigation.location();
       if (!where) return;
-      const { searchParams } = new URL(where.href);
-      const namedScope = searchParams.get(SCOPE);
-      const path = searchParams.get(VIEW_PARAM);
-      if (namedScope !== scope) {
-        if (namedScope === null && path === null) {
-          setState((all) => {
-            const previous = all.get(scope);
-            return previous?.active ? new Map(all).set(scope, { ...previous, active: undefined }) : all;
-          });
-        }
+      const entry = readWorkspaceFileHistoryState(navigation.state());
+      if (entry === undefined) {
+        setState((all) => {
+          const previous = all.get(scope);
+          return previous?.active ? new Map(all).set(scope, { ...previous, active: undefined }) : all;
+        });
         return;
       }
-      if (!path) return;
-      const via = searchParams.getAll(VIA);
-      const file = selection(path, searchParams.get(VIEW_LINES_PARAM) ?? undefined,
-        searchParams.get(SOURCE) ?? undefined, via.length ? via : undefined);
+      if (entry.scope !== scope) return;
+      const file = selection(entry.path, entry.lineRange, entry.sourceItemId, entry.via);
       setState((all) => {
         const tabs = all.get(scope)?.tabs ?? [];
         const key = workspaceTabKey(file);
@@ -85,19 +107,14 @@ export function useLiveWorkspaceTabs(scope: string | undefined) {
     select(file, close);
     const where = navigation.location();
     if (!where || !scope) return;
-    const url = new URL(where.href);
-    for (const key of PARAMS) url.searchParams.delete(key);
-    if (file) {
-      url.searchParams.set(SCOPE, scope);
-      url.searchParams.set(VIEW_PARAM, file.path);
-      if (file.lineRange) url.searchParams.set(VIEW_LINES_PARAM, file.lineRange);
-      if (file.sourceItemId) url.searchParams.set(SOURCE, file.sourceItemId);
-      file.via?.forEach((step) => url.searchParams.append(VIA, step));
-    }
-    if (url.href === where.href) return;
+    const rawState: unknown = navigation.state();
+    const currentEntry = readWorkspaceFileHistoryState(rawState);
+    const nextEntry = historyEntry(scope, file);
+    if (sameHistoryEntry(currentEntry, nextEntry)) return;
+    const nextState = withWorkspaceFileHistoryState(rawState, nextEntry);
     const sameTab = file && current?.active && workspaceTabKey(file) === workspaceTabKey(current.active);
-    if (close || sameTab) navigation.replace(url.href, navigation.state());
-    else navigation.push(url.href, navigation.state());
+    if (close || sameTab) navigation.replace(where.href, nextState);
+    else navigation.push(where.href, nextState);
   }
 
   return {
