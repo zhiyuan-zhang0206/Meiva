@@ -1,0 +1,9 @@
+exports = ["service.py"]
+
+[uses]
+"service.py" = ["label_rules.py"]
+"tests" = ["label_rules.py", "service.py"]
+
+[purity]
+"__init__.py" = "strict"
+"label_rules.py" = "strict"

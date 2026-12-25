@@ -40,6 +40,7 @@ from ...capabilities.user.contracts import (
     UserTimelinePage,
     user_json,
 )
+from ..auto_label.service import AutoLabelService
 from ..file_routes import UserFiles
 from ..questions import HostQuestions, ResolvedQuestions
 from ..steps import HostSteps
@@ -69,6 +70,7 @@ class UserRouteActions:
     linked_files: LinkedFilePolicy | None
     delivery: UserDelivery
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None
+    auto_label: AutoLabelService | None
 
     @property
     def projection_reader(self) -> ProjectionReader: ...
@@ -157,6 +159,7 @@ class UserRouteActions:
             self.linked_files,
             self.alias_for(agent),
             partial(self._timeline_changed, agent),
+            auto_label=self.auto_label,
         )
         return await files.respond(action, user_payload(query))
 

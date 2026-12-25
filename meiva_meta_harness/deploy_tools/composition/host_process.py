@@ -69,6 +69,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     ActivitySnapshot,
     read_local_activity,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.auto_label.service import (
+    AutoLabelService,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     build_external_mcp_router,
 )
@@ -208,6 +211,27 @@ class _NotificationRelayLink:
     async def read(self) -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
         relay = self.relay
         return ((), ()) if relay is None else await relay.peer_notifications()
+
+
+def _auto_label_service(
+    listeners: AsyncExitStack,
+    writes: HostLocalWrites,
+    registry: HostRegistry,
+    birth_label: Callable[[UUID], str | None],
+    process: HostProcess,
+    watch: ConversationStreams,
+) -> AutoLabelService:
+    auto_label = AutoLabelService(
+        writes,
+        birth_label=birth_label,
+        is_top_level=lambda agent: (
+            (entry := registry.agents.get(agent)) is not None and entry.parent is None
+        ),
+        api_key=process.credentials.get("DEEPSEEK_API_KEY"),
+        on_labeled=watch.changed,
+    )
+    _ = listeners.push_async_callback(auto_label.close)
+    return auto_label
 
 
 def _host_notifications(
@@ -680,6 +704,9 @@ async def _run_live_services(
             attention_focus=usage.activity.attention.record_focus,
             notifications=notifications,
             alias_wanted=alias_sync.wake,
+            auto_label=_auto_label_service(
+                listeners, writes, registry, mcp_bridge.labels.birth, process, watch
+            ),
         )
         local_api = build_local_api(
             writes,
