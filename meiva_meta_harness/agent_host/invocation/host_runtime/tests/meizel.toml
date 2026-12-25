@@ -7,3 +7,4 @@ exports = ["host_fixture.py", "managed", "meiva_config_fixture.py", "sdk_tool_ch
 "test_provision.py" = ["host_fixture.py"]
 "test_roster.py" = ["host_fixture.py"]
 "test_sdk_attached_status.py" = ["host_fixture.py", "sdk_tool_child.py"]
+"test_structural_budgets.py" = ["wrapper_rss_probe.py"]
