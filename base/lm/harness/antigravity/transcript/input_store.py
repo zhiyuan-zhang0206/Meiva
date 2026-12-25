@@ -314,6 +314,27 @@ def input_row_digest(row: Mapping[str, object]) -> str:
     return text_sha256(json.dumps(raw, sort_keys=True, separators=(",", ":")))
 
 
+@dataclass(frozen=True, slots=True)
+class RowProof:
+    row_digest: str
+    signature: tuple[str, int | None] | None
+
+
+def row_proof(row: Mapping[str, object]) -> RowProof:
+    return RowProof(input_row_digest(row), answer_signature(row))
+
+
+def _bound_proof_matches(
+    entry: BoundInput, proof: RowProof, sent: Mapping[str, list[SentInput]]
+) -> bool:
+    if entry.row_digest is not None:
+        return proof.row_digest == entry.row_digest
+    return any(
+        item.min_offset <= entry.offset and matches_answer(proof.signature, item)
+        for item in sent.get(entry.key, ())
+    )
+
+
 def _bound_row_matches(
     entry: BoundInput, row: Mapping[str, object], sent: Mapping[str, list[SentInput]]
 ) -> bool:
@@ -324,24 +345,20 @@ def _bound_row_matches(
     )
 
 
-def _claimed_bindings(
-    rows_by_offset: Mapping[int, Mapping[str, object]], ledger: Ledger
-) -> tuple[dict[int, set[str]], set[int]]:
+def _group_sent(ledger: Ledger) -> dict[str, list[SentInput]]:
     sent: dict[str, list[SentInput]] = {}
     for item in ledger.sent:
         sent.setdefault(item.key, []).append(item)
-    claimed: dict[int, set[str]] = {}
-    withheld: set[int] = set()
-    for entry in ledger.bound_entries():
-        row = rows_by_offset.get(entry.offset)
-        if row is None:
-            continue
-        if not _bound_row_matches(entry, row, sent):
-            withheld.add(entry.offset)
-            continue
-        claimed.setdefault(entry.offset, set()).add(entry.key)
+    return sent
+
+
+def _finalize_claims(
+    claimed: dict[int, set[str]], withheld: set[int], blocked: set[int] | None
+) -> dict[int, str]:
     withheld.update(offset for offset, keys in claimed.items() if len(keys) != 1)
-    return claimed, withheld
+    if blocked is not None:
+        blocked.update(withheld)
+    return {offset: next(iter(keys)) for offset, keys in claimed.items() if offset not in withheld}
 
 
 def verified_bound_inputs(
@@ -352,10 +369,56 @@ def verified_bound_inputs(
 ) -> dict[int, str]:
     if not rows or not ledger.bound:
         return {}
-    claimed, withheld = _claimed_bindings(dict(rows), ledger)
-    if blocked is not None:
-        blocked.update(withheld)
-    return {offset: next(iter(keys)) for offset, keys in claimed.items() if offset not in withheld}
+    rows_by_offset = dict(rows)
+    sent = _group_sent(ledger)
+    claimed: dict[int, set[str]] = {}
+    withheld: set[int] = set()
+    for entry in ledger.bound_entries():
+        row = rows_by_offset.get(entry.offset)
+        if row is None:
+            continue
+        if not _bound_row_matches(entry, row, sent):
+            withheld.add(entry.offset)
+            continue
+        claimed.setdefault(entry.offset, set()).add(entry.key)
+    return _finalize_claims(claimed, withheld, blocked)
+
+
+def verified_bound_proofs(
+    proofs: Mapping[int, RowProof],
+    ledger: Ledger,
+    *,
+    blocked: set[int] | None = None,
+) -> dict[int, str]:
+    if not proofs or not ledger.bound:
+        return {}
+    sent = _group_sent(ledger)
+    claimed: dict[int, set[str]] = {}
+    withheld: set[int] = set()
+    for entry in ledger.bound_entries():
+        proof = proofs.get(entry.offset)
+        if proof is None:
+            continue
+        if not _bound_proof_matches(entry, proof, sent):
+            withheld.add(entry.offset)
+            continue
+        claimed.setdefault(entry.offset, set()).add(entry.key)
+    return _finalize_claims(claimed, withheld, blocked)
+
+
+def fresh_bindings_from_digests(
+    path: Path,
+    resolved: Mapping[int, str],
+    digests: Mapping[int, str],
+    ledger: Ledger,
+) -> FreshInputBindings | None:
+    already_bound = {item.key for item in ledger.bound_entries()}
+    fresh = {
+        offset: BoundInput(key, offset, digests[offset])
+        for offset, key in resolved.items()
+        if key not in already_bound
+    }
+    return (path, fresh) if fresh else None
 
 
 def fresh_input_bindings(
@@ -370,8 +433,8 @@ def fresh_input_bindings(
     return (path, fresh) if fresh else None
 
 
-def resolve_unbound(
-    rows: Sequence[tuple[int, Mapping[str, object]]],
+def resolve_unbound_signatures(
+    signatures: Sequence[tuple[int, tuple[str, int | None] | None]],
     bound: Mapping[int, str],
     unbound: Sequence[SentInput],
     *,
@@ -382,38 +445,56 @@ def resolve_unbound(
     if not unbound:
         return resolved
     checks = 0
-    signatures = [
-        (offset, _answer_signature(row))
-        for offset, row in rows
-        if blocked is None or offset not in blocked
-    ]
+    filtered = (
+        [(offset, sig) for offset, sig in signatures if offset not in blocked]
+        if blocked is not None
+        else signatures
+    )
     for sent in unbound:
-        for offset, signature in signatures:
+        for offset, signature in filtered:
             checks += 1
             if max_checks is not None and checks > max_checks:
                 raise RecordReadBudgetError("The input ledger exceeds the quote match budget")
             if (
                 offset >= sent.min_offset
                 and offset not in resolved
-                and _matches_answer(signature, sent)
+                and matches_answer(signature, sent)
             ):
                 resolved[offset] = sent.key
                 break
     return resolved
 
 
+def resolve_unbound(
+    rows: Sequence[tuple[int, Mapping[str, object]]],
+    bound: Mapping[int, str],
+    unbound: Sequence[SentInput],
+    *,
+    max_checks: int | None = None,
+    blocked: set[int] | None = None,
+) -> dict[int, str]:
+    if not unbound:
+        return dict(bound)
+    signatures = [
+        (offset, answer_signature(row))
+        for offset, row in rows
+        if blocked is None or offset not in blocked
+    ]
+    return resolve_unbound_signatures(signatures, bound, unbound, max_checks=max_checks)
+
+
 def answers(row: Mapping[str, object], sent: SentInput) -> bool:
-    return _matches_answer(_answer_signature(row), sent)
+    return matches_answer(answer_signature(row), sent)
 
 
-def _matches_answer(signature: tuple[str, int | None] | None, sent: SentInput) -> bool:
+def matches_answer(signature: tuple[str, int | None] | None, sent: SentInput) -> bool:
     if signature is None:
         return False
     digest, media = signature
     return digest == sent.text_sha256 and (media is None or media == sent.expected_media_count)
 
 
-def _answer_signature(row: Mapping[str, object]) -> tuple[str, int | None] | None:
+def answer_signature(row: Mapping[str, object]) -> tuple[str, int | None] | None:
     content = row.get("content")
     if row.get("type") != "USER_INPUT" or not isinstance(content, str):
         return None
@@ -424,18 +505,23 @@ def _answer_signature(row: Mapping[str, object]) -> tuple[str, int | None] | Non
     return text_sha256(body), None if body else len(media) if is_object_list(media) else 0
 
 
+def _with_row_key(row: Mapping[str, object], key: str | None) -> dict[str, object]:
+    if key is not None:
+        if is_object_dict(row) and row.get(ROW_KEY) == key:
+            return row
+        return {**row, ROW_KEY: key}
+    if is_object_dict(row) and ROW_KEY not in row:
+        return row
+    return {k: v for k, v in row.items() if k != ROW_KEY}
+
+
 def bind_inputs(
     record: Path, records: Sequence[FileRow]
 ) -> tuple[list[dict[str, object]], FreshInputBindings | None]:
     path = inputs_path(record)
     ledger = load_ledger(path)
     resolved = resolve_inputs(((record.offset, record.row) for record in records), ledger)
-    rows = [
-        {**record.row, ROW_KEY: resolved[record.offset]}
-        if record.offset in resolved
-        else {k: v for k, v in record.row.items() if k != ROW_KEY}
-        for record in records
-    ]
+    rows = [_with_row_key(record.row, resolved.get(record.offset)) for record in records]
     return rows, fresh_input_bindings(path, records, resolved, ledger)
 
 
