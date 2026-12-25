@@ -2,16 +2,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { noAgentList } from "./tests/agent-list";
-import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment } from "./host-files";
-import { createLiveChatClient, isChatQuote, readLiveCommands } from "./live";
-import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
-import { readLiveChatStream } from "./live-stream";
-import { applyListFrame, checkLiveSubmission, readListEvent, readLiveCancellation, readTimelinePageV4, readLiveWorkspaceDocument } from "./live-wire";
-import { readNodeSchedulesSnapshot } from "./schedules";
-import { readNodeBalances, readNodeUsage } from "./status";
-import { checkChatViewReceipt } from "./view-wire";
-import { validateForkResult, validateForkSubmission } from "./wire-validators-generated.cjs";
+import { noAgentList } from "./agent-list";
+import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment } from "../host-files";
+import { createLiveChatClient, isChatQuote, readLiveCommands } from "../live";
+import { readLiveQuestions, readQuestionsChanged } from "../wire/live-question-wire";
+import { readLiveChatStream } from "../live-stream";
+import { applyListFrame, checkLiveSubmission, readListEvent, readLiveCancellation, readTimelinePageV4, readLiveWorkspaceDocument } from "../live-wire";
+import { readNodeSchedulesSnapshot } from "../schedules";
+import { readNodeBalances, readNodeUsage } from "../status";
+import { checkChatViewReceipt } from "../wire/view-wire";
+import { validateForkResult, validateForkSubmission } from "../wire-validators-generated.cjs";
 
 interface Example { valid: unknown; invalid: unknown }
 const examples = JSON.parse(readFileSync(

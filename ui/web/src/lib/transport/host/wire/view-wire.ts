@@ -1,6 +1,6 @@
 import type { LiveChatViewState } from "@/lib/contracts/types";
 
-import { validateChatViewReceipt } from "./wire-validators-generated.cjs";
+import { validateChatViewReceipt } from "../wire-validators-generated.cjs";
 
 export function checkChatViewReceipt(
   value: unknown,

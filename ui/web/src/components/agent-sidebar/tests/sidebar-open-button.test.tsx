@@ -6,8 +6,8 @@ import type { LiveConversationLink } from "@/lib/contracts/types";
 import { LiveChatViewProvider } from "@/lib/transport/transport-context";
 import { renderWithProviders } from "@/test-support/render";
 
-import { LiveAgentTree } from "./live-tree";
-import { SidebarOpenButton } from "./sidebar-open-button";
+import { LiveAgentTree } from "../live-tree";
+import { SidebarOpenButton } from "../sidebar-open-button";
 
 afterEach(cleanup);
 

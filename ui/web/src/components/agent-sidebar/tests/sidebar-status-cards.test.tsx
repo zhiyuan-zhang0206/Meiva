@@ -4,7 +4,7 @@ import type { LiveHostUsage, LiveSubscriptionBalances } from "@/lib/contracts/ty
 import { transport } from "@/lib/transport/tests/fake-api";
 import { handlers, resetSidebarTestState, SCENARIO_NOW, wrap } from "./sidebar-test-mock";
 import { ApiProvider, LiveChatViewProvider, WallClockProvider } from "@/lib/transport/transport-context";
-import { AgentSidebar } from "./index";
+import { AgentSidebar } from "../index";
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 beforeEach(resetSidebarTestState);
 

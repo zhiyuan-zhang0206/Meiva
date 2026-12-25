@@ -1,6 +1,6 @@
 import type { QuestionDisplay } from "@/lib/contracts/types";
 
-import { validateOpenQuestionsFeed, validateQuestionsChanged } from "./wire-validators-generated.cjs";
+import { validateOpenQuestionsFeed, validateQuestionsChanged } from "../wire-validators-generated.cjs";
 
 export function readLiveQuestions(value: unknown): QuestionDisplay[] {
   if (!validateOpenQuestionsFeed(value) || value.open.length > 32 ||

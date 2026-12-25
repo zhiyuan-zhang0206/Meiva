@@ -1,8 +1,8 @@
-import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
+import { nodeBrowserOrigin, nodeSessionFetch } from "../node-session-test-mock";
 import { describe, expect, it, vi } from "vitest";
 
-import type { HttpTransport } from "../transport";
-import { createHostApi, READ_TIMEOUT_MS } from "./api";
+import type { HttpTransport } from "../../transport";
+import { createHostApi, READ_TIMEOUT_MS } from "../api";
 
 const observedAt = "2026-12-13T08:00:00.000Z";
 

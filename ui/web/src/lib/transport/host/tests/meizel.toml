@@ -2,3 +2,5 @@ exports = ["agent-list.ts"]
 
 [uses]
 "live-list.test.ts" = ["agent-list.ts"]
+"live.test.ts" = ["agent-list.ts"]
+"web-wire.test.ts" = ["agent-list.ts"]

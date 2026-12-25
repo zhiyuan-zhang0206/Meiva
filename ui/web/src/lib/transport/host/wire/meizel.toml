@@ -1,0 +1,4 @@
+exports = ["inbox-wire.ts", "live-question-wire.ts", "live-steps-wire.ts", "view-wire.ts"]
+
+[purity]
+"." = "strict"
