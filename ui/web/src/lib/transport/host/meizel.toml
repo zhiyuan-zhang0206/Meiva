@@ -1,29 +1,18 @@
 exports = ["api.ts", "host-files.ts", "live-list.ts", "live-wire.ts", "live.ts", "node-session-test-mock.ts", "schedules.ts", "tests"]
 
 [uses]
-"api.test.ts" = ["api.ts", "node-session-test-mock.ts"]
 "api.ts" = ["live-stream.ts", "live.ts", "live-wire.ts", "schedules.ts", "status.ts", "wire-validators-generated.d.cts"]
-
-"live.test.ts" = ["tests", "api.ts", "live-steps-wire.ts", "live-wire.ts", "node-session-test-mock.ts"]
-"live.ts" = ["live-list.ts", "live-question-wire.ts", "live-steps-wire.ts", "live-stream.ts", "live-wire.ts", "host-files.ts", "view-wire.ts", "wire-values.ts", "wire-validators-generated.d.cts"]
+"live.ts" = ["host-files.ts", "live-list.ts", "live-stream.ts", "live-wire.ts", "wire", "wire-validators-generated.d.cts", "wire-values.ts"]
 "live-list.ts" = ["live-stream.ts", "live-wire.ts"]
-"live-question-wire.ts" = ["wire-validators-generated.d.cts"]
-"live-steps-wire.ts" = ["wire-validators-generated.d.cts"]
 "live-stream.ts" = ["wire-validators-generated.d.cts"]
-"inbox-wire.ts" = []
 "live-wire.ts" = ["wire-validators-generated.d.cts", "wire-values.ts"]
-"host-files.ts" = ["inbox-wire.ts", "wire-validators-generated.d.cts"]
-"view-wire.ts" = ["wire-validators-generated.d.cts"]
+"host-files.ts" = ["wire", "wire-validators-generated.d.cts"]
 "status.ts" = ["wire-validators-generated.d.cts"]
 "schedules.ts" = ["wire-validators-generated.d.cts"]
-"tests" = ["live.ts", "live-stream.ts", "live-wire.ts", "wire-validators-generated.d.cts"]
-"web-wire.test.ts" = ["tests", "host-files.ts", "live-question-wire.ts", "live-stream.ts", "live-wire.ts", "live.ts", "schedules.ts", "status.ts", "view-wire.ts", "wire-validators-generated.d.cts"]
+"tests" = ["api.ts", "host-files.ts", "live.ts", "live-stream.ts", "live-wire.ts", "node-session-test-mock.ts", "schedules.ts", "status.ts", "wire", "wire-validators-generated.d.cts"]
+"wire" = ["wire-validators-generated.d.cts"]
 
 [purity]
-"inbox-wire.ts" = "strict"
-"live-question-wire.ts" = "strict"
-"live-steps-wire.ts" = "strict"
-"view-wire.ts" = "strict"
 "live-wire.ts" = "strict"
 "wire-validators-generated.d.cts" = "strict"
 "wire-values.ts" = "strict"

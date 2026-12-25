@@ -16,7 +16,7 @@ import {
 // drawer/search selection through the store, and the viewport through the fake browser.
 // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
 
-import { AgentSidebar } from "./index";
+import { AgentSidebar } from "../index";
 
 beforeAll(installMenuPolyfills);
 afterEach(cleanup);

@@ -1,12 +1,12 @@
-import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
+import { nodeBrowserOrigin, nodeSessionFetch } from "../node-session-test-mock";
 import { describe, expect, it, vi } from "vitest";
 
-import type { HttpTransport } from "../transport";
-import { createHostApi } from "./api";
-import { isAgentStepsSnapshot } from "./live-steps-wire";
+import type { HttpTransport } from "../../transport";
+import { createHostApi } from "../api";
+import { isAgentStepsSnapshot } from "../wire/live-steps-wire";
 
-import { applyListFrame, readListEvent, readTimelinePageV4, type LiveChatAgent, type TimelinePageV4 } from "./live-wire";
-import { asListStream, readAgentList } from "./tests/agent-list";
+import { applyListFrame, readListEvent, readTimelinePageV4, type LiveChatAgent, type TimelinePageV4 } from "../live-wire";
+import { asListStream, readAgentList } from "./agent-list";
 
 function readLiveRoster(value: object) {
   const frame = readListEvent({ type: "roster", reset: true, removed: [], pending_hosts: [], unavailable_hosts: [], hosts: {}, ...value });

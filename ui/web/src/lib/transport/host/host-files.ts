@@ -1,7 +1,7 @@
 import { ATTACHMENT_PART_BYTES } from "@/lib/contracts/constants-generated";
 import type { WorkspaceDirListing, WorkspaceFileResponse } from "@/lib/contracts/types";
 
-import { HOST_FILE_LIMIT } from "./inbox-wire";
+import { HOST_FILE_LIMIT } from "./wire/inbox-wire";
 import {
   validateAttachmentStaged,
   validateAttachmentWindow,

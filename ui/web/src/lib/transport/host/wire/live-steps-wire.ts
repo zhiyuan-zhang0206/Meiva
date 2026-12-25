@@ -1,6 +1,6 @@
 import type { AgentStepsSnapshot } from "@/lib/contracts/types";
 
-import { validateAgentStepsSnapshot } from "./wire-validators-generated.cjs";
+import { validateAgentStepsSnapshot } from "../wire-validators-generated.cjs";
 
 export { validateAgentStepsSnapshot as isAgentStepsSnapshot };
 

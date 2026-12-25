@@ -33,7 +33,7 @@ workspace reads, and attachment upload, read and discard.
 From the repository root, regenerate the file with
 `.venv/bin/python -m meiva_meta_harness.tests.domain.test_web_wire_fixtures`. The Python owner test
 compares the generated JSON byte for byte and validates both cases with the owner model.
-The [web transport test](../../../../ui/web/src/lib/transport/host/web-wire.test.ts)
+The [web transport test](../../../../ui/web/src/lib/transport/host/tests/web-wire.test.ts)
 applies the running client's readers to the same cases.
 
 ## Harness switch rows

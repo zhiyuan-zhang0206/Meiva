@@ -1,0 +1,5 @@
+exports = []
+
+[uses]
+"agent-sidebar.test.tsx" = ["sidebar-test-mock.tsx"]
+"sidebar-status-cards.test.tsx" = ["sidebar-test-mock.tsx"]

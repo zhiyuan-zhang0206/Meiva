@@ -26,8 +26,8 @@ import { isAgentUuid, type WatchTarget, type AgentUuid, type AgentInspectStatist
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
-import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
-import { parseAgentStepsSnapshot } from "./live-steps-wire";
+import { readLiveQuestions, readQuestionsChanged } from "./wire/live-question-wire";
+import { parseAgentStepsSnapshot } from "./wire/live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
 import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateForkResult, validateForkSubmission, validateHostFileQuote, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
@@ -43,7 +43,7 @@ import {
 } from "./live-wire";
 import { createListFollower, LIST_IDLE_MS, readListStream, type ListSubscriber, type ListSubscription } from "./live-list";
 
-import { checkChatViewReceipt } from "./view-wire";
+import { checkChatViewReceipt } from "./wire/view-wire";
 
 export type { HostAttachmentUpload, HostWorkspace } from "./host-files";
 export type { LiveChatFrame } from "./live-stream";
