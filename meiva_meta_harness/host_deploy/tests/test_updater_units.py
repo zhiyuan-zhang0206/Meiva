@@ -30,7 +30,7 @@ from meiva_meta_harness.host_deploy.config import (
 from meiva_meta_harness.host_deploy.contracts import DeployResult, HostLayout
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
 from meiva_meta_harness.host_deploy.host_check import SettingsRead
-from meiva_meta_harness.host_deploy.installed import find_installed
+from meiva_meta_harness.host_deploy.internal.installed import find_installed
 from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
 from meiva_meta_harness.host_deploy.tests.service_fixture import (
     DEFAULT_PORT,

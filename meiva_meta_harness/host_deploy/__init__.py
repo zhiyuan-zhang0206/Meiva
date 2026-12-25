@@ -28,7 +28,6 @@ from .contracts import (
     validate_node_name,
     validate_release_id,
 )
-from .deploy_prune import PruneFn, prune_harness_releases, prune_stale_staging, prune_superseded
 from .fs_ops import (
     atomic_symlink,
     build_cross_step_downtime,
@@ -56,13 +55,28 @@ from .fs_ops import (
     write_text_atomic,
 )
 from .host_units import HostUnits, RenderedUnit, remove_replaced
-from .installed import (
+from .internal.deploy_prune import (
+    PruneFn,
+    prune_harness_releases,
+    prune_stale_staging,
+    prune_superseded,
+)
+from .internal.installed import (
     InstalledService,
     InstalledServices,
     find_installed,
     parse_definition,
     require_free_labels,
     service_arguments,
+)
+from .internal.shared_pools import (
+    RUST_BUILD_MARKER,
+    ensure_rust_builds,
+    ensure_shared_node_modules,
+    ensure_web_build,
+    install_rust_output,
+    install_unit_venv,
+    install_web_output,
 )
 from .launchd import (
     LaunchdSupervisor,
@@ -93,15 +107,6 @@ from .plist import (
     web_plist_label,
 )
 from .release_build import ImmutableOciRelease
-from .shared_pools import (
-    RUST_BUILD_MARKER,
-    ensure_rust_builds,
-    ensure_shared_node_modules,
-    ensure_web_build,
-    install_rust_output,
-    install_unit_venv,
-    install_web_output,
-)
 from .staging import ensure_disk_headroom
 from .updater import (
     ActivateSpec,

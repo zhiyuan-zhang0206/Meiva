@@ -23,7 +23,7 @@ from base.native_process.loaded_commit import read_release_record
 from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSpec
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy.contracts import HostLayout, SubprocessRunner
-from meiva_meta_harness.host_deploy.installed import (
+from meiva_meta_harness.host_deploy.internal.installed import (
     parse_definition,
     service_arguments,
     service_kind,

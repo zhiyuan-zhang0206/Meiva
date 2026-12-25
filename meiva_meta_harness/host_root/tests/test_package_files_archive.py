@@ -206,11 +206,15 @@ def test_packaging_pycache_does_not_break_uv_workspace(tmp_path: Path) -> None:
     _ = (cache_dir / "package_files.cpython-312.pyc").write_bytes(b"pyc")
 
     env = _failing_git_env(tmp_path)
-    env["UV_DEFAULT_INDEX"] = "https://pypi.org/simple"
+    uv_cache = tmp_path / "uv-cache"
+    uv_cache.mkdir()
+    env["UV_CACHE_DIR"] = str(uv_cache)
     uv_bin = shutil.which("uv", path=env["PATH"])
     assert uv_bin is not None, "uv executable is required"
+    # `uv tree --frozen --offline` validates `[tool.uv.workspace].members` against `uv.lock`
+    # without fetching metadata for platform-specific direct wheel URLs (unlike `uv lock --check`).
     res = subprocess.run(  # noqa: S603
-        [uv_bin, "lock", "--check", "--offline", "--project", str(source_root)],
+        [uv_bin, "tree", "--frozen", "--offline", "--no-config", "--project", str(source_root)],
         env=env,
         capture_output=True,
         text=True,

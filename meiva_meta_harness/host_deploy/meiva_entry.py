@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from .fs_ops import atomic_symlink
-from .shared_pools import RUST_BIN_DIR
+from .internal.shared_pools import RUST_BIN_DIR
 
 _RUST_MEIVA_BINARY = "meiva"
 

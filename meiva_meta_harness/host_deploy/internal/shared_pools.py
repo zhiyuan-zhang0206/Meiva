@@ -24,8 +24,8 @@ from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 
-from .config import LocalDeployConfig
-from .contracts import SubprocessRunner
+from ..config import LocalDeployConfig
+from ..contracts import SubprocessRunner
 from .deploy_inputs import tree_digest
 
 _WEB_MARKER: Final[str] = ".meiva-web-build"

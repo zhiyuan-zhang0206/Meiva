@@ -11,13 +11,13 @@ from pydantic import TypeAdapter
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import ReleaseRecord
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
-from meiva_meta_harness.host_deploy import shared_pools
 from meiva_meta_harness.host_deploy.config import (
     HostUnitConfig,
     LocalDeployConfig,
     SidecarsConfig,
 )
-from meiva_meta_harness.host_deploy.installed import find_installed, service_kind
+from meiva_meta_harness.host_deploy.internal import shared_pools
+from meiva_meta_harness.host_deploy.internal.installed import find_installed, service_kind
 from meiva_meta_harness.host_deploy.plist import (
     SIDECAR_MODULES,
     UnitSpecContext,

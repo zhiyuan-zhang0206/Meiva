@@ -9,7 +9,6 @@ from pydantic import TypeAdapter
 
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host.net.peer_exchange import HostQuiesceReply
-from meiva_meta_harness.host_deploy import deploy_prune
 from meiva_meta_harness.host_deploy.config import (
     HostUnitConfig,
     LocalDeployConfig,
@@ -18,13 +17,14 @@ from meiva_meta_harness.host_deploy.contracts import (
     DeployResult,
     HostLayout,
 )
-from meiva_meta_harness.host_deploy.deploy_inputs import INPUT_MARKER, tree_digest
 from meiva_meta_harness.host_deploy.fs_ops import (
     atomic_symlink,
     read_deploy_status,
 )
 from meiva_meta_harness.host_deploy.host_check import SettingsRead
-from meiva_meta_harness.host_deploy.installed import find_installed
+from meiva_meta_harness.host_deploy.internal import deploy_prune
+from meiva_meta_harness.host_deploy.internal.deploy_inputs import INPUT_MARKER, tree_digest
+from meiva_meta_harness.host_deploy.internal.installed import find_installed
 from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
 from meiva_meta_harness.host_deploy.tests.service_fixture import (
     DEFAULT_PORT,

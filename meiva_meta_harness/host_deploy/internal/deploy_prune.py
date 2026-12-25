@@ -16,8 +16,8 @@ from pathlib import Path
 from base.native_process.loaded_commit import RELEASE_RECORD, read_release_record
 from base.paths import harness_root
 
-from .contracts import HostLayout
-from .fs_ops import prune_releases, read_symlink_target, select_releases_to_prune
+from ..contracts import HostLayout
+from ..fs_ops import prune_releases, read_symlink_target, select_releases_to_prune
 from .shared_pools import prune_shared_pools
 
 _log = logging.getLogger(__name__)

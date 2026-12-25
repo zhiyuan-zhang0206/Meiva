@@ -27,7 +27,7 @@ from .config import (
     SidecarDeployConfig,
 )
 from .contracts import validate_node_name
-from .installed import NODE_ENTRY, WEB_ENTRY, parse_definition, service_kind
+from .internal.installed import NODE_ENTRY, WEB_ENTRY, parse_definition, service_kind
 
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
