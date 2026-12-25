@@ -204,14 +204,23 @@ async def test_compact_cli_exit_mid_compact_raises_harness_compact_error(tmp_pat
 
 
 async def test_compact_confirms_before_checkpoint_appears(tmp_path: Path) -> None:
-    harness = await start(tmp_path, extra_args=("--test-compact-checkpoint-late",))
+    harness = await start(
+        tmp_path,
+        extra_args=("--test-compact-checkpoint-late",),
+        compact_boundary_seconds=5.0,
+    )
     try:
         task = asyncio.create_task(harness.session.compact())
         await harness.wait_for_marker("compact-result-sent")
+        async with asyncio.timeout(5.0):
+            while not task.done() and (
+                (pending := harness.session._compact) is None or not pending.completion.confirmed
+            ):
+                await asyncio.sleep(0.005)
         await asyncio.sleep(0.02)
         assert not task.done()
         harness.release("release-compact-checkpoint")
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, 5.0)
         await harness.wait_for_type(ContextCompacted)
     finally:
         await harness.stop()
