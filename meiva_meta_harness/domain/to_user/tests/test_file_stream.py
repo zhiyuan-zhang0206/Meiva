@@ -103,3 +103,39 @@ async def test_a_type_that_can_run_script_is_only_downloaded(tmp_path: Path) -> 
     with _answer(workspace, "page.html") as stream:
         assert stream.content_type == "application/octet-stream"
         assert stream.headers["Content-Disposition"].startswith("attachment;")
+        assert "Content-Security-Policy" not in stream.headers
+
+
+@pytest.mark.parametrize("name", ["page.html", "report.HTM"])
+async def test_html_preview_renders_inline_under_opaque_sandbox_csp(
+    tmp_path: Path, name: str
+) -> None:
+    workspace = tmp_path.resolve()
+    body = b"<!doctype html><h1>Preview</h1>"
+    _ = (workspace / name).write_bytes(body)
+    query = FileMediaQuery(path=name, preview=True)
+    with FileHold() as file:
+        stream = file_stream(open_host_file(workspace, query, file), query)
+        assert stream.content_type == "text/html; charset=utf-8"
+        assert stream.headers["Content-Disposition"].startswith("inline;")
+        csp = stream.headers["Content-Security-Policy"]
+        assert "sandbox allow-scripts" in csp
+        assert "allow-same-origin" not in csp
+        assert "allow-top-navigation" not in csp
+        assert "connect-src 'none'" in csp
+        assert "frame-ancestors 'self'" in csp
+        assert stream.headers["X-Content-Type-Options"] == "nosniff"
+        assert stream.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+        assert await _body(stream) == body
+
+
+@pytest.mark.parametrize("name", ["page.html", "chart.svg", "app.js"])
+async def test_preview_never_relaxes_downloads_or_non_html_types(tmp_path: Path, name: str) -> None:
+    workspace = tmp_path.resolve()
+    _ = (workspace / name).write_text("data")
+    query = FileMediaQuery(path=name, preview=True, download=(name == "page.html"))
+    with FileHold() as file:
+        stream = file_stream(open_host_file(workspace, query, file), query)
+        assert stream.content_type == "application/octet-stream"
+        assert stream.headers["Content-Disposition"].startswith("attachment;")
+        assert "Content-Security-Policy" not in stream.headers

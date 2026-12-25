@@ -74,6 +74,8 @@ class FileMediaQuery(HostFileTarget):
     if_none_match: str | None = None
     # Saved rather than shown: the browser never renders the answer in place of the page.
     download: bool = False
+    # Shown inside a sandboxed HTML frame with an opaque-origin CSP.
+    preview: bool = False
 
 
 class HostFileMediaRead(FileMediaQuery):

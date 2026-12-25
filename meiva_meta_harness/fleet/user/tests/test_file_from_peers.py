@@ -194,3 +194,40 @@ async def test_an_agent_that_left_and_is_nowhere_is_refused_to_browser_and_peer(
         request = {"ingress": "peer", "read": {"agent": str(AGENT), "path": "clip.mp4"}}
         status, body, *_ = await endpoint.receive(json.dumps(request).encode())
         assert (status, body) == (409, b'{"code": "file_placement_changed"}')
+
+
+async def test_html_preview_forwards_preview_flag_and_sandbox_csp_across_peers() -> None:
+    seen_bodies: list[bytes] = []
+    csp = "sandbox allow-scripts; default-src 'none'; frame-ancestors 'self'"
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        seen_bodies.append(request.content)
+        headers = {
+            "content-type": "text/html; charset=utf-8",
+            "Content-Disposition": "inline; filename*=UTF-8''index.html",
+            "Content-Security-Policy": csp,
+            "X-Content-Type-Options": "nosniff",
+            "X-Meiva-Stream-Host": "home",
+            "X-Meiva-File-Length": str(len(_FILE)),
+        }
+        return httpx.Response(200, headers=headers, stream=_Body("home", []))
+
+    entry = _Here("absent", [])
+    exchange = AgentMessagePeerExchange(
+        lambda node: httpx.URL(f"http://{node}"), transport=httpx.MockTransport(answer)
+    )
+    relay = SimpleNamespace(local=entry, peer_nodes=frozenset({"home"}), exchange=exchange)
+    local = LocalFileStreams(cast("HostLocalWrites", entry), {AGENT: Path()})
+    endpoint = FileEndpoint(local, _nowhere, cast("UserRelay", relay))
+
+    query = FileMediaQuery(path="index.html", preview=True)
+    async with asyncio.timeout(1), endpoint.open(AGENT, query) as reply:
+        assert reply.status == 200
+        assert reply.content_type == "text/html; charset=utf-8"
+        assert reply.headers["Content-Security-Policy"] == csp
+        assert reply.headers["Content-Disposition"].startswith("inline;")
+        assert b"".join([part async for part in reply.chunks]) == _FILE
+    payload = cast("dict[str, object]", json.loads(seen_bodies[0]))
+    read_payload = payload["read"]
+    assert isinstance(read_payload, dict)
+    assert read_payload["preview"] is True

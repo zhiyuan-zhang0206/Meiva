@@ -36,6 +36,7 @@ _FORWARDED = (
     "Cache-Control",
     "Content-Disposition",
     "Content-Range",
+    "Content-Security-Policy",
     "Cross-Origin-Resource-Policy",
     "ETag",
     "X-Content-Type-Options",

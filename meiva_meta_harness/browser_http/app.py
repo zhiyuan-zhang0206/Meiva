@@ -147,9 +147,14 @@ def _file_media_router(
         ] = None,
         *,
         download: bool = False,
+        preview: bool = False,
     ) -> Response:
         query = FileMediaQuery(
-            path=path, source_item_id=source_item_id, via=via or [], download=download
+            path=path,
+            source_item_id=source_item_id,
+            via=via or [],
+            download=download,
+            preview=preview,
         )
         return await stream_file(request, open_file, agent, query, updating)
 

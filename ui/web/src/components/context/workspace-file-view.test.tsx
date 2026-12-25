@@ -217,15 +217,51 @@ describe("WorkspaceFileView", () => {
     expect(await screen.findByTestId("workspace-video-player")).toBeTruthy();
   });
 
-  it("renders .html files as source code, not as a page", async () => {
-    const { container } = show("research/learning-library.html", () => Promise.resolve(response({
-      path: "research/learning-library.html", name: "learning-library.html", extension: ".html",
-      content: "<!doctype html><html><body><h1>Interactive Report</h1></body></html>", size: 68, binary: false,
-    })));
+  it("renders .html and .htm files inside a sandboxed preview iframe, including large binary HTML", async () => {
+    for (const [path, name, extension, binary, size] of [
+      ["research/learning-library.html", "learning-library.html", ".html", false, 68],
+      ["paper/icml_paper_zh.HTM", "icml_paper_zh.HTM", ".htm", true, 9_090_000],
+    ] as const) {
+      show(path, () => Promise.resolve(response({
+        path, name, extension, content: binary ? "" : "<!doctype html><html><body><h1>Interactive Report</h1></body></html>", size, binary,
+      })));
+
+      const frame = await screen.findByTestId("workspace-html");
+      expect(frame.tagName).toBe("IFRAME");
+      expect(frame.getAttribute("src")).toContain(`/media?path=${path}&v=`);
+      expect(frame.getAttribute("src")).toContain("&preview=1");
+      const sandbox = frame.getAttribute("sandbox") ?? "";
+      expect(sandbox).toContain("allow-scripts");
+      expect(sandbox).not.toContain("allow-same-origin");
+      expect(sandbox).not.toContain("allow-top-navigation");
+      expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+      expect(screen.queryByTestId("workspace-code-content")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("renders .html files with a line range as highlighted source code", async () => {
+    renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "research/learning-library.html", lineRange: "10" }}
+        user={{
+          scope: "agent:node:1",
+          choose: vi.fn(),
+          workspace: {
+            list: vi.fn(),
+            content: vi.fn(() => Promise.resolve(response({
+              path: "research/learning-library.html", name: "learning-library.html", extension: ".html",
+              content: "<!doctype html><html><body><h1>Interactive Report</h1></body></html>", size: 68, binary: false,
+            }))),
+            url: vi.fn((target: string) => `/media?path=${target}`),
+          },
+        }}
+      />,
+      { wrapper: TestWrapper },
+    );
 
     const code = await screen.findByTestId("workspace-code-content");
     expect(code.textContent).toContain("<h1>Interactive Report</h1>");
-    expect(container.querySelector("iframe")).toBeNull();
-    expect(screen.queryByText("Download file")).toBeNull();
+    expect(screen.queryByTestId("workspace-html")).toBeNull();
   });
 });
