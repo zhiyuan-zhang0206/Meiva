@@ -1,0 +1,64 @@
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { DescendantNode } from "@/lib/agents/descendants";
+import type { AgentUuid } from "@/lib/contracts/types";
+import { renderWithProviders } from "@/test-support/render";
+
+import { DescendantTree } from "./descendant-tree";
+
+const HELPER: DescendantNode = {
+  key: "helper",
+  label: "Observed helper",
+  working: false,
+  harness: "claude_code",
+  shellsCount: 2,
+  schedulesCount: 1,
+  descendantsCount: 0,
+  shells: [
+    { task_id: "a", kind: "shell", source: "harness", status: "running", label: "npm run watch", started_at: null, inspectable: false },
+    { task_id: "b", kind: "shell", source: "harness", status: "running", label: null, started_at: null, inspectable: false },
+  ],
+  schedules: [{
+    id: null, external_id: "s", source: "harness", name: "Check the build", status: "scheduled",
+    trigger_kind: "every", interval_seconds: 600, cron_expr: null, run_at: null, timezone: null,
+    next_launch_at: null,
+  }],
+  children: [],
+};
+
+function openCard(node: DescendantNode): HTMLElement {
+  renderWithProviders(<DescendantTree nodes={[node]} total={1} />, { wallNow: () => 0 });
+  fireEvent.mouseEnter(screen.getByText("Observed helper"));
+  act(() => {
+    vi.runOnlyPendingTimers();
+  });
+  return screen.getByTestId("descendant-hover-card");
+}
+
+describe("DescendantTree hover card", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("names what a descendant without a conversation started", () => {
+    const card = within(openCard(HELPER));
+    expect(card.getByText("2 running shells")).toBeTruthy();
+    expect(card.getByText("npm run watch")).toBeTruthy();
+    expect(card.getByText("(unnamed)")).toBeTruthy();
+    expect(card.getByText("1 active schedule")).toBeTruthy();
+    expect(card.getByText("Check the build")).toBeTruthy();
+  });
+
+  it("leaves the names to the dock of a descendant that has a conversation", () => {
+    const agent = "0190a000-0000-7000-8000-00000045a333" as AgentUuid;
+    const card = within(openCard({ ...HELPER, agent }));
+    expect(card.getByText("1 active schedule")).toBeTruthy();
+    expect(card.queryByText("npm run watch")).toBeNull();
+    expect(card.queryByText("Check the build")).toBeNull();
+  });
+});

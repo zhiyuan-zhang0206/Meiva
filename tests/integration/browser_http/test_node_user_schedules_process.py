@@ -188,7 +188,7 @@ async def _assert_worker_schedule(
 ) -> None:
     nested = worker_node == "mini"
     expected = (
-        [(str(OTHER_AGENT), None, 1), (str(_GRANDCHILD), str(OTHER_AGENT), 1)]
+        [(str(OTHER_AGENT), None, 0), (str(_GRANDCHILD), str(OTHER_AGENT), 1)]
         if nested
         else [(str(OTHER_AGENT), None, 1)]
     )

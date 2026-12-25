@@ -8,7 +8,7 @@ import { DescendantTree } from "@/components/agents/descendant-tree";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
-import { descendantName, type DescendantNode } from "@/lib/agents/descendants";
+import type { DescendantNode } from "@/lib/agents/descendants";
 import type { AgentUuid, LiveSchedule, LiveShell } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatScheduleFrequency, scheduleTriggerLabel } from "@/lib/format/schedule";
@@ -32,17 +32,6 @@ function scheduleKey(schedule: LiveSchedule, index: number): string {
   return schedule.source === "harness" ? `harness:${schedule.external_id ?? index}` : `platform:${schedule.id ?? index}`;
 }
 
-/** What one Agent below started. */
-export interface OwnedActivity<T> {
-  readonly owner: DescendantNode;
-  readonly items: readonly T[];
-}
-
-/** An Agent's own items and those of everything below it. */
-export function activityCount(own: readonly unknown[], below: readonly OwnedActivity<unknown>[]): number {
-  return below.reduce((sum, group) => sum + group.items.length, own.length);
-}
-
 function ActivityPanel({ activity, count, ref, children }: {
   activity: ActivitySection;
   count: number;
@@ -60,16 +49,6 @@ function ActivityPanel({ activity, count, ref, children }: {
         {children}
       </section>
     </ScrollArea>
-  );
-}
-
-function OwnerGroup({ owner, children }: { owner: DescendantNode; children: ReactNode }) {
-  const name = descendantName(owner);
-  return (
-    <div role="group" aria-label={name}>
-      <p className="truncate px-3 pt-1 text-[11px] text-muted-foreground">{name}</p>
-      {children}
-    </div>
   );
 }
 
@@ -140,47 +119,35 @@ function ScheduleRow({ schedule }: { schedule: PlacedSchedule }) {
   );
 }
 
-/** The background shells of an Agent and of everything below it. */
-export function ShellsDockPanel({ shells, below, ref }: {
+/** The background shells that an Agent started itself. */
+export function ShellsDockPanel({ shells, ref }: {
   shells: readonly LiveShell[];
-  below: readonly OwnedActivity<LiveShell>[];
   ref?: Ref<HTMLElement>;
 }) {
-  const list = (owned: readonly LiveShell[]) => (
-    <ul className="px-3">{owned.map((task) => <ShellRow key={task.task_id} task={task} />)}</ul>
-  );
   return (
-    <ActivityPanel ref={ref} activity="shells" count={activityCount(shells, below)}>
+    <ActivityPanel ref={ref} activity="shells" count={shells.length}>
       <AgentHoverGroup>
-        {shells.length > 0 && list(shells)}
-        {below.map(({ owner, items }) => <OwnerGroup key={owner.key} owner={owner}>{list(items)}</OwnerGroup>)}
+        <ul className="px-3">{shells.map((task) => <ShellRow key={task.task_id} task={task} />)}</ul>
       </AgentHoverGroup>
     </ActivityPanel>
   );
 }
 
-/** The schedules of an Agent and of everything below it. */
-export function SchedulesDockPanel({ schedules, machine, harness, below, ref }: {
+/** The schedules that an Agent set itself. */
+export function SchedulesDockPanel({ schedules, machine, harness, ref }: {
   schedules: readonly LiveSchedule[];
-  /** Where the Agent's own schedules run. */
+  /** Where they run. */
   machine?: string;
   harness?: string;
-  below: readonly OwnedActivity<LiveSchedule>[];
   ref?: Ref<HTMLElement>;
 }) {
-  const list = (owned: readonly LiveSchedule[], on?: string, by?: string) => (
-    <ul className="px-3">
-      {owned.map((schedule, index) => (
-        <ScheduleRow key={scheduleKey(schedule, index)} schedule={{ ...schedule, machine: on, harness: by }} />
-      ))}
-    </ul>
-  );
   return (
-    <ActivityPanel ref={ref} activity="schedules" count={activityCount(schedules, below)}>
-      {schedules.length > 0 && list(schedules, machine, harness)}
-      {below.map(({ owner, items }) => (
-        <OwnerGroup key={owner.key} owner={owner}>{list(items, owner.node ?? machine, owner.harness)}</OwnerGroup>
-      ))}
+    <ActivityPanel ref={ref} activity="schedules" count={schedules.length}>
+      <ul className="px-3">
+        {schedules.map((schedule, index) => (
+          <ScheduleRow key={scheduleKey(schedule, index)} schedule={{ ...schedule, machine, harness }} />
+        ))}
+      </ul>
     </ActivityPanel>
   );
 }

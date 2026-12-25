@@ -25,13 +25,12 @@ export interface DescendantNode {
   readonly effort?: string | null;
   readonly unread?: boolean;
   readonly lastActiveAt?: string | null;
-  /** Its own and its hidden descendants'. */
+  /** What it started itself; the lists may be shorter than the counts. */
   readonly shellsCount: number;
   readonly schedulesCount: number;
   readonly descendantsCount: number;
   /** Background work of its own that it cannot list. */
   readonly hasLiveBackground?: boolean;
-  /** What it started itself. */
   readonly shells: readonly LiveShell[];
   readonly schedules: readonly LiveSchedule[];
   readonly children: readonly DescendantNode[];
@@ -133,14 +132,4 @@ export function flattenDescendants(nodes: readonly DescendantNode[]): Descendant
 /** How a row is named where it stands alone. */
 export function descendantName(node: DescendantNode): string {
   return [node.alias == null ? null : `#${node.alias}`, node.label].filter(Boolean).join(" · ");
-}
-
-/** What each descendant started, for a list grouped by who started it. */
-export function ownedBy<Item>(
-  nodes: readonly DescendantNode[],
-  pick: (node: DescendantNode) => readonly Item[],
-): { owner: DescendantNode; items: readonly Item[] }[] {
-  return flattenDescendants(nodes)
-    .map((owner) => ({ owner, items: pick(owner) }))
-    .filter(({ items }) => items.length > 0);
 }

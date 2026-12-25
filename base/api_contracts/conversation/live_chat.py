@@ -151,7 +151,7 @@ class LiveDescendant(_Wire):
     started_at: AwareDatetime | None = None
     last_active_at: AwareDatetime | None = None
     display_to_user: bool = False
-    # What it started itself. The counts add those of the hidden descendants below it.
+    # What it started itself; a descendant below it carries its own.
     shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     active_shells_count: int = Field(default=0, ge=0)
