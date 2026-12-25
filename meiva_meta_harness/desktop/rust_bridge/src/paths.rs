@@ -114,11 +114,24 @@ pub fn expand_user(raw: &str, user_home: Option<&Path>) -> PathBuf {
 
 fn lexical_normpath(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
+    let mut has_root = false;
     for component in path.components() {
         match component {
             Component::CurDir => {}
+            Component::RootDir => {
+                has_root = true;
+                out.push(component.as_os_str());
+            }
             Component::ParentDir => {
-                if !out.pop() {
+                if has_root {
+                    if out != Path::new("/") {
+                        out.pop();
+                    }
+                } else if !out.as_os_str().is_empty()
+                    && out.components().next_back() != Some(Component::ParentDir)
+                {
+                    out.pop();
+                } else {
                     out.push("..");
                 }
             }
@@ -188,7 +201,7 @@ pub fn mcp_socket_path(
     fallback_dir: &Path,
 ) -> PathBuf {
     let natural = home.join("run").join(natural_name);
-    if natural.to_string_lossy().len() <= MCP_SUN_PATH_MAX {
+    if natural.as_os_str().as_encoded_bytes().len() <= MCP_SUN_PATH_MAX {
         return natural;
     }
     let digest = mcp_home_digest(home, user_home);
@@ -364,5 +377,40 @@ mod tests {
         assert!(name.ends_with(".sock"));
         assert_eq!(name.len(), "computer-".len() + 12 + ".sock".len());
         assert_eq!(resolved.parent().unwrap(), fallback);
+    }
+
+    #[test]
+    fn lexical_normpath_preserves_root_dir() {
+        assert_eq!(
+            lexical_normpath(Path::new("/../foo")),
+            PathBuf::from("/foo")
+        );
+        assert_eq!(
+            lexical_normpath(Path::new("/../../a/./b/../c")),
+            PathBuf::from("/a/c")
+        );
+        assert_eq!(lexical_normpath(Path::new("../a")), PathBuf::from("../a"));
+        assert_eq!(
+            lexical_normpath(Path::new("../../a")),
+            PathBuf::from("../../a")
+        );
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn arbitrary_uuid_inputs_never_panic(s in "\\PC{0,80}") {
+                if let Ok(canon) = parse_agent_uuid(&s) {
+                    prop_assert_eq!(canon.len(), 36);
+                    prop_assert_eq!(canon.as_bytes()[14], b'7');
+                    let var = canon.as_bytes()[19];
+                    prop_assert!(matches!(var, b'8' | b'9' | b'a' | b'b'));
+                    prop_assert_eq!(parse_agent_uuid(&canon).unwrap(), canon);
+                }
+            }
+        }
     }
 }

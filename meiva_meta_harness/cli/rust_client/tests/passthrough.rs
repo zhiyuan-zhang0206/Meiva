@@ -1,8 +1,10 @@
 //! Integration tests proving `meiva` transparently `exec`s into the Python CLI fallback
 //! for cold commands, `--help`, and unrecognized flags while preserving argv, stdio, and exit codes.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -194,5 +196,41 @@ sys.exit(9)
         assert_eq!(parsed, expected);
     }
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn exec_passthrough_forwards_non_utf8_argv_bytes_unchanged() {
+    let dir = temp_dir("non-utf8-argv");
+    let mock = write_mock_script(
+        &dir,
+        "mock-raw-argv.py",
+        r#"#!/usr/bin/env python3
+import json, os, sys
+raw = [list(os.fsencode(a)) for a in sys.argv[1:]]
+sys.stdout.write(json.dumps(raw))
+"#,
+    );
+    let bad = OsString::from_vec(vec![b'x', 0xff, 0xfe, b'y']);
+    let output = Command::new(meiva_bin())
+        .args([OsString::from("agents"), OsString::from("ls"), bad])
+        .env("MEIVA_PYTHON_CLI", &mock)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        parsed,
+        serde_json::json!([
+            b"agents".to_vec(),
+            b"ls".to_vec(),
+            vec![b'x', 0xff, 0xfe, b'y']
+        ])
+    );
     let _ = fs::remove_dir_all(&dir);
 }

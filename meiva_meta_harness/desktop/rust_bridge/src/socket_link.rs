@@ -105,6 +105,11 @@ fn poll_fd(fd: i32, events: i16, deadline: Instant, stop: &AtomicBool) -> Result
         if rc == 0 {
             return Err(LinkError::Transport("socket request timed out".to_string()));
         }
+        if (pfd.revents & libc::POLLNVAL) != 0 {
+            return Err(LinkError::Transport(
+                "socket descriptor invalid".to_string(),
+            ));
+        }
         return Ok(());
     }
 }
@@ -224,13 +229,17 @@ impl SocketLink {
         deadline: Instant,
         stop: &AtomicBool,
     ) -> Result<Vec<u8>, LinkError> {
-        let fd = self.stream.as_raw_fd();
-        let mut chunk = [0u8; 8192];
-        loop {
-            if let Some(pos) = self.read_buf.iter().position(|&b| b == b'\n') {
-                let line: Vec<u8> = self.read_buf.drain(..=pos).collect();
-                return Ok(line);
+        // Check leftover bytes from an earlier chunk once; subsequent reads scan only new bytes.
+        if let Some(pos) = self.read_buf.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.read_buf.drain(..=pos).collect();
+            if self.read_buf.is_empty() && self.read_buf.capacity() > 64 * 1024 {
+                self.read_buf.shrink_to(0);
             }
+            return Ok(line);
+        }
+        let fd = self.stream.as_raw_fd();
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
             if self.read_buf.len() >= LINE_LIMIT {
                 return Err(LinkError::Transport(format!(
                     "{} line exceeded limit ({LINE_LIMIT} bytes)",
@@ -240,16 +249,37 @@ impl SocketLink {
             poll_fd(fd, libc::POLLIN, deadline, stop)?;
             match self.stream.read(&mut chunk) {
                 Ok(0) => {
+                    self.close();
                     if self.read_buf.is_empty() {
                         return Err(LinkError::Transport(format!(
                             "{} closed the connection",
                             self.service_label
                         )));
                     }
-                    return Ok(std::mem::take(&mut self.read_buf));
+                    return Err(LinkError::Transport(format!(
+                        "{} closed the connection mid-frame",
+                        self.service_label
+                    )));
                 }
                 Ok(n) => {
                     let allowed = LINE_LIMIT.saturating_sub(self.read_buf.len());
+                    if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
+                        if pos >= allowed {
+                            return Err(LinkError::Transport(format!(
+                                "{} line exceeded limit ({LINE_LIMIT} bytes)",
+                                self.service_label
+                            )));
+                        }
+                        self.read_buf.extend_from_slice(&chunk[..n]);
+                        let line: Vec<u8> = self
+                            .read_buf
+                            .drain(..self.read_buf.len() - n + pos + 1)
+                            .collect();
+                        if self.read_buf.is_empty() && self.read_buf.capacity() > 64 * 1024 {
+                            self.read_buf.shrink_to(0);
+                        }
+                        return Ok(line);
+                    }
                     if n > allowed {
                         return Err(LinkError::Transport(format!(
                             "{} line exceeded limit ({LINE_LIMIT} bytes)",
@@ -300,7 +330,9 @@ impl SocketLink {
             .map_err(|e| LinkError::NotDelivered(e.to_string()))?;
         encoded.push(b'\n');
 
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .unwrap_or_else(Instant::now);
         self.write_all_timed(&encoded, deadline, stop)?;
         let line = self.read_line_timed(deadline, stop)?;
         let decoded: Value =
@@ -415,6 +447,9 @@ impl DaemonCaller for ReconnectingLink {
         for attempt in 0..MAX_ATTEMPTS {
             if self.stop.load(Ordering::Acquire) {
                 return Err("interrupted".to_string());
+            }
+            if self.link.as_ref().is_some_and(|l| l.closed) {
+                self.close();
             }
             if self.link.is_none() {
                 match self.connect_once() {
@@ -564,6 +599,91 @@ mod tests {
         let err = link.call(payload).unwrap_err();
         assert_eq!(err, UPSTREAM_DOWN_MSG);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+        srv.join().unwrap();
+        let _ = std::fs::remove_file(&sock);
+        let _ = std::fs::remove_dir(sock.parent().unwrap());
+    }
+
+    #[test]
+    fn half_closed_socket_mid_frame_returns_transport_and_reconnects() {
+        let sock = temp_sock("half-close");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).unwrap();
+        let srv = thread::spawn(move || {
+            // Connection 1: send truncated frame without newline and close.
+            let (mut c1, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            let _ = BufReader::new(c1.try_clone().unwrap()).read_line(&mut line);
+            c1.write_all(br#"{"id":1,"ok":true"#).unwrap();
+            drop(c1);
+
+            // Connection 2: answer cleanly.
+            let (mut c2, _) = listener.accept().unwrap();
+            let mut line2 = String::new();
+            let _ = BufReader::new(c2.try_clone().unwrap()).read_line(&mut line2);
+            let req: Value = serde_json::from_str(&line2).unwrap();
+            writeln!(
+                c2,
+                "{}",
+                serde_json::json!({"id": req["id"], "ok": true, "result": "recovered"})
+            )
+            .unwrap();
+        });
+        let mut link = ReconnectingLink::new(
+            sock.clone(),
+            BridgeKind::Browser,
+            None,
+            Duration::from_secs(5),
+            &TEST_STOP,
+        );
+        let mut payload = Map::new();
+        payload.insert(
+            "method".to_string(),
+            Value::String("list_tools".to_string()),
+        );
+        let err = link.call(payload.clone()).unwrap_err();
+        assert!(err.contains("mid-frame"), "got: {err}");
+        // Next call must immediately reconnect instead of reusing the dead EOF socket.
+        assert_eq!(
+            link.call(payload).unwrap(),
+            Value::String("recovered".to_string())
+        );
+        srv.join().unwrap();
+        let _ = std::fs::remove_file(&sock);
+        let _ = std::fs::remove_dir(sock.parent().unwrap());
+    }
+
+    #[test]
+    fn oversized_socket_response_is_rejected_without_oom() {
+        let sock = temp_sock("huge-resp");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).unwrap();
+        let srv = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            let _ = BufReader::new(conn.try_clone().unwrap()).read_line(&mut line);
+            let chunk = vec![b'a'; 64 * 1024];
+            for _ in 0..((LINE_LIMIT / chunk.len()) + 2) {
+                if conn.write_all(&chunk).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut link = ReconnectingLink::new(
+            sock.clone(),
+            BridgeKind::Browser,
+            None,
+            Duration::from_secs(30),
+            &TEST_STOP,
+        );
+        let mut payload = Map::new();
+        payload.insert(
+            "method".to_string(),
+            Value::String("list_tools".to_string()),
+        );
+        let err = link.call(payload).unwrap_err();
+        assert!(err.contains("exceeded limit"), "got: {err}");
+        link.close();
         srv.join().unwrap();
         let _ = std::fs::remove_file(&sock);
         let _ = std::fs::remove_dir(sock.parent().unwrap());

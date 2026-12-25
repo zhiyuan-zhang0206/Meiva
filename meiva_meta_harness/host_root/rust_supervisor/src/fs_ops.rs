@@ -81,11 +81,26 @@ fn next_unique_suffix() -> String {
 /// Normalize a path lexically without requiring it to exist on disk.
 pub fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
+    let mut has_root = false;
     for component in path.components() {
         match component {
             Component::CurDir => {}
+            Component::RootDir => {
+                has_root = true;
+                out.push(component.as_os_str());
+            }
             Component::ParentDir => {
-                let _ = out.pop();
+                if has_root {
+                    if out != Path::new("/") {
+                        let _ = out.pop();
+                    }
+                } else if !out.as_os_str().is_empty()
+                    && out.components().next_back() != Some(Component::ParentDir)
+                {
+                    let _ = out.pop();
+                } else {
+                    out.push("..");
+                }
             }
             other => out.push(other.as_os_str()),
         }
@@ -472,5 +487,18 @@ mod tests {
         assert!(parse_utc_iso("2024-02-29T00:00:00Z").is_some());
         assert!(parse_utc_iso_strict("2026-12-25T08:00:00+08:00").is_none());
         assert!(parse_utc_iso_strict("2026-12-25T08:00:00+00:00").is_some());
+    }
+
+    #[test]
+    fn normalize_lexical_preserves_root_dir() {
+        assert_eq!(
+            normalize_lexical(Path::new("/../escape")),
+            PathBuf::from("/escape")
+        );
+        assert_eq!(
+            normalize_lexical(Path::new("/../../a/./b/../c")),
+            PathBuf::from("/a/c")
+        );
+        assert_eq!(normalize_lexical(Path::new("../a")), PathBuf::from("../a"));
     }
 }

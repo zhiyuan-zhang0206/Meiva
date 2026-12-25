@@ -1,7 +1,9 @@
 //! Pluggable stage builders delegating Python/Node artifact builds to single-source Python code.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -116,21 +118,26 @@ impl SubprocessStageBuilder {
 }
 
 fn read_bounded_stream<R: Read>(mut reader: R) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out: VecDeque<u8> = VecDeque::with_capacity(MAX_OUTPUT_BYTES.min(8192));
     let mut buf = [0u8; 4096];
     loop {
         match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                out.extend_from_slice(&buf[..n]);
-                if out.len() > MAX_OUTPUT_BYTES {
-                    let drop_count = out.len() - MAX_OUTPUT_BYTES;
-                    let _ = out.drain(..drop_count);
+                if n >= MAX_OUTPUT_BYTES {
+                    out.clear();
+                    out.extend(&buf[n - MAX_OUTPUT_BYTES..n]);
+                    continue;
                 }
+                let overflow = out.len().saturating_add(n).saturating_sub(MAX_OUTPUT_BYTES);
+                if overflow > 0 {
+                    let _ = out.drain(..overflow);
+                }
+                out.extend(&buf[..n]);
             }
         }
     }
-    out
+    out.into_iter().collect()
 }
 
 fn format_tail(label: &str, bytes: &[u8]) -> String {
@@ -162,6 +169,16 @@ fn format_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
     }
 }
 
+fn kill_process_group(child: &mut Child) {
+    let pid = child.id() as libc::pid_t;
+    if pid > 0 {
+        // Spawned with `process_group(0)`, so `-pid` targets the entire child tree.
+        let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<Option<i32>, String> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -169,8 +186,7 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<Option<i32>
             Ok(Some(status)) => return Ok(status.code()),
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_process_group(child);
                     return Ok(None);
                 }
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -192,6 +208,32 @@ fn parse_stage_output(stdout: &[u8]) -> Result<Vec<String>, String> {
     let parsed: StageBuilderOutput = serde_json::from_str(last_line)
         .map_err(|err| format!("stage subprocess returned invalid JSON output: {err}"))?;
     Ok(parsed.staged_bridges)
+}
+
+fn spawn_with_etxtbsy_retry(cmd: &mut Command, program: &Path) -> Result<Child, String> {
+    // On Linux, concurrent fork+exec from sibling threads can briefly retain an O_CLOEXEC
+    // writable fd to a newly written script and return ETXTBSY before the sibling exec closes it.
+    let mut last_err = None;
+    for attempt in 0..5 {
+        match cmd.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if err.raw_os_error() == Some(libc::ETXTBSY) && attempt < 4 => {
+                last_err = Some(err);
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => {
+                return Err(format!(
+                    "failed spawning stage subprocess {}: {err}",
+                    program.display()
+                ));
+            }
+        }
+    }
+    Err(format!(
+        "failed spawning stage subprocess {}: {}",
+        program.display(),
+        last_err.map_or_else(|| "text file busy".to_owned(), |e| e.to_string())
+    ))
 }
 
 impl StageBuilder for SubprocessStageBuilder {
@@ -216,14 +258,10 @@ impl StageBuilder for SubprocessStageBuilder {
             .arg(if include_bridges { "true" } else { "false" })
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .process_group(0);
 
-        let mut child = cmd.spawn().map_err(|err| {
-            format!(
-                "failed spawning stage subprocess {}: {err}",
-                program.display()
-            )
-        })?;
+        let mut child = spawn_with_etxtbsy_retry(&mut cmd, &program)?;
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
         let stdout_reader =

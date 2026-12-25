@@ -16,6 +16,7 @@ use crate::commands::{
 };
 use crate::passthrough::exec_passthrough;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
@@ -76,7 +77,18 @@ fn parse_json_only(args: &[String]) -> Option<bool> {
     Some(as_json)
 }
 
-fn parse_route(args: &[String]) -> Result<Route, String> {
+fn parse_route(args: &[OsString]) -> Result<Route, String> {
+    let mut utf8_args = Vec::with_capacity(args.len());
+    for raw in args {
+        let Some(s) = raw.to_str() else {
+            return Ok(Route::Passthrough);
+        };
+        utf8_args.push(s.to_string());
+    }
+    parse_route_utf8(&utf8_args)
+}
+
+fn parse_route_utf8(args: &[String]) -> Result<Route, String> {
     let Some(first) = args.first() else {
         return Ok(Route::Passthrough);
     };
@@ -109,7 +121,7 @@ fn parse_agents_route(args: &[String]) -> Result<Route, String> {
 
 fn parse_agents_ls(args: &[String]) -> Result<Route, String> {
     let mut query = String::new();
-    let mut limit = None;
+    let mut limit_raw: Option<String> = None;
     let mut as_json = false;
     let mut idx = 0;
     while idx < args.len() {
@@ -117,22 +129,21 @@ fn parse_agents_ls(args: &[String]) -> Result<Route, String> {
         if let Some(val) = arg.strip_prefix("--query=") {
             query = val.to_string();
         } else if let Some(val) = arg.strip_prefix("--limit=") {
-            limit = Some(parse_usize_flag(val, "--limit")?);
+            limit_raw = Some(val.to_string());
         } else {
             match arg {
                 "--query" => query = take_value(args, &mut idx, "--query")?,
-                "--limit" => {
-                    limit = Some(parse_usize_flag(
-                        &take_value(args, &mut idx, "--limit")?,
-                        "--limit",
-                    )?)
-                }
+                "--limit" => limit_raw = Some(take_value(args, &mut idx, "--limit")?),
                 "--json" => as_json = true,
                 _ => return Ok(Route::Passthrough),
             }
         }
         idx += 1;
     }
+    let limit = match limit_raw {
+        Some(raw) => Some(parse_usize_flag(&raw, "--limit")?),
+        None => None,
+    };
     Ok(Route::AgentsLs {
         query,
         limit,
@@ -165,7 +176,7 @@ fn parse_agents_timeline(args: &[String]) -> Result<Route, String> {
     let mut target_raw: Option<String> = None;
     let mut after: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
+    let mut limit_raw: Option<String> = None;
     let mut idx = 0;
     while idx < args.len() {
         let arg = args[idx].as_str();
@@ -174,17 +185,12 @@ fn parse_agents_timeline(args: &[String]) -> Result<Route, String> {
         } else if let Some(val) = arg.strip_prefix("--before=") {
             before = Some(val.to_string());
         } else if let Some(val) = arg.strip_prefix("--limit=") {
-            limit = Some(parse_usize_flag(val, "--limit")?);
+            limit_raw = Some(val.to_string());
         } else {
             match arg {
                 "--after" => after = Some(take_value(args, &mut idx, "--after")?),
                 "--before" => before = Some(take_value(args, &mut idx, "--before")?),
-                "--limit" => {
-                    limit = Some(parse_usize_flag(
-                        &take_value(args, &mut idx, "--limit")?,
-                        "--limit",
-                    )?)
-                }
+                "--limit" => limit_raw = Some(take_value(args, &mut idx, "--limit")?),
                 other if !other.starts_with('-') && target_raw.is_none() => {
                     target_raw = Some(other.to_string())
                 }
@@ -195,6 +201,10 @@ fn parse_agents_timeline(args: &[String]) -> Result<Route, String> {
     }
     let Some(raw) = target_raw else {
         return Ok(Route::Passthrough);
+    };
+    let limit = match limit_raw {
+        Some(l) => Some(parse_usize_flag(&l, "--limit")?),
+        None => None,
     };
     Ok(Route::AgentsTimeline {
         target: parse_agent_target(&raw)?,
@@ -262,7 +272,24 @@ fn parse_agents_send(args: &[String]) -> Result<Route, String> {
     })
 }
 
-fn dispatch(args: &[String], env: &BTreeMap<String, String>) -> Result<i32, String> {
+fn read_env_map() -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    for key in [
+        "HOME",
+        "PATH",
+        config::HOST_HOME_ENV,
+        passthrough::PYTHON_CLI_ENV,
+    ] {
+        if let Some(val) = std::env::var_os(key) {
+            if let Ok(text) = val.into_string() {
+                env.insert(key.to_string(), text);
+            }
+        }
+    }
+    env
+}
+
+fn dispatch(args: &[OsString], env: &BTreeMap<String, String>) -> Result<i32, String> {
     match parse_route(args)? {
         Route::Passthrough => {
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("meiva"));
@@ -303,8 +330,8 @@ fn dispatch(args: &[String], env: &BTreeMap<String, String>) -> Result<i32, Stri
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let env = read_env_map();
     match dispatch(&args, &env) {
         Ok(code) => std::process::exit(code),
         Err(err) => {
@@ -317,9 +344,10 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::ffi::OsStringExt;
 
-    fn s(items: &[&str]) -> Vec<String> {
-        items.iter().map(|x| (*x).to_string()).collect()
+    fn s(items: &[&str]) -> Vec<OsString> {
+        items.iter().map(OsString::from).collect()
     }
 
     #[test]
@@ -382,5 +410,103 @@ mod tests {
             parse_route(&s(&["machines"])).unwrap(),
             Route::Machines { as_json: false }
         ));
+    }
+
+    #[test]
+    fn non_utf8_and_late_unknown_flags_route_to_passthrough() {
+        let non_utf8 = vec![
+            OsString::from("agents"),
+            OsString::from("ls"),
+            OsString::from("--query"),
+            OsString::from_vec(vec![0xff, 0xfe, 0x80]),
+        ];
+        assert!(matches!(
+            parse_route(&non_utf8).unwrap(),
+            Route::Passthrough
+        ));
+
+        assert!(matches!(
+            parse_route(&s(&["agents", "ls", "--limit=notanint", "--future"])).unwrap(),
+            Route::Passthrough
+        ));
+        assert!(matches!(
+            parse_route(&s(&["agents", "status", "invalid-target", "--help"])).unwrap(),
+            Route::Passthrough
+        ));
+        assert!(matches!(
+            parse_route(&s(&["agents", "timeline", "bad", "--unknown"])).unwrap(),
+            Route::Passthrough
+        ));
+        assert!(matches!(
+            parse_route(&s(&["agents", "send", "bad", "msg", "--help"])).unwrap(),
+            Route::Passthrough
+        ));
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn arb_os_string() -> impl Strategy<Value = OsString> {
+            prop_oneof![
+                prop::collection::vec(any::<u8>(), 0..64).prop_map(OsString::from_vec),
+                prop_oneof![
+                    Just(""),
+                    Just("--"),
+                    Just("-h"),
+                    Just("--help"),
+                    Just("--json"),
+                    Just("--query"),
+                    Just("--limit"),
+                    Just("--after"),
+                    Just("--before"),
+                    Just("--source"),
+                    Just("--queue"),
+                    Just("--client-message-id"),
+                    Just("--new-operation"),
+                    Just("--unknown"),
+                    Just("status"),
+                    Just("machines"),
+                    Just("agents"),
+                    Just("ls"),
+                    Just("timeline"),
+                    Just("send"),
+                    Just("7"),
+                    Just("0"),
+                ]
+                .prop_map(OsString::from),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(512))]
+
+            #[test]
+            fn arbitrary_argv_never_panics_and_unknown_passes_through(
+                argv in prop::collection::vec(arb_os_string(), 0..10),
+                giant_len in 0usize..100_000,
+            ) {
+                let _ = parse_route(&argv);
+                let mut with_giant = argv.clone();
+                with_giant.push(OsString::from("x".repeat(giant_len.min(16_384))));
+                let res = parse_route(&with_giant);
+                if let Ok(route) = res {
+                    // Any extra giant unknown token must not silently parse as Status/Machines.
+                    if matches!(argv.first().and_then(|a| a.to_str()), Some("status" | "machines")) {
+                        prop_assert!(matches!(route, Route::Passthrough));
+                    }
+                }
+            }
+
+            #[test]
+            fn unknown_first_command_always_passes_through(
+                first in "[a-z_-]{1,20}".prop_filter("not hot cmd", |s| !matches!(s.as_str(), "status" | "machines" | "agents")),
+                rest in prop::collection::vec(arb_os_string(), 0..6),
+            ) {
+                let mut argv = vec![OsString::from(first)];
+                argv.extend(rest);
+                prop_assert!(matches!(parse_route(&argv).unwrap(), Route::Passthrough));
+            }
+        }
     }
 }
