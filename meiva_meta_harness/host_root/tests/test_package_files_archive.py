@@ -152,6 +152,48 @@ def test_git_checkout_still_excludes_untracked_files(tmp_path: Path) -> None:
     assert entries == {"meiva_harness/tracked.py", "meiva_harness/LICENSE"}
 
 
+def test_cargo_toml_excluded_while_runtime_toml_is_included(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _write_minimal_mh_source(repo)
+    crate = repo / "meiva_harness" / "rust_sample"
+    crate.mkdir(parents=True)
+    _ = (crate / "Cargo.toml").write_text('[package]\nname = "sample"\n', encoding="utf-8")
+    _ = (crate / "runtime.toml").write_text("enabled = true\n", encoding="utf-8")
+    for cmd in (
+        ["git", "init", "-b", "main"],
+        ["git", "config", "user.name", "Meiva Test"],
+        ["git", "config", "user.email", "test@meiva.invalid"],
+        ["git", "add", "."],
+        ["git", "commit", "-m", "initial"],
+    ):
+        _ = subprocess.run(cmd, cwd=repo, check=True, capture_output=True)  # noqa: S603
+
+    git_out = tmp_path / "git-out"
+    git_res = _build_wheel(repo, "mh", git_out)
+    assert git_res.returncode == 0, git_res.stderr
+    _, git_entries = _wheel_payload_entries(git_out)
+    assert "meiva_harness/rust_sample/Cargo.toml" not in git_entries
+    assert "meiva_harness/rust_sample/runtime.toml" in git_entries
+
+    shutil.rmtree(repo / ".git")
+    _ = (repo / RELEASE_RECORD).write_text(
+        json.dumps(
+            {
+                "schema": "meiva-source-release/v1",
+                "commit": "a" * 40,
+                "code_version": 1,
+                "committed_at": "2026-12-21T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    arch_out = tmp_path / "arch-out"
+    arch_res = _build_wheel(repo, "mh", arch_out, env=_failing_git_env(tmp_path))
+    assert arch_res.returncode == 0, arch_res.stderr
+    _, arch_entries = _wheel_payload_entries(arch_out)
+    assert arch_entries == git_entries
+
+
 def test_packaging_pycache_does_not_break_uv_workspace(tmp_path: Path) -> None:
     archive_path = tmp_path / "release.tar.gz"
     _ = build_release_archive(_REPO_ROOT, "HEAD", archive_path)

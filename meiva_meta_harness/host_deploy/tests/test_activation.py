@@ -72,7 +72,14 @@ def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
 # --- activate: no sync prune on activation, full release cutover --------------------
 
 
-def _seed_release(layout: HostLayout, rel: str, commit: str, *, pool: str | None = None) -> None:
+def _seed_release(
+    layout: HostLayout,
+    rel: str,
+    commit: str,
+    *,
+    pool: str | None = None,
+    rust_pool: str | None = None,
+) -> None:
     release = layout.releases_dir / rel
     release.mkdir(parents=True)
     _ = (release / RELEASE_RECORD).write_text(
@@ -85,6 +92,10 @@ def _seed_release(layout: HostLayout, rel: str, commit: str, *, pool: str | None
         web = release / "ui/web"
         web.mkdir(parents=True)
         (web / "node_modules").symlink_to(modules)
+    if rust_pool is not None:
+        rust_bin = layout.host_home / "shared" / "rust-builds" / rust_pool / "bin"
+        rust_bin.mkdir(parents=True, exist_ok=True)
+        _ = (release / ".meiva-rust-build").write_text(rust_pool, encoding="utf-8")
 
 
 def _spec(tmp_path: Path, *, force: bool = True) -> tuple[ActivateSpec, RunningServices]:
@@ -135,10 +146,11 @@ _DEFAULT_SIDECAR_LABELS = tuple(sidecar_plist_label("mini", kind) for kind in _D
 
 def _activate_env(tmp_path: Path) -> HostLayout:
     layout = HostLayout(tmp_path / "host")
-    _seed_release(layout, "rel-old", "0" * 40, pool="old-web-deps")
-    _seed_release(layout, "rel-prev", "1" * 40, pool="live-web-deps")
-    _seed_release(layout, "rel-new", "2" * 40, pool="live-web-deps")
+    _seed_release(layout, "rel-old", "0" * 40, pool="old-web-deps", rust_pool="old-rust")
+    _seed_release(layout, "rel-prev", "1" * 40, pool="live-web-deps", rust_pool="live-rust")
+    _seed_release(layout, "rel-new", "2" * 40, pool="live-web-deps", rust_pool="live-rust")
     (layout.host_home / "shared" / "node_modules" / "orphan").mkdir(parents=True)
+    (layout.host_home / "shared" / "rust-builds" / "orphan-rust").mkdir(parents=True)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-prev")
     atomic_symlink(layout.previous_link, layout.releases_dir / "rel-old")
     return layout
@@ -191,7 +203,7 @@ def test_activation_does_not_prune_and_preserves_stage_prune_summary(tmp_path: P
 
 def test_prune_superseded_protects_current_previous_and_staged_release(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
-    _seed_release(layout, "rel-oldest", "9" * 40, pool="stale-deps")
+    _seed_release(layout, "rel-oldest", "9" * 40, pool="stale-deps", rust_pool="stale-rust")
     import os
 
     for idx, name in enumerate(("rel-oldest", "rel-old", "rel-prev", "rel-new")):
@@ -207,9 +219,16 @@ def test_prune_superseded_protects_current_previous_and_staged_release(tmp_path:
     assert (layout.releases_dir / "rel-old").is_dir()
     assert (layout.releases_dir / "rel-prev").is_dir()
     assert (layout.releases_dir / "rel-new").is_dir()
-    assert set(summary["shared_pools"]) == {"node_modules/stale-deps", "node_modules/orphan"}
+    assert set(summary["shared_pools"]) == {
+        "node_modules/stale-deps",
+        "node_modules/orphan",
+        "rust-builds/stale-rust",
+        "rust-builds/orphan-rust",
+    }
     pools = {p.name for p in (layout.host_home / "shared" / "node_modules").iterdir()}
     assert pools == {"old-web-deps", "live-web-deps"}
+    rust_pools = {p.name for p in (layout.host_home / "shared" / "rust-builds").iterdir()}
+    assert rust_pools == {"old-rust", "live-rust"}
 
 
 def test_prune_harness_releases_protects_current_previous_and_staged_sha(tmp_path: Path) -> None:

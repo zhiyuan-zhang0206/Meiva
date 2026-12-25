@@ -248,6 +248,7 @@ class _Harness:
             stage_web_pools=self._stage_web_pools,
             stage_host=self._stage_host,
             stage_bridges=self._stage_bridges,
+            stage_rust_pools=lambda _s, _c, _r: False,
         )
         self.effects = RootEffects(
             supervisor=self.supervisor,

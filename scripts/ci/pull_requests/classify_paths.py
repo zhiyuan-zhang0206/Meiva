@@ -42,11 +42,31 @@ def classify(paths: list[str]) -> tuple[bool, bool]:
     return frontend, backend or read_by_backend
 
 
+# Rust runtime crates and the CI wiring that gates them.
+_RUST_CRATE_DIRS = (
+    "meiva_meta_harness/desktop/rust_bridge/",
+    "meiva_meta_harness/cli/rust_client/",
+    "meiva_meta_harness/host_root/rust_supervisor/",
+)
+_RUST_CI_INPUTS = (
+    ".github/workflows/ci.yml",
+    "scripts/ci/pull_requests/classify_paths.py",
+    "scripts/ci/rust_bridge_parity_check.py",
+)
+
+
+def classify_rust(paths: list[str]) -> bool:
+    """Return whether Rust crate checks apply."""
+    return any(path.startswith(_RUST_CRATE_DIRS) or path in _RUST_CI_INPUTS for path in paths)
+
+
 def main(argv: list[str]) -> None:
     paths = Path(argv[0]).read_bytes().decode("utf-8").split("\0")[:-1]
     frontend, backend = classify(paths)
+    rust = classify_rust(paths)
     print(f"frontend={str(frontend).lower()}")
     print(f"backend={str(backend).lower()}")
+    print(f"rust={str(rust).lower()}")
     print(f"skills={str(any(path.endswith('/SKILL.md') for path in paths)).lower()}")
 
 

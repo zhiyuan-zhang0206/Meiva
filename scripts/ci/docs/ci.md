@@ -38,6 +38,23 @@ the scheduled audit workflow: [Weekly dependency audit](dependency-audit.md).
 
 `pull_requests/` holds `job_rerun.py` — job/workflow tooling; `status.py` owns reusable GitHub CI verdicts; `monitor.py` queries and waits without queue actions; `commands.py` routes the existing CLI; `owner_operations.py` owns GitHub job re-runs. `scripts/ci/cli.py` preserves the CLI and the public `check_ci`, `CIResult`, `CIStatus` imports. Pending or missing workflow execution stays non-green, including aged zero-job queued runs; no status override exists. Cancelled unexpanded matrix-template names are discarded; concrete-named cancellations remain evidence unless replaced by a newer completed result for the same name; normal conclusion and workflow gates then apply. `pull_requests/diagnose.py` — the `scripts/ci/cli.py --diagnose` failure classifier; `shard_counts.py` — the executed-test counts (per shard and directory, and the total against the previous full run) that the backend shards and the `backend test counts (all shards)` job print, plus the root leak guard's findings from the JUnit properties (one annotation and an artifact; a shard that left no JUnit report or ran no test fails there: [CI test gate and executed-test counts](../../../.github/test-gate.md)); `helper_smoke/` (the macOS permissions-helper lane: the signing smoke) — smoke/verification gates.
 
+## Path-Filtered Rust Runtime CI
+
+The `rust` job in `.github/workflows/ci.yml` is gated by `classify_rust` in
+`scripts/ci/pull_requests/classify_paths.py` and aggregated into `PR CI result`:
+
+- Triggers on changes under `meiva_meta_harness/desktop/rust_bridge/`,
+  `meiva_meta_harness/cli/rust_client/`, `meiva_meta_harness/host_root/rust_supervisor/`,
+  `.github/workflows/ci.yml`, `scripts/ci/pull_requests/classify_paths.py`, or
+  `scripts/ci/rust_bridge_parity_check.py`.
+- Dynamically discovers present runtime crates among those three paths (so diffs before the
+  crates land skip toolchain setup cleanly) and reuses the SHA-pinned `dtolnay/rust-toolchain`
+  and `Swatinem/rust-cache` actions from `.github/workflows/ci-app.yml`.
+- Runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and
+  `cargo build --release` for each present crate, plus:
+  - `meiva_meta_harness/host_root/rust_supervisor/parity_check.py` when present;
+  - `scripts/ci/rust_bridge_parity_check.py --binary ...` when `rust_bridge` is present.
+
 CI entry points supply required host, clock and URL ports and the utility
 checkout's workflow-presence fact. The commands root captures the process
 environment only when an explicit mapping was not supplied; status probes never

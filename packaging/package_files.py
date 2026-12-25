@@ -50,7 +50,7 @@ class PackageFiles(BuildHookInterface[WheelBuilderConfig]):
             if (
                 path.is_file()
                 and not _EXCLUDED.intersection(relative.parts)
-                and path.name not in {"conftest.py", "meizel.toml"}
+                and path.name not in {"conftest.py", "meizel.toml", "Cargo.toml"}
                 and (path.suffix in _RUNTIME_SUFFIXES or name in _EXTENSIONLESS_RUNTIME_FILES)
             ):
                 include[str(path)] = relative.as_posix()

@@ -459,3 +459,206 @@ def test_a_definition_is_ours_only_if_both_its_script_and_its_home_are(tmp_path:
     assert kind(home, home) == "host"
     assert kind(home, other) is None
     assert kind(other, home) is None
+
+
+def _seed_rust_crate(
+    source_root: Path,
+    rel_dir: str,
+    binary_name: str,
+    *,
+    main_rs: str = "fn main() {}\n",
+    with_lock: bool = True,
+    build_rs: str | None = None,
+) -> Path:
+    crate = source_root / rel_dir
+    (crate / "src").mkdir(parents=True, exist_ok=True)
+    _ = (crate / "Cargo.toml").write_text(
+        f'[package]\nname = "{binary_name}"\nversion = "0.1.0"\n',
+        encoding="utf-8",
+    )
+    _ = (crate / "src" / "main.rs").write_text(main_rs, encoding="utf-8")
+    if with_lock:
+        _ = (crate / "Cargo.lock").write_text("version = 3\n", encoding="utf-8")
+    if build_rs is not None:
+        _ = (crate / "build.rs").write_text(build_rs, encoding="utf-8")
+    return crate
+
+
+def _make_fake_cargo(bin_dir: Path) -> Path:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    cargo = bin_dir / "cargo"
+    _ = cargo.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    cargo.chmod(0o755)
+    return cargo
+
+
+def _fake_cargo_runner(calls: list[list[str]], *, rustc_version: list[str]):
+    def run(
+        args: Sequence[str],
+        env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
+    ) -> tuple[int, str]:
+        del cwd, operation
+        argv = list(args)
+        calls.append(argv)
+        assert env is not None
+        if argv[-1] == "-vV":
+            return 0, rustc_version[0]
+        if "build" in argv:
+            manifest = Path(argv[argv.index("--manifest-path") + 1])
+            target_dir = Path(argv[argv.index("--target-dir") + 1])
+            binary_name = manifest.read_text(encoding="utf-8").split('name = "', 1)[1].split('"')[0]
+            out = target_dir / "release" / binary_name
+            out.parent.mkdir(parents=True, exist_ok=True)
+            _ = out.write_text(f"#!/bin/sh\necho {binary_name}\n", encoding="utf-8")
+            out.chmod(0o755)
+            return 0, ""
+        raise AssertionError(f"unexpected command: {argv}")
+
+    return run
+
+
+def test_rust_builds_no_op_when_no_crates_present(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    src = tmp_path / "src"
+    src.mkdir()
+    calls: list[list[str]] = []
+
+    res = shared_pools.ensure_rust_builds(
+        host,
+        src,
+        user_home=tmp_path / "user",
+        path_env="",
+        run=_fake_cargo_runner(calls, rustc_version=["rustc 1.85.0"]),
+    )
+    assert res == shared_pools.RustBuildResult(
+        key=None, hit=False, built=False, pool_dir=None, binaries=()
+    )
+    assert calls == []
+    assert not (host / "shared" / "rust-builds").exists()
+    assert not (src / shared_pools.RUST_BUILD_MARKER).exists()
+
+
+def test_locate_cargo_binary_handles_launchd_path(tmp_path: Path) -> None:
+    user_home = tmp_path / "user"
+    cargo_bin = _make_fake_cargo(user_home / ".cargo" / "bin")
+    assert shared_pools.locate_cargo_binary(user_home=user_home, path_env="/usr/bin:/bin") == (
+        cargo_bin
+    )
+    override_bin = _make_fake_cargo(tmp_path / "custom-bin")
+    assert (
+        shared_pools.locate_cargo_binary(
+            user_home=user_home, path_env=f"{override_bin.parent}:/usr/bin:/bin"
+        )
+        == override_bin
+    )
+    assert shared_pools.locate_cargo_binary(user_home=tmp_path / "empty-user", path_env="") is None
+
+
+def _seed_sample_crates(source_root: Path) -> None:
+    _ = _seed_rust_crate(source_root, "meiva_meta_harness/desktop/rust_bridge", "meiva-mcp-bridge")
+    _ = _seed_rust_crate(source_root, "meiva_meta_harness/cli/rust_client", "meiva")
+
+
+def _assert_rust_release_layout(
+    src: Path,
+    rel: Path,
+    result: shared_pools.RustBuildResult,
+) -> None:
+    assert result.pool_dir is not None
+    assert (result.pool_dir / "bin" / "meiva-mcp-bridge").is_file()
+    assert (result.pool_dir / "bin" / "meiva").is_file()
+    shared_pools.install_rust_output(src, rel)
+    assert (rel / shared_pools.RUST_BUILD_MARKER).read_text(encoding="utf-8") == result.key
+    assert (rel / "rust-bin" / "meiva-mcp-bridge").is_symlink()
+    assert (rel / "rust-bin" / "meiva").resolve() == (result.pool_dir / "bin" / "meiva").resolve()
+
+
+def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    user_home = tmp_path / "user"
+    cargo_bin = _make_fake_cargo(user_home / ".cargo" / "bin")
+    calls: list[list[str]] = []
+    run = _fake_cargo_runner(calls, rustc_version=["rustc 1.85.0\nhost: aarch64-apple-darwin\n"])
+
+    src1 = tmp_path / "src1"
+    _seed_sample_crates(src1)
+    r1 = shared_pools.ensure_rust_builds(
+        host, src1, user_home=user_home, path_env="/usr/bin:/bin", run=run
+    )
+    assert r1.built is True and r1.hit is False and r1.key is not None
+    assert r1.binaries == ("meiva-mcp-bridge", "meiva")
+    build_calls = [argv for argv in calls if "build" in argv]
+    assert len(build_calls) == 2
+    assert all(
+        argv[0] == str(cargo_bin)
+        and "--locked" in argv
+        and 'profile.release.strip="symbols"' in argv
+        for argv in build_calls
+    )
+    rel1 = tmp_path / "releases" / "rel1"
+    rel1.mkdir(parents=True)
+    _assert_rust_release_layout(src1, rel1, r1)
+
+    src2 = tmp_path / "src2"
+    _seed_sample_crates(src2)
+    calls.clear()
+    r2 = shared_pools.ensure_rust_builds(
+        host, src2, user_home=user_home, path_env="/usr/bin:/bin", run=run
+    )
+    assert r2.hit is True and r2.built is False and r2.key == r1.key
+    assert [argv for argv in calls if "build" in argv] == []
+
+
+def test_rust_builds_invalidation_and_prune(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    user_home = tmp_path / "user"
+    _ = _make_fake_cargo(user_home / ".cargo" / "bin")
+    rustc_version = ["rustc 1.85.0\nhost: aarch64-apple-darwin\n"]
+    run = _fake_cargo_runner([], rustc_version=rustc_version)
+
+    src = tmp_path / "src"
+    _seed_sample_crates(src)
+    r1 = shared_pools.ensure_rust_builds(
+        host, src, user_home=user_home, path_env="/usr/bin:/bin", run=run
+    )
+    rel1 = tmp_path / "releases" / "rel1"
+    rel1.mkdir(parents=True)
+    shared_pools.install_rust_output(src, rel1)
+
+    rustc_version[0] = "rustc 1.85.0\nhost: x86_64-unknown-linux-gnu\n"
+    r2 = shared_pools.ensure_rust_builds(
+        host, src, user_home=user_home, path_env="/usr/bin:/bin", run=run
+    )
+    assert r2.built is True and r2.key != r1.key
+    rel2 = tmp_path / "releases" / "rel2"
+    rel2.mkdir(parents=True)
+    shared_pools.install_rust_output(src, rel2)
+
+    crates = shared_pools.discover_rust_crates(src)
+    base_digest = shared_pools.rust_build_digest(src, crates, rustc_version=rustc_version[0])
+    _ = (src / "meiva_meta_harness/desktop/rust_bridge/build.rs").write_text("fn main() {}\n")
+    assert (
+        shared_pools.rust_build_digest(src, crates, rustc_version=rustc_version[0]) != base_digest
+    )
+
+    assert len(list((host / "shared" / "rust-builds").iterdir())) == 2
+    assert shared_pools.prune_shared_pools(host, [rel1, rel2]) == ()
+    assert shared_pools.prune_shared_pools(host, [rel2]) == (f"rust-builds/{r1.key}",)
+    assert [p.name for p in (host / "shared" / "rust-builds").iterdir()] == [r2.key]
+
+
+def test_rust_builds_missing_cargo_fails_closed_when_crates_present(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    _ = _seed_rust_crate(src, "meiva_meta_harness/host_root/rust_supervisor", "meiva-host-root")
+    with pytest.raises(FileNotFoundError, match=r"\.cargo/bin"):
+        _ = shared_pools.ensure_rust_builds(
+            tmp_path / "host",
+            src,
+            user_home=tmp_path / "user-no-cargo",
+            path_env="",
+            run=_fake_cargo_runner([], rustc_version=["rustc 1.85.0"]),
+        )

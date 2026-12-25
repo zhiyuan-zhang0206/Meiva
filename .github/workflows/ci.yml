@@ -40,6 +40,7 @@ jobs:
     outputs:
       frontend: ${{ steps.decide.outputs.frontend }}
       backend: ${{ steps.decide.outputs.backend }}
+      rust: ${{ steps.decide.outputs.rust }}
       classify_attempt: ${{ steps.static_plan.outputs.classify_attempt }}
       run_id: ${{ steps.static_plan.outputs.run_id }}
       run_helper_smoke: ${{ steps.lanes.outputs.run_helper_smoke }}
@@ -55,7 +56,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [[ "$EVENT" != pull_request ]]; then
-            printf 'frontend=true\nbackend=true\n' >> "$GITHUB_OUTPUT"
+            printf 'frontend=true\nbackend=true\nrust=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           base="$(git rev-parse --verify 'HEAD^1')"
@@ -1453,9 +1454,109 @@ jobs:
             ui/web/junit-flaky.xml
           if-no-files-found: warn
 
+  rust:
+    name: rust (fmt + clippy + test + build + parity)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [classify]
+    if: ${{ needs.classify.outputs.rust == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Discover Rust crates
+        id: crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          crates=()
+          has_bridge=false
+          has_supervisor_parity=false
+          for dir in \
+            meiva_meta_harness/desktop/rust_bridge \
+            meiva_meta_harness/cli/rust_client \
+            meiva_meta_harness/host_root/rust_supervisor; do
+            if [[ -f "$dir/Cargo.toml" ]]; then
+              crates+=("$dir")
+            fi
+          done
+          if [[ -f meiva_meta_harness/desktop/rust_bridge/Cargo.toml ]]; then
+            has_bridge=true
+          fi
+          if [[ -f meiva_meta_harness/host_root/rust_supervisor/parity_check.py ]]; then
+            has_supervisor_parity=true
+          fi
+          if (( ${#crates[@]} == 0 )); then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "has_bridge=false" >> "$GITHUB_OUTPUT"
+            echo "has_supervisor_parity=false" >> "$GITHUB_OUTPUT"
+            echo "No Rust runtime crates present yet; skipping Rust toolchain and builds."
+            exit 0
+          fi
+          {
+            echo "present=true"
+            echo "has_bridge=$has_bridge"
+            echo "has_supervisor_parity=$has_supervisor_parity"
+            echo "crates=${crates[*]}"
+            echo "workspaces<<EOF"
+            printf '%s\n' "${crates[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        if: steps.crates.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        if: steps.crates.outputs.present == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ steps.crates.outputs.workspaces }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Rust format, clippy, test, and release build
+        if: steps.crates.outputs.present == 'true'
+        shell: bash
+        env:
+          CRATE_DIRS: ${{ steps.crates.outputs.crates }}
+        run: |
+          set -euo pipefail
+          read -r -a crates <<< "$CRATE_DIRS"
+          for dir in "${crates[@]}"; do
+            echo "::group::$dir"
+            (
+              cd "$dir"
+              cargo fmt --check
+              cargo clippy --all-targets -- -D warnings
+              cargo test
+              cargo build --release
+            )
+            echo "::endgroup::"
+          done
+
+      - name: Install uv for parity checks
+        if: steps.crates.outputs.has_bridge == 'true' || steps.crates.outputs.has_supervisor_parity == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python deps for parity checks
+        if: steps.crates.outputs.has_bridge == 'true' || steps.crates.outputs.has_supervisor_parity == 'true'
+        uses: ./.github/actions/uv-sync
+
+      - name: Run host-root Rust parity check
+        if: steps.crates.outputs.has_supervisor_parity == 'true'
+        run: .venv/bin/python meiva_meta_harness/host_root/rust_supervisor/parity_check.py
+
+      - name: Run mcp-bridge Rust-Python parity check
+        if: steps.crates.outputs.has_bridge == 'true'
+        run: .venv/bin/python scripts/ci/rust_bridge_parity_check.py --binary meiva_meta_harness/desktop/rust_bridge/target/release/meiva-mcp-bridge
+
   pr-result:
     name: PR CI result
-    needs: [classify, locality, backend, frontend]
+    needs: [classify, locality, backend, frontend, rust]
     if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1467,10 +1568,12 @@ jobs:
           LOCALITY: ${{ needs.locality.result }}
           BACKEND: ${{ needs.backend.result }}
           FRONTEND: ${{ needs.frontend.result }}
+          RUST: ${{ needs.rust.result }}
           EXPECT_FRONTEND: ${{ needs.classify.outputs.frontend }}
           EXPECT_BACKEND: ${{ needs.classify.outputs.backend }}
+          EXPECT_RUST: ${{ needs.classify.outputs.rust }}
         run: |
-          echo "Linux checks: $CLASSIFY; locality: $LOCALITY; backend: $BACKEND; frontend: $FRONTEND"
+          echo "Linux checks: $CLASSIFY; locality: $LOCALITY; backend: $BACKEND; frontend: $FRONTEND; rust: $RUST"
           [[ "$CLASSIFY" == success && "$LOCALITY" == success ]] || exit 1
           if [[ "$EXPECT_FRONTEND" == true ]]; then
             [[ "$FRONTEND" == success ]] || exit 1
@@ -1481,4 +1584,9 @@ jobs:
             [[ "$BACKEND" == success ]] || exit 1
           else
             [[ "$BACKEND" == skipped ]] || exit 1
+          fi
+          if [[ "$EXPECT_RUST" == true ]]; then
+            [[ "$RUST" == success ]] || exit 1
+          else
+            [[ "$RUST" == skipped ]] || exit 1
           fi
