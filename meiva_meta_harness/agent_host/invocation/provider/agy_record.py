@@ -43,6 +43,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
     projected_turn_status,
     projection_gap,
+    provider_failure_detail,
 )
 
 from .agy_background_record import background_planners
@@ -435,12 +436,23 @@ def _agy_observation(
         if status is ProjectedTurnStatus.INTERRUPTED
         else None
     )
+    provider_status = analysis.provider_status(turn)
+    failure_detail = (
+        provider_failure_detail(
+            "antigravity",
+            turn.failure_detail,
+            source="agy_record",
+            provider_status=provider_status,
+        )
+        if status is ProjectedTurnStatus.FAILED
+        else None
+    )
     return TurnObservation(
         ProjectedTurnResult(
             harness="antigravity",
             session_id=analysis.session_id,
             provider_turn_id=turn_id,
-            provider_status=analysis.provider_status(turn),
+            provider_status=provider_status,
         ),
         status,
         turn.turn.inputs,
@@ -448,7 +460,7 @@ def _agy_observation(
         normalized_stamp(turn.started_raw, "started_at"),
         normalized_stamp(turn.ended_raw, "ended_at"),
         reason,
-        turn.failure_detail if status is ProjectedTurnStatus.FAILED else None,
+        failure_detail,
     )
 
 

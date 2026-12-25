@@ -15,6 +15,7 @@ from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.claude.transcript.window import transcript_path
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.harness.session.transcript.entries import (
+    MAIN_RECORD,
     AgentText,
     AnyEntry,
     Failure,
@@ -40,6 +41,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
     projected_turn_status,
     projection_gap,
+    provider_failure_detail,
 )
 
 from .record_reading import FollowedRecord, Span, SpanRows, TurnReading, file_span, follow_record
@@ -127,6 +129,7 @@ class ClaudeRecordContext:
     closings: Mapping[int, _Closing]
     last_blocks: Mapping[str, _Closing]
     failures: Mapping[str, str]
+    failures_by_offset: Mapping[int, str]
 
 
 class ClaudeRecordReader:
@@ -141,6 +144,7 @@ class ClaudeRecordReader:
         self._closings: dict[int, _Closing] = {}
         self._last_blocks: dict[str, _Closing] = {}
         self._failures: dict[str, str] = {}
+        self._failures_by_offset: dict[int, str] = {}
 
     def extend(self, keys: tuple[str, ...]) -> bool:
         return self._turns.extend(keys)
@@ -156,13 +160,17 @@ class ClaudeRecordReader:
         self._turns.take(entries)
 
     def _note_turn(self, row: FileRow, entry: AnyEntry) -> None:
+        if entry.record != MAIN_RECORD:
+            return
         if isinstance(entry, HumanInput) and not entry.joined_running_turn:
             name = entry.turn if isinstance(entry.turn, str) else f"{entry.record}:{entry.key}"
             self._current = name
             opening = _Opening(row.offset, row.row.get("uuid"), row.row.get("timestamp"))
             _ = self._openings.setdefault(name, opening)
-        elif isinstance(entry, Failure) and self._current is not None:
-            self._failures[self._current] = entry.message
+        elif isinstance(entry, Failure) and entry.message.strip():
+            self._failures_by_offset[row.offset] = entry.message
+            if self._current is not None:
+                self._failures[self._current] = entry.message
 
     def _note_closing(self, row: FileRow, parsed: Sequence[AnyEntry]) -> None:
         fields = row.row
@@ -200,6 +208,7 @@ class ClaudeRecordReader:
             dict(self._closings),
             dict(self._last_blocks),
             dict(self._failures),
+            dict(self._failures_by_offset),
         )
 
 
@@ -378,7 +387,15 @@ def _claude_observation(
         if status is ProjectedTurnStatus.INTERRUPTED
         else None
     )
-    detail = context.failures.get(turn.turn) if failure_reason is not None else None
+    if status is ProjectedTurnStatus.FAILED:
+        raw_detail = (
+            context.failures_by_offset.get(turn.closed_at) if turn.closed_at is not None else None
+        ) or context.failures.get(turn.turn)
+        detail: str | None = provider_failure_detail(
+            "claude_code", raw_detail, source="claude_record"
+        )
+    else:
+        detail = None
     return TurnObservation(
         ProjectedTurnResult(
             harness="claude_code",
@@ -391,7 +408,7 @@ def _claude_observation(
         normalized_stamp(None if opening is None else opening.at, "started_at"),
         normalized_stamp(None if closing is None else closing.at, "ended_at"),
         failure_reason,
-        detail if status is ProjectedTurnStatus.FAILED else None,
+        detail,
     )
 
 

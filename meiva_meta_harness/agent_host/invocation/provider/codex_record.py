@@ -53,6 +53,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
     projected_turn_status,
     projection_gap,
+    provider_failure_detail,
 )
 
 from .record_reading import (
@@ -536,6 +537,11 @@ def _codex_observation(
         if status is ProjectedTurnStatus.INTERRUPTED
         else None
     )
+    failure_detail = (
+        provider_failure_detail("codex", analysis.failures.get(turn.turn), source="codex_record")
+        if status is ProjectedTurnStatus.FAILED
+        else None
+    )
     return TurnObservation(
         ProjectedTurnResult(
             harness="codex", session_id=analysis.session_id, provider_turn_id=turn.turn
@@ -546,7 +552,7 @@ def _codex_observation(
         normalized_stamp(start_raw, "started_at"),
         normalized_stamp(end_raw, "ended_at"),
         reason,
-        analysis.failures.get(turn.turn) if status is ProjectedTurnStatus.FAILED else None,
+        failure_detail,
     )
 
 

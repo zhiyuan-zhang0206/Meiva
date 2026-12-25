@@ -339,3 +339,32 @@ def test_an_api_error_row_is_a_failure_that_fails_its_turn_and_costs_nothing() -
     assert [t.reason for t in projection.turns_closed] == ["failed"]
     assert not any(d.kind.value == "assistant_message" for d in projection.drafts)
     assert projection.anomalies == () and projector.undelivered() == ()
+
+
+def test_an_api_error_without_content_falls_back_to_error_code_and_http_status() -> None:
+    rows: list[dict[str, object]] = [
+        {
+            "type": "assistant",
+            "uuid": "e1",
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "isSidechain": False,
+            "isApiErrorMessage": True,
+            "error": "rate_limit",
+            "apiErrorStatus": 429,
+            "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "   "}]},
+        },
+        {
+            "type": "assistant",
+            "uuid": "e2",
+            "timestamp": "2026-01-01T00:00:01.000Z",
+            "isSidechain": False,
+            "isApiErrorMessage": True,
+            "apiErrorStatus": 502,
+            "message": {"model": "<synthetic>", "content": []},
+        },
+    ]
+    entries = parse_all(rows)[1]
+    assert [e.message for e in entries if isinstance(e, Failure)] == [
+        "rate_limit (HTTP 429)",
+        "API error (HTTP 502)",
+    ]

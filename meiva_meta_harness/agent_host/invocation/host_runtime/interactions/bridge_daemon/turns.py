@@ -23,6 +23,8 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
+    mask_keys,
+    provider_failure_detail,
     result_turn_key,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
@@ -78,8 +80,31 @@ def projected_turn_key(binding: BridgeBinding, provider_turn_id: str) -> str:
     )
 
 
+def _completed_failure_detail(event: TurnCompleted) -> str | None:
+    errors = "; ".join(item.strip() for item in event.errors if item.strip())
+    if errors:
+        return errors
+    code = event.error_code.strip() if event.error_code is not None else ""
+    if code and event.api_error_status is not None:
+        return f"{code} (HTTP {event.api_error_status})"
+    if code:
+        return code
+    if event.api_error_status is not None:
+        return f"API error (HTTP {event.api_error_status})"
+    if event.stop_reason and event.stop_reason.strip():
+        return event.stop_reason.strip()
+    if event.subtype.strip() and event.subtype.strip() != "success":
+        return event.subtype.strip()
+    return None
+
+
 def _close(
-    conn: Connection, binding: BridgeBinding, turn: OpenTurn, status: ProjectedTurnStatus
+    conn: Connection,
+    binding: BridgeBinding,
+    turn: OpenTurn,
+    status: ProjectedTurnStatus,
+    *,
+    failure_detail: str | None = None,
 ) -> None:
     """Write `turn` as closed. A close already recorded stands, except an interruption."""
     if turn.session_id != binding.native_session_id:
@@ -95,6 +120,15 @@ def _close(
     times = [turn.started_at, turn.active_at]
     if existing is not None:
         times = [existing.started_at or turn.started_at, turn.active_at or existing.ended_at]
+    resolved_detail = (
+        provider_failure_detail(
+            turn.harness,
+            mask_keys(failure_detail),
+            source="bridge_turn_event",
+        )
+        if status is ProjectedTurnStatus.FAILED
+        else None
+    )
     _ = write_projected_turn(
         conn,
         ProjectedTurn(
@@ -102,6 +136,7 @@ def _close(
             status=status,
             result=result,
             failure_reason=_FAILURES[status],
+            failure_detail=resolved_detail,
             started_at=times[0],
             ended_at=times[1],
             origin="harness",
@@ -145,6 +180,7 @@ def observe_projection(conn: Connection, binding: BridgeBinding, item: BridgePro
 
 
 def observe_turn_event(conn: Connection, binding: BridgeBinding, event: ArpEvent) -> None:
+    failure_detail: str | None = None
     match event:
         case TurnStarted():
             opened = _bridge_turn(binding, event.provider_turn_id or event.turn_id)
@@ -155,16 +191,18 @@ def observe_turn_event(conn: Connection, binding: BridgeBinding, event: ArpEvent
                 status = ProjectedTurnStatus.INTERRUPTED
             elif event.is_error:
                 status = ProjectedTurnStatus.FAILED
+                failure_detail = _completed_failure_detail(event)
             else:
                 status = ProjectedTurnStatus.COMPLETED
         case TurnFaulted():
             status = ProjectedTurnStatus.FAILED
+            failure_detail = event.error
         case _:
             return
     ended, current = _bridge_turn(binding, event.turn_id), read_open_turn(conn)
     if current is not None and current.provider_turn == ended.provider_turn:
         ended = current
-    _close(conn, binding, ended, status)
+    _close(conn, binding, ended, status, failure_detail=failure_detail)
 
 
 def observe_status(conn: Connection, binding: BridgeBinding, status: AttachedRunStatus) -> None:
