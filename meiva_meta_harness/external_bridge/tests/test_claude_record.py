@@ -2,6 +2,7 @@
 
 import base64
 import json
+import tracemalloc
 from io import BytesIO
 from pathlib import Path
 
@@ -14,6 +15,10 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
 )
 from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.session.transcript.record_file import (
+    MAX_BLOCK_BYTES,
+    RecordReadBudgetError,
+)
 from meiva_meta_harness.external_bridge.core.claude.record import ClaudeRecord
 
 _SESSION_ID = "00000000-0000-4000-b000-00000000f020"
@@ -461,3 +466,120 @@ def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(
     for name in ("grand1", "cycle"):
         (subagents_dir / f"agent-{name}.meta.json").unlink()
     assert _background(reader, running=frozenset()) == ()
+
+
+def test_claude_record_streams_oversized_rows_without_widening_spikes(tmp_path: Path) -> None:
+    record_path = tmp_path / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    head = (
+        json.dumps(
+            {
+                "type": "user",
+                "uuid": "u-head",
+                "timestamp": "2026-12-21T19:00:00Z",
+                "cwd": "/work/head",
+                "message": {"role": "user", "content": "start"},
+            }
+        )
+        + "\n"
+    )
+    big_rows = [
+        json.dumps(
+            {
+                "type": "user",
+                "uuid": f"u-big-{idx}",
+                "timestamp": f"2026-12-21T19:00:0{idx + 1}Z",
+                "message": {"role": "user", "content": "x" * (5 * 1024 * 1024)},
+            }
+        )
+        + "\n"
+        for idx in range(3)
+    ]
+    bad = "{not-json\n"
+    tail = (
+        json.dumps(
+            {
+                "type": "assistant",
+                "uuid": "a-tail",
+                "timestamp": "2026-12-21T19:00:09Z",
+                "cwd": "/work/tail",
+                "message": {
+                    "id": "msg_tail",
+                    "role": "assistant",
+                    "model": "claude-opus-5-5",
+                    "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "Done"}],
+                },
+            }
+        )
+        + "\n"
+    )
+    partial = '{"type":"user","uuid":"u-partial"'
+    complete_text = head + "".join(big_rows) + bad + tail
+    _ = record_path.write_text(complete_text + partial, encoding="utf-8")
+
+    expected_offsets = [
+        len(head.encode()),
+        len((head + big_rows[0]).encode()),
+        len((head + big_rows[0] + big_rows[1]).encode()),
+        len((head + "".join(big_rows)).encode()),
+        len(complete_text.encode()),
+        # One more read sees only the incomplete trailing line and marks at_end.
+        len(complete_text.encode()),
+    ]
+    reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
+    observed_offsets: list[int] = []
+    payloads: list[BridgePayload] = []
+
+    tracemalloc.start()
+    try:
+        while not reader.at_end:
+            payloads.extend(reader.read())
+            observed_offsets.append(reader.offset)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert observed_offsets == expected_offsets
+    assert reader.last_cwd == Path("/work/tail")
+    assert reader.last_model == "claude-opus-5-5"
+    assert any(
+        isinstance(item, BridgeProjection) and item.item.payload == "Done" for item in payloads
+    )
+    # Streaming 3x 5 MiB rows must stay well under whole-block widening (~45 MiB).
+    assert peak < 28 * 1024 * 1024
+
+
+def test_claude_record_rejects_row_exceeding_max_block_bytes(tmp_path: Path) -> None:
+    record_path = tmp_path / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    head = (
+        json.dumps(
+            {
+                "type": "user",
+                "uuid": "u-head",
+                "timestamp": "2026-12-21T19:00:00Z",
+                "cwd": "/work/head",
+                "message": {"role": "user", "content": "start"},
+            }
+        )
+        + "\n"
+    )
+    oversized = (
+        json.dumps(
+            {
+                "type": "user",
+                "uuid": "u-huge",
+                "message": {"role": "user", "content": "x" * MAX_BLOCK_BYTES},
+            }
+        )
+        + "\n"
+    )
+    _ = record_path.write_text(head + oversized, encoding="utf-8")
+
+    reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
+    _ = reader.read()
+    assert reader.offset == len(head.encode())
+    with pytest.raises(RecordReadBudgetError):
+        _ = reader.read()
+    assert reader.offset == len(head.encode())

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import tracemalloc
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -30,7 +31,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.peer import PeerMessage
 from base.lm.harness.delivery import HarnessInput, TextBlock
-from base.lm.harness.session.transcript.record_file import BLOCK_BYTES
+from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOCK_BYTES
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.claude.runner import (
     ClaudeResumeOptions,
@@ -135,6 +136,61 @@ def test_live_session_owners_filters_dead_pids_and_reads_cwd(tmp_path: Path) -> 
         ],
     )
     assert cwd_from_transcript(transcript) == Path("/work/final")
+
+
+def test_cwd_from_transcript_streams_oversized_and_multi_megabyte_files(tmp_path: Path) -> None:
+    claude_home = tmp_path / ".claude"
+    head_row = json.dumps({"type": "user", "cwd": "/work/head"}) + "\n"
+    big_row = json.dumps({"type": "user", "content": "x" * (5 * 1024 * 1024)}) + "\n"
+    tail_row = json.dumps({"type": "relocated", "relocatedCwd": "/work/tail"}) + "\n"
+
+    oversized_path = claude_home / "projects" / "demo" / "oversized.jsonl"
+    oversized_path.parent.mkdir(parents=True, exist_ok=True)
+    _ = oversized_path.write_text(
+        head_row + big_row + big_row + "{bad\n" + tail_row, encoding="utf-8"
+    )
+    tracemalloc.start()
+    try:
+        found = cwd_from_transcript(oversized_path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found == Path("/work/tail")
+    assert peak < 24 * 1024 * 1024
+
+    # >16 MiB file with cwd recorded only near the start streams without buffering the 16 MiB tail.
+    large_path = claude_home / "projects" / "demo" / "large.jsonl"
+    filler = json.dumps({"type": "assistant", "text": "z" * 4096}) + "\n"
+    with large_path.open("w", encoding="utf-8") as fh:
+        _ = fh.write(head_row)
+        for _ in range((MAX_BLOCK_BYTES // len(filler)) + 200):
+            _ = fh.write(filler)
+    tracemalloc.start()
+    try:
+        found_large = cwd_from_transcript(large_path)
+        _, peak_large = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found_large == Path("/work/head")
+    assert peak_large < 5 * 1024 * 1024
+
+    # Oversized head (> MAX_BLOCK_BYTES) still falls through to a cwd near the end.
+    huge_head_path = claude_home / "projects" / "demo" / "huge-head.jsonl"
+    with huge_head_path.open("w", encoding="utf-8") as fh:
+        _ = fh.write(json.dumps({"type": "user", "content": "h" * MAX_BLOCK_BYTES}) + "\n")
+        _ = fh.write(tail_row)
+    assert cwd_from_transcript(huge_head_path) == Path("/work/tail")
+
+    # Head row wider than BLOCK_BYTES still captures cwd even when file exceeds MAX_BLOCK_BYTES.
+    big_head_path = claude_home / "projects" / "demo" / "big-head.jsonl"
+    with big_head_path.open("w", encoding="utf-8") as fh:
+        _ = fh.write(
+            json.dumps({"type": "user", "cwd": "/work/big-head", "content": "b" * (512 * 1024)})
+            + "\n"
+        )
+        for _ in range((MAX_BLOCK_BYTES // len(filler)) + 200):
+            _ = fh.write(filler)
+    assert cwd_from_transcript(big_head_path) == Path("/work/big-head")
 
 
 def _status_events(host: _MockHost) -> list[BridgeStatus]:

@@ -9,9 +9,7 @@ from pathlib import Path
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.desktop import validated_reasoning_effort
 from base.lm.harness.session.transcript.record_file import (
-    BLOCK_BYTES,
     MAX_BLOCK_BYTES,
-    Block,
     FileRow,
     RecordFile,
     RecordReadBudgetError,
@@ -22,17 +20,6 @@ _log = logging.getLogger(__name__)
 
 def _nonempty_str(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
-
-
-def _read_block(path: Path, offset: int, bound: int) -> Block:
-    record = RecordFile(path)
-    width = min(BLOCK_BYTES, bound - offset)
-    block = record.rows_forward(offset, width)
-    if block.end == offset and bound > offset + width:
-        block = record.rows_forward(offset, min(MAX_BLOCK_BYTES, bound - offset))
-    if block.end == offset and bound - offset >= MAX_BLOCK_BYTES:
-        raise RecordReadBudgetError("A Codex rollout row exceeds the read limit")
-    return block
 
 
 @dataclass(slots=True)
@@ -59,6 +46,10 @@ class CodexRolloutSettings:
             case _:
                 return
 
+    def _observe_and_advance(self, row: FileRow) -> None:
+        self._observe(row)
+        self._offset = row.end
+
     def refresh(self) -> None:
         """Read the rows added since the last call; a missing or unreadable file changes nothing."""
         try:
@@ -67,12 +58,14 @@ class CodexRolloutSettings:
             if self._file_id != file_id or info.st_size < self._offset:
                 self.model = self.effort = None
                 self._file_id, self._offset = file_id, 0
-            while self._offset < info.st_size:
-                block = _read_block(self.path, self._offset, info.st_size)
-                if block.end == self._offset:
-                    break
-                for row in block.rows:
-                    self._observe(row)
-                self._offset = block.end
+            if self._offset >= info.st_size:
+                return
+            result = RecordFile(self.path).stream_rows_after(
+                self._offset,
+                on_row=self._observe_and_advance,
+                end_limit=info.st_size,
+                max_row_bytes=MAX_BLOCK_BYTES,
+            )
+            self._offset = result.end
         except (OSError, RecordReadBudgetError, ValueError) as error:
             _log.debug("Codex rollout settings unavailable (%s)", type(error).__name__)
