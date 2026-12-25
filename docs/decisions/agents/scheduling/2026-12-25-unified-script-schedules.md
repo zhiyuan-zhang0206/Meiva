@@ -27,13 +27,17 @@ This builds directly on the 2026-12-24 layout (keeping `<workspace>/schedules/<i
   `python -B -m meiva_meta_harness.agent_host.invocation.host_schedules.script_runner run.py`
   (keeping `-I` for `NodeSchedule`), passing `MEIVA_SCHEDULE_RESULT_PATH` pointing at a private
   per-run file under `<work_root>/.results/<uuid>.json`:
-  - If the script defines a top-level `def run()` (or `async def run()`), the runner imports the
-    module as `__schedule__` (so an `if __name__ == "__main__":` test block does not double-run),
-    requires a synchronous callable returning a `ScheduleRunResult` (raising `TypeError`
-    otherwise), and atomically writes the JSON result with mode `0o600`.
-  - If the script has no top-level `def run()` (including all release built-ins and imperative
-    scripts, even ones that import `from subprocess import run`), the runner executes it as
-    `__main__`; exit status 0 without a result file is equivalent to `ScheduleRunResult.noop()`.
+  - If the script's last top-level `def run` (or `async def run`) can be called with zero
+    arguments (no required positional, positional-only, or keyword-only parameters — e.g.
+    `def run() -> ScheduleRunResult:` or `def run(opt=1) -> ScheduleRunResult:`), the runner
+    imports the module as `__schedule__` (so an `if __name__ == "__main__":` test block does not
+    double-run), requires a synchronous callable returning a `ScheduleRunResult` (raising
+    `TypeError` otherwise), and atomically writes the JSON result with mode `0o600`.
+  - If the script has no zero-arg top-level `def run` (including all release built-ins and
+    imperative scripts, whether they import `from subprocess import run` or define helper
+    functions with required parameters such as `def run(a, b)` or `def run(*, cmd)`), the runner
+    executes it as `__main__`; exit status 0 without a result file is equivalent to
+    `ScheduleRunResult.noop()`.
   - `stdout` and `stderr` go exclusively to `latest.log` and are never parsed as control output.
   - Any non-zero exit, timeout, interruption, read error, or invalid result JSON ignores the
     result file completely and settles as `failed` (or `interrupted`), never waking or cancelling.

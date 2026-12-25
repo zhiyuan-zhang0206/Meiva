@@ -140,10 +140,13 @@ live in `schedules/tests/`.
 A node schedule runs a `.py` template via `python -B -m meiva_meta_harness.agent_host.invocation.host_schedules.script_runner run.py` (with `-I` for node schedules) in
 `state/node-schedules/<id>/` with a clean `sys.argv` — just its own path, exactly what
 `python <script>` would give it — so a template's CLI takes its own flags only (keep them usable
-for manual runs). Scripts that define a top-level `def run()` must return a `ScheduleRunResult`
-(`.noop`, `.wake`, `.stop`, `.cancel`), serialized to `MEIVA_SCHEDULE_RESULT_PATH`; scripts without
-`def run()` (including all release built-ins) run as `__main__`, where exit status 0 means `noop`
-and `stdout`/`stderr` go only to `latest.log`. The engine enforces a per-host concurrent script cap
+for manual runs). Scripts whose last top-level `def run` can be called with zero arguments (no
+required positional/positional-only or keyword-only parameters, e.g. `def run() -> ScheduleRunResult:`
+or `def run(opt=1) -> ScheduleRunResult:`) must return a `ScheduleRunResult` (`.noop`, `.wake`,
+`.stop`, `.cancel`), serialized to `MEIVA_SCHEDULE_RESULT_PATH`. Scripts without a zero-arg
+top-level `def run` (including all release built-ins and legacy imperative scripts with helper
+functions such as `def run(a, b)` or `def run(*, cmd)`) run as `__main__`, where exit status 0 means
+`noop` and `stdout`/`stderr` go only to `latest.log`. The engine enforces a per-host concurrent script cap
 (default 6, deferring excess due scripts to the next tick) and disables an agent script schedule
 after 5 consecutive failures with one `:circuit_open` notice (node schedules are not auto-disabled).
 The engine sets `MEIVA_SCHEDULE_ID` and the slot it fires for

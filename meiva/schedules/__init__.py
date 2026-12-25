@@ -157,11 +157,12 @@ def every(
 
     Pass exactly one of `script` and `message`. Each fire delivers `message` to
     `target_agent_id`, an Agent's UUID or alias, which defaults to you, or runs `script`: plain
-    Python that starts no turn and costs no tokens unless it wakes an agent. A script may define
-    a top-level `def run() -> ScheduleRunResult` returning `ScheduleRunResult.noop(...)`,
-    `.wake(message, stop=..., cancel=...)`, `.stop(...)`, or `.cancel(...)`; `.wake(...)` targets
-    `target_agent_id` when set, otherwise you. A script without `def run()` executes as `__main__`
-    and may call `meiva.agents.send_message(agent_id, text)`. It runs as you, in `schedules/<id>/`
+    Python that starts no turn and costs no tokens unless it wakes an agent. A script whose last
+    top-level `def run` accepts zero arguments (e.g. `def run() -> ScheduleRunResult`) returns
+    `ScheduleRunResult.noop(...)`, `.wake(message, stop=..., cancel=...)`, `.stop(...)`, or
+    `.cancel(...)`; `.wake(...)` targets `target_agent_id` when set, otherwise you. A script
+    without a zero-arg top-level `def run` (including helpers with required parameters such as
+    `def run(a, b)`) executes as `__main__` and may call `meiva.agents.send_message(agent_id, text)`. It runs as you, in `schedules/<id>/`
     of your workspace, where its files stay between fires, `latest.log` has its last output and
     `timeout_seconds` ends it. When it starts to fail you get one message, and after 5 consecutive
     failures the schedule is disabled automatically with one notice. You own the schedule.
