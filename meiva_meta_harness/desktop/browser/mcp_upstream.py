@@ -11,12 +11,16 @@ user's stop budget, and the stop-aware sleep
 from __future__ import annotations
 
 import asyncio
+import json
 import os
-from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack
+import shutil
+import tempfile
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
+from pathlib import Path
 from typing import NoReturn
 
 import anyio
@@ -27,6 +31,8 @@ from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 from base import telemetry
 from base.clock import Timers
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.host.env.processes import ProcessHomes, process_environment
 from base.log import logger
@@ -40,7 +46,9 @@ from base.paths.home import user_home
 # node 18 first, and the upstream refused to start ("chrome upstream session is
 # down"). An exact pin keeps deploys reproducible; bump it deliberately with a
 # verified node version + a real chrome-MCP smoke test.
-_UPSTREAM_PACKAGE = "chrome-devtools-mcp@1.6.0"
+_UPSTREAM_PACKAGE_NAME = "chrome-devtools-mcp"
+UPSTREAM_VERSION = "1.6.0"
+UPSTREAM_PACKAGE = f"{_UPSTREAM_PACKAGE_NAME}@{UPSTREAM_VERSION}"
 
 # meiva:note
 # Same lean flags as the standalone path used: drop the usage-statistics
@@ -112,31 +120,207 @@ async def await_stop_or_timeout(stop: asyncio.Event, timeout: float, timers: Tim
             waiter.cancel()
 
 
-def upstream_server_params(
+def _upstream_env() -> dict[str, str]:
+    return process_environment(
+        ProcessKind.MCP_CHILD,
+        environ=os.environ,
+        homes=ProcessHomes.from_environment(os.environ, user_home=user_home()),
+        launch_facts={"CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"},
+    )
+
+
+def _upstream_args(
     browser_url: str, *, explicit_pages: bool = False, interop: bool = False
+) -> list[str]:
+    return [
+        "--browserUrl",
+        browser_url,
+        "--allow-unrestricted-paths",
+        *_LEAN_FLAGS,
+        *(["--experimental-page-id-routing"] if explicit_pages else []),
+        *(["--experimental-interop-tools", "--experimental-structured-content"] if interop else []),
+    ]
+
+
+def _npm_cache_roots(env: Mapping[str, str]) -> list[Path]:
+    roots: list[Path] = []
+    for key in ("NPM_CONFIG_CACHE", "npm_config_cache"):
+        if raw := env.get(key):
+            candidate = Path(raw).expanduser()
+            if candidate not in roots:
+                roots.append(candidate)
+    default_root = user_home() / ".npm"
+    if default_root not in roots:
+        roots.append(default_root)
+    return roots
+
+
+def _managed_install_dir(cache_root: Path) -> Path:
+    return cache_root / "meiva-upstream" / f"{_UPSTREAM_PACKAGE_NAME}-{UPSTREAM_VERSION}"
+
+
+def _entry_from_package_dir(pkg_dir: Path) -> Path | None:
+    manifest = pkg_dir / "package.json"
+    if not manifest.is_file():
+        return None
+    try:
+        data = object_of(json.loads, manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not is_object_dict(data):
+        return None
+    if data.get("name") != _UPSTREAM_PACKAGE_NAME or data.get("version") != UPSTREAM_VERSION:
+        return None
+    bin_field = data.get("bin")
+    rel: str | None = None
+    if isinstance(bin_field, str):
+        rel = bin_field
+    elif is_object_dict(bin_field):
+        candidate = bin_field.get(_UPSTREAM_PACKAGE_NAME)
+        if isinstance(candidate, str):
+            rel = candidate
+    if not rel:
+        return None
+    try:
+        pkg_root = pkg_dir.resolve(strict=True)
+        entry = (pkg_root / rel).resolve(strict=True)
+    except OSError:
+        return None
+    if not entry.is_relative_to(pkg_root) or not entry.is_file():
+        return None
+    return entry
+
+
+def find_cached_upstream_entry(cache_roots: Sequence[Path]) -> Path | None:
+    """Locate the pinned chrome-devtools-mcp entry JS without spawning npm/npx."""
+    for root in cache_roots:
+        managed_pkg = _managed_install_dir(root) / "node_modules" / _UPSTREAM_PACKAGE_NAME
+        if (entry := _entry_from_package_dir(managed_pkg)) is not None:
+            return entry
+        npx_dir = root / "_npx"
+        if npx_dir.is_dir():
+            for pkg_dir in sorted(npx_dir.glob(f"*/node_modules/{_UPSTREAM_PACKAGE_NAME}")):
+                if (entry := _entry_from_package_dir(pkg_dir)) is not None:
+                    return entry
+    return None
+
+
+async def _terminate_proc(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    with suppress(ProcessLookupError):
+        proc.terminate()
+    try:
+        _ = await asyncio.wait_for(proc.wait(), timeout=2.0)
+    except TimeoutError:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        with suppress(TimeoutError):
+            _ = await asyncio.wait_for(proc.wait(), timeout=2.0)
+
+
+async def _wait_for_install(
+    proc: asyncio.subprocess.Process,
+    stop: asyncio.Event,
+    *,
+    connect_timeout_reader: Callable[[], float],
+) -> bytes:
+    async with asyncio.TaskGroup() as race:
+        wait_task = race.create_task(proc.communicate())
+        stop_task = race.create_task(stop.wait())
+        try:
+            _ = await asyncio.wait(
+                {wait_task, stop_task},
+                return_when=asyncio.FIRST_COMPLETED,
+                timeout=connect_timeout_reader(),
+            )
+        finally:
+            stop_task.cancel()
+        if stop.is_set() or not wait_task.done():
+            wait_task.cancel()
+    if stop.is_set():
+        raise StoppingError
+    if wait_task.cancelled():
+        raise TimeoutError(f"npm install {UPSTREAM_PACKAGE} timed out")
+    _, stderr = wait_task.result()
+    return stderr
+
+
+def _finalize_install(staging: Path, target: Path, returncode: int | None, stderr: bytes) -> Path:
+    if returncode != 0:
+        detail = stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"npm install {UPSTREAM_PACKAGE} failed (exit {returncode}): {detail}")
+    if not target.exists():
+        _ = staging.replace(target)
+    entry = _entry_from_package_dir(target / "node_modules" / _UPSTREAM_PACKAGE_NAME)
+    if entry is None:
+        raise RuntimeError(f"installed {UPSTREAM_PACKAGE} at {target} has no valid bin entry")
+    return entry
+
+
+async def install_upstream(
+    cache_root: Path,
+    env: Mapping[str, str],
+    stop: asyncio.Event,
+    *,
+    connect_timeout_reader: Callable[[], float],
+) -> Path:
+    """Install the pinned package once into a managed prefix and return its entry JS."""
+    npm_bin = shutil.which("npm", path=env.get("PATH"))
+    if npm_bin is None:
+        raise RuntimeError(f"npm not found on PATH to install {UPSTREAM_PACKAGE}")
+    target = _managed_install_dir(cache_root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.tmp.", dir=target.parent))
+    proc = await asyncio.create_subprocess_exec(
+        npm_bin,
+        "install",
+        "--prefix",
+        str(staging),
+        "--no-save",
+        "--no-audit",
+        "--no-fund",
+        UPSTREAM_PACKAGE,
+        env=dict(env),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stderr = await _wait_for_install(proc, stop, connect_timeout_reader=connect_timeout_reader)
+        return _finalize_install(staging, target, proc.returncode, stderr)
+    except BaseException:
+        await _terminate_proc(proc)
+        raise
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def upstream_server_params(
+    browser_url: str,
+    *,
+    explicit_pages: bool = False,
+    interop: bool = False,
+    entry: Path | None = None,
+    node: str | None = None,
+    env: Mapping[str, str] | None = None,
+    cache_roots: Sequence[Path] | None = None,
 ) -> StdioServerParameters:
+    launch_env = _upstream_env() if env is None else dict(env)
+    flags = _upstream_args(browser_url, explicit_pages=explicit_pages, interop=interop)
+    roots = _npm_cache_roots(launch_env) if cache_roots is None else cache_roots
+    resolved_entry = entry if entry is not None else find_cached_upstream_entry(roots)
+    node_bin = node if node is not None else shutil.which("node", path=launch_env.get("PATH"))
+    if resolved_entry is not None and node_bin is not None:
+        return StdioServerParameters(
+            command=node_bin,
+            args=[str(resolved_entry), *flags],
+            env=launch_env,
+        )
     return StdioServerParameters(
         command="npx",
-        args=[
-            "-y",
-            _UPSTREAM_PACKAGE,
-            "--browserUrl",
-            browser_url,
-            "--allow-unrestricted-paths",
-            *_LEAN_FLAGS,
-            *(["--experimental-page-id-routing"] if explicit_pages else []),
-            *(
-                ["--experimental-interop-tools", "--experimental-structured-content"]
-                if interop
-                else []
-            ),
-        ],
-        env=process_environment(
-            ProcessKind.MCP_CHILD,
-            environ=os.environ,
-            homes=ProcessHomes.from_environment(os.environ, user_home=user_home()),
-            launch_facts={"CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"},
-        ),
+        args=["-y", UPSTREAM_PACKAGE, *flags],
+        env=launch_env,
     )
 
 
@@ -171,19 +355,41 @@ async def create_upstream(
     connect_timeout_reader: Callable[[], float],
     explicit_pages: bool = False,
     interop: bool = False,
+    env: Mapping[str, str] | None = None,
+    cache_roots: Sequence[Path] | None = None,
+    opener: Callable[..., Awaitable[tuple[ClientSession, AsyncExitStack]]] = open_upstream,
 ) -> tuple[ClientSession, AsyncExitStack]:
     """Create a new chrome-devtools-mcp upstream session.
 
     Returns (session, stack) — the caller owns the stack and must close it on
     teardown. The stack owns the subprocess + stdio pipes; when aclosed, the
-    npx child is terminated.
+    upstream node child is terminated.
 
     ``session.initialize()`` is raced against both the configured connect
     timeout and the ``stop`` event: SIGTERM during a hung connect interrupts
     the connect immediately instead of waiting out the full connect timeout.
     """
-    return await open_upstream(
-        upstream_server_params(browser_url, explicit_pages=explicit_pages, interop=interop),
+    launch_env = _upstream_env() if env is None else dict(env)
+    roots = _npm_cache_roots(launch_env) if cache_roots is None else list(cache_roots)
+    entry = find_cached_upstream_entry(roots)
+    if (
+        entry is None
+        and roots
+        and shutil.which("node", path=launch_env.get("PATH")) is not None
+        and shutil.which("npm", path=launch_env.get("PATH")) is not None
+    ):
+        entry = await install_upstream(
+            roots[0], launch_env, stop, connect_timeout_reader=connect_timeout_reader
+        )
+    return await opener(
+        upstream_server_params(
+            browser_url,
+            explicit_pages=explicit_pages,
+            interop=interop,
+            entry=entry,
+            env=launch_env,
+            cache_roots=roots,
+        ),
         stop,
         connect_timeout_reader=connect_timeout_reader,
     )

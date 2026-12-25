@@ -24,4 +24,4 @@ exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.
 
 [roots]
 "mcp_daemon.py" = { kinds = ["argv", "clock", "environ", "home", "platform"], why = "process entry point of the computer-use MCP daemon: parses CLI flags, reads its launch environment, the home, invoking user home, platform capability; builds process clock from SYSTEM_TIMERS" }
-"mcp_wrapper.py" = { kinds = ["argv", "environ", "home"], why = "stdio wrapper parses optional CLI overrides, reads MEIVA_AGENT_ID and MEIVA_COMPUTER_MCP_SOCKET, and falls back to meiva_home()" }
+"mcp_wrapper.py" = { kinds = ["argv", "environ", "home", "pid"], why = "stdio wrapper parses optional CLI overrides, reads MEIVA_AGENT_ID and MEIVA_COMPUTER_MCP_SOCKET, falls back to meiva_home(), and hands stdin/stdout to the bridge" }

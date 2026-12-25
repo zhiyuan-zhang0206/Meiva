@@ -70,9 +70,11 @@ the operating choices below do not redefine either component.
   lighthouse audit or a `wait_for`. Every end logs `daemon exiting: <reason>` and
   emits the `browser_mcp_exit` event (`reason`: `stopped`, `upstream_exited`,
   `probes_unanswered`, `call_timeout_unanswered`); count restarts
-  by reason there, `stopped` being the expected update/stop. The upstream is started with
-  `npx -y chrome-devtools-mcp@<pin>`, which resolves the package over the network when the
-  npm cache lacks it; a start that hangs on the registry ends by the connect timeout.
+  by reason there, `stopped` being the expected update/stop. The upstream resolves the
+  pinned `chrome-devtools-mcp@<pin>` entry JS from the local npm cache (installing it once
+  into `<npm-cache>/meiva-upstream/` when missing) and launches `node <entry.js>` directly
+  so no resident `npm exec` parent process sits in memory; an install that hangs on the
+  registry ends by the connect timeout.
 - **Selected pages survive restarts**: each agent's selected page is saved as a CDP target id
   in `<home>/run/browser-selected-pages.json` whenever it changes (a page the agent
   created, or a tab it merely selected, matched to its target by URL). The agent's first call

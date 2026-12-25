@@ -115,9 +115,32 @@ def _fake_bin(tmp_path: Path, mode: str) -> tuple[Path, Path]:
     bin_dir.mkdir()
     upstream = tmp_path / "fake_upstream.py"
     upstream.write_text(_FAKE_UPSTREAM, encoding="utf-8")
-    npx = bin_dir / "npx"
-    npx.write_text(f'#!/bin/sh\nexec {sys.executable} {upstream} {mode} "$@"\n', encoding="utf-8")
-    npx.chmod(npx.stat().st_mode | stat.S_IXUSR)
+    launcher = f'#!/bin/sh\nexec {sys.executable} {upstream} {mode} "$@"\n'
+    for name in ("npx", "node"):
+        shim = bin_dir / name
+        shim.write_text(launcher, encoding="utf-8")
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+    pkg_dir = (
+        tmp_path
+        / "npm-cache"
+        / "meiva-upstream"
+        / "chrome-devtools-mcp-1.6.0"
+        / "node_modules"
+        / "chrome-devtools-mcp"
+    )
+    entry = pkg_dir / "build" / "src" / "bin" / "chrome-devtools-mcp.js"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text("// fake entry\n", encoding="utf-8")
+    (pkg_dir / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "chrome-devtools-mcp",
+                "version": "1.6.0",
+                "bin": {"chrome-devtools-mcp": "build/src/bin/chrome-devtools-mcp.js"},
+            }
+        ),
+        encoding="utf-8",
+    )
     return bin_dir, upstream
 
 
@@ -127,6 +150,7 @@ def _daemon_env(home: Path, bin_dir: Path, chrome: _ChromeFake, mode: str) -> di
     env.update(
         {
             "MEIVA_HOME": str(home),
+            "NPM_CONFIG_CACHE": str(bin_dir.parent / "npm-cache"),
             "FAKE_UPSTREAM_MODE": mode,
             "PATH": f"{bin_dir}:{env['PATH']}",
         }
@@ -267,7 +291,7 @@ def test_sigterm_normal_connection_closes_everything_except_chrome(
         assert [t["name"] for t in tools] == ["renew_page"]
 
         child_pid = _upstream_child_pid(daemon)
-        assert child_pid, "no upstream child — the fake npx did not spawn"
+        assert child_pid, "no upstream child — the fake node upstream did not spawn"
 
         # meiva:note
         # The daemon does reach Chrome while it serves (the tab-group convergence at

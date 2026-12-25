@@ -21,17 +21,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from mcp import types
-from mcp.server.lowlevel import Server
-from mcp.server.stdio import stdio_server
-
 from base.api_contracts.identity import parse_agent_uuid
-from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
@@ -39,7 +35,6 @@ from base.host.env.agent_env import (
     host_sdk_socket_from,
 )
 from base.host.env.port_table import FIXED_PORTS
-from base.host.net.resilience import retry_asleep
 from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
 from meiva_meta_harness.desktop.mcp_socket_bridge import (
     CONNECT_TIMEOUT_S,
@@ -47,6 +42,7 @@ from meiva_meta_harness.desktop.mcp_socket_bridge import (
     SocketLink,
     dial_unix_socket,
     is_transport_error,
+    serve_stdio,
 )
 
 # meiva:note
@@ -78,7 +74,7 @@ class Link(SocketLink):
 def _connector(
     socket_path: Path,
     *,
-    asleep: Callable[[float], Awaitable[None]] = retry_asleep,
+    asleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> Callable[[], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]:
     async def connect() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         return await dial_unix_socket(
@@ -97,7 +93,7 @@ class ReconnectingSocketLink(ReconnectingLink):
         agent_id: UUID | None = None,
         max_retries: int = 5,
         base_delay: float = 1.0,
-        asleep: Callable[[float], Awaitable[None]] = retry_asleep,
+        asleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         super().__init__(
             _connector(socket_path, asleep=asleep),
@@ -118,29 +114,7 @@ async def _serve(
     link = ReconnectingSocketLink(
         socket_path=socket_path, timeout_reader=timeout_reader, agent_id=agent_id
     )
-
-    async def _list_tools(
-        _ctx: object, _params: types.PaginatedRequestParams | None
-    ) -> types.ListToolsResult:
-        tools = await link.request({"method": "list_tools"})
-        if not is_object_list(tools):
-            raise TypeError(
-                "the chrome daemon answered list_tools with something other than a list"
-            )
-        return types.ListToolsResult(tools=[types.Tool.model_validate(t) for t in tools])
-
-    async def _call_tool(_ctx: object, params: types.CallToolRequestParams) -> types.CallToolResult:
-        result = await link.request(
-            {"method": "call_tool", "tool": params.name, "args": params.arguments or {}}
-        )
-        return types.CallToolResult.model_validate(result)
-
-    server: Server[object] = Server("chrome", on_list_tools=_list_tools, on_call_tool=_call_tool)
-    try:
-        async with stdio_server() as (server_read, server_write):
-            await server.run(server_read, server_write, server.create_initialization_options())
-    finally:
-        link.close()
+    await serve_stdio("chrome", link, stdin=sys.stdin.buffer, stdout=sys.stdout.buffer)
 
 
 @dataclass(frozen=True)
