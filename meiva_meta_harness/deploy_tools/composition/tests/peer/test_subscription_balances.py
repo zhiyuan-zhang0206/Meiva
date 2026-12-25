@@ -465,7 +465,7 @@ async def test_codex_rpc_error_retains_sample_and_cools_down_the_probe(tmp_path:
     [sample] = store.read()
     assert sample.account == subscription_account_key("first@example.com", kind="email")
 
-    now += timedelta(minutes=5)
+    now += timedelta(minutes=30)
     _codex_replies(replies, email="first@example.com", rpc_error=True)
     assert not await store.refresh("codex")
     assert store.read() == (sample,)

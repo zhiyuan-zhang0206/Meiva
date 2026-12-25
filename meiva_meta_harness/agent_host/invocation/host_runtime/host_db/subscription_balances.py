@@ -11,7 +11,7 @@ from base64 import urlsafe_b64decode
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
@@ -19,7 +19,11 @@ from typing import Literal
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.status import (
+    SUBSCRIPTION_LOCAL_RETRY_DELAY,
+    SUBSCRIPTION_MANUAL_REFRESH_COOLDOWN,
     SUBSCRIPTION_PROBE_REFRESH_AGE,
+    SUBSCRIPTION_PROVIDER_COOLDOWN,
+    BalanceRateLimitedError,
     SubscriptionBalance,
     SubscriptionProvider,
     SubscriptionWindow,
@@ -38,9 +42,10 @@ from base.lm.harness.codex.probe import probe_rate_limits
 from base.log import logger
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 
-_FRESHNESS = timedelta(minutes=30)
-_RETRY_DELAY = timedelta(minutes=1)
-_PROVIDER_COOLDOWN = timedelta(minutes=5)
+_FRESHNESS = SUBSCRIPTION_PROBE_REFRESH_AGE
+_RETRY_DELAY = SUBSCRIPTION_LOCAL_RETRY_DELAY
+_PROVIDER_COOLDOWN = SUBSCRIPTION_PROVIDER_COOLDOWN
+_MANUAL_COOLDOWN = SUBSCRIPTION_MANUAL_REFRESH_COOLDOWN
 ANTIGRAVITY_CLI_TIMEOUT_S = 15.0
 _CODEX_RPC_TIMEOUT_S = 10.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -64,8 +69,17 @@ _OPENAI_AUTH_CLAIM = "https://api.openai.com/auth"
 class _ProbeState:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     retry_at: datetime | None = None
+    cooldown_kind: Literal["provider", "local"] | None = None
+    last_probe_at: datetime | None = None
     # When the Claude login was last confirmed.
     checked_at: datetime | None = None
+
+
+def _manual_cooldown_active(
+    now: datetime, last_probe_at: datetime | None, fallback_at: datetime | None
+) -> bool:
+    anchor = last_probe_at if last_probe_at is not None else fallback_at
+    return anchor is not None and now - anchor < _MANUAL_COOLDOWN
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,21 +205,37 @@ class LocalSubscriptionBalances:
             allow_provider_identity=True,
         ).account
 
-    async def refresh(self, provider: SubscriptionProvider) -> bool:
+    async def refresh(self, provider: SubscriptionProvider, *, force: bool = False) -> bool:
         """Bring the stored reading of this Host's `provider` login up to date.
 
-        True when it is: a reading younger than five minutes is kept as it is. A caller that
-        arrives during a probe waits for it instead of starting another."""
+        Returns `True` when the reading is current or updated, and `False` on failure or cooldown.
+        """
+        try:
+            return await self.refresh_checked(provider, force=force)
+        except BalanceRateLimitedError:
+            return False
+
+    async def refresh_checked(self, provider: SubscriptionProvider, *, force: bool = False) -> bool:
+        """Bring the stored reading of this Host's `provider` login up to date.
+
+        A reading younger than `SUBSCRIPTION_PROBE_REFRESH_AGE` is kept unless `force` is set and
+        the manual refresh cooldown has elapsed. Raises `BalanceRateLimitedError` when an upstream
+        provider error or provider cooldown blocks probing, so callers do not fan out to peers sharing
+        the same login. A caller that arrives during a probe waits for it instead of starting
+        another."""
         match provider:
             case "antigravity" if self.antigravity is not None:
-                return await self._refresh_once(self._agy_probe, self._refresh_antigravity)
+                return await self._refresh_once(
+                    self._agy_probe, partial(self._refresh_antigravity, force=force)
+                )
             case "codex" if self.codex is not None:
                 return await self._refresh_once(
-                    self._codex_probe, partial(self._refresh_codex, *self.codex)
+                    self._codex_probe, partial(self._refresh_codex, *self.codex, force=force)
                 )
             case "claude" if self.claude is not None:
                 return await self._refresh_once(
-                    self._claude_probe, partial(self._refresh_claude_login, *self.claude)
+                    self._claude_probe,
+                    partial(self._refresh_claude_login, *self.claude, force=force),
                 )
             case _:
                 return False
@@ -214,14 +244,25 @@ class LocalSubscriptionBalances:
         self, state: _ProbeState, refresh: Callable[[], Awaitable[bool]]
     ) -> bool:
         async with state.lock:
-            if state.retry_at is not None and self.clock() < state.retry_at:
+            now = self.clock()
+            if state.retry_at is not None and now < state.retry_at:
+                if state.cooldown_kind == "provider":
+                    raise BalanceRateLimitedError("subscription balance probe is cooling down")
                 return False
             state.retry_at = None
+            state.cooldown_kind = None
             try:
                 return await refresh()
+            except BalanceRateLimitedError:
+                state.cooldown_kind = "provider"
+                raise
             except JsonRpcError as error:
                 state.retry_at = self.clock() + _PROVIDER_COOLDOWN
+                state.cooldown_kind = "provider"
                 logger.warning("Codex balance probe returned RPC error {}", error.code)
+                raise BalanceRateLimitedError(
+                    f"Codex balance probe returned RPC error {error.code}"
+                ) from error
             except (
                 OSError,
                 SQLiteError,
@@ -230,10 +271,25 @@ class LocalSubscriptionBalances:
                 WriteConnectionRejectedError,
             ) as error:
                 state.retry_at = self.clock() + _RETRY_DELAY
+                state.cooldown_kind = "local"
                 logger.warning("Unable to refresh subscription balance ({})", type(error).__name__)
         return False
 
-    async def _refresh_antigravity(self) -> bool:
+    def _should_skip_recent(
+        self,
+        state: _ProbeState,
+        reading: SubscriptionBalance,
+        now: datetime,
+        *,
+        force: bool,
+    ) -> bool:
+        if not reading.is_recent_at(now):
+            return False
+        if not force:
+            return True
+        return _manual_cooldown_active(now, state.last_probe_at, reading.observed_at)
+
+    async def _refresh_antigravity(self, *, force: bool = False) -> bool:
         now = self.clock()
         stored = await asyncio.to_thread(self.read_stored)
         reading = self._cached_reading(
@@ -243,27 +299,46 @@ class LocalSubscriptionBalances:
             now,
             allow_provider_identity=True,
         )
-        if reading.is_recent_at(now):
+        if self._should_skip_recent(self._agy_probe, reading, now, force=force):
             return True
-        windows, detected_account = await asyncio.to_thread(self._probe_antigravity_cli)
+        self._agy_probe.last_probe_at = now
+        windows, detected_account, failure_kind = await asyncio.to_thread(
+            self._probe_antigravity_cli
+        )
         if not windows:
+            if failure_kind == "local":
+                self._agy_probe.retry_at = self.clock() + _RETRY_DELAY
+                self._agy_probe.cooldown_kind = "local"
+                return False
             self._agy_probe.retry_at = self.clock() + _PROVIDER_COOLDOWN
-            return False
+            self._agy_probe.cooldown_kind = "provider"
+            raise BalanceRateLimitedError("Antigravity balance probe failed")
         account = detected_account or self._fallback_account("antigravity")
         _ = await asyncio.to_thread(self._select_account, "antigravity", account)
         return await self._store_probe("antigravity", account, windows, self._agy_probe)
 
-    async def _refresh_codex(self, executable: Path, user_home: Path) -> bool:
+    async def _refresh_codex(
+        self, executable: Path, user_home: Path, *, force: bool = False
+    ) -> bool:
+        now = self.clock()
+        auth = await asyncio.to_thread(read_codex_auth_identity, user_home / ".codex")
+        if auth is not None:
+            stored = await asyncio.to_thread(self.read_stored)
+            account = subscription_account_key(auth.user_id, kind="user")
+            reading = self._cached_reading("codex", account, stored, now)
+            if self._should_skip_recent(self._codex_probe, reading, now, force=force):
+                return True
+        self._codex_probe.last_probe_at = now
         recent = False
 
         async def select_account(payload: dict[str, object]) -> str | None:
             nonlocal recent
-            auth = await asyncio.to_thread(read_codex_auth_identity, user_home / ".codex")
-            account = _codex_account(payload, self._fallback_account("codex"), auth)
+            current_auth = await asyncio.to_thread(read_codex_auth_identity, user_home / ".codex")
+            account = _codex_account(payload, self._fallback_account("codex"), current_auth)
             reading = await asyncio.to_thread(self._select_account, "codex", account)
             if reading is None:
                 return None
-            recent = reading.is_recent_at(self.clock())
+            recent = self._should_skip_recent(self._codex_probe, reading, self.clock(), force=force)
             return None if recent else reading.account
 
         result = await probe_rate_limits(
@@ -279,22 +354,34 @@ class LocalSubscriptionBalances:
         windows = parse_codex_rate_limits_json(payload)
         return await self._store_probe("codex", account, windows, self._codex_probe)
 
-    async def _refresh_claude_login(self, executable: Path, user_home: Path) -> bool:
+    async def _refresh_claude_login(
+        self, executable: Path, user_home: Path, *, force: bool = False
+    ) -> bool:
         # Claude Code has no usage endpoint; its windows arrive with ordinary turns. This check
         # keeps the stored sample tied to the login the CLI reports now, so a signed-out or
         # switched Host stops serving an old account's reading.
+        now = self.clock()
         checked = self._claude_probe.checked_at
-        if checked is not None and self.clock() - checked < SUBSCRIPTION_PROBE_REFRESH_AGE:
+        if (
+            checked is not None
+            and now - checked < SUBSCRIPTION_PROBE_REFRESH_AGE
+            and (
+                not force or _manual_cooldown_active(now, self._claude_probe.last_probe_at, checked)
+            )
+        ):
             return True
+        self._claude_probe.last_probe_at = now
         login = await asyncio.to_thread(
             cli_login,
             Harness.CLAUDE_CODE,
             str(executable),
             environment=self._probe_environment(Harness.CLAUDE_CODE, user_home),
-            now=self.clock(),
+            now=now,
         )
         if login.signed_in is None or (login.signed_in and login.account_email is None):
-            return False
+            self._claude_probe.retry_at = self.clock() + _PROVIDER_COOLDOWN
+            self._claude_probe.cooldown_kind = "provider"
+            raise BalanceRateLimitedError("Claude login status could not be confirmed")
         account = (
             None
             if login.account_email is None
@@ -318,7 +405,8 @@ class LocalSubscriptionBalances:
         now = self.clock()
         if not windows:
             state.retry_at = now + _PROVIDER_COOLDOWN
-            return False
+            state.cooldown_kind = "provider"
+            raise BalanceRateLimitedError(f"{provider} balance probe returned no usable windows")
         persisted = await asyncio.to_thread(
             self.persist,
             SubscriptionBalance(
@@ -332,6 +420,7 @@ class LocalSubscriptionBalances:
         )
         if not persisted:
             state.retry_at = now + _RETRY_DELAY
+            state.cooldown_kind = "local"
         return persisted
 
     def _probe_environment(self, harness: Harness, user_home: Path) -> dict[str, str]:
@@ -341,9 +430,11 @@ class LocalSubscriptionBalances:
             homes=ProcessHomes.from_environment(self.environ, user_home=user_home),
         )
 
-    def _probe_antigravity_cli(self) -> tuple[tuple[SubscriptionWindow, ...], str | None]:
+    def _probe_antigravity_cli(
+        self,
+    ) -> tuple[tuple[SubscriptionWindow, ...], str | None, Literal["local", "provider"] | None]:
         if self.antigravity is None:
-            return (), None
+            return (), None, "local"
         executable, user_home = self.antigravity
         log_context = (
             nullcontext(None)
@@ -365,21 +456,24 @@ class LocalSubscriptionBalances:
                     logger.warning(
                         "Antigravity balance probe exited with status {}", proc.returncode
                     )
-                    return (), None
+                    return (), None, "provider"
                 windows = parse_antigravity_usage_json(proc.stdout)
                 if not windows:
                     logger.warning("Antigravity balance probe returned no usable quota windows")
-                    return (), None
+                    return (), None, "provider"
                 account = None if log_file is None else _read_antigravity_log_account(log_file)
-                return windows, account
+                return windows, account, None
         except subprocess.TimeoutExpired:
             logger.warning(
                 "Antigravity balance probe timed out after {:.1f}s", ANTIGRAVITY_CLI_TIMEOUT_S
             )
-            return (), None
+            return (), None, "provider"
+        except (FileNotFoundError, PermissionError) as error:
+            logger.warning("Antigravity balance probe unavailable ({})", type(error).__name__)
+            return (), None, "local"
         except (OSError, subprocess.SubprocessError) as error:
             logger.warning("Antigravity balance probe failed ({})", type(error).__name__)
-            return (), None
+            return (), None, "provider"
 
     async def observe_claude(self, event: RateLimitObserved) -> None:
         try:

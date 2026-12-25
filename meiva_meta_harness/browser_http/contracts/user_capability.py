@@ -51,4 +51,5 @@ type HostLocalAction = Literal[
     "host-schedules/logs",
     "usage",
     "balances",
+    "balances/refresh",
 ]

@@ -102,7 +102,7 @@ describe("QueryClient defaults", () => {
     expect(retry(0, new ApiError(404, "not found"))).toBe(false);
     expect(retry(0, new ApiError(422, "unprocessable"))).toBe(false);
     expect(retry(0, new ApiError(408, "timeout"))).toBe(true);
-    expect(retry(0, new ApiError(429, "rate limited"))).toBe(true);
+    expect(retry(0, new ApiError(429, "rate limited"))).toBe(false);
     expect(retry(0, new ApiError(503, "unavailable"))).toBe(true);
     expect(retry(1, new TypeError("Failed to fetch"))).toBe(true);
     expect(retry(2, new TypeError("Failed to fetch"))).toBe(false);
@@ -110,6 +110,21 @@ describe("QueryClient defaults", () => {
     expect(retryDelay(0)).toBe(1_000);
     expect(retryDelay(1)).toBe(2_000);
     expect(retryDelay(6)).toBe(8_000);
+  });
+
+  it("never retries a 429 error through QueryClient", async () => {
+    const queryFn = vi.fn().mockRejectedValue(new ApiError(429, "rate limited"));
+    render(
+      <QueryClientProvider client={testQueryClient()}>
+        <QueryProbe queryFn={queryFn} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(queryFn).toHaveBeenCalledTimes(1);
   });
 });
 

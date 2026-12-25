@@ -1,7 +1,8 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RotateCw } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import { SUBSCRIPTION_ACCOUNT_KEY_PREFIXES } from "@/lib/contracts/constants-generated";
@@ -207,8 +208,19 @@ export function SubscriptionBalances({ now }: { now: Date }) {
     refetchOnWindowFocus: "always",
     retry: false,
   });
-  // A read answers with what the Hosts have stored and has one of them look again; the Host that
-  // stores a new reading says so.
+  const refreshInFlightRef = useRef(false);
+  const refresh = useMutation({
+    mutationFn: () => api.nodeStatus.refreshBalances(),
+    retry: false,
+    onSuccess: (data) => {
+      queryClient.setQueryData(QUERY_KEY, data);
+    },
+    onSettled: () => {
+      refreshInFlightRef.current = false;
+    },
+  });
+  // A read answers with what the Hosts have stored and only refreshes accounts older than the
+  // cache window; explicit refresh still honors backend singleflight and cooldown protection.
   useEffect(() => {
     if (!visible) return;
     const held = api.liveChat.followList({
@@ -229,7 +241,23 @@ export function SubscriptionBalances({ now }: { now: Date }) {
         <span className="text-[10px] font-medium tracking-wide text-muted-foreground">
           Balances
         </span>
-        {query.isLoading ? <Spinner className="size-3" label={STATUS_PANEL_UPDATING} /> : null}
+        <div className={cn("items-center gap-1.5", FLEX)}>
+          {query.isLoading ? <Spinner className="size-3" label={STATUS_PANEL_UPDATING} /> : null}
+          <button
+            type="button"
+            onClick={() => {
+              if (query.isLoading || refresh.isPending || refreshInFlightRef.current) return;
+              refreshInFlightRef.current = true;
+              refresh.mutate();
+            }}
+            disabled={query.isLoading || refresh.isPending}
+            aria-label="Refresh balances"
+            title="Refresh balances"
+            className="rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground disabled:opacity-50"
+          >
+            <RotateCw className={cn("size-3", refresh.isPending && "animate-spin")} aria-hidden />
+          </button>
+        </div>
       </div>
       {!query.isLoading && cards.length === 0 ? (
         <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">Subscription balances are unavailable.</p>

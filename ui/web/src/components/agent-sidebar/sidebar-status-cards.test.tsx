@@ -192,6 +192,95 @@ describe("subscription pacing meters", () => {
   });
 });
 
+describe("anti-429 balance panel guards", () => {
+  it("never auto-triggers manual refresh across repeated panel opens and guards manual clicks", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const firstEntry: LiveSubscriptionBalances["entries"][number] = {
+      node: "host-a",
+      account: "managed",
+      provider: "codex",
+      observed_at: stamp(-5),
+      expires_at: stamp(25),
+      windows: [
+        {
+          group: "default",
+          name: "primary",
+          duration_minutes: 300,
+          remaining_percent: 80,
+          resets_at: stamp(60),
+        },
+      ],
+    };
+    const initial: LiveSubscriptionBalances = {
+      observed_at: now.toISOString(),
+      unavailable_hosts: [],
+      entries: [firstEntry],
+    };
+    const updated: LiveSubscriptionBalances = {
+      ...initial,
+      entries: [
+        {
+          ...firstEntry,
+          observed_at: now.toISOString(),
+          expires_at: stamp(30),
+          windows: [
+            {
+              group: "default",
+              name: "primary",
+              duration_minutes: 300,
+              remaining_percent: 55,
+              resets_at: stamp(60),
+            },
+          ],
+        },
+      ],
+    };
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue(initial);
+    let resolveRefresh!: (value: LiveSubscriptionBalances) => void;
+    const refreshBalances = vi.fn<() => Promise<LiveSubscriptionBalances>>(
+      () => new Promise((resolve) => { resolveRefresh = resolve; }),
+    );
+    const api = {
+      ...transport,
+      nodeStatus: { ...transport.nodeStatus, balances, refreshBalances },
+    };
+
+    for (let i = 0; i < 3; i += 1) {
+      wrap(
+        <ApiProvider api={api}>
+          <WallClockProvider wallNow={() => now.getTime()}>
+            <AgentSidebar {...handlers} />
+          </WallClockProvider>
+        </ApiProvider>,
+      );
+      openStatus();
+      await screen.findByText(/80% remaining/);
+      cleanup();
+    }
+    expect(refreshBalances).not.toHaveBeenCalled();
+
+    wrap(
+      <ApiProvider api={api}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    openStatus();
+    await screen.findByText(/80% remaining/);
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh balances" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(button.disabled).toBe(true));
+    expect(refreshBalances).toHaveBeenCalledTimes(1);
+
+    resolveRefresh(updated);
+    expect(await screen.findByText(/55% remaining/)).toBeTruthy();
+    await waitFor(() => expect(button.disabled).toBe(false));
+  });
+});
+
 describe("release differences", () => {
   it("names each Host's release only when they differ", async () => {
     const show = (other: string) => wrap(

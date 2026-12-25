@@ -179,7 +179,7 @@ async def test_antigravity_auth_id_collapses_four_hosts_and_overrides_stale_alia
     assert merged.entries[0].node == "main-mini"
     assert merged.entries[0].account == expected
 
-    later = now + timedelta(minutes=5)
+    later = now + timedelta(minutes=30)
     switched_email = "second@example.com"
     switched_key = subscription_account_key(switched_email, kind="email")
     air_home = tmp_path / "laptop-air"
@@ -235,7 +235,7 @@ async def test_antigravity_deferral_reprobes_after_freshness_to_detect_local_swi
     assert len(calls.read_text(encoding="utf-8")) == 1
 
     _ = email_file.write_text(_agy_log_line(second_email), encoding="utf-8")
-    now += timedelta(minutes=10)
+    now += timedelta(minutes=30)
     assert await store.refresh("antigravity")
     assert len(calls.read_text(encoding="utf-8")) == 2
     assert store.read()[0].account == second_key
@@ -259,13 +259,13 @@ async def test_antigravity_unreadable_or_missing_auth_log_fails_closed(tmp_path:
     assert store.read()[0].account == subscription_account_key("user@example.com", kind="email")
 
     _ = email_file.write_text("corrupt log without email\n", encoding="utf-8")
-    now += timedelta(minutes=5)
+    now += timedelta(minutes=30)
     assert await store.refresh("antigravity")
     [fallback] = store.read()
     assert fallback.account == subscription_account_key("main-mini", kind="host")
 
     _ = email_file.write_text("", encoding="utf-8")
-    now += timedelta(minutes=5)
+    now += timedelta(minutes=30)
     aliased_store = _local_balances(
         host_home,
         "main-mini",

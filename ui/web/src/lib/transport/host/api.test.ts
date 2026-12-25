@@ -43,9 +43,11 @@ describe("Node Status adapter", () => {
     await api.login("fixture");
     await expect(api.nodeStatus.usage(0)).resolves.toEqual(usage);
     await expect(api.nodeStatus.balances()).resolves.toEqual(balances);
-    expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
-      ["/api/status/usage?hours=0", nodeBrowserOrigin()],
-      ["/api/status/balances", nodeBrowserOrigin()],
+    await expect(api.nodeStatus.refreshBalances()).resolves.toEqual(balances);
+    expect(fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
+      ["/api/status/usage?hours=0", "GET", nodeBrowserOrigin()],
+      ["/api/status/balances", "GET", nodeBrowserOrigin()],
+      ["/api/status/balances/refresh", "POST", nodeBrowserOrigin()],
     ]);
   });
 

@@ -88,6 +88,7 @@ export const NOTIFICATIONS = "/api/notifications";
 export const ATTENTION_FOCUS = "/api/attention/focus";
 export const STATUS_USAGE = "/api/status/usage";
 export const STATUS_BALANCES = "/api/status/balances";
+export const STATUS_BALANCES_REFRESH = "/api/status/balances/refresh";
 export const SCHEDULES = "/api/schedules";
 export const SCHEDULES_ITEM = "/api/schedules/item";
 export const SCHEDULES_START = "/api/schedules/start";

@@ -8,6 +8,7 @@ import {
   NOTIFICATIONS,
   SCHEDULES as SCHEDULES_API,
   STATUS_BALANCES,
+  STATUS_BALANCES_REFRESH,
   STATUS_USAGE,
 } from "@/lib/contracts/constants-generated";
 import type {
@@ -121,6 +122,7 @@ export interface AgentCreationClient {
 export interface NodeStatusClient {
   usage(hours: LiveHostUsage["window_hours"], signal?: AbortSignal): Promise<LiveHostUsage>;
   balances(signal?: AbortSignal): Promise<LiveSubscriptionBalances>;
+  refreshBalances(signal?: AbortSignal): Promise<LiveSubscriptionBalances>;
 }
 
 // meiva:note
@@ -242,6 +244,9 @@ export function createHostApi(
       },
       async balances(signal) {
         return readNodeBalances(await requestLive(STATUS_BALANCES, signal));
+      },
+      async refreshBalances(signal) {
+        return readNodeBalances(await requestLive(STATUS_BALANCES_REFRESH, signal, {}));
       },
     },
     async recordAttentionFocus(body, options) {

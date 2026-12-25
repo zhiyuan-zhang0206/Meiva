@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -317,3 +317,58 @@ async def test_meiva_create_options_fail_closed_without_a_readable_catalog(
 
     disabled = await _meiva_catalogue(broken_home, script="exit 3").inspect_all(birth_enabled=False)
     assert {row.reason for row in disabled} == {CREATION_DISABLED}
+
+
+async def test_catalogue_caches_for_15_minutes_and_refusal_hints_skip_cold_probes(
+    tmp_path: Path,
+) -> None:
+    frame = tmp_path / "catalog.jsonl"
+    _ = frame.write_bytes(dump_frame(_meiva_catalog()))
+    meiva_calls = tmp_path / "meiva-calls"
+    agy_calls = tmp_path / "agy-calls"
+    meiva_bin = tmp_path / "meiva-harness"
+    _ = meiva_bin.write_text(
+        f"#!/bin/sh\necho x >> '{meiva_calls}'\ncat >/dev/null\ncat '{frame}'\n",
+        encoding="utf-8",
+    )
+    meiva_bin.chmod(0o755)
+    agy_bin = tmp_path / "agy"
+    _ = agy_bin.write_text(
+        f"#!/bin/sh\necho x >> '{agy_calls}'\necho 'gemini-3.1-pro-high  Gemini fixture'\n",
+        encoding="utf-8",
+    )
+    agy_bin.chmod(0o755)
+    key = tmp_path / "credentials.txt"
+    _ = key.write_text("ANTHROPIC_API_KEY=fixture\n", encoding="utf-8")
+    key.chmod(0o600)
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    catalogue = HarnessRestartCatalogue(
+        HostConfig(
+            node="mini",
+            cluster="fixture",
+            port=1,
+            meiva_harness_executable=meiva_bin,
+            antigravity=agy_bin,
+            credentials_file=Path(key.name),
+        ),
+        tmp_path,
+        host_home=tmp_path,
+        meiva_home=tmp_path,
+        environ={},
+        meiva_harness_environ={"PATH": "/usr/bin:/bin"},
+        clock=lambda: now,
+        uid=os.geteuid(),
+    )
+
+    _ = await catalogue.inspect(Harness.MEIVA)
+    now += timedelta(minutes=14, seconds=59)
+    _ = await catalogue.inspect(Harness.MEIVA)
+    assert len(meiva_calls.read_text(encoding="utf-8").splitlines()) == 1
+
+    with pytest.raises(ValueError, match=r"does not offer model 'gemini-3\.1-pro'"):
+        _ = await catalogue.check_model(Harness.MEIVA, "gemini-3.1-pro", None)
+    assert not agy_calls.exists()
+
+    now += timedelta(seconds=1)
+    _ = await catalogue.inspect(Harness.MEIVA)
+    assert len(meiva_calls.read_text(encoding="utf-8").splitlines()) == 2

@@ -194,7 +194,7 @@ def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[
     raise ValueError(f"Unknown target machine: {raw!r}")
 
 
-_RESTART_CATALOGUE_TTL = timedelta(minutes=1)
+_RESTART_CATALOGUE_TTL = timedelta(minutes=15)
 _MEIVA_CATALOG_TIMEOUT_S = 15
 
 
@@ -360,19 +360,20 @@ class HarnessRestartCatalogue:
 
     async def _offered_reading(self, harness: Harness) -> _Reading:
         reading = await self._reading(harness)
-        option = reading.option
         # External CLIs own their login; only the Meiva Harness uses the host's credentials.
-        if harness is not Harness.MEIVA or not option.launchable:
+        if harness is not Harness.MEIVA or not reading.option.launchable:
             return reading
+        return await asyncio.to_thread(self._with_host_credentials, reading)
+
+    def _with_host_credentials(self, reading: _Reading) -> _Reading:
+        option = reading.option
         try:
             # Read the file each time: a session does too, and it may have changed since the host
             # started.
-            held = await asyncio.to_thread(
-                read_host_credentials, self.host_home, self.config.credentials_file, uid=self.uid
-            )
+            held = read_host_credentials(self.host_home, self.config.credentials_file, uid=self.uid)
         except (OSError, ValueError) as exc:
             _log.warning("Host credentials could not be read: %s", exc)
-            return _refused(harness, f"Credentials could not be read: {exc}", unread=True)
+            return _refused(option.harness, f"Credentials could not be read: {exc}", unread=True)
 
         def missing(model: str) -> str | None:
             needed = self._model_credentials.get(model)
@@ -423,12 +424,20 @@ class HarnessRestartCatalogue:
         return canonical, effort
 
     async def _other_harness_hint(self, refused: Harness, model: str) -> str:
-        options = await self.inspect_all(birth_enabled=True)
-        offering = [
-            option.harness.value
-            for option in options
-            if option.harness is not refused and model in _usable_models(option)
-        ]
+        # Only inspect fresh cached catalogues so a rejected model never triggers cold CLI probes.
+        now = self.clock()
+        offering: list[str] = []
+        for harness in Harness:
+            if harness is refused:
+                continue
+            cached = self._cache.get(harness)
+            if cached is None or now - cached[0] >= _RESTART_CATALOGUE_TTL:
+                continue
+            reading = cached[1]
+            if harness is Harness.MEIVA and reading.option.launchable:
+                reading = await asyncio.to_thread(self._with_host_credentials, reading)
+            if model in _usable_models(reading.option):
+                offering.append(harness.value)
         if not offering:
             return ""
         return f" {model} runs on {' or '.join(offering)}: name that harness to use it."

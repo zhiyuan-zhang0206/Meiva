@@ -10,6 +10,7 @@ from base.api_contracts.host.status import (
 )
 from meiva_meta_harness.browser_http.contracts.routes import (
     STATUS_BALANCES,
+    STATUS_BALANCES_REFRESH,
     STATUS_USAGE,
 )
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
@@ -55,6 +56,21 @@ def live_node_status_router(
         if request.query_params:
             raise HTTPException(400, "Subscription balances take no parameters", headers=_NO_CACHE)
         reply = await call_host("balances", {})
+        if reply.status_code != 200:
+            raise HTTPException(503, "Subscription balances are unavailable", headers=_NO_CACHE)
+        try:
+            result = LiveSubscriptionBalances.model_validate_json(bytes(reply.body))
+        except ValueError:
+            raise HTTPException(
+                503, "Subscription balances are unavailable", headers=_NO_CACHE
+            ) from None
+        return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
+
+    @router.post(STATUS_BALANCES_REFRESH)
+    async def balances_refresh(request: Request) -> Response:
+        if request.query_params:
+            raise HTTPException(400, "Subscription balances take no parameters", headers=_NO_CACHE)
+        reply = await call_host("balances/refresh", {})
         if reply.status_code != 200:
             raise HTTPException(503, "Subscription balances are unavailable", headers=_NO_CACHE)
         try:
