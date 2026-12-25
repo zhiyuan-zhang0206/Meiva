@@ -12,6 +12,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
+from base.api_contracts.host.host_capability_wire import SDK_SLOW_TIMEOUT_SECONDS
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
@@ -88,7 +89,7 @@ async def _request(process: asyncio.subprocess.Process, action: bytes) -> str:
     assert process.stdin is not None and process.stdout is not None
     process.stdin.write(action + b"\n")
     await process.stdin.drain()
-    line = await asyncio.wait_for(process.stdout.readline(), 8)
+    line = await asyncio.wait_for(process.stdout.readline(), SDK_SLOW_TIMEOUT_SECONDS)
     return line.decode().strip()
 
 

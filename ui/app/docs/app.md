@@ -33,7 +33,7 @@ it white on dark menu bars and dark on light menu bars. Other desktop platforms
 keep the transparent `src-tauri/icons/*.png` monogram, while Android launcher
 icons live in `android/res/` and are installed by `android/apply_overlay.py`.
 System notifications on macOS go through
-`src-tauri/src/macos_notify.rs` (`UNUserNotificationCenter`; see
+`src-tauri/src/notify/macos.rs` (`UNUserNotificationCenter`; see
 [notifications](notifications.md)). Auto-login reads the host's unified
 `<host_home>/meiva.token`, performs the
 login outside web content, and reloads after its native cookie store

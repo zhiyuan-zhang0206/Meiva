@@ -9,7 +9,7 @@ the `android-latest.json` update manifest), `dump_capability_reference.py`
 
 `build_android_release.py` also owns the shared Android update-manifest fixture
 `tests/fixtures/android_update_manifest.json`, which pins the Rust updater's
-reader (`ui/app/src-tauri/src/update.rs`) to the produced shape and rejection
+reader (`ui/app/src-tauri/src/update/mod.rs`) to the produced shape and rejection
 rules.
 
 Build signed macOS updater manifests in the locked Python environment

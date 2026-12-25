@@ -236,7 +236,11 @@ async def test_compact_with_non_end_turn_stop_reason_raises(tmp_path: Path) -> N
 
 
 async def test_cancelled_compact_clears_pending_operation(tmp_path: Path) -> None:
-    harness = await start(tmp_path, extra_args=("--test-compact-no-checkpoint",))
+    harness = await start(
+        tmp_path,
+        extra_args=("--test-compact-no-checkpoint",),
+        compact_boundary_seconds=5.0,
+    )
     try:
         task = asyncio.create_task(harness.session.compact())
         await harness.wait_for_method("session/prompt")

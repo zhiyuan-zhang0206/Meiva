@@ -23,6 +23,7 @@ from base.api_contracts.host.agent_roster import (
     encode_directory_cursor,
 )
 from base.api_contracts.host.host_capability_wire import (
+    SDK_SLOW_TIMEOUT_SECONDS,
     ClaimAlias,
     CreateSchedule,
     ManageSchedule,
@@ -180,7 +181,7 @@ async def _request(process: asyncio.subprocess.Process, action: bytes) -> str:
     assert process.stdin is not None and process.stdout is not None
     process.stdin.write(action + b"\n")
     await process.stdin.drain()
-    line = await asyncio.wait_for(process.stdout.readline(), 8)
+    line = await asyncio.wait_for(process.stdout.readline(), SDK_SLOW_TIMEOUT_SECONDS)
     return line.decode().strip()
 
 

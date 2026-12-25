@@ -5,14 +5,14 @@ non-credential configuration. `entryUrl` names the single origin (default
 `http://127.0.0.1:8290` from the host deploy owner's default web server port) that
 serves the console, authentication, API, and SSE. `backupUrls` lists the
 addresses to try when it does not answer.
-`endpoint_candidates.rs` orders those routes: local loopback (desktop only), then
+`origins/endpoint_candidates.rs` orders those routes: local loopback (desktop only), then
 the backup addresses as the user listed them. The app has no built-in remote
 address, and the console page never receives the list. The first candidate whose `/login` answers with a 2xx itself wins. A
 redirect counts as unavailable. The deployment facts
 (default web server port and default entry) and the address
 normalization cases come from the shared fixture
 `meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json`, owned by the
-host deploy owner and embedded by `src-tauri/src/app_origins.rs`. The app chooses when it
+host deploy owner and embedded by `src-tauri/src/origins/app_origins.rs`. The app chooses when it
 connects: at launch, on Retry and after a settings change. When the configured entry
 does not answer it probes the other candidates in order and opens the first healthy one.
 Nothing watches the entry afterwards; a console that loses its Host says so and reconnects
@@ -102,10 +102,10 @@ or Rust source through checked-in fixtures:
 
 - `meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json` — default
   browser port, default entry and address normalization cases from
-  the host deploy owner; consumed by `urls.rs`, `settings.rs`,
-  `endpoint_candidates.rs` and the onboarding page rule.
+  the host deploy owner; consumed by `origins/mod.rs`, `settings.rs`,
+  `origins/endpoint_candidates.rs` and the onboarding page rule.
 - `scripts/codegen/tests/fixtures/android_update_manifest.json` — producer and
-  rejection cases from `build_android_release.py`; consumed by `update.rs`.
+  rejection cases from `build_android_release.py`; consumed by `update/mod.rs`.
 - `meiva_meta_harness/host/tests/fixtures/release_record_cases.json` — release
   record cases from `loaded_commit.ReleaseRecord`; consumed by the stdlib-only
   `meiva_meta_harness/entrypoints/web_entry.py` reader.
