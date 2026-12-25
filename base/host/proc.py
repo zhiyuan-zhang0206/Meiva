@@ -263,6 +263,7 @@ def run_bounded(
     capture_output: bool = False,
     input: bytes | str | None = None,
     text: Literal[True],
+    on_spawn: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     on_stop: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     **popen_kwargs: Unpack[PopenOptions],
 ) -> subprocess.CompletedProcess[str]: ...
@@ -276,6 +277,7 @@ def run_bounded(
     capture_output: bool = False,
     input: bytes | str | None = None,
     text: Literal[False] | None = None,
+    on_spawn: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     on_stop: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     **popen_kwargs: Unpack[PopenOptions],
 ) -> subprocess.CompletedProcess[bytes]: ...
@@ -311,6 +313,7 @@ def run_bounded(
     capture_output: bool = False,
     input: bytes | str | None = None,
     text: bool | None = None,
+    on_spawn: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     on_stop: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     **popen_kwargs: Unpack[PopenOptions],
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
@@ -318,6 +321,8 @@ def run_bounded(
         popen_kwargs, text=text, capture_output=capture_output, has_input=input is not None
     )
     proc = subprocess.Popen(argv, text=text, **options)  # noqa: S603
+    if on_spawn is not None:
+        on_spawn(proc)
     communicate = _erased(proc.communicate)
     try:
         communicated = (

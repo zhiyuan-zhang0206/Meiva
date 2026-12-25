@@ -7,6 +7,7 @@ import pytest
 from base.host.env.process_lifecycle import (
     EXTERNAL_HARNESSES,
     PROCESS_LIFECYCLES,
+    WORKLOAD_NICE,
     Group,
     Lifecycle,
     ProcessKind,
@@ -122,3 +123,27 @@ def test_unit_lifecycle_yields_canonical_plist_values() -> None:
             )
     with pytest.raises(ValueError, match="requires an external harness"):
         _ = unit_lifecycle(ProcessKind.EXTERNAL_CLI)
+
+
+def test_nice_policy_covers_only_agent_workload_kinds() -> None:
+    assert WORKLOAD_NICE == 10
+    workload_keys: set[tuple[ProcessKind, str | None]] = {
+        (ProcessKind.MEIVA_HARNESS, None),
+        (ProcessKind.EXEC_CHILD, None),
+        (ProcessKind.SCHEDULE, None),
+        (ProcessKind.SCHEDULE_JOB, None),
+        (ProcessKind.SHELL_COMMAND, None),
+        *((ProcessKind.EXTERNAL_CLI, harness) for harness in EXTERNAL_HARNESSES),
+    }
+    for kind, variant, plan in _all_plans():
+        if (kind, variant) in workload_keys:
+            assert plan.nice == WORKLOAD_NICE, (kind, variant)
+        else:
+            assert plan.nice is None, (kind, variant)
+    for bad in (-1, 20, True, 10.0, "10"):
+        with pytest.raises(ValueError, match="nice must be None or an integer"):
+            _ = Lifecycle(
+                group=Group.OWN_SESSION,
+                stop=lifecycle_for(ProcessKind.TOOL).stop,
+                nice=bad,  # type: ignore[arg-type]
+            )

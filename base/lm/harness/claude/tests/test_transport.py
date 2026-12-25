@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import psutil
 import pytest
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.transport import ClaudeSubprocessTransport
 
@@ -126,10 +128,15 @@ async def test_oversized_frame_fails_closed(tmp_path: Path) -> None:
 
 
 async def test_close_stops_process_tree(tmp_path: Path) -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
+    expected = max(parent_before, WORKLOAD_NICE)
     transport = _transport(tmp_path)
     await transport.start()
     child_pid: int | None = None
     try:
+        assert transport.pid is not None
+        assert os.getpriority(os.PRIO_PROCESS, transport.pid) == expected
+        assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
         _ = await transport.request("initialize", {"hooks": None})
         stream = transport.messages()
         _ = await asyncio.wait_for(anext(stream), timeout=2)
@@ -139,6 +146,7 @@ async def test_close_stops_process_tree(tmp_path: Path) -> None:
         assert isinstance(raw_pid, int)
         child_pid = raw_pid
         assert psutil.pid_exists(child_pid)
+        assert os.getpriority(os.PRIO_PROCESS, child_pid) == expected
     finally:
         await transport.close()
     assert transport.returncode is not None

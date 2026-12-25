@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 import sys
 import time
@@ -11,6 +12,7 @@ from uuid import UUID
 import psutil
 
 from base.clock.tests.seeded_rng import seeded_rng
+from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
@@ -51,12 +53,17 @@ async def _assert_gone(pid: int, timeout_s: float = 5.0) -> None:
 
 
 async def test_kill_and_reap_ends_the_whole_group(tmp_path: Path) -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
+    expected = max(parent_before, WORKLOAD_NICE)
     pid_file = tmp_path / "member.pid"
     proc, domain = ExecProcessDomain.launch_posix(
         [sys.executable, "-I", str(_GROUP_CHILD), str(pid_file)],
         process_control=SYSTEM_PROCESS_CONTROL,
     )
     member = int(await _wait_for(pid_file))
+    assert os.getpriority(os.PRIO_PROCESS, proc.pid) == expected
+    assert os.getpriority(os.PRIO_PROCESS, member) == expected
+    assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
 
     assert domain.kill_and_reap() == -signal.SIGKILL
 

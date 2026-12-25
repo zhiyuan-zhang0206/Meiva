@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, TypeGuard
 
+from base.host.env.lifecycle import apply_spawn_nice
+from base.host.env.process_lifecycle import ProcessKind, spawn_plan
 from base.native_process.os_platform import is_macos
 from base.native_process.process_control import ProcessControl
 
@@ -59,6 +61,7 @@ class ExecProcessDomain:
             raise ValueError("exec launch owns process grouping and byte streams")
         if options:
             raise TypeError(f"unexpected launch_posix option(s): {sorted(options)}")
+        plan = spawn_plan(ProcessKind.EXEC_CHILD)
         proc = subprocess.Popen(  # noqa: S603
             argv,
             cwd=cwd,
@@ -66,8 +69,9 @@ class ExecProcessDomain:
             stdout=stdout,
             stderr=stderr,
             env=env,
-            start_new_session=True,
+            start_new_session=plan.start_new_session,
         )
+        _ = apply_spawn_nice(proc.pid, plan)
         return proc, cls(proc, process_control)
 
     # meiva:note

@@ -14,6 +14,7 @@ import pytest
 from base.clock import SYSTEM_TIMERS
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.host.env.processes import ProcessHomes
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
@@ -154,6 +155,7 @@ def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: Rig) -> 
 def test_a_launched_script_binds_the_schedule_identity_and_socket_environment(
     rig: Rig, tmp_path: Path
 ) -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
     home = tmp_path / "home"
     home.mkdir()
     socket = tmp_path / "host.sock"
@@ -209,6 +211,7 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
             os.environ.get("MEIVA_SCHEDULED_FOR")
         ).isoformat(),
         "socket": os.environ.get("MEIVA_HOST_SCHEDULE_SDK_SOCKET"),
+        "nice": os.getpriority(os.PRIO_PROCESS, 0),
         "argv": sys.argv[1:],
         # macOS adds this key when starting Python.
         "environment": {
@@ -259,6 +262,8 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
         "MEIVA_SCHEDULED_FOR": format_instant(T0),
         "MEIVA_HOST_SCHEDULE_SDK_SOCKET": str(socket),
     }
+    assert outcome.pop("nice") == max(parent_before, WORKLOAD_NICE)
+    assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
     assert outcome == {
         "agent_id": None,
         "owns_loop": False,

@@ -43,14 +43,26 @@ harness/sidecar, or an invalid stop spec fails fast with `ValueError`. Its colum
   5, `ExitTimeOut` 30) for host, web, sidecars and external bridge, the transient deploy shape
   (`KeepAlive` false, `RunAtLoad` true), or the permissions-helper shape (`RunAtLoad` true,
   `KeepAlive {SuccessfulExit: false}`); a non-unit kind raises `ValueError`.
+- `nice`: `None` (inherit caller priority) or an integer in `0..19` to lower scheduling priority
+  after spawn. Agent workload rows (`MEIVA_HARNESS`, `EXTERNAL_CLI` for every external harness,
+  `EXEC_CHILD`, `SCHEDULE`, `SCHEDULE_JOB`, and `SHELL_COMMAND`) declare `WORKLOAD_NICE` (`10`)
+  so CPU bursts do not starve `Interactive` control-plane jobs (`HOST`, `WEB`, sidecars) or
+  `EXTERNAL_PROBE` availability/model probes, which keep `nice=None`.
 
 Pure plans: `spawn_plan(kind, harness=..., sidecar=...)` derives session ownership only from
-`group == OWN_SESSION` and group ownership only from `group == OWN_GROUP` (launchers may not pass `start_new_session`, `process_group`, `preexec_fn`
+`group == OWN_SESSION`, group ownership only from `group == OWN_GROUP`, and exposes `nice`
+(launchers may not pass `start_new_session`, `process_group`, `preexec_fn`
 or `creationflags`); `stop_plan(kind, reason, ...)` returns the effective stop spec (cancel uses
 the table's cancel signal when one is declared); `lifecycle_for`, `fd_limit` and `unit_lifecycle`
 read the same rows.
 
-`base/host/env/lifecycle.py` executes those plans. `run_bounded` uses the kind's spawn and timeout
+`base/host/env/lifecycle.py` executes those plans. `apply_spawn_nice(pid, plan)` applies
+`plan.nice` after spawn (never `preexec_fn`): it uses `os.PRIO_PGRP` only when the plan created
+an own session or group and the OS confirms `pid` leads a group distinct from the caller's,
+otherwise lowering only `pid` via `os.PRIO_PROCESS`. It only lowers priority
+(`max(current, target)`) and treats vanished, refused, or unexpected OS errors as non-fatal.
+`run_bounded` (via `on_spawn`), `spawn`, `spawn_logged`, and the direct `spawn_plan(...)`
+launchers call `apply_spawn_nice` after creating the child. `run_bounded` uses the kind's spawn and timeout
 stop plans and preserves partial output in `TimeoutExpired`. Tools and deployment commands
 inherit their enclosing process group. On timeout they signal the observed process tree, leaving
 siblings in the enclosing group alone. Login, model, and balance probes run in their own session
