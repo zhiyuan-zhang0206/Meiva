@@ -3,10 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
@@ -21,6 +20,8 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.background import (
     BackgroundState,
     BackgroundSubagents,
@@ -47,12 +48,33 @@ from base.lm.harness.antigravity.trajectory import (
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 
-FIXTURE = Path(__file__).with_name("fixtures") / "subagent_conversation.json"
-CONVERSATION = cast(dict[str, Any], json.loads(FIXTURE.read_text(encoding="utf-8")))
-PARALLEL = cast(
-    dict[str, Any],
-    json.loads(FIXTURE.with_name("subagent_parallel.json").read_text(encoding="utf-8")),
-)
+FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "subagent_conversation.json"
+
+
+def _load_object(path: Path) -> dict[str, object]:
+    parsed = object_of(json.loads, path.read_text(encoding="utf-8"))
+    assert is_object_dict(parsed)
+    return parsed
+
+
+def _fixture_dict(data: Mapping[str, object], key: str) -> dict[str, object]:
+    value = data[key]
+    assert is_object_dict(value)
+    return value
+
+
+def _fixture_rows(data: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = data[key]
+    assert is_object_list(value)
+    rows: list[dict[str, object]] = []
+    for item in value:
+        assert is_object_dict(item)
+        rows.append(item)
+    return rows
+
+
+CONVERSATION = _load_object(FIXTURE)
+PARALLEL = _load_object(FIXTURE.with_name("subagent_parallel.json"))
 CHILD = "child-conv"
 
 
@@ -65,7 +87,7 @@ def _record(home: Path, conversation_id: str) -> Path:
     )
 
 
-def _write_record(record: Path, rows: list[dict[str, Any]]) -> None:
+def _write_record(record: Path, rows: Sequence[Mapping[str, object]]) -> None:
     record.parent.mkdir(parents=True, exist_ok=True)
     _ = record.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
@@ -87,14 +109,16 @@ def _open_spy(*paths: Path) -> Generator[list[str]]:
 
 
 def test_a_descriptor_names_the_child_and_its_label() -> None:
-    assert parse_child(CONVERSATION["parent_descriptor"]) == Child(CHILD, "Task Runner")
+    assert parse_child(_fixture_dict(CONVERSATION, "parent_descriptor")) == Child(
+        CHILD, "Task Runner"
+    )
     assert parse_child({"conversationId": ""}) is None
     assert parse_child({"spawnStepIndex": 2}) is None
     assert parse_child([]) is None
 
 
 def test_parallel_calls_each_get_their_own_arguments_and_output() -> None:
-    events = list(parent_spawns(PARALLEL["parent_rows"], turn_id="turn-1"))
+    events = list(parent_spawns(_fixture_rows(PARALLEL, "parent_rows"), turn_id="turn-1"))
     assert [(call.tool_use_id, result.tool_use_id) for call, result in events] == [
         ("child-a", "child-a"),
         ("child-b", "child-b"),
@@ -106,26 +130,17 @@ def test_parallel_calls_each_get_their_own_arguments_and_output() -> None:
 
 
 def test_a_spawn_whose_output_row_is_missing_is_not_found() -> None:
-    [event] = list(parent_spawns(PARALLEL["parent_rows"][:3], turn_id="turn-1"))
+    [event] = list(parent_spawns(_fixture_rows(PARALLEL, "parent_rows")[:3], turn_id="turn-1"))
     assert event[0].tool_use_id == "child-a"
 
 
 async def _parent_callback(harness: Harness, sender: str) -> tuple[TurnStarted, TurnCompleted]:
-    wake = cast(
+    wake = await harness.wait_for_type(
         TurnStarted,
-        await harness.wait_for(
-            lambda event: (
-                isinstance(event, TurnStarted)
-                and event.origin is TurnOrigin.HARNESS
-                and event.detail == sender
-            )
-        ),
+        lambda event: event.origin is TurnOrigin.HARNESS and event.detail == sender,
     )
-    callback = cast(
-        TurnCompleted,
-        await harness.wait_for(
-            lambda event: isinstance(event, TurnCompleted) and event.turn_id == wake.turn_id
-        ),
+    callback = await harness.wait_for_type(
+        TurnCompleted, lambda event: event.turn_id == wake.turn_id
     )
     return wake, callback
 
@@ -166,7 +181,7 @@ async def test_a_turn_reports_its_spawn_and_real_callback_without_opening_child_
         _write_record(
             child,
             [
-                *CONVERSATION["child_rows"],
+                *_fixture_rows(CONVERSATION, "child_rows"),
                 {"type": "PLANNER_RESPONSE", "content": "PRIVATE CHILD OUTPUT"},
             ],
         )
@@ -201,11 +216,13 @@ async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spa
     home = tmp_path / "home"
     parent = _record(home, "conv-acp")
     child = _record(home, CHILD)
-    _write_record(parent, CONVERSATION["parent_rows"])
-    _write_record(child, CONVERSATION["child_rows"])
+    _write_record(parent, _fixture_rows(CONVERSATION, "parent_rows"))
+    _write_record(child, _fixture_rows(CONVERSATION, "child_rows"))
     descriptors = parent.parent.parent / "subagents"
     descriptors.mkdir()
-    _ = (descriptors / f"{CHILD}.json").write_text(json.dumps(CONVERSATION["parent_descriptor"]))
+    _ = (descriptors / f"{CHILD}.json").write_text(
+        json.dumps(_fixture_dict(CONVERSATION, "parent_descriptor"))
+    )
     with _open_spy(child) as opened:
         harness = await start(tmp_path, resume="conv-acp")
         try:
@@ -227,10 +244,12 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
     harness = await start(tmp_path)
     session = harness.session
     child = _record(harness.home, CHILD)
-    _write_record(child, CONVERSATION["child_rows"])
+    child_rows = _fixture_rows(CONVERSATION, "child_rows")
+    parent_rows = _fixture_rows(CONVERSATION, "parent_rows")
+    _write_record(child, child_rows)
     parent = _record(harness.home, "conv-acp")
-    planner, result = CONVERSATION["parent_rows"][1:3]
-    notice = CONVERSATION["parent_rows"][4]
+    planner, result = parent_rows[1:3]
+    notice = parent_rows[4]
     unfinished = {**result, "status": "RUNNING"}
     running_notice = {**notice, "status": "RUNNING"}
     if evidence == "prior_turn_result":
@@ -292,7 +311,7 @@ def _finish_attribution(
         descriptors = parent.parent.parent / "subagents"
         descriptors.mkdir()
         _ = (descriptors / f"{CHILD}.json").write_text(
-            json.dumps(CONVERSATION["parent_descriptor"])
+            json.dumps(_fixture_dict(CONVERSATION, "parent_descriptor"))
         )
     else:
         old, new = notice_update if evidence == "notice_completion" else result_update
@@ -424,19 +443,11 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
                 },
             )
             harness.release("return-to-parent")
-            wake = cast(
+            wake = await harness.wait_for_type(
                 TurnStarted,
-                await harness.wait_for(
-                    lambda e: (
-                        isinstance(e, TurnStarted)
-                        and e.origin is TurnOrigin.HARNESS
-                        and e.detail == CHILD
-                    )
-                ),
+                lambda e: e.origin is TurnOrigin.HARNESS and e.detail == CHILD,
             )
-            _ = await harness.wait_for(
-                lambda e: isinstance(e, TurnCompleted) and e.turn_id == wake.turn_id
-            )
+            _ = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
             held = harness.session.background_work().items
             assert [one.item_id for one in held] == [CHILD, "gc-1", "gc-2"]
 

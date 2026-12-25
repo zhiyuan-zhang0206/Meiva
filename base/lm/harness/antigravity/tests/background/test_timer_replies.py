@@ -23,6 +23,7 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.tests.support import Harness, release_timer, start
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.process import PsutilChildProbe
@@ -31,8 +32,7 @@ from base.lm.harness.registry import FileSessionRegistry
 
 async def _next_prompt(harness: Harness, command: str = "next") -> TurnCompleted:
     await harness.session.deliver([HarnessInput.of("next", command)])
-    done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted) and e.text == "OK")
-    assert isinstance(done, TurnCompleted)
+    done = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "OK")
     assert done.usage == Usage(40, 3, 0, 30)
     assert not harness.session.background_work().items
     assert not any(isinstance(e, SessionFailed) for e in harness.events)
@@ -57,7 +57,9 @@ def _assert_reopened(
     assert not PsutilChildProbe().is_alive(old_pid)
     assert done.generation == 2 and done.session_id == "conv-acp"
     [load] = [frame for frame in harness.frames() if frame.get("method") == "session/load"]
-    assert load["params"]["sessionId"] == done.session_id
+    params = load["params"]
+    assert is_object_dict(params)
+    assert params["sessionId"] == done.session_id
     assert not any(isinstance(e, SessionClosed | SessionFailed) for e in harness.events)
     assert [e for e in harness.events if isinstance(e, TurnFaulted)] == (
         [] if fault is None else [fault]
@@ -110,8 +112,8 @@ async def test_native_echo_fence_preserves_another_live_timer(
             else:
                 await release_timer(harness)
                 harness.release()
-                native = await harness.wait_for(
-                    lambda e: isinstance(e, TurnCompleted) and e.text == "BACKGROUND"
+                native = await harness.wait_for_type(
+                    TurnCompleted, lambda e: e.text == "BACKGROUND"
                 )
                 assert native.generation == 1
         assert pid is not None
@@ -142,9 +144,7 @@ async def test_timer_expiry_reopens_the_cli_and_keeps_the_reload_projection(tmp_
         pid, generation = harness.session.cli_pid, harness.session.generation
         wall.advance(6)
         await harness.session.deliver([HarnessInput.of("second", "resumed")])
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.generation > generation
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.generation > generation)
         assert harness.session.cli_pid != pid
         assert done.text == "MEIVA_DISPLAY_TO_USER\nFresh reply"
     finally:
@@ -159,22 +159,19 @@ async def test_unverified_background_tail_cannot_hold_foreground_completion(tmp_
     )
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        timer = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        timer = await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
+        await harness.wait_for_type(InputReceived, lambda e: e.key == "first")
         await release_timer(harness)
         harness.release("release-foreground")
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
-        await harness.wait_for(lambda e: isinstance(e, AssistantText) and e.text == "FOREGROUND")
+        await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
+        await harness.wait_for_type(AssistantText, lambda e: e.text == "FOREGROUND")
         harness.release()
         await harness.wait_for_marker("background-sent")
         harness.release("release-front-result")
-        done = await harness.wait_for(
-            lambda e: (
-                isinstance(e, TurnCompleted)
-                and e.turn_id != timer.turn_id
-                and e.text != "BACKGROUND"
-            )
+        done = await harness.wait_for_type(
+            TurnCompleted,
+            lambda e: e.turn_id != timer.turn_id and e.text != "BACKGROUND",
         )
         assert done.text == "FOREGROUND"
         assert harness.session.background_work().items
@@ -201,8 +198,8 @@ async def _finish_steered_foreground(harness: Harness, turn_id: str, pid: int) -
     assert harness.session.cli_pid == pid
     assert not _has_in_context(harness.events, "steer")
     harness.release("release-steer")
-    _ = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
-    done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted) and e.turn_id == turn_id)
+    _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "steer")
+    done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == turn_id)
     assert done.text == "ORIGINAL_DONE\nSTEER_DONE" and done.generation == 1
     await _wait_for_retired_peer(harness, pid)
     _assert_reopened(harness, pid, await _next_prompt(harness))
@@ -234,14 +231,11 @@ async def test_expired_detached_timer_leaves_steered_foreground_alive(
         assert pid is not None
         wall.advance(198)
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for(
-            lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
-        )
+        tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
         wall.advance(13)
         await harness.session.deliver([HarnessInput.of("steer", "steer")])
-        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "steer")
+        await harness.wait_for_type(InputReceived, lambda e: e.key == "steer")
         wall.advance(6)
-        assert isinstance(tool, ToolUse)
         expected_result = ToolResult(tool.turn_id, "tool-1", False, "WORK_DONE", block=tool.block)
         await harness.wait_for(lambda e: e == expected_result)
         if completed_timer:
@@ -271,16 +265,12 @@ async def test_idle_expiry_recycles_before_dispatch_and_fences_the_old_timer(
         assert pid is not None
         await release_timer(harness)
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for(
-            lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
-        )
+        tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
         assert not PsutilChildProbe().is_alive(pid)
         harness.release()
         await harness.session.deliver([HarnessInput.of("steer", "steer")])
         harness.release("release-steer")
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == tool.turn_id
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == tool.turn_id)
         assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
         _assert_reopened(harness, pid, done)
         assert not (tmp_path / "background-sent").exists()
@@ -298,15 +288,11 @@ async def test_overlapping_live_timer_notice_settles_foreground_uncertain(
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for(
-            lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
-        )
+        tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
         await release_timer(harness)
         await harness.session.deliver([HarnessInput.of("steer", "steer")])
         harness.release("release-steer")
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == tool.turn_id
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == tool.turn_id)
         assert done.text == "" and done.usage_uncertain
         assert not any(
             isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS for e in harness.events
@@ -338,9 +324,7 @@ async def test_resumed_prompt_without_usage_ignores_timer_replay(
         await release_timer(harness)
         await _wait_for_retired_peer(harness, pid)
         await harness.session.deliver([HarnessInput.of("fresh", f"{case}:{stop_reason}")])
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id != timer.turn_id
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id != timer.turn_id)
         _assert_reopened(harness, pid, done)
         assert done.text == expected_text and done.stop_reason == stop_reason
         assert [
@@ -374,15 +358,11 @@ async def test_pending_timer_allows_two_steered_terminals_with_separate_receipts
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        first = await harness.wait_for(
-            lambda e: isinstance(e, AssistantText) and e.text == "FIRST_DONE"
-        )
+        first = await harness.wait_for_type(AssistantText, lambda e: e.text == "FIRST_DONE")
         await release_timer(harness)
         await harness.session.deliver([HarnessInput.of("steer", "steer")])
         harness.release("release-steer")
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == first.turn_id
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == first.turn_id)
         assert done.text == "FIRST_DONE\nSTEER_DONE"
         assert done.usage == Usage(95, 7, 0, 60) and not done.usage_uncertain
         assert not any(
@@ -406,9 +386,7 @@ async def test_prompt_rpc_fault_recycles_the_peer_after_timer_expiry(tmp_path: P
         old_pid = harness.session.cli_pid
         assert old_pid is not None
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for(
-            lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
-        )
+        tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
         wall.advance(36)
         await _wait_for_keepalive_removal(harness)
         assert harness.session.cli_pid == old_pid

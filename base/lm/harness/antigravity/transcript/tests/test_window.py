@@ -28,9 +28,7 @@ def test_planner_response_known_non_done_statuses_skip_without_unread_warning(
     entries = EntryParser(unread).entries([row])
 
     assert entries == ()
-    assert not any(
-        record["extra"].get("event") == "harness_record_row_unread" for record in loguru_records
-    )
+    assert not loguru_records.extras(event="harness_record_row_unread")
 
 
 def test_planner_response_unknown_status_still_reports_unread_anomaly(
@@ -46,11 +44,7 @@ def test_planner_response_unknown_status_still_reports_unread_anomaly(
     entries = EntryParser(unread).entries([row])
 
     assert entries == ()
-    unread_events = [
-        record["extra"]
-        for record in loguru_records
-        if record["extra"].get("event") == "harness_record_row_unread"
-    ]
+    unread_events = loguru_records.extras(event="harness_record_row_unread")
     assert len(unread_events) == 1
     assert unread_events[0]["detail"] == "PLANNER_RESPONSE.status"
 
@@ -197,8 +191,6 @@ def test_plan_review_due_is_skipped_and_system_message_sender_extracts_child(
     )
     entries = EntryParser(unread).entries([reminder, subagent_msg])
     assert len(entries) == 1
-    assert not any(
-        record["extra"].get("event") == "harness_record_row_unread" for record in loguru_records
-    )
+    assert not loguru_records.extras(event="harness_record_row_unread")
     assert system_message_subagent(reminder) is None
     assert system_message_subagent(subagent_msg) == "00000000-0000-4000-8000-00000000f013"

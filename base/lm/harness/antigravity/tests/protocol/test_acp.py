@@ -23,6 +23,7 @@ from base.api_contracts.harness.arp.events import (
     UnsolicitedOutput,
     Usage,
 )
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.foreground import (
     PromptTurn,
     PromptUsage,
@@ -57,9 +58,11 @@ async def test_one_prompt_preserves_ordered_text_and_images(
         await harness.session.deliver(
             [HarnessInput("one", (TextBlock("look"), image, TextBlock("tail")))]
         )
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        done = await harness.wait_for_type(TurnCompleted)
         [prompt] = harness.prompts()
-        assert prompt["params"]["prompt"] == [
+        params = prompt["params"]
+        assert is_object_dict(params)
+        assert params["prompt"] == [
             {"type": "text", "text": "look"},
             {"type": "image", "mimeType": "image/png", "data": "YQ=="},
             {"type": "text", "text": "tail"},
@@ -85,12 +88,10 @@ async def test_cancel_keeps_process_and_next_turn_works(
     harness = await start(tmp_path, extra_args=extra_args)
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        timer_turn = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        timer_turn = await harness.wait_for_type(TurnCompleted)
         pid = harness.session.cli_pid
         await harness.session.deliver([HarnessInput.of("hold", "hold")])
-        tool = await harness.wait_for(
-            lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
-        )
+        tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
         if extra_args:
             await release_timer(harness)
         report = await harness.session.interrupt(turn_id=tool.turn_id)
@@ -99,16 +100,16 @@ async def test_cancel_keeps_process_and_next_turn_works(
         assert cancel == [
             {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "conv-acp"}}
         ]
-        await harness.wait_for(lambda e: isinstance(e, InterruptConfirmed))
+        _ = await harness.wait_for_type(InterruptConfirmed)
         assert harness.session.background_work().items
         timer = await release_timer(harness)
         assert timer.turn_id == timer_turn.turn_id and not timer.is_error
         harness.release()
-        background = await harness.wait_for(_is_background)
+        background = await harness.wait_for_type(TurnCompleted, _is_background)
         assert background.text == "BACKGROUND"
         await harness.wait_for_marker("collision-receipt-read")
         await harness.session.deliver([HarnessInput.of("next", "after-cancel")])
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted) and e.text == "OK")
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "OK")
         assert done.text == "OK" and harness.session.cli_pid == pid
         assert [
             event
@@ -129,11 +130,11 @@ async def test_background_completion_and_answer_arrive_while_idle(tmp_path: Path
     harness = await start(tmp_path, unsolicited=sink.append)
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        done = await harness.wait_for_type(TurnCompleted)
         assert done.text == "TIMER_SET"
         assert harness.session.background_work().items
         harness.release("release-tool")
-        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+        _ = await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
         assert harness.session.background_work().items
         joined = asyncio.Event()
 
@@ -147,9 +148,9 @@ async def test_background_completion_and_answer_arrive_while_idle(tmp_path: Path
             assert not delivery.done()
             assert len(harness.prompts()) == 1
             harness.release()
-        background = await harness.wait_for(_is_background)
-        new = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.text == "OK" and e.turn_id != done.turn_id
+        background = await harness.wait_for_type(TurnCompleted, _is_background)
+        new = await harness.wait_for_type(
+            TurnCompleted, lambda e: e.text == "OK" and e.turn_id != done.turn_id
         )
         assert background.text == "BACKGROUND" and sink == []
         assert new.text == "OK" and new.usage == Usage(40, 3, 0, 30)
@@ -170,13 +171,11 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
     )
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        _ = await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for(
-            lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
-        )
+        tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
         harness.release("release-tool")
-        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+        _ = await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
         harness.release()
         # Let the peer record the detached reply while the first prompt is
         # active. The next receipt marks where foreground input resumes.
@@ -187,14 +186,12 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
                 HarnessInput.of("steer", "steer"), tool.turn_id, harness.session.generation
             )
         )
-        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "steer")
+        _ = await harness.wait_for_type(InputReceived, lambda e: e.key == "steer")
         assert not any(isinstance(e, InputInContext) and e.key == "steer" for e in harness.events)
         harness.release("release-steer")
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == tool.turn_id
-        )
-        background = await harness.wait_for(_is_background)
+        _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "steer")
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == tool.turn_id)
+        background = await harness.wait_for_type(TurnCompleted, _is_background)
         assert background.text == "BACKGROUND"
         assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
         assert done.usage == Usage(80, 6, 0, 60) and not done.usage_uncertain
@@ -206,31 +203,27 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(tmp_path: Pa
     harness = await start(tmp_path, extra_args=("--test-receipt=overlap-first:first",))
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        _ = await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
+        _ = await harness.wait_for_type(InputReceived, lambda e: e.key == "first")
         foreground_turn_id = harness.session.active_turn_id
         assert foreground_turn_id is not None
         assert len(await harness.wait_for_prompts(2)) == 2
         harness.release("release-tool")
-        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+        _ = await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
         harness.release("release-foreground")
         await harness.wait_for_marker("foreground-sent")
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
-        assistant = await harness.wait_for(
-            lambda e: isinstance(e, AssistantText) and e.text == "FOREGROUND"
-        )
+        _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
+        assistant = await harness.wait_for_type(AssistantText, lambda e: e.text == "FOREGROUND")
         assert assistant.turn_id == foreground_turn_id
         assert not any(isinstance(e, UnsolicitedOutput) for e in harness.events)
         assert harness.session.background_work().items
         harness.release()
         harness.release("release-front-result")
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == foreground_turn_id
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == foreground_turn_id)
         assert done.text == "FOREGROUND"
         _assert_tool_result(harness.events, done.turn_id, "tool-1", "WORK_DONE")
-        background = await harness.wait_for(_is_background)
+        background = await harness.wait_for_type(TurnCompleted, _is_background)
         assert background.text == "BACKGROUND"
         assert not harness.session.background_work().items
     finally:
@@ -252,23 +245,21 @@ async def test_early_hub_notice_settles_foreground_uncertain(
     harness = await start(tmp_path, extra_args=(*args, "--test-receipt=overlap-first:first"))
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        _ = await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
+        _ = await harness.wait_for_type(InputReceived, lambda e: e.key == "first")
         foreground_turn_id = harness.session.active_turn_id
         assert foreground_turn_id is not None
         # `InputReceived` precedes the peer recording the input; the hub notice must follow that row.
         await harness.wait_for_marker("foreground-recorded")
         harness.release("release-tool")
-        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+        _ = await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
         harness.release("release-foreground")
         await harness.wait_for_marker("foreground-sent")
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
         harness.release()
         harness.release("release-front-result")
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == foreground_turn_id
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == foreground_turn_id)
         assert done.text == "" and done.usage_uncertain
     finally:
         await harness.stop()
@@ -287,24 +278,21 @@ async def test_hub_notice_tail_settles_with_attributed_head_and_uncertain_usage(
     )
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        timer = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        timer = await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
+        _ = await harness.wait_for_type(InputReceived, lambda e: e.key == "first")
         harness.release("release-foreground")
-        first = await harness.wait_for(lambda e: isinstance(e, AssistantText) and e.text == "FIRST")
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        first = await harness.wait_for_type(AssistantText, lambda e: e.text == "FIRST")
+        _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
         harness.release("release-tool")
-        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+        _ = await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
         harness.release("release-front-result")
         await harness.wait_for_marker("front-result-sent")
         assert harness.session.active_turn_id == first.turn_id
         harness.release()
-        done = await harness.wait_for(
-            lambda e: (
-                isinstance(e, TurnCompleted)
-                and e.turn_id != timer.turn_id
-                and e.text != "BACKGROUND"
-            )
+        done = await harness.wait_for_type(
+            TurnCompleted,
+            lambda e: e.turn_id != timer.turn_id and e.text != "BACKGROUND",
         )
         assert done.text == "FIRST" and done.usage_uncertain
     finally:
@@ -315,7 +303,7 @@ async def test_permission_rejection_is_a_failed_tool_and_turn(tmp_path: Path) ->
     harness = await start(tmp_path)
     try:
         await harness.session.deliver([HarnessInput.of("permission", "permission")])
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        done = await harness.wait_for_type(TurnCompleted)
         assert done.is_error and done.permission_denials == ("Run command",)
         assert ToolResult(done.turn_id, "denied", True, "") in harness.events
     finally:
@@ -326,10 +314,10 @@ async def test_jsonrpc_error_faults_only_its_turn(tmp_path: Path) -> None:
     harness = await start(tmp_path)
     try:
         await harness.session.deliver([HarnessInput.of("first", "broken")])
-        fault = await harness.wait_for(lambda e: isinstance(e, TurnFaulted))
+        fault = await harness.wait_for_type(TurnFaulted)
         assert "provider error" in fault.error
         await harness.session.deliver([HarnessInput.of("next", "next")])
-        assert (await harness.wait_for(lambda e: isinstance(e, TurnCompleted))).text == "OK"
+        assert (await harness.wait_for_type(TurnCompleted)).text == "OK"
     finally:
         await harness.stop()
 
@@ -346,7 +334,7 @@ async def test_large_steer_to_peer_that_stops_reading_retires_the_generation(
     )
     try:
         await harness.session.deliver([HarnessInput.of("first", "hold-no-stdin")])
-        tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
+        tool = await harness.wait_for_type(ToolUse)
         image = ImageBlock("image/png", base64.b64encode(b"x" * (2 * 1024**2)).decode())
         async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
 
@@ -361,19 +349,19 @@ async def test_large_steer_to_peer_that_stops_reading_retires_the_generation(
                 assert failure.value.keys == {"tail"}
 
             sending = tasks.create_task(send_batch())
-            await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "large")
+            _ = await harness.wait_for_type(InputReceived, lambda e: e.key == "large")
             assert not sending.done()
             if cancel_while_blocked:
                 report = await harness.session.interrupt(turn_id=tool.turn_id)
                 assert report.cli_alive is False and report.settled is None
-        failure = await harness.wait_for(lambda e: isinstance(e, SessionFailed))
+        failure = await harness.wait_for_type(SessionFailed)
         assert (
             "cancel unconfirmed" if cancel_while_blocked else "prompt write failed"
         ) in failure.error
         assert not any(
             isinstance(e, (InputRejected, InputLost)) and e.key == "large" for e in harness.events
         )
-        await harness.wait_for(lambda e: isinstance(e, InputRejected) and e.key == "tail")
+        _ = await harness.wait_for_type(InputRejected, lambda e: e.key == "tail")
         await harness.stop()
         assert not PsutilChildProbe().is_alive(int((tmp_path / "child.pid").read_text()))
     finally:
@@ -386,14 +374,14 @@ async def test_cancel_timeout_with_responsive_stdin_retires_the_generation(tmp_p
     )
     try:
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
+        tool = await harness.wait_for_type(ToolUse)
         report = await harness.session.interrupt(turn_id=tool.turn_id)
         assert report.cli_alive is False and report.settled is None
         assert harness.session.active_turn_id is None
         assert not PsutilChildProbe().is_alive(int((tmp_path / "child.pid").read_text()))
         await harness.wait_for_method("session/cancel")
         await harness.session.deliver([HarnessInput.of("next", "next")])
-        reply = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        reply = await harness.wait_for_type(TurnCompleted)
         assert reply.text == "OK" and reply.generation == 2
     finally:
         await harness.stop()
@@ -403,9 +391,9 @@ async def test_root_exit_with_inherited_stdout_does_not_strand_the_reader(tmp_pa
     harness = await start(tmp_path, cancel_seconds=0.2, extra_args=("--test-child",))
     try:
         await harness.session.deliver([HarnessInput.of("first", "eof")])
-        await harness.wait_for(lambda e: isinstance(e, SessionFailed))
+        _ = await harness.wait_for_type(SessionFailed)
         await harness.session.deliver([HarnessInput.of("next", "next")])
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        done = await harness.wait_for_type(TurnCompleted)
         assert done.text == "OK" and done.generation == 2
         assert not PsutilChildProbe().is_alive(int((tmp_path / "child.pid").read_text()))
     finally:
@@ -416,14 +404,14 @@ async def test_close_wakes_the_first_delivery_waiting_on_reopen(tmp_path: Path) 
     harness = await start(tmp_path, extra_args=("--test-stall-load",), cancel_seconds=0.1)
     try:
         await harness.session.deliver([HarnessInput.of("eof", "eof")])
-        await harness.wait_for(lambda e: isinstance(e, SessionFailed))
+        _ = await harness.wait_for_type(SessionFailed)
         sending = asyncio.create_task(harness.session.deliver([HarnessInput.of("reopen", "next")]))
         await harness.wait_for_method("session/load")
         assert not sending.done()
         await harness.stop()
         with pytest.raises(SessionClosedError, match="session is closed"):
             await asyncio.wait_for(sending, timeout=2)
-        await harness.wait_for(lambda e: isinstance(e, InputRejected) and e.key == "reopen")
+        _ = await harness.wait_for_type(InputRejected, lambda e: e.key == "reopen")
     finally:
         await harness.stop()
 
@@ -432,7 +420,7 @@ async def test_single_prompt_usage_wins_over_unrelated_and_incomplete_rows(tmp_p
     harness = await start(tmp_path)
     try:
         await harness.session.deliver([HarnessInput.of("metered", "noisy-usage")])
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        done = await harness.wait_for_type(TurnCompleted)
         assert done.usage == Usage(40, 3, 0, 30) and done.steps == ()
     finally:
         await harness.stop()
@@ -795,13 +783,13 @@ async def test_multimodal_prompt_delivers_all_media_blocks_and_binds_ledger(
         await harness.session.deliver(
             [HarnessInput("multi", (TextBlock("inspect"), image, audio, video, pdf))]
         )
-        in_context = await harness.wait_for(
-            lambda e: isinstance(e, InputInContext) and e.key == "multi"
-        )
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        in_context = await harness.wait_for_type(InputInContext, lambda e: e.key == "multi")
+        done = await harness.wait_for_type(TurnCompleted)
         assert in_context.turn_id == done.turn_id
         [prompt] = harness.prompts()
-        assert prompt["params"]["prompt"] == [
+        params = prompt["params"]
+        assert is_object_dict(params)
+        assert params["prompt"] == [
             {"type": "text", "text": "inspect"},
             {"type": "image", "mimeType": "image/png", "data": "YQ=="},
             {"type": "audio", "mimeType": "audio/wav", "data": "Yg=="},
@@ -848,10 +836,8 @@ async def test_media_only_multimodal_prompt_reaches_in_context(
     harness = await start(tmp_path, extra_args=("--test-multimodal",))
     try:
         await harness.session.deliver([HarnessInput("media-only", (block,))])
-        in_context = await harness.wait_for(
-            lambda e: isinstance(e, InputInContext) and e.key == "media-only"
-        )
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        in_context = await harness.wait_for_type(InputInContext, lambda e: e.key == "media-only")
+        done = await harness.wait_for_type(TurnCompleted)
         assert in_context.turn_id == done.turn_id
         ledger = load_ledger(
             harness.home
@@ -872,10 +858,12 @@ async def test_legacy_server_falls_back_to_uri_note_for_unsupported_media(
     pdf = FileBlock("application/pdf", "ZA==", uri="file:///ws/spec.pdf")
     try:
         await harness.session.deliver([HarnessInput("fallback", (TextBlock("read"), pdf))])
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "fallback")
-        _ = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "fallback")
+        _ = await harness.wait_for_type(TurnCompleted)
         [prompt] = harness.prompts()
-        assert prompt["params"]["prompt"] == [
+        params = prompt["params"]
+        assert is_object_dict(params)
+        assert params["prompt"] == [
             {"type": "text", "text": "read"},
             {
                 "type": "text",
@@ -893,10 +881,12 @@ async def test_embedded_context_only_server_sends_audio_as_resource(tmp_path: Pa
         await harness.session.deliver(
             [HarnessInput("aud", (AudioBlock("audio/wav", "Yg==", uri="file:///ws/a.wav"),))]
         )
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "aud")
-        _ = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "aud")
+        _ = await harness.wait_for_type(TurnCompleted)
         [prompt] = harness.prompts()
-        assert prompt["params"]["prompt"] == [
+        params = prompt["params"]
+        assert is_object_dict(params)
+        assert params["prompt"] == [
             {
                 "type": "resource",
                 "resource": {"uri": "file:///ws/a.wav", "mimeType": "audio/wav", "blob": "Yg=="},

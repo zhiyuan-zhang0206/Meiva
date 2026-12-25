@@ -5,12 +5,13 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Callable, Mapping
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
 
 from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 
 SID = "conv-acp"
 STAMP = "2026-11-17T05:30:00Z"
@@ -25,8 +26,8 @@ def agy_version() -> str:
     return "1.6.2"
 
 
-def initialize_result() -> dict[str, Any]:
-    agent_capabilities: dict[str, Any] = {}
+def initialize_result() -> dict[str, object]:
+    agent_capabilities: dict[str, object] = {}
     if "--test-fork-cap" in sys.argv:
         agent_capabilities["sessionCapabilities"] = {"fork": {}}
     if "--test-multimodal" in sys.argv:
@@ -38,7 +39,9 @@ def initialize_result() -> dict[str, Any]:
     for argument in sys.argv[1:]:
         if argument.startswith("--test-prompt-caps="):
             raw = argument.split("=", 1)[1]
-            agent_capabilities["promptCapabilities"] = json.loads(raw)
+            parsed = object_of(json.loads, raw)
+            assert is_object_dict(parsed)
+            agent_capabilities["promptCapabilities"] = parsed
     return {
         "protocolVersion": 1,
         "agentInfo": {"version": agy_version()},
@@ -46,7 +49,7 @@ def initialize_result() -> dict[str, Any]:
     }
 
 
-def fork_session(data: dict[str, Any], request: int) -> Path | None:
+def fork_session(data: Mapping[str, object], request: int) -> Path | None:
     raw_params: object = data.get("params")
     params = raw_params if is_object_dict(raw_params) else {}
     source = str(params.get("sessionId") or "")
@@ -83,13 +86,13 @@ def transcript_file(home: Path, session_id: str) -> Path:
     )
 
 
-def frame(payload: dict[str, Any]) -> None:
+def frame(payload: Mapping[str, object]) -> None:
     with STDOUT:
         _ = sys.stdout.write(json.dumps({"jsonrpc": "2.0", **payload}) + "\n")
         sys.stdout.flush()
 
 
-def update(kind: str, **data: Any) -> None:
+def update(kind: str, **data: object) -> None:
     frame(
         {
             "method": "session/update",
@@ -106,7 +109,7 @@ def message(text: str) -> None:
 
 
 def result(request: int, reason: str = "end_turn", *, usage: bool = True) -> None:
-    fields: dict[str, Any] = {"stopReason": reason}
+    fields: dict[str, object] = {"stopReason": reason}
     if usage:
         fields["usage"] = USAGE
     frame({"id": request, "result": fields})
@@ -143,12 +146,12 @@ def compact_command(transcript: Path, request: int) -> None:
     result(request)
 
 
-def record(path: Path, row: dict[str, Any]) -> None:
+def record(path: Path, row: Mapping[str, object]) -> None:
     with path.open("a") as stream:
         _ = stream.write(json.dumps(row) + "\n")
 
 
-def after_release(path: Path, action: Any) -> None:
+def after_release(path: Path, action: Callable[[], object]) -> None:
     def wait() -> None:
         while not path.exists():
             time.sleep(0.005)
