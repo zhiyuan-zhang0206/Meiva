@@ -45,7 +45,7 @@ harness/sidecar, or an invalid stop spec fails fast with `ValueError`. Its colum
   `KeepAlive {SuccessfulExit: false}`); a non-unit kind raises `ValueError`.
 - `nice`: `None` (inherit caller priority) or an integer in `0..19` to lower scheduling priority
   after spawn. Agent workload rows (`MEIVA_HARNESS`, `EXTERNAL_CLI` for every external harness,
-  `EXEC_CHILD`, `SCHEDULE`, `SCHEDULE_JOB`, and `SHELL_COMMAND`) declare `WORKLOAD_NICE` (`10`)
+  `EXEC_CHILD`, `SCHEDULE`, `SCHEDULE_JOB`, `AGENT_SHELL`, and `SHELL_COMMAND`) declare `WORKLOAD_NICE` (`10`)
   so CPU bursts do not starve `Interactive` control-plane jobs (`HOST`, `WEB`, sidecars) or
   `EXTERNAL_PROBE` availability/model probes, which keep `nice=None`.
 
