@@ -148,11 +148,50 @@ def _mirror_environment(
     return run(create, repo, env)
 
 
+def _export_requirements(
+    repo: Path,
+    env: dict[str, str],
+    requirements: Path,
+    flags: list[str],
+    python_args: list[str],
+    *,
+    offline_export: bool,
+    run: UvRunner,
+) -> int:
+    def run_export(*, offline: bool) -> int:
+        offline_flag = ["--offline"] if offline else []
+        return run(
+            [
+                "uv",
+                "export",
+                "--locked",
+                *offline_flag,
+                "--no-config",
+                "--no-header",
+                "--output-file",
+                str(requirements),
+                *flags,
+                *python_args,
+            ],
+            repo,
+            env,
+            discard_stdout=True,
+        )
+
+    result = run_export(offline=True)
+    if result == 0 or offline_export:
+        return result
+    # A newly bumped locked wheel (for example a direct URL) can miss the local
+    # cache during worktree bootstrap; retry once with `--locked` intact.
+    return run_export(offline=False)
+
+
 def install(
     repo: Path,
     *,
     no_dev: bool = False,
     compile_bytecode: bool = True,
+    offline_export: bool = True,
     verbose: bool = False,
     interpreter: str | None = None,
     reinstall_package: str | None = None,
@@ -188,22 +227,14 @@ def install(
     with tempfile.TemporaryDirectory(prefix="meiva-python-lock-") as temporary:
         requirements = Path(temporary) / "requirements.txt"
         env["UV_DEFAULT_INDEX"] = PYPI_INDEX
-        result = run(
-            [
-                "uv",
-                "export",
-                "--locked",
-                "--offline",
-                "--no-config",
-                "--no-header",
-                "--output-file",
-                str(requirements),
-                *flags,
-                *python_args,
-            ],
+        result = _export_requirements(
             repo,
             env,
-            discard_stdout=True,
+            requirements,
+            flags,
+            python_args,
+            offline_export=offline_export,
+            run=run,
         )
         if result:
             return result
@@ -337,6 +368,7 @@ class _Arguments(argparse.Namespace):
     repo: Path
     no_dev: bool
     compile_bytecode: bool
+    offline_export: bool
     verbose: bool
     python: str | None
     reinstall_package: str | None
@@ -351,6 +383,7 @@ def main() -> int:
     parser.add_argument("--inexact", action="store_true", help="Always enforced")
     parser.add_argument("--no-dev", action="store_true")
     parser.add_argument("--compile-bytecode", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--offline-export", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--python")
     parser.add_argument("--reinstall-package")
@@ -361,6 +394,7 @@ def main() -> int:
             args.repo.resolve(),
             no_dev=args.no_dev,
             compile_bytecode=args.compile_bytecode,
+            offline_export=args.offline_export,
             verbose=args.verbose,
             interpreter=args.python,
             reinstall_package=args.reinstall_package,

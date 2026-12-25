@@ -443,3 +443,106 @@ requires-dist = [{ name = "mirror-probe", editable = "packaging/probe" }]
     assert set(actual["packages"]) == {"mirror-probe", "probe-runtime", "probe-transitive"}
     assert actual["direct"] == {"url": member.as_uri(), "dir_info": {"editable": True}}
     assert (root / "uv.lock").read_text() == lock
+
+
+def test_offline_export_default_stops_without_retrying_online(python_mirror: PythonMirror) -> None:
+    from meiva_meta_harness.cli import python_install
+
+    calls: list[list[str]] = []
+
+    def fake_run(
+        argv: list[str], repo: Path, env: dict[str, str], *, discard_stdout: bool = False
+    ) -> int:
+        del repo, env, discard_stdout
+        calls.append(argv)
+        return 2
+
+    rc = python_install.install(
+        python_mirror.repo,
+        no_dev=True,
+        interpreter=sys.executable,
+        run=fake_run,
+        environment=python_mirror.env,
+        user_home=python_mirror.repo.parent / "user",
+        platform="linux",
+    )
+    assert rc == 2
+    assert len(calls) == 1
+    assert "--offline" in calls[0]
+    assert "--locked" in calls[0]
+
+
+def test_no_offline_export_tries_offline_first_then_retries_locked_online(
+    python_mirror: PythonMirror,
+) -> None:
+    from meiva_meta_harness.cli import python_install
+
+    calls: list[list[str]] = []
+
+    def fake_run(
+        argv: list[str], repo: Path, env: dict[str, str], *, discard_stdout: bool = False
+    ) -> int:
+        del repo, env, discard_stdout
+        calls.append(argv)
+        if argv[:2] == ["uv", "export"] and "--offline" in argv:
+            return 2
+        return 0
+
+    rc = python_install.install(
+        python_mirror.repo,
+        no_dev=True,
+        offline_export=False,
+        interpreter=sys.executable,
+        run=fake_run,
+        environment={**python_mirror.env, "UV_DEFAULT_INDEX": "https://pypi.org/simple"},
+        user_home=python_mirror.repo.parent / "user",
+        platform="linux",
+    )
+    assert rc == 0
+    export_calls = [argv for argv in calls if argv[:2] == ["uv", "export"]]
+    assert len(export_calls) == 2
+    assert "--locked" in export_calls[0] and "--offline" in export_calls[0]
+    assert "--locked" in export_calls[1] and "--offline" not in export_calls[1]
+
+
+def test_no_offline_export_skips_online_retry_when_offline_cache_is_warm(
+    python_mirror: PythonMirror,
+) -> None:
+    from meiva_meta_harness.cli import python_install
+
+    calls: list[list[str]] = []
+
+    def fake_run(
+        argv: list[str], repo: Path, env: dict[str, str], *, discard_stdout: bool = False
+    ) -> int:
+        del repo, env, discard_stdout
+        calls.append(argv)
+        return 0
+
+    rc = python_install.install(
+        python_mirror.repo,
+        no_dev=True,
+        offline_export=False,
+        interpreter=sys.executable,
+        run=fake_run,
+        environment={**python_mirror.env, "UV_DEFAULT_INDEX": "https://pypi.org/simple"},
+        user_home=python_mirror.repo.parent / "user",
+        platform="linux",
+    )
+    assert rc == 0
+    export_calls = [argv for argv in calls if argv[:2] == ["uv", "export"]]
+    assert len(export_calls) == 1
+    assert "--locked" in export_calls[0] and "--offline" in export_calls[0]
+
+
+def test_stale_lock_with_no_offline_export_still_preserves_venv_and_lock(
+    python_mirror: PythonMirror,
+) -> None:
+    manifest = python_mirror.repo / "pyproject.toml"
+    manifest.write_text(
+        manifest.read_text().replace("probe-runtime==1.0.0", "probe-runtime==2.0.0")
+    )
+    result = python_mirror.install("--no-dev", "--no-offline-export")
+    assert result.returncode != 0
+    assert not (python_mirror.repo / ".venv").exists()
+    assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock

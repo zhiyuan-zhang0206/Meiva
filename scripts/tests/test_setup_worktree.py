@@ -230,7 +230,7 @@ def test_creates_the_worktree_off_fresh_origin_main_and_bootstraps_in_order(
     assert world.calls() == [
         (
             f"uv run --no-project --python {fit} python {path}/meiva_meta_harness/cli/python_install.py"
-            f" --locked --inexact --no-compile-bytecode --python {fit}",
+            f" --locked --inexact --no-compile-bytecode --no-offline-export --python {fit}",
             path,
         ),
         ("pnpm install --frozen-lockfile", path / "ui/web"),
@@ -269,7 +269,7 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     assert first_calls == [
         (
             f"uv run --no-project --python {fit} python {path}/meiva_meta_harness/cli/python_install.py"
-            f" --locked --inexact --no-compile-bytecode --python {fit}",
+            f" --locked --inexact --no-compile-bytecode --no-offline-export --python {fit}",
             path,
         ),
         ("pnpm install --frozen-lockfile", path / "ui/web"),
@@ -277,7 +277,7 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     ]
     assert rerun_calls == [
         (
-            f"python {path}/meiva_meta_harness/cli/python_install.py --locked --inexact --no-compile-bytecode",
+            f"python {path}/meiva_meta_harness/cli/python_install.py --locked --inexact --no-compile-bytecode --no-offline-export",
             path,
         ),
         ("pnpm install --frozen-lockfile", path / "ui/web"),
