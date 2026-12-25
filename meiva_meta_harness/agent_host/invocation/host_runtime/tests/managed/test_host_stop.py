@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
@@ -182,6 +182,11 @@ class _Lane:
         self.stop.set()
         await asyncio.wait_for(asyncio.shield(self.task), within)
 
+    def recorded_inputs(self) -> tuple[int, ...]:
+        """The inputs of the open turn for a Host that finds this database after a crash."""
+        row = open_turn(self.writes)
+        return () if row is None else row.inbox_ids
+
     async def until(self, done: Callable[[], bool]) -> None:
         async with asyncio.timeout(5):
             while not done():
@@ -194,6 +199,7 @@ async def _running(
     *,
     first: str | None = "first",
     stop: asyncio.Event | None = None,
+    interrupt_seconds: float = 0.2,
     kill_after_s: float = HARNESS_KILL_S,
     restarting: Callable[[], bool] = lambda: False,
     admit: Callable[[], Awaitable[None]] = _nothing,
@@ -211,7 +217,7 @@ async def _running(
         system_clock(),
         driver,
         mint_selection=lambda: f"selection-{next(selections)}",
-        policy=ResidentPolicy(interrupt_seconds=0.2),
+        policy=ResidentPolicy(interrupt_seconds=interrupt_seconds),
         kill_after_s=kill_after_s,
         pending_change=lambda _agent: restarting(),
         admit=admitted,
@@ -301,7 +307,8 @@ async def test_a_turn_that_starts_while_the_session_ends_is_in_the_note(
     tmp_path: Path, phase: str, stopped: str | None
 ) -> None:
     """The user's stop takes only the inputs of its own turn out of the note."""
-    async with _running(tmp_path) as lane:
+    # What happens during the interrupt is not to be cut off by its deadline.
+    async with _running(tmp_path, interrupt_seconds=5) as lane:
         [first] = lane.inputs
         second = await lane.steer("second")
         lane.driver.interrupted = (first, second)
@@ -311,9 +318,9 @@ async def test_a_turn_that_starts_while_the_session_ends_is_in_the_note(
             if phase == "close":
                 lane.session.stream.put_nowait(TurnFaulted("input", "Interrupted"))
             lane.session.begin_turn("next", lane.session.steered[0])
-            await lane.until(lambda: lane.service.running_inputs(AGENT) == (second,))
-            row = open_turn(lane.writes)
-            assert row is not None and row.inbox_ids == (first, second), "also after a crash"
+            # Also after a crash: the next Host has only the row. It is written after the lane knows
+            # of the turn, so the lane does not tell when it is there.
+            await lane.until(lambda: lane.recorded_inputs() == (first, second))
             if stopped is not None:
                 selection = "selection-0" if stopped == "first" else "selection-1"
                 assert await lane.service.request_cancel(AGENT, turn_id=selection)
@@ -328,6 +335,36 @@ async def test_a_turn_that_starts_while_the_session_ends_is_in_the_note(
         assert (f"#{first}" in note) is (stopped != "first")
         assert (f"#{second}" in note) is (stopped != "second")
         assert {first, second}.isdisjoint(await waiting_inputs(lane.writes))
+
+
+async def test_a_session_is_closed_after_the_write_that_names_its_last_turn(tmp_path: Path) -> None:
+    """However long that write takes: a Host killed during the close leaves a complete row."""
+    async with _running(tmp_path, interrupt_seconds=5) as lane:
+        [first] = lane.inputs
+        second = await lane.steer("second")
+        lane.driver.interrupted = (first, second)
+        started, at_close = asyncio.Event(), list[tuple[int, ...]]()
+
+        async def close() -> None:
+            at_close.append(lane.recorded_inputs())
+
+        with ExitStack() as held:
+
+            async def go_on() -> None:
+                lane.session.on_interrupt = _nothing
+                await lane.until(lambda: lane.service.running_inputs(AGENT) == ())
+                _ = held.enter_context(lane.writes.node.commit_gate)
+                lane.session.begin_turn("next", lane.session.steered[0])
+                await lane.until(lambda: lane.service.running_inputs(AGENT) == (second,))
+                started.set()
+
+            lane.session.on_interrupt, lane.session.on_close = go_on, close
+            lane.stop.set()
+            _ = await asyncio.wait_for(started.wait(), 5)
+            await asyncio.sleep(0.05)
+            assert lane.session.closes == 0
+        await lane.end()
+        assert at_close == [(first, second)]
 
 
 async def test_the_next_session_may_use_the_name_of_a_stopped_turn(tmp_path: Path) -> None:
