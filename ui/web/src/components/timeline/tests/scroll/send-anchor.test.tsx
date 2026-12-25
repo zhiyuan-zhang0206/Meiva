@@ -326,7 +326,7 @@ describe("the down arrow above an expanded composer dock", () => {
   const OPEN_DOCK = 260;
   const appStylesheet = () => {
     const style = document.createElement("style");
-    style.textContent = readFileSync(join(__dirname, "../../../app/globals.css"), "utf8");
+    style.textContent = readFileSync(join(__dirname, "../../../../app/globals.css"), "utf8");
     document.head.appendChild(style);
     return style;
   };
