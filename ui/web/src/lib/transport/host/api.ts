@@ -42,6 +42,7 @@ import {
 } from "./wire-validators-generated.cjs";
 
 const BROWSER_ORIGIN = "X-Meiva-Browser-Origin";
+export const READ_TIMEOUT_MS = 30_000;
 
 interface NodeSession {
   readonly origin: string;
@@ -50,6 +51,60 @@ interface NodeSession {
 
 function signInRequired(): ApiError {
   return new ApiError(401, "Sign in to view these conversations.");
+}
+
+function toRejectionError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason));
+}
+
+function raceSignal<T>(work: Promise<T>, signal: AbortSignal, onAbort?: () => void): Promise<T> {
+  if (signal.aborted) {
+    onAbort?.();
+    return Promise.reject(toRejectionError(signal.reason));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => {
+      onAbort?.();
+      reject(toRejectionError(signal.reason));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", abort);
+        reject(toRejectionError(error));
+      },
+    );
+  });
+}
+
+async function readJsonWithSignal(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (!response.body) return raceSignal(response.json(), signal);
+  const reader = response.body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  let done = false;
+  try {
+    for (;;) {
+      const chunk = await raceSignal(reader.read(), signal, cancel);
+      if (chunk.done) {
+        done = true;
+        break;
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    text += decoder.decode();
+    return JSON.parse(text);
+  } finally {
+    if (!done) cancel();
+    reader.releaseLock();
+  }
 }
 
 async function readSigned(
@@ -61,57 +116,76 @@ async function readSigned(
   login?: string,
   keepalive?: boolean,
 ): Promise<unknown> {
-  const response = await transport.fetch(path, {
-    method: body === undefined ? "GET" : "POST", signal, headers: {
-      [BROWSER_ORIGIN]: origin, ...(login === undefined ? {} : { Authorization: `Bearer ${login}` }),
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    ...(keepalive ? { keepalive: true } : {}),
-    cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
-  });
-  const issue: unknown = response.ok ? null : await response.json().catch(() => null);
-  if (response.status === 409) {
-    if (body !== undefined && path.endsWith("/questions/answers") &&
-        validateQuestionsChanged(issue)) {
-      return issue;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    deadline.abort(new DOMException("The Chat request timed out.", "TimeoutError"));
+  }, READ_TIMEOUT_MS);
+  const requestSignal = signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal]);
+  try {
+    requestSignal.throwIfAborted();
+    const response = await raceSignal(
+      transport.fetch(path, {
+        method: body === undefined ? "GET" : "POST", signal: requestSignal, headers: {
+          [BROWSER_ORIGIN]: origin, ...(login === undefined ? {} : { Authorization: `Bearer ${login}` }),
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(keepalive ? { keepalive: true } : {}),
+        cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
+      }),
+      requestSignal,
+    );
+    const readBody = () => readJsonWithSignal(response, requestSignal);
+    const issue: unknown = response.ok
+      ? null
+      : await readBody().catch((error: unknown) => {
+          if (requestSignal.aborted) throw error;
+          return null;
+        });
+    if (response.status === 409) {
+      if (body !== undefined && path.endsWith("/questions/answers") &&
+          validateQuestionsChanged(issue)) {
+        return issue;
+      }
+      if (body !== undefined && path.endsWith("/inbox") &&
+          validateBrowserError(issue) && issue.code === "quote_unavailable") {
+        throw new ApiError(409, "The quoted message is unavailable.", issue);
+      }
     }
-    if (body !== undefined && path.endsWith("/inbox") &&
-        validateBrowserError(issue) && issue.code === "quote_unavailable") {
-      throw new ApiError(409, "The quoted message is unavailable.", issue);
+    if (!response.ok) {
+      const proven = body !== undefined && response.status === 422 &&
+        response.headers.get("X-Meiva-Inbox-Disposition") === INBOX_REJECTED_BEFORE_ADMISSION;
+      const details = validateBrowserError(issue) ? issue : undefined;
+      const code = details?.code ?? undefined;
+      const files = /\/files\/(?:list|content)\?/.test(path);
+      const schedules = path.startsWith(SCHEDULES_API);
+      const createAgent = path === AGENTS && body !== undefined;
+      const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
+        code === "file_unreadable" ? "This file is not readable." :
+        code === "file_invalid_request" ? "This file path or request is invalid." :
+        code === "file_changed" ? "The file changed while it was being read. Try again." :
+        code === "file_host_timeout" ? "The agent's host did not answer in time. Try again." :
+        code === "file_host_failed" ? "The agent's host could not read the file." :
+        code === "agent_not_found" ? "This agent was not found on any machine." :
+        code === "request_verification_failed" ? "The node could not verify the Chat request." :
+        createAgent && details?.error ? details.error :
+        response.status === 401 ? "Sign in to view these conversations." :
+        response.status === 403 ? (files ? "This file is not readable." : "This Chat request is not permitted.") :
+        response.status === 404 ? (files ? "File not found." : schedules ? "Schedule not found." : "The requested Chat resource is unavailable.") :
+        response.status === 409 ? (schedules ? "This schedule cannot be modified in its current state." : "The agent's placement changed. Refresh the conversation and try again.") :
+        response.status === 503 ? (schedules ? "The schedule's host is temporarily unreachable." : "The agent's host is temporarily unreachable.") :
+        response.status === 400 || response.status === 422 ? (schedules ? "The schedule request contains invalid data." : "The Chat request contains invalid data.") :
+        "The node could not complete the Chat request.";
+      const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
+      throw new ApiError(response.status, message, {
+        code: errorCode,
+        detail: details?.error,
+      });
     }
+    return await readBody();
+  } finally {
+    clearTimeout(timer);
   }
-  if (!response.ok) {
-    const proven = body !== undefined && response.status === 422 &&
-      response.headers.get("X-Meiva-Inbox-Disposition") === INBOX_REJECTED_BEFORE_ADMISSION;
-    const details = validateBrowserError(issue) ? issue : undefined;
-    const code = details?.code ?? undefined;
-    const files = /\/files\/(?:list|content)\?/.test(path);
-    const schedules = path.startsWith(SCHEDULES_API);
-    const createAgent = path === AGENTS && body !== undefined;
-    const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
-      code === "file_unreadable" ? "This file is not readable." :
-      code === "file_invalid_request" ? "This file path or request is invalid." :
-      code === "file_changed" ? "The file changed while it was being read. Try again." :
-      code === "file_host_timeout" ? "The agent's host did not answer in time. Try again." :
-      code === "file_host_failed" ? "The agent's host could not read the file." :
-      code === "agent_not_found" ? "This agent was not found on any machine." :
-      code === "request_verification_failed" ? "The node could not verify the Chat request." :
-      createAgent && details?.error ? details.error :
-      response.status === 401 ? "Sign in to view these conversations." :
-      response.status === 403 ? (files ? "This file is not readable." : "This Chat request is not permitted.") :
-      response.status === 404 ? (files ? "File not found." : schedules ? "Schedule not found." : "The requested Chat resource is unavailable.") :
-      response.status === 409 ? (schedules ? "This schedule cannot be modified in its current state." : "The agent's placement changed. Refresh the conversation and try again.") :
-      response.status === 503 ? (schedules ? "The schedule's host is temporarily unreachable." : "The agent's host is temporarily unreachable.") :
-      response.status === 400 || response.status === 422 ? (schedules ? "The schedule request contains invalid data." : "The Chat request contains invalid data.") :
-      "The node could not complete the Chat request.";
-    const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
-    throw new ApiError(response.status, message, {
-      code: errorCode,
-      detail: details?.error,
-    });
-  }
-  return response.json();
 }
 
 export interface AgentCreationClient {

@@ -39,7 +39,7 @@ from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     ClaudeRecordContext,
     count_rewritten_notes,
-    read_claude_turn_reply,
+    read_claude_turn_reply_blocks,
     read_claude_turn_reply_with_work,
 )
 from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
@@ -159,9 +159,12 @@ def external_evidence(
         )
     if isinstance(analysis, ClaudeRecordContext):
         context = analysis
-        raw = (read_claude_turn_reply(context, result.provider_turn_id),)
+        raw = read_claude_turn_reply_blocks(context, result.provider_turn_id)
         replay = read_claude_turn_reply_with_work(
-            context, result.provider_turn_id, input_key, public_text=project
+            context,
+            result.provider_turn_id,
+            input_key,
+            project_reply=lambda blocks: public_reply_blocks(blocks, "prefix"),
         )
     elif isinstance(analysis, CodexRecordAnalysis):
         raw = (read_codex_turn_reply(analysis, result.provider_turn_id),)

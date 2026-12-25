@@ -369,10 +369,14 @@ def test_claude_fault_matrix_in_real_agent_db(
         assert any(not shown and "Checking internal note." in text for shown, text in vis)
         assert any(shown and "Synthetic check passed." in text for shown, text in vis)
         stored = read_projected_turn(conn, obs.turn_key)
-        # Note: `_reply_text` joins both blocks under one message_id so `public_reply` sees the
-        # leading `MEIVA_HIDE_FROM_USER` and leaves `reply_item_id=None`, while both blocks remain
-        # persisted with distinct `user_facing` values and `published=True`.
         assert stored is not None and stored.published is True
+        assert stored.reply_item_id is not None
+        reply_row = conn.execute(
+            "SELECT payload FROM timeline_items WHERE item_id = ?",
+            (stored.reply_item_id,),
+        ).fetchone()
+        assert reply_row is not None and "Synthetic check passed." in str(reply_row[0])
+        assert "Checking internal note." not in str(reply_row[0])
     elif scenario == "parallel_tool_error_recovery":
         tool_count = conn.execute(
             "SELECT COUNT(*) FROM timeline_items WHERE kind = 'tool_call'"

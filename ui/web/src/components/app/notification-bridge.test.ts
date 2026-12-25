@@ -125,11 +125,17 @@ it("reads notification snapshots through the signed browser transport and reject
     .mockResolvedValueOnce(new Response(JSON.stringify(snapshots.get("empty")), { status: 405 }));
   const api = createHostApi({ fetch }, vi.fn(), () => origin);
   await api.checkAuth();
-  const signal = new AbortController().signal;
+  const controller = new AbortController();
+  const signal = controller.signal;
   await expect(api.notificationSnapshot(signal)).resolves.toEqual(snapshots.get("empty"));
   expect(fetch).toHaveBeenLastCalledWith("/api/notifications", expect.objectContaining({
     method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store",
-    redirect: "error", signal, headers: { "X-Meiva-Browser-Origin": origin },
+    redirect: "error", signal: expect.any(AbortSignal) as AbortSignal,
+    headers: { "X-Meiva-Browser-Origin": origin },
   }));
-  await expect(api.notificationSnapshot(signal)).rejects.toMatchObject({ status: 405 });
+  const sentInit = fetch.mock.calls.at(-1)?.[1] as RequestInit | undefined;
+  expect(sentInit?.signal?.aborted).toBe(false);
+  controller.abort(new DOMException("Cancelled", "AbortError"));
+  expect(sentInit?.signal?.aborted).toBe(true);
+  await expect(api.notificationSnapshot(new AbortController().signal)).rejects.toMatchObject({ status: 405 });
 });

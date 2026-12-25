@@ -66,14 +66,14 @@ def _assistant_message(fields: Mapping[str, object]) -> str | None:
     return identifier if isinstance(identifier, str) and identifier else None
 
 
-def _reply_text(
+def _reply_blocks(
     rows: Sequence[RecordRow],
     *,
     session_id: str,
     origin: str,
     turn_id: str,
     message_id: str,
-) -> str:
+) -> tuple[str, ...]:
     texts: list[str] = []
     seen_input = origin == "harness"
     for row in rows:
@@ -87,7 +87,7 @@ def _reply_text(
             )
     if not seen_input:
         raise ClaudeHostRecordError("Claude reply record has no matching input")
-    return "\n".join(texts)
+    return tuple(texts)
 
 
 def _reply_row(fields: Mapping[str, object], session_id: str, message_id: str) -> bool:
@@ -297,10 +297,10 @@ def _claude_turn_view(context: ClaudeRecordContext, turn: LedgerTurn) -> _Claude
     return _ClaudeTurnView(Span(opening.offset, stop.span.end), stop.message)
 
 
-def _claude_reply_text(
+def _claude_reply_blocks(
     context: ClaudeRecordContext, turn: LedgerTurn, view: _ClaudeTurnView
-) -> str:
-    return _reply_text(
+) -> tuple[str, ...]:
+    return _reply_blocks(
         context.rows.read(view.span),
         session_id=context.session_id,
         origin="harness" if turn.origin is TurnOrigin.HARNESS else "input",
@@ -309,9 +309,15 @@ def _claude_reply_text(
     )
 
 
-def read_claude_turn_reply(context: ClaudeRecordContext, provider_turn_id: str) -> str:
+def read_claude_turn_reply_blocks(
+    context: ClaudeRecordContext, provider_turn_id: str
+) -> tuple[str, ...]:
     turn = claude_turn_for_identity(context, provider_turn_id)
-    return _claude_reply_text(context, turn, _claude_turn_view(context, turn))
+    return _claude_reply_blocks(context, turn, _claude_turn_view(context, turn))
+
+
+def read_claude_turn_reply(context: ClaudeRecordContext, provider_turn_id: str) -> str:
+    return "\n".join(read_claude_turn_reply_blocks(context, provider_turn_id))
 
 
 def read_claude_turn_reply_with_work(
@@ -319,13 +325,13 @@ def read_claude_turn_reply_with_work(
     provider_turn_id: str,
     input_key: str | None,
     *,
-    public_text: Callable[[str], str | None],
+    project_reply: Callable[[tuple[str, ...]], str | None],
 ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     turn = claude_turn_for_identity(context, provider_turn_id)
     if input_key is not None and input_key not in turn.inputs:
         return None
     view = _claude_turn_view(context, turn)
-    return public_text(_claude_reply_text(context, turn, view)), project_work_record(
+    return project_reply(_claude_reply_blocks(context, turn, view)), project_work_record(
         "claude_code",
         None if turn.origin is TurnOrigin.HARNESS else turn.inputs[0],
         tuple(

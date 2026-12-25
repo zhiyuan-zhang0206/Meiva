@@ -249,7 +249,7 @@ class _ClaudeCli:
         return scan, _replies(
             scan,
             lambda turn, key: read_claude_turn_reply_with_work(
-                context, turn, key, public_text=lambda text: text
+                context, turn, key, project_reply="\n".join
             ),
         )
 

@@ -80,7 +80,7 @@ def _record_items(home: Path, workspace: Path, record: Path) -> dict[str, Timeli
     context = load_claude_context(home, workspace, _SESSION, (_KEY,))
     assert context is not None
     outcome = read_claude_turn_reply_with_work(
-        context, key_uuid(_KEY), _KEY, public_text=lambda body: body
+        context, key_uuid(_KEY), _KEY, project_reply="\n".join
     )
     assert outcome is not None
     return {item.item_id: item for item in outcome[1]}
