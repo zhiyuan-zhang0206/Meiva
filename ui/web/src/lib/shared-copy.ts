@@ -13,7 +13,7 @@ export const SOURCE_HARNESS = "Harness";
 export const FILES_PATH = "Path";
 export const FILES_EMPTY_FOLDER = "Empty folder";
 export const FILES_SHARED_CONTEXT = "Shared context";
-export const HIDE_SHARED_CONTEXT = "Hide shared context";
+export const HIDE_SHARED_CONTEXT = "Hide workbench";
 export const UNREADABLE_FILE = "This file can't be shown here.";
 
 export function visibilityFailed(error: string): string {

@@ -1,13 +1,13 @@
 # Shared user context
 
-The home page displays the selected agent's workspace document beside its message
-stream. Desktop gives the narrow agent tree 16% by default, then divides messages
-and the shared-context panel 4:3. The document is the panel's body and stays
-present for every selected agent: a missing or empty document shows the empty
-state. Closing the
-panel gives its width to the conversation until a reader opens it from the
-header, a file, or an activity shortcut. `SharedContextPanel` and `InspectorPanel` are
-imported statically so mode changes have no separate loading fallback.
+The home page displays the selected agent's workspace document inside the
+Workbench beside the Conversation stream. Desktop gives the narrow Sidebar 16%
+by default, then divides Conversation and Workbench 4:3. The document is the
+Workbench's home tab and stays present for every selected agent: a missing or
+empty document shows the empty state. Closing the Workbench gives its width to
+the Conversation until a reader opens it from the header, a file, or an activity
+shortcut. `SharedContextPanel` and `InspectorPanel` are imported statically so
+mode changes have no separate loading fallback.
 
 The document's `ScrollArea` viewport owns reading-position capture and
 restoration across Inspector mode changes. Its title bar stays outside that
@@ -22,8 +22,8 @@ queue row and answers expanding over the timeline. Their forms, draft lifecycle
 and suggestion acceptance have their own node:
 [Conversation question queue](questions.md).
 
-The inspector is a mode over the right column, not a peer tab: the magnifier at
-the end of the document bar switches the column to the inspector and the same
+The inspector is a mode over the Workbench, not a peer tab: the magnifier at
+the end of the document bar switches the Workbench to the Inspector and the same
 pressed button is the way out. What the mode keeps mounted, what the bar carries,
 and how the narrow reading view and its own scrollbar behave have their own node:
 [Inspector mode](inspector-mode/inspector-mode.md).
@@ -101,14 +101,14 @@ The panel is a file viewer (decision record
   the Host refuses the whole stream otherwise. Media are not watched. An SVG is, until its image
   fails to load; then the reason stays on show until Refresh. Without a stream nothing updates; a
   new one reads again.
-- **Split layout and resizable file tree.** The preview sits on the left and the workspace file tree
+- **Split layout and resizable file tree.** The file view sits on the left and the workspace file tree
   on the right (with a `border-l` divider). `Files` with no file open always shows the tree beside
-  `Select a file to preview`. Beside a file on show, and beside the document while maximized, the
-  tree stays as the reader has it: picking a file in the panel leaves it as it is on screen, a tab
-  leaves it as it was, and the path bar's toggle icon opens or closes it. A link in the conversation
-  folds it away, so that file has the full width. On desktop, dragging the hairline divider between preview and
+  `Select a file to view`. Beside a file on show, and beside the document while maximized, the
+  tree stays as the reader has it: picking a file in the Workbench leaves it as it is on screen, a tab
+  leaves it as it was, and the path bar's toggle icon opens or closes it. A link in the Conversation
+  folds it away, so that file has the full width. On desktop, dragging the hairline divider between the file view and
   tree (or pressing arrow keys while focused on it) resizes the tree width within `160 px`–`480 px`
-  (capped at `55%` of the panel width) and persists the choice per browser
+  (capped at `55%` of the Workbench width) and persists the choice per browser
   (`meiva.home.fileTreeWidth`). On mobile viewports, `Files` shows the tree full-width, and the tree
   opened over a file is a right-side overlay drawer that opening a file closes.
 - **Directory caching and preloading.** Directory listings share a two-minute `staleTime` cache
@@ -179,6 +179,6 @@ notice. A failed initial read shows the error in the document area. Files must r
 available on their source machine.
 This is not an offline document store or an archival snapshot.
 
-On desktop the home page mounts the panel for every selected agent (the document
-area owns its empty state); on narrow viewports the header's To user
-action opens the same panel as the reading view.
+On desktop the home page mounts the Workbench for every selected agent (the document
+area owns its empty state); on narrow viewports the header's toggle
+opens the same Workbench as the reading view.

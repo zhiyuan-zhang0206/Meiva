@@ -37,7 +37,7 @@ const MOBILE_COLUMNS: ColumnFrame = {
 
 const INSPECTOR_LAYOUT_ID = "meiva.home.context.desktop";
 // meiva:note
-// The right panel may be dragged far to the left (not stopped at half);
+// The Workbench may be dragged far to the left (not stopped at half);
 // the conversation keeps only a narrow strip, wide enough for its header and composer controls.
 const TIMELINE_MIN_WIDTH = "280px";
 const INSPECTOR_OPEN_SIZES = ["57.143%", "42.857%"] as const;

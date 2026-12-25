@@ -22,9 +22,9 @@ While the Activity read is pending with no data, `Section`
 (`components/inspector/inspector-section.tsx`) sets `aria-busy` and shows a single
 `Spinner` without the header.
 
-**Single column chrome owner.** `SharedContextPanel` owns the right column's
+**Single column chrome owner.** `SharedContextPanel` owns the Workbench's
 outer chrome at every breakpoint — the desktop `document-bar` with the
-`ScanSearch` toggle, the mobile full-screen sheet with its `Back to messages` +
+`ScanSearch` toggle, the mobile full-screen sheet with its `Back to conversation` +
 `ScanSearch` header, and the pinned bottom `question-region`
 ([shared user context](../../frontend-state/shared-context/shared-context.md)
 and [Inspector mode](../../frontend-state/shared-context/inspector-mode/inspector-mode.md)).

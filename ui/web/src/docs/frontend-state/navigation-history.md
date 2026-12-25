@@ -1,7 +1,7 @@
 # Panel navigation history
 
 The selected home view is in the URL (`?agent_id=<agent>` or `?new=1`), while the
-workspace file open in the right panel lives in browser `history.state` under
+workspace file open in the Workbench lives in browser `history.state` under
 `meivaWorkspaceFile` — keeping the address bar clean while preserving native
 Back/Forward traversal and same-tab reload recovery.
 
@@ -32,7 +32,7 @@ reads. A UUID opens a live conversation only when the authorized live roster
 contains that exact UUID. The sidebar does not infer an alias or grant action
 permissions from a row's presence.
 
-A workspace file open in the right panel is stored in the current history entry's
+A workspace file open in the Workbench is stored in the current history entry's
 `history.state.meivaWorkspaceFile` (`{ scope, path, lineRange?, sourceItemId?, via? }`),
 leaving the URL untouched:
 

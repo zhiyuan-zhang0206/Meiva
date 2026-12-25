@@ -1,5 +1,5 @@
 // meiva:note
-// How the right-hand panel is laid out: whether it fills the page, and whether the file tree stands
+// How the Workbench is laid out: whether it fills the page, and whether the file tree stands
 // beside the file on show. The file on show and its tabs belong to the live conversation's address,
 // not to this store.
 "use client";
