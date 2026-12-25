@@ -19,10 +19,12 @@ from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TypeGuard
 
 import uvicorn
 from starlette.types import ASGIApp
 
+from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
 
 __all__ = [
@@ -102,6 +104,24 @@ def serve_json(
         thread.join()
 
 
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _bound_port(sock: socket.socket) -> int:
+    address = object_of(sock.getsockname)
+    assert _is_object_tuple(address) and len(address) >= 2 and isinstance(address[1], int)
+    return address[1]
+
+
+def _accept_socket(listener: socket.socket) -> socket.socket:
+    accepted = object_of(listener.accept)
+    assert (
+        _is_object_tuple(accepted) and len(accepted) >= 1 and isinstance(accepted[0], socket.socket)
+    )
+    return accepted[0]
+
+
 # meiva:note
 # A loopback listener that accepts every connection and closes it without answering: a client's
 # request is read and then the peer vanishes mid-exchange (`httpx.RemoteProtocolError`).
@@ -116,7 +136,7 @@ def serve_hangup() -> Generator[str]:
     def accept_and_close() -> None:
         while not stopping.is_set():
             try:
-                connection, _ = listener.accept()
+                connection = _accept_socket(listener)
             except TimeoutError:
                 continue
             connection.recv(65536)
@@ -125,7 +145,7 @@ def serve_hangup() -> Generator[str]:
     thread = threading.Thread(target=accept_and_close)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+        yield f"http://127.0.0.1:{_bound_port(listener)}"
     finally:
         stopping.set()
         thread.join()
@@ -159,7 +179,7 @@ def serve_asgi(app: ASGIApp) -> Generator[str]:
             thread.join()
             raise RuntimeError("the ASGI test server did not start")
         time.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
+    port = _bound_port(server.servers[0].sockets[0])
     try:
         yield f"http://127.0.0.1:{port}"
     finally:

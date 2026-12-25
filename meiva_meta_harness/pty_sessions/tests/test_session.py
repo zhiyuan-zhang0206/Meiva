@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import TypeGuard, cast
 from unittest.mock import MagicMock
 
 import psutil
@@ -27,6 +27,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.clock import SYSTEM_TIMERS
+from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.host.env.processes import ProcessHomes, PtyStop, pty_stop_plan
 from base.log.tests.log_records import LogRecords
@@ -126,10 +127,10 @@ def test_a_transcript_write_failure_is_reported_not_swallowed(
 
     session.log_write(b"dropped")
 
-    [event] = loguru_records.events("pty_transcript")
-    assert event["level"].name == "WARNING"
-    assert event["extra"]["name"] == "meiva-test-logfail-1"
-    assert event["extra"]["n"] == 1
+    [extra] = loguru_records.extras(event="pty_transcript", level="WARNING")
+    assert len(loguru_records.extras(event="pty_transcript")) == 1
+    assert extra["name"] == "meiva-test-logfail-1"
+    assert extra["n"] == 1
     assert session._log_write_failures == 1
 
 
@@ -184,7 +185,9 @@ def shell_with_job(make_session: MakeSession) -> Iterator[ShellWithJob]:
         )
         shells.append(shell)
         assert shell.stdout is not None
-        job_pid = int(shell.stdout.readline())
+        job_pid_line = object_of(shell.stdout.readline)
+        assert isinstance(job_pid_line, str)
+        job_pid = int(job_pid_line)
         return _adopt(make_session(name, 1024), shell.pid), job_pid
 
     try:
@@ -357,6 +360,10 @@ def test_closure_error_clears_the_closing_state(live_session: MakeSession) -> No
     assert refusing._closing is False
 
 
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
 # meiva:note
 # A listener on the service's socket that answers every request with one kill verdict.
 class _KillAnswerService:
@@ -368,7 +375,13 @@ class _KillAnswerService:
         self._thread.start()
 
     def _answer_once(self) -> None:
-        conn, _ = self._server.accept()
+        accepted = object_of(self._server.accept)
+        assert (
+            _is_object_tuple(accepted)
+            and len(accepted) >= 1
+            and isinstance(accepted[0], socket.socket)
+        )
+        conn = accepted[0]
         with conn:
             line = protocol.read_line(conn)
             assert line is not None

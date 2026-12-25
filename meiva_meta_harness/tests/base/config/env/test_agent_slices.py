@@ -4,11 +4,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, fields
-from typing import Any, cast
 
 import pytest
 
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import (
     CHILD_SETTING_NAMES,
     SETTING_DOMAINS,
@@ -24,7 +26,7 @@ from base.host.env.agent_slices import (
 _read_default = agent_default_reader
 
 
-def _default(name: str) -> Any:
+def _default(name: str) -> object:
     return setting_default(name)
 
 
@@ -42,25 +44,29 @@ def _slice_values(slices: AgentSlices) -> dict[str, object]:
         "sandbox": slices.sandbox,
     }
     assert set(groups) == {group.name for group in fields(slices)} - _NOT_SLICES
-    return {name: value for group in groups.values() for name, value in asdict(group).items()}
+    return {
+        name: value
+        for group in groups.values()
+        for name, value in object_mapping(asdict(group)).items()
+    }
 
 
 def _slice_fields() -> list[str]:
     return list(_slice_values(AgentSlices.resolve(default_reader=_read_default)))
 
 
-def _read_slice(slices: AgentSlices, name: str) -> Any:
+def _read_slice(slices: AgentSlices, name: str) -> object:
     values = _slice_values(slices)
     assert name in values, name
     return values[name]
 
 
-def _expected(name: str, pins: dict[str, Any]) -> Any:
+def _expected(name: str, pins: Mapping[str, object]) -> object:
     value = pins[name] if name in pins else _default(name)
-    return tuple(cast("list[Any]", value)) if isinstance(value, list) else value
+    return tuple(value) if is_object_list(value) else value
 
 
-def _pinned_value(name: str) -> Any:
+def _pinned_value(name: str) -> object:
     current = _default(name)
     if isinstance(current, bool):
         return not current
@@ -104,7 +110,7 @@ def test_overrides_from_pins_reads_only_the_pins() -> None:
 def test_resolved_slices_keep_their_values_and_unsliced_reads_follow_their_default_reader() -> None:
     values = {"history_dump_keep": 4, "exec_timeout_seconds": 101.0}
 
-    def read(domain: str, field: str) -> Any:
+    def read(domain: str, field: str) -> object:
         if field in values:
             return values[field]
         return _read_default(domain, field)

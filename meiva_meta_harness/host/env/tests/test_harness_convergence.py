@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.host.env.harness.catalog import (
     CATALOG,
     CLAUDE_REQUIRED_FLAGS,
@@ -76,6 +78,14 @@ class FakeShellRunner:
 
 def _no_in_use(_versions_dir: Path) -> set[Path] | None:
     return set()
+
+
+def _read_log_entry(meiva_home: Path) -> dict[str, object]:
+    entry = object_of(
+        json.loads, (meiva_home / "onboarding" / "install-log.jsonl").read_text().strip()
+    )
+    assert is_object_dict(entry)
+    return entry
 
 
 def _make_claude_symlink_layout(
@@ -248,7 +258,7 @@ def test_claude_native_update_prunes_and_logs_structured_outcome(tmp_path: Path)
     # Latest 2 (2.1.346, 2.1.322) + open (2.1.290) kept; unused 2.1.310 pruned.
     assert sorted(p.name for p in versions_dir.iterdir()) == ["2.1.290", "2.1.322", "2.1.346"]
 
-    log_entry = json.loads((meiva_home / "onboarding" / "install-log.jsonl").read_text().strip())
+    log_entry = _read_log_entry(meiva_home)
     assert {
         k: log_entry[k]
         for k in (
@@ -318,7 +328,7 @@ def test_claude_rolls_back_symlink_when_required_flag_missing(tmp_path: Path) ->
     assert "--resume" in report.failed[0].detail
     assert link.readlink() == versions_dir / "2.1.322"
 
-    log_entry = json.loads((meiva_home / "onboarding" / "install-log.jsonl").read_text().strip())
+    log_entry = _read_log_entry(meiva_home)
     assert log_entry["status"] == "failed"
     assert log_entry["flags_ok"] is False
     assert log_entry["rolled_back"] is True
@@ -452,7 +462,7 @@ def test_codex_native_update_upgrades_and_strips_secrets(tmp_path: Path) -> None
         "HTTPS_PROXY": "http://proxy.invalid:8443",
     }
     assert not list(bin_dir.glob(".codex.backup-*"))
-    log_entry = json.loads((meiva_home / "onboarding" / "install-log.jsonl").read_text().strip())
+    log_entry = _read_log_entry(meiva_home)
     assert log_entry["method"] == "native:update"
     assert log_entry["status"] == "updated"
 

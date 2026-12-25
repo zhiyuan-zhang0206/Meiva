@@ -19,12 +19,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from base.paths import meiva_home, run_dir
 from meiva.support.sessions.pty import client, protocol
 from meiva.support.sessions.pty.paths import fallback_dir, service_socket_path
@@ -123,6 +124,18 @@ class PtyServiceProcess:
             proc.wait(timeout=10)
 
 
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _accept_socket(server: socket.socket) -> socket.socket:
+    accepted = object_of(server.accept)
+    assert (
+        _is_object_tuple(accepted) and len(accepted) >= 1 and isinstance(accepted[0], socket.socket)
+    )
+    return accepted[0]
+
+
 class FakePtyService:
     """A stand-in pty-sessions service: answers every request with a fixed session list.
 
@@ -130,7 +143,7 @@ class FakePtyService:
     service; bound at the path the scan computes for the home's run directory.
     """
 
-    def __init__(self, path: Path, sessions: list[dict[str, Any]]) -> None:
+    def __init__(self, path: Path, sessions: Sequence[Mapping[str, object]]) -> None:
         _assert_not_shared(path)
         path.unlink(missing_ok=True)
         self._path = path
@@ -144,7 +157,7 @@ class FakePtyService:
     def _serve(self) -> None:
         while True:
             try:
-                conn, _ = self._server.accept()
+                conn = _accept_socket(self._server)
             except OSError:
                 return
             with conn:

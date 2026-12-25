@@ -7,6 +7,7 @@ import random
 import sys
 import urllib.error
 
+from base.host.boundary.untyped import object_of
 from base.host.net.resilience import (
     Policy,
     agent_phase,
@@ -29,7 +30,7 @@ def transports() -> dict[str, object]:
 
     async def async_get() -> object:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return (await client.get("http://x.test/async")).json()
+            return object_of((await client.get("http://x.test/async")).json)
 
     assert asyncio.run(async_get()) == {"path": "/async"}
     return {"transport_ok": True}

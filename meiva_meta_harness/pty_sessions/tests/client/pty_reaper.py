@@ -15,9 +15,18 @@ from collections.abc import Iterator
 import psutil
 import pytest
 
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_mapping
 from base.native_process.ownership import OwnedProcess
 from meiva.support.sessions.pty import client
 from meiva_meta_harness.pty_sessions.tests.pty_service import service_socket
+
+
+def _cmdline(process: psutil.Process) -> tuple[str, ...]:
+    raw = object_mapping(process.info).get("cmdline")
+    if not is_object_list(raw):
+        return ()
+    return tuple(arg for arg in raw if isinstance(arg, str))
 
 
 def _running(process: psutil.Process) -> bool:
@@ -92,9 +101,7 @@ class PtyReaper:
             process
             for process in psutil.process_iter(["cmdline"])
             if process.pid != os.getpid()
-            and any(
-                arg == self._tmp or arg.startswith(prefix) for arg in process.info["cmdline"] or ()
-            )
+            and any(arg == self._tmp or arg.startswith(prefix) for arg in _cmdline(process))
             and _running(process)
         ]
 

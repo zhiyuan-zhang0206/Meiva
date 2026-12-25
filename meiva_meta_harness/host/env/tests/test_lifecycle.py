@@ -13,11 +13,13 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import psutil
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import (
     StopOutcome,
     apply_fd_limit,
@@ -130,9 +132,8 @@ def test_run_bounded_derives_session_ownership_from_the_table() -> None:
 
 
 def test_run_bounded_refuses_caller_owned_spawn_options() -> None:
-    call = cast(Any, run_bounded)
     with pytest.raises(ValueError, match="process lifecycle owns"):
-        _ = call(ProcessKind.TOOL, _argv("session"), timeout_s=30.0, start_new_session=True)
+        _ = run_bounded(ProcessKind.TOOL, _argv("session"), timeout_s=30.0, start_new_session=True)
 
 
 def test_run_bounded_rejects_invalid_timeouts_and_unknown_kinds(tmp_path: Path) -> None:
@@ -319,6 +320,12 @@ def test_stdin_eof_stop_waits_for_the_protocol_request(tmp_path: Path) -> None:
         _cleanup_process(process)
 
 
+def _read_fd_limit_report(stdout: str) -> dict[str, object]:
+    report = object_of(json.loads, stdout)
+    assert is_object_dict(report)
+    return report
+
+
 def test_apply_fd_limit_raises_only_for_host_and_pty_sessions() -> None:
     host = subprocess.run(  # noqa: S603 - fixed interpreter and test child script
         _argv("fd_limit", ProcessKind.HOST.value),
@@ -328,7 +335,7 @@ def test_apply_fd_limit_raises_only_for_host_and_pty_sessions() -> None:
         check=False,
     )
     assert host.returncode == 0, host.stderr
-    host_result = cast(dict[str, Any], json.loads(host.stdout))
+    host_result = _read_fd_limit_report(host.stdout)
     assert host_result["result"] is not None
     assert host_result["soft"] == host_result["result"]
 
@@ -340,7 +347,7 @@ def test_apply_fd_limit_raises_only_for_host_and_pty_sessions() -> None:
         check=False,
     )
     assert tool.returncode == 0, tool.stderr
-    tool_result = cast(dict[str, Any], json.loads(tool.stdout))
+    tool_result = _read_fd_limit_report(tool.stdout)
     assert tool_result["result"] is None
     assert tool_result["soft"] == 256
 
@@ -356,7 +363,7 @@ def test_apply_fd_limit_raises_only_for_host_and_pty_sessions() -> None:
         check=False,
     )
     assert pty.returncode == 0, pty.stderr
-    pty_result = cast(dict[str, Any], json.loads(pty.stdout))
+    pty_result = _read_fd_limit_report(pty.stdout)
     assert pty_result["result"] == host_result["result"]
     assert apply_fd_limit(ProcessKind.TOOL) is None
 
@@ -448,7 +455,8 @@ def test_apply_spawn_nice_uses_process_priority_for_inherited_group() -> None:
     )
     try:
         assert proc.stdout is not None and proc.stdin is not None
-        assert proc.stdout.readline().strip() == b"ready"
+        ready = object_of(proc.stdout.readline)
+        assert isinstance(ready, bytes) and ready.strip() == b"ready"
         assert os.getpgid(proc.pid) == parent_pgid
         plan = spawn_plan(ProcessKind.EXTERNAL_CLI, harness="codex")
         applied = apply_spawn_nice(proc.pid, plan)
@@ -458,7 +466,9 @@ def test_apply_spawn_nice_uses_process_priority_for_inherited_group() -> None:
         assert os.getpriority(os.PRIO_PGRP, parent_pgid) == parent_before
         _ = proc.stdin.write(b"\n")
         proc.stdin.flush()
-        child_nice, grandchild_nice = (int(part) for part in proc.stdout.readline().split())
+        nice_line = object_of(proc.stdout.readline)
+        assert isinstance(nice_line, bytes)
+        child_nice, grandchild_nice = (int(part) for part in nice_line.split())
         assert child_nice == expected
         assert grandchild_nice == expected
         assert proc.wait(timeout=10) == 0

@@ -1,13 +1,13 @@
 import asyncio
-from typing import Any
 
 import pytest
 
+from base.log.tests.log_records import LogRecords
 from meiva.support.turn_resources import HostedServiceResources
 
 
 async def test_late_failure_is_kept_without_cancelling_other_turns(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     service = HostedServiceResources()
     first = await service.turn()
@@ -24,7 +24,7 @@ async def test_late_failure_is_kept_without_cancelling_other_turns(
     release.set()
     await sibling_finished.wait()
     assert service.failures == [(first, failure)]
-    assert any("retained until service stop/join" in record["message"] for record in loguru_records)
+    assert any("retained until service stop/join" in msg for msg in loguru_records.messages())
     with pytest.raises(RuntimeError) as observed:
         await service.aclose()
     assert observed.value is failure
