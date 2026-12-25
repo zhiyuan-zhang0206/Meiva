@@ -56,6 +56,7 @@ class BridgeConfig:
     cron_timezone: tzinfo | None = None
     oom_score_adj: int | None = None
     new_session_id: str | None = None
+    fork_session: bool = False
     system_prompt_append: str | None = None
     exclude_dynamic_system_prompt_sections: bool = False
     autocompact_tokens: int | None = None

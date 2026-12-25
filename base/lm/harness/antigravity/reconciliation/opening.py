@@ -78,6 +78,7 @@ class AgyOpening:
         current: Callable[[], bool],
         install: Callable[[AgyTransport, str, RecordPrefix | None], Awaitable[None]],
         retire: Callable[[AgyTransport], Awaitable[None]],
+        fork_from: str | None = None,
     ) -> AgyTransport:
         if self._task is not None:
             raise RuntimeError("session is already opening")
@@ -90,6 +91,7 @@ class AgyOpening:
                     current=current,
                     install=install,
                     retire=retire,
+                    fork_from=fork_from,
                 )
             )
 
@@ -123,6 +125,7 @@ class AgyOpening:
         current: Callable[[], bool],
         install: Callable[[AgyTransport, str, RecordPrefix | None], Awaitable[None]],
         retire: Callable[[AgyTransport], Awaitable[None]],
+        fork_from: str | None = None,
     ) -> AgyTransport:
         def check() -> None:
             if not current():
@@ -134,7 +137,10 @@ class AgyOpening:
             check()
             await transport.start(agent_id=agent_id)
             check()
-            session_id = await transport.open_session(resume=resume)
+            if fork_from is not None:
+                session_id = await transport.fork_session(source=fork_from)
+            else:
+                session_id = await transport.open_session(resume=resume)
             if prefix is None:
                 prefix = await read_startup_prefix(self._read, session_id, self._home)
             check()

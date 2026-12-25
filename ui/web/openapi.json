@@ -1342,6 +1342,109 @@
         "title": "FileRoot",
         "type": "object"
       },
+      "ForkResult": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/Harness"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "fork_source_agent": {
+            "format": "uuid7",
+            "title": "Fork Source Agent",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "forked",
+              "scheduled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "alias",
+          "node",
+          "harness",
+          "model",
+          "fork_source_agent",
+          "status"
+        ],
+        "title": "ForkResult",
+        "type": "object"
+      },
+      "ForkSubmission": {
+        "additionalProperties": false,
+        "description": "Fork an Agent immediately when idle, or schedule it for turn end when running.",
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/LabelText",
+            "default": ""
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          }
+        },
+        "title": "ForkSubmission",
+        "type": "object"
+      },
       "Harness": {
         "enum": [
           "meiva",
@@ -2923,6 +3026,18 @@
               }
             ],
             "title": "Nested Under"
+          },
+          "fork_source_agent": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fork Source Agent"
           }
         },
         "required": [

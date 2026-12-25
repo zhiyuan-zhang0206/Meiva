@@ -70,6 +70,18 @@ def birth_displays(entries: Mapping[UUID, AgentConfig]) -> Callable[[UUID], bool
     return displayed
 
 
+def birth_fork_sources(entries: Mapping[UUID, AgentConfig]) -> Callable[[UUID], UUID | None]:
+    """The source Agent each local Agent was forked from, if any (`entries` grows with births)."""
+
+    def source(agent: UUID) -> UUID | None:
+        entry = entries.get(agent)
+        if entry is None or entry.fork_origin is None:
+            return None
+        return entry.fork_origin.source_agent
+
+    return source
+
+
 def no_alias(_agent: UUID) -> int | None:
     """The alias lookup of a view built without the Host's alias table."""
     return None

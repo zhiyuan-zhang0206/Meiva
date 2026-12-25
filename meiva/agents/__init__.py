@@ -84,10 +84,11 @@ def spawn(
     machine: str | None = None,
     config_overlay: dict[str, object] | None = None,
     *,
-    label: str,
+    label: str | None = None,
     display_to_user: bool = False,
+    fork_from: int | UUID | str | None = None,
 ) -> SpawnedAgent:
-    """Start a new agent; does not block.
+    """Start a new agent (or fork an existing agent); does not block.
 
     The machine that runs you creates the agent from your approved child profile.
     A creation is not keyed: retrying after an uncertain response can create a
@@ -96,13 +97,19 @@ def spawn(
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
     Returns the new agent as `SpawnedAgent(uuid, alias)`; `alias` is None until it has one.
 
-    `label` is required and must be a non-empty, printable name (up to 256 characters) for the new
-    agent's role, which peers and the fleet view show. `display_to_user` controls whether the new
-    agent appears in the user's sidebar; it defaults to False. `machine` defaults to yours.
-    `config_overlay` must supply `llm_model` and may supply `reasoning_effort` and `harness`
-    ("meiva", "claude_code", "codex" or "antigravity", default the parent's); any other key is
-    refused. Choose the model under shared memory's
+    For a fresh spawn, `label` is required and must be a non-empty, printable name (up to 256
+    characters), `machine` defaults to yours, and `config_overlay` must supply `llm_model` and
+    may supply `reasoning_effort` and `harness` ("meiva", "claude_code", "codex" or "antigravity",
+    default the parent's); any other key is refused. Choose the model under shared memory's
     `meiva/rulings/model/model-and-provider-policy.md`.
+
+    When `fork_from` names an agent (numeric alias or UUID), the new agent is forked on
+    that source agent's own machine and harness with an independent session inheriting the source
+    conversation context: `machine`, `label`, and `config_overlay` are optional (omitted values
+    inherit from the source; specifying a different `machine` or `harness` fails fast). If the
+    source is idle, the fork runs immediately; if running, it is scheduled for the next idle turn
+    boundary before any waiting runtime change or next input claim.
+    `display_to_user` controls whether the new agent appears in the user's sidebar (default False).
     """
     return spawn_impl(
         prompt=prompt,
@@ -110,6 +117,7 @@ def spawn(
         config=config_overlay,
         label=label,
         display_to_user=display_to_user,
+        fork_from=fork_from,
     )
 
 
@@ -118,13 +126,20 @@ def spawn_impl(
     prompt: str | None,
     machine: str | None,
     config: dict[str, object] | None,
-    label: str,
+    label: str | None,
     display_to_user: bool,
+    fork_from: int | UUID | str | None = None,
 ) -> SpawnedAgent:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
     machine = coerce_str(machine, "machine", allow_none=True)
     config = coerce_typed(config, "config", dict, allow_none=True)
-    label = REQUIRED_LABEL_ADAPTER.validate_python(coerce_str(label, "label"))
+    fork_target = None if fork_from is None else peer_target(fork_from, "fork_from")
+    if fork_target is None or label is not None:
+        validated_label: str | None = REQUIRED_LABEL_ADAPTER.validate_python(
+            coerce_str(label, "label")
+        )
+    else:
+        validated_label = None
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool)
     from meiva.support.model.overlay_columns import require_spawn_model, split_overlay_columns
 
@@ -132,19 +147,22 @@ def spawn_impl(
     client = attachment_transport.require_host_client("meiva.agents.spawn")
     if fields.keys() - {"llm_model", "reasoning_effort"}:
         raise ValueError("Node creation requires a fresh Agent and its approved child profile")
-    model = require_spawn_model(fields)
+    model: str | None = (
+        require_spawn_model(fields) if fork_target is None or "llm_model" in fields else None
+    )
     effort = fields.get("reasoning_effort")
     if effort is not None and not isinstance(effort, str):
         raise ValueError("Node child reasoning effort must be a string")
     accepted = client.spawn(
         SpawnAgent(
             prompt=prompt,
-            label=label,
+            label=validated_label,
             harness=harness,
             model=model,
             reasoning_effort=effort,
             machine=machine,
             display_to_user=display_to_user,
+            fork_from=fork_target,
         )
     )
     return SpawnedAgent(uuid=accepted.agent, alias=accepted.alias)

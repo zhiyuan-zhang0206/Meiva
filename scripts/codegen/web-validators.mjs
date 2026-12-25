@@ -45,6 +45,8 @@ export const VALIDATORS = {
   validateQuestionSubmission: { schema: 'QuestionSubmission', rows: [], closed: true },
   validateLabelSubmission: { schema: 'LabelSubmission', rows: [], closed: true },
   validateLabelResult: { schema: 'LabelResult', rows: [] },
+  validateForkSubmission: { schema: 'ForkSubmission', rows: [], closed: true },
+  validateForkResult: { schema: 'ForkResult', rows: [] },
   validateCreateAgentOptionsSnapshot: { schema: 'CreateAgentOptionsSnapshot', rows: [] },
   validateCreateAgentSubmission: { schema: 'CreateAgentSubmission', rows: [], closed: true },
   validateCreateAgentResult: { schema: 'CreateAgentResult', rows: [] },

@@ -268,3 +268,101 @@ describe("Inline agent rename", () => {
     expect(useStore.getState().toast).toContain("Could not rename agent");
   });
 });
+
+describe("Agent fork menu and dialog", () => {
+  it("schedules Fork at turn end while running, and navigates immediately when idle", async () => {
+    const idleId = "0190a000-0000-7000-8000-000000000101" as const;
+    const runningId = "0190a000-0000-7000-8000-000000000102" as const;
+    const childId = "0190a000-0000-7000-8000-000000000103" as const;
+    const scheduledChildId = "0190a000-0000-7000-8000-000000000104" as const;
+    const fork = vi.fn()
+      .mockResolvedValueOnce({
+        agent: scheduledChildId,
+        alias: null,
+        node: "air",
+        harness: "codex",
+        model: "gpt-6.2-sol",
+        label: "Fork of BusySource",
+        fork_source_agent: runningId,
+        status: "scheduled",
+      })
+      .mockResolvedValueOnce({
+        agent: childId,
+        alias: "103",
+        node: "air",
+        harness: "codex",
+        model: "gpt-6.2-sol",
+        label: "Branch B",
+        fork_source_agent: idleId,
+        status: "forked",
+      });
+    const roster = [
+      { agent: idleId, alias: "101", label: "IdleSource", node: "air", harness: "codex", status: "idling", working: false },
+      { agent: runningId, alias: "102", label: "BusySource", node: "air", harness: "codex", status: "running", working: true },
+    ] as const;
+
+    wrap(
+      <LiveChatViewProvider value={{ agents: roster, fork, loading: false }}>
+        <AgentSidebar {...handlers} liveAgents={roster} />
+      </LiveChatViewProvider>,
+    );
+
+    // Running row enables Fork (at turn end), submits scheduled fork, and shows toast without navigating.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "#102 · BusySource Working" }));
+    const busyItem = await screen.findByRole("menuitem", { name: "Fork (at turn end)" });
+    expect(busyItem.getAttribute("data-disabled")).toBeNull();
+    fireEvent.click(busyItem);
+
+    const busyDialog = await screen.findByRole("dialog", { name: "Fork #102 · BusySource" });
+    expect(within(busyDialog).getByText("Runs automatically when the current turn ends.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(busyDialog).getByRole("button", { name: "Schedule fork" }));
+      await Promise.resolve();
+    });
+    expect(fork).toHaveBeenNthCalledWith(1, runningId, { label: "" });
+    expect(useStore.getState().activeId).toBeNull();
+    expect(useStore.getState().toast).toBe("Fork scheduled for the end of the current turn");
+
+    // Idle row enables Fork, opens ForkDialog, submits, and selects the forked agent immediately.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "#101 · IdleSource" }));
+    const idleItem = await screen.findByRole("menuitem", { name: "Fork" });
+    expect(idleItem.getAttribute("data-disabled")).toBeNull();
+    fireEvent.click(idleItem);
+
+    const dialog = await screen.findByRole("dialog", { name: "Fork #101 · IdleSource" });
+    fireEvent.change(within(dialog).getByLabelText("Fork label"), { target: { value: "Branch B" } });
+    fireEvent.change(within(dialog).getByLabelText("Initial prompt"), { target: { value: "Try approach B" } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Fork" }));
+      await Promise.resolve();
+    });
+    expect(fork).toHaveBeenNthCalledWith(2, idleId, { label: "Branch B", prompt: "Try approach B" });
+    expect(useStore.getState().activeId).toBe(103);
+  });
+
+  it("shows Forked from lineage in the hover card", () => {
+    vi.useFakeTimers();
+    try {
+      const sourceId = "0190a000-0000-7000-8000-000000000201" as const;
+      const childId = "0190a000-0000-7000-8000-000000000202" as const;
+      const roster = [
+        { agent: sourceId, alias: "201", label: "Origin", node: "air", harness: "codex" },
+        { agent: childId, alias: "202", label: "Child", node: "air", harness: "codex", fork_source_agent: sourceId },
+      ] as const;
+
+      wrap(
+        <LiveChatViewProvider value={{ agents: roster, loading: false }}>
+          <AgentSidebar {...handlers} liveAgents={roster} />
+        </LiveChatViewProvider>,
+      );
+      fireEvent.mouseEnter(screen.getByRole("button", { name: "#202 · Child" }));
+      act(() => {
+        vi.advanceTimersByTime(450);
+      });
+      const badge = screen.getByTestId("agent-hover-fork-source");
+      expect(badge.textContent).toBe("Forked from #201 · Origin");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

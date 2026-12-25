@@ -26,7 +26,10 @@ from base.lm.pricing.archive import load_price_book
 from base.paths import chrome_mcp_socket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import PeerDelivery
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
+    PeerDelivery,
+    PeerForkAgent,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_calls import (
     ReadLiveness,
 )
@@ -114,6 +117,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     user: UserAccess = field(default_factory=UserAccess)
     read_liveness: ReadLiveness | None = None
     claim_alias: Callable[[UUID], Awaitable[int]] | None = None
+    fork_agent: PeerForkAgent | None = None
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
 
@@ -136,6 +140,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             directory=self.peer_directory,
             available_harnesses=self.available_harnesses,
             allocate_uuid=self.allocate_uuid,
+            fork_agent=self.fork_agent,
         )
         self_access = SelfAccess(
             writes=self.writes,
@@ -291,6 +296,7 @@ def build_external_mcp_router(
     workspaces: Mapping[UUID, Path] | None = None,
     claim_alias: Callable[[UUID], Awaitable[int]] | None = None,
     chrome_home: Path | None = None,
+    fork_agent: PeerForkAgent | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter, APIRouter]:
     """The bridge, the router other computers may reach, and the one only this computer may."""
     hub = hub or EventHub(
@@ -308,6 +314,7 @@ def build_external_mcp_router(
         entries=entries,
         fleet=fleet,
         claim_alias=claim_alias,
+        fork_agent=fork_agent,
         delivery=delivery,
         schedule_engine=schedule_engine,
         default_timezone=default_timezone,

@@ -314,26 +314,26 @@ async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
 
 def test_resolve_target_machine_aliases_and_refusals() -> None:
     peers = frozenset({"office-air", "office-mini", "laptop-air"})
-    assert resolve_target_machine(None, local_node="main-mini", peer_nodes=peers) == "main-mini"
+    assert resolve_target_machine(None, local_node="main-mini", other_hosts=peers) == "main-mini"
     assert (
-        resolve_target_machine("mainmini", local_node="main-mini", peer_nodes=peers) == "main-mini"
+        resolve_target_machine("mainmini", local_node="main-mini", other_hosts=peers) == "main-mini"
     )
     assert (
-        resolve_target_machine("office_air", local_node="main-mini", peer_nodes=peers)
+        resolve_target_machine("office_air", local_node="main-mini", other_hosts=peers)
         == "office-air"
     )
     assert (
-        resolve_target_machine("Office Mini", local_node="main-mini", peer_nodes=peers)
+        resolve_target_machine("Office Mini", local_node="main-mini", other_hosts=peers)
         == "office-mini"
     )
     assert (
-        resolve_target_machine("laptopair", local_node="main-mini", peer_nodes=peers)
+        resolve_target_machine("laptopair", local_node="main-mini", other_hosts=peers)
         == "laptop-air"
     )
     with pytest.raises(ValueError, match="blank"):
-        _ = resolve_target_machine("   ", local_node="main-mini", peer_nodes=peers)
+        _ = resolve_target_machine("   ", local_node="main-mini", other_hosts=peers)
     with pytest.raises(ValueError, match="Unknown target machine"):
-        _ = resolve_target_machine("unknown-machine", local_node="main-mini", peer_nodes=peers)
+        _ = resolve_target_machine("unknown-machine", local_node="main-mini", other_hosts=peers)
 
 
 async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: Path) -> None:

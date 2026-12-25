@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -10,8 +12,10 @@ from sqlite3 import Connection, DatabaseError
 from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage
+from pydantic import TypeAdapter
 
 from base.agents.messages.reply_intent import evaluate_assistant_payload_visibility
+from base.api_contracts.harness import ForkThreadRequest, ForkThreadResult
 from base.api_contracts.harness.arp.jsonl import (
     CallUsage,
     CommittedInput,
@@ -24,7 +28,9 @@ from base.api_contracts.harness.arp.jsonl import (
     input_uuid,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.host.atomic_io import fsync_parent
 from base.host.boundary.untyped import object_mapping, object_sequence
+from base.host.private_storage import ensure_private_dir
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
@@ -272,3 +278,91 @@ def read_records(request: RecordRequest) -> RecordBatch:
         batch = _batch(conn, request, calls, unreadable_calls)
     batch.check_request(request)
     return batch
+
+
+_SQLITE_ROWS = TypeAdapter(list[tuple[object, ...]])
+
+
+def _read_rows(conn: Connection, sql: str, thread_id: str) -> list[tuple[object, ...]]:
+    return _SQLITE_ROWS.validate_python(conn.execute(sql, (thread_id,)).fetchall())
+
+
+def fork_thread(request: ForkThreadRequest) -> ForkThreadResult:
+    """Clone all LangGraph checkpoint rows for `source_thread_id` into a fresh target DB.
+
+    Writes to a temp file in the target directory and atomically replaces it so a failure never
+    leaves a partial DB and never mutates the source DB. `consumed_inputs` is intentionally omitted
+    because the forked agent owns a fresh inbox sequence starting at 1.
+    """
+    source_db = database_path(request.meiva_home, request.source_agent)
+    target_db = database_path(request.meiva_home, request.target_agent)
+    if target_db.exists():
+        raise ValueError(f"Fork target database already exists: {target_db}")
+    with MEIVA_HARNESS_DB.read_if_installed(source_db, timeout_s=5) as src:
+        if src is None:
+            raise ValueError("Source agent has no Meiva Harness database")
+        checkpoints = _read_rows(
+            src,
+            "SELECT checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
+            "FROM meiva_harness_checkpoints WHERE thread_id = ? "
+            "ORDER BY checkpoint_ns, checkpoint_id",
+            request.source_thread_id,
+        )
+        if not checkpoints:
+            raise ValueError("Source agent has no forkable Meiva checkpoint")
+        blobs = _read_rows(
+            src,
+            "SELECT checkpoint_ns, channel, version, type, blob "
+            "FROM meiva_harness_checkpoint_blobs WHERE thread_id = ?",
+            request.source_thread_id,
+        )
+        writes = _read_rows(
+            src,
+            "SELECT checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob "
+            "FROM meiva_harness_checkpoint_writes WHERE thread_id = ?",
+            request.source_thread_id,
+        )
+    for directory in reversed(target_db.parents[:4]):
+        _ = ensure_private_dir(directory)
+    fd, tmp_name = tempfile.mkstemp(dir=target_db.parent, prefix=".fork-", suffix=".db")
+    os.close(fd)
+    tmp_db = Path(tmp_name)
+    try:
+        MEIVA_HARNESS_DB.ensure(tmp_db, darwin=request.darwin, timeout_s=5)
+        with MEIVA_HARNESS_DB.write(tmp_db, darwin=request.darwin, timeout_s=5) as dst:
+            target = request.target_thread_id
+            _ = dst.executemany(
+                "INSERT INTO meiva_harness_checkpoints "
+                "(thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(target, *row) for row in checkpoints],
+            )
+            _ = dst.executemany(
+                "INSERT INTO meiva_harness_checkpoint_blobs "
+                "(thread_id, checkpoint_ns, channel, version, type, blob) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [(target, *row) for row in blobs],
+            )
+            _ = dst.executemany(
+                "INSERT INTO meiva_harness_checkpoint_writes "
+                "(thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(target, *row) for row in writes],
+            )
+        tmp_db.chmod(0o600)
+        _ = tmp_db.replace(target_db)
+        fsync_parent(target_db)
+    except BaseException:
+        for suffix in ("", "-wal", "-shm"):
+            Path(f"{tmp_db}{suffix}").unlink(missing_ok=True)
+        raise
+    result = ForkThreadResult(
+        version=request.version,
+        type="thread_forked",
+        source_agent=request.source_agent,
+        target_agent=request.target_agent,
+        target_thread_id=request.target_thread_id,
+        checkpoints=len(checkpoints),
+    )
+    result.check_request(request)
+    return result

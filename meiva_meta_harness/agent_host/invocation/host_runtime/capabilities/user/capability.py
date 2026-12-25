@@ -59,6 +59,7 @@ from .contracts import (
     UserAttachmentRequest,
     UserCommandsQuery,
     UserEmpty,
+    UserFork,
     UserLabel,
     UserNest,
     UserSubmit,
@@ -106,6 +107,7 @@ class UserAccess:
     require_agent: Callable[[UUID], UUID] | None = None
     labels: UserLabels | None = None
     nest: Callable[[UUID, UUID | None], Awaitable[None]] | None = None
+    fork: Callable[[UserFork], Awaitable[JSONAnswer]] | None = None
     roster: UserRosterSource | None = None
     peer_roster: (
         Callable[
@@ -292,6 +294,13 @@ class UserCapability:
         result = NestResult(agent=agent, nested_under=request.nested_under)
         return user_json(200, result.model_dump(mode="json"))
 
+    async def fork(self, caller: UserCaller, request: UserFork) -> JSONAnswer:
+        del caller
+        fork = self._access.fork
+        if fork is None:
+            raise _missing("fork")
+        return await fork(request)
+
     async def commands(self, caller: UserCaller, request: UserCommandsQuery) -> JSONAnswer:
         del caller
         commands = self._access.commands
@@ -457,6 +466,9 @@ class UserOperations:
 
     async def user_nest(self, caller: UserCaller, request: UserNest) -> JSONAnswer:
         return await self._user.nest(caller, request)
+
+    async def user_fork(self, caller: UserCaller, request: UserFork) -> JSONAnswer:
+        return await self._user.fork(caller, request)
 
     async def user_slash_commands(
         self,

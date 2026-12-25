@@ -163,19 +163,27 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._start_tree: dict[int, str] = {}
         self._compact: PendingCompact | None = None
 
-    async def start(self, *, resume: str | None = None) -> None:
+    async def start(self, *, resume: str | None = None, fork_from: str | None = None) -> None:
         if self._started:
             raise RuntimeError("session already started")
         if self._closed:
             raise SessionClosedError("session is closed")
+        if resume is not None and fork_from is not None:
+            raise ValueError("cannot set both resume and fork_from")
         opening = OpeningNotifications(self.config.max_buffered_events)
         self._opening = opening
         try:
-            await self._open_thread(resume, opening)
+            await self._open_thread(resume, opening, fork_from=fork_from)
         finally:
             self._opening = None
 
-    async def _open_thread(self, resume: str | None, opening: OpeningNotifications) -> None:
+    async def _open_thread(
+        self,
+        resume: str | None,
+        opening: OpeningNotifications,
+        *,
+        fork_from: str | None = None,
+    ) -> None:
         _ = self._begin_generation()
         self._transport.on_notification(self._on_notification)
         self._transport.on_request(self._on_request)
@@ -184,13 +192,18 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._start_tree = snapshot(self._probe, self._transport.pid)
         await self._enter_tasks()
         self._started = True
-        resolved_resume = await self._resolve_resume(resume)
+        resolved_resume = None if fork_from is not None else await self._resolve_resume(resume)
         _ = await self._call(*initialize_request())
         await self._transport.notify(INITIALIZED)
-        result = await self._open_or_resume(resolved_resume)
+        result = await self._open_or_resume(resolved_resume, fork_from=fork_from)
         opened = OpenedThread.of(
-            result, resume=resolved_resume, model=self.config.model, cwd=str(self.config.cwd)
+            result,
+            resume=resolved_resume,
+            model=self.config.model,
+            cwd=str(self.config.cwd),
         )
+        if fork_from is not None and (not opened.session_id or opened.session_id == fork_from):
+            raise RuntimeError("codex thread/fork did not return a distinct child thread id")
         early = opening.frames()
         self._session_id = opened.session_id
         self._model = opened.model
@@ -836,13 +849,17 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
     def _turn_record(self, turn_id: str) -> TurnRecord:
         return self._records.get(turn_id) or TurnRecord()
 
-    async def _open_or_resume(self, resume: str | None) -> JsonObject:
+    async def _open_or_resume(
+        self, resume: str | None, *, fork_from: str | None = None
+    ) -> JsonObject:
         try:
-            return await self._call(*open_thread_request(resume, self.config))
+            return await self._call(*open_thread_request(resume, self.config, fork_from=fork_from))
         except JsonRpcError as error:
-            if resume is None or f"no rollout found for thread id {resume}" not in error.message:
+            target = fork_from or resume
+            if target is None or f"no rollout found for thread id {target}" not in error.message:
                 raise
-            raise HarnessConfigurationError(f"codex cannot resume the thread: {error}") from error
+            action = "fork" if fork_from is not None else "resume"
+            raise HarnessConfigurationError(f"codex cannot {action} the thread: {error}") from error
 
     async def _call(self, method: str, params: RequestParams) -> JsonObject:
         return await self._transport.request(

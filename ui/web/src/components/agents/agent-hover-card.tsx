@@ -226,7 +226,11 @@ export const LIVE_LIVENESS_LABELS: Record<AgentLivenessState, string> = {
   unavailable: "Unavailable",
 };
 
-export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
+export function CurrentAgentHoverCard({ agent, displayLabel, forkSourceLabel }: {
+  agent: LiveConversationLink;
+  displayLabel: string;
+  forkSourceLabel?: string;
+}) {
   const details = useContext(AgentHoverDetailsContext);
   const now = useWallDate();
   const activeTime = agent.last_active_at ? formatRelative(agent.last_active_at, now) : null;
@@ -235,6 +239,7 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
   const livenessText = liveness && (liveness === "unavailable" && agent.last_seen_at
     ? `Last contact ${formatRelative(agent.last_seen_at, now)}`
     : LIVE_LIVENESS_LABELS[liveness]);
+  const forkText = forkSourceLabel ?? agent.fork_source_agent?.slice(0, 8);
   return (
     <AgentHoverContent>
       <p className="font-mono text-xs font-semibold leading-snug break-words">
@@ -252,6 +257,11 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
             {agent.harness && <span className="whitespace-nowrap">{harnessDisplayName(agent.harness)}</span>}
             {agent.harness && agent.node && <span aria-hidden>·</span>}
             {agent.node && <span className="truncate font-mono">{agent.node}</span>}
+          </p>
+        )}
+        {forkText && (
+          <p className="truncate text-muted-foreground" data-testid="agent-hover-fork-source">
+            {`Forked from ${forkText}`}
           </p>
         )}
         {activeTime && (

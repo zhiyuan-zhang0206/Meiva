@@ -52,6 +52,7 @@ from ..capabilities.bindings import (
 )
 from ..capabilities.service import AgentCaller
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
+from ..interactions.fork import ForkSourceRunningError
 from ..interactions.host_shells import (
     ShellExpiredError,
     ShellNotFoundError,
@@ -84,6 +85,8 @@ def _refusal(exc: Exception) -> HostSDKRefusal | None:
             return HostSDKRefusal(reason="shell_expired")
         case ShellStoreUnavailableError():
             return HostSDKRefusal(reason="unavailable", detail=str(exc))
+        case ForkSourceRunningError():
+            return HostSDKRefusal(reason="operation_conflict", detail=str(exc))
         case OperationKeyConflictError():
             return HostSDKRefusal(reason="operation_conflict")
         case _ if isinstance(exc, _UNAUTHORIZED_ERRORS):

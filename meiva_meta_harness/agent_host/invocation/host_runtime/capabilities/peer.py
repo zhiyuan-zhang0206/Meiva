@@ -139,6 +139,24 @@ class HostSnapshot(TypedDict):
     harnesses: list[str]
 
 
+class PeerForkAgent(Protocol):
+    async def __call__(
+        self,
+        *,
+        source_agent: UUID,
+        label: str | None,
+        prompt: str | None,
+        machine: str | None,
+        harness: Harness | None,
+        model: str | None,
+        reasoning_effort: str | None,
+        display_to_user: bool,
+        parent: UUID | None,
+        prompt_kind: InboxKind,
+        prompt_principal: str,
+    ) -> tuple[UUID, int | None, Harness, str]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class PeerAccess:
     writes: HostLocalWrites
@@ -155,6 +173,7 @@ class PeerAccess:
     directory: ReadPeerDirectory | None = None
     read_liveness: ReadLiveness | None = None
     last_contact: Callable[[UUID], datetime | None] | None = None
+    fork_agent: PeerForkAgent | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +338,8 @@ async def spawn_external_agent(
         births.with_harness, spawner_uuid, SpawnAgent.model_validate(raw)
     )
     target_host = births.resolve_host(request.machine)
+    if request.model is None:
+        raise ValueError("spawn_agent requires model when fork_from is omitted")
     if target_host == local_node:
         agent_uuid, alias = await births.create_external_child(request, spawner=spawner_uuid)
         harness = provider_roster.get(agent_uuid) or request.harness

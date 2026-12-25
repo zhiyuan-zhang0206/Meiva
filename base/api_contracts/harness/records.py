@@ -88,3 +88,39 @@ class RecordBatch(HarnessWire):
         return Counter(
             (*committed, *unreadable, *self.consumed_without_final, *self.missing_input_keys)
         )
+
+
+class ForkThreadRequest(HarnessWire):
+    version: HarnessVersion
+    type: Literal["fork_thread"]
+    source_agent: UUID
+    source_thread_id: Nonempty
+    target_agent: UUID
+    target_thread_id: Nonempty
+    meiva_home: Path
+    darwin: bool
+
+    @model_validator(mode="after")
+    def validate_fork(self) -> Self:
+        if not self.meiva_home.is_absolute():
+            raise ValueError("Fork request meiva_home must be absolute")
+        if self.source_agent == self.target_agent:
+            raise ValueError("Fork target agent must differ from source agent")
+        return self
+
+
+class ForkThreadResult(HarnessWire):
+    version: HarnessVersion
+    type: Literal["thread_forked"]
+    source_agent: UUID
+    target_agent: UUID
+    target_thread_id: Nonempty
+    checkpoints: Annotated[int, Field(ge=1)]
+
+    def check_request(self, request: ForkThreadRequest) -> None:
+        if (
+            self.source_agent,
+            self.target_agent,
+            self.target_thread_id,
+        ) != (request.source_agent, request.target_agent, request.target_thread_id):
+            raise ValueError("Fork response belongs to a different agent thread")

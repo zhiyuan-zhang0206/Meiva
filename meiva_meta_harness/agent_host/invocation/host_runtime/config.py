@@ -100,6 +100,17 @@ class Move(StrictJSON):
     message: str
 
 
+class ForkOrigin(StrictJSON):
+    """Source lineage and provider session reference recorded when an Agent is forked."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source_agent: UUID7
+    source_harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
+    source_session_id: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    source_workspace: Path | None = None
+
+
 class AgentConfig(StrictJSON):
     """One Agent on this host. `parent` is the caller that created it, on any host; `label` and
     `display_to_user` are what it was born with, and the user's own label or view overrides them."""
@@ -123,6 +134,8 @@ class AgentConfig(StrictJSON):
     reasoning_effort: str | None = None
     moving: Move | None = None
     """Set from the moment a move is committed: the Agent takes no writes and runs no turns here."""
+    fork_origin: ForkOrigin | None = None
+    """Source lineage when this Agent was forked from another Agent."""
 
     @field_validator("reasoning_effort")
     @classmethod
@@ -143,6 +156,23 @@ class AgentConfig(StrictJSON):
             self._require_meiva_harness_launch_profile()
         elif self.meiva_harness is not None:
             raise ValueError("Meiva Harness launch configuration requires harness 'meiva'")
+        return self
+
+    @model_validator(mode="after")
+    def validate_fork_origin(self) -> Self:
+        origin = self.fork_origin
+        if origin is None:
+            return self
+        if origin.source_agent == self.agent:
+            raise ValueError("Agent cannot be forked from itself")
+        if origin.source_harness is not self.harness:
+            raise ValueError("fork_origin harness must match the forked Agent's birth harness")
+        if self.harness is not Harness.MEIVA and origin.source_session_id is None:
+            raise ValueError("External harness fork requires source_session_id")
+        if self.harness is Harness.CLAUDE_CODE and (
+            origin.source_workspace is None or not origin.source_workspace.is_absolute()
+        ):
+            raise ValueError("Claude Code fork requires an absolute source_workspace")
         return self
 
     @property

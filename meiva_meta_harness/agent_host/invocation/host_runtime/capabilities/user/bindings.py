@@ -32,6 +32,7 @@ from .contracts import (
     UserAttachmentRequest,
     UserCommandsQuery,
     UserEmpty,
+    UserFork,
     UserLabel,
     UserNest,
     UserSubmit,
@@ -194,6 +195,18 @@ USER_NEST = OperationBinding(
         placement="routed",
         action="nest",
         local_path="/nest",
+    ),
+)
+USER_FORK = OperationBinding(
+    key="user_fork",
+    family="user",
+    description="Fork an Agent immediately when idle, or schedule the fork for turn end when running.",
+    user=user_binding(
+        UserFork,
+        call=UserOperations.user_fork,
+        placement="routed",
+        action="fork",
+        local_path="/fork",
     ),
 )
 USER_WORKSPACE_DOCUMENT = OperationBinding(
@@ -460,6 +473,7 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_STEPS,
     USER_LABEL,
     USER_NEST,
+    USER_FORK,
     USER_WORKSPACE_DOCUMENT,
     USER_WORKSPACE_FILES,
     USER_ATTACHMENT,

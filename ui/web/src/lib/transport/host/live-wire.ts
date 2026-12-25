@@ -73,6 +73,7 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
     liveness: row.liveness ?? undefined,
     parent: row.parent ?? undefined,
     nested_under: isAgentUuid(row.nested_under) ? row.nested_under : undefined,
+    fork_source_agent: isAgentUuid(row.fork_source_agent) ? row.fork_source_agent : undefined,
     spawned_at: row.spawned_at ?? undefined,
     context_usage: row.context_usage ?? undefined,
     llm_model: row.host_model?.model ?? row.llm_model ?? undefined,

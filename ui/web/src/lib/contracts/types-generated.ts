@@ -196,6 +196,21 @@ export interface components {
             path: string;
             agent_id: number | null;
         };
+        ForkResult: {
+            agent: string;
+            alias: string | null;
+            node: string;
+            harness: components["schemas"]["Harness"];
+            model: string;
+            reasoning_effort?: string | null;
+            label?: string | null;
+            fork_source_agent: string;
+            status: "forked" | "scheduled";
+        };
+        ForkSubmission: {
+            label: components["schemas"]["LabelText"];
+            prompt?: string | null;
+        };
         Harness: "meiva" | "claude_code" | "codex" | "antigravity";
         HarnessNoteDescriptor: {
             layer: "meta_harness" | "harness";
@@ -402,6 +417,7 @@ export interface components {
             spawned_at?: string | null;
             moving_to?: components["schemas"]["LiveNodeID"] | null;
             nested_under?: string | null;
+            fork_source_agent?: string | null;
         };
         LiveShell: {
             task_id: string;

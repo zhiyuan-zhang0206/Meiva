@@ -11,6 +11,7 @@ import { applyListFrame, checkLiveSubmission, readListEvent, readLiveCancellatio
 import { readNodeSchedulesSnapshot } from "./schedules";
 import { readNodeBalances, readNodeUsage } from "./status";
 import { checkChatViewReceipt } from "./view-wire";
+import { validateForkResult, validateForkSubmission } from "./wire-validators-generated.cjs";
 
 interface Example { valid: unknown; invalid: unknown }
 const examples = JSON.parse(readFileSync(
@@ -130,4 +131,23 @@ it("validates file and message quotes through isChatQuote", () => {
   ]) {
     expect(isChatQuote(bad)).toBe(false);
   }
+});
+
+it("validates ForkSubmission and ForkResult wire contracts", () => {
+  const src = "0190a000-0000-7000-8000-000000000101";
+  const child = "0190a000-0000-7000-8000-000000000102";
+  expect(validateForkSubmission({ label: "", prompt: "branch B" })).toBe(true);
+  expect(validateForkSubmission({ label: "ok", extra: true })).toBe(false);
+  const base = {
+    agent: child,
+    alias: null,
+    node: "air",
+    harness: "codex",
+    model: "gpt-6.2-sol",
+    fork_source_agent: src,
+  };
+  expect(validateForkResult({ ...base, status: "forked" })).toBe(true);
+  expect(validateForkResult({ ...base, status: "scheduled" })).toBe(true);
+  expect(validateForkResult({ ...base, status: "pending" })).toBe(false);
+  expect(validateForkResult(base)).toBe(false);
 });

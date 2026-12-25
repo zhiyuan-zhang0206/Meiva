@@ -10,7 +10,8 @@ subcommand (added in 1.5.22, headless `/dev/tty` and stray-conversation fixes th
 ## Conversation and delivery
 
 `agy acp` exchanges newline-delimited JSON-RPC over stdio. The adapter sends
-`initialize` and either `session/new` or `session/load`. Client-configured MCP servers supplied through
+`initialize` and `session/new`, `session/load`, or `session/fork` (advertised in
+`agentCapabilities.sessionCapabilities.fork` from `agy` 1.5.23, verified on `agy` 1.6.4). Client-configured MCP servers supplied through
 `mcp_scopes` omit `_meta.antigravity.eagerMcpServers` so `agy acp` keeps its 1.5.26+
 default lazy tool loading through `call_mcp_tool` instead of injecting every tool
 schema into every prompt; note that any future `StdioMcpToolScope` relying on

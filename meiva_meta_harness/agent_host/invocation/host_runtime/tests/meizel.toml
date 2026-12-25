@@ -4,6 +4,7 @@ exports = ["host_fixture.py", "managed", "meiva_config_fixture.py", "sdk_tool_ch
 "managed" = ["host_fixture.py", "meiva_config_fixture.py"]
 "peer" = ["host_fixture.py"]
 "test_agent_schema.py" = ["host_fixture.py"]
+"test_fork.py" = ["host_fixture.py"]
 "test_provision.py" = ["host_fixture.py"]
 "test_roster.py" = ["host_fixture.py"]
 "test_sdk_attached_status.py" = ["host_fixture.py", "sdk_tool_child.py"]

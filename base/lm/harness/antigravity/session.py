@@ -148,31 +148,36 @@ class AgySession(SessionOperations):
         super()._emit(event)
         drop_input(self._home, self._session_id, event)
 
-    async def start(self, *, resume: str | None = None) -> None:
+    async def start(self, *, resume: str | None = None, fork_from: str | None = None) -> None:
         if self._session_id is not None or self._opening.active:
             raise RuntimeError("session already started")
         if self._closed:
             raise SessionClosedError("session is closed")
-        resume = await self._resolve_resume(resume)
+        if resume is not None and fork_from is not None:
+            raise ValueError("cannot set both resume and fork_from")
+        resolved_resume = None if fork_from is not None else await self._resolve_resume(resume)
         await self._enter_tasks()
         try:
-            _ = await self._open_transport(resume)
+            _ = await self._open_transport(resolved_resume, fork_from=fork_from)
         except BaseException:
             if not self._closed:
                 await self._close_tasks()
             raise
 
-    async def _open_transport(self, resume: str | None) -> AgyTransport:
+    async def _open_transport(
+        self, resume: str | None, *, fork_from: str | None = None
+    ) -> AgyTransport:
         if self._closed:
             raise SessionClosedError("session is closed")
         generation = self._begin_generation()
-        self._resume_projection = resume is not None
+        self._resume_projection = resume is not None or fork_from is not None
         return await self._opening.run(
             resume,
             agent_id=self.agent_id,
             current=lambda: not self._closed and generation == self.generation,
             install=partial(self._install_transport, generation),
             retire=partial(self._close_transport, broken=True),
+            fork_from=fork_from,
         )
 
     async def _install_transport(

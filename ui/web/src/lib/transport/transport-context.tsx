@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentInspectStatistics, CommandItem, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind, SentFile } from "../contracts/types";
+import type { AgentInspectStatistics, CommandItem, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, ForkResultWire, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind, SentFile } from "../contracts/types";
 
 import type { Api } from "./host/api";
 import type { HostAttachmentUpload, HostWorkspace } from "./host/live";
@@ -134,6 +134,7 @@ interface LiveChatView extends LiveRosterState {
   readonly updateView?: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>;
   readonly setLabel?: (agent: AgentUuid, label: string) => Promise<void>;
   readonly nest?: (agent: AgentUuid, nestedUnder: AgentUuid | null) => Promise<void>;
+  readonly fork?: (agent: AgentUuid, options: { label: string; prompt?: string }) => Promise<ForkResultWire>;
   readonly beginReading?: (agent: AgentUuid | null) => void;
   /** The release each Host that answered the list runs. */
   readonly releases?: Readonly<Record<string, string | null>>;

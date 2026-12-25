@@ -63,12 +63,14 @@ from base.api_contracts.runtime_event import (
 )
 from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics, StatsTokens
 from base.api_contracts.web.submissions import (
+    ForkSubmission,
     LabelSubmission,
     QuestionSubmission,
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    ForkResult,
     LabelResult,
 )
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
@@ -126,6 +128,7 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     CreateAgentModelOption,
     CreateAgentOptionsSnapshot,
     CreateAgentResult,
+    ForkResult,
     Harness,
     HostScheduleEntry,
     HostSchedulesSnapshot,
@@ -172,6 +175,7 @@ _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     AttentionFocusIn,
     ChatViewWrite,
     CreateAgentSubmission,
+    ForkSubmission,
     HostScheduleTarget,
     InboxSubmission,
     LabelSubmission,

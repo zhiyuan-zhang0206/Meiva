@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_liveness import AgentLivenessState
@@ -72,16 +80,23 @@ class SendMessageQuery(_Strict):
 
 
 class SpawnAgentQuery(_Strict):
-    """MCP `spawn_agent`: spawn one worker across a configured harness."""
+    """MCP `spawn_agent`: spawn one worker, or fork an agent when `fork_from` is set."""
 
     caller: CallerAgent
-    model: SpawnModel
+    model: SpawnModel | None = None
     harness: AgentHarness | None = None
     prompt: SpawnPrompt | None = None
-    label: SpawnLabel
+    label: SpawnLabel | None = None
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False
+    fork_from: AgentTarget | None = None
+
+    @model_validator(mode="after")
+    def require_fresh_fields(self) -> Self:
+        if self.fork_from is None and (self.model is None or self.label is None):
+            raise ValueError("spawn_agent requires model and label when fork_from is omitted")
+        return self
 
 
 class InterruptAgentQuery(_Strict):

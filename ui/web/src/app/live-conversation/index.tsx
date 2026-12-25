@@ -349,6 +349,11 @@ export function LiveChat({ children, client, attachmentDigest }: {
       throw error;
     }
   }, [client]);
+  const fork = useCallback(async (target: AgentUuid, options: { label: string; prompt?: string }) => {
+    const row = latestAgentsRef.current.find((candidate) => candidate.agent === target);
+    if (!row) throw new Error("The agent is unavailable.");
+    return client.fork(row, options);
+  }, [client]);
   const nestedAgents = useMemo(() => (pendingNests.size === 0 ? shownAgents : shownAgents.map((row) => {
     const under = pendingNests.get(row.agent)?.under;
     if (under === undefined) return row;
@@ -367,7 +372,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
     Object.entries(listed.list?.hosts ?? {}).map(([name, host]) => [name, host.release]),
   ), [listed.list]);
   const value = useMemo(() => ({
-    releases, agents: nestedAgents, updateView, setLabel, nest, beginReading, loading, unavailableHosts,
+    releases, agents: nestedAgents, updateView, setLabel, nest, fork, beginReading, loading, unavailableHosts,
     failure: failed ? { retry: () => client.retryList(), retrying: listed.retrying } : undefined,
     continuation: selected === null || continuing === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent,
@@ -389,7 +394,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
       readActivity,
     },
   }), [
-    attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, nest, nestedAgents, continuing, onReadingTail,
+    attachmentUploads, beginReading, closeWorkspaceTab, fork, hostCommands, continuation, files.active, files.tabs, nest, nestedAgents, continuing, onReadingTail,
     openWorkspaceFile, reachable, readActivity, readAttachment, readDocument, failed, listed.retrying, loading, client, releases, selected, setLabel, unavailableHosts, updateView, workspace,
   ]);
   return (

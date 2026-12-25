@@ -30,16 +30,19 @@ export type InboxSubmissionWire = Schemas["InboxSubmission"];
 export type QuestionSubmissionWire = Schemas["QuestionSubmission"];
 export type LabelSubmissionWire = Schemas["LabelSubmission"];
 export type LabelResultWire = Schemas["LabelResult"];
+export type ForkSubmissionWire = Schemas["ForkSubmission"];
+export type ForkResultWire = Schemas["ForkResult"];
 export type AgentRosterWire = Schemas["AgentRoster"];
 export type LiveHostModelWire = Schemas["LiveHostModel"];
 // Ajv leaves omitted worker fields absent. The view fills the Pydantic defaults.
 type RosterWorker = Schemas["LiveDescendant"];
 type WorkerDefaults = "source" | "active_shells_count" | "active_schedules_count";
 type RosterWorkerWire = Omit<RosterWorker, WorkerDefaults> & Partial<Pick<RosterWorker, WorkerDefaults>>;
-export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "parent" | "descendants"> & {
+export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "parent" | "descendants" | "fork_source_agent"> & {
   agent: AgentUuid;
   parent?: LiveConversationLink["parent"] | null;
   descendants?: RosterWorkerWire[] | null;
+  fork_source_agent?: AgentUuid | null;
 };
 export type TimelinePageV4Wire = Schemas["TimelinePageV4"];
 export type TimelineItemV4Wire = Schemas["TimelineItemV4"];

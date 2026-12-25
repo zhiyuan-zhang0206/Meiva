@@ -28,6 +28,7 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     background_notice,
     compact_command,
     declare_child,
+    fork_session,
     frame,
     initialize_result,
     message,
@@ -879,6 +880,10 @@ def main() -> None:
             frame({"id": request, "result": initialize_result()})
         elif method in ("session/new", "session/load"):
             setup_session(method, request)
+        elif method == "session/fork":
+            forked = fork_session(data, request)
+            if forked is not None:
+                transcript = forked
         elif method == "session/set_model":
             frame(set_model_reply(request, data["params"]["modelId"]))
         elif method == "session/cancel":

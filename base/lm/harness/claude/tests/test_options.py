@@ -183,3 +183,26 @@ def test_bridge_config_rejects_blank_fallback_model_entries(
 ) -> None:
     with pytest.raises(ValueError, match="fallback_model must be a non-empty"):
         _ = BridgeConfig(cwd=tmp_path, fallback_model=bad_fallback)
+
+
+def test_build_cli_args_supports_fork_session_with_new_session_id(tmp_path: Path) -> None:
+    src = "11111111-1111-7111-8111-111111111111"
+    child = "22222222-2222-7222-8222-222222222222"
+    config = BridgeConfig(cwd=tmp_path, new_session_id=child, fork_session=True)
+    args = build_cli_args(config, cli_path="/bin/claude", resume=src)
+    resume_idx = args.index(f"--resume={src}")
+    assert args[resume_idx + 1] == "--fork-session"
+    assert f"--session-id={child}" in args
+
+
+def test_build_cli_args_rejects_fork_without_resume_and_conflicting_non_fork_ids(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="fork_session requires resume"):
+        _ = build_cli_args(BridgeConfig(cwd=tmp_path, fork_session=True), cli_path="/bin/claude")
+    with pytest.raises(ValueError, match="cannot set both new_session_id and resume"):
+        _ = build_cli_args(
+            BridgeConfig(cwd=tmp_path, new_session_id="child-id"),
+            cli_path="/bin/claude",
+            resume="src-id",
+        )
