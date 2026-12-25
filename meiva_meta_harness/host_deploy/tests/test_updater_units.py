@@ -66,7 +66,6 @@ def _activate(
     ends: bool = False,
     supervised: type[RunningServices] = RunningServices,
     unwritable: str | None = None,
-    pruned: list[str] | None = None,
     sidecars: Mapping[str, object] | None = None,
     installed: Sequence[str] = (),
 ) -> tuple[HostLayout, Path, RunningServices, DeployResult]:
@@ -123,11 +122,6 @@ def _activate(
         answers[0] += health is not None
         return None if ends and answers[0] > 1 else health
 
-    def prune(_keep: int, prune_layout: HostLayout) -> dict[str, list[str]]:
-        if pruned is not None:
-            pruned.append(prune_layout.current_link.resolve().name)
-        return {}
-
     result = run_transient_update(
         spec,
         clock=lambda: _NOW,
@@ -137,7 +131,6 @@ def _activate(
         run_subprocess=supervisor.run,
         probe_health=probe,
         probe_url=lambda _u, _t: True,
-        prune=prune,
     )
     return layout, agents / f"{_HOST}.plist", supervisor, result
 
@@ -163,9 +156,8 @@ def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_
 
 
 def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
-    pruned: list[str] = []
-    layout, plist, supervisor, result = _activate(tmp_path, healthy=False, pruned=pruned)
-    assert result.status == "failed" and pruned == []
+    layout, plist, supervisor, result = _activate(tmp_path, healthy=False)
+    assert result.status == "failed"
     # Nothing is restored: the pointers, the plist and the entrypoints keep the new release.
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-old").resolve()

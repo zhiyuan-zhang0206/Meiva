@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -171,17 +171,18 @@ def record_stage_timings(
     sha: str,
     stage_timings: Mapping[str, float],
     now: datetime,
+    extra: Mapping[str, object] | None = None,
 ) -> None:
     """Persist `stage_timings` into `state/deploy-runs/<release_id>.json` without failing stage."""
-    merge_deploy_status_fields(
-        status_path,
-        {
-            "release_id": release_id,
-            "commit_sha": sha,
-            "stage_timings": dict(stage_timings),
-            "staged_at": format_utc_iso(now),
-        },
-    )
+    fields: dict[str, object] = {
+        "release_id": release_id,
+        "commit_sha": sha,
+        "stage_timings": dict(stage_timings),
+        "staged_at": format_utc_iso(now),
+    }
+    if extra:
+        fields.update(extra)
+    merge_deploy_status_fields(status_path, fields)
 
 
 def write_last_stop(layout: HostLayout, record: LastStopRecord) -> None:
@@ -394,6 +395,7 @@ def prune_releases(
     keep: int = 5,
     prefix: str = "",
     dry_run: bool = False,
+    extra_protected: Collection[str] = (),
 ) -> PruneResult:
     if keep < 1:
         raise ValueError(f"keep must be >= 1, got {keep}")
@@ -406,7 +408,9 @@ def prune_releases(
             protected=(),
             dry_run=dry_run,
         )
-    protected = _protected_release_names(resolved_dir, current_link, previous_link)
+    protected = _protected_release_names(resolved_dir, current_link, previous_link) | set(
+        extra_protected
+    )
     entries = _collect_release_entries(resolved_dir, prefix)
     kept, removed = select_releases_to_prune(entries, protected_names=protected, keep=keep)
     if not dry_run:

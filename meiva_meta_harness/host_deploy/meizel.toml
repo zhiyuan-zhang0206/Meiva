@@ -14,7 +14,7 @@ exports = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "fs_ops
 "shared_pools.py" = ["config.py", "contracts.py", "deploy_inputs.py"]
 "staging.py" = ["contracts.py", "fs_ops.py"]
 "tests" = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "fs_ops.py", "host_check.py", "host_units.py", "installed.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "shared_pools.py", "staging.py", "updater.py"]
-"updater.py" = ["beside_core.py", "contracts.py", "deploy_prune.py", "fs_ops.py", "host_check.py", "host_units.py", "installed.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "release_build.py"]
+"updater.py" = ["beside_core.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "installed.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "release_build.py"]
 
 [roots]
 "node_deploy.py" = { kinds = ["environ"], why = "deployment preflight combines the invoking process environment and typed host configuration at the staged child launch boundary" }

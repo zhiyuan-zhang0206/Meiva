@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,7 +44,6 @@ from meiva_meta_harness.host_deploy import (
     InstalledService,
     InstalledServices,
     Monotonic,
-    PruneFn,
     Sleep,
     SubprocessRunner,
     UrlProbe,
@@ -55,7 +53,6 @@ from meiva_meta_harness.host_deploy import (
     find_installed,
     parse_definition,
     process_release,
-    prune_superseded,
     read_deploy_status,
     read_last_stop,
     read_symlink_target,
@@ -80,7 +77,6 @@ from .bridges import (
     DiscoveredBridges,
     bridge_release_python,
     discover_bridges,
-    prune_bridge_releases,
     retarget_bridge_plist,
 )
 from .config import RootConfig, RootHost, read_bearer_token
@@ -114,7 +110,6 @@ def _default_activate_host(
         probe_health=effects.probe_health,
         probe_url=effects.probe_url,
         http_post=effects.http_post,
-        prune=effects.prune,
     )
     status_path = (
         HostLayout(Path(spec.host_home).resolve()).deploy_runs_dir / f"{spec.release_id}.json"
@@ -141,7 +136,6 @@ class RootEffects:
     clock: Clock
     monotonic: Monotonic
     sleep: Sleep
-    prune: PruneFn = prune_superseded
     activate_host: ActivateHostFn = _default_activate_host
     stage_steps: StageSteps | None = None
     stage_fn: StageFn = stage_release
@@ -741,26 +735,6 @@ def _build_activate_spec(
     )
 
 
-def _prune_old_bridge_releases(
-    config: RootConfig,
-    *,
-    current_release: str | None,
-    previous_release: str | None,
-) -> None:
-    protected = {name for name in (current_release, previous_release) if name is not None}
-    _ = prune_bridge_releases(
-        config.meiva_home,
-        protected_names=protected,
-        keep=config.deploy.keep_releases,
-    )
-
-
-def _maybe_remove_staging(layout: HostLayout, release_id: str) -> None:
-    staging_path = layout.deploy_staging_dir / f"root-stage-{release_id}"
-    if staging_path.exists():
-        shutil.rmtree(staging_path, ignore_errors=True)
-
-
 def _load_staged_release(
     layout: HostLayout,
     req: RootActivateRequest,
@@ -816,12 +790,6 @@ def activate_release(
                 python_bin=bridge_release_python(config.meiva_home, release_id),
                 effects=effects,
             )
-            with beside.step("removing old bridge releases"):
-                _prune_old_bridge_releases(
-                    config,
-                    current_release=_link_name(layout.current_link),
-                    previous_release=_link_name(layout.previous_link),
-                )
             degraded = (*degraded, *beside.settle(req.web_health_timeout_s))
             core = ServiceRef(config.deploy.host_label, effects.uid)
             _ = require_updated(_host_health(host, core, effects), commit_sha)
@@ -835,7 +803,6 @@ def activate_release(
                 wall_bridges_end=effects.clock(),
             )
         clear_last_stop(layout)
-        _maybe_remove_staging(layout, release_id)
     except Exception as exc:
         return RootActivateReply(
             node=host.node,

@@ -69,7 +69,7 @@ def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
     assert tree_digest(root) != base
 
 
-# --- activate: post-active prune and full release cutover -----------------------------
+# --- activate: no sync prune on activation, full release cutover --------------------
 
 
 def _seed_release(layout: HostLayout, rel: str, commit: str, *, pool: str | None = None) -> None:
@@ -144,18 +144,27 @@ def _activate_env(tmp_path: Path) -> HostLayout:
     return layout
 
 
-def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path: Path) -> None:
+def test_activation_does_not_prune_and_preserves_stage_prune_summary(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
     spec, supervisor = _spec(tmp_path)
     status_path = layout.deploy_runs_dir / "rel-new.json"
-    observed: dict[str, object] = {}
+    prior_prune = {"status": "ok", "removed": {"harness": ["0" * 40]}}
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+    import json
 
-    def spying(keep: int, lay: HostLayout) -> dict[str, list[str]]:
-        doc = read_deploy_status(status_path)
-        assert doc is not None
-        observed["status_at_prune_start"] = doc["status"]
-        observed["pending"] = doc["prune_pending"]
-        return deploy_prune.prune_superseded(keep, lay)
+    _ = status_path.write_text(
+        json.dumps(
+            {
+                "release_id": "rel-new",
+                "commit_sha": "2" * 40,
+                "stage_timings": {"extract_s": 0.1, "prune_s": 0.2, "total_s": 0.3},
+                "staged_at": _NOW.isoformat().replace("+00:00", "Z"),
+                "prune_pending": False,
+                "prune": prior_prune,
+            }
+        ),
+        encoding="utf-8",
+    )
 
     res = run_transient_update(
         spec,
@@ -166,48 +175,123 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
         run_subprocess=supervisor.run,
         probe_health=supervisor.health,
         probe_url=supervisor.page,
-        prune=spying,
     )
     assert res.status == "active"
-    # The controller-visible terminal status landed before any prune work began.
-    assert observed["status_at_prune_start"] == "active"
-    assert observed["pending"] is True
-    _assert_prune_recorded(layout, status_path)
-
-
-def _assert_prune_recorded(layout: HostLayout, status_path: Path) -> None:
+    # Activation never removes old releases or orphan pools synchronously.
+    assert (layout.releases_dir / "rel-old").is_dir()
+    pools = {p.name for p in (layout.host_home / "shared" / "node_modules").iterdir()}
+    assert pools == {"old-web-deps", "live-web-deps", "orphan"}
     doc = read_deploy_status(status_path)
     assert doc is not None
     assert doc["prune_pending"] is False
-    prune = TypeAdapter(dict[str, object]).validate_python(doc["prune"])
-    assert prune["status"] == "ok"
-    assert not (layout.releases_dir / "rel-old").exists()  # old release really pruned
-    pools = {p.name for p in (layout.host_home / "shared" / "node_modules").iterdir()}
-    assert pools == {"live-web-deps"}  # unreferenced pool entries are collected
+    assert doc["prune"] == prior_prune
+    timings = TypeAdapter(dict[str, object]).validate_python(doc["timings"])
+    assert "prune_s" not in timings
 
 
-def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
+def test_prune_superseded_protects_current_previous_and_staged_release(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
-    spec, supervisor = _spec(tmp_path)
+    _seed_release(layout, "rel-oldest", "9" * 40, pool="stale-deps")
+    import os
 
-    def explode(_keep: int, _l: HostLayout) -> dict[str, list[str]]:
-        raise OSError("disk gone")
+    for idx, name in enumerate(("rel-oldest", "rel-old", "rel-prev", "rel-new")):
+        path = layout.releases_dir / name
+        os.utime(path, (idx + 1, idx + 1))
 
-    res = run_transient_update(
-        spec,
-        clock=lambda: _NOW,
-        monotonic=_Ticker(),
-        sleep=lambda _s: None,
-        supervisor=supervisor,
-        run_subprocess=supervisor.run,
-        probe_health=supervisor.health,
-        probe_url=supervisor.page,
-        prune=explode,
+    # Even with keep_releases=1 and rel-old oldest among current/previous/new, all three survive.
+    os.utime(layout.releases_dir / "rel-old", (1, 1))
+    os.utime(layout.releases_dir / "rel-oldest", (2, 2))
+    summary = deploy_prune.prune_superseded(1, layout, protected_releases={"rel-new"})
+    assert summary["releases"] == ["rel-oldest"]
+    assert not (layout.releases_dir / "rel-oldest").exists()
+    assert (layout.releases_dir / "rel-old").is_dir()
+    assert (layout.releases_dir / "rel-prev").is_dir()
+    assert (layout.releases_dir / "rel-new").is_dir()
+    assert set(summary["shared_pools"]) == {"node_modules/stale-deps", "node_modules/orphan"}
+    pools = {p.name for p in (layout.host_home / "shared" / "node_modules").iterdir()}
+    assert pools == {"old-web-deps", "live-web-deps"}
+
+
+def test_prune_harness_releases_protects_current_previous_and_staged_sha(tmp_path: Path) -> None:
+    import os
+
+    layout = HostLayout(tmp_path / "host")
+    meiva_home = tmp_path / "data"
+    sha_unused_old = "0" * 40
+    sha_unused_mid = "1" * 40
+    sha_prev = "2" * 40
+    sha_cur = "3" * 40
+    sha_new = "4" * 40
+    _seed_release(layout, "rel-prev", sha_prev)
+    _seed_release(layout, "rel-cur", sha_cur)
+    _seed_release(layout, "rel-new", sha_new)
+    atomic_symlink(layout.previous_link, layout.releases_dir / "rel-prev")
+    atomic_symlink(layout.current_link, layout.releases_dir / "rel-cur")
+
+    harness_releases = meiva_home / "harness" / "releases"
+    for sha, ts in (
+        (sha_prev, 1),  # oldest mtime, must still be protected via host/previous!
+        (sha_unused_old, 2),
+        (sha_unused_mid, 3),
+        (sha_cur, 4),
+        (sha_new, 5),
+    ):
+        entry = harness_releases / sha
+        entry.mkdir(parents=True)
+        os.utime(entry, (ts, ts))
+    atomic_symlink(meiva_home / "harness" / "current", harness_releases / sha_cur)
+
+    removed = deploy_prune.prune_harness_releases(
+        meiva_home,
+        layout=layout,
+        keep_releases=1,
+        protected_shas={sha_new},
     )
-    assert res.status == "active"
-    doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
-    assert doc is not None and doc["status"] == "active"
-    assert TypeAdapter(dict[str, object]).validate_python(doc["prune"])["status"] == "failed"
+    assert set(removed) == {sha_unused_old, sha_unused_mid}
+    assert (harness_releases / sha_prev).is_dir()
+    assert (harness_releases / sha_cur).is_dir()
+    assert (harness_releases / sha_new).is_dir()
+    assert not (harness_releases / sha_unused_old).exists()
+    assert not (harness_releases / sha_unused_mid).exists()
+
+
+def test_prune_harness_releases_skips_when_selected_release_lacks_record(tmp_path: Path) -> None:
+    layout = HostLayout(tmp_path / "host")
+    meiva_home = tmp_path / "data"
+    broken_prev = layout.releases_dir / "rel-prev-broken"
+    broken_prev.mkdir(parents=True)
+    atomic_symlink(layout.previous_link, broken_prev)
+    harness_releases = meiva_home / "harness" / "releases"
+    stale = harness_releases / ("0" * 40)
+    stale.mkdir(parents=True)
+
+    removed = deploy_prune.prune_harness_releases(
+        meiva_home,
+        layout=layout,
+        keep_releases=1,
+        protected_shas={"4" * 40},
+    )
+    assert removed == []
+    assert stale.is_dir()
+
+
+def test_prune_stale_staging_keeps_active_entries_and_unrelated_files(tmp_path: Path) -> None:
+    layout = HostLayout(tmp_path / "host")
+    staging = layout.deploy_staging_dir
+    staging.mkdir(parents=True)
+    (staging / "root-stage-stale").mkdir()
+    (staging / "root-stage-active").mkdir()
+    _ = (staging / "upload-old.tar.gz").write_text("old")
+    _ = (staging / "upload-current.tar.gz").write_text("cur")
+    _ = (staging / "notes.txt").write_text("keep")
+
+    removed = deploy_prune.prune_stale_staging(
+        layout, keep=("upload-current.tar.gz", "root-stage-active")
+    )
+    assert set(removed) == {"root-stage-stale", "upload-old.tar.gz"}
+    assert (staging / "root-stage-active").is_dir()
+    assert (staging / "upload-current.tar.gz").is_file()
+    assert (staging / "notes.txt").is_file()
 
 
 def _quiesce_reply() -> dict[str, object]:
