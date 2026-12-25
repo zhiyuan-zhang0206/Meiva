@@ -573,30 +573,31 @@ chunk_e = b"E" * 8192
 for _ in range(150):
     sys.stdout.buffer.write(chunk_o); sys.stdout.buffer.flush()
     sys.stderr.buffer.write(chunk_e); sys.stderr.buffer.flush()
-sys.stdout.buffer.write(b"\n{\"staged_bridges\":[\"ok\"]}\n")
+sys.stdout.buffer.write(b"\n{\"staged_bridges\":[\"ok\"],\"prune\":{\"status\":\"ok\",\"removed\":{}},\"prune_s\":0.01}\n")
 sys.stdout.buffer.flush()
 '
 "#,
         0o755,
     );
     let got = SubprocessStageBuilder::new(Some(heavy), Duration::from_secs(10))
-        .build(&tmp.path, REL_B, SHA_B, false, &cfg)
+        .build(&tmp.path, REL_B, SHA_B, false, &[], &cfg)
         .expect("heavy interleaving must not deadlock");
-    assert_eq!(got, vec!["ok"]);
+    assert_eq!(got.staged_bridges, vec!["ok"]);
+    assert_eq!(got.prune.expect("prune").status, "ok");
 
     // 2. Invalid UTF-8 on stderr + fake valid JSON before nonzero exit.
     let fake_json = tmp.path.join("fake-json.sh");
     write_file(
         &fake_json,
         br#"#!/bin/sh
-printf '{"staged_bridges":["fake"]}\n'
+printf '{"staged_bridges":["fake"],"prune":{"status":"ok","removed":{}},"prune_s":0.0}\n'
 printf '\377\376\200invalid-utf8\n' >&2
 exit 9
 "#,
         0o755,
     );
     let err = SubprocessStageBuilder::new(Some(fake_json), Duration::from_secs(5))
-        .build(&tmp.path, REL_B, SHA_B, false, &cfg)
+        .build(&tmp.path, REL_B, SHA_B, false, &[], &cfg)
         .expect_err("nonzero exit must fail even after valid JSON");
     assert!(err.contains("exit code 9"), "err={err}");
 
@@ -614,7 +615,7 @@ exit 9
     );
     let start = Instant::now();
     let err = SubprocessStageBuilder::new(Some(orphan_script), Duration::from_millis(250))
-        .build(&tmp.path, REL_B, SHA_B, false, &cfg)
+        .build(&tmp.path, REL_B, SHA_B, false, &[], &cfg)
         .expect_err("orphan timeout must fail");
     assert!(err.contains("timed out"), "err={err}");
     assert!(

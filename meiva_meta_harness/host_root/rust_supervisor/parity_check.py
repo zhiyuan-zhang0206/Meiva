@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import re
 import shutil
 import socket
 import subprocess
@@ -44,6 +46,7 @@ from base.api_contracts.host.root import (
 )
 from base.host.system.launchd import render_unit_plist
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from base.paths import harness_root
 from meiva_meta_harness.host_deploy import (
     HostLayout,
     atomic_symlink,
@@ -51,7 +54,7 @@ from meiva_meta_harness.host_deploy import (
     read_last_stop,
     read_stage_timings,
 )
-from meiva_meta_harness.host_root.bridges import discover_bridges
+from meiva_meta_harness.host_root.bridges import bridge_releases_dir, discover_bridges
 from meiva_meta_harness.host_root.client import RootControlClient
 from meiva_meta_harness.host_root.targets import RootTarget
 
@@ -212,23 +215,28 @@ def _run_daemon(
     host_home: Path,
     agents_dir: Path,
     port: int,
+    supervisor: str = "fake",
+    stage_command: Path | None = None,
 ) -> Generator[str]:
+    cmd = [
+        str(binary),
+        "--host-home",
+        str(host_home),
+        "--user-home",
+        str(user_home),
+        "--agents-dir",
+        str(agents_dir),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--supervisor",
+        supervisor,
+    ]
+    if stage_command is not None:
+        cmd.extend(["--stage-command", str(stage_command)])
     proc = subprocess.Popen(  # noqa: S603
-        [
-            str(binary),
-            "--host-home",
-            str(host_home),
-            "--user-home",
-            str(user_home),
-            "--agents-dir",
-            str(agents_dir),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--supervisor",
-            "fake",
-        ],
+        cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -423,6 +431,174 @@ def _check_activate_and_rollback(
     )
 
 
+def _extract_python_stage_entrypoint() -> str:
+    source = (_CRATE_DIR / "src" / "stage_builder.rs").read_text(encoding="utf-8")
+    match = re.search(
+        r'const PYTHON_STAGE_ENTRYPOINT: &str = "\\\n(.*?)";',
+        source,
+        flags=re.DOTALL,
+    )
+    if match is None:
+        raise AssertionError("PYTHON_STAGE_ENTRYPOINT not found in stage_builder.rs")
+    return match.group(1).replace("\\\\n", "\\n")
+
+
+def _write_online_prune_wrapper(tmp_path: Path) -> Path:
+    entrypoint = _extract_python_stage_entrypoint()
+    runner = tmp_path / "run_stage_entrypoint.py"
+    _ = runner.write_text(
+        "\n".join(
+            [
+                "import sys",
+                "from pathlib import Path",
+                "import meiva_meta_harness.host_root.staging as staging",
+                "from meiva_meta_harness.host_deploy import HostLayout",
+                "from meiva_meta_harness.host_root.bridges import bridge_releases_dir",
+                "from base.native_process.loaded_commit import RELEASE_RECORD",
+                "from base.paths import harness_root",
+                "def _fake_steps():",
+                "    def _h(_src, sha, cfg, _run):",
+                "        d = harness_root(cfg.meiva_home) / 'releases' / sha",
+                "        d.mkdir(parents=True, exist_ok=True)",
+                "        return d",
+                "    def _host(src, rel_id, _sha, cfg, _run):",
+                "        d = HostLayout(cfg.host_home).releases_dir / rel_id",
+                "        d.mkdir(parents=True, exist_ok=True)",
+                "        (d / RELEASE_RECORD).write_text((src / RELEASE_RECORD).read_text())",
+                "        return d",
+                "    def _br(_src, rel_id, _sha, cfg, _run):",
+                "        (bridge_releases_dir(cfg.meiva_home) / rel_id).mkdir(parents=True, exist_ok=True)",
+                "        return ('meiva.bridge.sample',)",
+                "    return staging.StageSteps(",
+                "        stage_harness=_h,",
+                "        stage_web_pools=lambda _s, _c, _r: None,",
+                "        stage_host=_host,",
+                "        stage_bridges=_br,",
+                "        stage_rust_pools=lambda _s, _c, _r: False,",
+                "    )",
+                "staging.default_stage_steps = _fake_steps",
+                f"exec({entrypoint!r}, {{'__name__': '__main__'}})",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    wrapper = tmp_path / "stage_entrypoint.sh"
+    _ = wrapper.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" -I -B "{runner}" "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+def _seed_prune_fixtures(
+    host_home: Path, meiva_home: Path, layout: HostLayout
+) -> tuple[str, str, str]:
+    sha_old = "1" * 40
+    sha_prev = "2" * 40
+    sha_new = "3" * 40
+    cfg_path = host_home / "host.json"
+    cfg_raw = TypeAdapter(dict[str, object]).validate_json(cfg_path.read_text(encoding="utf-8"))
+    deploy = TypeAdapter(dict[str, object]).validate_python(cfg_raw["deploy"])
+    deploy["keep_releases"] = 1
+    deploy["node_bin"] = "/opt/toolchain/bin/node"
+    deploy["pnpm_bin"] = "/opt/toolchain/bin/pnpm"
+    cfg_raw["deploy"] = deploy
+    _ = cfg_path.write_text(json.dumps(cfg_raw), encoding="utf-8")
+
+    for name, sha, mtime in (("rel-old", sha_old, 1), ("rel-prev", sha_prev, 2)):
+        rel_dir = layout.releases_dir / name
+        rel_dir.mkdir(parents=True, exist_ok=True)
+        _ = (rel_dir / RELEASE_RECORD).write_text(
+            ReleaseRecord(
+                commit=sha, code_version=1, committed_at="2026-12-25T08:00:00+00:00"
+            ).to_json(),
+            encoding="utf-8",
+        )
+        os.utime(rel_dir, (mtime, mtime))
+    atomic_symlink(layout.previous_link, layout.releases_dir / "rel-prev")
+
+    bridges_dir = bridge_releases_dir(meiva_home)
+    for name, mtime in (("rel-old", 1), ("rel-prev", 2), (_REL_A, 3)):
+        entry = bridges_dir / name
+        entry.mkdir(parents=True, exist_ok=True)
+        os.utime(entry, (mtime, mtime))
+
+    harness_dir = harness_root(meiva_home) / "releases"
+    for sha, mtime in ((sha_old, 1), (sha_prev, 2), (_SHA_A, 3)):
+        entry = harness_dir / sha
+        entry.mkdir(parents=True, exist_ok=True)
+        os.utime(entry, (mtime, mtime))
+
+    layout.deploy_staging_dir.mkdir(parents=True, exist_ok=True)
+    (layout.deploy_staging_dir / "root-stage-stale").mkdir()
+    _ = (layout.deploy_staging_dir / "upload-stale.tar.gz").write_text("stale", encoding="utf-8")
+    return sha_old, sha_prev, sha_new
+
+
+def _check_subprocess_online_prune(binary: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="meiva-root-prune-parity-") as td:
+        tmp_path = Path(td)
+        user_home, host_home, meiva_home, agents_dir, layout = _setup_temp_home(tmp_path)
+        sha_old, sha_prev, sha_new = _seed_prune_fixtures(host_home, meiva_home, layout)
+        wrapper = _write_online_prune_wrapper(tmp_path)
+        supervisor = "launchd" if sys.platform == "darwin" else "systemd"
+        port = _free_port()
+        with (
+            _run_daemon(
+                binary,
+                user_home=user_home,
+                host_home=host_home,
+                agents_dir=agents_dir,
+                port=port,
+                supervisor=supervisor,
+                stage_command=wrapper,
+            ) as base_url,
+            httpx.Client(trust_env=False, timeout=15.0) as http,
+            RootControlClient(client=http) as client,
+        ):
+            target = RootTarget(
+                node=_NODE, base_url=base_url, token=_TOKEN, root_port=port, is_local=True
+            )
+            archive = _write_archive(tmp_path / "new.tar.gz", sha_new)
+            rel_new = f"rel-{sha_new[:10]}"
+            reply = client.stage(target, archive, release_sha=sha_new, release_id=rel_new)
+            _require("subprocess stage failed", ok=reply.ok and reply.release_id == rel_new)
+            _require(
+                "subprocess staged_bridges mismatch",
+                ok=reply.staged_bridges == (_BRIDGE_LABEL,),
+            )
+            doc = read_deploy_status(layout.deploy_runs_dir / f"{rel_new}.json")
+            if doc is None:
+                raise AssertionError("missing deploy run status")
+            _require("prune_pending must be False", ok=doc.get("prune_pending") is False)
+            prune = TypeAdapter(dict[str, object]).validate_python(doc.get("prune"))
+            _require("prune status not ok", ok=prune.get("status") == "ok")
+            removed = TypeAdapter(dict[str, list[str]]).validate_python(prune.get("removed"))
+            _require("rel-old not pruned", ok=removed.get("releases") == ["rel-old"])
+            _require("bridge rel-old not pruned", ok=removed.get("bridges") == ["rel-old"])
+            _require("harness sha_old not pruned", ok=removed.get("harness") == [sha_old])
+            _require(
+                "stale staging not pruned",
+                ok=set(removed.get("staging", [])) == {"root-stage-stale", "upload-stale.tar.gz"},
+            )
+            timings = read_stage_timings(layout.deploy_runs_dir / f"{rel_new}.json")
+            _require("missing prune_s", ok=timings is not None and "prune_s" in timings)
+            _require("rel-old still exists", ok=not (layout.releases_dir / "rel-old").exists())
+            _require("rel-prev was pruned", ok=(layout.releases_dir / "rel-prev").is_dir())
+            _require("current release was pruned", ok=(layout.releases_dir / _REL_A).is_dir())
+            _require("new release was pruned", ok=(layout.releases_dir / rel_new).is_dir())
+            _require(
+                "harness sha_prev was pruned",
+                ok=(harness_root(meiva_home) / "releases" / sha_prev).is_dir(),
+            )
+            _require(
+                "root-stage dir left behind",
+                ok=not (layout.deploy_staging_dir / f"root-stage-{rel_new}").exists(),
+            )
+
+
 def main() -> int:
     binary = _ensure_release_binary()
     auth = {"Authorization": f"Bearer {_TOKEN}"}
@@ -453,6 +629,7 @@ def main() -> int:
             refused = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers=auth)
             _require("unsafe token mode should return 503", ok=refused.status_code == 503)
             _ = RootErrorReply.model_validate_json(refused.content)
+    _check_subprocess_online_prune(binary)
     _ = sys.stdout.write(
         "parity_check: all /root/v1/* Pydantic and RootControlClient checks passed\n"
     )

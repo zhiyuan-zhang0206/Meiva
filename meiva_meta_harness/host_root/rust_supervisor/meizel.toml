@@ -1,2 +1,2 @@
 [roots]
-"parity_check.py" = { kinds = ["environ", "random"], why = "standalone CLI parity runner locates cargo on PATH and allocates an isolated temporary host_home directory" }
+"parity_check.py" = { kinds = ["environ", "pid", "platform", "random"], why = "standalone CLI parity runner locates cargo on PATH, invokes itself via sys.executable, selects the platform supervisor backend, and allocates an isolated temporary host_home directory" }
