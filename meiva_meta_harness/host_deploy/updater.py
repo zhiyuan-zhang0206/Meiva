@@ -14,6 +14,7 @@ from typing import Literal, overload
 from pydantic import ValidationError
 
 from base.api_contracts.host.health import HostHealth
+from base.host.boundary.json_values import is_object_dict
 from base.native_process.os_platform import file_lock
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
@@ -41,7 +42,6 @@ from .contracts import (
     SubprocessRunner,
     UrlProbe,
 )
-from .deploy_prune import PruneFn, prune_superseded, run_post_active_prune
 from .fs_ops import (
     atomic_symlink,
     build_cross_step_downtime,
@@ -463,6 +463,9 @@ def _base_status_extra(status_path: Path, commit_sha: str) -> dict[str, object]:
     prior_staged_at = prior_doc.get("staged_at") if prior_doc is not None else None
     if isinstance(prior_staged_at, str):
         base_extra["staged_at"] = prior_staged_at
+    prior_prune = prior_doc.get("prune") if prior_doc is not None else None
+    if is_object_dict(prior_prune):
+        base_extra["prune"] = prior_prune
     return base_extra
 
 
@@ -496,7 +499,6 @@ def run_transient_update(
     probe_health: HealthProbe = default_health_probe,
     probe_url: UrlProbe = default_probe_url,
     http_post: HttpPost = default_http_post,
-    prune: PruneFn = prune_superseded,
 ) -> DeployResult:
     layout = HostLayout(Path(spec.host_home).resolve())
     status_path = layout.deploy_runs_dir / f"{spec.release_id}.json"
@@ -554,18 +556,9 @@ def run_transient_update(
             status_path,
             result,
             now=clock(),
-            extra={**base_extra, **extra, **metrics, "ok": ok, "prune_pending": ok},
+            extra={**base_extra, **extra, **metrics, "ok": ok, "prune_pending": False},
         )
         if ok:
             clear_last_stop(layout)
-            run_post_active_prune(
-                spec.release_id,
-                spec.keep_releases,
-                activation.layout,
-                status_path=status_path,
-                prune=prune,
-                monotonic=monotonic,
-                total_start=t_act_start,
-            )
         _log_activation_metrics(spec.release_id, result.status, status_path, metrics)
         return result

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import plistlib
 import shutil
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from .config import RootConfig
 BRIDGE_PLIST_PREFIX: Final[str] = "meiva.bridge."
 _PLIST_DICT = TypeAdapter(dict[str, object])
 _STR_LIST = TypeAdapter(list[str])
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +158,26 @@ def retarget_bridge_plist(unit: BridgeUnit, *, python_bin: Path) -> bytes:
     return plistlib.dumps(updated, fmt=plistlib.FMT_XML, sort_keys=False)
 
 
+def referenced_bridge_releases(meiva_home: Path, agents_dir: Path) -> set[str]:
+    """Return release names referenced by installed `meiva.bridge.*` plists."""
+    releases = bridge_releases_dir(meiva_home).resolve()
+    names: set[str] = set()
+    found = discover_bridges(agents_dir)
+    for line in found.unreadable:
+        _log.warning("Unreadable bridge plist during prune check: %s", line)
+    for unit in found.units:
+        if not unit.program_arguments:
+            continue
+        exe = Path(unit.program_arguments[0])
+        try:
+            rel = exe.resolve(strict=False).relative_to(releases)
+        except ValueError:
+            continue
+        if rel.parts:
+            names.add(rel.parts[0])
+    return names
+
+
 def prune_bridge_releases(
     meiva_home: Path,
     *,
@@ -169,11 +191,15 @@ def prune_bridge_releases(
     entries = [
         (child.name, child.lstat().st_mtime_ns)
         for child in sorted(releases.iterdir())
-        if not child.name.startswith(".") and child.is_dir()
+        if not child.name.startswith(".") and (child.is_dir() or child.is_symlink())
     ]
     _kept, removed = select_releases_to_prune(entries, protected_names=protected_names, keep=keep)
     for name in removed:
-        shutil.rmtree(releases / name, ignore_errors=True)
+        candidate = releases / name
+        if candidate.is_symlink():
+            candidate.unlink()
+        else:
+            shutil.rmtree(candidate)
     return removed
 
 
@@ -185,6 +211,7 @@ __all__ = [
     "bridge_releases_dir",
     "discover_bridges",
     "prune_bridge_releases",
+    "referenced_bridge_releases",
     "retarget_bridge_plist",
     "stage_bridge_venv",
 ]

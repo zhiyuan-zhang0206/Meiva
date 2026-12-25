@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +31,10 @@ from meiva_meta_harness.host_deploy import (
     ensure_web_build,
     install_unit_venv,
     install_web_output,
+    merge_deploy_status_fields,
+    prune_harness_releases,
+    prune_stale_staging,
+    prune_superseded,
     read_symlink_target,
     record_stage_timings,
     render_host_units,
@@ -42,7 +46,12 @@ from meiva_meta_harness.host_deploy import (
 )
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
 
-from .bridges import discover_bridges, stage_bridge_venv
+from .bridges import (
+    discover_bridges,
+    prune_bridge_releases,
+    referenced_bridge_releases,
+    stage_bridge_venv,
+)
 from .config import RootConfig
 
 _log = logging.getLogger(__name__)
@@ -52,6 +61,23 @@ HarnessStageFn = Callable[[Path, str, RootConfig, SubprocessRunner], Path | None
 WebPoolStageFn = Callable[[Path, RootConfig, SubprocessRunner], None]
 HostStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], Path]
 BridgeStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], tuple[str, ...]]
+StagePruneFn = Callable[[RootConfig, HostLayout, str, str, Collection[str]], dict[str, list[str]]]
+
+
+@dataclass(frozen=True, slots=True)
+class _PruneSummary:
+    status: str
+    removed: dict[str, list[str]]
+    errors: dict[str, str]
+
+    def to_json(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "status": self.status,
+            "removed": self.removed,
+        }
+        if self.errors:
+            payload["errors"] = self.errors
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +359,145 @@ def _run_stage_steps(
     return staged_bridges
 
 
+def _link_name(link: Path) -> str | None:
+    target = read_symlink_target(link)
+    return None if target is None else target.name
+
+
+def _run_default_prune_steps(
+    *,
+    config: RootConfig,
+    layout: HostLayout,
+    release_id: str,
+    sha: str,
+    keep_staging: Collection[str],
+) -> _PruneSummary:
+    """Run all online stage cleanup steps with per-step error isolation."""
+    keep = config.deploy.keep_releases
+    removed: dict[str, list[str]] = {}
+    errors: dict[str, str] = {}
+
+    def run_step(step: str, action: Callable[[], dict[str, list[str]]]) -> None:
+        try:
+            removed.update(action())
+        except Exception as exc:
+            errors[step] = str(exc)
+            _log.warning(
+                "Stage prune step %s failed for %s",
+                step,
+                release_id,
+                exc_info=True,
+            )
+
+    run_step(
+        "releases",
+        lambda: prune_superseded(keep, layout, protected_releases={release_id}),
+    )
+
+    def _prune_bridges() -> dict[str, list[str]]:
+        protected = {
+            name
+            for name in (
+                _link_name(layout.current_link),
+                _link_name(layout.previous_link),
+                release_id,
+            )
+            if name is not None
+        }
+        protected |= referenced_bridge_releases(config.meiva_home, config.agents_dir)
+        return {
+            "bridges": list(
+                prune_bridge_releases(config.meiva_home, protected_names=protected, keep=keep)
+            )
+        }
+
+    run_step("bridges", _prune_bridges)
+    run_step(
+        "harness",
+        lambda: {
+            "harness": prune_harness_releases(
+                config.meiva_home,
+                layout=layout,
+                keep_releases=keep,
+                protected_shas={sha},
+            )
+        },
+    )
+    run_step(
+        "staging",
+        lambda: {"staging": prune_stale_staging(layout, keep=keep_staging)},
+    )
+    return _PruneSummary(
+        status="failed" if errors else "ok",
+        removed=removed,
+        errors=errors,
+    )
+
+
+def _run_stage_prune(
+    prune: StagePruneFn | None,
+    *,
+    config: RootConfig,
+    layout: HostLayout,
+    release_id: str,
+    sha: str,
+    keep_staging: Collection[str],
+) -> _PruneSummary:
+    if prune is None:
+        return _run_default_prune_steps(
+            config=config,
+            layout=layout,
+            release_id=release_id,
+            sha=sha,
+            keep_staging=keep_staging,
+        )
+    try:
+        removed = prune(config, layout, release_id, sha, keep_staging)
+    except Exception as exc:
+        _log.warning("Stage prune failed for %s", release_id, exc_info=True)
+        return _PruneSummary(status="failed", removed={}, errors={"prune": str(exc)})
+    return _PruneSummary(status="ok", removed=dict(removed), errors={})
+
+
+def _record_stage_outcome(
+    *,
+    status_path: Path,
+    release_id: str,
+    sha: str,
+    prune_summary: _PruneSummary,
+    stage_timings: dict[str, float],
+    t_total: float | None,
+    monotonic: Monotonic | None,
+    clock: Clock | None,
+) -> None:
+    prune_fields: dict[str, object] = {
+        "prune_pending": False,
+        "prune": prune_summary.to_json(),
+    }
+    if t_total is not None and monotonic is not None and clock is not None:
+        stage_timings["total_s"] = elapsed_seconds(t_total, monotonic())
+        record_stage_timings(
+            status_path,
+            release_id=release_id,
+            sha=sha,
+            stage_timings=stage_timings,
+            now=clock(),
+            extra=prune_fields,
+        )
+        _log.info(
+            "stage_release complete release_id=%s sha=%s stage_timings=%s prune_status=%s",
+            release_id,
+            sha[:10],
+            json.dumps(stage_timings, sort_keys=True),
+            prune_summary.status,
+        )
+    else:
+        merge_deploy_status_fields(
+            status_path,
+            {"release_id": release_id, "commit_sha": sha, **prune_fields},
+        )
+
+
 def stage_release(
     *,
     archive_path: Path,
@@ -343,10 +508,11 @@ def stage_release(
     run_subprocess: SubprocessRunner,
     steps: StageSteps | None = None,
     disk_free_bytes: DiskFreeLookup = default_disk_free_bytes,
+    prune: StagePruneFn | None = None,
     monotonic: Monotonic | None = None,
     clock: Clock | None = None,
 ) -> StageOutcome:
-    """Extract and stage a release archive; always remove the extracted tree on exit."""
+    """Extract and stage a release archive; prune online before exit; remove extracted tree."""
     validated_id = validate_release_id(release_id)
     validated_sha = _SHA_ADAPTER.validate_python(sha)
     layout = HostLayout(config.host_home)
@@ -380,21 +546,26 @@ def stage_release(
             monotonic=monotonic,
             stage_timings=stage_timings,
         )
-        if t_total is not None and monotonic is not None and clock is not None:
-            stage_timings["total_s"] = elapsed_seconds(t_total, monotonic())
-            record_stage_timings(
-                layout.deploy_runs_dir / f"{validated_id}.json",
-                release_id=validated_id,
-                sha=validated_sha,
-                stage_timings=stage_timings,
-                now=clock(),
-            )
-            _log.info(
-                "stage_release complete release_id=%s sha=%s stage_timings=%s",
-                validated_id,
-                validated_sha[:10],
-                json.dumps(stage_timings, sort_keys=True),
-            )
+        t_prune = monotonic() if monotonic is not None else None
+        prune_summary = _run_stage_prune(
+            prune,
+            config=config,
+            layout=layout,
+            release_id=validated_id,
+            sha=validated_sha,
+            keep_staging=(archive_path.name, extract_dir.name),
+        )
+        _mark_elapsed(stage_timings, "prune_s", t_prune, monotonic)
+        _record_stage_outcome(
+            status_path=layout.deploy_runs_dir / f"{validated_id}.json",
+            release_id=validated_id,
+            sha=validated_sha,
+            prune_summary=prune_summary,
+            stage_timings=stage_timings,
+            t_total=t_total,
+            monotonic=monotonic,
+            clock=clock,
+        )
         return StageOutcome(
             release_id=validated_id,
             sha=validated_sha,
@@ -409,6 +580,7 @@ __all__ = [
     "HarnessStageFn",
     "HostStageFn",
     "StageOutcome",
+    "StagePruneFn",
     "StageSteps",
     "WebPoolStageFn",
     "default_stage_steps",

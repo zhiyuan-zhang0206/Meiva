@@ -314,8 +314,14 @@ The [Bridge](../../meiva_meta_harness/external_bridge/README.md) LaunchAgent is
 installed once per machine by `meiva bridge install`.
 
 Each Host writes its activation status to
-`state/deploy-runs/<release>.json`, and a Host whose core serves prunes old
-releases. **A failed update stops where it is.** Nothing in the repository restores
+`state/deploy-runs/<release>.json`. Superseded Host releases, shared pools,
+Bridge releases, Harness releases, and leftover `deploy-staging` entries are
+pruned online during `stage` (after building, before returning), so activation
+never blocks on recursive directory deletion. Stage prune always protects
+`current`, `previous` (including its harness commit SHA from
+`.meiva-release.json` and bridge release), the newly staged release, and any
+release referenced by an installed bridge plist. Prune failures are logged as
+warnings and recorded under `prune` without failing `stage`. **A failed update stops where it is.** Nothing in the repository restores
 the previous release: no rollback, no commit window and no database backup. A
 failed remote Host skips the local activation, so the fleet can be mixed-version
 until the user repairs it. The command exits nonzero and prints each Host's
@@ -330,11 +336,14 @@ Each Host records local timing and downtime facts in `state/deploy-runs/` and
 
 - `state/deploy-runs/<release>.json`:
   - `stage_timings`: `extract_s`, optional `harness_s`, optional `web_pools_s`,
-    `host_s`, optional `bridges_s`, and `total_s` (seconds, 3 decimals), written by
+    `host_s`, optional `bridges_s`, `prune_s`, and `total_s` (seconds, 3 decimals), written by
     stage and preserved across activation.
+  - `prune`: `{status, removed}` (with optional `errors` when a cleanup step failed),
+    written by stage and preserved across activation; `removed` covers `releases`,
+    `shared_pools`, `bridges`, `harness`, and `staging`. `prune_pending` is `false`.
   - `timings`: executed activation phases — optional `quiesce_s`,
     `stop_host_s`, `switch_release_s`, `start_host_s`, `start_beside_s`, optional
-    `bridges_s`, optional `prune_s`, and `total_s` (seconds, 3 decimals).
+    `bridges_s`, and `total_s` (seconds, 3 decimals).
   - `quiesce`: present when quiesce ran or `--force` was set — `forced`,
     `drained`, and `remaining_turns`.
   - `downtime`: single-step activation metrics (`was_stopped_before_activate`,

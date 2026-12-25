@@ -1,34 +1,42 @@
-"""Post-activation cleanup of superseded releases and shared pools.
+"""Online staging cleanup of superseded host, shared-pool, harness, and staging artifacts.
 
-Pruning removes old release worktrees and pooled dependency trees and can take minutes, so it runs
-only after the ``active`` status is durable. A failure here never changes the activation outcome.
+Pruning removes old release worktrees, pooled dependency trees, old harness releases, and leftover
+staging entries during the online ``stage`` phase (after building, before returning), so
+activation never blocks on recursive directory removal. Failures are logged and recorded without
+failing ``stage``.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
+from base.native_process.loaded_commit import RELEASE_RECORD, read_release_record
+from base.paths import harness_root
 
-from .contracts import HostLayout, Monotonic
-from .fs_ops import elapsed_seconds, prune_releases, read_deploy_status, write_text_atomic
+from .contracts import HostLayout
+from .fs_ops import prune_releases, read_symlink_target, select_releases_to_prune
 from .shared_pools import prune_shared_pools
 
 _log = logging.getLogger(__name__)
 
 
-def prune_superseded(keep_releases: int, layout: HostLayout) -> dict[str, list[str]]:
-    """Remove superseded releases and unused pool entries."""
+def prune_superseded(
+    keep_releases: int,
+    layout: HostLayout,
+    *,
+    protected_releases: Collection[str] = (),
+) -> dict[str, list[str]]:
+    """Remove superseded host releases and unused shared pool entries."""
     plan = prune_releases(
         layout.releases_dir,
         current_link=layout.current_link,
         previous_link=layout.previous_link,
         keep=keep_releases,
         dry_run=True,
+        extra_protected=protected_releases,
     )
     for removed in plan.removed:
         shutil.rmtree(layout.releases_dir / removed)
@@ -43,39 +51,87 @@ def prune_superseded(keep_releases: int, layout: HostLayout) -> dict[str, list[s
     }
 
 
-PruneFn = Callable[[int, HostLayout], dict[str, list[str]]]
-
-
-def run_post_active_prune(
-    release_id: str,
-    keep_releases: int,
+def _protected_harness_shas(
+    harness_dir: Path,
+    harness_releases: Path,
     layout: HostLayout,
     *,
-    status_path: Path,
-    prune: PruneFn = prune_superseded,
-    monotonic: Monotonic | None = None,
-    total_start: float | None = None,
-) -> None:
-    """Prune, then record what was removed (and `prune_s` when timed) in the status document."""
-    t_prune_start = monotonic() if monotonic is not None else None
-    summary: dict[str, list[str]] = {}
-    status = "ok"
-    try:
-        summary = prune(keep_releases, layout)
-    except Exception:
-        status = "failed"
-        _log.warning("Post-activation prune failed for %s", release_id, exc_info=True)
-    prune_end = monotonic() if monotonic is not None else None
-    try:
-        doc = read_deploy_status(status_path) or {}
-        doc.update(prune_pending=False, prune={"status": status, "removed": summary})
-        if t_prune_start is not None and prune_end is not None:
-            raw_timings = doc.get("timings")
-            timings: dict[str, object] = dict(raw_timings) if is_object_dict(raw_timings) else {}
-            timings["prune_s"] = elapsed_seconds(t_prune_start, prune_end)
-            if total_start is not None:
-                timings["total_s"] = elapsed_seconds(total_start, prune_end)
-            doc["timings"] = timings
-        write_text_atomic(status_path, json.dumps(doc, indent=2) + "\n")
-    except OSError:
-        _log.warning("Could not record prune result for %s", release_id, exc_info=True)
+    extra_protected: Collection[str],
+) -> set[str] | None:
+    protected = set(extra_protected)
+    resolved_releases = harness_releases.resolve()
+    current_target = read_symlink_target(harness_dir / "current")
+    if current_target is not None and current_target.parent == resolved_releases:
+        protected.add(current_target.name)
+    for link in (layout.current_link, layout.previous_link):
+        target = read_symlink_target(link)
+        if target is None or not target.is_dir():
+            continue
+        record = read_release_record(target)
+        if record is None:
+            _log.warning(
+                "Could not read %s for %s; skipping harness prune to protect its harness",
+                RELEASE_RECORD,
+                target,
+            )
+            return None
+        protected.add(record.commit)
+    return protected
+
+
+def prune_harness_releases(
+    meiva_home: Path,
+    *,
+    layout: HostLayout,
+    keep_releases: int,
+    protected_shas: Collection[str] = (),
+) -> list[str]:
+    """Remove superseded `<meiva_home>/harness/releases/<sha>` directories."""
+    harness_dir = harness_root(meiva_home)
+    releases_dir = harness_dir / "releases"
+    if not releases_dir.is_dir():
+        return []
+    protected = _protected_harness_shas(
+        harness_dir,
+        releases_dir,
+        layout,
+        extra_protected=protected_shas,
+    )
+    if protected is None:
+        return []
+    entries = [
+        (child.name, child.lstat().st_mtime_ns)
+        for child in sorted(releases_dir.iterdir())
+        if not child.name.startswith(".") and (child.is_dir() or child.is_symlink())
+    ]
+    _kept, removed = select_releases_to_prune(
+        entries, protected_names=protected, keep=keep_releases
+    )
+    for name in removed:
+        candidate = releases_dir / name
+        if candidate.is_symlink():
+            candidate.unlink()
+        else:
+            shutil.rmtree(candidate)
+    return list(removed)
+
+
+def prune_stale_staging(layout: HostLayout, *, keep: Collection[str] = ()) -> list[str]:
+    """Remove leftover `root-stage-*` and `upload-*` staging entries not in `keep`."""
+    staging_dir = layout.deploy_staging_dir
+    if not staging_dir.is_dir():
+        return []
+    keep_set = set(keep)
+    removed: list[str] = []
+    for child in sorted(staging_dir.iterdir()):
+        if child.name in keep_set or not child.name.startswith(("root-stage-", "upload-")):
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+        removed.append(child.name)
+    return removed
+
+
+PruneFn = Callable[[int, HostLayout], dict[str, list[str]]]

@@ -28,7 +28,7 @@ from .contracts import (
     validate_node_name,
     validate_release_id,
 )
-from .deploy_prune import PruneFn, prune_superseded
+from .deploy_prune import PruneFn, prune_harness_releases, prune_stale_staging, prune_superseded
 from .fs_ops import (
     atomic_symlink,
     build_cross_step_downtime,
@@ -163,7 +163,9 @@ __all__ = [
     "parse_definition",
     "parse_utc_iso",
     "process_release",
+    "prune_harness_releases",
     "prune_releases",
+    "prune_stale_staging",
     "prune_superseded",
     "read_deploy_status",
     "read_last_stop",

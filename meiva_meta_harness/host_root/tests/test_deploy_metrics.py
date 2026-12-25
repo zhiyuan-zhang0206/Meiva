@@ -255,8 +255,13 @@ class _Env:
         self.quiesce_s = 0.0
         self.quiesce_drained = True
         self.quiesce_turns = 0
-        self.prune_s = 0.0
-        self.stage_delays = {"harness": 0.0, "web_pools": 0.0, "host": 0.0, "bridges": 0.0}
+        self.stage_delays = {
+            "harness": 0.0,
+            "web_pools": 0.0,
+            "host": 0.0,
+            "bridges": 0.0,
+            "prune": 0.0,
+        }
         self.health_checks_delay_s = 0.0
 
         self.stage_steps = StageSteps(
@@ -275,7 +280,6 @@ class _Env:
             clock=self.timer.clock,
             monotonic=self.timer.monotonic,
             sleep=self.timer.sleep,
-            prune=self._prune,
             stage_steps=self.stage_steps,
             render_units=lambda _cfg, _rel, _run: self.units,
         )
@@ -298,9 +302,16 @@ class _Env:
         )
         return 200, reply.model_dump(mode="json")
 
-    def _prune(self, _keep: int, _layout: HostLayout) -> dict[str, list[str]]:
-        self.timer.advance(self.prune_s)
-        return {"releases": [], "shared_pools": []}
+    def _prune(
+        self,
+        _config: RootConfig,
+        _layout: HostLayout,
+        _release_id: str,
+        _sha: str,
+        _keep_staging: object,
+    ) -> dict[str, list[str]]:
+        self.timer.advance(self.stage_delays["prune"])
+        return {"releases": [], "shared_pools": [], "bridges": [], "harness": [], "staging": []}
 
     def _stage_harness(
         self, _source: Path, sha: str, config: RootConfig, _run: object
@@ -349,16 +360,51 @@ def _stage(env: _Env, tmp_path: Path, release_id: str = "rel-new") -> None:
         run_subprocess=env.effects.run_subprocess,
         steps=env.stage_steps,
         disk_free_bytes=lambda _p: 10**12,
+        prune=env._prune,
         monotonic=env.timer.monotonic,
         clock=env.timer.clock,
     )
+
+
+def _assert_single_step_activation(
+    doc: dict[str, object],
+    *,
+    expected_stage: dict[str, float],
+) -> None:
+    assert doc["stage_timings"] == expected_stage
+    assert doc["prune_pending"] is False
+    assert _JSON.validate_python(doc["prune"])["status"] == "ok"
+    assert doc["quiesce"] == {"forced": False, "drained": False, "remaining_turns": 2}
+    timings = _JSON.validate_python(doc["timings"])
+    assert "prune_s" not in timings
+    assert timings == {
+        "quiesce_s": 3.0,
+        "stop_host_s": 1.5,
+        "switch_release_s": 0.0,
+        "start_host_s": 2.5,
+        "start_beside_s": 2.0,
+        "bridges_s": 0.75,
+        "total_s": 9.75,
+    }
+    assert _JSON.validate_python(doc["downtime"]) == {
+        "was_stopped_before_activate": False,
+        "host_downtime_s": 4.0,
+        "service_downtime_s": 6.75,
+        "turn_freeze_s": 7.0,
+    }
 
 
 def test_stage_writes_timings_and_activate_preserves_and_records_single_step_metrics(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     env = _Env(tmp_path, with_bridge=True, running=True)
-    env.stage_delays = {"harness": 1.2, "web_pools": 2.3, "host": 3.4, "bridges": 0.5}
+    env.stage_delays = {
+        "harness": 1.2,
+        "web_pools": 2.3,
+        "host": 3.4,
+        "bridges": 0.5,
+        "prune": 4.0,
+    }
     caplog.set_level(logging.INFO)
     _stage(env, tmp_path)
 
@@ -371,9 +417,12 @@ def test_stage_writes_timings_and_activate_preserves_and_records_single_step_met
         "web_pools_s": 2.3,
         "host_s": 3.4,
         "bridges_s": 0.5,
-        "total_s": 7.4,
+        "prune_s": 4.0,
+        "total_s": 11.4,
     }
     assert staged_doc["stage_timings"] == expected_stage
+    assert staged_doc["prune_pending"] is False
+    assert _JSON.validate_python(staged_doc["prune"])["status"] == "ok"
     assert any("stage_release complete" in rec.message for rec in caplog.records)
 
     env.quiesce_s = 3.0
@@ -383,7 +432,6 @@ def test_stage_writes_timings_and_activate_preserves_and_records_single_step_met
     env.supervisor.reload_host_s = 2.5
     env.supervisor.reload_beside_s = 1.0  # web + pty-sessions = 2.0
     env.supervisor.reload_bridge_s = 0.75
-    env.prune_s = 4.0
 
     reply = activate_release(
         env.root,
@@ -397,26 +445,7 @@ def test_stage_writes_timings_and_activate_preserves_and_records_single_step_met
 
     doc = read_deploy_status(status_path)
     assert doc is not None
-    assert doc["stage_timings"] == expected_stage
-    assert doc["quiesce"] == {"forced": False, "drained": False, "remaining_turns": 2}
-    timings = _JSON.validate_python(doc["timings"])
-    assert timings == {
-        "quiesce_s": 3.0,
-        "stop_host_s": 1.5,
-        "switch_release_s": 0.0,
-        "start_host_s": 2.5,
-        "start_beside_s": 2.0,
-        "bridges_s": 0.75,
-        "prune_s": 4.0,
-        "total_s": 13.75,
-    }
-    downtime = _JSON.validate_python(doc["downtime"])
-    assert downtime == {
-        "was_stopped_before_activate": False,
-        "host_downtime_s": 4.0,
-        "service_downtime_s": 6.75,
-        "turn_freeze_s": 7.0,
-    }
+    _assert_single_step_activation(doc, expected_stage=expected_stage)
     assert any("activate_release complete" in rec.message for rec in caplog.records)
 
 
@@ -427,7 +456,6 @@ def test_force_activate_skips_quiesce_and_marks_forced(tmp_path: Path) -> None:
     env.supervisor.stop_host_s = 1.0
     env.supervisor.reload_host_s = 2.0
     env.supervisor.reload_beside_s = 0.5  # web + pty-sessions = 1.0
-    env.prune_s = 0.25
 
     reply = activate_release(
         env.root,
@@ -440,13 +468,13 @@ def test_force_activate_skips_quiesce_and_marks_forced(tmp_path: Path) -> None:
     assert doc["quiesce"] == {"forced": True, "drained": None, "remaining_turns": None}
     timings = _JSON.validate_python(doc["timings"])
     assert "quiesce_s" not in timings
+    assert "prune_s" not in timings
     assert timings == {
         "stop_host_s": 1.0,
         "switch_release_s": 0.0,
         "start_host_s": 2.0,
         "start_beside_s": 1.0,
-        "prune_s": 0.25,
-        "total_s": 4.25,
+        "total_s": 4.0,
     }
     downtime = _JSON.validate_python(doc["downtime"])
     assert downtime == {
@@ -487,7 +515,6 @@ def test_two_step_stop_wait_42s_then_activate_computes_cross_step_downtime(
     env.supervisor.reload_host_s = 8.0
     env.supervisor.reload_beside_s = 1.5  # web + pty-sessions = 3.0
     env.supervisor.reload_bridge_s = 2.0
-    env.prune_s = 0.0
 
     act_reply = activate_release(
         env.root,
@@ -666,3 +693,33 @@ def test_wire_contracts_reject_extra_metric_fields_and_client_times_fleet_update
     assert res.hosts[0].detail.endswith(" in 3.4s")
     assert res.hosts[0].data is not None
     assert "timings" not in res.hosts[0].data
+
+
+def test_activate_release_does_not_prune_old_host_bridge_or_harness_releases(
+    tmp_path: Path,
+) -> None:
+    env = _Env(tmp_path, with_bridge=True, running=True)
+    _stage(env, tmp_path)
+    old_host = env.layout.releases_dir / "rel-ancient"
+    old_host.mkdir(parents=True)
+    _ = (old_host / RELEASE_RECORD).write_text(
+        ReleaseRecord(commit="0" * 40, code_version=1, committed_at=_T0.isoformat()).to_json(),
+        encoding="utf-8",
+    )
+    old_bridge = env.meiva_home / "bridge" / "releases" / "rel-ancient"
+    old_bridge.mkdir(parents=True)
+    old_harness = harness_root(env.meiva_home) / "releases" / ("0" * 40)
+    old_harness.mkdir(parents=True)
+    stale_staging = env.layout.deploy_staging_dir / "root-stage-rel-new"
+    stale_staging.mkdir(parents=True)
+
+    reply = activate_release(
+        env.root,
+        RootActivateRequest(release_id="rel-new", include_bridges=True, force=True),
+        effects=env.effects,
+    )
+    assert reply.ok is True, reply.error
+    assert old_host.is_dir()
+    assert old_bridge.is_dir()
+    assert old_harness.is_dir()
+    assert stale_staging.is_dir()

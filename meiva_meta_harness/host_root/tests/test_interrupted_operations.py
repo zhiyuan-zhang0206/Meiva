@@ -185,7 +185,6 @@ class _Machine:
             clock=lambda: _NOW,
             monotonic=lambda: mono[0],
             sleep=lambda s: mono.__setitem__(0, mono[0] + s),
-            prune=lambda _keep, _layout: {},
             render_units=self._render,
         )
         stranger = {"Label": _STRANGER, "ProgramArguments": ["/usr/bin/true"]}
