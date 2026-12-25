@@ -53,7 +53,7 @@ worktree its own in seconds.
 `scripts/setup-worktree.sh <task>` is the one command that makes a worktree. It
 fetches `origin/main`, adds `.worktrees/<task>` on branch `dev/meiva-<task>`
 (`--branch` and `--base` override; a branch you push must still start with `dev/`), creates the worktree's own real `.venv` and installs the
-locked Python graph in one uncompiled pass (`meiva_meta_harness/cli/python_install.py --locked --inexact --no-compile-bytecode`),
+locked Python graph in one uncompiled pass (`meiva_meta_harness/cli/python_install.py --locked --inexact --no-compile-bytecode --no-offline-export`),
 runs `pnpm install --frozen-lockfile` (cloning hoisted `ui/web/node_modules` from the
 host's content-addressed pnpm store), and verifies the shared git hooks and the
 editable-install guard (an inherited `VIRTUAL_ENV` is cleared) — without creating a

@@ -24,7 +24,14 @@ The lock-source lint runs before installation. Its stdlib implementation lives i
 `base/toolchain/python_lock.py`; `scripts/lint/locks/python_lock.py` is a thin CLI
 entry point. Both transports first run
 offline, freshness-checked uv export to temporary hashed requirements, before
-any uv command can create or recreate the target environment. This also protects
+any uv command can create or recreate the target environment. When
+`--no-offline-export` is passed (used by `scripts/setup-worktree.sh`, while
+deploys and updates keep the strict `--offline-export` default), a failed
+offline export retries once as `uv export --locked` without `--offline` so a
+newly bumped locked wheel (such as a direct URL missing from the local cache)
+can populate metadata without relaxing `--locked` or hash checks. A warm cache
+still finishes on the first offline call with no network traffic, and an
+explicit `UV_OFFLINE` value remains respected. This also protects
 an existing environment whose managed interpreter now differs from the patch
 version recorded in `pyvenv.cfg`: native sync may recreate it before checking
 lock freshness. PyPI then uses native locked, inexact sync; a mirror installs the

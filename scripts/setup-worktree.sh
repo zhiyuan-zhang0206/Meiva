@@ -153,11 +153,11 @@ bootstrap() {
   # System `python3` on macOS is 3.9 (no `tomllib`), so before `.venv` exists run the
   # stdlib installer under the interpreter `.venv` gets, in a single uncompiled pass.
   if [ -x .venv/bin/python ]; then
-    .venv/bin/python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode
+    .venv/bin/python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode --no-offline-export
   else
     python="$(python3 "$SCRIPT_DIR/provision/project_python.py")"
     uv run --no-project --python "$python" \
-      python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode --python "$python"
+      python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode --no-offline-export --python "$python"
   fi
 
   # meiva:note
