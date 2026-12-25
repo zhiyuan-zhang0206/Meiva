@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Protocol
 
 from base.lm.harness.codex.frames import (
     ClosedHandler,
@@ -71,7 +71,7 @@ class FakeAppServer:
         self.turn_start_id: str | None = None
         self._notification_handler: NotificationHandler | None = None
         self._request_handler: RequestHandler | None = None
-        self._closed_handler: Any = None
+        self._closed_handler: ClosedHandler | None = None
 
     @property
     def pid(self) -> int | None:
@@ -375,7 +375,7 @@ class FakeAppServer:
         duration_ms: int = 12,
         turn_id: str | None = None,
     ) -> None:
-        turn: dict[str, Any] = {
+        turn: JsonObject = {
             "id": turn_id or self.current_turn,
             "status": status,
             "durationMs": duration_ms,

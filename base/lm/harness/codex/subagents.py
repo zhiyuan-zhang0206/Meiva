@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from base.host.boundary.json_values import is_object_list
-from base.lm.harness.codex.config import CHILD_SILENCE_SECONDS
+from base.lm.harness.codex.app_server.config import CHILD_SILENCE_SECONDS
 from base.lm.harness.codex.frames import RequestParams, as_object, as_text
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 

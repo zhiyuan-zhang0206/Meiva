@@ -6,6 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+
 
 # meiva:note
 # A local app-server peer records its actual process environment and that of a
@@ -29,22 +32,28 @@ def main() -> None:
         "argv": sys.argv[1:],
     }
     for line in sys.stdin:
-        message = json.loads(line)
-        if "id" not in message:
+        raw = object_of(json.loads, line)
+        if not is_object_dict(raw):
+            raise ValueError(f"expected JSON object frame, got {type(raw).__name__}")
+        if "id" not in raw:
             continue
-        method = message["method"]
+        method = raw["method"]
+        result: dict[str, object]
         if method == "initialize":
             result = {"userAgent": "local-environment-peer"}
         elif method in {"thread/start", "thread/resume"}:
             receipt["method"] = method
             Path(os.environ["MEIVA_TEST_ENV_RECEIPT"]).write_text(json.dumps(receipt))
-            thread_id = message["params"].get("threadId", "environment-thread")
+            params = raw["params"]
+            thread_id = (
+                params.get("threadId", "environment-thread")
+                if is_object_dict(params)
+                else "environment-thread"
+            )
             result = {"thread": {"id": thread_id, "cwd": str(Path.cwd())}}
         else:
             raise ValueError(f"unexpected local peer request: {method}")
-        sys.stdout.write(
-            json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}) + "\n"
-        )
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": raw["id"], "result": result}) + "\n")
         sys.stdout.flush()
 
 

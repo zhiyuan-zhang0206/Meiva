@@ -15,6 +15,7 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.lm.harness.codex.frames import as_object
 from base.lm.harness.codex.tests.support import Harness, start
 from base.lm.harness.delivery.tests.sent import send
@@ -25,7 +26,14 @@ _SKIPPED = {"turn/started", "thread/status/changed"}
 
 def _lines(scenario: str, name: str) -> list[dict[str, object]]:
     path = STREAMING / scenario / name
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows: list[dict[str, object]] = []
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        parsed = object_of(json.loads, line)
+        assert is_object_dict(parsed)
+        rows.append(parsed)
+    return rows
 
 
 def _record_replies(scenario: str) -> dict[str, str]:
@@ -48,7 +56,7 @@ def _replay_stream(harness: Harness, scenario: str) -> None:
             continue
         text = json.dumps(line["params"])
         text = text.replace("$thread", server.thread_id).replace("$turn", server.current_turn)
-        params = json.loads(text)
+        params = object_of(json.loads, text)
         assert is_object_dict(params)
         server.emit(method, params)
 
@@ -105,7 +113,7 @@ async def test_an_interrupted_reply_streams_but_never_reaches_the_record(tmp_pat
         await harness.turn_started()
         _replay_stream(harness, "interrupt_text")
         await asyncio.wait_for(ticket.outcome(), 2)
-        completed = await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        completed = await harness.wait_for_event(TurnCompleted)
         assert completed.interrupted
         assert _streamed(harness)
         assert not harness.of(AssistantText)

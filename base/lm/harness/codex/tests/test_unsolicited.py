@@ -263,8 +263,8 @@ async def test_rejected_start_never_accepts_a_provisionally_bound_turn(tmp_path:
         harness.server.message("foreign", turn_id="replayed-turn")
         harness.server.complete(turn_id="replayed-turn")
         gate.set_exception(JsonRpcError(INVALID_REQUEST, "start rejected"))
-        fault = await harness.wait_for(lambda event: isinstance(event, TurnFaulted))
-        assert isinstance(fault, TurnFaulted) and "start rejected" in fault.error
+        fault = await harness.wait_for_event(TurnFaulted)
+        assert "start rejected" in fault.error
         assert harness.of(InputRejected) == []
         assert turn.delivery is not None
         await asyncio.wait_for(turn.delivery, 2)

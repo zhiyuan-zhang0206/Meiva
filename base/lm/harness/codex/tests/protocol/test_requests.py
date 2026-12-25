@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from base.lm.harness.codex import CodexConfig
-from base.lm.harness.codex.requests import (
+from base.lm.harness.codex.app_server.requests import (
     OpenedThread,
     RequestAnswer,
     answer_request,

@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from base.host.env.process_lifecycle import ProcessKind, stop_plan
-from base.lm.harness.codex.config import CodexConfig
+from base.lm.harness.codex.app_server.config import CodexConfig
+from base.lm.harness.codex.app_server.requests import INITIALIZED, initialize_request
+from base.lm.harness.codex.app_server.transport import StdioAppServer
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError
-from base.lm.harness.codex.requests import INITIALIZED, initialize_request
-from base.lm.harness.codex.transport import StdioAppServer
 
 _PROBE_STDERR_LIMIT_BYTES = 64 * 1024
 

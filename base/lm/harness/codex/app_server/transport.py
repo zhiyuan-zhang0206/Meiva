@@ -20,7 +20,7 @@ from base.host.env.process_lifecycle import (
     stop_plan,
 )
 from base.host.env.processes import agent_auth_env_names
-from base.lm.harness.codex.config import CodexConfig
+from base.lm.harness.codex.app_server.config import CodexConfig
 from base.lm.harness.codex.frames import (
     ClosedHandler,
     JsonObject,

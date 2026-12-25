@@ -25,8 +25,8 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
+from base.lm.harness.codex.app_server.requests import open_thread_request
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError, RequestParams
-from base.lm.harness.codex.requests import open_thread_request
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start
@@ -66,7 +66,7 @@ async def test_start_binds_the_thread_and_handshakes(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "registry")
     harness = await start(tmp_path, registry=registry, agent_id=3)
     try:
-        bound = await harness.wait_for(lambda event: isinstance(event, SessionBound))
+        bound = await harness.wait_for_event(SessionBound)
         started = harness.of(SessionStarted)[0]
         assert started.session_id == "thread-1"
         assert bound.session_id == "thread-1"
@@ -98,7 +98,7 @@ async def test_turn_streams_text_and_reports_usage(tmp_path: Path) -> None:
         assert outcome.cost_usd is None
         assert harness.session.totals.turns == 1
         assert harness.session.totals.input_tokens == 100
-        completed = await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        completed = await harness.wait_for_event(TurnCompleted)
         assert completed.duration_ms == 12
         assert completed.cumulative_cost_usd is None
     finally:
@@ -188,7 +188,7 @@ async def test_collaboration_tool_reports_both_items_during_the_turn(
         }
         scope = {"threadId": "thread-1", "turnId": harness.server.current_turn}
         harness.server.emit("item/started", {**scope, "item": item})
-        started = await harness.wait_for(lambda event: isinstance(event, ToolUse))
+        started = await harness.wait_for_event(ToolUse)
         assert started == ToolUse(
             turn_id=ticket.turn_id,
             tool_use_id="collab-1",
@@ -203,7 +203,7 @@ async def test_collaboration_tool_reports_both_items_during_the_turn(
             "agentsStates": {"child-thread": {"status": "running"}},
         }
         harness.server.emit("item/completed", {**scope, "item": completed_item})
-        result = await harness.wait_for(lambda event: isinstance(event, ToolResult))
+        result = await harness.wait_for_event(ToolResult)
         assert result.turn_id == ticket.turn_id
         assert result.tool_use_id == "collab-1"
         assert result.is_error == (status != "completed")
@@ -216,7 +216,7 @@ async def test_collaboration_tool_reports_both_items_during_the_turn(
 
         harness.server.complete()
         await asyncio.wait_for(ticket.outcome(), 2)
-        await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        _ = await harness.wait_for_event(TurnCompleted)
         assert len(harness.of(TurnCompleted)) == 1
     finally:
         await harness.stop()
@@ -252,7 +252,7 @@ async def test_resume_uses_the_registry(tmp_path: Path) -> None:
     )
     harness = await start(tmp_path, registry=registry, agent_id=7)
     try:
-        bound = await harness.wait_for(lambda event: isinstance(event, SessionBound))
+        bound = await harness.wait_for_event(SessionBound)
         assert harness.session.resumed is True
         resume_params = harness.server.params_for("thread/resume")[0]
         assert resume_params["threadId"] == "thread-old"
@@ -425,7 +425,7 @@ async def test_compact_sends_thread_compact_start(tmp_path: Path) -> None:
         await harness.session.compact()
         assert harness.server.methods()[-1] == "thread/compact/start"
         assert harness.server.params_for("thread/compact/start") == [{"threadId": "thread-1"}]
-        await harness.wait_for(lambda event: isinstance(event, ContextCompacted))
+        _ = await harness.wait_for_event(ContextCompacted)
         (compacted,) = harness.of(ContextCompacted)
         assert compacted.turn_id is None
         assert not harness.of(TurnStarted)
@@ -519,7 +519,7 @@ async def test_rate_limits_emit_even_while_turn_start_is_in_flight(tmp_path: Pat
                 }
             },
         )
-        observed = await harness.wait_for(lambda event: isinstance(event, RateLimitObserved))
+        observed = await harness.wait_for_event(RateLimitObserved)
         assert observed == RateLimitObserved(
             status="allowed",
             utilization=0.55,
@@ -559,7 +559,7 @@ async def test_0180_notifications_and_elicitation_and_service_tier(tmp_path: Pat
                 "reason": "highRiskCyberActivity",
             },
         )
-        rerouted = await harness.wait_for(lambda event: isinstance(event, ModelRerouted))
+        rerouted = await harness.wait_for_event(ModelRerouted)
         assert harness.session.model == "gpt-safe"
         assert rerouted == ModelRerouted(
             from_model="gpt-fake",
@@ -587,7 +587,7 @@ async def test_0180_notifications_and_elicitation_and_service_tier(tmp_path: Pat
                 "message": "Should be ignored",
             },
         )
-        progress = await harness.wait_for(lambda event: isinstance(event, ToolProgress))
+        progress = await harness.wait_for_event(ToolProgress)
         assert progress == ToolProgress(
             turn_id=started.turn_id, tool_use_id="mcp-42", message="Fetching results"
         )

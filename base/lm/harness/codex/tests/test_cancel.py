@@ -35,7 +35,7 @@ async def test_interrupt_ends_the_command_the_turn_started(tmp_path: Path) -> No
         assert report.cli_pid == CODEX_PID
         assert report.cli_alive is True
         assert "turn/interrupt" in harness.server.methods()
-        completed = await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        completed = await harness.wait_for_event(TurnCompleted)
         assert completed.interrupted is True
         assert completed.is_error is True
     finally:
@@ -162,7 +162,7 @@ async def test_session_stays_usable_after_interrupt(tmp_path: Path) -> None:
         await harness.turn_started()
         await harness.session.interrupt()
         harness.server.complete(status="interrupted")
-        await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        _ = await harness.wait_for_event(TurnCompleted)
         second = await send(harness, "next one")
         await harness.turn_started(2)
         harness.server.message("still alive")

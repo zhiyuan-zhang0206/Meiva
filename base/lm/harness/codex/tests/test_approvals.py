@@ -31,7 +31,7 @@ async def test_declined_command_is_reported_by_the_model(tmp_path: Path) -> None
         outcome = await asyncio.wait_for(ticket.outcome(), 2)
         assert "did not run it" in outcome.text
         assert outcome.permission_denials == (f"command: {COMMAND}",)
-        completed = await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        completed = await harness.wait_for_event(TurnCompleted)
         assert completed.permission_denials == (f"command: {COMMAND}",)
     finally:
         await harness.stop()
