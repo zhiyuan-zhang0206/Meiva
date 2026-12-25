@@ -46,3 +46,9 @@ def test_the_answer_to_the_human_closes_the_turn() -> None:
     text = startup_guidelines(prompt_settings().slices, harness=Harness.CLAUDE_CODE, model=None)
     human = next(line for line in text.splitlines() if line.startswith("- **The human"))
     assert "last message of the turn" in human
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_only_claude_is_told_that_text_before_a_tool_is_summarized(harness: Harness) -> None:
+    text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
+    assert ("replaces it with a short summary" in text) == (harness is Harness.CLAUDE_CODE)

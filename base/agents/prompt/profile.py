@@ -17,6 +17,8 @@ class InputProfile:
     codeact_timeout: bool = False
     skill_inspection: str | None = None
     user_tone: UserToneVariant | None = None
+    # The API returns text before a tool call as a `thinking` block holding only a summary of it.
+    summarizes_text_before_tools: bool = False
 
 
 INPUT_PROFILES = {
@@ -26,7 +28,7 @@ INPUT_PROFILES = {
         skill_inspection="meiva.help(meiva.skills.<path>)",
         user_tone=UserToneVariant.STANDARD,
     ),
-    Harness.CLAUDE_CODE: InputProfile("Read"),
+    Harness.CLAUDE_CODE: InputProfile("Read", summarizes_text_before_tools=True),
     Harness.CODEX: InputProfile("your shell's file-reading commands"),
     Harness.ANTIGRAVITY: InputProfile(
         "your native file-reading tool",
