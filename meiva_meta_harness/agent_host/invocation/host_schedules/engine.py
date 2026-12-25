@@ -929,30 +929,47 @@ class HostScheduleEngine:
         self.wake()
         return row
 
+    def _reset_agent_breaker(self, scope: ScheduleScope, row: ScheduleRow) -> None:
+        if scope is None or row.enabled or row.action != "script":
+            return
+        try:
+            self._agent_runs(scope).reset_breaker(row.id)
+        except (LookupError, OSError) as exc:
+            _log.warning("Could not reset circuit breaker for (%s, %s): %s", scope, row.id, exc)
+
     def set_enabled(self, scope: ScheduleScope, schedule_id: int, *, enabled: bool) -> ScheduleRow:
-        with self._lock, self._transaction(scope) as conn:
-            row = read_schedule(conn, schedule_id)
-            if row is None:
-                raise ScheduleNotFoundError(f"Unknown schedule_id: {schedule_id}")
-            now = self.now()
-            upcoming = first_fire(row.trigger, now=now) if enabled else None
-            run_at = None
-            if upcoming is not None and upcoming < now:
-                upcoming = now
-                run_at = None if _is_pending(row, now) else now
-            set_schedule_enabled(
-                conn,
-                schedule_id,
-                next_fire_at=upcoming,
-                now=now,
-                run_at=run_at,
-                # Its owner or the user ended the tries: it did not end in a failure.
-                clear_error=not enabled and row.enabled and row.trigger.kind == "at",
-            )
-            self._due[scope] = next_due(conn)
-            updated = read_schedule(conn, schedule_id)
-        if updated is None:
-            raise RuntimeError("updated schedule is unreadable")
+        with self._lock:
+            with self._transaction(scope) as conn:
+                row = read_schedule(conn, schedule_id)
+                if row is None:
+                    raise ScheduleNotFoundError(f"Unknown schedule_id: {schedule_id}")
+                now = self.now()
+                upcoming = first_fire(row.trigger, now=now) if enabled else None
+                run_at = None
+                if upcoming is not None and upcoming < now:
+                    upcoming = now
+                    run_at = None if _is_pending(row, now) else now
+                stopped_one_shot = not enabled and row.enabled and row.trigger.kind == "at"
+                cleared_breaker = (
+                    enabled
+                    and not row.enabled
+                    and (row.last_error or "").startswith("circuit breaker tripped")
+                )
+                set_schedule_enabled(
+                    conn,
+                    schedule_id,
+                    next_fire_at=upcoming,
+                    now=now,
+                    run_at=run_at,
+                    # Its owner or the user ended the tries or re-enabled after a breaker trip.
+                    clear_error=stopped_one_shot or cleared_breaker,
+                )
+                self._due[scope] = next_due(conn)
+                updated = read_schedule(conn, schedule_id)
+            if updated is None:
+                raise RuntimeError("updated schedule is unreadable")
+            if enabled:
+                self._reset_agent_breaker(scope, row)
         self.wake()
         return updated
 

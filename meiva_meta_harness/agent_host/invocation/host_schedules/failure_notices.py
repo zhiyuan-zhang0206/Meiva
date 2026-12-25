@@ -18,8 +18,8 @@ from uuid import UUID
 from meiva_meta_harness.domain.inbox.host_write import OperationKeyConflictError
 
 from .plan import RunState
-from .run_files import read_told, write_told
-from .run_records import RunRecords
+from .run_files import read_history, read_told, write_told
+from .run_records import AgentRuns, RunRecords
 from .script_process import operation_key
 from .script_result import AGENT_FAILURE_BREAKER_THRESHOLD, should_trip_circuit_breaker
 from .store import (
@@ -142,6 +142,27 @@ def send_failure_notice(
         _log.warning("The notice about (%s, %s) is not recorded: %s", scope, row.id, exc)
 
 
+def _breaker_reset_after(records: RunRecords, schedule_id: int) -> datetime | None:
+    if not isinstance(records, AgentRuns):
+        return None
+    try:
+        return read_history(records.root / str(schedule_id)).breaker_reset_after
+    except OSError:
+        return None
+
+
+def _outage_anchor(
+    row: ScheduleRow,
+    *,
+    records: RunRecords,
+    unrecorded: tuple[RunRow, ...],
+    recent: tuple[RunRow, ...],
+) -> datetime:
+    outage = outage_of(row, unrecorded=unrecorded, recent=recent)
+    reset_after = _breaker_reset_after(records, row.id)
+    return max(outage, reset_after) if reset_after is not None else outage
+
+
 def maybe_trip_agent_breaker(
     *,
     owner: UUID,
@@ -160,7 +181,10 @@ def maybe_trip_agent_breaker(
         recent = records.recent(row.id, limit=RUNS_KEPT)
     except (LookupError, OSError):
         recent = ()
+    reset_after = _breaker_reset_after(records, row.id)
     runs = (ended, *(r for r in recent if r.nominal_fire_at != ended.nominal_fire_at))
+    if reset_after is not None:
+        runs = tuple(r for r in runs if r.nominal_fire_at > reset_after)
     if not should_trip_circuit_breaker(
         is_agent_schedule=True, states=tuple(run.state for run in runs)
     ):
@@ -242,7 +266,9 @@ def settle_failure(
                     recent = (
                         () if row.action == "message" else records.recent(row.id, limit=RUNS_KEPT)
                     )
-                    outage = outage_of(row, unrecorded=unrecorded, recent=recent)
+                    outage = _outage_anchor(
+                        row, records=records, unrecorded=unrecorded, recent=recent
+                    )
                 except Exception as exc:
                     _log.warning("The outage of (%s, %s) is unreadable: %s", scope, row.id, exc)
                     return
@@ -260,10 +286,9 @@ def settle_failure(
         return
     try:
         directory = directory_for(scope, row.id)
-        recent = (
-            () if row.action == "message" else records_for(scope).recent(row.id, limit=RUNS_KEPT)
-        )
-        outage = outage_of(row, unrecorded=unrecorded, recent=recent)
+        records = records_for(scope)
+        recent = () if row.action == "message" else records.recent(row.id, limit=RUNS_KEPT)
+        outage = _outage_anchor(row, records=records, unrecorded=unrecorded, recent=recent)
     except Exception as exc:
         _log.warning("The owner of (%s, %s) was not told that it fails: %s", scope, row.id, exc)
         return

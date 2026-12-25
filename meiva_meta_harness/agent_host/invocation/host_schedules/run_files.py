@@ -53,6 +53,8 @@ class RunHistory(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True, frozen=True)
 
     runs: tuple[RunRow, ...] = ()
+    # Nominal fire instant of the latest non-running run before the last manual re-enable.
+    breaker_reset_after: AwareDatetime | None = None
 
 
 # None when there is no such file. One that cannot be read now raises, since that is no answer.

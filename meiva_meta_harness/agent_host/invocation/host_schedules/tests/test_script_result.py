@@ -10,6 +10,7 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
+import psutil
 import pytest
 from pydantic import ValidationError
 
@@ -652,3 +653,184 @@ def test_runner_accepts_result_path_env_in_isolated_node_mode(tmp_path: Path) ->
         assert made.sink.sent == [("node", _OTHER, operation_key(None, row.id, T0), "isolated ok")]
     finally:
         engine.stop()
+
+
+def test_runner_write_followed_by_atexit_nonzero_fails_closed(rig: Rig) -> None:
+    script = """
+import atexit
+import os
+from meiva.schedules import ScheduleRunResult
+
+atexit.register(lambda: os._exit(2))
+
+def run():
+    return ScheduleRunResult.wake("poison-atexit", cancel=True)
+"""
+    row = rig.engine.create(OWNER, _script(script, name="atexit-crash"))
+    run = _settle(rig, OWNER, row.id)
+    assert run.state is RunState.FAILED
+    assert rig.engine.read(OWNER, row.id).enabled
+    assert not [s for s in rig.sink.sent if s[3] == "poison-atexit"]
+    assert _results_files(rig) == []
+
+
+def test_concurrency_cap_releases_slot_when_mixed_node_and_agent_script_crashes(
+    tmp_path: Path,
+) -> None:
+    made = make_rig(tmp_path)
+    engine = HostScheduleEngine(
+        made.databases,
+        made.sink,
+        made.engine.launch,
+        made.clock,
+        SYSTEM_TIMERS,
+        SYSTEM_PROCESS_CONTROL,
+        max_concurrent_scripts=2,
+    )
+    engine.recover()
+    gate = tmp_path / "release-crash"
+    try:
+        node_crash = engine.create(
+            None,
+            _script(
+                "import time\nfrom pathlib import Path\n"
+                f"gate = Path({str(gate)!r})\n"
+                "while not gate.exists():\n    time.sleep(0.02)\n"
+                "raise SystemExit(3)\n",
+                name="node-crash",
+                created_by="release",
+            ),
+        )
+        agent_sleep = engine.create(
+            OWNER,
+            _script("import time; time.sleep(60)", name="agent-sleep"),
+        )
+        later = T0 + timedelta(seconds=1)
+        node_deferred = engine.create(
+            None,
+            NewSchedule(
+                name="node-deferred",
+                description=None,
+                trigger=_EVERY,
+                action="script",
+                timeout_seconds=60,
+                next_fire_at=later,
+                created_by="release",
+                script_text=(
+                    "from meiva.schedules import ScheduleRunResult\n"
+                    "def run():\n    return ScheduleRunResult.noop(note='node-ran')\n"
+                ),
+            ),
+        )
+        agent_deferred = engine.create(
+            OWNER,
+            NewSchedule(
+                name="agent-deferred",
+                description=None,
+                trigger=_EVERY,
+                action="script",
+                timeout_seconds=60,
+                next_fire_at=later,
+                created_by=f"agent:{OWNER}",
+                script_text="import time; time.sleep(60)",
+            ),
+        )
+        _ = engine.tick()
+        assert engine.snapshot(None)[1] == {node_crash.id}
+        assert engine.snapshot(OWNER)[1] == {agent_sleep.id}
+
+        made.clock.at = later
+        _ = engine.tick()
+        for deferred_scope, deferred_id in ((None, node_deferred.id), (OWNER, agent_deferred.id)):
+            deferred = engine.read(deferred_scope, deferred_id)
+            assert deferred.next_fire_at == later and deferred.last_error is None
+
+        _ = gate.write_text("go", encoding="utf-8")
+        for _ in range(500):
+            _ = engine.tick()
+            crash_runs = engine.runs(None, node_crash.id, limit=1)
+            next_runs = engine.runs(None, node_deferred.id, limit=1)
+            if (
+                crash_runs
+                and crash_runs[0].state is RunState.FAILED
+                and next_runs
+                and next_runs[0].state is RunState.SUCCEEDED
+            ):
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("deferred node script did not run after crash released slot")
+
+        assert engine.runs(None, node_deferred.id, limit=1)[0].error == "node-ran"
+        # After node_deferred finishes and releases its slot again, agent_deferred takes it.
+        assert engine.snapshot(None)[1] == frozenset()
+        assert engine.snapshot(OWNER)[1] == {agent_sleep.id, agent_deferred.id}
+    finally:
+        engine.stop()
+
+
+def _fail_next_slot(rig: Rig, schedule_id: int) -> None:
+    upcoming = rig.engine.read(OWNER, schedule_id).next_fire_at
+    assert upcoming is not None
+    rig.clock.at = upcoming
+    assert _settle(rig, OWNER, schedule_id).state is RunState.FAILED
+
+
+def _assert_breaker_tripped(rig: Rig, schedule_id: int) -> None:
+    row = rig.engine.read(OWNER, schedule_id)
+    assert not row.enabled
+    assert "circuit breaker tripped" in (row.last_error or "")
+
+
+def test_manual_reenable_after_circuit_breaker_resets_failure_streak(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, _script("raise SystemExit(1)", name="flaky-reset"))
+    for _ in range(AGENT_FAILURE_BREAKER_THRESHOLD):
+        _fail_next_slot(rig, row.id)
+    _assert_breaker_tripped(rig, row.id)
+
+    reenabled = rig.engine.set_enabled(OWNER, row.id, enabled=True)
+    assert reenabled.enabled
+    assert reenabled.last_error is None
+    assert len(rig.engine.runs(OWNER, row.id, limit=10)) == AGENT_FAILURE_BREAKER_THRESHOLD
+
+    for _ in range(AGENT_FAILURE_BREAKER_THRESHOLD - 1):
+        _fail_next_slot(rig, row.id)
+        assert rig.engine.read(OWNER, row.id).enabled
+
+    _fail_next_slot(rig, row.id)
+    _assert_breaker_tripped(rig, row.id)
+    breaker_keys = [key for _, _, key, _ in rig.sink.sent if key.endswith(":circuit_open")]
+    assert len(breaker_keys) == len(set(breaker_keys)) == 2
+
+
+def test_stop_terminates_script_process_group_without_orphan_grandchild(
+    rig: Rig, tmp_path: Path
+) -> None:
+    pid_file = tmp_path / "grandchild.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"Path({str(pid_file)!r}).write_text(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+    row = rig.engine.create(OWNER, _script(script, name="spawns-child"))
+    _ = rig.engine.tick()
+    [run] = rig.engine.runs(OWNER, row.id, limit=1)
+    deadline = time.monotonic() + 10
+    while not pid_file.exists():
+        if time.monotonic() >= deadline:
+            raise AssertionError("grandchild pid file was not created")
+        time.sleep(0.02)
+    grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+    assert psutil.pid_exists(grandchild_pid)
+
+    rig.engine.stop()
+
+    end = time.monotonic() + 10
+    while psutil.pid_exists(run.pgid) or psutil.pid_exists(grandchild_pid):
+        if time.monotonic() >= end:
+            raise AssertionError("script leader or grandchild survived engine.stop()")
+        time.sleep(0.02)
+    [ended] = rig.engine.runs(OWNER, row.id, limit=1)
+    assert (ended.state, ended.error) == (RunState.INTERRUPTED, "host stopped")
