@@ -1,5 +1,5 @@
-# Two timed audits that report and never gate, in one file because `.github/workflows` is at its
-# 20-entry directory cap.
+# Three timed checks that report and never block PRs, in one file because `.github/workflows` is at
+# its 20-entry directory cap.
 #
 # `dependency-audit` (weekly): the PR-time dependency audit in ci.yml is informational and nobody
 # reads it. This run turns the same checks (plus the version constants Meiva downloads outside the
@@ -12,7 +12,12 @@
 # passing that check (a force-push, a branch that never opened a PR) is still found within a day.
 # It runs against main's checkout and fetches all refs.
 #
-# Each job runs on its own cron slot (`github.event.schedule`) and both on a manual dispatch.
+# `scale-benchmark` (daily): runs `scripts/ci/scale_benchmark.py --full` against an isolated
+# temporary `MEIVA_HOME` (100-agent synthetic mesh + N=50/250/1000 roster curve), appends the
+# Markdown table to `$GITHUB_STEP_SUMMARY`, uploads JSON/Markdown artifacts, and asserts zero
+# message loss, zero duplicate delivery, and zero `projection_gap` rows.
+#
+# Each job runs on its own cron slot (`github.event.schedule`) and all three on a manual dispatch.
 
 name: Scheduled audits
 
@@ -20,6 +25,7 @@ on:
   schedule:
     - cron: '41 2 * * 1'   # UTC - dependency-audit, weekly
     - cron: '17 20 * * *'  # UTC - secret-scan-history, nightly
+    - cron: '23 3 * * *'   # UTC - scale-benchmark, daily
   workflow_dispatch:
 
 permissions:
@@ -225,3 +231,54 @@ jobs:
           title: 'Weekly dependency audit: findings need attention'
           result: ${{ needs.dependency-audit.outputs.findings }}
           detail: The run summary lists actionable advisories and pins.
+
+  scale-benchmark:
+    name: daily 100-agent scale benchmark
+    if: >-
+      github.repository == 'zhiyuan-zhang0206/Meiva' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event.schedule == '23 3 * * *')
+    concurrency:
+      group: scale-benchmark
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      UV_FROZEN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python environment
+        uses: ./.github/actions/uv-sync
+
+      - name: Run 100-agent scale benchmark
+        env:
+          MEIVA_HOME: ${{ runner.temp }}/meiva-scale-home
+        run: |
+          mkdir -p "$MEIVA_HOME"
+          rc=0
+          .venv/bin/python scripts/ci/scale_benchmark.py --full \
+            --json-out "$RUNNER_TEMP/scale-benchmark.json" \
+            --markdown-out "$RUNNER_TEMP/scale-benchmark.md" || rc=$?
+          if [ -f "$RUNNER_TEMP/scale-benchmark.md" ]; then
+            cat "$RUNNER_TEMP/scale-benchmark.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
+      - name: Upload scale benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-benchmark-report
+          path: |
+            ${{ runner.temp }}/scale-benchmark.json
+            ${{ runner.temp }}/scale-benchmark.md
+          if-no-files-found: ignore
+          retention-days: 14
