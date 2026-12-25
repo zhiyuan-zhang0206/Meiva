@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFilePath } from "./file-path-utils";
+import { isFilePath, isSvgPath } from "./file-path-utils";
 
 describe("isFilePath", () => {
   it("extracts line range anchors (#L10, #L10-L20, #L10-20)", () => {
@@ -46,5 +46,23 @@ describe("isFilePath", () => {
     expect(isFilePath("a + b").isPath).toBe(false);
     expect(isFilePath("").isPath).toBe(false);
     expect(isFilePath("not_a_path").isPath).toBe(false);
+  });
+});
+
+describe("isSvgPath", () => {
+  it("recognizes .svg paths regardless of case, query, fragment, or encoding", () => {
+    expect(isSvgPath("chart.svg")).toBe(true);
+    expect(isSvgPath("./dir/chart.SVG")).toBe(true);
+    expect(isSvgPath("file:///tmp/my%20chart.svg#layer1")).toBe(true);
+    expect(isSvgPath("dir/chart.svg?raw=1")).toBe(true);
+    expect(isSvgPath("dir/chart%2esvg")).toBe(true);
+    expect(isSvgPath("bad%E0%A4%A.svg")).toBe(true);
+  });
+
+  it("rejects non-SVG extensions", () => {
+    expect(isSvgPath("chart.png")).toBe(false);
+    expect(isSvgPath("chart.svg.png")).toBe(false);
+    expect(isSvgPath("chart.svgz")).toBe(false);
+    expect(isSvgPath("chart")).toBe(false);
   });
 });

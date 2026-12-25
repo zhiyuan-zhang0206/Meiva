@@ -111,11 +111,28 @@ export function seedHostFile(client: QueryClient, scope: string, id: string, blo
   client.setQueryData(["host-file", scope, id], blob);
 }
 
+const SVG_IMAGE_SCOPE = "workspace-svg-image";
+
+async function readSvgImageBlob(url: string, signal: AbortSignal): Promise<Blob> {
+  const response = await fetch(url, { credentials: "same-origin", signal });
+  if (!response.ok) {
+    throw new Error(`HTTP ${String(response.status)}`);
+  }
+  const bytes = await response.blob();
+  return new Blob([bytes], { type: "image/svg+xml" });
+}
+
 // meiva:note
 // One key, one way to read it: every observer passes the reader, and `wanted` only says whether
 // this one asks for the bytes. Observers of a key share its query, so a placeholder reader in one
 // of them would be run by another one's refetch.
-export function useHostFileUrl(scope: string, id: string, read: (signal: AbortSignal) => Promise<Blob>, wanted: boolean) {
+export function useHostFileUrl(
+  scope: string,
+  id: string,
+  read: (signal: AbortSignal) => Promise<Blob>,
+  wanted: boolean,
+  options?: { readonly staleTime?: number; readonly refetchOnWindowFocus?: boolean },
+) {
   const { objectUrls } = useBrowser();
   const client = useQueryClient();
   const cacheKey = `${scope}\0${id}`;
@@ -123,7 +140,8 @@ export function useHostFileUrl(scope: string, id: string, read: (signal: AbortSi
     queryKey: ["host-file", scope, id],
     queryFn: ({ signal }) => sharedRead(client, cacheKey, signal, read),
     enabled: wanted,
-    staleTime: Infinity,
+    staleTime: options?.staleTime ?? Infinity,
+    refetchOnWindowFocus: options?.refetchOnWindowFocus,
     gcTime: 10 * 60_000,
     retry: false,
   });
@@ -134,8 +152,30 @@ export function useHostFileUrl(scope: string, id: string, read: (signal: AbortSi
   return {
     url: entry?.url ?? null,
     error: query.error,
+    fetching: query.isFetching,
     retry: query.refetch,
   };
+}
+
+// meiva:note
+// Workspace SVGs are served as `application/octet-stream` with `nosniff` so opening or
+// downloading one cannot run script on the app's origin. Browsers only decode an SVG in
+// `<img>` (where script and external loads are disabled by spec) when its MIME is
+// `image/svg+xml`, so fetch the bytes and wrap them in a dedicated cache scope.
+export function useSvgImageUrl(
+  url: string | undefined,
+  enabled: boolean,
+  options?: { readonly staleTime?: number },
+) {
+  const read = useCallback(
+    (signal: AbortSignal) =>
+      url ? readSvgImageBlob(url, signal) : Promise.reject(new Error("Missing image URL")),
+    [url],
+  );
+  return useHostFileUrl(SVG_IMAGE_SCOPE, url ?? "", read, Boolean(url) && enabled, {
+    staleTime: options?.staleTime ?? 0,
+    refetchOnWindowFocus: false,
+  });
 }
 
 export function useHostFileSave(url: string | null) {

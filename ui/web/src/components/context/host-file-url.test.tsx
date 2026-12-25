@@ -2,7 +2,8 @@ import { cleanup, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useHostFileUrl } from "@/lib/context/host-file-url";
+import { fakeBrowser } from "@/lib/browser/testing";
+import { useHostFileUrl, useSvgImageUrl } from "@/lib/context/host-file-url";
 import { renderWithBrowser } from "@/test-support/render";
 
 function Observer({ read, wanted }: { read: (signal: AbortSignal) => Promise<Blob>; wanted: boolean }) {
@@ -10,7 +11,15 @@ function Observer({ read, wanted }: { read: (signal: AbortSignal) => Promise<Blo
   return <output data-testid={wanted ? "wanted" : "idle"}>{error?.message ?? url ?? ""}</output>;
 }
 
-afterEach(cleanup);
+function SvgObserver({ target }: { target: string }) {
+  const { url, error } = useSvgImageUrl(target, true);
+  return <output data-testid="svg">{error?.message ?? url ?? ""}</output>;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 // A read that stays in flight until the test ends it, and the signals it was given.
 function heldRead() {
@@ -82,5 +91,44 @@ describe("useHostFileUrl", () => {
     view.rerender(observers(client, read, []));
     await vi.waitFor(() => expect(signals[0].aborted).toBe(true));
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps SVG image blobs isolated from raw download/attachment blobs", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const browser = fakeBrowser();
+    const created: Blob[] = [];
+    const createSpy = browser.objectUrls.create.bind(browser.objectUrls);
+    browser.objectUrls.create = (blob) => {
+      created.push(blob);
+      return createSpy(blob);
+    };
+    const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>';
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(new Blob([svgText], { type: "application/octet-stream" }), {
+            status: 200,
+            headers: { "Content-Type": "application/octet-stream" },
+          }),
+        ),
+      ),
+    );
+    const rawRead = vi.fn(() => Promise.resolve(new Blob([svgText], { type: "application/octet-stream" })));
+
+    renderWithBrowser(
+      <QueryClientProvider client={client}>
+        <Observer read={rawRead} wanted />
+        <SvgObserver target="file" />
+      </QueryClientProvider>,
+      { browser },
+    );
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId("wanted").textContent).toMatch(/^blob:/);
+      expect(screen.getByTestId("svg").textContent).toMatch(/^blob:/);
+    });
+    expect(screen.getByTestId("wanted").textContent).not.toBe(screen.getByTestId("svg").textContent);
+    expect(created.map((blob) => blob.type).sort()).toEqual(["application/octet-stream", "image/svg+xml"]);
   });
 });

@@ -16,6 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
+import { useSvgImageUrl } from "@/lib/context/host-file-url";
 import { useWatchFile } from "@/lib/context/watched-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import type { HostWorkspace } from "@/lib/transport/host/live";
@@ -135,6 +136,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
     data?.extension ?? (fallbackDot >= 0 ? fallbackName.slice(fallbackDot).toLowerCase() : "");
   const isMarkdown = ext === ".md" || ext === ".markdown";
   const isImage = isImageExtension(ext);
+  const isSvg = ext.toLowerCase() === ".svg";
   const isVideo = isVideoExtension(ext);
   const isAudio = isAudioExtension(ext);
   const isPdf = ext === ".pdf";
@@ -143,15 +145,24 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const rawUrl = data && binary
     ? `${user.workspace.url(requestPath, sourceItemId, via)}&v=${encodeURIComponent(data.modified_at)}`
     : undefined;
+  const svg = useSvgImageUrl(rawUrl, isSvg && Boolean(rawUrl), { staleTime: Infinity });
   const player = useReleasedMedia(rawUrl);
   const mediaReason = failure?.url === rawUrl && failure?.readAt === query.dataUpdatedAt ? failure.reason : null;
-  const reportMediaFailure = () => {
+  const reportMediaFailure = useCallback(() => {
     const report = (reason: string) => setFailure({ url: rawUrl, readAt: query.dataUpdatedAt, reason });
     void user.workspace.content(requestPath, new AbortController().signal, sourceItemId, via).then(
       () => report("This file could not be loaded or played."),
       (error: unknown) => report(errText(error)),
     );
-  };
+  }, [rawUrl, query.dataUpdatedAt, user.workspace, requestPath, sourceItemId, via]);
+  const svgFailureReportedRef = useRef<string | null>(null);
+  const svgAttemptKey = `${rawUrl ?? ""}\0${String(query.dataUpdatedAt)}`;
+  useEffect(() => {
+    if (!isSvg || !svg.error || svg.fetching || rawUrl === undefined) return;
+    if (svgFailureReportedRef.current === svgAttemptKey) return;
+    svgFailureReportedRef.current = svgAttemptKey;
+    reportMediaFailure();
+  }, [isSvg, svg.error, svg.fetching, rawUrl, svgAttemptKey, reportMediaFailure]);
 
   // meiva:note
   // An open file follows its changes on its own (the path bar also offers manual Refresh): the
@@ -198,7 +209,15 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
           <div className="p-6 space-y-3 text-center">
             <InlineError>{mediaReason}</InlineError>
             <div>
-              <button type="button" onClick={() => void refetch()} className="text-xs text-primary underline hover:opacity-80">
+              <button
+                type="button"
+                onClick={() => {
+                  svgFailureReportedRef.current = null;
+                  void refetch();
+                  if (isSvg) void svg.retry();
+                }}
+                className="text-xs text-primary underline hover:opacity-80"
+              >
                 {"Refresh"}
               </button>
             </div>
@@ -213,12 +232,18 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
           </div>
         ) : isImage ? (
           <div className={cn("items-center justify-center p-6", FLEX, FLEX_COL)}>
-            <ZoomableImage
-              src={rawUrl ?? ""}
-              alt={data.name}
-              onError={reportMediaFailure}
-              className="max-w-full max-h-[70vh] rounded border shadow-sm object-contain"
-            />
+            {isSvg && !svg.url ? (
+              <div className={cn("items-center justify-center px-8 py-20", FLEX)}>
+                <Spinner className="size-4" label={LOADING} />
+              </div>
+            ) : (
+              <ZoomableImage
+                src={(isSvg ? svg.url : rawUrl) ?? ""}
+                alt={data.name}
+                onError={reportMediaFailure}
+                className="max-w-full max-h-[70vh] rounded border shadow-sm object-contain"
+              />
+            )}
           </div>
         ) : isVideo ? (
           <div className={cn("items-center justify-center p-6", FLEX, FLEX_COL)}>
