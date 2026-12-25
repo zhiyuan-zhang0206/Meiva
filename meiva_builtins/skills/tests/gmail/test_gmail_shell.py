@@ -14,11 +14,24 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from meiva_builtins.skills.tests.gmail.gmail_modules import load_gmail_modules
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from meiva_builtins.skills.tests.gmail.gmail_modules import (
+    AuthSources,
+    FeedProcess,
+    GmailPost,
+    load_gmail_modules,
+)
+
+
+def _loads_object(text: str) -> dict[str, object]:
+    value = object_of(json.loads, text)
+    assert is_object_dict(value)
+    return value
+
 
 M = load_gmail_modules()
 auth = M.auth
@@ -79,7 +92,7 @@ class Keychain:
         sleep: float = 0.0,
         timeout_s: float = 15.0,
         program_present: bool = True,
-    ) -> Any:
+    ) -> AuthSources:
         config = {
             "dump": dump,
             "password": keychain_text,
@@ -137,7 +150,7 @@ def test_keychain_timeout_is_a_clean_error(keychain: Keychain) -> None:
 # meiva:note
 # A post in the shape `fetch` writes: every key of the mirrored document, and an attachment row
 # carrying all five fields the manifest records.
-def _post(message_id: str = "abc@example.com") -> dict[str, Any]:
+def _post(message_id: str = "abc@example.com") -> GmailPost:
     return {
         "platform": "gmail",
         "message_id": message_id,
@@ -181,7 +194,7 @@ def test_save_writes_the_raw_message_the_post_and_a_markdown_rendering(tmp_path:
     outdir = imap.save(_post(), b"raw bytes", root=tmp_path)
     assert outdir == tmp_path / "abc_example.com"
     assert (outdir / "raw.eml").read_bytes() == b"raw bytes"
-    assert json.loads((outdir / "post.json").read_text())["title"] == "Issue 1"
+    assert _loads_object((outdir / "post.json").read_text())["title"] == "Issue 1"
     assert (outdir / "post.md").read_text() == (
         "# Issue 1\n\n- **from**: News (list-id news.example.com)\n"
         "- **url**: https://example.com/p/1\n- **published**: 2026-06-21T15:30:00Z\n\nBody text\n"
@@ -213,7 +226,7 @@ def test_to_s1_points_raw_path_at_the_root_the_message_was_saved_under(tmp_path:
     assert imap.to_s1(_post(), root=tmp_path, matrix_entity="e1")["matrix_entity"] == "e1"
 
 
-def _process(tmp_path: Path) -> Any:
+def _process(tmp_path: Path) -> FeedProcess:
     sources = auth.AuthSources(
         account_env="me@example.com",
         password_file=tmp_path / "no-password-file",
@@ -233,13 +246,13 @@ def test_main_send_dry_run_prints_the_composed_message(
 ) -> None:
     argv = ["send", "--to", "test@example.com", "--subject", "Test", "--body", "Hello world"]
     feed.main([*argv, "--dry-run"], _process(tmp_path), io.StringIO())
-    data = json.loads(capsys.readouterr().out)
+    data = _loads_object(capsys.readouterr().out)
     assert data["sent"] is False
     assert data["subject"] == "Test"
     assert data["to"] == "test@example.com"
     assert data["from"] == "me@example.com"
     assert data["message_id"] == "tok-1@example.com"
-    assert "Hello world" in data["body"]
+    assert isinstance(data["body"], str) and "Hello world" in data["body"]
 
 
 def test_main_send_carries_attachments_and_refuses_a_missing_file(
@@ -249,7 +262,7 @@ def test_main_send_carries_attachments_and_refuses_a_missing_file(
     attachment.write_bytes(b"%PDF-1.4")
     argv = ["send", "--to", "a@b.com", "--subject", "S", "--body", "see attached", "--dry-run"]
     feed.main([*argv, "--attach", str(attachment)], _process(tmp_path), io.StringIO())
-    assert json.loads(capsys.readouterr().out)["attachments"] == ["report.pdf"]
+    assert _loads_object(capsys.readouterr().out)["attachments"] == ["report.pdf"]
     with pytest.raises(ValueError, match="not a readable file"):
         feed.main(
             [*argv, "--attach", str(tmp_path / "missing.pdf")], _process(tmp_path), io.StringIO()
@@ -261,7 +274,7 @@ def test_main_draft_dry_run_writes_nothing(
 ) -> None:
     argv = ["draft", "--to", "a@b.com", "--subject", "S", "--body", "b", "--dry-run"]
     feed.main(argv, _process(tmp_path), io.StringIO())
-    data = json.loads(capsys.readouterr().out)
+    data = _loads_object(capsys.readouterr().out)
     assert data["drafted"] is False and data["subject"] == "S"
 
 
@@ -300,14 +313,16 @@ def test_cli_send_dry_run(tmp_path: Path) -> None:
         "--dry-run",
     )
     assert result.returncode == 0, result.stderr
-    data = json.loads(result.stdout)
+    data = _loads_object(result.stdout)
     assert data["sent"] is False
     assert data["subject"] == "Test"
     assert data["to"] == "test@example.com"
     assert data["from"] == "env@example.com"
-    assert data["message_id"].endswith("@example.com")
-    assert "." in data["message_id"].split("@", 1)[0]
-    assert "Hello world" in data["body"]
+    message_id = data["message_id"]
+    assert isinstance(message_id, str)
+    assert message_id.endswith("@example.com")
+    assert "." in message_id.split("@", 1)[0]
+    assert isinstance(data["body"], str) and "Hello world" in data["body"]
 
 
 def test_a_cli_input_error_is_a_domain_error_without_a_traceback(

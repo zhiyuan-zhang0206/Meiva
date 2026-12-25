@@ -1,11 +1,29 @@
 """Capture loguru output in tests (pytest's `caplog` only sees stdlib logging)."""
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Any, TypeGuard
+from typing import TypedDict, TypeGuard
 
 import pytest
 
-__all__ = ["LogRecords", "loguru_records"]
+__all__ = ["LogRecord", "LogRecords", "loguru_records"]
+
+
+class LogRecord(TypedDict):
+    """The fields captured from a loguru record."""
+
+    elapsed: object
+    exception: object
+    extra: dict[str, object]
+    file: object
+    function: str
+    level: object
+    line: int
+    message: str
+    module: str
+    name: str | None
+    process: object
+    thread: object
+    time: object
 
 
 def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
@@ -26,7 +44,27 @@ def _level_name(level: object) -> object:
     return _object_of(getattr, level, "name", None)
 
 
-class LogRecords(list[dict[str, Any]]):
+def _copy_record(record: Mapping[str, object]) -> LogRecord:
+    raw_extra = record.get("extra")
+    extra = dict(raw_extra) if _is_extra(raw_extra) else {}
+    return {
+        "elapsed": record.get("elapsed"),
+        "exception": record.get("exception"),
+        "extra": extra,
+        "file": record.get("file"),
+        "function": str(record.get("function", "")),
+        "level": record.get("level"),
+        "line": line if isinstance((line := record.get("line")), int) else 0,
+        "message": str(record.get("message", "")),
+        "module": str(record.get("module", "")),
+        "name": name if isinstance((name := record.get("name")), str) else None,
+        "process": record.get("process"),
+        "thread": record.get("thread"),
+        "time": record.get("time"),
+    }
+
+
+class LogRecords(list[LogRecord]):
     """The loguru records emitted since the fixture was requested, in order.
 
     A plain list of loguru record dicts (`message`, `level`, `extra`, ...), so existing
@@ -64,7 +102,7 @@ class LogRecords(list[dict[str, Any]]):
                 found.append(extra)
         return found
 
-    def events(self, name: str) -> list[dict[str, Any]]:
+    def events(self, name: str) -> list[LogRecord]:
         """The records logged with `event=<name>` (the structured-event convention)."""
         matched_indices = [
             index
@@ -87,7 +125,7 @@ def loguru_records() -> Iterator[LogRecords]:
     from loguru import logger as _logger
 
     captured = LogRecords()
-    handler_id = _logger.add(lambda msg: captured.append(dict(msg.record)), level="DEBUG")
+    handler_id = _logger.add(lambda msg: captured.append(_copy_record(msg.record)), level="DEBUG")
     try:
         yield captured
     finally:

@@ -4,7 +4,7 @@ import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 from hatchling.builders.wheel import WheelBuilderConfig
@@ -35,13 +35,37 @@ _EXCLUDED_FILES = {".DS_Store"}
 _EXCLUDED_SUFFIXES = (".pyc", ".pyo")
 
 
+def _is_object_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _is_object_dict_raw(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_str_list(value: object) -> TypeGuard[list[str]]:
+    return _is_object_list(value) and all(isinstance(item, str) for item in value)
+
+
+def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return _is_object_dict_raw(value) and all(isinstance(key, str) for key in value)
+
+
 class PackageFiles(BuildHookInterface[WheelBuilderConfig]):
-    def initialize(self, version: str, build_data: dict[str, Any]) -> None:
+    def initialize(self, version: str, build_data: dict[str, object]) -> None:
         source = Path(self.root).parents[1]
-        roots: list[str] = self.config["roots"]
+        raw_roots: object = self.config.get("roots")
+        if not _is_str_list(raw_roots):
+            raise RuntimeError(f"Expected list[str] for hatch build hook roots, got {raw_roots!r}")
+        roots = raw_roots
         if version == "editable":
             return
-        include: dict[str, str] = build_data["force_include"]
+        raw_include = build_data.get("force_include")
+        if not _is_object_dict(raw_include):
+            raise RuntimeError(
+                f"Expected dict for build_data['force_include'], got {raw_include!r}"
+            )
+        include = raw_include
         for name in _source_files(source, roots):
             if not name:
                 continue

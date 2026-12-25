@@ -67,7 +67,7 @@ import time
 import types
 from collections.abc import Callable, Iterable, Iterator
 from itertools import compress, filterfalse, repeat
-from typing import Any, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 
 import pytest
 
@@ -124,7 +124,7 @@ SIGNALS: tuple[int, ...] = tuple(
 # `signal.getsignal` wraps this C function to turn 0 and 1 into enum members: three Python frames
 # per signal and per read. The raw answer (0, 1, a callable or None) compares just as well. The
 # `_signal` C module ships no stub, so its attribute is typed by the cast.
-_getsignal = cast("Callable[[int], Any]", _signal.getsignal)
+_getsignal = cast("Callable[[int], object]", _signal.getsignal)
 _now = time.perf_counter_ns
 _IGNORED_ENV = cast(
     "bytes", os.environ.encodekey("PYTEST_CURRENT_TEST")
