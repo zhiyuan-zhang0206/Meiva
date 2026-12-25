@@ -179,13 +179,15 @@ so all rings on the page turn in phase, and under reduced motion it breathes in
 place instead of turning. `unavailable` (offline/unreachable) agents show no ring and report their unavailable
 state in the hover peek card's status slot (never collapsed to `idle`). A cloud agent, which no host can observe, shows `Last contact 5m ago` there from `last_seen_at`. Positive active shell, hidden
 descendant, and schedule activity renders left-to-right as SquareTerminal, Bot, and
-Clock icons in the row's trailing controls. Every trailing icon sits in the same
-20px cell, so each row's trailing icons line up on one grid whatever mix a row
-shows. Each top-level pill has
+Clock icons in fixed trailing columns. Every slot — button, non-interactive icon,
+or spacer — sits in the same 20px cell (24px on coarse pointers), and a row renders
+from its first shown icon through schedules with empty cells for missing columns, so
+matching icons line up vertically across rows without wasting space left of the
+first icon. A row with none of the three renders no activity cells. Each top-level pill has
 6px of leading padding (plus descendant indent) and 6px (`pr-1.5`) of trailing
 padding after the working slot. The attention mark (`AttentionMark`) is absolutely
 placed right of the ring, so it shifts nothing whether or not it shows.
-Domain truth and UI visibility projection are strictly separate layers ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)). The `Bot` badge shows the Host's **`active_descendants_count`** from 1 up as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell. It counts every active descendant at any depth, visible child rows and hidden or harness-internal ones alike, and the composer dock shows the same number for the Agent. Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
+Domain truth and UI visibility projection are strictly separate layers ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)). The `Bot` badge shows the Host's **`active_descendants_count`** from 1 up as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell. It counts every active descendant at any depth, visible child rows and hidden or harness-internal ones alike, and the composer dock shows the same number for the Agent. Background Shells and Schedules cover only what the row's Agent started itself, as the dock's tabs do. They render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent and open the composer dock on the matching tab, once
 the live snapshot has it. The row renders the clock only when the
 Agent's Host reports active schedules in the live roster. On fine pointers,

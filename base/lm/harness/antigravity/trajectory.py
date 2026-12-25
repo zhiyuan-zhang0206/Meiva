@@ -216,7 +216,6 @@ def _solve_descendant_liveness(
             working=RunStatus.summary_is_running(summaries.get(cid)) or cid in working_set,
             schedules=int(cid in schedule_set),
             shells=int(cid in background_set),
-            visible_to_user=False,
             children=tuple(child for child in children.get(cid, ()) if child in descendant_set),
         )
         for cid in descendants

@@ -145,8 +145,6 @@ def _live_children_map(
 def _node_facts(
     key: _GraphKey,
     node: LiveDescendant | LiveUserAgent,
-    *,
-    visible: bool,
     children: tuple[_GraphKey, ...],
 ) -> NodeActivityFacts[_GraphKey]:
     """What one record says about its own node, whatever kind of node it is."""
@@ -155,12 +153,11 @@ def _node_facts(
         reachable=node.liveness != "unavailable",
         working=node.working if node.working is not None else node.status == "running",
         shells=node.active_shells_count,
-        # A row's count is filled in here; its own schedules are the list.
+        # A row's count is filled in by `_visible_entry`; until then its schedules are the list.
         schedules=node.active_schedules_count
         if isinstance(node, LiveDescendant)
         else len(node.active_schedules or ()),
         background=bool(node.has_live_background),
-        visible_to_user=visible,
         children=children,
     )
 
@@ -185,19 +182,13 @@ def _build_liveness_nodes(
 ) -> list[NodeActivityFacts[_GraphKey]]:
     live_children = _live_children_map(set(entries) | set(hidden), hidden, parents, hidden_parents)
     nodes: list[NodeActivityFacts[_GraphKey]] = []
-    rows: dict[UUID, tuple[LiveDescendant | LiveUserAgent, bool]] = {
-        agent: (row, row.worker is None or row.worker.display_to_user)
-        for agent, row in entries.items()
-    }
-    rows.update((agent, (worker, False)) for agent, worker in hidden.items())
-    for agent, (record, visible) in rows.items():
+    rows: dict[UUID, LiveDescendant | LiveUserAgent] = {**entries, **hidden}
+    for agent, record in rows.items():
         edges = _harness_edges(agent, harness.get(agent, {}))
         below: tuple[_GraphKey, ...] = (*live_children.get(agent, ()), *edges[None])
-        nodes.append(_node_facts(agent, record, visible=visible, children=below))
+        nodes.append(_node_facts(agent, record, below))
         nodes.extend(
-            _node_facts(
-                (agent, external_id), child, visible=False, children=tuple(edges[external_id])
-            )
+            _node_facts((agent, external_id), child, tuple(edges[external_id]))
             for external_id, child in harness.get(agent, {}).items()
         )
     return nodes
@@ -245,8 +236,6 @@ def _apply_liveness(node: LiveDescendant, derived: DerivedLiveness) -> LiveDesce
             "working": derived.working,
             "active": derived.active,
             "liveness": derived.state,
-            "active_shells_count": derived.shells_count,
-            "active_schedules_count": derived.schedules_count,
             "active_descendants_count": derived.active_descendants_count,
         }
     )
@@ -301,8 +290,7 @@ def _visible_entry(agent: UUID, row: LiveUserAgent, forest: _Forest) -> dict[str
     value["working"] = derived.working
     value["active"] = derived.active
     value["liveness"] = derived.state
-    value["active_shells_count"] = derived.shells_count
-    value["active_schedules_count"] = derived.schedules_count
+    value["active_schedules_count"] = len(row.active_schedules or ())
     value["active_descendants_count"] = derived.active_descendants_count
     return value
 

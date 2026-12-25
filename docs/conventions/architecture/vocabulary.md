@@ -210,7 +210,7 @@ Keep domain truth and UI visibility projection strictly separate:
 - **UI visibility projection**: Whether a descendant is `visible` (`display_to_user=True`, already rendered as its own row in the sidebar) or `hidden` (`display_to_user=False`, including hidden Meiva workers and all harness-internal descendants) is an orthogonal presentation concern. In the roster a Meiva descendant is visible when it was born shown or has since been shown, by the user or by a new message or question for them (`on_user_roster` in `chat_view.py`).
 - **Descendant number rule**: the number shown for an agent's descendants, on its sidebar row, its dock tab and heading and each row of the Descendants tree, is the Host's `active_descendants_count`: every active descendant, those with rows of their own included.
 - **Working ring rule**: `WorkingRing` everywhere (Timeline, Sidebar, Inspector) strictly means **`working`** (foreground execution). `active && !working` does not spin the ring; it renders via schedule/background/descendant indicators and the `Active` state label.
-- **Shell and schedule counts**: a row's counts cover itself and every hidden descendant below it, stopping at a descendant that has a row of its own.
+- **Shell and schedule counts**: a background command or schedule belongs to the agent that started it, a harness-internal descendant included. Only that agent's row and dock tabs count and list it; no ancestor does, although it keeps every ancestor `active`.
 - **Provider observability boundaries** differ by CLI. See [background work](../../../base/lm/harness/docs/background-work.md#observability-boundaries).
 
 ## Who renames a retired name

@@ -100,6 +100,17 @@ function DescendantRow({ node, depth, onSelect, onInspect }: RowHandlers & {
   );
 }
 
+function StartedNames({ title, names }: { title: string; names: readonly string[] }) {
+  return (
+    <div className="text-muted-foreground">
+      <p>{title}</p>
+      {names.map((name, index) => (
+        <p key={index} className="truncate font-mono text-popover-foreground">{name}</p>
+      ))}
+    </div>
+  );
+}
+
 function DescendantHoverCard({ node }: { node: DescendantNode }) {
   const now = useWallDate();
   const harness = node.harness ? harnessDisplayName(node.harness) : null;
@@ -127,8 +138,15 @@ function DescendantHoverCard({ node }: { node: DescendantNode }) {
             <time dateTime={node.lastActiveAt}>{`Active ${formatRelative(node.lastActiveAt, now)}`}</time>
           </p>
         )}
+        {/* No dock lists what a descendant without a conversation started, so its card does. */}
+        {!node.agent && node.shellsCount > 0 && (
+          <StartedNames title={AGENT_ACTIVITIES.shells.label(node.shellsCount)} names={node.shells.map((shell) => shell.label ?? "(unnamed)")} />
+        )}
         {node.schedulesCount > 0 && (
-          <p className="text-muted-foreground">{AGENT_ACTIVITIES.schedules.label(node.schedulesCount)}</p>
+          <StartedNames
+            title={AGENT_ACTIVITIES.schedules.label(node.schedulesCount)}
+            names={node.agent ? [] : node.schedules.map((schedule) => schedule.name)}
+          />
         )}
         {node.unread && <p className="text-muted-foreground">{"Unread message"}</p>}
         <AgentModelDetails model={node.model} effort={node.effort} />

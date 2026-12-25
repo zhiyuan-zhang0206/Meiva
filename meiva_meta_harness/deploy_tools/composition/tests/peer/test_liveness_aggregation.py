@@ -297,7 +297,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         row["liveness"],
         row["active_descendants_count"],
         row["active_schedules_count"],
-    ) == ("idling", False, True, "active", 2, 2)
+    ) == ("idling", False, True, "active", 2, 1)
     subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert (
         subagents[0]["status"],

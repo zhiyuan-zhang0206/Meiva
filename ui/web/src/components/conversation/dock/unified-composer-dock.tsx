@@ -10,7 +10,7 @@ import {
   type QuestionBatchAnswer,
 } from "@/components/notifications/questions-form";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
-import { ownedBy, type DescendantNode } from "@/lib/agents/descendants";
+import type { DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
@@ -25,7 +25,7 @@ import { FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { ActivitySection } from "@/lib/state/store";
 import { useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
-import { DescendantsDockPanel, SchedulesDockPanel, ShellsDockPanel, activityCount } from "./activity-panels";
+import { DescendantsDockPanel, SchedulesDockPanel, ShellsDockPanel } from "./activity-panels";
 import {
   PendingDockPanel,
   StepsDockPanel,
@@ -129,12 +129,10 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     [steps],
   );
   const hasStepsTab = stepCount > 0;
-  const shellsBelow = useMemo(() => ownedBy(descendants, (node) => node.shells), [descendants]);
-  const schedulesBelow = useMemo(() => ownedBy(descendants, (node) => node.schedules), [descendants]);
   const activityCounts: Record<ActivitySection, number> = {
-    shells: activityCount(shells, shellsBelow),
+    shells: shells.length,
     descendants: descendantCount,
-    schedules: activityCount(schedules, schedulesBelow),
+    schedules: schedules.length,
   };
   // In the order of the sidebar row's icons.
   const activities = Object.values(AGENT_ACTIVITIES).filter(({ section }) => activityCounts[section] > 0);
@@ -331,7 +329,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={open} />
           )}
           {open && activeTab === "shells" && (
-            <ShellsDockPanel ref={activityRef} shells={shells} below={shellsBelow} />
+            <ShellsDockPanel ref={activityRef} shells={shells} />
           )}
           {open && activeTab === "descendants" && (
             <DescendantsDockPanel
@@ -348,7 +346,6 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
               schedules={schedules}
               machine={machine}
               harness={harness}
-              below={schedulesBelow}
             />
           )}
           {open && activeTab === "pending" && (

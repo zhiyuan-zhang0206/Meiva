@@ -4,17 +4,13 @@ Models the two orthogonal liveness axes across arbitrary agent/subagent graphs:
 - ``working``: foreground execution on the node itself (LLM streaming, tool
   call streaming, or foreground tool call executing).
 - ``active``: recursive fixed point across all descendants at every depth,
-  including both visible (``visible_to_user=True``) and hidden
-  (``visible_to_user=False``) children. A harness's own sub-agent is a node like
-  any other.
+  whether or not the user sees them as rows. A harness's own sub-agent is a node
+  like any other.
 
-Domain truth and UI visibility projection stay explicitly separate:
-- ``active_descendants_count``: distinct active descendants across the node's
-  entire subtree (all depths, both visible and hidden).
-  It is the one descendant number a page shows, on every row and heading.
-- ``shells_count``, ``schedules_count``: the node's own plus those of its active
-  hidden descendants reachable without crossing a ``visible_to_user=True`` child
-  boundary: a visible child has its own row, which carries its own.
+``active_descendants_count`` counts the distinct active descendants across the
+node's entire subtree. It is the one descendant number a page shows, on every
+row and heading. Shells and schedules are never summed: they belong to the node
+that started them, and only make it and everything above it ``active``.
 """
 
 from __future__ import annotations
@@ -49,22 +45,18 @@ class NodeActivityFacts[AgentKey: Hashable]:
     schedules: int = 0
     # Activity that is neither: nothing itemises it.
     background: bool = False
-    visible_to_user: bool = False
     children: tuple[AgentKey, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class DerivedLiveness:
-    """Derived domain liveness and subtree summaries for one node."""
+    """Derived domain liveness of one node and the count of its active descendants."""
 
     reachable: bool
     working: bool
     active: bool
     state: AgentLivenessState
     active_descendants_count: int
-    working_descendants_count: int
-    shells_count: int
-    schedules_count: int
 
 
 def _index_nodes[AgentKey: Hashable](
@@ -122,32 +114,26 @@ def _propagate_active[AgentKey: Hashable](
     return active
 
 
-def _reachable_active[AgentKey: Hashable](
+def _count_active_descendants[AgentKey: Hashable](
     root_id: AgentKey,
     outgoing: Mapping[AgentKey, tuple[AgentKey, ...]],
     active: set[AgentKey],
-    *,
-    by_id: Mapping[AgentKey, NodeActivityFacts[AgentKey]] | None,
-) -> list[AgentKey]:
-    """The active descendants of `root_id`, each once; with `by_id`, only up to a visible one."""
+) -> int:
+    """How many active descendants `root_id` has, each counted once."""
     # Active membership is upward-closed under reverse edges, so inactive nodes
     # cannot reach any active descendant and can be skipped without losing counts.
     if root_id not in active:
-        return []
+        return 0
     seen: set[AgentKey] = {root_id}
     queue: deque[AgentKey] = deque((root_id,))
-    found: list[AgentKey] = []
     while queue:
         current = queue.popleft()
         for neighbor in outgoing[current]:
             if neighbor in seen or neighbor not in active:
                 continue
-            if by_id is not None and by_id[neighbor].visible_to_user:
-                continue
             seen.add(neighbor)
-            found.append(neighbor)
             queue.append(neighbor)
-    return found
+    return len(seen) - 1
 
 
 def derive_liveness_graph[AgentKey: Hashable](
@@ -160,9 +146,6 @@ def derive_liveness_graph[AgentKey: Hashable](
     results: dict[AgentKey, DerivedLiveness] = {}
     for agent_id, facts in by_id.items():
         is_active = agent_id in active
-        below = _reachable_active(agent_id, outgoing, active, by_id=None)
-        hidden = _reachable_active(agent_id, outgoing, active, by_id=by_id)
-        own = (facts, *(by_id[one] for one in hidden))
         results[agent_id] = DerivedLiveness(
             reachable=facts.reachable,
             working=facts.working,
@@ -172,9 +155,6 @@ def derive_liveness_graph[AgentKey: Hashable](
                 working=facts.working,
                 active=is_active,
             ),
-            active_descendants_count=len(below),
-            working_descendants_count=sum(by_id[one].working for one in below),
-            shells_count=sum(one.shells for one in own),
-            schedules_count=sum(one.schedules for one in own),
+            active_descendants_count=_count_active_descendants(agent_id, outgoing, active),
         )
     return results

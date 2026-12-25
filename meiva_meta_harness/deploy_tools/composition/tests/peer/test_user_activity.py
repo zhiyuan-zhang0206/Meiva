@@ -728,8 +728,8 @@ def _assert_unified_parent_row(row: dict[str, object]) -> None:
     own = TypeAdapter(list[dict[str, object]]).validate_python(listed[0]["shells"])
     assert [shell["label"] for shell in own] == ["tail -f build.log"]
 
-    # The row's count covers its hidden descendants; its own list does not.
-    assert row["active_shells_count"] == 4
+    # What a descendant started counts on its own row only.
+    assert row["active_shells_count"] == 2
     shell_rows = TypeAdapter(list[dict[str, object]]).validate_python(row["shells"])
     assert [(s["source"], s["task_id"], s["label"]) for s in shell_rows] == [
         ("platform", "shell:0", "dev-server"),
