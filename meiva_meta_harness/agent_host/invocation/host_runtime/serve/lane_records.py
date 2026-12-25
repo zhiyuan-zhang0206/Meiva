@@ -7,7 +7,6 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -110,23 +109,41 @@ def _stop_turn(conn: Connection, turn: StoppedTurn, at: str | None) -> bool:
 # meiva:note
 # SQLite creates the `-shm` file again whenever nobody else has a database open, and on a busy disk
 # that one call has taken seconds. A lane therefore never opens a database on the event loop, where
-# it would stop every request, stream and peer of the Host. One thread runs the steps of all lanes
-# in the order they were asked, so an older state of a turn never replaces a newer one, also when
-# the caller of a step went away. More threads would only wait for each other at `commit_gate`.
+# it would stop every request, stream and peer of the Host. Sharded single-thread executors keep
+# every step of one Agent strictly ordered (so an older state of its turn never replaces a newer
+# one) while distinct Agents commit in parallel under `AgentLocks`, without occupying the asyncio
+# default thread pool that serves web requests and files.
+_LANE_SHARDS = 8
+
+
 @dataclass(frozen=True, slots=True)
 class LaneRecords:
     writes: HostLocalWrites
     now: Callable[[], datetime]
-    _thread: ThreadPoolExecutor = field(
-        default_factory=partial(ThreadPoolExecutor, 1, "lane-records"), init=False
+    _shards: tuple[ThreadPoolExecutor, ...] = field(
+        default_factory=lambda: tuple(
+            ThreadPoolExecutor(1, f"lane-records-{idx}") for idx in range(_LANE_SHARDS)
+        ),
+        init=False,
     )
     # The open turn that a message stopped, by Agent, until the turn or its session is over. A step
     # asked before the lane heard of it still names the turn's inputs and must not bring them back.
-    # Only the thread uses this.
-    _stopped: dict[UUID, str] = field(default_factory=dict[UUID, str], init=False)
+    # Each shard dict is accessed exclusively by its own shard thread.
+    _stopped_by_shard: tuple[dict[UUID, str], ...] = field(
+        default_factory=lambda: tuple({} for _ in range(_LANE_SHARDS)),
+        init=False,
+    )
 
-    async def _run[T](self, step: Callable[[], T]) -> T:
-        return await asyncio.get_running_loop().run_in_executor(self._thread, step)
+    def _shard(self, agent: UUID) -> int:
+        return agent.int % _LANE_SHARDS
+
+    def _stopped(self, agent: UUID) -> dict[UUID, str]:
+        return self._stopped_by_shard[self._shard(agent)]
+
+    async def _run[T](self, agent: UUID, step: Callable[[], T]) -> T:
+        return await asyncio.get_running_loop().run_in_executor(
+            self._shards[self._shard(agent)], step
+        )
 
     async def _write[T](self, agent: UUID, step: Callable[[Connection], T]) -> T:
         """`step` in one write transaction."""
@@ -135,7 +152,7 @@ class LaneRecords:
             with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
                 return step(conn)
 
-        return await self._run(write)
+        return await self._run(agent, write)
 
     async def _write_own[T](self, agent: UUID, step: Callable[[Connection], T]) -> T | None:
         """`step` in one write transaction, or None where a client runs the Agent."""
@@ -144,7 +161,7 @@ class LaneRecords:
             with self.writes.local_turn_transaction(agent, write=True) as (conn, hosted):
                 return step(conn) if hosted.runner is Runner.HOST else None
 
-        return await self._run(write)
+        return await self._run(agent, write)
 
     async def new_inputs(self, agent: UUID, after: int) -> NewInputs:
         def read() -> NewInputs:
@@ -159,7 +176,7 @@ class LaneRecords:
                     )
             return NewInputs(cursor, tuple(found))
 
-        return await self._run(read)
+        return await self._run(agent, read)
 
     async def newest_input(self, agent: UUID) -> int:
         def read() -> int:
@@ -167,7 +184,7 @@ class LaneRecords:
                 require_host_runner(hosted)
                 return newest_inbox_id(conn)
 
-        return await self._run(read)
+        return await self._run(agent, read)
 
     async def offer(self, agent: UUID, batch: HarnessTurn) -> bool:
         """Record that a session is about to get `batch`; False when it must not."""
@@ -199,7 +216,7 @@ class LaneRecords:
         await self._write(agent, lambda conn: self._record_open(conn, agent, turn))
 
     def _record_open(self, conn: Connection, agent: UUID, turn: OpenTurn) -> None:
-        stopped = self._stopped.get(agent) == turn.provider_turn_id
+        stopped = self._stopped(agent).get(agent) == turn.provider_turn_id
         record_open_turn(conn, replace(turn, inbox_ids=()) if stopped else turn)
 
     async def cancel_turn(self, agent: UUID, turn: StoppedTurn) -> bool:
@@ -209,8 +226,9 @@ class LaneRecords:
     async def end_turn(self, agent: UUID, turn: ProviderTurn) -> None:
         def end(conn: Connection) -> None:
             close_open_turn(conn, turn)
-            if self._stopped.get(agent) == turn.provider_turn_id:
-                del self._stopped[agent]
+            stopped = self._stopped(agent)
+            if stopped.get(agent) == turn.provider_turn_id:
+                del stopped[agent]
 
         await self._write(agent, end)
 
@@ -245,9 +263,9 @@ class LaneRecords:
                 settle_uncertain_inputs(conn, agent, uncertain, at, told=told)
                 note_undecided_inputs(conn, agent, undecided, at)
             # The session is over, and the next one may use the names of its turns again.
-            _ = self._stopped.pop(agent, None)
+            _ = self._stopped(agent).pop(agent, None)
 
-        await self._run(settle)
+        await self._run(agent, settle)
 
     async def settle_uncertain(
         self, agent: UUID, uncertain: frozenset[int], *, undecided: frozenset[int]
@@ -364,7 +382,7 @@ class LaneRecords:
             with self.writes.local_turn_transaction(agent, write=False) as (_conn, hosted):
                 require_host_runner(hosted)
 
-        await self._run(check)
+        await self._run(agent, check)
 
     async def accept_interrupt(
         self,
@@ -377,12 +395,12 @@ class LaneRecords:
         Returns the turn to stop and the input it had taken, also for a repeated request."""
 
         at = normalize_utc_iso(self.now().isoformat())
+        agent = request.agent
 
         def accept() -> tuple[str | None, int | None]:
-            agent = request.agent
             with self.writes.local_turn_transaction(agent, write=True) as (conn, hosted):
                 require_host_runner(hosted)
-                accepted = self.writes.stage_inbound(conn, request, target=agent)
+                accepted = self.writes.stage_inbound(conn, request, target=agent, hosted=hosted)
                 inbox_id = accepted.receipt.inbox_id
                 if not accepted.inserted:
                     _, stopped, member = read_delivery_interrupt(conn, inbox_id)
@@ -392,7 +410,7 @@ class LaneRecords:
                     record_delivery_interrupt(conn, inbox_id, None, None)
                     return None, None
                 record_delivery_interrupt(conn, inbox_id, turn.selection, turn.member)
-            self._stopped[agent] = turn.provider_turn_id
+            self._stopped(agent)[agent] = turn.provider_turn_id
             return turn.selection, turn.member
 
-        return await self._run(accept)
+        return await self._run(agent, accept)

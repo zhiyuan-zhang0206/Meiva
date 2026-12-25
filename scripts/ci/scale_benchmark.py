@@ -24,7 +24,6 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Lock
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
@@ -47,6 +46,7 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundWork
 from meiva_meta_harness.agent_host.invocation.host_local import (
+    CommitGate,
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
@@ -436,7 +436,7 @@ def _setup_host_dbs(
         "bench-node",
         darwin,
         _SQLITE_TIMEOUT_S,
-        Lock(),
+        CommitGate(),
     )
     return node, registry, agents
 
@@ -685,6 +685,7 @@ async def run_mesh_benchmark(profile: ScaleProfile) -> MeshReport:
         stop_event.set()
         waker.stop()
         _ = await asyncio.gather(*lanes, return_exceptions=False)
+        writes.close()
     rss_phases["post_shutdown"], fd_phases["post_shutdown"] = _current_rss_mb(), _open_fd_count()
     return _build_mesh_report(
         profile, stats, elapsed_s, deduped, sqlite_counts, rss_phases, fd_phases

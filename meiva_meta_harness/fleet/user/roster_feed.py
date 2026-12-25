@@ -102,13 +102,18 @@ class RosterFeed:
         self._coalesce_s = coalesce_s
         self.part: RosterPart | None = None
         self._focuses: Counter[RosterFocus] = Counter()
+        self._keep_hidden: Counter[UUID] = Counter()
         self._readers: set[asyncio.Event] = set()
         self._dirty = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
-    async def compute(self, focuses: tuple[RosterFocus, ...] = ()) -> RosterPart:
+    async def compute(
+        self,
+        focuses: tuple[RosterFocus, ...] = (),
+        keep_hidden: frozenset[UUID] = frozenset(),
+    ) -> RosterPart:
         seq = self.changes.seq
-        snapshot, records = await self.api.read_roster(*focuses)
+        snapshot, records = await self.api.read_roster(*focuses, keep_hidden=keep_hidden)
         node_schedules = await asyncio.to_thread(self.api.read_node_schedules)
         balances = await asyncio.to_thread(self._balances)
         return RosterPart(
@@ -129,14 +134,22 @@ class RosterFeed:
             _digest(balances),
         )
 
-    def watch(self, focuses: Iterable[RosterFocus], changed: asyncio.Event) -> Callable[[], None]:
+    def watch(
+        self,
+        focuses: Iterable[RosterFocus],
+        changed: asyncio.Event,
+        *,
+        keep_hidden: Iterable[UUID] = (),
+    ) -> Callable[[], None]:
         """Set `changed` whenever `part` is new, until the returned function is called."""
         mine = tuple(focuses)
+        ancestors = tuple(keep_hidden)
         self._focuses.update(mine)
+        self._keep_hidden.update(ancestors)
         self._readers.add(changed)
         if self._task is None:
             self._task = asyncio.get_running_loop().create_task(self._run())
-        elif mine:
+        elif mine or ancestors:
             self._dirty.set()
         if self.part is not None:
             changed.set()
@@ -144,6 +157,8 @@ class RosterFeed:
         def stop() -> None:
             self._focuses.subtract(mine)
             self._focuses = +self._focuses
+            self._keep_hidden.subtract(ancestors)
+            self._keep_hidden = +self._keep_hidden
             self._readers.discard(changed)
             if not self._readers and self._task is not None:
                 _ = self._task.cancel()
@@ -163,7 +178,7 @@ class RosterFeed:
                 self._dirty.clear()
                 wait: float | None = None
                 try:
-                    part = await self.compute(tuple(self._focuses))
+                    part = await self.compute(tuple(self._focuses), frozenset(self._keep_hidden))
                 except Exception:
                     # The task has no other caller to raise to; ending it would freeze the list.
                     _log.exception("Cannot read this Host's Agent list")

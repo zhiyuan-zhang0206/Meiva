@@ -491,12 +491,14 @@ class _Session:
         """Read the record: how many rows and how many bytes that wrote."""
         database = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
         log = database.with_name("agent.db-wal")
-        # While this read is open, the log only grows: its new bytes are all that was written.
+        # Close pooled idle handles so the WAL starts fresh instead of reusing frames from an
+        # earlier write; while this read snapshot stays open, the WAL only grows.
+        self.writes.close()
         with AGENT_DB.read(database, timeout_s=2) as conn:
             _, revision = TimelineStoreV4().head_cursor(conn)
-            size = log.stat().st_size
+            size = log.stat().st_size if log.exists() else 0
             _ = await record_driver(self.writes, self.config).decide(AGENT, frozenset())
-            written = log.stat().st_size - size
+            written = (log.stat().st_size if log.exists() else 0) - size
         return self.head()[1] - revision, written
 
     def head(self) -> tuple[int, int]:

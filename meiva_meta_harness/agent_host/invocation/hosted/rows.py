@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -192,3 +192,56 @@ def read_roster_registry(
             case _:
                 raise ValueError("host agent registry holds a malformed row")
     return hosted, birth, nested
+
+
+type RosterFlags = tuple[bool, bool]
+"""`(user_shown, has_enabled_schedule)` mirrored sparsely from each `agent.db`."""
+
+
+def read_roster_flags(conn: sqlite3.Connection) -> dict[UUID, RosterFlags]:
+    """Every Agent with `user_shown=1` or `has_enabled_schedule=1` in `host.db`."""
+    rows = _rows(
+        conn.execute(
+            "SELECT json_group_array(json_array(agent_uuid, user_shown, has_enabled_schedule)) "
+            "FROM host_agent_roster_flags"
+        )
+    )
+    found: dict[UUID, RosterFlags] = {}
+    for values in rows:
+        match values:
+            case [str() as ident, int() as user_shown, int() as has_sched] if user_shown in (
+                0,
+                1,
+            ) and has_sched in (0, 1):
+                if user_shown or has_sched:
+                    found[UUID(ident)] = (user_shown == 1, has_sched == 1)
+            case _:
+                raise ValueError("host agent roster flags table holds a malformed row")
+    return found
+
+
+def write_roster_flags(conn: sqlite3.Connection, agent: UUID, flags: RosterFlags) -> None:
+    """Persist one Agent's sparse `(user_shown, has_enabled_schedule)` summary row."""
+    user_shown, has_sched = flags
+    if not user_shown and not has_sched:
+        _ = conn.execute(
+            "DELETE FROM host_agent_roster_flags WHERE agent_uuid = ?",
+            (str(agent),),
+        )
+        return
+    _ = conn.execute(
+        "INSERT INTO host_agent_roster_flags (agent_uuid, user_shown, has_enabled_schedule) "
+        "VALUES (?, ?, ?) "
+        "ON CONFLICT(agent_uuid) DO UPDATE SET "
+        "user_shown = excluded.user_shown, "
+        "has_enabled_schedule = excluded.has_enabled_schedule",
+        (str(agent), int(user_shown), int(has_sched)),
+    )
+
+
+def reconcile_roster_flags(conn: sqlite3.Connection, observed: Mapping[UUID, RosterFlags]) -> None:
+    """Replace `host_agent_roster_flags` entries for `observed` Agents when they differ."""
+    existing = read_roster_flags(conn)
+    for agent, flags in observed.items():
+        if existing.get(agent, (False, False)) != flags:
+            write_roster_flags(conn, agent, flags)

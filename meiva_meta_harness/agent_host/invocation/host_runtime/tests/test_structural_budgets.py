@@ -206,16 +206,18 @@ def _count_sqlite_opens() -> Generator[dict[str, int]]:
 
 
 async def test_roster_scalability_budget_across_hidden_workers(tmp_path: Path) -> None:
-    """Budget 1: warm read_roster opens 0 agent.db files, host.db is O(1), visible size is O(visible)."""
-    results: dict[int, tuple[int, int, int, int, int]] = {}
+    """Budget 1: cold/warm read_roster opens O(visible) agent.db files, host.db is O(1),
+    and wire + internal snapshot + record bytes do not grow with idle hidden workers."""
+    results: dict[int, tuple[int, int, int, int, int, int, int]] = {}
     for total in (50, 1_000):
         writes, api = _setup_synthetic_roster_host(tmp_path / f"n-{total}", total, _VISIBLE_COUNT)
         with (
             writes.changes.hear_commits(writes.node.host_db.parent),
             _count_sqlite_opens() as counts,
         ):
-            cold_snap, _ = await api.read_roster()
+            cold_snap, cold_recs = await api.read_roster()
             cold_host_opens = counts["host_db"]
+            cold_agent_opens = counts["agent_db"]
             counts["host_db"] = 0
             counts["agent_db"] = 0
             counts["shells_db"] = 0
@@ -227,12 +229,13 @@ async def test_roster_scalability_budget_across_hidden_workers(tmp_path: Path) -
             shells_db.chmod(0)
             sample_worker.chmod(0)
             try:
-                warm_snap, _ = await api.read_roster()
+                warm_snap, warm_recs = await api.read_roster()
             finally:
                 writes.node.host_db.chmod(0o600)
                 shells_db.chmod(0o600)
                 sample_worker.chmod(0o600)
             assert warm_snap == cold_snap
+            assert warm_recs == cold_recs
             assert counts["agent_db"] == 0, (
                 f"N={total}: warm read_roster opened agent.db {counts['agent_db']} times (expected 0)"
             )
@@ -245,21 +248,36 @@ async def test_roster_scalability_budget_across_hidden_workers(tmp_path: Path) -
             assert cold_host_opens == 1, (
                 f"N={total}: cold read_roster opened host.db {cold_host_opens} times (expected O(1) == 1)"
             )
+            assert cold_agent_opens == _VISIBLE_COUNT, (
+                f"N={total}: cold read_roster opened agent.db {cold_agent_opens} times "
+                f"(expected O(visible) == {_VISIBLE_COUNT})"
+            )
             assert len(warm_snap.agents) == _VISIBLE_COUNT
-            # Measure the wire-visible roster (PR #215 drops idle hidden workers from roster_rows).
+            assert all(row.worker_observations is None for row in warm_snap.agents)
             visible_bytes = len(json.dumps(roster_rows(None, (warm_snap,))).encode("utf-8"))
+            internal_bytes = len(warm_snap.model_dump_json().encode("utf-8"))
+            record_count = len(warm_recs)
             results[total] = (
                 cold_host_opens,
-                counts["host_db"],
+                cold_agent_opens,
                 counts["agent_db"],
                 len(warm_snap.agents),
                 visible_bytes,
+                internal_bytes,
+                record_count,
             )
 
-    bytes_50 = results[50][4]
-    bytes_1000 = results[1_000][4]
-    assert bytes_1000 == bytes_50, (
-        f"visible roster payload grew with hidden workers: N=50 -> {bytes_50}B, N=1000 -> {bytes_1000}B"
+    assert results[1_000][4] == results[50][4], (
+        f"visible roster payload grew with hidden workers: "
+        f"N=50 -> {results[50][4]}B, N=1000 -> {results[1_000][4]}B"
+    )
+    assert results[1_000][5] == results[50][5], (
+        f"internal snapshot grew with hidden workers: "
+        f"N=50 -> {results[50][5]}B, N=1000 -> {results[1_000][5]}B"
+    )
+    assert results[1_000][6] == results[50][6] == _VISIBLE_COUNT, (
+        f"hydrated records grew with hidden workers: "
+        f"N=50 -> {results[50][6]}, N=1000 -> {results[1_000][6]}"
     )
 
 

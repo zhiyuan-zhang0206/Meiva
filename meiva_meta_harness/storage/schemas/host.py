@@ -42,6 +42,15 @@ CREATE TABLE host_agent_registry (
     host_node TEXT
 ) STRICT
 """
+# Sparse summary index of born-hidden flags derived from each agent.db (`user_shown`,
+# `has_enabled_schedule`). Absent row means both are 0, so untouched hidden workers take zero rows.
+_ROSTER_FLAGS_DDL: Final[str] = """
+CREATE TABLE host_agent_roster_flags (
+    agent_uuid TEXT PRIMARY KEY,
+    user_shown INTEGER NOT NULL CHECK (user_shown IN (0, 1)),
+    has_enabled_schedule INTEGER NOT NULL CHECK (has_enabled_schedule IN (0, 1))
+) STRICT, WITHOUT ROWID
+"""
 _AGENT_CONTACTS_DDL: Final[str] = """
 CREATE TABLE mcp_agent_contacts (
     agent_uuid TEXT PRIMARY KEY,
@@ -327,6 +336,8 @@ CREATE TABLE mcp_event_subscriptions (
 
 {_AGENT_CONTACTS_DDL.strip()};
 
+{_ROSTER_FLAGS_DDL.strip()};
+
 {SCHEDULES_DDL}
 """
 
@@ -400,9 +411,15 @@ def _attention_by_uuid(conn: Connection) -> None:
     _ = conn.execute("DROP TABLE user_attention_spans_11")
 
 
+def _roster_flags(conn: Connection) -> None:
+    """Create the sparse roster-flags index populated from each agent.db on boot and write."""
+    _ = conn.execute(_ROSTER_FLAGS_DDL)
+
+
 _FLEET_ALIASES_VERSION: Final = 10
 _HOSTED_AGENTS_VERSION: Final = 11
-HOST_DB_VERSION: Final = 12
+_ATTENTION_UUID_VERSION: Final = 12
+HOST_DB_VERSION: Final = 13
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
     version=HOST_DB_VERSION,
@@ -415,6 +432,7 @@ HOST_DB: Final[SqliteSchema] = SqliteSchema(
         (8, 9, _one_binding_scope),
         (_FLEET_ALIASES_VERSION - 1, _FLEET_ALIASES_VERSION, _fleet_aliases),
         (_FLEET_ALIASES_VERSION, _HOSTED_AGENTS_VERSION, _hosted_agents_only),
-        (_HOSTED_AGENTS_VERSION, HOST_DB_VERSION, _attention_by_uuid),
+        (_HOSTED_AGENTS_VERSION, _ATTENTION_UUID_VERSION, _attention_by_uuid),
+        (_ATTENTION_UUID_VERSION, HOST_DB_VERSION, _roster_flags),
     ),
 )

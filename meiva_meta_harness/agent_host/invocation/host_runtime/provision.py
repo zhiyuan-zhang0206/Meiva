@@ -13,8 +13,12 @@ from base.host.atomic_io import fsync_parent
 from base.lm.harness.session.failure import HarnessStillRunningError
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, NotStarted
-from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    NotStarted,
+    read_agent_roster_flags,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import RosterFlags, Runner
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .config import AgentConfig, NodeConfig, reject_protected_state, require_external_directory
@@ -145,16 +149,23 @@ def ensure_existing_agent_dbs(writes: HostLocalWrites, agents: Iterable[UUID]) -
 
     One that a killed Host never finished holds nothing and is deleted, so that everything after
     this sees either no database or a complete one. An Agent whose database does not open is left
-    out alone, and its file is touched no more, however many they are. Returns whether there are
-    such databases and none of them opened: whoever installed this release then takes it back."""
+    out alone, and its file is touched no more, however many they are. Also reconciles the sparse
+    `host_agent_roster_flags` index in `host.db` from each readable database. Returns whether there
+    are such databases and none of them opened: whoever installed this release then takes it back."""
     opened = refused = 0
+    observed: dict[UUID, RosterFlags] = {}
     for agent in agents:
         try:
-            opened += _ensure_existing_agent_db_path(writes, _agent_db_path(writes, agent))
+            flags = _ensure_existing_agent_db_path(writes, agent, _agent_db_path(writes, agent))
+            if flags is not None:
+                opened += 1
+                observed[agent] = flags
         except (Exception, SchemaVersionError) as error:
             refused += 1
             why = f"its database did not open: {type(error).__name__}: {error}"
             _leave_out(writes, agent, NotStarted(why, readable=False))
+    if observed:
+        writes.reconcile_roster_flags(observed)
     return refused > 0 and opened == 0
 
 
@@ -162,10 +173,12 @@ def _agent_db_path(writes: HostLocalWrites, agent: UUID) -> Path:
     return writes.node.agent_state_dir / str(agent) / "agent.db"
 
 
-def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> bool:
-    """Whether there is a database, which now has the schema of this release."""
+def _ensure_existing_agent_db_path(
+    writes: HostLocalWrites, agent: UUID, database: Path
+) -> RosterFlags | None:
+    """Return the Agent's roster flags if its database exists and matches this release."""
     node = writes.node
-    with node.commit_gate:
+    with writes.agent_gate(agent):
         if database.resolve() != database:
             raise ValueError("agent database must belong to the locked daemon home")
         if discard_uninstalled(database, timeout_s=node.timeout_s):
@@ -174,9 +187,10 @@ def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> b
                 database.parent.name,
             )
         if not database.is_file():
-            return False
+            return None
         _ = AGENT_DB.migrate_existing(database, darwin=node.darwin, timeout_s=node.timeout_s)
-        return True
+        with AGENT_DB.read(database, timeout_s=node.timeout_s) as conn:
+            return read_agent_roster_flags(conn)
 
 
 def _open_local_placement(
@@ -283,5 +297,5 @@ def _agent_snapshot(writes: HostLocalWrites, agent: UUID) -> Generator[Connectio
     if not database.is_file():
         yield None
         return
-    with node.commit_gate, AGENT_DB.read(database, timeout_s=node.timeout_s) as connection:
+    with writes.agent_gate(agent), AGENT_DB.read(database, timeout_s=node.timeout_s) as connection:
         yield connection
