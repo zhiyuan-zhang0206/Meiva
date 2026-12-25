@@ -150,7 +150,11 @@ def agy_sdk_note(
 
 
 def open_host_claude_session(
-    config: HostHarnessConfig, clock: SessionClock, *, fresh: str | None
+    config: HostHarnessConfig,
+    clock: SessionClock,
+    *,
+    fresh: str | None,
+    fork_session: bool = False,
 ) -> ClaudeSession:
     environ = _provider_environment(config)
     bypass = config.harness_skip_permissions
@@ -164,6 +168,7 @@ def open_host_claude_session(
         permission_mode="bypassPermissions" if bypass else "default",
         allowed_tools=(),
         new_session_id=fresh,
+        fork_session=fork_session,
         mcp_servers=_desktop_servers(config, environ),
         system_prompt_append=provider_instructions(
             config.tools,
@@ -242,11 +247,15 @@ def open_host_agy_session(
     )
 
 
-def opened_identity(session: ExternalSession, expected: str | None) -> str:
+def opened_identity(
+    session: ExternalSession, expected: str | None, *, fork_from: str | None = None
+) -> str:
     opened = session.session_id
     if opened is not None:
         if expected is not None and opened != expected:
             raise ResumeIdentityMismatchError("Provider opened a different session")
+        if fork_from is not None and opened == fork_from:
+            raise ResumeIdentityMismatchError("Provider forked into its source session")
         return _require_session_id(opened)
     if isinstance(session, ClaudeSession) and expected is not None:
         return expected

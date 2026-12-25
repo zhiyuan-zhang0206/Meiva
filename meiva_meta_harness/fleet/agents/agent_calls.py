@@ -273,6 +273,9 @@ class AgentPeerCalls:
             self.writes.require_known_host(target_node)
             if source is not None:
                 self._require_source(source)
+            if isinstance(request.fork_from, int):
+                raise TypeError("Remote fork requires a resolved agent UUID")
+            fork_uuid = None if request.fork_from is None else parse_agent_uuid(request.fork_from)
             body = RemoteSpawnCall(
                 nonce=self.nonce(),
                 prompt=request.prompt,
@@ -281,6 +284,7 @@ class AgentPeerCalls:
                 model=request.model,
                 reasoning_effort=request.reasoning_effort,
                 display_to_user=request.display_to_user,
+                fork_from=fork_uuid,
             )
             if source is None:
                 if spawner is None:
@@ -357,6 +361,7 @@ class AgentPeerCalls:
             reasoning_effort=call.reasoning_effort,
             machine=local,
             display_to_user=call.display_to_user,
+            fork_from=call.fork_from,
         )
         try:
             child_agent, child_alias = await self._birth(packet, spawn_request)

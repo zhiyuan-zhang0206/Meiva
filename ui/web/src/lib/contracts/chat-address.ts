@@ -61,6 +61,7 @@ export interface LiveInspectorMetadata {
   readonly active_shells_count?: number;
   readonly active_schedules_count?: number;
   readonly shells?: readonly LiveShell[];
+  readonly fork_source_agent?: AgentUuid;
 }
 
 export type LiveDescendant = Schemas["LiveDescendant"];

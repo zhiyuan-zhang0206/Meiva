@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -88,6 +88,8 @@ def host_delivery(
     watch: ConversationStreams,
     usage: HostUsageServices,
     turn_start: Callable[[UUID], None] | None = None,
+    has_pending_fork: Callable[[UUID], bool] | None = None,
+    drain_pending_forks: Callable[[UUID], Awaitable[bool]] | None = None,
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate]:
     del home
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
@@ -125,6 +127,10 @@ def host_delivery(
         _ = loop.call_soon_threadsafe(watch.changed, agent)
 
     async def admit(agent: UUID) -> bool:
+        # Drain scheduled forks before applying any waiting configure/switch so the child
+        # snapshots the exact end-of-turn state of the source agent's current harness.
+        if drain_pending_forks is not None and not await drain_pending_forks(agent):
+            return False
         if harness.admit_change is not None and not await harness.admit_change(agent):
             return False
         return await drivers.ready(agent)
@@ -169,8 +175,14 @@ def host_delivery(
         publish_delta=_publish_delta,
         timeline_changed=timeline_changed,
         admit=admit,
-        pending_change=lambda agent: harness.store.open_change(agent) is not None,
-        holds_turn=lambda agent: harness.store.waiting(agent) is not None,
+        pending_change=lambda agent: (
+            (has_pending_fork is not None and has_pending_fork(agent))
+            or harness.store.open_change(agent) is not None
+        ),
+        holds_turn=lambda agent: (
+            (has_pending_fork is not None and has_pending_fork(agent))
+            or harness.store.waiting(agent) is not None
+        ),
         hands_over=harness.hands_over,
         block_new_claims=quiesce.is_quiescing,
         on_turn_finished=quiesce.notify_turn_finished,

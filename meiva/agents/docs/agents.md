@@ -11,7 +11,7 @@ Report results and end the turn when work is complete.
 ## Core API
 
 ### Lifecycle
-- `spawn(prompt=None, machine=None, config_overlay=None, label=None, display_to_user=False) → SpawnedAgent` — ask the host to start a fresh agent from your approved child profile; returns `SpawnedAgent(uuid, alias)` without waiting (`alias` is None until the agent has one). `prompt` is the first message (should be self-contained); `machine` defaults to self. `config_overlay` must give `llm_model` and may give `reasoning_effort` and `harness` ([Harness](harness.md)); any other key is refused. `label` sets the new agent's role name, which peers and the fleet view show. Use `display_to_user=True` to show a new agent in the sidebar.
+- `spawn(prompt=None, machine=None, config_overlay=None, label=None, display_to_user=False, fork_from=None) → SpawnedAgent` — ask the host to start a fresh agent from your approved child profile, or fork an agent when `fork_from` names a numeric alias or UUID; returns `SpawnedAgent(uuid, alias)` without waiting (`alias` is None until the agent has one). `prompt` is the first message (should be self-contained); `machine` defaults to self. For fresh spawns, `config_overlay` must give `llm_model` and may give `reasoning_effort` and `harness` ([Harness](harness.md)); any other key is refused, and `label` is required. For forks, `machine`, `label`, and `config_overlay` are optional (omitted values inherit from the source; a differing `machine` or `harness` fails fast; an idle source forks immediately while a running source schedules the fork for the next idle turn boundary). Use `display_to_user=True` to show a new agent in the sidebar.
 - `interrupt(agent_id, message) → bool` — interrupt the agent's running turn and tell it why: it is told its turn was interrupted by you, then receives the required `message` as a chat from you. Returns `True` when a foreground turn was interrupted or `False` when no foreground turn was running (the message is delivered either way). Use it to make an agent that is busy in a long command read your message now; background work is not stopped.
 
 ### Visibility
@@ -57,7 +57,7 @@ runtime. When using `interrupt` across an uncertain response, retain the same
 
 ## Notes
 
-A creation is not keyed: retrying after an uncertain response can create a second agent, which the user removes. The host creates fresh agents only.
+A creation is not keyed: retrying after an uncertain response can create a second agent, which the user removes. Forking runs immediately when the source is idle or schedules in FIFO order at the next idle turn boundary (after projection completes, before any waiting `configure`/switch and before claiming the next input). It stays on the source agent's host and harness and creates an independent session for all four harnesses (`meiva`, `claude_code`, `codex`, `antigravity`). `meiva` and `claude_code` snapshot state immediately at the fork point; `codex` and `antigravity` invoke provider fork (`thread/fork`, `session/fork`) when the child first opens its session.
 
 **Harness.** Spawn selects the initial runtime loop. Restart can switch it. A message wakes an idle agent on its current harness. Details, value set and the local availability probe:
 [Harness](harness.md). The column contract is

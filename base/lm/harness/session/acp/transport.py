@@ -293,6 +293,23 @@ class AcpTransport:
         self._conversation_id = session_id
         return session_id
 
+    async def fork_session(
+        self,
+        *,
+        source: str,
+        mcp_servers: tuple[StdioMcpServer, ...] = (),
+        metadata: dict[str, object] | None = None,
+    ) -> str:
+        params = self._open_params(session_id=source, mcp_servers=mcp_servers, metadata=metadata)
+        result = await self.request("session/fork", params)
+        session_id = result.get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise RuntimeError(f"{self._label} returned an unexpected ACP session id")
+        if session_id == source:
+            raise RuntimeError(f"{self._label} forked into its source ACP session")
+        self._conversation_id = session_id
+        return session_id
+
     async def wait_for_exit(self) -> None:
         process = self._require_process()
         with contextlib.suppress(TimeoutError):
@@ -304,7 +321,7 @@ class AcpTransport:
         request_id = self.next_request_id()
         future: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
         self._setup[request_id] = future
-        if method in ("session/load", "session/new"):
+        if method in ("session/load", "session/new", "session/fork"):
             self._open_request = request_id
         try:
             async with asyncio.timeout(self._request_seconds):

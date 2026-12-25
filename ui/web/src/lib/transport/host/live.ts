@@ -7,6 +7,7 @@ import {
   AGENT_COMMANDS,
   AGENT_FILE_MEDIA,
   AGENT_FILES,
+  AGENT_FORK,
   AGENT_INBOX,
   AGENT_LABEL,
   AGENT_NEST,
@@ -21,7 +22,7 @@ import {
   COMMANDS,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
-import { isAgentUuid, type WatchTarget, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isAgentUuid, type WatchTarget, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type CommandItem, type ForkResultWire, type ForkSubmissionWire, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
@@ -29,7 +30,7 @@ import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
-import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateHostFileQuote, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
+import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateForkResult, validateForkSubmission, validateHostFileQuote, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
   applyListFrame,
   checkLiveSubmission,
@@ -361,6 +362,24 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw new ApiError(502, "Invalid agent nesting receipt.");
       }
       return appliedAt(reply);
+    },
+    /** Fork an Agent immediately when idle, or schedule it for turn end when running. */
+    async fork(row: LiveChatAgent, options: { label?: string; prompt?: string }): Promise<ForkResultWire> {
+      const session = authorize();
+      requireScope(session, row);
+      const body: ForkSubmissionWire = {
+        label: options.label ?? "",
+        ...(options.prompt !== undefined && options.prompt.length > 0 ? { prompt: options.prompt } : {}),
+      };
+      if (!validateForkSubmission(body)) {
+        throw new ApiError(422, "Invalid fork request.");
+      }
+      const reply = await request(resource(row, AGENT_FORK), undefined, body);
+      requireScope(session, row);
+      if (!validateForkResult(reply) || reply.fork_source_agent !== row.agent) {
+        throw new ApiError(502, "Invalid agent fork receipt.");
+      }
+      return reply;
     },
     async stop(row: LiveChatAgent, turnId: string) {
       const current = requireGrant(row, "stop");

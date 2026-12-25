@@ -218,7 +218,7 @@ async def _spawn_agent(
         alias=306,
         uuid="u-406",
         harness=Harness.ANTIGRAVITY if query.harness is None else query.harness,
-        model=query.model,
+        model="inherited" if query.model is None else query.model,
         machine="mini",
     )
 

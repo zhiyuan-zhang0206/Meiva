@@ -104,6 +104,7 @@ from .capabilities.user.contracts import (
     UserCancelTurn,
     UserConfigure,
     UserEmpty,
+    UserFork,
     UserSubmit,
     UserTimelinePage,
     send_receipt,
@@ -112,6 +113,7 @@ from .capabilities.user.contracts import (
 )
 from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
 from .config import AgentConfig
+from .interactions.fork import fork_error_status
 from .interactions.questions import HostQuestions
 from .interactions.quote_admission import valid_host_quote
 from .interactions.steps import HostSteps
@@ -177,6 +179,8 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
             # Unlike the other refusals, this one says what the user can do.
             return _json(503, BrowserError(error=str(exc)).wire())
         except Exception as exc:
+            if (fork_status := fork_error_status(exc)) is not None:
+                return _json(fork_status, BrowserError(error=str(exc)).wire())
             for exc_type, status, payload in _ERROR_RESPONSES:
                 if isinstance(exc, exc_type):
                     return _json(status, payload.wire())
@@ -212,6 +216,7 @@ class LocalRoutes(UserRouteActions):
     commands: HostCommands | None = None
     labels: UserLabels = field(default_factory=UserLabels)
     nest: Callable[[UUID, UUID | None], Awaitable[None]] | None = None
+    fork: Callable[[UserFork], Awaitable[JSONAnswer]] | None = None
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays({}))
     runtime: RouteHandler | None = None
     read_attached_in_conn: Callable[[UUID, Connection, Runner], AttachedRunStatus | None] | None = (
@@ -230,6 +235,7 @@ class LocalRoutes(UserRouteActions):
         access.require_agent = self.require_agent
         access.labels = self.labels
         access.nest = self.nest
+        access.fork = self.fork
         access.roster = self.read_roster
         access.timeline = self._user_timeline
         access.send_message = self._user_send_message

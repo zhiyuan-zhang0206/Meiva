@@ -22,6 +22,7 @@ from base.lm.harness.antigravity.acp import PromptCapabilities
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
+    require_fork_support,
     require_steering_version,
 )
 from base.lm.harness.antigravity.rpc import (
@@ -273,6 +274,11 @@ class AgyTransport:
             total_ms=self._spawn_ms + (configured_at - opening) * 1000,
         )
 
+    def require_fork(self) -> str:
+        if self._initialized is None:
+            raise RuntimeError("agy ACP initialize has not completed")
+        return require_fork_support(self._initialized)
+
     async def open_session(
         self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
     ) -> str:
@@ -292,6 +298,26 @@ class AgyTransport:
         self._log_startup(
             opening, initialized_at, opened_at, configured_at, resumed=resume is not None
         )
+        return session_id
+
+    async def fork_session(
+        self, *, source: str, mcp_servers: tuple[StdioMcpServer, ...] = ()
+    ) -> str:
+        opening = self._clock.monotonic()
+        _ = await self.initialize()
+        _ = self.require_fork()
+        initialized_at = self._clock.monotonic()
+        mcp_servers = self._session_setup(mcp_servers)
+        try:
+            session_id = await self.acp.fork_session(source=source, mcp_servers=mcp_servers)
+        except AcpRequestError as exc:
+            if exc.code != _ACP_RESOURCE_NOT_FOUND:
+                raise
+            raise HarnessConfigurationError(f"agy cannot fork the session: {exc}") from exc
+        opened_at = self._clock.monotonic()
+        _ = await self._set_model(session_id)
+        configured_at = self._clock.monotonic()
+        self._log_startup(opening, initialized_at, opened_at, configured_at, resumed=True)
         return session_id
 
     async def _set_model(self, session_id: str) -> None:

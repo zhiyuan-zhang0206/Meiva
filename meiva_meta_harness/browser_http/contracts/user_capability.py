@@ -27,6 +27,7 @@ type UserAction = (
         "commands",
         "label",
         "nest",
+        "fork",
     ]
     | ChatViewAction
 )

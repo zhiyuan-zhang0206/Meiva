@@ -103,6 +103,12 @@ def harness_config(
         display_to_user=entry.display_to_user,
         shared_browser=config.harness_skip_permissions and config.has_shared_browser,
         computer_service=sidecars is not None and sidecars.computer_mcp is not None,
+        fork_from_session_id=(
+            None if entry.fork_origin is None else entry.fork_origin.source_session_id
+        ),
+        fork_source_workspace=(
+            None if entry.fork_origin is None else entry.fork_origin.source_workspace
+        ),
     )
 
 
@@ -170,13 +176,13 @@ def select_birth_profile(
     return profile
 
 
-def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[str]) -> str:
+def resolve_target_machine(raw: str | None, *, local_node: str, other_hosts: Set[str]) -> str:
     if raw is None:
         return local_node
     stripped = raw.strip()
     if not stripped:
         raise ValueError("Target machine must not be blank")
-    known = (local_node, *sorted(peer_nodes - {local_node}))
+    known = (local_node, *sorted(other_hosts - {local_node}))
     if stripped in known:
         return stripped
     dash_target = re.sub(r"[\s_]+", "-", stripped.casefold())

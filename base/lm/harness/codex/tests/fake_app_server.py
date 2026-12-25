@@ -33,6 +33,8 @@ class FakeAppServer:
         thread_id: str = "thread-1",
         pid: int | None = CODEX_PID,
         resume_fails: bool = False,
+        fork_thread_id: str | None = None,
+        fork_error: JsonRpcError | None = None,
         resume_cwd: str = "workspace",
         returncode: int | None = None,
     ) -> None:
@@ -44,6 +46,8 @@ class FakeAppServer:
         self._returncode = returncode
         self.probe: _Reapable | None = None
         self.resume_fails = resume_fails
+        self.fork_thread_id = fork_thread_id
+        self.fork_error = fork_error
         self.resume_cwd = resume_cwd
         self.started = False
         self.closed = False
@@ -102,6 +106,8 @@ class FakeAppServer:
             }
         if method == "thread/resume":
             return self._resume_thread(params)
+        if method == "thread/fork":
+            return self._fork_thread(params)
         if method == "turn/start":
             if self.turn_start_gate is not None:
                 await self.turn_start_gate
@@ -117,12 +123,7 @@ class FakeAppServer:
                 self.on_interrupt()
             return {}
         if method == "thread/compact/start":
-            if self.compact_error is not None:
-                raise self.compact_error
-            if self.compact_gate is not None:
-                await self.compact_gate
-            self._emit_compaction_turn()
-            return {}
+            return await self._start_compact()
         return {}
 
     async def notify(self, method: str, params: RequestParams | None = None) -> None:
@@ -209,6 +210,25 @@ class FakeAppServer:
     def emit(self, method: str, params: JsonObject) -> None:
         assert self._notification_handler is not None, "session registered no notification handler"
         self._notification_handler(method, params)
+
+    async def _start_compact(self) -> JsonObject:
+        if self.compact_error is not None:
+            raise self.compact_error
+        if self.compact_gate is not None:
+            await self.compact_gate
+        self._emit_compaction_turn()
+        return {}
+
+    def _fork_thread(self, params: RequestParams) -> JsonObject:
+        if self.fork_error is not None:
+            raise self.fork_error
+        return {
+            "thread": {
+                "id": self.fork_thread_id or f"{params.get('threadId')}-fork",
+                "cwd": params.get("cwd"),
+            },
+            "model": "gpt-fake",
+        }
 
     def _resume_thread(self, params: RequestParams) -> JsonObject:
         if self.resume_fails:

@@ -33,6 +33,8 @@ class HostHarnessConfig:
     # The desktop services this node's `host.json` deploy section runs, whether or not up right now.
     shared_browser: bool = False
     computer_service: bool = False
+    fork_from_session_id: str | None = None
+    fork_source_workspace: Path | None = None
 
     @property
     def user_home(self) -> Path:

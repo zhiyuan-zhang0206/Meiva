@@ -4,15 +4,17 @@ import type { ActivitySection } from "@/lib/state/store";
 import type { ReactNode } from "react";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CornerDownRight, CornerLeftUp, Eye, EyeOff, Mail, Pencil } from "lucide-react";
+import { CornerDownRight, CornerLeftUp, Eye, EyeOff, GitFork, Mail, Pencil } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRow, AgentRowName, AttentionMark, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { RowActivity } from "@/components/agents/row-activity";
+import { ForkDialog } from "@/components/agent-sidebar/fork-dialog";
 import { NestDialog } from "@/components/agent-sidebar/nest-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { type LiveNode } from "@/lib/agents/live-tree";
 import {
+  isAgentUuid,
   isAgentWorking,
   liveConversationAddress,
   liveConversationLabel,
@@ -48,22 +50,49 @@ export function LiveAgentTree({ rows, ...actions }: TreeActions & {
   rows: readonly LiveNode[];
 }) {
   const [nesting, setNesting] = useState<LiveConversationLink | null>(null);
+  const [forking, setForking] = useState<LiveConversationLink | null>(null);
   const live = useLiveChatView();
   const agents = live?.agents;
   const nest = live?.nest;
+  const fork = live?.fork;
   const showToast = useStore((s) => s.showToast);
   const setNestedUnder = useCallback((agent: AgentUuid, under: AgentUuid | null) => {
     void nest?.(agent, under).catch((error: unknown) => {
       showToast(`Could not nest agent: ${String(error)}`);
     });
   }, [nest, showToast]);
+  const submitFork = useCallback(async (source: AgentUuid, options: { label: string; prompt?: string }) => {
+    if (!fork) return;
+    const created = await fork(source, options);
+    if (created.status === "scheduled") {
+      showToast("Fork scheduled for the end of the current turn");
+      return;
+    }
+    if (!isAgentUuid(created.agent)) {
+      throw new Error("Invalid forked agent identifier");
+    }
+    const createdUuid = created.agent;
+    const address = liveConversationAddress({ agent: createdUuid, alias: created.alias });
+    actions.onSelect(address, createdUuid);
+  }, [actions, fork, showToast]);
   const render = (node: LiveNode, depth: number) => (
-    <LiveSidebarRow key={node.link.agent} node={node} depth={depth} renderChild={render} onNest={nest && setNesting} onUnnest={nest && setNestedUnder} {...actions} />
+    <LiveSidebarRow
+      key={node.link.agent}
+      node={node}
+      depth={depth}
+      renderChild={render}
+      onNest={nest && setNesting}
+      onUnnest={nest && setNestedUnder}
+      onFork={fork && setForking}
+      agents={agents}
+      {...actions}
+    />
   );
   return (
     <>
       {rows.map((node) => render(node, 0))}
       {nesting && <NestDialog link={nesting} agents={agents ?? []} onPick={(under) => setNestedUnder(nesting.agent, under)} onClose={() => setNesting(null)} />}
+      {forking && <ForkDialog link={forking} working={isAgentWorking(forking)} onSubmit={(options) => submitFork(forking.agent, options)} onClose={() => setForking(null)} />}
     </>
   );
 }
@@ -98,9 +127,11 @@ export function useSelectLiveRow() {
   }, [beginReading, showToast, updateView]);
 }
 
-function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
+function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, onFork, agents, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
   onNest?: (link: LiveConversationLink) => void;
   onUnnest?: (agent: AgentUuid, under: null) => void;
+  onFork?: (link: LiveConversationLink) => void;
+  agents?: readonly LiveConversationLink[];
   node: LiveNode;
   depth: number;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
@@ -128,7 +159,15 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, active, on
   const mayRename = Boolean(setLabel);
   // Its Host records the nesting.
   const mayNest = link.node !== undefined && Boolean(onNest);
-  const hasMenu = mayRename || mayNest || (Boolean(updateView) && Boolean(view));
+  const mayFork = link.node !== undefined && Boolean(onFork);
+  const hasMenu = mayRename || mayNest || mayFork || (Boolean(updateView) && Boolean(view));
+  const forkSource = link.fork_source_agent;
+  const forkSourceLabel = forkSource
+    ? (() => {
+        const match = agents?.find((candidate) => candidate.agent === forkSource);
+        return match ? liveConversationLabel(match) : forkSource.slice(0, 8);
+      })()
+    : undefined;
   const attention = attentionStatus(view);
 
   useEffect(() => {
@@ -310,6 +349,14 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, active, on
                 <Pencil /> {"Rename"}
               </ContextMenuItem>
             )}
+            {mayFork && (
+              <ContextMenuItem
+                title={working ? "Schedule a fork for the end of the current turn" : undefined}
+                onSelect={() => { dismissHover(); onFork?.(link); }}
+              >
+                <GitFork /> {working ? "Fork (at turn end)" : "Fork"}
+              </ContextMenuItem>
+            )}
             {updateView && view && (
               <ContextMenuItem onSelect={() => void change({ action: "mark_chat_unread" })}>
                 <Mail /> {"Mark as unread"}
@@ -334,7 +381,7 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, active, on
         </ContextMenu>
         {hoverOpen && (
           <AgentHoverDetails value={hoverDetails}>
-            <CurrentAgentHoverCard agent={link} displayLabel={label} />
+            <CurrentAgentHoverCard agent={link} displayLabel={label} forkSourceLabel={forkSourceLabel} />
           </AgentHoverDetails>
         )}
       </Popover.Root>

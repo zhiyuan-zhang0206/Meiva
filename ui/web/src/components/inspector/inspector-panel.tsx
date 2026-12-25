@@ -22,6 +22,7 @@ export function CurrentInspector({ metadata }: { metadata: LiveInspectorMetadata
           harness={metadata.harness}
           model={metadata.llm_model}
           effort={metadata.reasoning_effort}
+          forkSource={metadata.fork_source_agent}
         />
         <ContextSection usage={metadata.context_usage} />
         <CurrentCostActivitySection />

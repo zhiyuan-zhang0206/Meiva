@@ -15,6 +15,7 @@ from base.daemon.side_services import SideServices
 from base.lm.harness.session import BackgroundItem
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import memory_dir
+from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -74,6 +75,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_routes import (
     LocalFileStreams,
     LocalFileWatch,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.fork import (
+    HostForkService,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
@@ -138,6 +142,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     birth_displays,
+    birth_fork_sources,
     birth_labels,
     timeline_sender_lookup,
 )
@@ -181,6 +186,7 @@ from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 
 from .births import start_births
 from .create_agent import compose_create_agent_service
+from .fork import ForkHooks, bind_fork_service, run_remote_fork
 from .host_side_services import (
     side_health,
     start_browser,
@@ -349,6 +355,7 @@ async def serve_host(
             system_timezone=process.system_timezone,
         )
         inherited_link = InheritedMemoryLink()
+        fork_hooks = ForkHooks()
         delivery_service, provider_roster, quiesce = host_delivery(
             writes,
             process,
@@ -359,6 +366,8 @@ async def serve_host(
             watch,
             usage,
             turn_start=inherited_link.request_fill,
+            has_pending_fork=fork_hooks.has_pending,
+            drain_pending_forks=fork_hooks.drain_pending,
         )
         provider_roster.update(
             {agent: local.registry.agents[agent].harness for agent in client_run}
@@ -390,6 +399,7 @@ async def serve_host(
                 local.balances,
                 local.clients,
                 inherited_link,
+                fork_hooks,
                 checks=_opened_beside(home, local),
                 no_agent_database_opens=local.no_agent_database_opens,
             )
@@ -457,6 +467,7 @@ async def _run_live_services(
     balances: LocalSubscriptionBalances,
     clients: PreparedClients,
     inherited_link: InheritedMemoryLink,
+    fork_hooks: ForkHooks,
     *,
     checks: Mapping[str, Callable[[], None]],
     no_agent_database_opens: bool,
@@ -489,8 +500,25 @@ async def _run_live_services(
         schedule_work = _combined_schedule_work(
             delivery_service, clients, lambda: process.clock.now().timestamp()
         )
-        displays = _attached_displays(birth_displays(registry.agents), clients)
-        liveness_link = AgentLivenessLink()
+        displays, liveness_link, shown_labels = (
+            _attached_displays(birth_displays(registry.agents), clients),
+            AgentLivenessLink(),
+            birth_labels(registry.agents),
+        )
+        fork_service, _fork_agent, _user_fork = bind_fork_service(
+            process=process,
+            registry=registry,
+            writes=writes,
+            births=birth_service,
+            delivery_service=delivery_service,
+            harness=harness,
+            fleet=fleet,
+            shown_labels=shown_labels,
+            user=user,
+            inbox=inbox,
+            fork_hooks=fork_hooks,
+        )
+
         user_activity = UserActivity(
             writes,
             provider_roster,
@@ -500,8 +528,9 @@ async def _run_live_services(
             worker_identities,
             shells.active_counts,
             shells.active_rows,
-            birth_labels=birth_labels(registry.agents),
+            birth_labels=shown_labels,
             birth_displays=displays,
+            birth_fork_sources=birth_fork_sources(registry.agents),
             context_usage=harness.initial.context_usage_store.get,
             read_attached_in_conn=clients.status.read_in_conn,
             has_bridge_binding=lambda agent: clients.identity.active_binding(agent) is not None,
@@ -518,6 +547,7 @@ async def _run_live_services(
             peer,
             projection=harness.projection,
             birth_service=birth_service,
+            fork_service=fork_service,
             attached_status=clients.status,
             read_liveness=liveness_link,
         )
@@ -562,6 +592,7 @@ async def _run_live_services(
             schedule_engine=engine,
             default_timezone=_timezone_name(process),
             birth_service=birth_service,
+            fork_agent=_fork_agent,
             projection=harness.projection,
             loop=asyncio.get_running_loop(),
             issuer_url=config.external_mcp_issuer_url,
@@ -641,6 +672,7 @@ async def _run_live_services(
             commands=HostCommands(home=process.homes.meiva_home),
             labels=UserLabels(mcp_bridge.labels.birth),
             nest=nested_agent_writer(registry, writes, inherited, delivery_service.notify_timeline),
+            fork=_user_fork,
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster),
             read_attached_in_conn=clients.status.read_in_conn,
@@ -821,11 +853,26 @@ def _register_agent_calls(
     *,
     projection: ProjectionReader,
     birth_service: ManagedBirthService | None = None,
+    fork_service: HostForkService | None = None,
     attached_status: AttachedRunStatusReader,
     read_liveness: ReadLiveness | None = None,
 ) -> tuple[PeerWorker | None, AgentPeerCalls | None]:
     if peer is None or sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer, None
+
+    async def _remote_birth(parent: UUID, request: SpawnAgent) -> tuple[UUID, int | None]:
+        if request.fork_from is not None:
+            return await run_remote_fork(fork_service, parent, request)
+        if birth_service is None:
+            raise RuntimeError("Remote spawn is unavailable on this node")
+        return await birth_service.create_remote_child(parent, request)
+
+    async def _external_birth(request: SpawnAgent, *, spawner: UUID) -> tuple[UUID, int | None]:
+        if request.fork_from is not None:
+            return await run_remote_fork(fork_service, spawner, request)
+        if birth_service is None:
+            raise RuntimeError("Remote spawn is unavailable on this node")
+        return await birth_service.create_external_child(request, spawner=spawner)
 
     agent_calls = AgentPeerCalls(
         writes,
@@ -834,8 +881,8 @@ def _register_agent_calls(
         delivery,
         projection=projection,
         exchange=peer.exchange,
-        remote_birth=None if birth_service is None else birth_service.create_remote_child,
-        external_birth=None if birth_service is None else birth_service.create_external_child,
+        remote_birth=None if birth_service is None and fork_service is None else _remote_birth,
+        external_birth=None if birth_service is None and fork_service is None else _external_birth,
         read_attached_status=attached_status.read_if_attached,
         read_liveness=read_liveness,
         last_contact=partial(read_last_contact, writes.node.host_db),

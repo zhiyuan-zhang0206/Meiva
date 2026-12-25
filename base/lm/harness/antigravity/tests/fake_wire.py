@@ -10,6 +10,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from base.host.boundary.json_values import is_object_dict
+
 SID = "conv-acp"
 STAMP = "2026-11-17T05:30:00Z"
 USAGE = {"inputTokens": 10, "cachedReadTokens": 30, "outputTokens": 3, "thoughtTokens": 2}
@@ -25,6 +27,8 @@ def agy_version() -> str:
 
 def initialize_result() -> dict[str, Any]:
     agent_capabilities: dict[str, Any] = {}
+    if "--test-fork-cap" in sys.argv:
+        agent_capabilities["sessionCapabilities"] = {"fork": {}}
     if "--test-multimodal" in sys.argv:
         agent_capabilities["promptCapabilities"] = {
             "image": True,
@@ -40,6 +44,34 @@ def initialize_result() -> dict[str, Any]:
         "agentInfo": {"version": agy_version()},
         "agentCapabilities": agent_capabilities,
     }
+
+
+def fork_session(data: dict[str, Any], request: int) -> Path | None:
+    raw_params: object = data.get("params")
+    params = raw_params if is_object_dict(raw_params) else {}
+    source = str(params.get("sessionId") or "")
+    if "--test-fork-not-found" in sys.argv:
+        frame(
+            {
+                "id": request,
+                "error": {"code": -32002, "message": f"Session not found: {source}"},
+            }
+        )
+        return None
+    child = source if "--test-fork-same-id" in sys.argv else "conv-forked"
+    if "--test-fork-empty-id" in sys.argv:
+        child = ""
+    home = Path(os.environ["HOME"])
+    child_transcript = transcript_file(home, child)
+    if child:
+        child_transcript.parent.mkdir(parents=True, exist_ok=True)
+        src_transcript = transcript_file(home, source)
+        if src_transcript.is_file():
+            _ = child_transcript.write_bytes(src_transcript.read_bytes())
+        else:
+            child_transcript.touch()
+    frame({"id": request, "result": {"sessionId": child}})
+    return child_transcript if child else None
 
 
 def transcript_file(home: Path, session_id: str) -> Path:

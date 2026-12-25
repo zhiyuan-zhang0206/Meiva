@@ -16,26 +16,20 @@ from base.lm.harness.claude.config import BridgeConfig
 # `--replay-user-messages` is always on because delivery acknowledgements depend
 # on echoed input uuids.
 # meiva:link base/lm/harness/claude/docs/claude.md
-def build_cli_args(
-    config: BridgeConfig,
-    *,
-    cli_path: str,
-    resume: str | None = None,
-) -> tuple[str, ...]:
-    if config.new_session_id is not None and resume is not None:
+def _append_session_args(args: list[str], config: BridgeConfig, resume: str | None) -> None:
+    if config.fork_session and resume is None:
+        raise ValueError("fork_session requires resume")
+    if config.new_session_id is not None and resume is not None and not config.fork_session:
         raise ValueError("cannot set both new_session_id and resume")
-    args: list[str] = [
-        cli_path,
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        # Claude in Chrome drives the user's own daily Chrome.
-        "--no-chrome",
-    ]
-    if config.system_prompt_append is not None:
-        args.extend(["--append-system-prompt", config.system_prompt_append])
-    if config.exclude_dynamic_system_prompt_sections:
-        args.append("--exclude-dynamic-system-prompt-sections")
+    if resume is not None:
+        args.append(f"--resume={resume}")
+        if config.fork_session:
+            args.append("--fork-session")
+    if config.new_session_id is not None:
+        args.append(f"--session-id={config.new_session_id}")
+
+
+def _append_mcp_and_tools(args: list[str], config: BridgeConfig) -> None:
     if config.tools is not None:
         args.extend(["--tools", ",".join(config.tools)])
     if config.mcp_servers:
@@ -51,14 +45,32 @@ def build_cli_args(
         args.extend(["--mcp-config", json.dumps({"mcpServers": servers})])
     if config.allowed_tools:
         args.extend(["--allowedTools", ",".join(config.allowed_tools)])
+
+
+def build_cli_args(
+    config: BridgeConfig,
+    *,
+    cli_path: str,
+    resume: str | None = None,
+) -> tuple[str, ...]:
+    args: list[str] = [
+        cli_path,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        # Claude in Chrome drives the user's own daily Chrome.
+        "--no-chrome",
+    ]
+    if config.system_prompt_append is not None:
+        args.extend(["--append-system-prompt", config.system_prompt_append])
+    if config.exclude_dynamic_system_prompt_sections:
+        args.append("--exclude-dynamic-system-prompt-sections")
+    _append_mcp_and_tools(args, config)
     args.extend(["--model", config.model])
     if config.fallback_model is not None:
         args.extend(["--fallback-model", config.fallback_model])
     args.extend(["--permission-mode", config.permission_mode])
-    if resume is not None:
-        args.append(f"--resume={resume}")
-    if config.new_session_id is not None:
-        args.append(f"--session-id={config.new_session_id}")
+    _append_session_args(args, config, resume)
     args.append("--include-partial-messages")
     args.append("--replay-user-messages")
     args.extend(["--thinking", "adaptive", "--thinking-display", "summarized"])

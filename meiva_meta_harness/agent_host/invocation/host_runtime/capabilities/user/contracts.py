@@ -9,7 +9,7 @@
 import json
 from datetime import datetime
 from operator import not_
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import UUID7, Field, RootModel, model_validator
@@ -72,6 +72,23 @@ class UserNest(UserAgentTarget):
 class NestResult(UserAgentTarget):
     nested_under: UUID7 | None
     applied: AppliedAt | None = Field(default=None, exclude_if=not_applied)
+
+
+class UserFork(UserAgentTarget):
+    label: LabelText = ""
+    prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
+
+
+class ForkResult(StrictJSON):
+    agent: UUID7
+    alias: str | None
+    node: str
+    harness: Harness
+    model: str
+    reasoning_effort: str | None = None
+    label: str | None = None
+    fork_source_agent: UUID7
+    status: Literal["forked", "scheduled"]
 
 
 class UserLabel(UserAgentTarget):

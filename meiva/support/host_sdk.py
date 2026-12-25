@@ -132,12 +132,21 @@ class SpawnAgent(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_CATALOGUE_TIMEOUT_SECONDS
     action: Literal["spawn"] = "spawn"
     prompt: SpawnPrompt | None = None
-    label: SpawnLabel
+    label: SpawnLabel | None = None
     harness: Harness | None = None
-    model: SpawnModel
+    model: SpawnModel | None = None
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False
+    fork_from: UUID7 | AgentAlias | str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _require_fresh_fields(self) -> "SpawnAgent":
+        if self.fork_from is None and (self.label is None or self.model is None):
+            raise ValueError("spawn requires label and model when fork_from is omitted")
+        return self
 
 
 class SpawnAccepted(_Wire):

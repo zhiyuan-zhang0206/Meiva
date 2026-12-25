@@ -19,6 +19,7 @@ from base.lm.harness.antigravity.background import (
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 DEFAULT_MODEL = "gemini-4-neon-high"
 MINIMUM_ACP_VERSION = (1, 6, 2)
+MINIMUM_FORK_VERSION = (1, 5, 23)
 ANTIGRAVITY_EFFORT_ORDER: tuple[str, ...] = (
     "minimal",
     "low",
@@ -61,6 +62,23 @@ def require_steering_version(initialized: dict[str, object]) -> None:
         raise RuntimeError(
             f"lossless ACP steering requires agy {minimum} or later, got {version!r}"
         )
+
+
+def require_fork_support(initialized: dict[str, object]) -> str:
+    version = agent_version(initialized)
+    parsed = _version_tuple(version)
+    if not isinstance(version, str) or parsed is None or parsed < MINIMUM_FORK_VERSION:
+        minimum = ".".join(map(str, MINIMUM_FORK_VERSION))
+        raise RuntimeError(f"ACP session/fork requires agy {minimum} or later, got {version!r}")
+    caps = initialized.get("agentCapabilities")
+    session_caps = caps.get("sessionCapabilities") if is_object_dict(caps) else None
+    fork = session_caps.get("fork") if is_object_dict(session_caps) else None
+    if not is_object_dict(fork):
+        raise RuntimeError(
+            f"agy {version!r} does not advertise ACP session/fork in "
+            "agentCapabilities.sessionCapabilities.fork"
+        )
+    return version
 
 
 def split_antigravity_model_effort(

@@ -118,6 +118,9 @@ class DeliveryService(SessionEvents):
     def busy(self, agent: UUID) -> bool:
         return self._lane(agent).busy
 
+    def publishing(self, agent: UUID) -> bool:
+        return self._lane(agent).publishing
+
     def running_inbox(self, agent: UUID) -> int | None:
         active = self._active(agent)
         return None if active is None else min(active.members, default=None)

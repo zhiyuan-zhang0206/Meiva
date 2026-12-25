@@ -24,6 +24,7 @@ from base.api_contracts.host.create_agent import CreateAgentSubmission
 from base.api_contracts.runtime_event import AgentAlias
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import (
+    ForkSubmission,
     LabelSubmission,
     NestSubmission,
     QuestionSubmission,
@@ -39,6 +40,7 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     AGENT_CREATE_OPTIONS,
     AGENT_FILE_MEDIA,
     AGENT_FILES,
+    AGENT_FORK,
     AGENT_INBOX,
     AGENT_LABEL,
     AGENT_NEST,
@@ -312,6 +314,12 @@ def _agent_routes(
     @router.post(AGENT_NEST)
     async def nest(agent: TargetRef, submission: NestSubmission) -> Response:
         return await invoke("nest", agent, submission.model_dump(mode="json"))
+
+    @router.post(AGENT_FORK)
+    async def fork(agent: TargetRef, submission: ForkSubmission) -> Response:
+        reply = await invoke("fork", agent, submission.model_dump(mode="json"))
+        reply.headers["Cache-Control"] = "no-store"
+        return reply
 
     @router.post(AGENT_INBOX, name="agent_inbox")
     async def inbox(agent: TargetRef, submission: InboxSubmission) -> Response:

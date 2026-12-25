@@ -23,6 +23,9 @@ def _parser() -> argparse.ArgumentParser:
     _ = command.add_argument(
         "--records", action="store_true", help="Read committed record evidence"
     )
+    _ = command.add_argument(
+        "--fork", action="store_true", help="Clone a thread's checkpoints for a forked agent"
+    )
     _ = command.add_argument("--models", action="store_true", help="Describe model capabilities")
     _ = command.add_argument("--sdk-model", action="store_true", help="Run one SDK model operation")
     from base.native_process.loaded_commit import LoadedCommit
@@ -47,6 +50,11 @@ def _dispatch(command: str, raw: bytes) -> BaseModel:
         from meiva_harness.record_wire import read_records
 
         return read_records(RecordRequest.model_validate_json(raw))
+    if command == "fork":
+        from base.api_contracts.harness import ForkThreadRequest
+        from meiva_harness.record_wire import fork_thread
+
+        return fork_thread(ForkThreadRequest.model_validate_json(raw))
     from base.api_contracts.harness.arp.jsonl import ModelsRequest, SDKModelRequest
     from meiva_harness.sdk.booking import host_recorder
     from meiva_harness.sdk.model import describe_models, run_model
@@ -92,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     commands = (
         ("records", args.records),
+        ("fork", args.fork),
         ("models", args.models),
         ("sdk_model", args.sdk_model),
     )

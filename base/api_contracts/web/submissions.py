@@ -74,3 +74,12 @@ class LabelSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     label: LabelText
+
+
+class ForkSubmission(BaseModel):
+    """Fork an Agent immediately when idle, or schedule it for turn end when running."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    label: LabelText = ""
+    prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None

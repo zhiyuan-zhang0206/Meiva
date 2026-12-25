@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
+import tempfile
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -22,6 +25,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.antigravity import AgySession
 from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session import ResumeIdentityMismatchError
 from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStartError
@@ -140,11 +144,30 @@ class HostHarnessAdapter:
     def forget(self, agent: UUID) -> None:
         _ = self._configs.pop(agent, None)
 
+    async def _prepare_fork(
+        self,
+        config: HostHarnessConfig,
+        binding: SessionRecord | None,
+        resume: str | None,
+        first: HarnessTurn | None,
+    ) -> str | None:
+        if binding is not None and config.fork_from_session_id is not None:
+            await asyncio.to_thread(_cleanup_claude_fork_stage, config)
+        fork_from = (
+            config.fork_from_session_id
+            if binding is None and resume is None and first is not None
+            else None
+        )
+        if fork_from is not None and config.harness is Harness.CLAUDE_CODE:
+            await asyncio.to_thread(_stage_claude_fork_transcript, config, fork_from)
+        return fork_from
+
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         config = self._configs[agent]
         validate_directories(config)
         binding = await asyncio.to_thread(self._resumable_binding, agent, config)
         resume = await asyncio.to_thread(self._resume_identity, agent, first, config, binding)
+        fork_from = await self._prepare_fork(config, binding, resume, first)
         if self._register_tools is not None:
             tools = await asyncio.to_thread(self._register_tools, agent, config)
             config = replace(config, tools=tools)
@@ -157,11 +180,11 @@ class HostHarnessAdapter:
             registration.follow(config.tools, pid)
 
         session, expected = self._new_session(
-            config, resume, first, own_agy_process=own_agy_process
+            config, resume, first, own_agy_process=own_agy_process, fork_from=fork_from
         )
         try:
-            await session.start(resume=resume)
-            identity = opened_identity(session, expected)
+            await _start_external_session(session, resume=resume, fork_from=fork_from)
+            identity = opened_identity(session, expected, fork_from=fork_from)
             if config.harness is not Harness.ANTIGRAVITY:
                 registration.follow(config.tools, session.cli_pid)
             binary = await asyncio.to_thread(running_binary, session.cli_pid) if breaks else None
@@ -180,7 +203,10 @@ class HostHarnessAdapter:
             config,
             identity,
             SessionContext(
-                ContextWindow(resumed=resume is not None, refresh_at=_REFRESH_AT[config.harness])
+                ContextWindow(
+                    resumed=resume is not None or fork_from is not None,
+                    refresh_at=_REFRESH_AT[config.harness],
+                )
             ),
             registration,
             tuple(file for file in (launcher, binary) if file is not None),
@@ -271,6 +297,7 @@ class HostHarnessAdapter:
         first: HarnessTurn | None,
         *,
         own_agy_process: Callable[[int], Awaitable[None]],
+        fork_from: str | None = None,
     ) -> tuple[ExternalSession, str | None]:
         match config.harness:
             case Harness.CLAUDE_CODE:
@@ -279,6 +306,8 @@ class HostHarnessAdapter:
                     if first is None:
                         raise ValueError("A fresh Claude session requires an opening input")
                     expected = key_uuid(f"host-session:{first.key}")
+                    if fork_from is not None and expected == fork_from:
+                        raise ValueError("Forked Claude session id collides with source session")
                     path = project_record_path(config.provider_home, config.workspace, expected)
                     if path.exists() or path.is_symlink():
                         raise ValueError("The fresh Claude session already has a record")
@@ -286,6 +315,7 @@ class HostHarnessAdapter:
                     config,
                     self._clock,
                     fresh=expected if resume is None else None,
+                    fork_session=fork_from is not None,
                 ), expected
             case Harness.CODEX:
                 return self._open_codex(config, self._clock), resume
@@ -393,6 +423,17 @@ class HostHarnessAdapter:
             return record_input_keys(conn)
 
 
+async def _start_external_session(
+    session: ExternalSession, *, resume: str | None, fork_from: str | None
+) -> None:
+    if isinstance(session, ClaudeSession):
+        await session.start(resume=fork_from if fork_from is not None else resume)
+    elif fork_from is not None:
+        await session.start(fork_from=fork_from)
+    else:
+        await session.start(resume=resume)
+
+
 def _previous_session(request: HarnessTurn, config: HostHarnessConfig) -> str | None:
     previous = request.previous
     if previous is None:
@@ -407,3 +448,59 @@ def _record_source(config: HostHarnessConfig) -> ExternalRecordSource:
     if harness not in ("claude_code", "codex", "antigravity"):
         raise ValueError(f"Unsupported external record harness: {harness}")
     return ExternalRecordSource(harness, config.provider_home, config.workspace)
+
+
+def stage_claude_fork_transcript(
+    provider_home: Path, source_workspace: Path, child_workspace: Path, fork_from: str
+) -> None:
+    """Copy a Claude Code transcript into the child project directory without touching source.
+
+    Idempotent when a staged non-symlink file already exists so a turn-boundary snapshot taken at
+    fork time is not overwritten by later turns on the source agent.
+    """
+    src = project_record_path(provider_home, source_workspace, fork_from)
+    dst = project_record_path(provider_home, child_workspace, fork_from)
+    if src == dst:
+        raise HarnessConfigurationError("Claude Code fork workspace matches source workspace")
+    if dst.is_file() and not dst.is_symlink():
+        return
+    if not src.is_file():
+        raise HarnessConfigurationError(f"Claude Code fork source transcript not found: {src}")
+    dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=dst.parent, prefix=".fork-", suffix=".jsonl")
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        _ = shutil.copyfile(src, tmp)
+        tmp.chmod(0o600)
+        _ = tmp.replace(dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def remove_claude_fork_stage(
+    provider_home: Path, source_workspace: Path, child_workspace: Path, fork_from: str
+) -> None:
+    src = project_record_path(provider_home, source_workspace, fork_from)
+    staged = project_record_path(provider_home, child_workspace, fork_from)
+    if staged != src:
+        staged.unlink(missing_ok=True)
+
+
+def _stage_claude_fork_transcript(config: HostHarnessConfig, fork_from: str) -> None:
+    source_workspace = config.fork_source_workspace
+    if source_workspace is None:
+        raise HarnessConfigurationError("Claude Code fork is missing source_workspace")
+    stage_claude_fork_transcript(
+        config.provider_home, source_workspace, config.workspace, fork_from
+    )
+
+
+def _cleanup_claude_fork_stage(config: HostHarnessConfig) -> None:
+    if config.harness is not Harness.CLAUDE_CODE:
+        return
+    fork_from, source_workspace = config.fork_from_session_id, config.fork_source_workspace
+    if fork_from is None or source_workspace is None:
+        return
+    remove_claude_fork_stage(config.provider_home, source_workspace, config.workspace, fork_from)

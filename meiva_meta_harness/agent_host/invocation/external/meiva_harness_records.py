@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from pathlib import Path
 
+from base.api_contracts.harness import ForkThreadRequest, ForkThreadResult
 from base.api_contracts.harness.arp.jsonl import RecordBatch, RecordRequest
 from meiva.sdk_surface.harness_cli import request_harness
 
@@ -15,3 +16,13 @@ def read_records(
     )
     batch.check_request(request)
     return batch
+
+
+def fork_thread(
+    executable: Path, environment: Mapping[str, str], request: ForkThreadRequest
+) -> ForkThreadResult:
+    result = request_harness(
+        executable, environment, request, ForkThreadResult, command="--fork", timeout=30
+    )
+    result.check_request(request)
+    return result

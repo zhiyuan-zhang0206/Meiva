@@ -51,11 +51,12 @@ class AgentCallReply(_Wire):
 class RemoteSpawnCall(_Wire):
     nonce: Token
     prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
-    label: RequiredLabel
+    label: RequiredLabel | None = None
     harness: Harness | None = None
-    model: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
+    model: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")] | None = None
     reasoning_effort: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     display_to_user: bool = False
+    fork_from: UUID7 | None = None
 
 
 class RemoteSpawnReply(_Wire):

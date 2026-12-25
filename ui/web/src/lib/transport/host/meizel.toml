@@ -17,7 +17,7 @@ exports = ["api.ts", "host-files.ts", "live-list.ts", "live-wire.ts", "live.ts",
 "status.ts" = ["wire-validators-generated.d.cts"]
 "schedules.ts" = ["wire-validators-generated.d.cts"]
 "tests" = ["live.ts", "live-stream.ts", "live-wire.ts", "wire-validators-generated.d.cts"]
-"web-wire.test.ts" = ["tests", "host-files.ts", "live-question-wire.ts", "live-stream.ts", "live-wire.ts", "live.ts", "schedules.ts", "status.ts", "view-wire.ts"]
+"web-wire.test.ts" = ["tests", "host-files.ts", "live-question-wire.ts", "live-stream.ts", "live-wire.ts", "live.ts", "schedules.ts", "status.ts", "view-wire.ts", "wire-validators-generated.d.cts"]
 
 [purity]
 "inbox-wire.ts" = "strict"

@@ -60,6 +60,7 @@ const CLOSED_VALIDATORS = new Set([
   "validateHostFileQuote",
   "validateQuestionSubmission",
   "validateLabelSubmission",
+  "validateForkSubmission",
   "validateCreateAgentSubmission",
 ]);
 

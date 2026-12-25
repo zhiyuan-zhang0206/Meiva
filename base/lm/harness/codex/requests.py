@@ -46,7 +46,11 @@ def initialize_request() -> tuple[str, JsonObject]:
 # `thread/resume` otherwise resets the thread's execution policy to `read-only` with restricted
 # network and strips inherited environment variables. `model` is omitted rather than sent empty: an unset model means the account's default, not a request for
 # no model.
-def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, JsonObject]:
+def open_thread_request(
+    resume: str | None, config: CodexConfig, *, fork_from: str | None = None
+) -> tuple[str, JsonObject]:
+    if resume is not None and fork_from is not None:
+        raise ValueError("cannot set both resume and fork_from")
     overrides: JsonObject = {"shell_environment_policy": {"inherit": "all"}}
     for server in config.mcp_servers:
         overrides[f"mcp_servers.{server.name}"] = {
@@ -66,6 +70,8 @@ def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, J
         params["serviceTier"] = config.service_tier.strip()
     if config.developer_instructions is not None:
         params["developerInstructions"] = config.developer_instructions
+    if fork_from:
+        return ("thread/fork", {"threadId": fork_from, **params})
     if resume:
         return ("thread/resume", {"threadId": resume, **params})
     return ("thread/start", params)

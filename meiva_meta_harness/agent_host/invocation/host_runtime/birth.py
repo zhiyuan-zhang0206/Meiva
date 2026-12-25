@@ -36,6 +36,7 @@ from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from .config import (
     AgentConfig,
     ChatBirthConfig,
+    ForkOrigin,
     MeivaHarnessProfile,
     NodeConfig,
     StrictJSON,
@@ -163,6 +164,7 @@ def _managed_entry(
     label: str | None,
     display_to_user: bool,
     runner: Runner,
+    fork_origin: ForkOrigin | None = None,
 ) -> AgentConfig:
     return AgentConfig(
         agent=agent,
@@ -178,6 +180,7 @@ def _managed_entry(
         reasoning_effort=(
             profile.reasoning_effort if reasoning_effort is None else reasoning_effort
         ),
+        fork_origin=fork_origin,
     )
 
 
@@ -298,7 +301,7 @@ class ManagedBirthService:
 
     def resolve_host(self, target: str | None) -> str:
         return resolve_target_machine(
-            target, local_node=self._state.config.node, peer_nodes=self._peer_nodes
+            target, local_node=self._state.config.node, other_hosts=self._peer_nodes
         )
 
     def _is_authorized_parent(self, parent: UUID) -> bool:
@@ -376,14 +379,16 @@ class ManagedBirthService:
         label: str | None,
         display_to_user: bool,
         runner: Runner = Runner.HOST,
+        fork_origin: ForkOrigin | None = None,
+        agent: UUID | None = None,
     ) -> PreparedBirth:
         _ = require_executable(profile.executable)
-        agent = parse_agent_uuid(self._allocate())
+        agent_id = parse_agent_uuid(self._allocate() if agent is None else agent)
         workspace_root = self._state.open_root(profile.workspace_root)
-        workspace = _create_workspace(workspace_root, agent, managed=True)
+        workspace = _create_workspace(workspace_root, agent_id, managed=True)
         try:
             entry = _managed_entry(
-                agent=agent,
+                agent=agent_id,
                 workspace=workspace,
                 profile=profile,
                 model=model,
@@ -392,11 +397,61 @@ class ManagedBirthService:
                 label=label,
                 display_to_user=display_to_user,
                 runner=runner,
+                fork_origin=fork_origin,
             )
         except BaseException:
             _discard_birth_workspace(workspace)
             raise
-        return PreparedBirth(agent, workspace, entry)
+        return PreparedBirth(agent_id, workspace, entry)
+
+    def allocate_agent(self) -> UUID:
+        return parse_agent_uuid(self._allocate())
+
+    async def create_fork_agent(
+        self,
+        *,
+        agent: UUID,
+        harness: Harness,
+        model: str,
+        reasoning_effort: str | None,
+        parent: UUID | None,
+        label: str | None,
+        display_to_user: bool,
+        fork_origin: ForkOrigin,
+        prepare_state: Callable[[AgentConfig], None] | None = None,
+        cleanup_state: Callable[[AgentConfig], None] | None = None,
+        after_register: Callable[[AgentConfig, int | None], None] | None = None,
+    ) -> tuple[AgentConfig, int | None]:
+        choices = self._require_active_profiles()
+        profile = select_birth_profile(choices, harness, node=self._state.config.node)
+
+        async def commit() -> tuple[AgentConfig, int | None]:
+            prepared = await asyncio.to_thread(
+                self._prepare_entry,
+                profile=profile,
+                parent=parent,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                label=label,
+                display_to_user=display_to_user,
+                fork_origin=fork_origin,
+                agent=agent,
+            )
+            state_created = False
+            try:
+                if prepare_state is not None:
+                    await asyncio.to_thread(prepare_state, prepared.entry)
+                    state_created = True
+                entry, alias = await self._commit_prepared_birth(lambda: prepared)
+            except BaseException:
+                if state_created and cleanup_state is not None:
+                    await asyncio.to_thread(cleanup_state, prepared.entry)
+                raise
+            if after_register is not None:
+                await asyncio.to_thread(after_register, entry, alias)
+            return entry, alias
+
+        return await self._run_serialized_birth(commit)
 
     def _prepare_child(self, parent: UUID, request: SpawnAgent, *, remote: bool) -> PreparedBirth:
         profile = self._select_profile(parent, request, remote=remote)
@@ -487,6 +542,8 @@ class ManagedBirthService:
         *,
         remote: bool,
     ) -> tuple[AgentConfig, int | None]:
+        if request.model is None:
+            raise ValueError("Child birth requires model")
         profile = await asyncio.to_thread(self._select_profile, parent, request, remote=remote)
         model, effort = await self._checked_model(
             profile.harness, request.model, request.reasoning_effort
@@ -591,6 +648,8 @@ def _require_spawn_text(request: SpawnAgent) -> None:
     # The prompt becomes a message only after the birth, which is too late to refuse it.
     if request.prompt is not None:
         InboundRequest.require_content(request.prompt)
+    if request.model is None or request.label is None:
+        raise ValueError("Child birth requires model and label")
     if not request.model.strip() or not request.label.strip():
         raise ValueError("Child birth has invalid model or label")
 

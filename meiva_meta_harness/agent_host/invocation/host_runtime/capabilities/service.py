@@ -76,6 +76,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
 from meiva_meta_harness.agent_host.invocation.hosted.rows import RegisteredAgent, read_registered
 from meiva_meta_harness.domain.inbox.host_write import (
+    InboundRequest,
     NotCurrentHostError,
     OperationKey,
     PrincipalNotAuthorizedError,
@@ -543,12 +544,111 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self, request: SpawnAgentQuery, caller: ExternalCaller
     ) -> SpawnAgentResult: ...
 
+    @staticmethod
+    def _resolve_fork_spawner(caller: AgentCaller | ExternalCaller) -> UUID:
+        if isinstance(caller, AgentCaller):
+            return caller.agent
+        if caller.caller is None:
+            raise PermissionError("An external fork requires a verified caller")
+        return UUID(caller.caller)
+
+    async def _fork_agent_request(
+        self,
+        *,
+        fork_from: int | str | UUID,
+        label: str | None,
+        prompt: str | None,
+        machine: str | None,
+        harness: Harness | None,
+        model: str | None,
+        reasoning_effort: str | None,
+        display_to_user: bool,
+        caller: AgentCaller | ExternalCaller,
+    ) -> tuple[UUID, int | None, Harness, str, str]:
+        births = self._peer.births
+        if births is None:
+            raise PrincipalNotAuthorizedError("Managed birth is not configured on this host")
+        source_agent, peer, _unavailable = await self._find(fork_from)
+        source_host = self._local_node if peer is None else peer.node
+        if machine is not None:
+            requested_host = await asyncio.to_thread(births.resolve_host, machine)
+            if requested_host != source_host:
+                raise ValueError(
+                    f"Fork must run on the source agent's host {source_host!r}, not {requested_host!r}"
+                )
+        spawner = self._resolve_fork_spawner(caller)
+        if peer is None:
+            fork_agent = self._peer.fork_agent
+            if fork_agent is None:
+                raise RuntimeError("Agent fork is not configured on this host")
+            child, alias, used_harness, used_model = await fork_agent(
+                source_agent=source_agent,
+                label=label,
+                prompt=prompt,
+                machine=source_host,
+                harness=harness,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                display_to_user=display_to_user,
+                parent=spawner,
+                prompt_kind=InboxKind.PEER,
+                prompt_principal=f"agent:{spawner}",
+            )
+            return child, alias, used_harness, used_model, self._local_node
+        if prompt is not None:
+            InboundRequest.require_content(prompt)
+        forwarded = SpawnAgent(
+            prompt=prompt,
+            label=label,
+            harness=harness,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            machine=source_host,
+            display_to_user=display_to_user,
+            fork_from=source_agent,
+        )
+        return await self._forward_remote_fork(
+            spawner, source_host, peer, harness, model, forwarded, caller
+        )
+
+    async def _forward_remote_fork(
+        self,
+        spawner: UUID,
+        source_host: str,
+        peer: RosterAgent,
+        harness: Harness | None,
+        model: str | None,
+        forwarded: SpawnAgent,
+        caller: AgentCaller | ExternalCaller,
+    ) -> tuple[UUID, int | None, Harness, str, str]:
+        calls = self._peer.calls
+        if calls is None:
+            raise NotCurrentHostError("Remote fork requires peer agent calls on this host")
+        if isinstance(caller, AgentCaller):
+            child, alias = await calls.spawn_remote(spawner, source_host, forwarded)
+        else:
+            child, alias = await calls.spawn_remote_external(spawner, source_host, forwarded)
+        return child, alias, harness or Harness(peer.harness), model or "inherited", source_host
+
     async def spawn_agent(
         self, request: SpawnAgent | SpawnAgentQuery, caller: AgentCaller | ExternalCaller
     ) -> tuple[UUID, int | None] | SpawnAgentResult:
         if isinstance(caller, AgentCaller):
             if not isinstance(request, SpawnAgent):
                 raise TypeError(f"Agent spawn request is not SpawnAgent: {type(request).__name__}")
+            if request.fork_from is not None:
+                child, alias, _, _, _ = await self._fork_agent_request(
+                    fork_from=request.fork_from,
+                    label=request.label,
+                    prompt=request.prompt,
+                    machine=request.machine,
+                    harness=request.harness,
+                    model=request.model,
+                    reasoning_effort=request.reasoning_effort,
+                    display_to_user=request.display_to_user,
+                    caller=caller,
+                )
+                return child, alias
             births = self._peer.births
             if births is None:
                 raise PrincipalNotAuthorizedError("Managed birth is not configured on this host")
@@ -570,6 +670,27 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             )
         if caller.caller is None:
             raise PermissionError("An external spawn requires a verified caller")
+        if request.fork_from is not None:
+            child, alias, used_harness, used_model, host = await self._fork_agent_request(
+                fork_from=request.fork_from,
+                label=request.label,
+                prompt=request.prompt,
+                machine=request.machine,
+                harness=request.harness,
+                model=request.model,
+                reasoning_effort=request.reasoning_effort,
+                display_to_user=request.display_to_user,
+                caller=caller,
+            )
+            return SpawnAgentResult.model_validate(
+                {
+                    "alias": alias,
+                    "uuid": str(child),
+                    "harness": used_harness,
+                    "model": used_model,
+                    "machine": host,
+                }
+            )
         births = self._peer.births
         if births is None:
             raise RuntimeError("Agent spawning is not configured on this host")

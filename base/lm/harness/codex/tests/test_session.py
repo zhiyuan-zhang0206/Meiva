@@ -23,7 +23,11 @@ from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     TurnStarted,
 )
+from base.lm.harness.base_session import SessionBinding
+from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError, RequestParams
+from base.lm.harness.codex.requests import open_thread_request
+from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start
 from base.lm.harness.delivery.tests.sent import send, send_nowait
@@ -643,3 +647,83 @@ async def test_0180_notifications_and_elicitation_and_service_tier(tmp_path: Pat
     finally:
         logger.remove(handler_id)
         await harness.stop()
+
+
+class _ForkClock:
+    def now(self) -> datetime:
+        return datetime(2026, 12, 25, tzinfo=UTC)
+
+    def monotonic(self) -> float:
+        return 1.0
+
+    async def asleep(self, seconds: float) -> None:
+        _ = seconds
+        await asyncio.sleep(0)
+
+
+def test_open_thread_request_builds_thread_fork_payload(tmp_path: Path) -> None:
+    config = CodexConfig(cwd=tmp_path, model="gpt-6.2-sol")
+    method, params = open_thread_request(None, config, fork_from="thread-source")
+    assert method == "thread/fork"
+    assert params["threadId"] == "thread-source"
+    assert params["cwd"] == str(tmp_path)
+    assert params["model"] == "gpt-6.2-sol"
+    with pytest.raises(ValueError, match="cannot set both resume and fork_from"):
+        _ = open_thread_request("thread-a", config, fork_from="thread-b")
+
+
+def test_codex_session_forks_into_distinct_thread(tmp_path: Path) -> None:
+    async def run() -> None:
+        transport = FakeAppServer(fork_thread_id="thread-child")
+        session = CodexSession(
+            CodexConfig(cwd=tmp_path, model="gpt-6.2-sol"),
+            environ={},
+            binding=SessionBinding(),
+            transport=transport,
+            clock=_ForkClock(),
+        )
+        await session.start(fork_from="thread-source")
+        try:
+            assert session.session_id == "thread-child"
+            fork_calls = transport.params_for("thread/fork")
+            assert len(fork_calls) == 1
+            assert fork_calls[0]["threadId"] == "thread-source"
+            assert not transport.params_for("thread/resume")
+            assert not transport.params_for("thread/start")
+        finally:
+            await session.close()
+
+    asyncio.run(run())
+
+
+def test_codex_session_fork_rejects_same_id_and_missing_rollout(tmp_path: Path) -> None:
+    async def run_same() -> None:
+        transport = FakeAppServer(fork_thread_id="thread-source")
+        session = CodexSession(
+            CodexConfig(cwd=tmp_path),
+            environ={},
+            binding=SessionBinding(),
+            transport=transport,
+            clock=_ForkClock(),
+        )
+        with pytest.raises(RuntimeError, match="distinct child thread id"):
+            await session.start(fork_from="thread-source")
+        await session.close()
+
+    async def run_missing() -> None:
+        transport = FakeAppServer(
+            fork_error=JsonRpcError(-32600, "no rollout found for thread id thread-source")
+        )
+        session = CodexSession(
+            CodexConfig(cwd=tmp_path),
+            environ={},
+            binding=SessionBinding(),
+            transport=transport,
+            clock=_ForkClock(),
+        )
+        with pytest.raises(HarnessConfigurationError, match="cannot fork the thread"):
+            await session.start(fork_from="thread-source")
+        await session.close()
+
+    asyncio.run(run_same())
+    asyncio.run(run_missing())

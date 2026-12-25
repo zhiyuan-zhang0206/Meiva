@@ -283,6 +283,8 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     moving_to: LiveNodeID | None = Field(default=None, exclude_if=_unset)
     # The Agent the user nested this one under, also while that link is on a cycle and ignored.
     nested_under: UUID7 | None = Field(default=None, exclude_if=_unset)
+    # The source Agent this one was forked from, when created by Agent Fork.
+    fork_source_agent: UUID7 | None = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
     def validate_parent(self) -> Self:

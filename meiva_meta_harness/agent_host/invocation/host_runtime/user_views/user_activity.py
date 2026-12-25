@@ -129,6 +129,7 @@ class UserActivity:
     shell_rows: Callable[[UUID], tuple[ShellSessionRow, ...]] | None = None
     birth_labels: Callable[[UUID], str | None] | None = None
     birth_displays: Callable[[UUID], bool] | None = None
+    birth_fork_sources: Callable[[UUID], UUID | None] | None = None
     context_usage: Callable[[UUID], ContextUsage | None] | None = None
     read_attached_in_conn: Callable[[UUID, Connection, Runner], AttachedRunStatus | None] | None = (
         None
@@ -684,6 +685,9 @@ class UserActivity:
             active_shells_count=shell_count,
             moving_to=hosted.moving_to,
             nested_under=self._nested_under(agent, workers),
+            fork_source_agent=(
+                None if self.birth_fork_sources is None else self.birth_fork_sources(agent)
+            ),
         )
 
     def _effective_capabilities(
