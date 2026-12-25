@@ -360,8 +360,8 @@ def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
     assert {create_renames.get(name, name) for name in sdk_create} == mcp_create
     assert CreateScheduleQuery.model_fields["target_agent"].is_required()
     assert not CreateSchedule.model_fields["target"].is_required()
-    sdk_properties = CreateSchedule.model_json_schema()["properties"]
-    mcp_properties = CreateScheduleQuery.model_json_schema()["properties"]
+    sdk_properties = _OBJ.validate_python(CreateSchedule.model_json_schema()["properties"])
+    mcp_properties = _OBJ.validate_python(CreateScheduleQuery.model_json_schema()["properties"])
     for sdk_name in sdk_create - {"target", "run_at", "message"}:
         mcp_name = create_renames.get(sdk_name, sdk_name)
         sdk_field = CreateSchedule.model_fields[sdk_name]

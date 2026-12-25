@@ -37,11 +37,16 @@ from base.host.boundary.untyped import object_of  # noqa: E402
 _SEVERITY_RANK = {"critical": 4, "high": 3, "moderate": 2, "low": 1, "unknown": 0}
 _ACTIONABLE_SEVERITIES = frozenset({"critical", "high", "unknown"})
 
+
+class UrlResponse(Protocol):
+    def read(self, length: int = -1, /) -> bytes: ...
+
+
 # meiva:note
 # A JSON read by URL or API path, handed back as `object` for the caller to narrow.
 Fetch = Callable[[str], object]
 type UrlOpener = Callable[
-    [str | urllib.request.Request, float], AbstractContextManager[HTTPResponse]
+    [str | urllib.request.Request, float], AbstractContextManager[UrlResponse]
 ]
 
 

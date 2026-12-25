@@ -5,8 +5,10 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import TypeGuard
 
-from base.host.boundary.untyped import object_sequence
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_8 import (
     downgrade_host_to_version_8,
     downgrade_to_version_8,
@@ -82,8 +84,18 @@ def _digest(target: str, content: str, payload: str | None) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
 def _rows(conn: sqlite3.Connection, query: str) -> list[tuple[object, ...]]:
-    return [tuple(object_sequence(row)) for row in conn.execute(query).fetchall()]
+    rows = object_of(conn.execute(query).fetchall)
+    assert is_object_list(rows)
+    result: list[tuple[object, ...]] = []
+    for row in rows:
+        assert _is_object_tuple(row)
+        result.append(row)
+    return result
 
 
 def queue_unsent(database: Path, target: str, operation_key: str, content: str) -> None:
