@@ -3,7 +3,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Fragment } from "react";
 
-import { descendantName, flattenDescendants, type DescendantNode } from "@/lib/agents/descendants";
+import { descendantName, type DescendantNode } from "@/lib/agents/descendants";
 import type { AgentUuid } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
@@ -22,20 +22,14 @@ interface RowHandlers {
   readonly onInspect?: (agent: AgentUuid, section: ActivitySection) => void;
 }
 
-/** The descendants of one Agent as a tree, the same rows at every depth. `total` counts every
- *  active descendant; those the Host did not list are summed in a last row. */
-export function DescendantTree({ nodes, total, ...handlers }: RowHandlers & {
+/** The descendants of one Agent as a tree, the same rows at every depth. */
+export function DescendantTree({ nodes, ...handlers }: RowHandlers & {
   nodes: readonly DescendantNode[];
-  total: number;
 }) {
-  const unlisted = total - flattenDescendants(nodes).length;
   return (
     <AgentHoverGroup>
       <ul data-testid="descendant-tree" className="[--agent-row-surface:var(--background)]">
         {nodes.map((node) => <DescendantRow key={node.key} node={node} depth={0} {...handlers} />)}
-        {unlisted > 0 && (
-          <li className="px-2.5 py-1 text-xs text-muted-foreground">{`${unlisted} more`}</li>
-        )}
       </ul>
     </AgentHoverGroup>
   );

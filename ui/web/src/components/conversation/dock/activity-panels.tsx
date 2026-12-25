@@ -163,7 +163,7 @@ export function DescendantsDockPanel({ descendants, total, onSelectAgent, onShow
     <ActivityPanel ref={ref} activity="descendants" count={total}>
       {/* The tree's names and right column line up with the header above. */}
       <div className="px-0.5">
-        <DescendantTree nodes={descendants} total={total} onSelect={onSelectAgent} onInspect={onShowActivity} />
+        <DescendantTree nodes={descendants} onSelect={onSelectAgent} onInspect={onShowActivity} />
       </div>
     </ActivityPanel>
   );

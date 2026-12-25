@@ -224,7 +224,7 @@ The [composer dock](../frontend-state/shared-context/questions.md) shows the act
 tree: **active descendants only**, never idle or off ones
 ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)).
 Agents with a sidebar row of their own nest as the sidebar nests them; each row then lists its hidden
-and harness-internal descendants by `parent_id`, and the last row counts what the Host did not list.
+and harness-internal descendants by `parent_id`.
 UUID identifies a row, and the alias and
 label form its title. Labels truncate on one line.
 On fine pointers, hovering for 400 ms opens the read-only card

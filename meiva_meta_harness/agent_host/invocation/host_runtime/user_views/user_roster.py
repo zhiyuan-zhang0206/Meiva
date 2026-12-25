@@ -25,9 +25,6 @@ _JSON = "application/json"
 type _GraphKey = UUID | tuple[UUID, str]
 type _Harness = Mapping[UUID, Mapping[str, LiveDescendant]]
 
-# How many descendants a roster row lists. The counts cover all of them.
-MAX_LISTED_DESCENDANTS = 64
-
 
 @dataclass(frozen=True, slots=True)
 class AgentRoute:
@@ -256,7 +253,7 @@ class _Forest:
         seen: set[UUID] = {agent}
         # Each is an Agent or a harness descendant, with the Agent that runs or parents it.
         level: list[tuple[UUID, str | None]] = [(agent, None)]
-        while level and len(listed) < MAX_LISTED_DESCENDANTS:
+        while level:
             found: list[tuple[LiveDescendant, tuple[UUID, str | None]]] = []
             for owner, external_id in level:
                 above = external_id or (None if owner == agent else str(owner))
@@ -274,7 +271,7 @@ class _Forest:
             active.sort(key=lambda one: _worker_order(one[0]), reverse=True)
             listed.extend(node for node, _ in active)
             level = [key for _, key in active]
-        return tuple(listed[:MAX_LISTED_DESCENDANTS])
+        return tuple(listed)
 
 
 def _visible_entry(agent: UUID, row: LiveUserAgent, forest: _Forest) -> dict[str, object]:

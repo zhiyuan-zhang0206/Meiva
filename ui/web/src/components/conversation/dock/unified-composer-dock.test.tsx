@@ -165,10 +165,28 @@ describe("UnifiedComposerDock", () => {
     const parent = within(panel).getByRole("button", { name: /#42 · Code reviewer/ }).closest("li")!;
     expect(within(parent).getByText("Observed helper")).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: /Observed helper/ })).toBeNull();
-    expect(within(panel).getByText("1 more")).toBeTruthy();
+    expect(within(panel).queryByText(/\bmore\b/)).toBeNull();
 
     fireEvent.click(within(panel).getByRole("button", { name: /#42 · Code reviewer/ }));
     expect(onSelectAgent).toHaveBeenCalledWith(CHILD_AGENT);
+  });
+
+  it("renders all descendants inside the scrollable panel without an N more footer", () => {
+    const many = Array.from({ length: 16 }, (_, idx) =>
+      makeDescendant({
+        key: `ext:${idx + 1}`,
+        agent: undefined,
+        alias: String(idx + 1),
+        label: `Worker ${idx + 1}`,
+      }),
+    );
+    renderDock({ descendants: many, descendantCount: many.length });
+
+    fireEvent.click(screen.getByTestId("dock-tab-descendants"));
+    const panel = screen.getByTestId("dock-panel-descendants");
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(16);
+    expect(within(panel).getByText("#16 · Worker 16")).toBeTruthy();
+    expect(within(panel).queryByText(/\bmore\b/)).toBeNull();
   });
 
   it("leaves what a descendant started to that descendant's row", () => {

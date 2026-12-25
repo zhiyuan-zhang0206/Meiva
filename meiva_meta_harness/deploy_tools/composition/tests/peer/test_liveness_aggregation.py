@@ -537,3 +537,44 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
     subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
     assert sorted(str(s.get("label")) for s in subagents) == ["Active harness", "Active worker"]
     assert row["active_descendants_count"] == 2
+
+
+def test_visible_roster_lists_all_active_descendants_without_cap() -> None:
+    from base.api_contracts.conversation.live_chat import WorkerObservation
+
+    count = 70
+    observations = tuple(
+        WorkerObservation(
+            parent=_ROOT_211,
+            worker=LiveDescendant(
+                source="harness",
+                external_id=f"sub-{i}",
+                label=f"Subagent {i}",
+                status="running",
+                harness=Harness.CODEX,
+                node="mini",
+                working=True,
+                active=True,
+                liveness="working",
+            ),
+        )
+        for i in range(count)
+    )
+    entries = {
+        _ROOT_211: LiveUserAgent(
+            agent=_ROOT_211,
+            alias="211",
+            status="idling",
+            harness=Harness.CODEX,
+            node="mini",
+            working=False,
+            active=True,
+            liveness="active",
+            capabilities=LiveOperations(stop=True),
+            worker_observations=observations,
+        )
+    }
+    (row,) = visible_roster(entries, ())
+    listed = TypeAdapter(list[dict[str, object]]).validate_python(row["descendants"])
+    assert row["active_descendants_count"] == count
+    assert len(listed) == count

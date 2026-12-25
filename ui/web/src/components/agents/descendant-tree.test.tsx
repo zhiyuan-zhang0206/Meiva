@@ -28,7 +28,7 @@ const HELPER: DescendantNode = {
 };
 
 function openCard(node: DescendantNode): HTMLElement {
-  renderWithProviders(<DescendantTree nodes={[node]} total={1} />, { wallNow: () => 0 });
+  renderWithProviders(<DescendantTree nodes={[node]} />, { wallNow: () => 0 });
   fireEvent.mouseEnter(screen.getByText("Observed helper"));
   act(() => {
     vi.runOnlyPendingTimers();
