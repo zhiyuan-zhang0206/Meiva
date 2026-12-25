@@ -54,12 +54,14 @@ export interface ActivityCounts {
 }
 
 // meiva:note
-// Every activity icon sits in the same 20px cell, so a row's trailing icons line up on one grid
-// down the sidebar whatever mix of icons each row shows. A descendant count
-// is a corner badge inside its cell (backed by the row's own background so it reads over the
-// icon's stroke) and never widens the cell.
+// Every activity slot uses the same cell size (20px, 24px on coarse pointers), whether it is
+// a button, a non-interactive icon, or an empty spacer holding a column. The three sections
+// stay in fixed columns [shells, descendants, schedules] from the first shown icon through
+// schedules, so matching icons line up vertically across rows without reserving empty columns
+// left of a row's first icon. A descendant count is a corner badge inside its cell (backed by
+// the row's own background so it reads over the icon's stroke) and never widens the cell.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-const CELL_CLASS = "relative grid size-5 shrink-0 place-items-center";
+const CELL_CLASS = "relative grid size-5 shrink-0 place-items-center pointer-coarse:size-6";
 
 function ActivityIcon({ Icon, count, showCount }: { Icon: typeof Clock; count: number; showCount: boolean }) {
   return (
@@ -144,7 +146,7 @@ function ScheduleActivityButton({
             dismissHover();
             onInspect();
           }}
-          className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring pointer-coarse:size-6`}
+          className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring`}
         >
           <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
         </button>
@@ -159,10 +161,17 @@ export function RowActivity({ agent, schedules, onInspect }: {
   schedules?: readonly LiveSchedule[];
   onInspect?: (section: ActivitySection) => void;
 }) {
-  return Object.values(AGENT_ACTIVITIES).map(({ section, field, label, flagLabel, Icon, showCount }) => {
-    const count = agent[field] ?? 0;
-    const hasUncounted = count <= 0 && flagLabel !== null && activityFlag(agent, section);
-    if (count <= 0 && !hasUncounted) return null;
+  const entries = Object.values(AGENT_ACTIVITIES).map((activity) => {
+    const count = agent[activity.field] ?? 0;
+    const hasUncounted = count <= 0 && activity.flagLabel !== null && activityFlag(agent, activity.section);
+    return { activity, count, shown: count > 0 || hasUncounted };
+  });
+  const first = entries.findIndex((entry) => entry.shown);
+  if (first === -1) return null;
+  return entries.slice(first).map(({ activity: { section, label, flagLabel, Icon, showCount }, count, shown }) => {
+    if (!shown) {
+      return <span key={section} aria-hidden className={CELL_CLASS} />;
+    }
     const description = count > 0 ? label(count) : flagLabel ?? label(count);
     if (!onInspect) {
       return (
@@ -194,7 +203,7 @@ export function RowActivity({ agent, schedules, onInspect }: {
         aria-label={description}
         title={description}
         onClick={() => onInspect(section)}
-        className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring pointer-coarse:size-6`}
+        className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring`}
       >
         <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
       </button>
