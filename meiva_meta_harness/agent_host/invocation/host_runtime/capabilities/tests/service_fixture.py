@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -190,8 +190,13 @@ class _NoWake:
 def background(
     work: Callable[[UUID], tuple[BackgroundItem, ...]] = lambda _agent: (),
 ) -> LiveScheduleWork:
-    async def read(agent: UUID) -> tuple[BackgroundItem, ...]:
-        return work(agent)
+    async def read(agents: Sequence[UUID]) -> Mapping[UUID, tuple[BackgroundItem, ...]]:
+        found: dict[UUID, tuple[BackgroundItem, ...]] = {}
+        for agent in agents:
+            items = work(agent)
+            if items:
+                found[agent] = items
+        return found
 
     return read
 

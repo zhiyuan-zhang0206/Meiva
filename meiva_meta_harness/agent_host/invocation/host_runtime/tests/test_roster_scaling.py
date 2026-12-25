@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -12,6 +13,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import SetChatVisibility
+from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import AllocateShellSession
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
@@ -71,8 +73,8 @@ async def _unused_apply(*_args: object) -> tuple[int, bytes, str]:
     raise AssertionError("roster reads must stay read-only")
 
 
-async def _no_schedule(_agent: UUID) -> tuple[()]:
-    return ()
+async def _no_schedule(_agents: Sequence[UUID]) -> dict[UUID, tuple[()]]:
+    return {}
 
 
 def _agent_cfg(
@@ -477,3 +479,78 @@ def test_read_roster_registry_decodes_fields_and_rejects_malformed_row(tmp_path:
         pytest.raises(ValueError, match="malformed"),
     ):
         _ = read_roster_registry(conn)
+
+
+async def test_skipped_hidden_worker_with_batched_schedule_work_hydrates_ancestors(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    configs = (
+        _agent_cfg(home, _ROOT, label="root", display_to_user=True),
+        _agent_cfg(home, _HIDDEN_IDLE_1, label="mid-1", display_to_user=False, parent=_ROOT),
+        _agent_cfg(
+            home, _HIDDEN_IDLE_2, label="mid-2", display_to_user=False, parent=_HIDDEN_IDLE_1
+        ),
+        _agent_cfg(
+            home, _HIDDEN_ACTIVE, label="leaf-sched", display_to_user=False, parent=_HIDDEN_IDLE_2
+        ),
+        _agent_cfg(home, _HIDDEN_IDLE_LEAF, label="leaf-idle", display_to_user=False, parent=_ROOT),
+    )
+    registry, writes, shells, _clock, _, _, _, agents = _setup_host(
+        tmp_path,
+        configs,
+        aliases={_ROOT: 1, _HIDDEN_IDLE_1: 11, _HIDDEN_IDLE_2: 12, _HIDDEN_ACTIVE: 13},
+    )
+    calls: list[tuple[UUID, ...]] = []
+
+    async def batched_schedule(
+        batch: Sequence[UUID],
+    ) -> Mapping[UUID, tuple[BackgroundItem, ...]]:
+        calls.append(tuple(batch))
+        if _HIDDEN_ACTIVE not in batch:
+            return {}
+        return {
+            _HIDDEN_ACTIVE: (
+                BackgroundItem(
+                    BackgroundKind.SCHEDULE,
+                    "Wake check",
+                    item_id="sched-1",
+                    until=(_BASE_TIME + timedelta(minutes=5)).timestamp(),
+                ),
+            )
+        }
+
+    workers = user_worker_identities(registry, agents, lambda _entry: "model-x")
+    activity = UserActivity(
+        writes=writes,
+        agents=agents,
+        alias_for={_ROOT: 1, _HIDDEN_IDLE_1: 11, _HIDDEN_IDLE_2: 12, _HIDDEN_ACTIVE: 13}.get,
+        schedule_work=batched_schedule,
+        models={},
+        workers=workers,
+        shell_counts=shells.active_counts,
+        shell_rows=shells.active_rows,
+        birth_labels=birth_labels(registry.agents),
+        birth_displays=birth_displays(registry.agents),
+        running_turn_id=lambda _agent: None,
+    )
+    api = HostLocalAPI(
+        writes=writes,
+        apply=_unused_apply,
+        local_agents=lambda: tuple(agents),
+        activity=activity.read,
+        activities=activity.read_many,
+        records=activity.records_of,
+        local_children=activity.children,
+        workers=activity.workers,
+        alias_for=activity.alias_for,
+        read_roster_pass=activity.read_roster_pass,
+    )
+    with writes.changes.hear_commits(writes.node.host_db.parent):
+        snap, recs = await api.read_roster()
+    assert len(calls) == 1
+    assert _HIDDEN_ACTIVE in recs
+    assert _HIDDEN_IDLE_1 in recs
+    assert _HIDDEN_IDLE_2 in recs
+    assert _HIDDEN_IDLE_LEAF not in recs
+    _assert_unfocused_tree(roster_rows(None, (snap,)))

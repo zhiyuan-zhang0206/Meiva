@@ -22,7 +22,7 @@ from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_locators import RecordHarness
 from base.daemon.health import RouteHandler
-from base.db.sqlite.schema import SqliteWritePool, ensure_database
+from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS, SqliteWritePool, ensure_database
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
@@ -356,6 +356,11 @@ class HostLocalNode:
     darwin: bool
     timeout_s: float
     commit_gate: AbstractContextManager[object]
+    write_pool_max_connections: int = DEFAULT_POOL_MAX_CONNECTIONS
+
+    def __post_init__(self) -> None:
+        if self.write_pool_max_connections < 1:
+            raise ValueError("write_pool_max_connections must be at least 1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -475,12 +480,7 @@ class HostLocalWrites:
     _agent_locks: AgentLocks = field(
         default_factory=AgentLocks, init=False, repr=False, compare=False
     )
-    _agent_write_pool: SqliteWritePool = field(
-        default_factory=lambda: SqliteWritePool(AGENT_DB, max_connections=128),
-        init=False,
-        repr=False,
-        compare=False,
-    )
+    _agent_write_pool: SqliteWritePool = field(init=False, repr=False, compare=False)
     _flags_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
     _flags_state: list[bool] = field(
         default_factory=lambda: [False], init=False, repr=False, compare=False
@@ -494,6 +494,11 @@ class HostLocalWrites:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "paused", WatchedSet(self.changes.mark, self.paused))
+        object.__setattr__(
+            self,
+            "_agent_write_pool",
+            SqliteWritePool(AGENT_DB, max_connections=self.node.write_pool_max_connections),
+        )
 
     @contextmanager
     def agent_gate(self, agent: UUID) -> Generator[None]:
@@ -934,6 +939,11 @@ class HostLocalBoot:
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
     bind_routes: Callable[[HostLocalWrites], Mapping[tuple[str, str], RouteHandler]]
+    write_pool_max_connections: int = DEFAULT_POOL_MAX_CONNECTIONS
+
+    def __post_init__(self) -> None:
+        if self.write_pool_max_connections < 1:
+            raise ValueError("write_pool_max_connections must be at least 1")
 
     def open_writer(
         self, instance: HeldInstanceLock, *, local_node: str, darwin: bool
@@ -953,6 +963,7 @@ class HostLocalBoot:
             darwin=darwin,
             timeout_s=self.timeout_s,
             commit_gate=CommitGate(),
+            write_pool_max_connections=self.write_pool_max_connections,
         )
         return HostLocalWrites(node, self.admit_inbound, self.waker)
 

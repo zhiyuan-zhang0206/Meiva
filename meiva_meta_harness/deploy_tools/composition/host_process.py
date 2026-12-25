@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -261,14 +261,15 @@ def _combined_schedule_work(
     delivery_service: DeliveryService,
     clients: PreparedClients,
     now_epoch: Callable[[], float],
-) -> Callable[[UUID], Awaitable[tuple[BackgroundItem, ...]]]:
-    async def schedule_work(agent: UUID) -> tuple[BackgroundItem, ...]:
-        managed = delivery_service.schedule_work(agent)
-        if agent not in clients.signals.bridge_agents:
-            return managed
+) -> Callable[[Sequence[UUID]], Awaitable[dict[UUID, tuple[BackgroundItem, ...]]]]:
+    async def schedule_work(agents: Sequence[UUID]) -> dict[UUID, tuple[BackgroundItem, ...]]:
         now = now_epoch()
-        attached = await asyncio.to_thread(clients.status.background_work, agent)
-        return (*managed, *(item for item in attached if item.pending_at(now)))
+        found = delivery_service.schedule_work_batch(agents, now=now)
+        bridge = [a for a in agents if a in clients.signals.bridge_agents]
+        if bridge:
+            extra = await asyncio.to_thread(clients.status.background_work_batch, bridge, now=now)
+            found.update({a: (*found.get(a, ()), *items) for a, items in extra.items()})
+        return found
 
     return schedule_work
 

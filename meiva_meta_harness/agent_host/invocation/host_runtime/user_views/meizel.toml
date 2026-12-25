@@ -6,5 +6,5 @@ exports = ["agent_call_contracts.py", "agent_calls.py", "agent_directory.py", "a
 "agent_record.py" = ["agent_label.py", "chat_view.py"]
 "conversation.py" = ["agent_directory.py", "live_chat.py"]
 "host_status.py" = ["status_contracts.py"]
-"user_activity.py" = ["agent_record.py", "chat_view.py", "roster_filter.py"]
+"user_activity.py" = ["agent_record.py", "chat_view.py", "harness_projection.py", "roster_filter.py"]
 "user_roster.py" = ["contracts.py"]

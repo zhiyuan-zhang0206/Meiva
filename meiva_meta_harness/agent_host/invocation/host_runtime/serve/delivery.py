@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC
@@ -376,6 +376,23 @@ class DeliveryService(SessionEvents):
         if state is None or state.session is None:
             return ()
         return state.session.background_work().pending_at(self.now().timestamp()).items
+
+    def schedule_work_batch(
+        self, agents: Sequence[UUID], *, now: float | None = None
+    ) -> dict[UUID, tuple[BackgroundItem, ...]]:
+        """Non-empty pending background work for those of `agents` with a resident session."""
+        if not agents or not self._agents:
+            return {}
+        timestamp = self.now().timestamp() if now is None else now
+        found: dict[UUID, tuple[BackgroundItem, ...]] = {}
+        for agent in agents:
+            state = self._agents.get(agent)
+            if state is None or state.session is None:
+                continue
+            items = state.session.background_work().pending_at(timestamp).items
+            if items:
+                found[agent] = items
+        return found
 
     async def _close(
         self,

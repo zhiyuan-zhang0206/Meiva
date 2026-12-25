@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import Protocol
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import LiveDescendant
+from base.api_contracts.conversation.live_chat import LiveDescendant, WorkerObservation
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, RosterFlags, Runner
+
+
+class RosterWorkerMeta(Protocol):
+    @property
+    def above(self) -> tuple[UUID, ...]: ...
+
+    @property
+    def born_displayed(self) -> bool: ...
 
 
 def not_focused(_agent: UUID) -> bool:
@@ -16,17 +26,17 @@ def not_focused(_agent: UUID) -> bool:
 
 def add_hidden_ancestors(
     selected: set[UUID],
-    workers_map: Mapping[UUID, tuple[UUID, ...]],
-    born_displayed: Mapping[UUID, bool],
+    workers_map: Mapping[UUID, RosterWorkerMeta],
     available: Mapping[UUID, object],
 ) -> None:
     """Include hidden intermediate ancestors linking every selected hidden Agent upward."""
     pending = list(selected)
     while pending:
         current = pending.pop()
-        if born_displayed.get(current, True):
+        meta = workers_map.get(current)
+        if meta is None or meta.born_displayed:
             continue
-        for above in workers_map.get(current, ()):
+        for above in meta.above:
             if above in available and above not in selected:
                 selected.add(above)
                 pending.append(above)
@@ -59,8 +69,7 @@ def needs_cold_record(
 def select_cold_candidates(
     agents_seq: Sequence[UUID],
     *,
-    above_map: Mapping[UUID, tuple[UUID, ...]],
-    born_displayed: Mapping[UUID, bool],
+    workers: Mapping[UUID, RosterWorkerMeta],
     local_harnesses: Mapping[UUID, Harness],
     hosted: Mapping[UUID, Hosted],
     roster_flags: Mapping[UUID, RosterFlags],
@@ -77,7 +86,7 @@ def select_cold_candidates(
         for agent, version in zip(agents_seq, versions, strict=True)
         if needs_cold_record(
             agent,
-            is_born_hidden=not born_displayed.get(agent, True),
+            is_born_hidden=(meta := workers.get(agent)) is not None and not meta.born_displayed,
             hosted=hosted,
             roster_flags=roster_flags,
             shells=shells,
@@ -88,7 +97,7 @@ def select_cold_candidates(
             keep_hidden=keep_hidden,
         )
     }
-    add_hidden_ancestors(wanted, above_map, born_displayed, hosted)
+    add_hidden_ancestors(wanted, workers, hosted)
     selected = [agent for agent in agents_seq if agent in wanted]
     skipped_host = [
         agent
@@ -172,4 +181,95 @@ def prune_idle_workers(
             for owner, items in active_harness.items()
             if owner in keep or owner not in below
         },
+    )
+
+
+def active_worker_entries[W: RosterWorkerMeta](
+    workers_map: Mapping[UUID, W],
+    records: Mapping[UUID, object],
+    local_set: set[UUID],
+) -> list[tuple[UUID, W]]:
+    """Keep only workers with records or absent from `local_set`, skipping idle hidden HOST rows."""
+    return [
+        (agent, identity)
+        for agent, identity in workers_map.items()
+        if agent in records or agent not in local_set
+    ]
+
+
+def missing_external_records(
+    below_listed: Mapping[UUID, object],
+    remote_identities: Mapping[UUID, object],
+    records: Mapping[UUID, object],
+    local_set: set[UUID],
+) -> tuple[UUID, ...]:
+    return tuple(
+        dict.fromkeys(
+            agent
+            for agent in (*below_listed, *remote_identities)
+            if agent not in records and agent not in local_set
+        )
+    )
+
+
+def children_index_from[W: RosterWorkerMeta](
+    entries: Sequence[tuple[UUID, W]], *, include_visible: bool
+) -> Mapping[UUID, Mapping[UUID, W]]:
+    children: defaultdict[UUID, dict[UUID, W]] = defaultdict(dict)
+    for agent, identity in entries:
+        if include_visible or not identity.born_displayed:
+            for above in identity.above:
+                children[above][agent] = identity
+    return children
+
+
+def workers_below[W: RosterWorkerMeta](
+    roots: tuple[UUID, ...], children: Mapping[UUID, Mapping[UUID, W]]
+) -> dict[UUID, W]:
+    found: dict[UUID, W] = {}
+    visited = set(roots)
+    pending = list(roots)
+    while pending:
+        for agent, identity in children.get(pending.pop(), {}).items():
+            if agent not in visited:
+                found[agent] = identity
+                visited.add(agent)
+                pending.append(agent)
+    return found
+
+
+def workers_from[W: RosterWorkerMeta](
+    run: Sequence[UUID],
+    workers_map: Mapping[UUID, W],
+    index: Mapping[UUID, Mapping[UUID, W]],
+    agents: Mapping[UUID, Harness],
+) -> tuple[dict[UUID, dict[UUID, W]], dict[UUID, W]]:
+    workers = {agent: workers_below((agent,), index) for agent in run}
+    below = {
+        one: identity
+        for found in workers.values()
+        for one, identity in found.items()
+        if one in agents
+    }
+    # A worker's own row entry is built from its identity, also when nothing is above it here.
+    below |= {agent: identity for agent in run if (identity := workers_map.get(agent)) is not None}
+    return workers, below
+
+
+def worker_observations(
+    workers: Mapping[UUID, LiveDescendant],
+    harness: Mapping[UUID, tuple[LiveDescendant, ...]],
+    identities: Mapping[UUID, RosterWorkerMeta],
+) -> tuple[WorkerObservation, ...]:
+    """Attach each worker under its birth parent and each harness descendant under its owner."""
+    return (
+        *(
+            WorkerObservation(parent=identities[agent].above[0], worker=worker)
+            for agent, worker in workers.items()
+        ),
+        *(
+            WorkerObservation(parent=agent, worker=below)
+            for agent, listed in harness.items()
+            for below in listed
+        ),
     )

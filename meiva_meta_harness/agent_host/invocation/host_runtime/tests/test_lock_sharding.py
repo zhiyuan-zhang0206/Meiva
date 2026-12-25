@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import os
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Barrier, Event, Thread
+from threading import Barrier, Event, Lock, Thread
 from uuid import UUID
 
 import pytest
@@ -21,6 +24,7 @@ from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_local import (
     AgentLocks,
     CommitGate,
+    HostLocalBoot,
     HostLocalNode,
     HostLocalWrites,
 )
@@ -62,8 +66,36 @@ async def _unused_apply(*_args: object) -> tuple[int, bytes, str]:
     raise AssertionError("read-only test")
 
 
-async def _no_schedule(_agent: UUID) -> tuple[()]:
-    return ()
+async def _no_schedule(_agents: Sequence[UUID]) -> dict[UUID, tuple[()]]:
+    return {}
+
+
+def _open_fd_count_under(root: Path) -> int:
+    prefix = f"{root.resolve()}{os.sep}"
+    proc_fd = Path("/proc/self/fd")
+    if proc_fd.is_dir():
+        count = 0
+        for entry in proc_fd.iterdir():
+            try:
+                target = str(entry.readlink())
+            except OSError:
+                continue
+            if target.startswith(prefix):
+                count += 1
+        return count
+    f_getpath = getattr(fcntl, "F_GETPATH", None)
+    if not isinstance(f_getpath, int):
+        raise TypeError("platform exposes no open-FD path inspection")
+    count = 0
+    for entry in Path("/dev/fd").iterdir():
+        try:
+            raw = fcntl.fcntl(int(entry.name), f_getpath, bytes(1024))
+        except (OSError, ValueError):
+            continue
+        target = raw.split(b"\0", 1)[0].decode("utf-8", errors="surrogateescape")
+        if target.startswith(prefix):
+            count += 1
+    return count
 
 
 def _uid(idx: int) -> UUID:
@@ -395,3 +427,166 @@ async def test_lane_records_orders_same_agent_and_shards_distinct_agents(tmp_pat
 
         _ = await asyncio.gather(*(append_seq(i) for i in range(10)))
         assert order == list(range(10))
+
+
+def test_sqlite_write_pool_max_connections_validation_and_wiring(tmp_path: Path) -> None:
+    for bad in (0, -4):
+        with pytest.raises(ValueError, match="max_connections"):
+            _ = SqliteWritePool(AGENT_DB, max_connections=bad)
+        with pytest.raises(ValueError, match="write_pool_max_connections"):
+            _ = HostLocalNode(
+                tmp_path,
+                tmp_path / "host.db",
+                "cfg",
+                frozenset({"node-a"}),
+                "node-a",
+                False,
+                5.0,
+                CommitGate(),
+                write_pool_max_connections=bad,
+            )
+        with pytest.raises(ValueError, match="write_pool_max_connections"):
+            _ = HostLocalBoot(
+                "cfg",
+                frozenset({"node-a"}),
+                5.0,
+                lambda _p, _a: True,
+                _NoWake(),
+                lambda _w: {},
+                write_pool_max_connections=bad,
+            )
+
+    node = HostLocalNode(
+        tmp_path,
+        tmp_path / "host.db",
+        "cfg",
+        frozenset({"node-a"}),
+        "node-a",
+        False,
+        5.0,
+        CommitGate(),
+        write_pool_max_connections=4,
+    )
+    writes = HostLocalWrites(node, lambda _p, _a: True, _NoWake())
+    with closing(writes):
+        assert writes._agent_write_pool._max_connections == 4
+
+    default_node = HostLocalNode(
+        tmp_path,
+        tmp_path / "host.db",
+        "cfg",
+        frozenset({"node-a"}),
+        "node-a",
+        False,
+        5.0,
+        CommitGate(),
+    )
+    default_writes = HostLocalWrites(default_node, lambda _p, _a: True, _NoWake())
+    with closing(default_writes):
+        assert default_writes._agent_write_pool._max_connections == 128
+
+
+def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_on_close(
+    tmp_path: Path,
+) -> None:
+    pool = SqliteWritePool(AGENT_DB, max_connections=8)
+    dbs = [tmp_path / f"agent-{i}.db" for i in range(40)]
+    for db in dbs:
+        AGENT_DB.ensure(db, darwin=False, timeout_s=5.0)
+
+    peak_live = 0
+    peak_db_fds = 0
+    sample_lock = Lock()
+    start = Barrier(40, timeout=10.0)
+
+    def write_agent(idx: int) -> None:
+        nonlocal peak_live, peak_db_fds
+        db = dbs[idx]
+        _ = start.wait()
+        for seq in range(3):
+            with pool.write(db, darwin=False, timeout_s=5.0) as conn:
+                _ = conn.execute(
+                    "INSERT OR REPLACE INTO user_agent_label (singleton, label) VALUES (1, ?)",
+                    (f"{idx}-{seq}",),
+                )
+                with sample_lock:
+                    live = pool._checked_out + len(pool._idle)
+                    peak_live = max(peak_live, live)
+                    peak_db_fds = max(peak_db_fds, _open_fd_count_under(tmp_path))
+
+    try:
+        with ThreadPoolExecutor(40) as executor:
+            for fut in [executor.submit(write_agent, i) for i in range(40)]:
+                fut.result()
+        assert peak_live <= 8, f"pool exceeded max_connections=8: peak_live={peak_live}"
+        # Each SQLite WAL handle opens up to 3 FDs (.db, -wal, -shm).
+        assert peak_db_fds <= 8 * 3, (
+            f"open DB FDs during 40-agent burst exceeded max_connections=8 bound: {peak_db_fds}"
+        )
+        assert len(pool._idle) == 8
+    finally:
+        pool.close()
+    assert len(pool._idle) == 0
+    assert pool._checked_out == 0
+    assert _open_fd_count_under(tmp_path) == 0
+
+
+def test_host_local_writes_low_pool_limit_has_no_busy_or_fd_leak(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    uids = [_uid(i + 1) for i in range(20)]
+    configs = tuple(
+        AgentConfig(
+            agent=uid,
+            harness=Harness.CODEX,
+            runner=Runner.HOST,
+            workspace=home / "ws",
+            label=f"low-{i}",
+            display_to_user=True,
+            activate=True,
+        )
+        for i, uid in enumerate(uids)
+    )
+    agents_dir = home / "state" / "agents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    registry = HostRegistry(home, darwin=False, now=lambda: _BASE_TIME)
+    registry.seed(source_sha256="e" * 64)
+    registry.load()
+    with registry.write() as conn:
+        for cfg in configs:
+            registry.register_in(conn, cfg)
+            db_path = agents_dir / str(cfg.agent) / "agent.db"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            AGENT_DB.ensure(db_path, darwin=False, timeout_s=5.0)
+    node = HostLocalNode(
+        agents_dir,
+        home / "state" / "host.db",
+        "low-limit",
+        frozenset({"node-a"}),
+        "node-a",
+        False,
+        5.0,
+        CommitGate(),
+        write_pool_max_connections=4,
+    )
+    writes = HostLocalWrites(node, lambda _p, _a: True, _NoWake())
+    try:
+
+        def send(idx: int) -> bool:
+            req = InboundRequest(
+                uids[idx % len(uids)],
+                OriginPrincipal(f"agent:{uids[(idx + 1) % len(uids)]}"),
+                OperationKey(f"low-{idx}"),
+                InboxKind.PEER,
+                f"body-{idx}",
+            )
+            return writes.accept(req).inserted
+
+        with ThreadPoolExecutor(16) as executor:
+            inserted = sum(
+                1 for fut in [executor.submit(send, i) for i in range(80)] if fut.result()
+            )
+        assert inserted == 80
+        assert len(writes._agent_write_pool._idle) == 4
+    finally:
+        writes.close()
+    assert _open_fd_count_under(home) == 0
