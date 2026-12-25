@@ -4,6 +4,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import quote
 
 from .host_workspace import FileMediaQuery, OpenedFile, file_version, passive_content_type
@@ -11,6 +12,24 @@ from .host_workspace import FileMediaQuery, OpenedFile, file_version, passive_co
 # How much of a file is held in memory at a time, per viewer.
 CHUNK_BYTES = 256 << 10
 _ENTITY_TAG = re.compile(r'(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")')
+_HTML_SUFFIXES = frozenset({".html", ".htm"})
+_HTML_PREVIEW_CSP = (
+    "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; "
+    "default-src 'none'; "
+    "script-src 'unsafe-inline' 'unsafe-eval' blob: data:; "
+    "style-src 'unsafe-inline' blob: data:; "
+    "img-src data: blob: http: https:; "
+    "font-src data: http: https:; "
+    "media-src data: blob:; "
+    "connect-src 'none'; "
+    "form-action 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'self'"
+)
+
+
+def _is_html_preview(name: str, query: FileMediaQuery) -> bool:
+    return query.preview and not query.download and Path(name).suffix.lower() in _HTML_SUFFIXES
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,11 +112,14 @@ def _already_has(if_none_match: str | None, etag: str) -> bool:
     return if_none_match.strip() == "*" or etag in _ENTITY_TAG.findall(if_none_match)
 
 
-def _headers(opened: OpenedFile, content_type: str, *, download: bool) -> dict[str, str]:
-    # Only passive types are shown inline: this answer comes from the web UI's own origin.
-    save = download or content_type == "application/octet-stream"
+def _headers(
+    opened: OpenedFile, content_type: str, *, download: bool, html_preview: bool
+) -> dict[str, str]:
+    # Only passive types or sandboxed HTML previews are shown inline: this answer comes from the
+    # web UI's own origin.
+    save = download or (not html_preview and content_type == "application/octet-stream")
     disposition = "attachment" if save else "inline"
-    return {
+    headers = {
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-cache",
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(opened.name, safe='')}",
@@ -105,12 +127,16 @@ def _headers(opened: OpenedFile, content_type: str, *, download: bool) -> dict[s
         "ETag": f'"{opened.version}"',
         "X-Content-Type-Options": "nosniff",
     }
+    if html_preview:
+        headers["Content-Security-Policy"] = _HTML_PREVIEW_CSP
+    return headers
 
 
 def file_stream(opened: OpenedFile, query: FileMediaQuery) -> FileStream:
     """Answer `query` from an open file; its hold must outlive the reading of the answer."""
-    content_type = passive_content_type(opened.name)
-    headers = _headers(opened, content_type, download=query.download)
+    html_preview = _is_html_preview(opened.name, query)
+    content_type = "text/html; charset=utf-8" if html_preview else passive_content_type(opened.name)
+    headers = _headers(opened, content_type, download=query.download, html_preview=html_preview)
     etag = headers["ETag"]
     if _already_has(query.if_none_match, etag):
         return fixed_stream(304, b"", content_type, headers)

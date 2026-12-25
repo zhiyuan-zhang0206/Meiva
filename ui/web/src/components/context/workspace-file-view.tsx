@@ -135,6 +135,8 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const ext =
     data?.extension ?? (fallbackDot >= 0 ? fallbackName.slice(fallbackDot).toLowerCase() : "");
   const isMarkdown = ext === ".md" || ext === ".markdown";
+  const isHtml = ext === ".html" || ext === ".htm";
+  const isRenderedHtml = isHtml && parsedRange === null;
   const isImage = isImageExtension(ext);
   const isSvg = ext.toLowerCase() === ".svg";
   const isVideo = isVideoExtension(ext);
@@ -142,7 +144,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
   // The modification time is part of the address, so a changed file is loaded again.
-  const rawUrl = data && binary
+  const rawUrl = data && (binary || isRenderedHtml)
     ? `${user.workspace.url(requestPath, sourceItemId, via)}&v=${encodeURIComponent(data.modified_at)}`
     : undefined;
   const svg = useSvgImageUrl(rawUrl, isSvg && Boolean(rawUrl), { staleTime: Infinity });
@@ -187,7 +189,21 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
       className={cn(FLEX, MIN_H_0, FLEX_COL, FLEX_1)}
       aria-label={data?.path ?? fallbackName}
     >
-      <ScrollArea className={cn(MIN_H_0, FLEX_1)}>
+      {isRenderedHtml && !isLoading && !error && data && mediaReason === null ? (
+        // meiva:note
+        // HTML files render in a sandboxed iframe over the preview media URL (opaque origin CSP
+        // on the response itself, plus the matching sandbox attribute here). Placed outside
+        // ScrollArea so the embedded page owns its own scrolling at full height.
+        <iframe
+          src={`${rawUrl ?? ""}&preview=1`}
+          title={data.name}
+          data-testid="workspace-html"
+          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+          referrerPolicy="no-referrer"
+          className={cn(FLEX_1, MIN_H_0, "w-full border-0 bg-white")}
+        />
+      ) : (
+        <ScrollArea className={cn(MIN_H_0, FLEX_1)}>
         {isLoading ? (
           <div className={cn("items-center justify-center px-8 py-20", FLEX, FLEX_1)}>
             <Spinner className="size-4" label={LOADING} />
@@ -319,7 +335,8 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
             </Highlight>
           </div>
         )}
-      </ScrollArea>
+        </ScrollArea>
+      )}
     </section>
   );
 }
