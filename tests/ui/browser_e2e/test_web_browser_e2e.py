@@ -1,0 +1,532 @@
+"""Real-Chromium Playwright E2E regression suite against built `ui/web` + real `file_stream()`."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Generator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import cast
+
+import httpx
+import pytest
+from playwright.sync_api import Browser, FrameLocator, Page, ViewportSize, expect, sync_playwright
+
+from meiva_meta_harness.domain.to_user.file_stream import HTML_QUOTE_BRIDGE_SCRIPT
+
+from .mock_state import (
+    BUSY_AGENT_ID,
+    DASHBOARD_HTML,
+    DASHBOARD_HTML_PATH,
+    IDLE_AGENT_ID,
+    MALICIOUS_HTML_PATH,
+    NODE_ID,
+    SOURCE_FILE_PATH,
+    TO_USER_PATH,
+)
+from .server import BrowserE2EHarness, start_harness
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
+
+
+def _sent_quote(body: dict[str, object]) -> dict[str, object]:
+    raw = body.get("quote")
+    assert isinstance(raw, dict), body
+    return {str(key): value for key, value in cast("dict[object, object]", raw).items()}
+
+
+@dataclass(slots=True)
+class _ErrorRecorder:
+    console_errors: list[str] = field(default_factory=list)
+    page_errors: list[str] = field(default_factory=list)
+    expected_console_patterns: list[re.Pattern[str]] = field(default_factory=list)
+
+    def allow_console(self, pattern: str) -> None:
+        self.expected_console_patterns.append(re.compile(pattern, re.IGNORECASE))
+
+    def assert_clean(self) -> None:
+        assert not self.page_errors, f"Uncaught page errors: {self.page_errors}"
+        unexpected = [
+            msg
+            for msg in self.console_errors
+            if not any(pattern.search(msg) for pattern in self.expected_console_patterns)
+        ]
+        assert not unexpected, f"Unexpected console errors: {unexpected}"
+
+
+@pytest.fixture(scope="module")
+def e2e_harness() -> Generator[BrowserE2EHarness]:
+    with start_harness(_REPO_ROOT) as harness:
+        yield harness
+
+
+@pytest.fixture(scope="module")
+def chromium_browser() -> Generator[Browser]:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+@pytest.fixture
+def e2e_session(
+    e2e_harness: BrowserE2EHarness,
+    chromium_browser: Browser,
+) -> Generator[tuple[Page, BrowserE2EHarness, _ErrorRecorder]]:
+    e2e_harness.state.reset()
+    context = chromium_browser.new_context(viewport=_VIEWPORT, accept_downloads=True)
+    page = context.new_page()
+    recorder = _ErrorRecorder()
+    page.on(
+        "console",
+        lambda msg: recorder.console_errors.append(msg.text) if msg.type == "error" else None,
+    )
+    page.on("pageerror", lambda err: recorder.page_errors.append(str(err)))
+    try:
+        yield page, e2e_harness, recorder
+    finally:
+        context.close()
+    recorder.assert_clean()
+
+
+def _open_idle_agent(page: Page, origin: str) -> None:
+    page.goto(f"{origin}/", wait_until="domcontentloaded")
+    idle_row = page.get_by_role("button", name="#101 · Idle Worker")
+    expect(idle_row).to_be_visible(timeout=15_000)
+    idle_row.click()
+    expect(idle_row).to_have_attribute("aria-current", "true")
+
+
+def _open_context_panel(page: Page) -> None:
+    toggle = page.get_by_test_id("context-panel-toggle")
+    if toggle.count() > 0 and toggle.is_visible():
+        toggle.click()
+    expect(page.get_by_role("tablist", name="Shared context")).to_be_visible(timeout=10_000)
+
+
+def _open_workspace_file(page: Page, folder: str, filename: str) -> None:
+    _open_context_panel(page)
+    page.get_by_role("tab", name="Files").click()
+    tree = page.get_by_role("tree", name="Path")
+    expect(tree).to_be_visible(timeout=10_000)
+    folder_btn = tree.get_by_role("button", name=folder, exact=True)
+    expect(folder_btn).to_be_visible(timeout=10_000)
+    folder_btn.click()
+    file_btn = tree.get_by_role("button", name=filename, exact=True)
+    expect(file_btn).to_be_visible(timeout=10_000)
+    file_btn.click()
+
+
+def _assert_popover_clamped(page: Page) -> None:
+    popover = page.get_by_test_id("quote-selection-popover")
+    expect(popover).to_be_visible(timeout=10_000)
+    box = popover.bounding_box()
+    assert box is not None
+    assert box["x"] >= 0, box
+    assert box["y"] >= 0, box
+    assert box["x"] + box["width"] <= _VIEWPORT["width"], box
+    assert box["y"] + box["height"] <= _VIEWPORT["height"], box
+
+
+def _select_text_in_locator(page: Page, selector: str) -> str:
+    selected = page.evaluate(
+        """(sel) => {
+            const el = document.querySelector(sel);
+            if (!el) throw new Error("Missing element: " + sel);
+            el.scrollIntoView({ block: "center" });
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            document.dispatchEvent(new Event("selectionchange"));
+            return selection.toString().trim();
+        }""",
+        selector,
+    )
+    assert isinstance(selected, str) and selected
+    return selected
+
+
+def test_to_user_markdown_quote_roundtrip_and_jump_back(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, _ = e2e_session
+    _open_idle_agent(page, harness.origin)
+    _open_context_panel(page)
+
+    expect(page.get_by_test_id("document-content")).to_be_visible(timeout=10_000)
+    expect(page.get_by_test_id("document-content")).to_contain_text("Release Summary")
+
+    _select_text_in_locator(page, '[data-testid="document-content"] h1')
+    _assert_popover_clamped(page)
+    page.get_by_role("button", name="Quote selection").click()
+
+    composer_quote = page.get_by_test_id("composer-quote")
+    expect(composer_quote).to_be_visible()
+    expect(composer_quote).to_contain_text(f"Quoted · {TO_USER_PATH}")
+    expect(composer_quote).to_contain_text("Release Summary")
+
+    page.get_by_test_id("composer-input").fill("Explain this summary")
+    page.get_by_test_id("composer-send").click()
+
+    sent_button = page.get_by_role("button", name=f"Quoted · {TO_USER_PATH}")
+    expect(sent_button).to_be_visible(timeout=10_000)
+    assert harness.state.inbox_requests
+    _, sent_body = harness.state.inbox_requests[-1]
+    quote = _sent_quote(sent_body)
+    assert quote["kind"] == "file"
+    assert quote["path"] == TO_USER_PATH
+
+    page.get_by_role("tab", name="Files").click()
+    expect(page.get_by_test_id("files-empty-state")).to_be_visible()
+    sent_button.click()
+    expect(page.get_by_test_id("document-content")).to_be_visible(timeout=10_000)
+    expect(page.get_by_test_id("document-content")).to_contain_text("Release Summary")
+
+
+def test_source_code_file_quote_with_line_range_highlights_lines(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, _ = e2e_session
+    _open_idle_agent(page, harness.origin)
+    _open_workspace_file(page, "src", "app.py")
+
+    code_body = page.get_by_test_id("workspace-code-content")
+    expect(code_body).to_be_visible(timeout=10_000)
+
+    page.evaluate(
+        """() => {
+            const start = document.querySelector('[data-line-number="6"] [data-code-line]');
+            const end = document.querySelector('[data-line-number="8"] [data-code-line]');
+            if (!start || !end) throw new Error("Code lines missing");
+            start.scrollIntoView({ block: "center" });
+            const range = document.createRange();
+            range.setStart(start, 0);
+            range.setEnd(end, end.childNodes.length);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            document.dispatchEvent(new Event("selectionchange"));
+        }"""
+    )
+    _assert_popover_clamped(page)
+    page.get_by_role("button", name="Quote selection").click()
+
+    expected_label = f"Quoted · {SOURCE_FILE_PATH}#L6-L8"
+    composer_quote = page.get_by_test_id("composer-quote")
+    expect(composer_quote).to_be_visible()
+    expect(composer_quote).to_contain_text(expected_label)
+
+    page.get_by_test_id("composer-input").fill("Review compute_score")
+    page.get_by_test_id("composer-send").click()
+
+    sent_button = page.get_by_role("button", name=expected_label)
+    expect(sent_button).to_be_visible(timeout=10_000)
+    _, sent_body = harness.state.inbox_requests[-1]
+    assert _sent_quote(sent_body)["line_range"] == "L6-L8"
+
+    page.get_by_role("button", name="Close app.py").click()
+    page.get_by_test_id("context-panel-collapse").click()
+    expect(page.get_by_test_id("workspace-file-view")).to_have_count(0)
+
+    sent_button.click()
+    expect(page.get_by_test_id("file-line-range-badge")).to_have_text("#L6-8", timeout=10_000)
+    for line_number in (6, 7, 8):
+        line_el = page.locator(f'[data-line-number="{line_number}"]')
+        expect(line_el).to_have_class(re.compile(r"border-primary"))
+    expect(page.locator('[data-line-number="5"]')).not_to_have_class(re.compile(r"border-primary"))
+
+
+def _select_html_summary(frame: FrameLocator) -> None:
+    frame.locator("#summary-text").evaluate(
+        """(el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            document.dispatchEvent(new Event("selectionchange"));
+            document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        }"""
+    )
+
+
+def _assert_strict_main_csp(main_csp: str) -> None:
+    script_src = next(
+        (part.strip() for part in main_csp.split(";") if part.strip().startswith("script-src ")),
+        "",
+    )
+    assert "'nonce-" in script_src and "'strict-dynamic'" in script_src, main_csp
+    assert "'unsafe-inline'" not in script_src and "'unsafe-eval'" not in script_src, main_csp
+
+
+def _assert_malicious_html_isolated(
+    page: Page,
+    harness: BrowserE2EHarness,
+    recorder: _ErrorRecorder,
+) -> None:
+    # Negative malicious HTML probe: expect real CSP block error for connect-src 'none'.
+    recorder.allow_console(
+        r"content security policy|connect-src|failed to fetch|refused to connect"
+    )
+    tree = page.get_by_role("tree", name="Path")
+    tree.get_by_role("button", name=Path(MALICIOUS_HTML_PATH).name, exact=True).click()
+    malicious_frame = page.frame_locator('[data-testid="workspace-html"]')
+    probe_el = malicious_frame.locator("#probe-result")
+    expect(probe_el).not_to_have_text("pending", timeout=10_000)
+    probe = json.loads(probe_el.inner_text())
+    assert probe["origin"] == "null", probe
+    assert probe["parentBlocked"] is True, probe
+    assert probe["cookieBlocked"] is True, probe
+    assert probe["fetchBlocked"] is True, probe
+    assert probe["nestedSpoofSent"] is True, probe
+    assert harness.state.api_agents_calls == 0
+    page.wait_for_timeout(150)
+    expect(page.get_by_test_id("quote-selection-popover")).to_have_count(0)
+
+
+def _open_dashboard_preview(page: Page) -> None:
+    with page.expect_response(
+        lambda resp: "/files/media" in resp.url and "preview=1" in resp.url
+    ) as preview_resp_info:
+        _open_workspace_file(page, "reports", "dashboard.html")
+    preview_resp = preview_resp_info.value
+    assert preview_resp.status == 200
+    assert preview_resp.headers["etag"].endswith('-preview-v1"')
+    assert "connect-src 'none'" in preview_resp.headers["content-security-policy"]
+    assert "sandbox allow-scripts" in preview_resp.headers["content-security-policy"]
+
+
+def test_html_preview_postmessage_quote_and_security_isolation(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, recorder = e2e_session
+    _assert_strict_main_csp(harness.main_csp)
+    _open_idle_agent(page, harness.origin)
+    _open_dashboard_preview(page)
+
+    iframe = page.get_by_test_id("workspace-html")
+    expect(iframe).to_be_visible(timeout=10_000)
+    expect(iframe).to_have_attribute(
+        "sandbox",
+        "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+    )
+    frame = page.frame_locator('[data-testid="workspace-html"]')
+    expect(frame.locator("#counter-val")).to_have_text("0", timeout=10_000)
+    frame.locator("#counter-btn").click()
+    frame.locator("#counter-btn").click()
+    expect(frame.locator("#counter-val")).to_have_text("2")
+
+    # Select text inside the opaque-origin iframe -> bridge posts meiva:html-selection to parent.
+    _select_html_summary(frame)
+    _assert_popover_clamped(page)
+    page.get_by_role("button", name="Quote selection").click()
+
+    composer_quote = page.get_by_test_id("composer-quote")
+    expect(composer_quote).to_be_visible()
+    expect(composer_quote).to_contain_text(f"Quoted · {DASHBOARD_HTML_PATH}")
+    expect(composer_quote).to_contain_text("Throughput improved steadily")
+    remaining = frame.locator("body").evaluate("() => window.getSelection()?.toString() ?? ''")
+    assert remaining == "", f"Expected iframe selection to clear, got {remaining!r}"
+
+    # Spoofed postMessage from parent window (wrong event.source) must be ignored.
+    page.evaluate(
+        """() => {
+            window.postMessage({
+                type: "meiva:html-selection",
+                text: "SPOOFED_SELECTION",
+                rect: { left: 20, top: 20, right: 160, bottom: 40, width: 140, height: 20 },
+            }, "*");
+        }"""
+    )
+    page.wait_for_timeout(150)
+    expect(page.get_by_test_id("quote-selection-popover")).to_have_count(0)
+    _assert_malicious_html_isolated(page, harness, recorder)
+
+
+def test_agent_fork_ui_idle_immediate_and_running_scheduled(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, _ = e2e_session
+    _open_idle_agent(page, harness.origin)
+
+    # 1) Idle agent -> Fork (201) -> navigates to forked child.
+    idle_row = page.get_by_role("button", name="#101 · Idle Worker")
+    idle_row.click(button="right")
+    fork_item = page.get_by_role("menuitem", name="Fork", exact=True)
+    expect(fork_item).to_be_visible(timeout=5_000)
+    fork_item.click()
+
+    idle_dialog = page.get_by_role("dialog", name="Fork #101 · Idle Worker")
+    expect(idle_dialog).to_be_visible()
+    idle_dialog.get_by_label("Fork label").fill("Branch B")
+    idle_dialog.get_by_label("Initial prompt").fill("Continue from here")
+    idle_dialog.get_by_role("button", name="Fork", exact=True).click()
+
+    forked_row = page.get_by_role("button", name="#103 · Branch B")
+    expect(forked_row).to_be_visible(timeout=10_000)
+    expect(forked_row).to_have_attribute("aria-current", "true")
+    assert harness.state.fork_requests[0] == (
+        IDLE_AGENT_ID,
+        {"label": "Branch B", "prompt": "Continue from here"},
+    )
+
+    # 2) Running agent -> Fork (at turn end) (202 scheduled) -> toast feedback, no navigation.
+    busy_row = page.get_by_role("button", name="#102 · Busy Worker")
+    busy_row.click(button="right")
+    scheduled_item = page.get_by_role("menuitem", name="Fork (at turn end)", exact=True)
+    expect(scheduled_item).to_be_visible(timeout=5_000)
+    scheduled_item.click()
+
+    busy_dialog = page.get_by_role("dialog", name="Fork #102 · Busy Worker")
+    expect(busy_dialog).to_be_visible()
+    expect(busy_dialog).to_contain_text("Runs automatically when the current turn ends.")
+    busy_dialog.get_by_label("Fork label").fill("Busy Branch")
+    busy_dialog.get_by_role("button", name="Schedule fork").click()
+
+    expect(page.get_by_text("Fork scheduled for the end of the current turn")).to_be_visible(
+        timeout=10_000
+    )
+    expect(forked_row).to_have_attribute("aria-current", "true")
+    assert harness.state.fork_requests[1] == (BUSY_AGENT_ID, {"label": "Busy Branch"})
+
+
+def test_status_panel_anti_429_zero_auto_refresh_storm(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, recorder = e2e_session
+    _open_idle_agent(page, harness.origin)
+
+    status_btn = page.get_by_role("button", name="Status")
+    status_btn.click()
+    expect(page.get_by_text("Codex")).to_be_visible(timeout=10_000)
+    expect(page.get_by_test_id("status-host-activity")).to_be_visible()
+
+    # Repeatedly close/reopen, change time window, and switch agents: zero auto refreshes.
+    page.keyboard.press("Escape")
+    status_btn.click()
+    window_select = page.get_by_label("Status time window")
+    window_select.select_option("168")
+    window_select.select_option("1")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="#102 · Busy Worker").click()
+    page.get_by_role("button", name="#101 · Idle Worker").click()
+    status_btn.click()
+    expect(page.get_by_text("Codex")).to_be_visible(timeout=10_000)
+    assert harness.state.balance_refresh_calls == 0
+
+    # Manual refresh fires exactly once.
+    refresh_btn = page.get_by_role("button", name="Refresh balances")
+    with page.expect_response("**/api/status/balances/refresh*") as ok_resp:
+        refresh_btn.click()
+    assert ok_resp.value.status == 200
+    assert harness.state.balance_refresh_calls == 1
+
+    # On 429, zero retry storm occurs even across wait and panel reopen.
+    harness.state.balance_refresh_status = 429
+    recorder.allow_console(r"status of 429")
+    with page.expect_response("**/api/status/balances/refresh*") as rate_resp:
+        refresh_btn.click()
+    assert rate_resp.value.status == 429
+    page.wait_for_timeout(500)
+    page.keyboard.press("Escape")
+    status_btn.click()
+    page.wait_for_timeout(300)
+    assert harness.state.balance_refresh_calls == 2
+
+
+def _assert_preview_response(
+    client: httpx.Client,
+    media_url: str,
+    expected_preview: bytes,
+) -> str:
+    preview = client.get(
+        media_url, params={"path": DASHBOARD_HTML_PATH, "host": NODE_ID, "preview": "1"}
+    )
+    assert preview.status_code == 200
+    preview_etag = preview.headers["etag"]
+    assert preview_etag.endswith('-preview-v1"')
+    assert "sandbox allow-scripts" in preview.headers["content-security-policy"]
+    assert "connect-src 'none'" in preview.headers["content-security-policy"]
+    assert preview.headers["content-disposition"].startswith("inline;")
+    assert preview.headers["x-content-type-options"] == "nosniff"
+    assert preview.headers["cross-origin-resource-policy"] == "same-origin"
+    assert preview.content == expected_preview
+    return preview_etag
+
+
+def _assert_download_response(
+    client: httpx.Client,
+    media_url: str,
+    raw_bytes: bytes,
+    preview_etag: str,
+) -> None:
+    download = client.get(
+        media_url, params={"path": DASHBOARD_HTML_PATH, "host": NODE_ID, "download": "1"}
+    )
+    assert download.status_code == 200
+    download_etag = download.headers["etag"]
+    assert download_etag != preview_etag
+    assert "-preview-v1" not in download_etag
+    assert "content-security-policy" not in download.headers
+    assert download.headers["content-disposition"].startswith("attachment;")
+    assert download.content == raw_bytes
+    assert HTML_QUOTE_BRIDGE_SCRIPT not in download.content
+
+
+def _assert_range_and_etag(
+    client: httpx.Client,
+    media_url: str,
+    preview_etag: str,
+    expected_preview: bytes,
+) -> None:
+    params = {"path": DASHBOARD_HTML_PATH, "host": NODE_ID, "preview": "1"}
+    assert (
+        client.get(media_url, params=params, headers={"If-None-Match": preview_etag}).status_code
+        == 304
+    )
+
+    partial = client.get(
+        media_url, params=params, headers={"Range": "bytes=0-63", "If-Range": preview_etag}
+    )
+    assert partial.status_code == 206
+    assert partial.headers["content-range"] == f"bytes 0-63/{len(expected_preview)}"
+    assert partial.content == expected_preview[:64]
+
+    stale_range = client.get(
+        media_url, params=params, headers={"Range": "bytes=0-31", "If-Range": '"stale"'}
+    )
+    assert stale_range.status_code == 200
+    assert stale_range.content == expected_preview
+    assert (
+        client.get(media_url, params=params, headers={"Range": "bytes=999999-"}).status_code == 416
+    )
+
+
+def test_html_preview_download_raw_bytes_and_range_206(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, _ = e2e_session
+    raw_bytes = DASHBOARD_HTML.encode("utf-8")
+    expected_preview = raw_bytes + HTML_QUOTE_BRIDGE_SCRIPT
+    media_url = f"{harness.origin}/api/agents/{IDLE_AGENT_ID}/files/media"
+
+    with httpx.Client(trust_env=False, timeout=10.0) as client:
+        preview_etag = _assert_preview_response(client, media_url, expected_preview)
+        _assert_download_response(client, media_url, raw_bytes, preview_etag)
+        _assert_range_and_etag(client, media_url, preview_etag, expected_preview)
+
+    # Verify clicking the UI Download button returns unmodified raw bytes as well.
+    _open_idle_agent(page, harness.origin)
+    _open_workspace_file(page, "reports", "dashboard.html")
+    expect(page.get_by_test_id("file-download-button")).to_be_visible(timeout=10_000)
+    with page.expect_download() as download_info:
+        page.get_by_test_id("file-download-button").click()
+    downloaded_path = download_info.value.path()
+    assert downloaded_path is not None
+    assert Path(downloaded_path).read_bytes() == raw_bytes
