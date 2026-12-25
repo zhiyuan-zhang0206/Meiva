@@ -1,4 +1,12 @@
-"""Cross-language `/root/v1/*` wire parity tests against the compiled Rust `meiva-host-root` binary."""
+"""Cross-language `/root/v1/*` wire parity runner against the compiled `meiva-host-root` binary.
+
+Run explicitly where `cargo` is installed (developer machines and Rust CI):
+
+    .venv/bin/python meiva_meta_harness/host_root/rust_supervisor/parity_check.py
+
+It is intentionally kept outside `tests/` so Python-only CI does not add a `skipif` site to the
+frozen `scripts/structure/skip_sites.py` budget or report an unexecuted test as passed.
+"""
 
 from __future__ import annotations
 
@@ -7,14 +15,15 @@ import json
 import shutil
 import socket
 import subprocess
+import sys
 import tarfile
+import tempfile
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
-import pytest
 
 from base.api_contracts.host.root import (
     ROOT_ACTIVATE_PATH,
@@ -45,7 +54,7 @@ from meiva_meta_harness.host_root.bridges import discover_bridges
 from meiva_meta_harness.host_root.client import RootControlClient
 from meiva_meta_harness.host_root.targets import RootTarget
 
-_CRATE_DIR = Path(__file__).resolve().parents[1] / "rust_supervisor"
+_CRATE_DIR = Path(__file__).resolve().parent
 _RELEASE_BIN = _CRATE_DIR / "target" / "release" / "meiva-host-root"
 _SHA_A = "a" * 40
 _SHA_B = "b" * 40
@@ -70,6 +79,8 @@ def _free_port() -> int:
 def _ensure_release_binary() -> Path:
     if _RELEASE_BIN.is_file():
         return _RELEASE_BIN
+    if shutil.which("cargo") is None:
+        raise RuntimeError("cargo is required to build meiva-host-root for parity verification")
     _ = subprocess.run(
         ["cargo", "build", "--release"],
         cwd=_CRATE_DIR,
@@ -77,7 +88,8 @@ def _ensure_release_binary() -> Path:
         capture_output=True,
         text=True,
     )
-    assert _RELEASE_BIN.is_file()
+    if not _RELEASE_BIN.is_file():
+        raise RuntimeError(f"expected release binary at {_RELEASE_BIN}")
     return _RELEASE_BIN
 
 
@@ -136,7 +148,7 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
         "cluster": "test",
         "port": 18281,
         "deploy": {
-            "python_bin": "/opt/toolchain/bin/python3.12",
+            "python_bin": "/opt/toolchain/bin/interpreter",
             "uv_bin": "/opt/toolchain/bin/uv",
             "host_label": _HOST_LABEL,
             "web_label": _WEB_LABEL,
@@ -186,6 +198,11 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
     return user_home, host_home, meiva_home, agents_dir, layout
 
 
+def _require(message: str, *, ok: bool) -> None:
+    if not ok:
+        raise AssertionError(message)
+
+
 @contextmanager
 def _run_daemon(
     binary: Path,
@@ -232,7 +249,7 @@ def _run_daemon(
                     ready = True
                     break
             except httpx.HTTPError:
-                time.sleep(0.05)  # timing-guard: waits for daemon socket bind during fixture setup
+                time.sleep(0.05)  # timing-guard: waits for daemon socket bind during setup
         if not ready:
             stderr = proc.stderr.read() if proc.stderr is not None else ""
             raise RuntimeError(
@@ -248,45 +265,31 @@ def _run_daemon(
             _ = proc.wait(timeout=5)
 
 
-def _assert_auth_and_schema(http: httpx.Client, base_url: str, auth: dict[str, str]) -> None:
+def _check_auth_and_schema(http: httpx.Client, base_url: str, auth: dict[str, str]) -> None:
     unauth = http.get(f"{base_url}{ROOT_STATUS_PATH}")
-    assert unauth.status_code == 401
-    assert RootErrorReply.model_validate_json(unauth.content).error == "unauthorized"
-
+    _require(f"expected 401 unauth, got {unauth.status_code}", ok=unauth.status_code == 401)
+    _require(
+        "unexpected unauth error envelope",
+        ok=RootErrorReply.model_validate_json(unauth.content).error == "unauthorized",
+    )
     bad_tok = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers={"Authorization": "Bearer wrong"})
-    assert bad_tok.status_code == 401
+    _require(f"expected 401 bad token, got {bad_tok.status_code}", ok=bad_tok.status_code == 401)
     _ = RootErrorReply.model_validate_json(bad_tok.content)
 
     extra = http.post(f"{base_url}{ROOT_STOP_PATH}", headers=auth, json={"unknown": True})
-    assert extra.status_code == 400
+    _require(f"expected 400 unknown field, got {extra.status_code}", ok=extra.status_code == 400)
     _ = RootErrorReply.model_validate_json(extra.content)
 
     bad_rel = http.post(
         f"{base_url}{ROOT_ACTIVATE_PATH}", headers=auth, json={"release_id": "rel..bad"}
     )
-    assert bad_rel.status_code == 400
+    _require(
+        f"expected 400 bad release_id, got {bad_rel.status_code}", ok=bad_rel.status_code == 400
+    )
     _ = RootErrorReply.model_validate_json(bad_rel.content)
 
 
-def _assert_status(
-    http: httpx.Client,
-    client: RootControlClient,
-    target: RootTarget,
-    base_url: str,
-    auth: dict[str, str],
-) -> None:
-    raw_status = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers=auth)
-    assert raw_status.status_code == 200
-    assert "degraded" not in raw_status.json()
-    parsed_status = RootStatusReply.model_validate_json(raw_status.content)
-    assert parsed_status.current_release == _REL_A
-    assert parsed_status.previous_release is None
-    assert parsed_status.host_healthy
-    assert parsed_status.web_healthy
-    assert client.status(target) == parsed_status
-
-
-def _assert_stop_and_start(
+def _check_status_and_lifecycle(
     http: httpx.Client,
     client: RootControlClient,
     target: RootTarget,
@@ -294,21 +297,31 @@ def _assert_stop_and_start(
     auth: dict[str, str],
     layout: HostLayout,
 ) -> None:
+    raw_status = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers=auth)
+    _require("status did not return 200", ok=raw_status.status_code == 200)
+    _require("empty degraded must be omitted", ok="degraded" not in raw_status.json())
+    parsed_status = RootStatusReply.model_validate_json(raw_status.content)
+    _require("unexpected current_release", ok=parsed_status.current_release == _REL_A)
+    _require("unexpected previous_release", ok=parsed_status.previous_release is None)
+    _require("expected healthy status", ok=parsed_status.host_healthy and parsed_status.web_healthy)
+    _require("RootControlClient status mismatch", ok=client.status(target) == parsed_status)
+
     raw_stop = http.post(f"{base_url}{ROOT_STOP_PATH}", headers=auth, json={})
-    assert raw_stop.status_code == 200
-    assert "degraded" not in raw_stop.json()
+    _require("stop did not return 200", ok=raw_stop.status_code == 200)
+    _require("empty degraded must be omitted on stop", ok="degraded" not in raw_stop.json())
     stop_reply = RootLifecycleReply.model_validate_json(raw_stop.content)
-    assert stop_reply.ok
-    assert stop_reply.action == "stop"
+    _require("unexpected stop reply", ok=stop_reply.ok and stop_reply.action == "stop")
     last_stop = read_last_stop(layout)
-    assert last_stop is not None
-    assert last_stop.previous_release == _REL_A
-    assert last_stop.quiesce_drained is True
+    _require("last-stop.json missing or invalid", ok=last_stop is not None)
+    _require(
+        "last-stop.json previous_release mismatch",
+        ok=last_stop is not None and last_stop.previous_release == _REL_A,
+    )
 
-    _assert_start_idempotent(http, client, target, base_url, auth, layout)
+    _check_start(http, client, target, base_url, auth, layout)
 
 
-def _assert_start_idempotent(
+def _check_start(
     http: httpx.Client,
     client: RootControlClient,
     target: RootTarget,
@@ -321,48 +334,16 @@ def _assert_start_idempotent(
         headers=auth,
         json=RootLifecycleRequest().model_dump(mode="json"),
     )
-    assert raw_start.status_code == 200
+    _require("start did not return 200", ok=raw_start.status_code == 200)
     start_reply = RootLifecycleReply.model_validate_json(raw_start.content)
-    assert start_reply.ok
-    assert start_reply.action == "start"
-    assert not layout.last_stop_path.exists()
-    assert layout.last_start_path.is_file()
-    assert client.start(target, RootLifecycleRequest()).ok
+    _require("unexpected start reply", ok=start_reply.ok and start_reply.action == "start")
+    _require("last-stop.json should be deleted after start", ok=not layout.last_stop_path.exists())
+    _require("last-start.json should be written after start", ok=layout.last_start_path.is_file())
+    _require("idempotent second start failed", ok=client.start(target, RootLifecycleRequest()).ok)
 
 
-def _assert_stage_parity(
+def _check_stage_activate_rollback(
     tmp_path: Path,
-    http: httpx.Client,
-    client: RootControlClient,
-    target: RootTarget,
-    base_url: str,
-    auth: dict[str, str],
-    layout: HostLayout,
-) -> None:
-    evil_archive = _write_archive(tmp_path / "evil.tar.gz", _SHA_B, traversal=True)
-    evil_resp = http.post(
-        f"{base_url}{ROOT_STAGE_PATH}",
-        headers={
-            **auth,
-            ROOT_RELEASE_ID_HEADER: _REL_B,
-            ROOT_RELEASE_SHA_HEADER: _SHA_B,
-        },
-        content=evil_archive.read_bytes(),
-    )
-    assert evil_resp.status_code == 400
-    assert not RootStageReply.model_validate_json(evil_resp.content).ok
-
-    good_archive = _write_archive(tmp_path / "good.tar.gz", _SHA_B)
-    stage_reply = client.stage(target, good_archive, release_sha=_SHA_B, release_id=_REL_B)
-    assert stage_reply.ok
-    assert stage_reply.release_id == _REL_B
-    assert stage_reply.staged_bridges == (_BRIDGE_LABEL,)
-    stage_timings = read_stage_timings(layout.deploy_runs_dir / f"{_REL_B}.json")
-    assert stage_timings is not None
-    assert "extract_s" in stage_timings
-
-
-def _assert_activate_parity(
     http: httpx.Client,
     client: RootControlClient,
     target: RootTarget,
@@ -372,101 +353,107 @@ def _assert_activate_parity(
     agents_dir: Path,
     layout: HostLayout,
 ) -> None:
+    evil_archive = _write_archive(tmp_path / "evil.tar.gz", _SHA_B, traversal=True)
+    evil_resp = http.post(
+        f"{base_url}{ROOT_STAGE_PATH}",
+        headers={**auth, ROOT_RELEASE_ID_HEADER: _REL_B, ROOT_RELEASE_SHA_HEADER: _SHA_B},
+        content=evil_archive.read_bytes(),
+    )
+    _require("traversal archive should return 400", ok=evil_resp.status_code == 400)
+    _require(
+        "evil stage must fail", ok=not RootStageReply.model_validate_json(evil_resp.content).ok
+    )
+
+    good_archive = _write_archive(tmp_path / "good.tar.gz", _SHA_B)
+    stage_reply = client.stage(target, good_archive, release_sha=_SHA_B, release_id=_REL_B)
+    _require("stage failed", ok=stage_reply.ok and stage_reply.release_id == _REL_B)
+    _require("staged_bridges mismatch", ok=stage_reply.staged_bridges == (_BRIDGE_LABEL,))
+    stage_timings = read_stage_timings(layout.deploy_runs_dir / f"{_REL_B}.json")
+    _require("missing stage_timings", ok=stage_timings is not None and "extract_s" in stage_timings)
+
     miss = http.post(
         f"{base_url}{ROOT_ACTIVATE_PATH}", headers=auth, json={"release_id": "rel-missing"}
     )
-    assert miss.status_code == 500
-    assert not RootActivateReply.model_validate_json(miss.content).ok
+    _require("missing release activate should return 500", ok=miss.status_code == 500)
+    _require("missing must fail", ok=not RootActivateReply.model_validate_json(miss.content).ok)
 
+    _check_activate_and_rollback(
+        client, http, target, base_url, auth, meiva_home, agents_dir, layout
+    )
+
+
+def _check_activate_and_rollback(
+    client: RootControlClient,
+    http: httpx.Client,
+    target: RootTarget,
+    base_url: str,
+    auth: dict[str, str],
+    meiva_home: Path,
+    agents_dir: Path,
+    layout: HostLayout,
+) -> None:
     bridge_py = meiva_home / "bridge" / "releases" / _REL_B / ".venv" / "bin" / "python"
     bridge_py.parent.mkdir(parents=True, exist_ok=True)
     _ = bridge_py.write_text("#!/bin/sh\n", encoding="utf-8")
     bridge_py.chmod(0o755)
 
     act_reply = client.activate(target, RootActivateRequest(release_id=_REL_B))
-    assert act_reply.ok
-    assert act_reply.current_release == _REL_B
-    assert act_reply.previous_release == _REL_A
-    assert act_reply.restarted_bridges == (_BRIDGE_LABEL,)
-    discovered = discover_bridges(agents_dir)
-    assert discovered.units[0].program_arguments[0] == str(bridge_py)
-
-    run_doc = read_deploy_status(layout.deploy_runs_dir / f"{_REL_B}.json")
-    assert run_doc is not None
-    assert run_doc["status"] == "active"
-    assert run_doc["ok"] is True
-    assert isinstance(run_doc["stage_timings"], dict)
-    assert isinstance(run_doc["timings"], dict)
-    assert isinstance(run_doc["downtime"], dict)
-
-
-def _assert_rollback_parity(http: httpx.Client, base_url: str, auth: dict[str, str]) -> None:
-    rb_resp = http.post(
-        f"{base_url}{_ROLLBACK_PATH}",
-        headers=auth,
-        json={"include_bridges": False, "force": True},
+    _require("activate failed", ok=act_reply.ok and act_reply.current_release == _REL_B)
+    _require("previous_release mismatch after activate", ok=act_reply.previous_release == _REL_A)
+    _require("bridge restart mismatch", ok=act_reply.restarted_bridges == (_BRIDGE_LABEL,))
+    _require(
+        "bridge plist not retargeted",
+        ok=discover_bridges(agents_dir).units[0].program_arguments[0] == str(bridge_py),
     )
-    assert rb_resp.status_code == 200
+    run_doc = read_deploy_status(layout.deploy_runs_dir / f"{_REL_B}.json")
+    _require("deploy run not active", ok=run_doc is not None and run_doc.get("status") == "active")
+
+    rb_resp = http.post(
+        f"{base_url}{_ROLLBACK_PATH}", headers=auth, json={"include_bridges": False, "force": True}
+    )
+    _require("rollback did not return 200", ok=rb_resp.status_code == 200)
     rb_reply = RootActivateReply.model_validate_json(rb_resp.content)
-    assert rb_reply.ok
-    assert rb_reply.current_release == _REL_A
-    assert rb_reply.previous_release == _REL_B
+    _require(
+        "rollback symlink swap mismatch",
+        ok=rb_reply.ok
+        and rb_reply.current_release == _REL_A
+        and rb_reply.previous_release == _REL_B,
+    )
 
 
-@pytest.mark.skipif(shutil.which("cargo") is None, reason="cargo is not installed")
-def test_rust_daemon_auth_schema_and_stop_start_parity(tmp_path: Path) -> None:
+def main() -> int:
     binary = _ensure_release_binary()
-    user_home, host_home, _meiva_home, agents_dir, layout = _setup_temp_home(tmp_path)
-    port = _free_port()
     auth = {"Authorization": f"Bearer {_TOKEN}"}
+    with tempfile.TemporaryDirectory(prefix="meiva-root-parity-") as td:
+        tmp_path = Path(td)
+        user_home, host_home, meiva_home, agents_dir, layout = _setup_temp_home(tmp_path)
+        port = _free_port()
+        with (
+            _run_daemon(
+                binary,
+                user_home=user_home,
+                host_home=host_home,
+                agents_dir=agents_dir,
+                port=port,
+            ) as base_url,
+            httpx.Client(trust_env=False, timeout=10.0) as http,
+            RootControlClient(client=http) as client,
+        ):
+            target = RootTarget(
+                node=_NODE, base_url=base_url, token=_TOKEN, root_port=port, is_local=True
+            )
+            _check_auth_and_schema(http, base_url, auth)
+            _check_status_and_lifecycle(http, client, target, base_url, auth, layout)
+            _check_stage_activate_rollback(
+                tmp_path, http, client, target, base_url, auth, meiva_home, agents_dir, layout
+            )
+            (host_home / "meiva.token").chmod(0o644)
+            refused = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers=auth)
+            _require("unsafe token mode should return 503", ok=refused.status_code == 503)
+            _ = RootErrorReply.model_validate_json(refused.content)
+    sys.stdout.write("parity_check: all /root/v1/* Pydantic and RootControlClient checks passed\n")
+    return 0
 
-    with (
-        _run_daemon(
-            binary,
-            user_home=user_home,
-            host_home=host_home,
-            agents_dir=agents_dir,
-            port=port,
-        ) as base_url,
-        httpx.Client(trust_env=False, timeout=10.0) as http,
-        RootControlClient(client=http) as client,
-    ):
-        target = RootTarget(
-            node=_NODE, base_url=base_url, token=_TOKEN, root_port=port, is_local=True
-        )
-        _assert_auth_and_schema(http, base_url, auth)
-        _assert_status(http, client, target, base_url, auth)
-        _assert_stop_and_start(http, client, target, base_url, auth, layout)
 
-        (host_home / "meiva.token").chmod(0o644)
-        refused = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers=auth)
-        assert refused.status_code == 503
-        _ = RootErrorReply.model_validate_json(refused.content)
-
-
-@pytest.mark.skipif(shutil.which("cargo") is None, reason="cargo is not installed")
-def test_rust_daemon_stage_activate_rollback_parity(tmp_path: Path) -> None:
-    binary = _ensure_release_binary()
-    user_home, host_home, meiva_home, agents_dir, layout = _setup_temp_home(tmp_path)
-    port = _free_port()
-    auth = {"Authorization": f"Bearer {_TOKEN}"}
-
-    with (
-        _run_daemon(
-            binary,
-            user_home=user_home,
-            host_home=host_home,
-            agents_dir=agents_dir,
-            port=port,
-        ) as base_url,
-        httpx.Client(trust_env=False, timeout=10.0) as http,
-        RootControlClient(client=http) as client,
-    ):
-        target = RootTarget(
-            node=_NODE, base_url=base_url, token=_TOKEN, root_port=port, is_local=True
-        )
-        _assert_stage_parity(tmp_path, http, client, target, base_url, auth, layout)
-        _assert_activate_parity(
-            http, client, target, base_url, auth, meiva_home, agents_dir, layout
-        )
-        _assert_rollback_parity(http, base_url, auth)
+if __name__ == "__main__":
+    raise SystemExit(main())

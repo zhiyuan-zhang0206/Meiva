@@ -88,8 +88,8 @@ Python runs `python -m meiva_meta_harness.host_root`.
 To avoid carrying two resident supervisors long term, cutover follows four finite phases:
 
 1. **Phase 0 (this PR, hold merge for joint review)** — Self-contained crate under
-   `meiva_meta_harness/host_root/rust_supervisor/`, cross-language Pydantic parity tests
-   (`meiva_meta_harness/host_root/tests/test_rust_parity.py`, including unmodified Python
+   `meiva_meta_harness/host_root/rust_supervisor/`, cross-language Pydantic parity runner
+   (`meiva_meta_harness/host_root/rust_supervisor/parity_check.py`, including unmodified Python
    `RootControlClient` calls), and measured benchmarks. Zero changes to production runtime.
 2. **Phase 1 (contract & build wiring)** — Confirm whether `GET /root/v1/health` and
    `POST /root/v1/rollback` should be added to `base/api_contracts/host/root.py`; add a Rust

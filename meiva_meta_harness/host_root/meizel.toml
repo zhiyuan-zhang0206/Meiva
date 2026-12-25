@@ -8,6 +8,7 @@ exports = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "
 "install.py" = ["config.py"]
 "lifecycle.py" = ["bridges.py", "config.py", "deploy_metrics.py", "staging.py"]
 "orchestrate.py" = ["archive.py", "client.py", "targets.py"]
+"rust_supervisor" = ["bridges.py", "client.py", "targets.py"]
 "server.py" = ["app.py", "config.py", "lifecycle.py"]
 "staging.py" = ["bridges.py", "config.py"]
 "targets.py" = ["config.py"]
