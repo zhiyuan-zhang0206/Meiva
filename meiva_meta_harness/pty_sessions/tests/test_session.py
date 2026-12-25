@@ -24,8 +24,10 @@ from unittest.mock import MagicMock
 
 import psutil
 import pytest
+from pydantic import TypeAdapter
 
 from base.clock import SYSTEM_TIMERS
+from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.host.env.processes import ProcessHomes, PtyStop, pty_stop_plan
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -44,6 +46,8 @@ from meiva_meta_harness.pty_sessions.tests.pty_service import service_socket
 MakeSession = Callable[[str, int], PtySession]
 _TTY_LEADER = Path(__file__).with_name("child_tty_leader.py")
 _SHELL_WITH_JOB = Path(__file__).with_name("child_shell_with_job.py")
+_FORK_NICE_CHILD = Path(__file__).with_name("child_fork_nice.py")
+_NICE_REPORT = TypeAdapter(dict[str, int])
 # meiva:note
 # A descriptor number no process holds, so closing it fails the way a vanished descriptor does.
 _UNOPENED_FD = 1_000_000
@@ -415,3 +419,19 @@ def test_a_session_transcript_is_opened_in_the_logs_of_the_service_home(tmp_path
     finally:
         os.kill(created.pid, signal.SIGKILL)
         session_module.finish(created, lambda _ended: None, timers=SYSTEM_TIMERS)
+
+
+def test_fork_shell_lowers_child_priority_and_preserves_parent(tmp_path: Path) -> None:
+    result = subprocess.run(  # noqa: S603 — fixed interpreter and test child script
+        [sys.executable, str(_FORK_NICE_CHILD), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    observed = _NICE_REPORT.validate_json(result.stdout)
+    expected = max(observed["parent_before"], WORKLOAD_NICE)
+    assert observed["shell_nice"] == expected
+    assert observed["child_os_nice"] == expected
+    assert observed["parent_after"] == observed["parent_before"]

@@ -13,7 +13,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 DEFAULT_AUTO_LABEL_MODEL: Final[str] = "deepseek-flash"
 DEFAULT_AUTO_LABEL_MAX_CHARS: Final[int] = 64
 DEFAULT_AUTO_LABEL_PROMPT_MAX_CHARS: Final[int] = 2_000
-DEFAULT_AUTO_LABEL_MAX_TOKENS: Final[int] = 64
+DEFAULT_AUTO_LABEL_MAX_TOKENS: Final[int] = 128
 DEFAULT_AUTO_LABEL_TIMEOUT_S: Final[float] = 15.0
 DEFAULT_DEEPSEEK_MESSAGES_URL: Final[str] = "https://api.deepseek.com/anthropic/v1/messages"
 ANTHROPIC_VERSION: Final[str] = "2023-06-01"

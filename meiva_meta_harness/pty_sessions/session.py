@@ -24,8 +24,8 @@ from pathlib import Path
 import psutil
 
 from base.clock import Timers
-from base.host.env.lifecycle import wait_until_exited
-from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.lifecycle import apply_spawn_nice, wait_until_exited
+from base.host.env.process_lifecycle import ProcessKind, spawn_plan
 from base.host.env.processes import PtyStop, pty_stop_plan, stop_plan
 from base.log import logger
 from base.native_process.os_platform import is_macos
@@ -88,9 +88,11 @@ def fork_shell(cwd: str, env: dict[str, str], cols: int, rows: int) -> tuple[int
     Called from a request thread of a multi-threaded process, so the child does
     only what cannot wait on a lock another thread held at the fork: a window
     size ioctl, chdir, signal dispositions and exec with an environment built
-    beforehand. The master fd is made non-inheritable at once; the allocation
-    lock serializes forks, so no sibling shell is forked while it is inheritable.
+    beforehand. The master fd is made non-inheritable at once and the child is
+    reniced via `apply_spawn_nice`; the allocation lock serializes forks, so no
+    sibling shell is forked while the master fd is inheritable.
     """
+    plan = spawn_plan(ProcessKind.AGENT_SHELL)
     pid, master = pty.fork()
     if pid == 0:  # child: the login shell
         try:
@@ -109,6 +111,7 @@ def fork_shell(cwd: str, env: dict[str, str], cols: int, rows: int) -> tuple[int
                 os.write(2, f"meiva: could not start the login shell: {exc!r}\n".encode())
             os._exit(127)
     os.set_inheritable(master, False)  # noqa: FBT003 — positional-only
+    _ = apply_spawn_nice(pid, plan)
     return pid, master
 
 
