@@ -1,14 +1,10 @@
 exports = ["bottom-overlay.ts", "breakpoint.ts", "layout.ts", "panel-layout-storage.ts", "sidebar-open.ts", "sticky.ts", "switch-budget.ts", "system-theme.tsx", "theme-runtime.ts", "use-client-ready.ts", "use-document-viewing.ts", "use-media-query.ts"]
 
 [uses]
-"breakpoint.test.ts" = ["breakpoint.ts"]
 "breakpoint.ts" = ["use-media-query.ts"]
 "layout.ts" = ["primitives"]
-"panel-layout-storage.test.ts" = ["panel-layout-storage.ts"]
-"sidebar-open.test.tsx" = ["sidebar-open.ts"]
 "system-theme.tsx" = ["theme-runtime.ts"]
-"use-client-ready.test.tsx" = ["use-client-ready.ts"]
-"use-media-query.test.tsx" = ["use-media-query.ts"]
+"tests" = ["breakpoint.ts", "panel-layout-storage.ts", "sidebar-open.ts", "use-client-ready.ts", "use-media-query.ts"]
 
 [purity]
 "layout.ts" = "strict"

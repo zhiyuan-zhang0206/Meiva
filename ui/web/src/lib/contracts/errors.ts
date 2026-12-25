@@ -18,10 +18,9 @@ export function errMsg(e: unknown): string {
     try {
       return JSON.stringify(e);
     } catch {
-      // Circular structure — JSON.stringify itself threw. There is no better
-      // fallback left than the base toString; deliberate, not a regression.
-      // eslint-disable-next-line @typescript-eslint/no-base-to-string
-      return String(e);
+      // Circular structure — JSON.stringify itself threw. Use Object's default
+      // tag directly so the fallback stays explicit without tripping no-base-to-string.
+      return Object.prototype.toString.call(e);
     }
   }
   return String(e);

@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeBrowser } from "@/lib/browser/testing";
-import { panelLayoutStorage } from "./panel-layout-storage";
+import { panelLayoutStorage } from "../panel-layout-storage";
 
 const KEY = "react-resizable-panels:test";
 const VALUE = JSON.stringify({ "panel-sidebar": 30, "panel-main": 70 });

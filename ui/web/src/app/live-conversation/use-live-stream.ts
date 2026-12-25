@@ -27,9 +27,15 @@ export function useLiveStream(
   onFileChanged: (file: WatchedFile) => void = () => undefined,
 ) {
   const callbacks = useRef({ onFrame, onResync, onFileChanged });
+  const rowRef = useRef(row);
+  const filesRef = useRef(files);
   useEffect(() => {
     callbacks.current = { onFrame, onResync, onFileChanged };
   }, [onFrame, onResync, onFileChanged]);
+  useEffect(() => {
+    rowRef.current = row;
+    filesRef.current = files;
+  }, [row, files]);
   // Other files on show reopen the stream, which continues from the last revision seen.
   const watching = JSON.stringify(files);
 
@@ -44,12 +50,14 @@ export function useLiveStream(
   }, [scope, afterRev]);
 
   useEffect(() => {
-    if (!row || !scope || afterRev === undefined || !visible) return;
+    if (!scope || afterRev === undefined || !visible) return;
     let active = true;
     let attempt = 0;
     let abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const watched = files;
+    const target = rowRef.current;
+    const watched = filesRef.current;
+    if (!target) return;
 
     // A stream that ends without an error ends here too: a Host that stops closes it normally.
     const reconnect = () => {
@@ -63,7 +71,7 @@ export function useLiveStream(
       if (!active) return;
       abort = new AbortController();
       void client.watch(
-        row,
+        target,
         abort.signal,
         (frame) => {
           if (!active) return;
@@ -99,6 +107,5 @@ export function useLiveStream(
       if (timer !== undefined) clearTimeout(timer);
       abort.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, scope, afterRev, visible, watching]);
 }
