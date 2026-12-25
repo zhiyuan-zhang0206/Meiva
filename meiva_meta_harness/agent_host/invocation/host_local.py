@@ -1,33 +1,69 @@
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable, Container, Generator, Mapping, MutableSet, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
-from threading import Condition, Lock
-from typing import Literal, Protocol, Self
 from uuid import UUID
 
-from base.agents.messages.envelope import REPLY_SOURCE, validate_source
-from base.agents.messages.inbound import InboundPeer
-from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
-from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
-from base.api_contracts.conversation.quote import host_chat_quote
-from base.api_contracts.harness.arp.jsonl import OpeningNote
+from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.runtime_locators import RecordHarness
 from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS, SqliteWritePool, ensure_database
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
-from base.lm.system_note import unwrap_system_note
-from base.log import logger
-from base.packages.skills.names import match_key
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    ClientOwnedError as ClientOwnedError,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    HarnessTurn as HarnessTurn,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    PreviousTurn as PreviousTurn,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    SenderLookup as SenderLookup,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    TurnResultLike as TurnResultLike,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    inbound_content as inbound_content,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    inbound_peer_for as inbound_peer_for,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    inbound_received_at as inbound_received_at,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    inbound_schedule_id as inbound_schedule_id,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    inbound_source as inbound_source,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    is_compact_composer_command as is_compact_composer_command,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    public_reply as public_reply,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    public_reply_blocks as public_reply_blocks,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    require_host_runner as require_host_runner,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.inbound import (
+    validate_client_input as validate_client_input,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.roster_flags import (
+    RosterFlagsCache,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.roster_flags import (
+    read_agent_roster_flags as read_agent_roster_flags,
+)
 from meiva_meta_harness.agent_host.invocation.hosted.rows import (
     Hosted,
     RosterFlags,
@@ -37,16 +73,29 @@ from meiva_meta_harness.agent_host.invocation.hosted.rows import (
     read_links,
     read_roster_flags,
     read_roster_registry,
-    reconcile_roster_flags,
-    write_roster_flags,
 )
-from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
+from meiva_meta_harness.agent_host.invocation.hosted.sync import (
+    AgentLocks as AgentLocks,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.sync import (
+    CachedRosterRow as CachedRosterRow,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.sync import (
+    CommitGate as CommitGate,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.sync import (
+    RosterCache as RosterCache,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.sync import (
+    VersionedValue as VersionedValue,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.sync import (
+    shared_commit_gate as shared_commit_gate,
+)
 from meiva_meta_harness.agent_host.invocation.roster_changes import Changes, WatchedSet
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox import sqlite_store
-from meiva_meta_harness.domain.inbox.awaited_reply import AWAITS_REPLY
 from meiva_meta_harness.domain.inbox.host_write import (
-    EXTERNAL_MCP_PRINCIPAL,
     AgentMovingError,
     DeliveryResult,
     HostFacts,
@@ -59,291 +108,16 @@ from meiva_meta_harness.domain.inbox.host_write import (
     host_admits,
     require_inbound_authority,
 )
-from meiva_meta_harness.domain.inbox.sqlite_store import (
-    HostInboundFact,
-    read_inbound_received_times,
-)
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
-from meiva_meta_harness.domain.upload_delivery.host_attachments import inbound_attachments
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
-
-
-class TurnResultLike(Protocol):
-    @property
-    def harness(self) -> RecordHarness | Literal["meiva"]: ...
-
-    @property
-    def session_id(self) -> str: ...
-
-    @property
-    def provider_turn_id(self) -> str: ...
-
-    def model_dump_json(self) -> str: ...
-
-
-def _principal_source(principal: OriginPrincipal) -> str:
-    if principal == EXTERNAL_MCP_PRINCIPAL:
-        return "external_agent:mcp"
-    if principal.value.startswith("external:"):
-        return f"agent:{principal.value.removeprefix('external:')}"
-    return principal.value
-
-
-def inbound_source(fact: HostInboundFact) -> str:
-    """The envelope source the Agent reads this message under."""
-    principal = fact.receipt.principal
-    key = fact.receipt.operation_key.value
-    match fact.kind:
-        case InboxKind.USER:
-            source = "user"
-        case InboxKind.QUESTION_ANSWER:
-            source = REPLY_SOURCE
-        case InboxKind.PEER:
-            source = _principal_source(principal)
-        case InboxKind.SCHEDULE if principal.is_host_schedule():
-            ident = inbound_schedule_id(key, owner="node")
-            source = f"schedule:{ident}" if ident is not None else "system:schedule"
-        case InboxKind.SCHEDULE:
-            source = principal.value
-        case InboxKind.BACKGROUND_TASK:
-            source = f"shell:{key.removeprefix('shell-bg-complete:')}"
-        case InboxKind.REPLY_VISIBILITY:
-            source = "system:reply_visibility"
-        case InboxKind.SYSTEM_NOTICE:
-            source = "system"
-        case InboxKind.HARNESS_HANDOFF:
-            source = "system:harness_switch"
-        case InboxKind.RETIRED:
-            raise ValueError("A retired message type is never delivered")
-    validate_source(source)
-    return source
-
-
-def inbound_schedule_id(operation_key: str, *, owner: str) -> str | None:
-    # The schedule engine's operation key binds the fire to the principal's scope.
-    match operation_key.split(":", 3):
-        case ["schedule", scope, ident, _] if (
-            scope == owner and ident.isascii() and ident.isdecimal()
-        ):
-            return ident
-        case _:
-            return None
-
-
-def inbound_peer_for(
-    source: str, lookup: SenderLookup | None, fact: HostInboundFact
-) -> InboundPeer | None:
-    if not source.startswith("agent:"):
-        return None
-    ident = source.removeprefix("agent:")
-    label, alias = None, None
-    if lookup is not None and not ident.isdecimal():
-        try:
-            label, alias = lookup(UUID(ident))
-        except (OSError, SQLiteError) as error:
-            logger.warning("MMH peer display facts unavailable: {}", type(error).__name__)
-    return InboundPeer(
-        alias, label, inbound_schedule_id(fact.receipt.operation_key.value, owner=ident)
-    )
-
-
-def inbound_content(fact: HostInboundFact) -> str:
-    # Host stop notes already carry the outer tags in their authoritative inbox content.
-    return (
-        unwrap_system_note(fact.content)
-        if fact.receipt.principal.value == "system"
-        else fact.content
-    )
-
-
-def is_compact_composer_command(content: str) -> bool:
-    stripped = content.strip()
-    if not stripped.startswith("/"):
-        return False
-    name = stripped[1:]
-    return bool(name) and not any(part.isspace() for part in name) and match_key(name) == "compact"
-
-
-def inbound_received_at(conn: Connection, inbox_id: int) -> datetime | None:
-    stamp = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
-    return None if stamp is None else datetime.fromisoformat(stamp)
-
-
-@dataclass(frozen=True, slots=True)
-class PreviousTurn:
-    """The agent's last completed projected turn, as a driver sees it."""
-
-    result: TurnResultLike
-    reply: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class HarnessTurn:
-    """One delivery batch: its combined key and the ordered inbox rows it carries."""
-
-    key: str
-    members: tuple[HostInboundFact, ...]
-    previous: PreviousTurn | None = None
-    sender_lookup: SenderLookup | None = None
-    opening_notes: tuple[OpeningNote, ...] = ()
-    handoff: HostInboundFact | None = None
-    hosted_context: HostedMemory | None = None
-
-    def __post_init__(self) -> None:
-        if not self.key.strip():
-            raise ValueError("A delivered harness turn needs a key")
-        if not self.members:
-            raise ValueError("A delivered harness turn needs at least one inbox input")
-
-    @property
-    def agent(self) -> UUID:
-        return self.members[0].receipt.agent
-
-    @property
-    def inbound(self) -> HostInboundFact:
-        return self.members[0]
-
-
 _log = logging.getLogger(__name__)
-
-
-class ClientOwnedError(PermissionError): ...
-
-
-def require_host_runner(hosted: Hosted) -> None:
-    if hosted.runner is not Runner.HOST:
-        raise ClientOwnedError("The current session is owned by the attached client")
-
 
 _NOT_THE_RUNNER: dict[Runner, str] = {
     Runner.BRIDGE: "The caller has no claimed session here",
     Runner.CLOUD: "The caller is not a cloud Agent here",
 }
-
-
-def validate_client_input(request: InboundRequest) -> None:
-    payload: object = (
-        {} if request.payload_json is None else object_of(json.loads, request.payload_json)
-    )
-    if (
-        request.kind not in DELIVERABLE_INBOX_KINDS
-        or not is_object_dict(payload)
-        or payload.keys() - {"quote", "attachments", AWAITS_REPLY}
-    ):
-        raise ValueError("An attached Antigravity session accepts text chat only")
-    _ = inbound_attachments(request.payload_json)
-    _ = host_chat_quote(request.payload_json)
-
-
-class CommitGate:
-    """Writer-preferring shared/exclusive host commit gate.
-
-    Strict lock hierarchy:
-    - Rank 1: `CommitGate` — exclusive (`with gate:`) for `host.db` / host-wide writes and test
-      barriers; shared (`with gate.shared():`) for per-agent `agent.db` transactions.
-    - Rank 2: `AgentLocks` — per-agent mutex serializing every read/write/pause of one Agent.
-
-    Callers holding Rank 2 without Rank 1 (such as `pause(agent)`) never acquire Rank 1, so
-    deadlock between `CommitGate` and `AgentLocks` is impossible by construction.
-    """
-
-    def __init__(self) -> None:
-        self._cond = Condition(Lock())
-        self._readers = 0
-        self._writer = False
-        self._waiting_writers = 0
-
-    def __enter__(self) -> Self:
-        with self._cond:
-            self._waiting_writers += 1
-            try:
-                while self._writer or self._readers > 0:
-                    _ = self._cond.wait()
-                self._writer = True
-            finally:
-                self._waiting_writers -= 1
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        with self._cond:
-            self._writer = False
-            self._cond.notify_all()
-
-    @contextmanager
-    def shared(self) -> Generator[None]:
-        with self._cond:
-            while self._writer or self._waiting_writers > 0:
-                _ = self._cond.wait()
-            self._readers += 1
-        try:
-            yield
-        finally:
-            with self._cond:
-                self._readers -= 1
-                if self._readers == 0:
-                    self._cond.notify_all()
-
-
-def shared_commit_gate(gate: AbstractContextManager[object]) -> AbstractContextManager[object]:
-    """Use shared mode when `gate` is a `CommitGate`; fall back to exclusive for test locks."""
-    return gate.shared() if isinstance(gate, CommitGate) else gate
-
-
-class _AgentLockEntry:
-    __slots__ = ("lock", "waiters")
-
-    def __init__(self) -> None:
-        self.lock = Lock()
-        self.waiters = 0
-
-
-class AgentLocks:
-    """Per-agent mutex table with deterministic refcounted eviction (zero idle-agent growth)."""
-
-    def __init__(self) -> None:
-        self._guard = Lock()
-        self._entries: dict[UUID, _AgentLockEntry] = {}
-
-    @contextmanager
-    def hold(self, agent: UUID) -> Generator[None]:
-        with self._guard:
-            entry = self._entries.get(agent)
-            if entry is None:
-                entry = _AgentLockEntry()
-                self._entries[agent] = entry
-            entry.waiters += 1
-        acquired = False
-        try:
-            _ = entry.lock.acquire()
-            acquired = True
-            yield
-        finally:
-            if acquired:
-                entry.lock.release()
-            with self._guard:
-                entry.waiters -= 1
-                if entry.waiters == 0:
-                    del self._entries[agent]
-
-
-def read_agent_roster_flags(conn: Connection) -> RosterFlags:
-    """Read `(user_shown, has_enabled_schedule)` from one open `agent.db` connection."""
-    shown = (
-        object_of(
-            conn.execute(
-                "SELECT 1 FROM user_chat_visibility WHERE singleton = 1 AND hidden = 0"
-            ).fetchone
-        )
-        is not None
-    )
-    scheduled = (
-        object_of(conn.execute("SELECT 1 FROM schedules WHERE enabled = 1 LIMIT 1").fetchone)
-        is not None
-    )
-    return shown, scheduled
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,72 +135,6 @@ class HostLocalNode:
     def __post_init__(self) -> None:
         if self.write_pool_max_connections < 1:
             raise ValueError("write_pool_max_connections must be at least 1")
-
-
-@dataclass(frozen=True, slots=True)
-class CachedRosterRow[Row]:
-    version: int
-    row: Row | None
-
-
-class VersionedValue[Value]:
-    """One value cached until `Changes.version(database)` differs."""
-
-    def __init__(self) -> None:
-        self._version: int | None = None
-        self._value: Value | None = None
-        self._lock = Lock()
-
-    def get(self, version: int) -> Value | None:
-        with self._lock:
-            return self._value if self._version == version else None
-
-    def put(self, version: int, value: Value) -> None:
-        with self._lock:
-            if self._version is None or version >= self._version:
-                self._version = version
-                self._value = value
-
-
-# meiva:note
-# A roster reader's memory of each agent.db, good until the Host hears a commit to that database
-# (`Changes.version`). Asking the files instead takes two calls per Agent, and beside a thread that
-# parses a long record each call waits for the interpreter lock again: a list of a thousand
-# unchanged Agents then took over four seconds. The version is taken before the read, so a write
-# racing the read costs one more read, never a stale row. What another process writes to an agent.db
-# is not heard: it shows after the Host's own next commit to that database, or a restart.
-class RosterCache[Row]:
-    def __init__(self) -> None:
-        self._rows: dict[UUID, CachedRosterRow[Row]] = {}
-        self._lock = Lock()
-
-    def get(self, agent: UUID, version: int) -> CachedRosterRow[Row] | None:
-        with self._lock:
-            hit = self._rows.get(agent)
-        return hit if hit is not None and hit.version == version else None
-
-    def get_many(
-        self, agents: Sequence[UUID], versions: Sequence[int | None]
-    ) -> dict[UUID, CachedRosterRow[Row]]:
-        with self._lock:
-            return {
-                agent: hit
-                for agent, version in zip(agents, versions, strict=True)
-                if version is not None
-                and (hit := self._rows.get(agent)) is not None
-                and hit.version == version
-            }
-
-    def put(self, agent: UUID, version: int, row: Row | None) -> None:
-        with self._lock:
-            self._rows[agent] = CachedRosterRow(version, row)
-
-    def put_many(self, updates: Sequence[tuple[UUID, int, Row | None]]) -> None:
-        if not updates:
-            return
-        with self._lock:
-            for agent, version, row in updates:
-                self._rows[agent] = CachedRosterRow(version, row)
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,16 +189,7 @@ class HostLocalWrites:
         default_factory=AgentLocks, init=False, repr=False, compare=False
     )
     _agent_write_pool: SqliteWritePool = field(init=False, repr=False, compare=False)
-    _flags_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
-    _flags_state: list[bool] = field(
-        default_factory=lambda: [False], init=False, repr=False, compare=False
-    )
-    _roster_flags: dict[UUID, RosterFlags] = field(
-        default_factory=dict[UUID, RosterFlags], init=False, repr=False, compare=False
-    )
-    _roster_flag_seq: dict[UUID, int] = field(
-        default_factory=dict[UUID, int], init=False, repr=False, compare=False
-    )
+    _roster_flags_cache: RosterFlagsCache = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "paused", WatchedSet(self.changes.mark, self.paused))
@@ -498,6 +197,16 @@ class HostLocalWrites:
             self,
             "_agent_write_pool",
             SqliteWritePool(AGENT_DB, max_connections=self.node.write_pool_max_connections),
+        )
+        object.__setattr__(
+            self,
+            "_roster_flags_cache",
+            RosterFlagsCache(
+                host_db=self.node.host_db,
+                darwin=self.node.darwin,
+                timeout_s=self.node.timeout_s,
+                commit_gate=self.node.commit_gate,
+            ),
         )
 
     @contextmanager
@@ -564,59 +273,12 @@ class HostLocalWrites:
         with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             hosted, birth, nested = read_roster_registry(conn)
             flags = read_roster_flags(conn)
-        self._merge_loaded_flags(flags)
+        self._roster_flags_cache.merge_loaded(flags)
         if version is not None:
             self._registry_cache.put(
                 version, (dict(hosted), dict(birth), dict(nested), dict(flags))
             )
         return hosted, birth, nested, flags
-
-    def _merge_loaded_flags(self, flags: Mapping[UUID, RosterFlags]) -> None:
-        with self._flags_lock:
-            for agent, value in flags.items():
-                if agent not in self._roster_flag_seq:
-                    self._roster_flags[agent] = value
-            self._flags_state[0] = True
-
-    def _ensure_flags_loaded(self) -> None:
-        with self._flags_lock:
-            if self._flags_state[0]:
-                return
-        with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
-            flags = read_roster_flags(conn)
-        self._merge_loaded_flags(flags)
-
-    def _next_flag_seq(self, agent: UUID) -> int:
-        with self._flags_lock:
-            seq = self._roster_flag_seq.get(agent, 0) + 1
-            self._roster_flag_seq[agent] = seq
-            return seq
-
-    def _sync_roster_flags(self, agent: UUID, flags: RosterFlags, *, seq: int) -> None:
-        self._ensure_flags_loaded()
-        with self._flags_lock:
-            if seq < self._roster_flag_seq.get(agent, 0):
-                return
-            current = self._roster_flags.get(agent, (False, False))
-            if current == flags:
-                return
-        # Acquire Rank 1 exclusive outside `_agent_locks` and `_flags_lock`.
-        with self.node.commit_gate:
-            with self._flags_lock:
-                if seq < self._roster_flag_seq.get(agent, 0):
-                    return
-                if self._roster_flags.get(agent, (False, False)) == flags:
-                    return
-            with HOST_DB.write(
-                self.node.host_db, darwin=self.node.darwin, timeout_s=self.node.timeout_s
-            ) as conn:
-                write_roster_flags(conn, agent, flags)
-            with self._flags_lock:
-                if seq >= self._roster_flag_seq.get(agent, 0):
-                    if flags == (False, False):
-                        _ = self._roster_flags.pop(agent, None)
-                    else:
-                        self._roster_flags[agent] = flags
 
     def sync_roster_flags(self, agent: UUID) -> None:
         """Refresh `host_agent_roster_flags` from `agent.db` (e.g., after transfer placement)."""
@@ -629,33 +291,17 @@ class HostLocalWrites:
         ):
             if conn is not None:
                 flags = read_agent_roster_flags(conn)
-                seq = self._next_flag_seq(agent)
+                seq = self._roster_flags_cache.next_seq(agent)
         if flags is not None:
-            self._sync_roster_flags(agent, flags, seq=seq)
+            self._roster_flags_cache.sync(agent, flags, seq=seq)
+
+    def clear_roster_flags(self, agent: UUID) -> None:
+        """Remove `agent`'s cold-roster flags from `host.db` and memory (e.g., after move)."""
+        self._roster_flags_cache.clear(agent)
 
     def reconcile_roster_flags(self, observed: Mapping[UUID, RosterFlags]) -> None:
         """Reconcile `host_agent_roster_flags` at boot for all scanned existing `agent.db` files."""
-        with self.node.commit_gate:
-            with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
-                existing = read_roster_flags(conn)
-            diffs = {
-                agent: flags
-                for agent, flags in observed.items()
-                if existing.get(agent, (False, False)) != flags
-            }
-            if diffs:
-                with HOST_DB.write(
-                    self.node.host_db, darwin=self.node.darwin, timeout_s=self.node.timeout_s
-                ) as conn:
-                    reconcile_roster_flags(conn, diffs)
-            with self._flags_lock:
-                for agent, flags in observed.items():
-                    if agent not in self._roster_flag_seq:
-                        if flags == (False, False):
-                            _ = self._roster_flags.pop(agent, None)
-                        else:
-                            self._roster_flags[agent] = flags
-                self._flags_state[0] = True
+        self._roster_flags_cache.reconcile(observed)
 
     def hosts(self, agent: UUID) -> bool:
         """Whether this host has `agent`."""
@@ -843,9 +489,9 @@ class HostLocalWrites:
                 yield conn, hosted
                 if write:
                     flags_after = read_agent_roster_flags(conn)
-                    flag_seq = self._next_flag_seq(agent)
+                    flag_seq = self._roster_flags_cache.next_seq(agent)
         if flags_after is not None:
-            self._sync_roster_flags(agent, flags_after, seq=flag_seq)
+            self._roster_flags_cache.sync(agent, flags_after, seq=flag_seq)
 
     # meiva:note
     # One connection to an agent's `agent.db` for the schedule engine. It raises, as
@@ -975,23 +621,3 @@ class HostLocalBoot:
         if any(not path.startswith(HOST_LOCAL_PREFIX) for _, path in routes):
             raise ValueError("host-local routes must use the /host-local/ namespace")
         return routes
-
-
-def public_reply(text: str, mode: Literal["naive", "prefix"]) -> str | None:
-    if mode == "prefix":
-        body, visible = resolve_agent_reply(text, non_human_wake=False, delivery_mode=mode)
-        return body if visible else None
-    explicit = parse_reply_visibility(text)
-    if explicit is not None:
-        body, visible = explicit
-        return body if visible else None
-    return text if mode == "naive" and text.strip() else None
-
-
-def public_reply_blocks(blocks: tuple[str, ...], mode: Literal["naive", "prefix"]) -> str | None:
-    if mode == "naive":
-        return public_reply("\n".join(blocks), mode)
-    return (
-        "\n".join(body for block in blocks if (body := public_reply(block, mode)) is not None)
-        or None
-    )

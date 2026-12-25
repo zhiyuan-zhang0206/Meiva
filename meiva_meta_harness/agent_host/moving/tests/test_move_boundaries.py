@@ -251,3 +251,46 @@ async def test_fork_origin_and_roster_flags_survive_move(tmp_path: Path) -> None
             assert object_of(
                 conn.execute("SELECT COUNT(*) FROM schedules WHERE enabled = 1").fetchone
             ) == (1,)
+
+
+async def test_round_trip_move_restores_roster_flags_on_same_running_host(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
+    async with two_hosts(tmp_path) as (alpha, beta):
+        await _answered(alpha, "before")
+        with AGENT_DB.write(alpha.agent_db(), darwin=False, timeout_s=2) as conn:
+            _ = conn.execute(
+                "INSERT INTO user_chat_visibility (singleton, hidden) VALUES (1, 0) "
+                "ON CONFLICT(singleton) DO UPDATE SET hidden = 0"
+            )
+            _ = insert_schedule(
+                conn,
+                NewSchedule(
+                    name="round-trip",
+                    description=None,
+                    trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300),
+                    action="message",
+                    timeout_seconds=60,
+                    next_fire_at=now,
+                    created_by=f"agent:{AGENT}",
+                    target_agent_uuid=str(AGENT),
+                    message="ping",
+                ),
+                now=now,
+            )
+        alpha.writes.sync_roster_flags(AGENT)
+        with HOST_DB.read(alpha.home / "state" / "host.db", timeout_s=2) as conn:
+            assert read_roster_flags(conn) == {AGENT: (True, True)}
+
+        await alpha.source.move(AGENT, "beta", "away", Direct(beta.target), lambda _: None)
+        with HOST_DB.read(alpha.home / "state" / "host.db", timeout_s=2) as conn:
+            assert read_roster_flags(conn) == {}
+        with HOST_DB.read(beta.home / "state" / "host.db", timeout_s=2) as conn:
+            assert read_roster_flags(conn) == {AGENT: (True, True)}
+
+        # Move back while the exact same alpha HostLocalWrites instance is still running.
+        await beta.source.move(AGENT, "alpha", "back", Direct(alpha.target), lambda _: None)
+        with HOST_DB.read(beta.home / "state" / "host.db", timeout_s=2) as conn:
+            assert read_roster_flags(conn) == {}
+        with HOST_DB.read(alpha.home / "state" / "host.db", timeout_s=2) as conn:
+            assert read_roster_flags(conn) == {AGENT: (True, True)}
+        await _answered(alpha, "after return")
