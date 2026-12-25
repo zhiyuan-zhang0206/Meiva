@@ -8,9 +8,13 @@
 
 from __future__ import annotations
 
+import json
 import os
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import meiva
@@ -56,3 +60,53 @@ def test_an_external_harness_shell_shows_the_skills_of_its_home(tmp_path: Path) 
     assert f"Path: {skills}/meiva-goal/SKILL.md" in index
     assert f"Path: {skills}/meiva-workflow/SKILL.md" in root
     assert f"Path: {skills}/meiva-workflow/plan/SKILL.md" in root
+
+
+def test_an_external_harness_shell_shows_workspace_skills_from_live_host_identity(
+    tmp_path: Path,
+) -> None:
+    skills = tmp_path / "skills"
+    _ = converge_skills(skills, builtin_skills(_REPO_ROOT))
+    workspace = tmp_path / "ws"
+    ws_skill = workspace / "skills" / "private-note"
+    ws_skill.mkdir(parents=True)
+    _ = (ws_skill / "SKILL.md").write_text(
+        "---\nname: private-note\ndescription: Agent private skill\n---\n\n# Private\n",
+        encoding="utf-8",
+    )
+    agent_id = "01967d00-0000-7000-8000-000000000001"
+    reply = (
+        json.dumps({"result": "identity", "agent": agent_id, "workspace": str(workspace)}) + "\n"
+    ).encode()
+    ready = threading.Event()
+    stop = threading.Event()
+
+    with tempfile.TemporaryDirectory(prefix="mv-ext-", dir="/tmp") as sock_dir:
+        sock_path = Path(sock_dir) / "h.sock"
+
+        def serve() -> None:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(str(sock_path))
+                server.listen(4)
+                ready.set()
+                while not stop.is_set():
+                    conn, _ = server.accept()
+                    with conn:
+                        if stop.is_set():
+                            break
+                        _ = conn.recv(4096)
+                        conn.sendall(reply)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        assert ready.wait(timeout=5)
+        try:
+            index = _run(tmp_path, "skills", MEIVA_HOST_SDK_SOCKET=str(sock_path))
+        finally:
+            stop.set()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wake:
+                wake.connect(str(sock_path))
+            thread.join(timeout=5)
+
+    assert f"Path: {ws_skill}/SKILL.md" in index
+    assert f"Path: {skills}/meiva-goal/SKILL.md" in index

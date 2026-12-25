@@ -120,9 +120,11 @@ def names_under(
 def _scan_tree() -> Tree:
     external_home = attachment_transport.external_tool_home()
     if external_home is not None:
-        host = attachment_transport.host_client()
-        workspace = None if host is None else host.identity().workspace
-        return scan_under(external_home, show=str, workspace=workspace)
+        return scan_under(
+            external_home,
+            show=str,
+            workspace=attachment_transport.external_tool_workspace(),
+        )
     context = process_context.current_context()
     return scan_under(
         context.require_meiva_home(),

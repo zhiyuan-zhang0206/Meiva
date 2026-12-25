@@ -34,7 +34,12 @@ from meiva.sdk_surface.pure.media.attach.attach_request import (
     registers_in_turn,
 )
 from meiva.sdk_surface.validation import peer_target
-from meiva.support.host_sdk import HostSDKClient, HostSDKError, host_sdk_client
+from meiva.support.host_sdk import (
+    HostSDKClient,
+    HostSDKError,
+    HostSDKTransportError,
+    host_sdk_client,
+)
 
 
 # meiva:note
@@ -133,6 +138,20 @@ def external_tool_home() -> Path | None:
     if not is_external_tool_process():
         return None
     return home_from_env(host_process_environ(), user_home=user_home())
+
+
+# meiva:note
+# The workspace of an external harness tool process, read from its host SDK identity. When the
+# socket is unreachable (e.g. an offline probe with no listener), returns `None` so global skills
+# under `MEIVA_HOME/skills/` remain readable; protocol and refusal errors still propagate.
+def external_tool_workspace() -> Path | None:
+    client = host_client()
+    if client is None or process_context.ambient_context() is not None:
+        return None
+    try:
+        return client.identity().workspace
+    except HostSDKTransportError:
+        return None
 
 
 # meiva:note
