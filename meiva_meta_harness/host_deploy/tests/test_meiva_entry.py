@@ -91,3 +91,16 @@ def test_a_cli_package_in_the_working_directory_does_not_shadow_the_release(
         [str(link)], capture_output=True, text=True, check=True, cwd=checkout, env=env
     ).stdout.strip()
     assert out == "release-a"
+
+
+def test_write_release_entry_prefers_staged_rust_meiva_binary(tmp_path: Path) -> None:
+    release = _release(tmp_path, "rel-rust", "python-fallback")
+    assert (release / "bin/meiva").readlink() == Path("../.venv/bin/meiva")
+
+    rust_bin = release / "rust-bin/meiva"
+    rust_bin.parent.mkdir(parents=True)
+    _ = rust_bin.write_text("#!/bin/sh\necho rust\n", encoding="utf-8")
+    rust_bin.chmod(0o755)
+    entry = write_release_entry(release)
+    assert entry == release / "bin/meiva"
+    assert entry.readlink() == Path("../rust-bin/meiva")

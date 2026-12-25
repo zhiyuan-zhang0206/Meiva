@@ -255,11 +255,11 @@ def _default_stage_host(
             run=run,
             expected_sha=sha,
         )
-        _ = write_release_entry(release_dir)
         if _web_enabled(config):
             install_web_output(source_root, release_dir)
         if (source_root / RUST_BUILD_MARKER).is_file():
             install_rust_output(source_root, release_dir)
+        _ = write_release_entry(release_dir)
         venv_python = release_dir / ".venv" / "bin" / "python"
         run_backend_preflight(
             venv_python=venv_python,
