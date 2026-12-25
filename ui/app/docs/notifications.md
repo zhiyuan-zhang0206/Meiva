@@ -78,7 +78,7 @@ the Android app support replacement and withdrawal by notification identity.
 ### macOS native path
 
 On macOS the three modes do not touch the plugin at all (no second, duplicate notification):
-`src/macos_notify.rs` talks to `UNUserNotificationCenter` through the `objc2-user-notifications`
+`src/notify/macos.rs` talks to `UNUserNotificationCenter` through the `objc2-user-notifications`
 bindings, and `notify::decide_mac` (pure, unit tested) decides the operation. Per-tag operations
 are serialized by a generation counter so an asynchronous replace cannot overtake a newer alert or
 retract and resurrect stale content.
@@ -98,7 +98,7 @@ retract and resurrect stale content.
   (banner and sound for an alert, list only for a quiet update).
 - **Bundle required.** The notification centre exists only for a process inside an `.app` with a
   bundle identifier (`com.meiva.app`); asking for it from a bare binary raises an Objective-C
-  exception. `macos_notify::is_available` checks the main bundle, and `tauri dev` falls back to
+  exception. `notify::macos::is_available` checks the main bundle, and `tauri dev` falls back to
   the plugin path above (alert only, posted under Terminal's identity by the plugin).
 - **Authorization.** `requestAuthorization(alert, sound)` runs unconditionally at startup for the
   app bundle; the system prompt appears once per bundle identifier and the answer is remembered.

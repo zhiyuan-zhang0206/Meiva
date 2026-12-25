@@ -13,7 +13,7 @@ never an update prompt.
 
 The manifest shape and rejection rules are pinned by the shared fixture
 `scripts/codegen/tests/fixtures/android_update_manifest.json`, generated from
-`build_android_release.py` and consumed by `src-tauri/src/update.rs`. The IPC
+`build_android_release.py` and consumed by `src-tauri/src/update/mod.rs`. The IPC
 command results and the published prompt payload are pinned by
 `src-tauri/tests/fixtures/app_ipc_payloads.json`, shared by the Rust commands,
 the `update-check.js` harness and the web bridge test; the same fixture also
