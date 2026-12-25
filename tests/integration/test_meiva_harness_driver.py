@@ -41,7 +41,7 @@ from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spe
 from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.host.ancestor_wire import AncestorLayer
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.process_lifecycle import WORKLOAD_NICE, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.protocol import HarnessSession
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
@@ -65,6 +65,9 @@ from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
 )
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
+)
+from meiva_meta_harness.agent_host.invocation.external.meiva_harness_session import (
+    MeivaHarnessSession,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
@@ -327,8 +330,13 @@ async def test_executed_code_sees_every_sdk_member_that_works(
         lambda _agent: config, writes, clock=_clock(), input_context=input_context(writes, _clock())
     )
     offer = _offer(writes, "List your SDK")
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
     session = await factory.open_session(AGENT)
     try:
+        assert isinstance(session, MeivaHarnessSession)
+        assert session.cli_pid is not None
+        assert os.getpriority(os.PRIO_PROCESS, session.cli_pid) == max(parent_before, WORKLOAD_NICE)
+        assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
         async with aclosing(session.events()) as events:
             await _deliver(factory, session, offer)
             result = await _wait_for(events, TimelineItemAdded)

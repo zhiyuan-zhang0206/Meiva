@@ -16,7 +16,7 @@ from base.host.env.harness.owned_tree import (
     OwnedTreeStop,
     capture_owned_tree,
 )
-from base.host.env.lifecycle import StopOutcome, stop_process
+from base.host.env.lifecycle import StopOutcome, apply_spawn_nice, stop_process
 from base.host.env.process_lifecycle import (
     ProcessKind,
     StopRequest,
@@ -214,6 +214,7 @@ class AcpTransport:
             raise RuntimeError("transport already started")
         loop = asyncio.get_running_loop()
         protocol = asyncio.subprocess.SubprocessStreamProtocol(limit=READ_CHUNK_BYTES, loop=loop)
+        plan = spawn_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity")
         io, _ = await loop.subprocess_exec(
             lambda: protocol,
             *argv,
@@ -222,11 +223,10 @@ class AcpTransport:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=spawn_plan(
-                ProcessKind.EXTERNAL_CLI, harness="antigravity"
-            ).start_new_session,
+            start_new_session=plan.start_new_session,
         )
         process = asyncio.subprocess.Process(io, protocol, loop)
+        _ = apply_spawn_nice(process.pid, plan)
         self._process = process
         self._stdio = io
         owned = capture_owned_tree(process.pid, process_control=self._process_control)

@@ -7,7 +7,12 @@ from collections.abc import AsyncIterator, Coroutine, Mapping
 from dataclasses import replace
 from pathlib import Path
 
-from base.host.env.lifecycle import StopOutcome, observe_process_tree, stop_process
+from base.host.env.lifecycle import (
+    StopOutcome,
+    apply_spawn_nice,
+    observe_process_tree,
+    stop_process,
+)
 from base.host.env.process_lifecycle import (
     ProcessKind,
     StopRequest,
@@ -100,6 +105,7 @@ class ClaudeSubprocessTransport:
             env=self._environ,
             start_new_session=plan.start_new_session,
         )
+        _ = apply_spawn_nice(process.pid, plan)
         self._process = process
         await self._tasks.__aenter__()
         self._tasks_entered = True

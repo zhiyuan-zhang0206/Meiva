@@ -11,7 +11,7 @@ from typing import Protocol
 
 from base.api_contracts.harness.arp.events import StreamEndReason, eof_reason
 from base.host.env.harness_binaries import resolve_harness_binary
-from base.host.env.lifecycle import StopOutcome, stop_process
+from base.host.env.lifecycle import StopOutcome, apply_spawn_nice, stop_process
 from base.host.env.process_lifecycle import (
     ProcessKind,
     StopPlan,
@@ -248,6 +248,7 @@ class StdioAppServer:
         )
         self._io = io
         self._process = asyncio.subprocess.Process(io, protocol, loop)
+        _ = apply_spawn_nice(self._process.pid, plan)
         _ = apply_process_oom_score_adj(
             self._process.pid, self._oom_score_adj, probe=PsutilChildProbe()
         )

@@ -46,7 +46,7 @@ from base.api_contracts.harness.arp.jsonl import (
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
-from base.host.env.lifecycle import StopOutcome, stop_process
+from base.host.env.lifecycle import StopOutcome, apply_spawn_nice, stop_process
 from base.host.env.process_lifecycle import ProcessKind, spawn_plan, stop_plan
 from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.session import (
@@ -114,6 +114,7 @@ class MeivaHarnessSession:
                 "Meiva Harness session does not match requested thread"
             )
         spec = self._spec
+        plan = spawn_plan(_PROCESS_KIND)
         self._process = await asyncio.create_subprocess_exec(
             str(self._executable.resolve(strict=True)),
             "session",
@@ -124,8 +125,9 @@ class MeivaHarnessSession:
             cwd=str(spec.workspace),
             env=dict(spec.environment),
             limit=MAX_HARNESS_FRAME_BYTES,
-            start_new_session=spawn_plan(_PROCESS_KIND).start_new_session,
+            start_new_session=plan.start_new_session,
         )
+        _ = apply_spawn_nice(self._process.pid, plan)
         try:
             await self._await_ready(self._process)
             if self._register is not None:

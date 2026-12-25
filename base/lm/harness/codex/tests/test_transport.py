@@ -17,7 +17,7 @@ from base.api_contracts.harness.arp.events import (
     Usage,
 )
 from base.clock.tests.fakes import system_clock
-from base.host.env.process_lifecycle import ProcessKind, stop_plan
+from base.host.env.process_lifecycle import WORKLOAD_NICE, ProcessKind, stop_plan
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
@@ -111,10 +111,17 @@ async def test_stderr_drains_oversized_lines_and_logs_following_diagnostics(
 
 
 async def test_close_reaps_app_server_while_descendant_keeps_stderr_open(tmp_path: Path) -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
+    expected = max(parent_before, WORKLOAD_NICE)
     server = StdioAppServer([sys.executable, str(SERVER)], cwd=tmp_path, environ={}, agent_id=123)
     await server.start()
     try:
-        assert isinstance((await server.request("hold_stderr", {}))["pid"], int)
+        assert server.pid is not None
+        assert os.getpriority(os.PRIO_PROCESS, server.pid) == expected
+        assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
+        grand_pid = (await server.request("hold_stderr", {}))["pid"]
+        assert isinstance(grand_pid, int)
+        assert os.getpriority(os.PRIO_PROCESS, grand_pid) == expected
         await asyncio.wait_for(server.close(), timeout=2)
         assert server.returncode is not None
     finally:
@@ -123,6 +130,7 @@ async def test_close_reaps_app_server_while_descendant_keeps_stderr_open(tmp_pat
 
 
 async def test_probe_stops_the_group_after_app_server_exits(tmp_path: Path) -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
     plan = stop_plan(ProcessKind.EXTERNAL_PROBE, harness="codex")
     server = StdioAppServer(
         [sys.executable, str(SERVER)],
@@ -135,6 +143,7 @@ async def test_probe_stops_the_group_after_app_server_exits(tmp_path: Path) -> N
     try:
         assert server.pid is not None
         assert os.getpgid(server.pid) == server.pid
+        assert os.getpriority(os.PRIO_PROCESS, server.pid) == parent_before
         assert isinstance((await server.request("hold_stderr", {}))["pid"], int)
         await server.close()
         assert server.stderr is not None

@@ -26,7 +26,7 @@ from base.host.env.agent_env import (
     SCHEDULE_RESULT_PATH_ENV,
     SCHEDULED_FOR_ENV,
 )
-from base.host.env.lifecycle import stop_process, wait_until_exited
+from base.host.env.lifecycle import apply_spawn_nice, stop_process, wait_until_exited
 from base.host.env.process_lifecycle import ProcessKind, StopReason, spawn_plan, stop_plan
 from base.host.env.processes import ProcessHomes, process_environment
 from base.native_process.ownership import OwnedProcess
@@ -157,15 +157,18 @@ def spawn_script_child(
 ) -> subprocess.Popen[bytes]:
     """Launch `script_file` through `script_runner` in its own process group."""
     isolation = ("-I",) if isolated else ()
-    return subprocess.Popen(  # noqa: S603 - the interpreter and a fixed module
+    plan = spawn_plan(ProcessKind.SCHEDULE)
+    proc = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed module
         [str(interpreter), *isolation, "-B", "-m", RUNNER_MODULE, script_file],
         cwd=workdir,
         env=environment,
         stdin=subprocess.DEVNULL,
         stdout=log,
         stderr=subprocess.STDOUT,
-        start_new_session=spawn_plan(ProcessKind.SCHEDULE).start_new_session,
+        start_new_session=plan.start_new_session,
     )
+    _ = apply_spawn_nice(proc.pid, plan)
+    return proc
 
 
 def record_script_claim(workdir: Path, node: str, pid: int) -> None:

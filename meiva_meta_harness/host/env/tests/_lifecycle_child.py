@@ -60,6 +60,29 @@ def session() -> None:
     sys.stdout.flush()
 
 
+def print_nice() -> None:
+    sys.stdout.write(f"{os.getpriority(os.PRIO_PROCESS, 0)}\n")
+    sys.stdout.flush()
+
+
+def exit_now() -> None:
+    return
+
+
+def nice_tree() -> None:
+    if sys.argv[2:] == ["wait"]:
+        sys.stdout.write("ready\n")
+        sys.stdout.flush()
+        _ = sys.stdin.buffer.readline()
+    child_nice = os.getpriority(os.PRIO_PROCESS, 0)
+    grandchild = subprocess.check_output(  # noqa: S603 - fixed interpreter and test child script
+        [sys.executable, __file__, "print_nice"],
+        text=True,
+    ).strip()
+    sys.stdout.write(f"{child_nice} {grandchild}\n")
+    sys.stdout.flush()
+
+
 def _record_signal_and_exit(path: Path) -> None:
     def handler(signum: int, _frame: object) -> None:
         _report(path, signum)
@@ -151,6 +174,12 @@ if __name__ == "__main__":
         wait_stubborn_child()
     elif name == "session":
         session()
+    elif name == "nice_tree":
+        nice_tree()
+    elif name == "print_nice":
+        print_nice()
+    elif name == "exit_now":
+        exit_now()
     elif name == "term_grace":
         term_grace(Path(sys.argv[2]))
     elif name == "record_signal":

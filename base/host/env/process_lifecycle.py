@@ -34,6 +34,7 @@ __all__ = [
     "INTERACTIVE_UNIT_KEYS",
     "PROCESS_LIFECYCLES",
     "SERVICE_UNIT_LIFECYCLE",
+    "WORKLOAD_NICE",
     "DeployOperation",
     "FdLimit",
     "Group",
@@ -146,6 +147,10 @@ class UnitPolicy(StrEnum):
 DEPLOY_PREFLIGHT_TIMEOUT_S: Final[float] = 60.0
 DEPLOY_GIT_TIMEOUT_S: Final[float] = 300.0
 DEPLOY_UV_PNPM_TIMEOUT_S: Final[float] = 1800.0
+# Lower scheduling priority for agent workloads so CPU bursts do not starve the Interactive
+# control plane (HOST, WEB, sidecars, and probes) under heavy load.
+WORKLOAD_NICE: Final[int] = 10
+_MAX_NICE = 19
 _SIGTERM = 15
 _SIGKILL = 9
 _SIGINT = 2
@@ -227,13 +232,20 @@ class Lifecycle:
     timeout: TimeoutPolicy = TimeoutPolicy.CALLER
     fd_limit: FdLimit = FdLimit.INHERIT
     unit_policy: UnitPolicy = UnitPolicy.NONE
+    nice: int | None = None
 
     def __post_init__(self) -> None:
         _check_field("process group", self.group, Group)
         _check_field("timeout policy", self.timeout, TimeoutPolicy)
         _check_field("fd limit", self.fd_limit, FdLimit)
         _check_field("unit policy", self.unit_policy, UnitPolicy)
+        _check_nice(self.nice)
         _validate_lifecycle_rules(self)
+
+
+def _check_nice(value: int | None) -> None:
+    if value is not None and (type(value) is not int or value < 0 or value > _MAX_NICE):
+        raise ValueError(f"nice must be None or an integer in 0..{_MAX_NICE}, got {value!r}")
 
 
 def _check_field(name: str, value: object, expected: type[StrEnum]) -> None:
@@ -270,6 +282,10 @@ class SpawnPlan:
     def timeout(self) -> TimeoutPolicy:
         return self.lifecycle.timeout
 
+    @property
+    def nice(self) -> int | None:
+        return self.lifecycle.nice
+
 
 @dataclass(frozen=True, slots=True)
 class StopPlan:
@@ -291,9 +307,11 @@ class _Options:
     timeout: TimeoutPolicy = TimeoutPolicy.CALLER
     fd_limit: FdLimit = FdLimit.INHERIT
     unit_policy: UnitPolicy = UnitPolicy.NONE
+    nice: int | None = None
 
 
 _DEFAULT_OPTIONS = _Options()
+_WORKLOAD_OPTIONS = _Options(nice=WORKLOAD_NICE)
 
 
 def _stop(
@@ -315,6 +333,7 @@ def _lifecycle(
         timeout=options.timeout,
         fd_limit=options.fd_limit,
         unit_policy=options.unit_policy,
+        nice=options.nice,
     )
 
 
@@ -347,6 +366,7 @@ def _external_cli(harness: str) -> Lifecycle:
                 request=StopRequest.SDK_CLOSE,
                 request_grace_s=STOP_REQUEST_GRACE_S,
             ),
+            _WORKLOAD_OPTIONS,
         )
     if harness == "codex":
         return _lifecycle(
@@ -356,6 +376,7 @@ def _external_cli(harness: str) -> Lifecycle:
                 request=StopRequest.STDIN_EOF,
                 request_grace_s=STOP_REQUEST_GRACE_S,
             ),
+            _WORKLOAD_OPTIONS,
         )
     return _lifecycle(
         Group.OWN_SESSION,
@@ -364,6 +385,7 @@ def _external_cli(harness: str) -> Lifecycle:
             request=StopRequest.STDIN_EOF,
             request_grace_s=STOP_REQUEST_GRACE_S,
         ),
+        _WORKLOAD_OPTIONS,
     )
 
 
@@ -378,6 +400,7 @@ def _schedule_job() -> Lifecycle:
     return _lifecycle(
         Group.INHERIT,
         _stop(_SIGTERM, STOP_SHORT_GRACE_S, StopTarget.OBSERVED_TREE),
+        _WORKLOAD_OPTIONS,
     )
 
 
@@ -401,6 +424,7 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
                 request=StopRequest.STDIN_EOF,
                 request_grace_s=STOP_REQUEST_GRACE_S,
             ),
+            _WORKLOAD_OPTIONS,
         ),
         (ProcessKind.EXEC_CHILD, None): _lifecycle(
             Group.OWN_SESSION,
@@ -408,6 +432,7 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
                 _stop(_SIGTERM, STOP_SHORT_GRACE_S, StopTarget.GROUP),
                 cancel_signal=_SIGINT,
             ),
+            _WORKLOAD_OPTIONS,
         ),
         (ProcessKind.SDK_PROCESS, None): _lifecycle(
             Group.INHERIT,
@@ -417,6 +442,7 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
         (ProcessKind.SCHEDULE, None): _lifecycle(
             Group.OWN_SESSION,
             _stop(_SIGKILL, STOP_SCHEDULE_GRACE_S, StopTarget.GROUP),
+            _WORKLOAD_OPTIONS,
         ),
         (ProcessKind.AGENT_SHELL, None): _lifecycle(
             Group.PTY_SESSION,
@@ -459,6 +485,7 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
         (ProcessKind.SHELL_COMMAND, None): _lifecycle(
             Group.OWN_GROUP,
             _stop(_SIGTERM, STOP_TOOL_GRACE_S, StopTarget.GROUP),
+            _WORKLOAD_OPTIONS,
         ),
         (ProcessKind.DESKTOP, None): _lifecycle(
             Group.EXTERNAL,

@@ -10,6 +10,7 @@ import psutil
 import pytest
 
 from base.api_contracts.harness.arp.events import StreamEndReason
+from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.lm.harness.process import READ_CHUNK_BYTES, PsutilChildProbe
 from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.acp.transport import AcpTransport, close_after_exit
@@ -103,7 +104,12 @@ def _executing(child: psutil.Process) -> bool:
 
 
 async def test_the_first_close_stops_what_a_crashed_process_left(tmp_path: Path) -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
+    expected = max(parent_before, WORKLOAD_NICE)
     transport, root, children = await _with_a_child(tmp_path, SYSTEM_PROCESS_CONTROL)
+    assert os.getpriority(os.PRIO_PROCESS, root.pid) == expected
+    assert all(os.getpriority(os.PRIO_PROCESS, child.pid) == expected for child in children)
+    assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
     root.kill()
     _ = await asyncio.to_thread(psutil.wait_procs, [root], timeout=5)
     assert all(child.is_running() for child in children)

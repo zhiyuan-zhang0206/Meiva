@@ -21,17 +21,21 @@ import pytest
 from base.host.env.lifecycle import (
     StopOutcome,
     apply_fd_limit,
+    apply_spawn_nice,
     run_bounded,
     signal_target,
+    spawn,
     spawn_logged,
     stop,
     stop_process,
 )
 from base.host.env.process_lifecycle import (
+    WORKLOAD_NICE,
     ProcessKind,
     SidecarKind,
     StopReason,
     StopTarget,
+    spawn_plan,
     stop_plan,
 )
 
@@ -385,3 +389,154 @@ def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
             and node.func.attr in raw_launch
         ]
         assert direct_calls == [], (name, direct_calls)
+
+
+def test_run_bounded_lowers_workload_priority_and_preserves_parent() -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
+    expected = max(parent_before, WORKLOAD_NICE)
+    workload = run_bounded(
+        ProcessKind.EXEC_CHILD,
+        _argv("nice_tree"),
+        timeout_s=30.0,
+        text=True,
+        capture_output=True,
+    )
+    child_nice, grandchild_nice = (int(part) for part in (workload.stdout or "").split())
+    assert child_nice == expected
+    assert grandchild_nice == expected
+    assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
+
+    control = run_bounded(
+        ProcessKind.TOOL,
+        _argv("nice_tree"),
+        timeout_s=30.0,
+        text=True,
+        capture_output=True,
+    )
+    tool_nice, tool_grandchild_nice = (int(part) for part in (control.stdout or "").split())
+    assert tool_nice == parent_before
+    assert tool_grandchild_nice == parent_before
+    assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [ProcessKind.EXEC_CHILD, ProcessKind.SHELL_COMMAND],
+)
+def test_spawn_lowers_own_session_and_own_group_workload_trees(kind: ProcessKind) -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
+    expected = max(parent_before, WORKLOAD_NICE)
+    proc = spawn(kind, _argv("nice_tree"), env={}, stdout=subprocess.PIPE)
+    try:
+        output, _ = proc.communicate(timeout=10)
+        child_nice, grandchild_nice = (int(part) for part in output.decode().split())
+        assert child_nice == expected
+        assert grandchild_nice == expected
+        assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
+    finally:
+        _cleanup_process(proc)
+
+
+def test_apply_spawn_nice_uses_process_priority_for_inherited_group() -> None:
+    parent_before = os.getpriority(os.PRIO_PROCESS, 0)
+    parent_pgid = os.getpgrp()
+    expected = max(parent_before, WORKLOAD_NICE)
+    proc = subprocess.Popen(  # noqa: S603 - fixed interpreter and test child script
+        _argv("nice_tree", "wait"),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert proc.stdout is not None and proc.stdin is not None
+        assert proc.stdout.readline().strip() == b"ready"
+        assert os.getpgid(proc.pid) == parent_pgid
+        plan = spawn_plan(ProcessKind.EXTERNAL_CLI, harness="codex")
+        applied = apply_spawn_nice(proc.pid, plan)
+        assert applied == expected
+        assert os.getpriority(os.PRIO_PROCESS, proc.pid) == expected
+        assert os.getpriority(os.PRIO_PROCESS, 0) == parent_before
+        assert os.getpriority(os.PRIO_PGRP, parent_pgid) == parent_before
+        _ = proc.stdin.write(b"\n")
+        proc.stdin.flush()
+        child_nice, grandchild_nice = (int(part) for part in proc.stdout.readline().split())
+        assert child_nice == expected
+        assert grandchild_nice == expected
+        assert proc.wait(timeout=10) == 0
+    finally:
+        _cleanup_process(proc)
+
+
+def test_apply_spawn_nice_refuses_prio_pgrp_when_child_shares_parent_pgid() -> None:
+    calls: list[tuple[str, int, int, int | None]] = []
+
+    def fake_getpriority(which: int, who: int) -> int:
+        calls.append(("get", which, who, None))
+        return 0
+
+    def fake_setpriority(which: int, who: int, priority: int) -> None:
+        calls.append(("set", which, who, priority))
+
+    plan = spawn_plan(ProcessKind.EXEC_CHILD)
+    assert plan.start_new_session is True
+    assert (
+        apply_spawn_nice(
+            4242,
+            plan,
+            getpriority=fake_getpriority,
+            setpriority=fake_setpriority,
+            getpgid=lambda _pid: 1000,
+            getpgrp=lambda: 1000,
+        )
+        == WORKLOAD_NICE
+    )
+    assert calls == [
+        ("get", os.PRIO_PROCESS, 4242, None),
+        ("set", os.PRIO_PROCESS, 4242, WORKLOAD_NICE),
+    ]
+
+
+def test_apply_spawn_nice_degrades_cleanly_on_exit_permission_and_os_errors() -> None:
+    plan = spawn_plan(ProcessKind.EXEC_CHILD)
+    done = subprocess.Popen(_argv("exit_now"))  # noqa: S603 - fixed interpreter and test child script
+    assert done.wait(timeout=10) == 0
+    assert apply_spawn_nice(done.pid, plan) is None
+
+    def raise_permission(_which: int, _who: int, _priority: int) -> None:
+        raise PermissionError("denied")
+
+    def raise_os_error(_which: int, _who: int, _priority: int) -> None:
+        raise OSError("unexpected")
+
+    assert (
+        apply_spawn_nice(
+            4242,
+            plan,
+            getpriority=lambda _which, _who: 0,
+            setpriority=raise_permission,
+            getpgid=lambda pid: pid,
+            getpgrp=lambda: 1000,
+        )
+        is None
+    )
+    assert (
+        apply_spawn_nice(
+            4242,
+            plan,
+            getpriority=lambda _which, _who: 0,
+            setpriority=raise_os_error,
+            getpgid=lambda pid: pid,
+            getpgrp=lambda: 1000,
+        )
+        is None
+    )
+    assert (
+        apply_spawn_nice(
+            4242,
+            plan,
+            getpriority=lambda _which, _who: 15,
+            setpriority=raise_permission,
+            getpgid=lambda pid: pid,
+            getpgrp=lambda: 1000,
+        )
+        == 15
+    )

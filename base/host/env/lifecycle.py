@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import math
 import os
 import subprocess
@@ -25,6 +26,7 @@ from base.host.env.process_lifecycle import (
     FdLimit,
     ProcessKind,
     SidecarKind,
+    SpawnPlan,
     StopPlan,
     StopReason,
     StopRequest,
@@ -45,6 +47,7 @@ __all__ = [
     "StopOutcome",
     "StopResult",
     "apply_fd_limit",
+    "apply_spawn_nice",
     "child_environment",
     "observe_process_tree",
     "run_bounded",
@@ -60,6 +63,7 @@ _FORBIDDEN_SPAWN_OPTIONS: frozenset[str] = frozenset(
     {"start_new_session", "process_group", "preexec_fn", "creationflags"}
 )
 _STOP_POLL_S = 0.02
+_LOGGER = logging.getLogger(__name__)
 
 
 class StopOutcome(StrEnum):
@@ -141,13 +145,19 @@ def run_bounded(
     def stop_child(child: SyncProcess) -> None:
         _ = stop_process(child, plan=plan)
 
-    options = _planned_options(kind, harness, sidecar, popen_kwargs)
+    spawn = spawn_plan(kind, harness=harness, sidecar=sidecar)
+
+    def on_spawn(child: SyncProcess) -> None:
+        _ = apply_spawn_nice(child.pid, spawn)
+
+    options = _planned_options(spawn, popen_kwargs)
     return _tree_run_bounded(
         argv,
         timeout=timeout,
         capture_output=capture_output,
         input=input,
         text=text,
+        on_spawn=on_spawn,
         on_stop=stop_child,
         **options,
     )
@@ -170,19 +180,67 @@ def child_environment(
     )
 
 
-def _planned_options(
-    kind: ProcessKind | str,
-    harness: str | None,
-    sidecar: SidecarKind | None,
-    popen_kwargs: PopenOptions,
-) -> PopenOptions:
+def _planned_options(plan: SpawnPlan, popen_kwargs: PopenOptions) -> PopenOptions:
     for name in _FORBIDDEN_SPAWN_OPTIONS:
         if name in popen_kwargs:
             raise ValueError(f"the process lifecycle owns {name}, not the caller")
-    plan = spawn_plan(kind, harness=harness, sidecar=sidecar)
     options = PopenOptions(**popen_kwargs)
     options["start_new_session"] = plan.start_new_session
     return options
+
+
+def apply_spawn_nice(
+    pid: int,
+    plan: SpawnPlan,
+    *,
+    getpriority: Callable[[int, int], int] = os.getpriority,
+    setpriority: Callable[[int, int, int], None] = os.setpriority,
+    getpgid: Callable[[int], int] = os.getpgid,
+    getpgrp: Callable[[], int] = os.getpgrp,
+) -> int | None:
+    """Lower a spawned child's scheduling priority when its lifecycle plan requests one.
+
+    Uses `PRIO_PGRP` only when the plan created the child's own session or group and the OS
+    confirms `pid` leads a group distinct from the caller's; otherwise lowers only `pid` via
+    `PRIO_PROCESS` so the parent's group is never reniced. Never raises priority and treats
+    vanished, refused, or unexpected OS errors as non-fatal so renice cannot break launches.
+    """
+    target = plan.nice
+    if target is None or pid <= 1:
+        return None
+    which = os.PRIO_PROCESS
+    if plan.start_new_session or plan.own_group:
+        try:
+            child_pgid = getpgid(pid)
+            parent_pgid = getpgrp()
+        except ProcessLookupError:
+            return None
+        except OSError as exc:
+            _LOGGER.warning(
+                "failed to inspect process group for pid %d before renice: %s", pid, exc
+            )
+            return None
+        if child_pgid == pid and child_pgid != parent_pgid:
+            which = os.PRIO_PGRP
+        elif child_pgid == parent_pgid:
+            _LOGGER.warning(
+                "refusing PRIO_PGRP renice for pid %d because it shares parent pgid %d",
+                pid,
+                parent_pgid,
+            )
+    try:
+        current = getpriority(which, pid)
+        if current >= target:
+            return current
+        setpriority(which, pid, target)
+    except (ProcessLookupError, PermissionError):
+        return None
+    except OSError as exc:
+        _LOGGER.warning(
+            "failed to apply nice=%d for pid %d (which=%d): %s", target, pid, which, exc
+        )
+        return None
+    return target
 
 
 def spawn(
@@ -198,7 +256,7 @@ def spawn(
 ) -> subprocess.Popen[bytes]:
     """Start a byte-stream child for an adapter that owns its protocol."""
     plan = spawn_plan(kind, harness=harness)
-    return subprocess.Popen(  # noqa: S603
+    proc = subprocess.Popen(  # noqa: S603
         argv,
         env=env,
         cwd=cwd,
@@ -208,6 +266,8 @@ def spawn(
         start_new_session=plan.start_new_session,
         process_group=0 if plan.own_group else None,
     )
+    _ = apply_spawn_nice(proc.pid, plan)
+    return proc
 
 
 def spawn_logged(
