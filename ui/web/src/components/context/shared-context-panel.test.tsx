@@ -8,6 +8,7 @@ import type { AgentUuid, BackendTimelineItem } from "@/lib/contracts/types";
 import { LiveChatViewProvider, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { ApiError } from "@/lib/transport/api";
 import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
+import { readWorkspaceFileHistoryState, withWorkspaceFileHistoryState } from "@/lib/context/live-workspace-tab";
 
 notifyManager.setScheduler((cb) => {
   cb();
@@ -599,4 +600,90 @@ it("opens home-rooted directory links, strips root prefix in path bar, switches 
   expect(await screen.findByRole("heading", { name: "Guide body" })).toBeTruthy();
   expect(screen.getByTestId("file-tree-root-label").textContent).toBe("~");
   expect(screen.getByTestId("file-download-button")).toBeTruthy();
+});
+
+it("navigates from a top-level workspace folder via .. to ./ with a Workspace tab and valid history.state", async () => {
+  const modified_at = "2026-12-25T16:00:00Z";
+  const workspaceRoot = { kind: "workspace", path: "", agent_id: null } as const;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
+    content: () => Promise.reject(new Error("should not call content for directories")),
+    list: (path) => {
+      const clean = (path ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+      if (clean === "src") {
+        return Promise.resolve({
+          path: "src",
+          root: workspaceRoot,
+          parent: "",
+          truncated: false,
+          entries: [{ path: "src/app.py", name: "app.py", kind: "file", size: 42, modified_at }],
+        });
+      }
+      return Promise.resolve({
+        path: "",
+        root: workspaceRoot,
+        parent: null,
+        truncated: false,
+        entries: [{ path: "src", name: "src", kind: "dir", size: null, modified_at }],
+      });
+    },
+  };
+  const openSpy = vi.fn();
+  const scope = `${AGENT}:mini`;
+
+  function Panel() {
+    const [active, setActive] = useState<LiveContinuationView["workspaceFile"]>({ path: "src/", kind: "dir" });
+    const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([{ path: "src/", kind: "dir" }]);
+    return (
+      <CurrentSharedContextPanel
+        metadata={{ node: "mini", harness: "codex" }}
+        conversation={{
+          agent: AGENT,
+          workspace,
+          readDocument: emptyDocument,
+          workspaceFile: active,
+          workspaceTabs: tabs,
+          openWorkspaceFile: (path, lineRange, sourceItemId, via, kind) => {
+            openSpy(path, lineRange, sourceItemId, via, kind);
+            const next = path ? { path, lineRange, sourceItemId, via, kind } : undefined;
+            setActive(next);
+            if (next) {
+              setTabs((old) => [...old.filter((t) => t.path !== path), next]);
+              window.history.pushState(
+                withWorkspaceFileHistoryState(window.history.state, {
+                  scope,
+                  path: next.path,
+                  ...(next.kind === "dir" ? { kind: "dir" as const } : {}),
+                }),
+                "",
+                window.location.href,
+              );
+            }
+          },
+          closeWorkspaceTab: (file) => {
+            setTabs((old) => old.filter((t) => t !== file));
+            setActive(undefined);
+          },
+        }}
+        mobile={false}
+        inspecting={false}
+        onDocument={vi.fn()}
+        onClose={vi.fn()}
+        onInspect={vi.fn()}
+      />
+    );
+  }
+
+  renderPanel(<Panel />);
+  const parentRow = await screen.findByTestId("dir-parent-row");
+  fireEvent.click(parentRow);
+
+  expect(openSpy).toHaveBeenLastCalledWith("./", undefined, undefined, undefined, "dir");
+  expect(await screen.findByRole("tab", { name: "Workspace" })).toBeTruthy();
+  expect(screen.queryByTestId("dir-parent-row")).toBeNull();
+  expect(readWorkspaceFileHistoryState(window.history.state)).toEqual({
+    scope,
+    path: "./",
+    kind: "dir",
+  });
 });

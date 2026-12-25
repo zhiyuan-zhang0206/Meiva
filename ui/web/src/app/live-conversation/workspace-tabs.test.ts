@@ -207,4 +207,16 @@ it("stores directory tabs in history.state, deduplicates trailing slashes, and r
   view.unmount();
   const reloaded = mount();
   expect(reloaded.result.current.active).toMatchObject({ path: "~/project/docs", kind: "dir" });
+
+  // Navigating up to the workspace root stores "./" so history.state validates and restores on reload.
+  act(() => reloaded.result.current.open("./", undefined, undefined, undefined, "dir"));
+  expectCleanUrl(page.href(), start);
+  expect(readWorkspaceFileHistoryState(page.navigation.state())).toEqual({
+    scope,
+    path: "./",
+    kind: "dir",
+  });
+  reloaded.unmount();
+  const reloadedRoot = mount();
+  expect(reloadedRoot.result.current.active).toMatchObject({ path: "./", kind: "dir" });
 });

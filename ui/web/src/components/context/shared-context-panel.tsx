@@ -222,8 +222,16 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             {conversation.workspaceTabs?.map((file) => {
               const key = workspaceTabKey(file);
               const isDir = isWorkspaceDirTarget(file);
-              let name = fileName(file.path.split("#", 1)[0]);
-              try { name = decodeURIComponent(name); } catch { name = fileName(file.path); }
+              const bare = file.path.split("#", 1)[0].trim();
+              let name: string;
+              if (isDir && (bare === "" || bare === "." || bare === "./")) {
+                name = "Workspace";
+              } else if (isDir && (bare === "~" || bare === "~/")) {
+                name = "~";
+              } else {
+                name = fileName(bare);
+                try { name = decodeURIComponent(name); } catch { name = fileName(file.path); }
+              }
               return <ClosableFileTab key={key} path={file.path} name={name} isDir={isDir}
                 selected={currentFile !== undefined && workspaceTabKey(currentFile) === key}
                 onSelect={() => {

@@ -48,8 +48,8 @@ export function WorkspaceDirView({ target, workspace, scope, onResolved, choose 
   }, [data, onResolved]);
 
   const openDir = (dirPath: string) => {
-    const normalized = dirPath ? (dirPath.endsWith("/") ? dirPath : `${dirPath}/`) : "";
-    choose(normalized ? encodeFile(normalized) : "", undefined, undefined, undefined, "dir");
+    const normalized = dirPath ? (dirPath.endsWith("/") ? dirPath : `${dirPath}/`) : "./";
+    choose(encodeFile(normalized), undefined, undefined, undefined, "dir");
   };
 
   if (listing.isLoading && !data) {
