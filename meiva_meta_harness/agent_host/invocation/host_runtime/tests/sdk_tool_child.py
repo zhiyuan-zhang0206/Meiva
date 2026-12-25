@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.host.host_capability_wire import SDK_SLOW_TIMEOUT_SECONDS
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva.support.host_sdk import HostSDKClient, HostSDKError, SpawnAgent
 
@@ -76,7 +77,7 @@ def main() -> None:
             action = line.strip()
             if action.startswith("wire:"):
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
-                    channel.settimeout(5)
+                    channel.settimeout(SDK_SLOW_TIMEOUT_SECONDS)
                     channel.connect(str(client.path))
                     channel.sendall(action.removeprefix("wire:").encode() + b"\n")
                     with channel.makefile("r") as response:

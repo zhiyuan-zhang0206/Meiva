@@ -1,15 +1,19 @@
 import plistlib
 import subprocess
 from pathlib import Path
-from typing import cast
 
 import pytest
 import yaml
+from pydantic import TypeAdapter
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "release-app.yml"
 _ANDROID_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "release-android.yml"
 _MACOS_INFO_PLIST = _REPO_ROOT / "ui" / "app" / "src-tauri" / "Info.plist"
+_YAML_DOC = TypeAdapter(dict[object, object])
 
 
 def _workflow() -> str:
@@ -22,9 +26,10 @@ def _android_workflow() -> str:
 
 def test_macos_bundle_allows_cleartext_in_web_content_only() -> None:
     with _MACOS_INFO_PLIST.open("rb") as source:
-        plist = cast("dict[str, object]", plistlib.load(source, fmt=plistlib.FMT_XML))
+        plist = object_of(plistlib.load, source, fmt=plistlib.FMT_XML)
+    assert is_object_dict(plist)
     ats = plist["NSAppTransportSecurity"]
-    assert isinstance(ats, dict)
+    assert is_object_dict(ats)
     assert ats["NSAllowsArbitraryLoadsInWebContent"] is True
     assert "NSAllowsArbitraryLoads" not in ats
 
@@ -76,19 +81,29 @@ _APPLE_SECRETS = _APPLE_SIGNING | _APPLE_NOTARIZATION
 def test_macos_release_signing_policy(
     event: str, require_signing: str, secrets: dict[str, str], error: str
 ) -> None:
-    desktop = yaml.safe_load(_workflow())["jobs"]["desktop"]
-    assert desktop["env"]["EVENT_NAME"] == "${{ github.event_name }}"
+    workflow = _YAML_DOC.validate_python(object_of(yaml.safe_load, _workflow()))
+    jobs = workflow["jobs"]
+    assert is_object_dict(jobs)
+    desktop = jobs["desktop"]
+    assert is_object_dict(desktop)
+    env = desktop["env"]
+    assert is_object_dict(env)
+    assert env["EVENT_NAME"] == "${{ github.event_name }}"
     assert (
-        desktop["env"]["REQUIRE_SIGNING"]
+        env["REQUIRE_SIGNING"]
         == "${{ github.event_name == 'push' || inputs.require_signing == true }}"
     )
+    steps = desktop["steps"]
+    assert is_object_list(steps)
     [validate] = [
         step
-        for step in desktop["steps"]
-        if step.get("name") == "Validate optional signing secret groups"
+        for step in steps
+        if is_object_dict(step) and step.get("name") == "Validate optional signing secret groups"
     ]
+    run_script = validate["run"]
+    assert isinstance(run_script, str)
     result = subprocess.run(  # noqa: S603 -- execute the checked-in signing validation step
-        ["bash", "-eo", "pipefail", "-c", validate["run"]],
+        ["bash", "-eo", "pipefail", "-c", run_script],
         env={"EVENT_NAME": event, "REQUIRE_SIGNING": require_signing} | secrets,
         capture_output=True,
         text=True,
@@ -114,9 +129,19 @@ def test_android_build_injects_the_commit_count_as_version_code() -> None:
 
 def test_client_builds_handoff_artifacts_and_publish_only_standalone_tags() -> None:
     for text in (_workflow(), _android_workflow()):
-        workflow = yaml.safe_load(text)
-        assert set(workflow[True]["workflow_dispatch"]["inputs"]) == {"target_sha"}
-        assert workflow["jobs"]["publish-tag"]["if"] == "github.event_name == 'push'"
+        workflow = _YAML_DOC.validate_python(object_of(yaml.safe_load, text))
+        triggers = workflow[True]
+        assert is_object_dict(triggers)
+        dispatch = triggers["workflow_dispatch"]
+        assert is_object_dict(dispatch)
+        inputs = dispatch["inputs"]
+        assert is_object_dict(inputs)
+        assert set(inputs) == {"target_sha"}
+        jobs = workflow["jobs"]
+        assert is_object_dict(jobs)
+        publish_tag = jobs["publish-tag"]
+        assert is_object_dict(publish_tag)
+        assert publish_tag["if"] == "github.event_name == 'push'"
         assert "--latest=false" in text
         assert "--clobber" not in text
     assert 'apksigner" verify' in _android_workflow()

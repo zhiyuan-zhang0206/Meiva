@@ -17,8 +17,12 @@ import importlib.util
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Protocol, TypedDict, cast
 
 import pytest
+from pydantic import TypeAdapter
+
+from base.host.boundary.untyped import object_of
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _OVERLAY = _REPO_ROOT / "ui" / "app" / "android" / "apply_overlay.py"
@@ -107,13 +111,47 @@ def _write_generated(tmp_path: Path) -> Path:
     return main
 
 
-def _load_overlay():
+class _OverlayModule(Protocol):
+    PACKAGE: str
+    PERMISSIONS: tuple[str, ...]
+
+    def patch_manifest(self, manifest_xml: str) -> str: ...
+    def patch_gradle(self, build_gradle: str) -> str: ...
+    def patch_main_activity(self, source: str) -> str: ...
+    def apply(self, overlay_dir: Path, gen_dir: Path) -> None: ...
+
+
+class _CommandSpec(TypedDict):
+    command: str
+    response: dict[str, object]
+
+
+class _OutcomeSpec(TypedDict):
+    response: dict[str, str]
+
+
+class _InstallSpec(TypedDict):
+    command: str
+    args: dict[str, object]
+    outcomes: list[_OutcomeSpec]
+
+
+class _UpdatePluginFixture(TypedDict):
+    info: _CommandSpec
+    install: _InstallSpec
+
+
+_FIXTURE_SCHEMA = TypeAdapter(dict[str, object])
+_UPDATE_PLUGIN_SCHEMA = TypeAdapter(_UpdatePluginFixture)
+
+
+def _load_overlay() -> _OverlayModule:
     """Import the patcher by path — `ui/app/android/` is not an import package."""
     spec = importlib.util.spec_from_file_location("apply_overlay", _OVERLAY)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    return cast("_OverlayModule", module)
 
 
 overlay = _load_overlay()
@@ -311,7 +349,10 @@ def test_android_update_plugin_source_matches_the_shared_ipc_fixture() -> None:
     fixture_path = (
         _REPO_ROOT / "ui" / "app" / "src-tauri" / "tests" / "fixtures" / "app_ipc_payloads.json"
     )
-    plugin = json.loads(fixture_path.read_text(encoding="utf-8"))["android_update_plugin"]
+    fixture = _FIXTURE_SCHEMA.validate_python(
+        object_of(json.loads, fixture_path.read_text(encoding="utf-8"))
+    )
+    plugin = _UPDATE_PLUGIN_SCHEMA.validate_python(fixture["android_update_plugin"])
     source = (_OVERLAY.parent / "java" / "MeivaUpdatePlugin.kt").read_text(encoding="utf-8")
     assert f"fun {plugin['info']['command']}(invoke: Invoke)" in source
     assert f"fun {plugin['install']['command']}(invoke: Invoke)" in source
