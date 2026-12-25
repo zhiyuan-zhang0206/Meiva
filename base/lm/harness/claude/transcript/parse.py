@@ -111,9 +111,13 @@ _CONTEXT_ATTACHMENTS = frozenset(
         "auto_mode",
         "critical_system_reminder",
         "invoked_skills",
+        "session_cron_carry",
+        "batching_reminder_sent",
     }
 )
-_IGNORED_SYSTEM = frozenset({"informational", "stop_hook_summary", "api_error"})
+_IGNORED_SYSTEM = frozenset(
+    {"informational", "stop_hook_summary", "api_error", "subagent_file_changes"}
+)
 _ENDING_STOPS = frozenset({"end_turn", "max_tokens", "refusal", "stop_sequence"})
 _INTERRUPT_PREFIX = "[Request interrupted by user"
 _LOCAL_COMMAND_PREFIXES = ("<local-command-stdout>", "<local-command-caveat>")

@@ -1,4 +1,4 @@
-exports = ["input_hold.py", "liveness.py", "processes.py", "record.py", "runner.py", "sender.py", "session_socket.py", "sessions.py"]
+exports = ["input_hold.py", "liveness.py", "processes.py", "record.py", "runner.py", "sender.py", "session_socket.py", "sessions.py", "subagents.py"]
 
 [uses]
 "record.py" = ["input_hold.py", "liveness.py", "runner.py", "subagents.py", "tail.py"]

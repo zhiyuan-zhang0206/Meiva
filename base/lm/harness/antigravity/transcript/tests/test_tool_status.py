@@ -46,6 +46,8 @@ def _status(**result: object) -> ToolStatus:
         ),
         ({"status": "DONE", "content": "log: Command exited with code 1."}, ToolStatus.OK),
         ({"status": "ERROR", "content": "out"}, ToolStatus.ERROR),
+        ({"status": "CANCELED", "content": "cancelled"}, ToolStatus.ABORTED),
+        ({"status": "CANCELLED", "content": "cancelled"}, ToolStatus.ABORTED),
         ({"status": "RUNNING", "content": "still going"}, ToolStatus.BACKGROUND),
     ],
 )
