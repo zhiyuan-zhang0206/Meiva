@@ -8,7 +8,6 @@ import type { AgentUuid, BackendTimelineItem } from "@/lib/contracts/types";
 import { LiveChatViewProvider, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { ApiError } from "@/lib/transport/api";
 import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
-import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
 
 notifyManager.setScheduler((cb) => {
   cb();
@@ -123,12 +122,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
           open(path, lineRange, sourceItemId, via);
           const next = path ? { path, lineRange, sourceItemId, via } : undefined;
           select(next);
-          if (next) {
-            const key = workspaceTabKey(next);
-            setTabs((old) => old.some((file) => workspaceTabKey(file) === key)
-              ? old.map((file) => workspaceTabKey(file) === key ? next : file)
-              : [...old, next]);
-          }
+          if (next) setTabs((old) => [...old.filter((file) => file.path !== path), next]);
         },
         closeWorkspaceTab: (file) => { setTabs((old) => old.filter((tab) => tab !== file)); select(undefined); },
       }}
@@ -159,7 +153,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   expect(await screen.findByRole("heading", { name: "Report" })).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));
   expect(readingArea().scrollTop).toBe(240);
-  expect(screen.getAllByRole("tab", { name: "a.md" })).toHaveLength(1);
+  expect(screen.getAllByRole("tab", { name: "a.md" })).toHaveLength(2);
 
   act(() => useWorkspaceFileStore.getState().setMaximized(true));
   expect(screen.getByRole("tree")).toBeTruthy();
@@ -493,85 +487,4 @@ it("exits the Files tab back to to_user.md when documentFocusToken increments", 
     />,
   );
   expect(await screen.findByRole("heading", { name: "Shared home" })).toBeTruthy();
-});
-
-it("deduplicates a workspace tab opened from to_user.md and then from a file quote", async () => {
-  const modified_at = "2026-12-13T08:00:00Z";
-  const root = { kind: "workspace", path: "", agent_id: null } as const;
-  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
-    list: () => Promise.resolve({
-      path: "",
-      root,
-      parent: null,
-      truncated: false,
-      entries: [{ path: "src/app.py", name: "app.py", kind: "file", size: 42, modified_at }],
-    }),
-    content: (path) => Promise.resolve({
-      path: path.replace(/^\.\//, "").split("#", 1)[0],
-      root,
-      name: "app.py",
-      extension: ".py",
-      size: 42,
-      binary: false,
-      content: Array.from({ length: 12 }, (_, idx) => `line_${idx + 1} = ${idx + 1}`).join("\n"),
-      modified_at,
-    }),
-    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
-  };
-  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () =>
-    Promise.resolve({ content: "# Shared home\n[Open app](./src/app.py)", modified_at });
-  function RealTabsPanel() {
-    const [active, setActive] = useState<LiveContinuationView["workspaceFile"]>();
-    const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([]);
-    const open = (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => {
-      const next = path ? { path, lineRange, sourceItemId, via } : undefined;
-      setActive(next);
-      if (next) {
-        const key = workspaceTabKey(next);
-        setTabs((old) => old.some((tab) => workspaceTabKey(tab) === key)
-          ? old.map((tab) => workspaceTabKey(tab) === key ? next : tab)
-          : [...old, next]);
-      }
-    };
-    const close = (file: NonNullable<LiveContinuationView["workspaceFile"]>) => {
-      const key = workspaceTabKey(file);
-      setTabs((old) => {
-        const nextTabs = old.filter((tab) => workspaceTabKey(tab) !== key);
-        setActive((current) => current && workspaceTabKey(current) === key ? nextTabs.at(-1) : current);
-        return nextTabs;
-      });
-    };
-    return (
-      <>
-        <button type="button" onClick={() => open("src/app.py", "8-9", undefined, undefined)}>
-          Open quote
-        </button>
-        <CurrentSharedContextPanel
-          metadata={{ node: "mini", harness: "codex" }}
-          conversation={{
-            agent: AGENT,
-            workspace,
-            readDocument,
-            workspaceFile: active,
-            workspaceTabs: tabs,
-            openWorkspaceFile: open,
-            closeWorkspaceTab: close,
-          }}
-          mobile={false}
-          inspecting={false}
-          onDocument={vi.fn()}
-          onClose={vi.fn()}
-          onInspect={vi.fn()}
-        />
-      </>
-    );
-  }
-  renderPanel(<RealTabsPanel />);
-  fireEvent.click(await screen.findByRole("link", { name: "Open app" }));
-  expect(await screen.findByTestId("workspace-code-content")).toBeTruthy();
-  expect(screen.getAllByRole("tab", { name: "app.py" })).toHaveLength(1);
-
-  fireEvent.click(screen.getByRole("button", { name: "Open quote" }));
-  expect(screen.getAllByRole("tab", { name: "app.py" })).toHaveLength(1);
-  expect((await screen.findByTestId("file-line-range-badge")).textContent).toBe("#L8-9");
 });

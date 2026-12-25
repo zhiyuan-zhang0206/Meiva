@@ -21,7 +21,6 @@ import type { AgentUuid, ChatQuote } from "@/lib/contracts/types";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { useSvgImageUrl } from "@/lib/context/host-file-url";
-import { nonSyntheticSourceItemId } from "@/lib/context/live-workspace-tab";
 import { useWatchFile } from "@/lib/context/watched-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import type { HostWorkspace } from "@/lib/transport/host/live";
@@ -104,7 +103,8 @@ export function WorkspaceFileView({ target, agentId, onQuote, user }: WorkspaceF
   const nestedVia = sourceItemId ? [...(via ?? []), requestPath] : undefined;
   // Synthetic `host-doc:` tags scope frontend cache entries for links from `to_user.md`;
   // only real timeline item IDs go onto durable file quotes.
-  const realSourceItemId = nonSyntheticSourceItemId(sourceItemId);
+  const realSourceItemId =
+    sourceItemId && !sourceItemId.startsWith("host-doc:") ? sourceItemId : undefined;
   const realVia = realSourceItemId && via?.length ? via : undefined;
   const fileKey = ["workspace-file", user.scope, requestPath];
   const [failure, setFailure] = useState<MediaFailure | null>(null);
