@@ -3,7 +3,7 @@ import mimetypes
 import os
 import posixpath
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from heapq import nsmallest
@@ -18,6 +18,12 @@ from base.agents.to_user.models import (
     WorkspaceDirListing,
     WorkspaceFileResponse,
 )
+from base.api_contracts.harness.arp.commands import (
+    AUDIO_MIME_TYPES,
+    FILE_MIME_TYPES,
+    IMAGE_MIME_TYPES,
+    VIDEO_MIME_TYPES,
+)
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.host_links import (
     LinkedFilePolicy,
@@ -26,21 +32,21 @@ from meiva_meta_harness.domain.to_user.host_links import (
 
 _TEXT_LIMIT = 1 << 20
 _ENTRY_LIMIT = 200
-_MIME_ALIASES = {"audio/x-wav": "audio/wav"}
-_MIME = frozenset(
-    {
-        "application/pdf",
-        "image/gif",
-        "image/jpeg",
-        "image/png",
-        "image/webp",
-        "audio/mpeg",
-        "audio/ogg",
-        "audio/wav",
-        "video/mp4",
-        "video/webm",
-    }
-)
+_MIME_ALIASES = {
+    "audio/x-wav": "audio/wav",
+    "audio/x-flac": "audio/flac",
+    "audio/x-aac": "audio/aac",
+    "audio/mp4a-latm": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+}
+_EXT_MIME_FALLBACK = {
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".mov": "video/quicktime",
+    ".ogg": "audio/ogg",
+}
+_MIME = (IMAGE_MIME_TYPES | AUDIO_MIME_TYPES | VIDEO_MIME_TYPES | FILE_MIME_TYPES) - {"audio/x-m4a"}
 
 
 class WorkspaceFileChangedError(ValueError):
@@ -83,8 +89,14 @@ class HostFileMediaRead(FileMediaQuery):
     agent: UUID7
 
 
-def passive_content_type(name: str) -> str:
-    mime, _ = mimetypes.guess_type(name)
+def passive_content_type(
+    name: str,
+    *,
+    guess_type: Callable[[str], tuple[str | None, str | None]] = mimetypes.guess_type,
+) -> str:
+    mime, _ = guess_type(name)
+    if mime is None:
+        mime = _EXT_MIME_FALLBACK.get(Path(name).suffix.lower())
     canonical = _MIME_ALIASES.get(mime, mime) if mime is not None else None
     return canonical if canonical in _MIME else "application/octet-stream"
 

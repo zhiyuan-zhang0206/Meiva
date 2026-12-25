@@ -7,6 +7,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     load_claude_context,
+    read_claude_turn_reply_blocks,
     read_claude_turn_reply_with_work,
 )
 
@@ -107,25 +108,21 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
     _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
     context = load_claude_context(home, workspace, _SESSION, (_KEY,))
     assert context is not None
-    outcome = read_claude_turn_reply_with_work(
-        context, input_id, _KEY, public_text=lambda body: body
-    )
+    outcome = read_claude_turn_reply_with_work(context, input_id, _KEY, project_reply="\n".join)
     assert outcome is not None
     text, steps = outcome
     assert text == "MEIVA_HIDE_FROM_USER\nHidden note"
     _assert_root_steps(steps)
     assert (
-        read_claude_turn_reply_with_work(
-            context, input_id, "wrong-key", public_text=lambda body: body
-        )
+        read_claude_turn_reply_with_work(context, input_id, "wrong-key", project_reply="\n".join)
         is None
     )
     assert read_claude_turn_reply_with_work(
-        context, input_id, _KEY, public_text=lambda _: None
+        context, input_id, _KEY, project_reply=lambda _: None
     ) == (None, steps)
     _ = path.write_bytes(path.read_bytes().replace(b"private output", b"different data"))
     assert (
-        read_claude_turn_reply_with_work(context, input_id, _KEY, public_text=lambda body: body)
+        read_claude_turn_reply_with_work(context, input_id, _KEY, project_reply="\n".join)
         == outcome
     )
 
@@ -194,7 +191,7 @@ def test_a_background_report_absorbed_mid_turn_does_not_unseal_the_turn(tmp_path
     context = load_claude_context(home, workspace, _SESSION, (_KEY,))
     assert context is not None
     assert (
-        read_claude_turn_reply_with_work(context, input_id, _KEY, public_text=lambda body: body)
+        read_claude_turn_reply_with_work(context, input_id, _KEY, project_reply="\n".join)
         is not None
     )
 
@@ -229,9 +226,7 @@ def test_parsed_claude_context_replays_work_at_absolute_record_offsets(tmp_path:
     _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
     context = load_claude_context(home, workspace, _SESSION, (_KEY,))
     assert context is not None
-    outcome = read_claude_turn_reply_with_work(
-        context, input_id, _KEY, public_text=lambda body: body
-    )
+    outcome = read_claude_turn_reply_with_work(context, input_id, _KEY, project_reply="\n".join)
     assert outcome is not None
     text, steps = outcome
     assert text == "MEIVA_HIDE_FROM_USER\nworked"
@@ -241,3 +236,50 @@ def test_parsed_claude_context_replays_work_at_absolute_record_offsets(tmp_path:
         for step in steps
         if step.kind == "assistant_message"
     ] == [("MEIVA_HIDE_FROM_USER\nworked", True)]
+
+
+def test_same_message_id_preserves_separate_text_blocks_for_reply_projection(
+    tmp_path: Path,
+) -> None:
+    absolute = tmp_path.resolve()
+    home, workspace = absolute / "provider", absolute / "workspace"
+    workspace.mkdir()
+    path = project_record_path(home, workspace, _SESSION)
+    path.parent.mkdir(parents=True)
+    input_id = key_uuid(_KEY)
+    hidden_row = _row(
+        "note",
+        input_id,
+        "assistant",
+        [{"type": "text", "text": "MEIVA_HIDE_FROM_USER\nInternal note."}],
+        stop="end_turn",
+    )
+    visible_row = _row(
+        "reply",
+        "note",
+        "assistant",
+        [{"type": "text", "text": "MEIVA_DISPLAY_TO_USER\nFinal answer."}],
+        stop="end_turn",
+    )
+    assert isinstance(hidden_row["message"], dict) and isinstance(visible_row["message"], dict)
+    hidden_row["message"]["id"] = "shared-msg"
+    visible_row["message"]["id"] = "shared-msg"
+    rows = (_row(input_id, None, "user", "status?"), hidden_row, visible_row)
+    _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
+    context = load_claude_context(home, workspace, _SESSION, (_KEY,))
+    assert context is not None
+    expected = (
+        "MEIVA_HIDE_FROM_USER\nInternal note.",
+        "MEIVA_DISPLAY_TO_USER\nFinal answer.",
+    )
+    assert read_claude_turn_reply_blocks(context, input_id) == expected
+    seen: list[tuple[str, ...]] = []
+    outcome = read_claude_turn_reply_with_work(
+        context,
+        input_id,
+        _KEY,
+        project_reply=lambda blocks: (seen.append(blocks), blocks[-1])[1],
+    )
+    assert outcome is not None
+    assert seen == [expected]
+    assert outcome[0] == "MEIVA_DISPLAY_TO_USER\nFinal answer."

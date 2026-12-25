@@ -2,7 +2,7 @@ import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
 import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
-import { createHostApi } from "./api";
+import { createHostApi, READ_TIMEOUT_MS } from "./api";
 
 const observedAt = "2026-12-13T08:00:00.000Z";
 
@@ -199,5 +199,117 @@ describe("Node Schedules adapter", () => {
     await api.login("fixture");
     await expect(api.nodeSchedules.list()).rejects.toMatchObject({ status: 502 });
     await expect(api.nodeSchedules.stop(target)).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+describe("readSigned deadline", () => {
+  it("times out stalled response headers and aborts the fetch signal", async () => {
+    vi.useFakeTimers();
+    try {
+      let abortedReason: unknown;
+      const { api } = setup((_path, init) => new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          abortedReason = init.signal?.reason;
+          const reason: unknown = init.signal?.reason;
+          reject(reason instanceof Error ? reason : new Error(String(reason)));
+        }, { once: true });
+      }));
+      await api.login("fixture");
+      const pending = api.nodeStatus.balances();
+      const caught = pending.then(() => null, (error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+      expect(abortedReason).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      const error = await caught;
+      expect(error).toBeInstanceOf(DOMException);
+      expect((error as DOMException).name).toBe("TimeoutError");
+      expect(abortedReason).toBe(error);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("times out a stalled OK response body even when fetch resolves immediately", async () => {
+    vi.useFakeTimers();
+    try {
+      let cancelled = false;
+      const { api } = setup(() => {
+        const stream = new ReadableStream<Uint8Array>({
+          cancel() {
+            cancelled = true;
+          },
+        });
+        return Promise.resolve(new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }));
+      });
+      await api.login("fixture");
+      const pending = api.nodeStatus.balances();
+      const caught = pending.then(() => null, (error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+      const error = await caught;
+      expect(error).toBeInstanceOf(DOMException);
+      expect((error as DOMException).name).toBe("TimeoutError");
+      expect(cancelled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("times out a stalled error response body instead of swallowing it as null", async () => {
+    vi.useFakeTimers();
+    try {
+      let cancelled = false;
+      const { api } = setup(() => {
+        const stream = new ReadableStream<Uint8Array>({
+          cancel() {
+            cancelled = true;
+          },
+        });
+        return Promise.resolve(new Response(stream, {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        }));
+      });
+      await api.login("fixture");
+      const pending = api.nodeStatus.balances();
+      const caught = pending.then(() => null, (error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+      const error = await caught;
+      expect(error).toBeInstanceOf(DOMException);
+      expect((error as DOMException).name).toBe("TimeoutError");
+      expect(cancelled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves caller AbortSignal cancellation and non-abort malformed error bodies", async () => {
+    vi.useFakeTimers();
+    try {
+      const caller = new AbortController();
+      const { api } = setup((_path, init) => new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          const reason: unknown = init.signal?.reason;
+          reject(reason instanceof Error ? reason : new Error(String(reason)));
+        }, { once: true });
+      }));
+      await api.login("fixture");
+      const pending = api.nodeStatus.balances(caller.signal);
+      const caught = pending.then(() => null, (error: unknown) => error);
+      const reason = new DOMException("User switched conversations.", "AbortError");
+      caller.abort(reason);
+      expect(await caught).toBe(reason);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const { api: badJsonApi } = setup(() => Promise.resolve(new Response("<html>bad gateway</html>", {
+      status: 502,
+      headers: { "Content-Type": "text/html" },
+    })));
+    await badJsonApi.login("fixture");
+    await expect(badJsonApi.nodeStatus.balances()).rejects.toMatchObject({ status: 502 });
   });
 });

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Composer } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
@@ -942,5 +942,47 @@ describe("sendFailureReason", () => {
     ].map(sendFailureReason);
     expect(new Set(reasons).size).toBe(4);
     expect(reasons[1]).toContain("the server's words");
+  });
+});
+
+describe("first-read retry on deadline timeout", () => {
+  it("retries timeline first read after TimeoutError and renders when the retry succeeds", async () => {
+    vi.useFakeTimers();
+    try {
+      const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
+      let attempts = 0;
+      const client = createLiveChatClient(
+        () => scope,
+        (path) => {
+          if (path.includes("/questions")) return Promise.resolve({ open: [] });
+          if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+          attempts += 1;
+          if (attempts === 1) {
+            return Promise.reject(new DOMException("The Chat request timed out.", "TimeoutError"));
+          }
+          return Promise.resolve(v4Page([
+            v4Item({ item_id: "pub:1", seq: "1", rev: "1", kind: "assistant_message", payload: "Recovered after timeout" }),
+          ]));
+        },
+        (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+        noAgentList,
+      );
+      renderHarness(client);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(attempts).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        await Promise.resolve();
+        // TanStack Query flushes subscriber notifications on a macrotask (setTimeout 0).
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(attempts).toBe(2);
+      expect(screen.getByTestId("loading").textContent).toBe("false");
+      expect(screen.getByText("Recovered after timeout")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
