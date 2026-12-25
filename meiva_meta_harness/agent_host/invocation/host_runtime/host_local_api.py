@@ -233,6 +233,7 @@ class ReadRosterPass(Protocol):
             [Mapping[UUID, UUID], Mapping[UUID, UUID], Sequence[UUID], Mapping[UUID, Hosted]],
             tuple[UUID, ...],
         ],
+        is_focused: Callable[[UUID], bool] = ...,
     ) -> RosterPassData: ...
 
 
@@ -415,6 +416,9 @@ class HostLocalAPI:
                         records, focuses, workers
                     ),
                     select_roots=_remote_roots,
+                    is_focused=lambda agent: any(
+                        focus.matches(agent, self.alias_for(agent)) for focus in focuses
+                    ),
                 )
                 agents, workers = data.agents, data.workers
                 birth, nested, records = data.birth, data.nested, data.records

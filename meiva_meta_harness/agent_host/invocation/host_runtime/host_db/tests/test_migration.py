@@ -54,6 +54,7 @@ EXPECTED_HOST_TABLES = frozenset(
         "fleet_aliases",
         "mcp_event_subscriptions",
         "mcp_agent_contacts",
+        "host_agent_roster_flags",
         "bridge_bindings",
     }
 )
@@ -447,6 +448,21 @@ def test_the_attention_rows_that_named_an_alias_are_dropped_on_upgrade(tmp_path:
         assert conn.execute("SELECT span_id, agent_uuid FROM user_attention_spans").fetchall() == [
             ("away", None)
         ]
+
+
+def test_v12_upgrades_to_v13_with_roster_flags_table(tmp_path: Path) -> None:
+    host_db = ensure_host_db(tmp_path / "state")
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _ = conn.execute("DROP TABLE host_agent_roster_flags")
+        _ = conn.execute("PRAGMA user_version = 12")
+
+    assert ensure_host_db(tmp_path / "state") == host_db
+
+    with host_db_connection(host_db, read_only=True) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (HOST_DB_VERSION,)
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert _schema_objects(conn) == (EXPECTED_HOST_TABLES, EXPECTED_HOST_INDEXES)
+    assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
 
 
 def test_the_recorded_sends_that_named_an_alias_are_dropped_on_upgrade(tmp_path: Path) -> None:

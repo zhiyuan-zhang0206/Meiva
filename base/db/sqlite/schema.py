@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections import OrderedDict
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection, complete_statement
+from threading import Lock
 
 from base.db.sqlite.commit_signal import committed
 from base.db.sqlite.write import (
@@ -257,25 +259,180 @@ def copy_database(source: Path, target: Path, *, timeout_s: float = 5.0) -> None
         read.backup(write)
 
 
+def _verify_write_pragmas(conn: sqlite3.Connection, *, darwin: bool) -> None:
+    readback: dict[str, object] = {}
+    for name, wanted in required_pragmas(darwin=darwin).items():
+        _ = conn.execute(f"PRAGMA {name}={wanted}")
+        match object_of(conn.execute(f"PRAGMA {name}").fetchone):
+            case (str() | int() as value,):
+                readback[name] = value
+            case _:
+                raise WriteConnectionRejectedError(f"PRAGMA {name} returned an invalid readback")
+    verify_write_connection(readback, darwin=darwin)
+
+
+def _open_write_connection(
+    database: Path, *, darwin: bool, timeout_s: float, check_same_thread: bool = True
+) -> sqlite3.Connection:
+    verify_sqlite_version(sqlite3.sqlite_version_info)
+    uri = f"{database.absolute().as_uri()}?mode=rw"
+    conn = sqlite3.connect(
+        uri,
+        uri=True,
+        timeout=timeout_s,
+        autocommit=True,
+        check_same_thread=check_same_thread,
+    )
+    try:
+        _verify_write_pragmas(conn, darwin=darwin)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
 @contextmanager
 def _write_connection(
     database: Path, *, darwin: bool, timeout_s: float
 ) -> Generator[sqlite3.Connection]:
-    verify_sqlite_version(sqlite3.sqlite_version_info)
-    uri = f"{database.absolute().as_uri()}?mode=rw"
-    with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s, autocommit=True)) as conn:
-        readback: dict[str, object] = {}
-        for name, wanted in required_pragmas(darwin=darwin).items():
-            _ = conn.execute(f"PRAGMA {name}={wanted}")
-            match object_of(conn.execute(f"PRAGMA {name}").fetchone):
-                case (str() | int() as value,):
-                    readback[name] = value
-                case _:
-                    raise WriteConnectionRejectedError(
-                        f"PRAGMA {name} returned an invalid readback"
-                    )
-        verify_write_connection(readback, darwin=darwin)
+    with closing(_open_write_connection(database, darwin=darwin, timeout_s=timeout_s)) as conn:
         yield conn
+
+
+@dataclass(frozen=True, slots=True)
+class _PooledWrite:
+    conn: sqlite3.Connection
+    dev: int
+    ino: int
+    darwin: bool
+    timeout_s: float
+
+
+class SqliteWritePool:
+    """Bounded LRU pool of verified WAL write connections for one `SqliteSchema`.
+
+    Keeps `-wal`/`-shm` open across consecutive transactions so SQLite does not trigger
+    `sqlite3_wal_close` checkpoint fullfsyncs on every single commit, while keeping every
+    durability pragma (`journal_mode=wal`, `synchronous=FULL`, and `fullfsync=1` /
+    `checkpoint_fullfsync=1` on darwin) strictly enforced. Connections are checked out exclusively
+    by popping them from `_idle`, so two concurrent callers never share an active transaction.
+    """
+
+    def __init__(
+        self, schema: SqliteSchema, *, max_connections: int = 128, cache_kib: int = 128
+    ) -> None:
+        if max_connections < 1:
+            raise ValueError("max_connections must be at least 1")
+        if cache_kib < 1:
+            raise ValueError("cache_kib must be at least 1")
+        self._schema = schema
+        self._max_connections = max_connections
+        self._cache_kib = cache_kib
+        self._lock = Lock()
+        self._idle: OrderedDict[Path, _PooledWrite] = OrderedDict()
+
+    @contextmanager
+    def write(
+        self, database: Path, *, darwin: bool, timeout_s: float
+    ) -> Generator[sqlite3.Connection]:
+        try:
+            st = database.stat()
+        except FileNotFoundError as exc:
+            self.evict(database)
+            raise FileNotFoundError(f"SQLite database does not exist: {database}") from exc
+        dev, ino = st.st_dev, st.st_ino
+        conn = self._checkout(database, dev=dev, ino=ino, darwin=darwin, timeout_s=timeout_s)
+        before_changes = conn.total_changes
+        body_ok = False
+        try:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            _verify_version(conn, database, self._schema)
+            yield conn
+            body_ok = True
+        except BaseException:
+            if conn.in_transaction:
+                with suppress(sqlite3.Error):
+                    _ = conn.execute("ROLLBACK")
+            conn.close()
+            raise
+        if body_ok:
+            commit_ok = False
+            try:
+                _ = conn.execute("COMMIT")
+                commit_ok = True
+            except BaseException:
+                if conn.in_transaction:
+                    with suppress(sqlite3.Error):
+                        _ = conn.execute("ROLLBACK")
+                conn.close()
+                raise
+            finally:
+                # Match `_write_transaction`: a COMMIT that raises may still have reached disk.
+                if conn.total_changes != before_changes:
+                    committed(database)
+            if commit_ok:
+                self._checkin(
+                    database,
+                    _PooledWrite(conn, dev, ino, darwin, timeout_s),
+                )
+
+    def _checkout(
+        self, database: Path, *, dev: int, ino: int, darwin: bool, timeout_s: float
+    ) -> sqlite3.Connection:
+        stale: _PooledWrite | None = None
+        with self._lock:
+            entry = self._idle.pop(database, None)
+        if entry is not None:
+            if (
+                entry.dev == dev
+                and entry.ino == ino
+                and entry.darwin == darwin
+                and entry.timeout_s == timeout_s
+            ):
+                return entry.conn
+            stale = entry
+        if stale is not None:
+            with suppress(sqlite3.Error):
+                stale.conn.close()
+        conn = _open_write_connection(
+            database, darwin=darwin, timeout_s=timeout_s, check_same_thread=False
+        )
+        # Bound per-connection page cache so holding 100+ active WAL handles stays slim in RSS.
+        try:
+            _ = conn.execute(f"PRAGMA cache_size={-self._cache_kib}")
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    def _checkin(self, database: Path, entry: _PooledWrite) -> None:
+        to_close: list[sqlite3.Connection] = []
+        with self._lock:
+            replaced = self._idle.pop(database, None)
+            if replaced is not None:
+                to_close.append(replaced.conn)
+            self._idle[database] = entry
+            while len(self._idle) > self._max_connections:
+                _, evicted = self._idle.popitem(last=False)
+                to_close.append(evicted.conn)
+        for conn in to_close:
+            with suppress(sqlite3.Error):
+                conn.close()
+
+    def evict(self, database: Path) -> None:
+        with self._lock:
+            entry = self._idle.pop(database, None)
+        if entry is not None:
+            with suppress(sqlite3.Error):
+                entry.conn.close()
+
+    def close(self) -> None:
+        with self._lock:
+            entries = list(self._idle.values())
+            self._idle.clear()
+        for entry in entries:
+            with suppress(sqlite3.Error):
+                entry.conn.close()
 
 
 @contextmanager

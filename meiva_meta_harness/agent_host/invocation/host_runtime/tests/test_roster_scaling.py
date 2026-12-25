@@ -267,15 +267,23 @@ async def test_single_pass_roster_matches_legacy_and_preserves_pr215_invariants(
     with writes.changes.hear_commits(writes.node.host_db.parent):
         snap_legacy, recs_legacy = await api_legacy.read_roster()
         snap_fast, recs_fast = await api_fast.read_roster()
-        assert snap_fast == snap_legacy
-        assert recs_fast == recs_legacy
+        # Fast path omits idle hidden workers and their records while preserving wire output.
+        assert roster_rows(None, (snap_fast,)) == roster_rows(None, (snap_legacy,))
+        assert _HIDDEN_IDLE_LEAF not in recs_fast
+        assert _REMOTE_HIDDEN_IDLE not in recs_fast
+        assert _HIDDEN_IDLE_LEAF in recs_legacy
+        assert {
+            item.worker.agent for row in snap_fast.agents for item in row.worker_observations or ()
+        } == {_HIDDEN_IDLE_1, _HIDDEN_IDLE_2, _HIDDEN_ACTIVE}
+        assert {item.worker.agent for item in snap_fast.workers} == {_REMOTE_HIDDEN_ACTIVE}
         _assert_unfocused_tree(roster_rows(None, (snap_fast,)))
 
         focus = RosterFocus(agent=_HIDDEN_ACTIVE)
-        snap_focus_legacy, recs_focus_legacy = await api_legacy.read_roster(focus)
+        snap_focus_legacy, _recs_focus_legacy = await api_legacy.read_roster(focus)
         snap_focus_fast, recs_focus_fast = await api_fast.read_roster(focus)
-        assert snap_focus_fast == snap_focus_legacy
-        assert recs_focus_fast == recs_focus_legacy
+        assert roster_rows(focus, (snap_focus_fast,)) == roster_rows(focus, (snap_focus_legacy,))
+        assert _HIDDEN_ACTIVE in recs_focus_fast
+        assert _HIDDEN_IDLE_LEAF not in recs_focus_fast
         _assert_focused_hidden(roster_rows(focus, (snap_focus_fast,)))
 
 
@@ -296,7 +304,8 @@ async def test_caches_avoid_disk_reads_when_clean_and_invalidate_on_every_mutati
     with writes.changes.hear_commits(writes.node.host_db.parent):
         first_snap, first_recs = await api_fast.read_roster()
         assert [row.agent for row in first_snap.agents] == [_ROOT]
-        assert first_recs[_HIDDEN_IDLE_LEAF].label_or("worker-v1") == "worker-v1"
+        # Untouched born-hidden idle workers stay closed on cold read_roster.
+        assert _HIDDEN_IDLE_LEAF not in first_recs
 
         # Warm hit must not open host.db, shells.sqlite3, or agent.db.
         writes.node.host_db.chmod(0)
@@ -331,11 +340,13 @@ async def test_caches_avoid_disk_reads_when_clean_and_invalidate_on_every_mutati
         snap_after_add, _ = await api_fast.read_roster()
         assert {row.agent for row in snap_after_add.agents} == {_ROOT, _EXTRA_WORKER}
 
-        # Changing a worker's label invalidates only its cached AgentRecord.
+        # Changing a worker's label invalidates only its cached AgentRecord, and while still idle
+        # it remains pruned from worker_observations.
         with AGENT_DB.write(worker_db, darwin=False, timeout_s=5.0) as conn:
             _ = write_label(conn, "worker-renamed")
-        _, recs_renamed = await api_fast.read_roster()
+        snap_renamed, recs_renamed = await api_fast.read_roster()
         assert recs_renamed[_HIDDEN_IDLE_LEAF].label_or("worker-v1") == "worker-renamed"
+        assert all(row.worker_observations is None for row in snap_renamed.agents)
 
         # Changing visibility promotes the hidden worker onto the roster immediately.
         with AGENT_DB.write(worker_db, darwin=False, timeout_s=5.0) as conn:

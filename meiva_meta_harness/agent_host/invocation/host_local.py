@@ -9,8 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
-from threading import Lock
-from typing import Literal, Protocol
+from threading import Condition, Lock
+from typing import Literal, Protocol, Self
 from uuid import UUID
 
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
@@ -22,7 +22,7 @@ from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_locators import RecordHarness
 from base.daemon.health import RouteHandler
-from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schema import SqliteWritePool, ensure_database
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
@@ -30,11 +30,15 @@ from base.log import logger
 from base.packages.skills.names import match_key
 from meiva_meta_harness.agent_host.invocation.hosted.rows import (
     Hosted,
+    RosterFlags,
     Runner,
     read_alias,
     read_hosted,
     read_links,
+    read_roster_flags,
     read_roster_registry,
+    reconcile_roster_flags,
+    write_roster_flags,
 )
 from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.roster_changes import Changes, WatchedSet
@@ -234,6 +238,114 @@ def validate_client_input(request: InboundRequest) -> None:
     _ = host_chat_quote(request.payload_json)
 
 
+class CommitGate:
+    """Writer-preferring shared/exclusive host commit gate.
+
+    Strict lock hierarchy:
+    - Rank 1: `CommitGate` — exclusive (`with gate:`) for `host.db` / host-wide writes and test
+      barriers; shared (`with gate.shared():`) for per-agent `agent.db` transactions.
+    - Rank 2: `AgentLocks` — per-agent mutex serializing every read/write/pause of one Agent.
+
+    Callers holding Rank 2 without Rank 1 (such as `pause(agent)`) never acquire Rank 1, so
+    deadlock between `CommitGate` and `AgentLocks` is impossible by construction.
+    """
+
+    def __init__(self) -> None:
+        self._cond = Condition(Lock())
+        self._readers = 0
+        self._writer = False
+        self._waiting_writers = 0
+
+    def __enter__(self) -> Self:
+        with self._cond:
+            self._waiting_writers += 1
+            try:
+                while self._writer or self._readers > 0:
+                    _ = self._cond.wait()
+                self._writer = True
+            finally:
+                self._waiting_writers -= 1
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        with self._cond:
+            self._writer = False
+            self._cond.notify_all()
+
+    @contextmanager
+    def shared(self) -> Generator[None]:
+        with self._cond:
+            while self._writer or self._waiting_writers > 0:
+                _ = self._cond.wait()
+            self._readers += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._readers -= 1
+                if self._readers == 0:
+                    self._cond.notify_all()
+
+
+def shared_commit_gate(gate: AbstractContextManager[object]) -> AbstractContextManager[object]:
+    """Use shared mode when `gate` is a `CommitGate`; fall back to exclusive for test locks."""
+    return gate.shared() if isinstance(gate, CommitGate) else gate
+
+
+class _AgentLockEntry:
+    __slots__ = ("lock", "waiters")
+
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.waiters = 0
+
+
+class AgentLocks:
+    """Per-agent mutex table with deterministic refcounted eviction (zero idle-agent growth)."""
+
+    def __init__(self) -> None:
+        self._guard = Lock()
+        self._entries: dict[UUID, _AgentLockEntry] = {}
+
+    @contextmanager
+    def hold(self, agent: UUID) -> Generator[None]:
+        with self._guard:
+            entry = self._entries.get(agent)
+            if entry is None:
+                entry = _AgentLockEntry()
+                self._entries[agent] = entry
+            entry.waiters += 1
+        acquired = False
+        try:
+            _ = entry.lock.acquire()
+            acquired = True
+            yield
+        finally:
+            if acquired:
+                entry.lock.release()
+            with self._guard:
+                entry.waiters -= 1
+                if entry.waiters == 0:
+                    del self._entries[agent]
+
+
+def read_agent_roster_flags(conn: Connection) -> RosterFlags:
+    """Read `(user_shown, has_enabled_schedule)` from one open `agent.db` connection."""
+    shown = (
+        object_of(
+            conn.execute(
+                "SELECT 1 FROM user_chat_visibility WHERE singleton = 1 AND hidden = 0"
+            ).fetchone
+        )
+        is not None
+    )
+    scheduled = (
+        object_of(conn.execute("SELECT 1 FROM schedules WHERE enabled = 1 LIMIT 1").fetchone)
+        is not None
+    )
+    return shown, scheduled
+
+
 @dataclass(frozen=True, slots=True)
 class HostLocalNode:
     agent_state_dir: Path
@@ -358,16 +470,48 @@ class HostLocalWrites:
     changes: Changes = field(default_factory=Changes)
     """What the user's Agent list is built from changed; in memory, so everyone here has it."""
     _registry_cache: VersionedValue[
-        tuple[dict[UUID, Hosted], dict[UUID, UUID], dict[UUID, UUID]]
+        tuple[dict[UUID, Hosted], dict[UUID, UUID], dict[UUID, UUID], dict[UUID, RosterFlags]]
     ] = field(default_factory=VersionedValue, init=False, repr=False, compare=False)
+    _agent_locks: AgentLocks = field(
+        default_factory=AgentLocks, init=False, repr=False, compare=False
+    )
+    _agent_write_pool: SqliteWritePool = field(
+        default_factory=lambda: SqliteWritePool(AGENT_DB, max_connections=128),
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _flags_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
+    _flags_state: list[bool] = field(
+        default_factory=lambda: [False], init=False, repr=False, compare=False
+    )
+    _roster_flags: dict[UUID, RosterFlags] = field(
+        default_factory=dict[UUID, RosterFlags], init=False, repr=False, compare=False
+    )
+    _roster_flag_seq: dict[UUID, int] = field(
+        default_factory=dict[UUID, int], init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "paused", WatchedSet(self.changes.mark, self.paused))
 
+    @contextmanager
+    def agent_gate(self, agent: UUID) -> Generator[None]:
+        """Acquire Rank 1 shared commit gate, then Rank 2 per-agent mutex."""
+        with shared_commit_gate(self.node.commit_gate), self._agent_locks.hold(agent):
+            yield
+
+    def close(self) -> None:
+        """Close idle pooled `agent.db` write connections."""
+        self._agent_write_pool.close()
+
     def pause(self, agent: UUID) -> None:
-        # Under the commit gate, so no write is still going when this returns.
-        with self.node.commit_gate:
+        # Rank 2 only (never Rank 1): waits for any in-flight write for this Agent, marks it
+        # paused, and closes its pooled handle without deadlocking Rank 1 exclusive callers.
+        with self._agent_locks.hold(agent):
             self.paused.add(agent)
+            database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+            self._agent_write_pool.evict(database)
 
     def require_not_moving(self, agent: UUID) -> None:
         if agent not in self.paused:
@@ -403,14 +547,110 @@ class HostLocalWrites:
             return read_links(conn)
 
     def read_registry(self) -> tuple[dict[UUID, Hosted], dict[UUID, UUID], dict[UUID, UUID]]:
+        hosted, birth, nested, _ = self.read_registry_with_flags()
+        return hosted, birth, nested
+
+    def read_registry_with_flags(
+        self,
+    ) -> tuple[dict[UUID, Hosted], dict[UUID, UUID], dict[UUID, UUID], dict[UUID, RosterFlags]]:
         version = self.changes.version(str(self.node.host_db))
         if version is not None and (cached := self._registry_cache.get(version)) is not None:
-            return dict(cached[0]), dict(cached[1]), dict(cached[2])
+            return dict(cached[0]), dict(cached[1]), dict(cached[2]), dict(cached[3])
         with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             hosted, birth, nested = read_roster_registry(conn)
+            flags = read_roster_flags(conn)
+        self._merge_loaded_flags(flags)
         if version is not None:
-            self._registry_cache.put(version, (dict(hosted), dict(birth), dict(nested)))
-        return hosted, birth, nested
+            self._registry_cache.put(
+                version, (dict(hosted), dict(birth), dict(nested), dict(flags))
+            )
+        return hosted, birth, nested, flags
+
+    def _merge_loaded_flags(self, flags: Mapping[UUID, RosterFlags]) -> None:
+        with self._flags_lock:
+            for agent, value in flags.items():
+                if agent not in self._roster_flag_seq:
+                    self._roster_flags[agent] = value
+            self._flags_state[0] = True
+
+    def _ensure_flags_loaded(self) -> None:
+        with self._flags_lock:
+            if self._flags_state[0]:
+                return
+        with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
+            flags = read_roster_flags(conn)
+        self._merge_loaded_flags(flags)
+
+    def _next_flag_seq(self, agent: UUID) -> int:
+        with self._flags_lock:
+            seq = self._roster_flag_seq.get(agent, 0) + 1
+            self._roster_flag_seq[agent] = seq
+            return seq
+
+    def _sync_roster_flags(self, agent: UUID, flags: RosterFlags, *, seq: int) -> None:
+        self._ensure_flags_loaded()
+        with self._flags_lock:
+            if seq < self._roster_flag_seq.get(agent, 0):
+                return
+            current = self._roster_flags.get(agent, (False, False))
+            if current == flags:
+                return
+        # Acquire Rank 1 exclusive outside `_agent_locks` and `_flags_lock`.
+        with self.node.commit_gate:
+            with self._flags_lock:
+                if seq < self._roster_flag_seq.get(agent, 0):
+                    return
+                if self._roster_flags.get(agent, (False, False)) == flags:
+                    return
+            with HOST_DB.write(
+                self.node.host_db, darwin=self.node.darwin, timeout_s=self.node.timeout_s
+            ) as conn:
+                write_roster_flags(conn, agent, flags)
+            with self._flags_lock:
+                if seq >= self._roster_flag_seq.get(agent, 0):
+                    if flags == (False, False):
+                        _ = self._roster_flags.pop(agent, None)
+                    else:
+                        self._roster_flags[agent] = flags
+
+    def sync_roster_flags(self, agent: UUID) -> None:
+        """Refresh `host_agent_roster_flags` from `agent.db` (e.g., after transfer placement)."""
+        database = self.agent_database(agent)
+        flags: RosterFlags | None = None
+        seq = 0
+        with (
+            self.agent_gate(agent),
+            AGENT_DB.read_if_installed(database, timeout_s=self.node.timeout_s) as conn,
+        ):
+            if conn is not None:
+                flags = read_agent_roster_flags(conn)
+                seq = self._next_flag_seq(agent)
+        if flags is not None:
+            self._sync_roster_flags(agent, flags, seq=seq)
+
+    def reconcile_roster_flags(self, observed: Mapping[UUID, RosterFlags]) -> None:
+        """Reconcile `host_agent_roster_flags` at boot for all scanned existing `agent.db` files."""
+        with self.node.commit_gate:
+            with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
+                existing = read_roster_flags(conn)
+            diffs = {
+                agent: flags
+                for agent, flags in observed.items()
+                if existing.get(agent, (False, False)) != flags
+            }
+            if diffs:
+                with HOST_DB.write(
+                    self.node.host_db, darwin=self.node.darwin, timeout_s=self.node.timeout_s
+                ) as conn:
+                    reconcile_roster_flags(conn, diffs)
+            with self._flags_lock:
+                for agent, flags in observed.items():
+                    if agent not in self._roster_flag_seq:
+                        if flags == (False, False):
+                            _ = self._roster_flags.pop(agent, None)
+                        else:
+                            self._roster_flags[agent] = flags
+                self._flags_state[0] = True
 
     def hosts(self, agent: UUID) -> bool:
         """Whether this host has `agent`."""
@@ -502,7 +742,7 @@ class HostLocalWrites:
             return project(agent, conn, hosted)
 
     def activate(self, agent: UUID) -> None:
-        with self.node.commit_gate:
+        with self.agent_gate(agent):
             ensure_database(
                 self.agent_database(agent),
                 AGENT_DB,
@@ -518,8 +758,8 @@ class HostLocalWrites:
             yield conn
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
-        with self.local_turn_transaction(request.agent, write=True) as (conn, _):
-            result = self.stage_inbound(conn, request, target=request.agent)
+        with self.local_turn_transaction(request.agent, write=True) as (conn, hosted):
+            result = self.stage_inbound(conn, request, target=request.agent, hosted=hosted)
         self.announce_inbound(
             request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
         )
@@ -534,13 +774,13 @@ class HostLocalWrites:
         if request.kind is not InboxKind.SYSTEM_NOTICE:
             raise ValueError("only a system notice goes through store_notice")
         database = self.agent_database(request.agent)
-        with self.node.commit_gate:
-            _ = self.require_active(request.agent)
+        with self.agent_gate(request.agent):
+            hosted = self.require_active(request.agent)
             self.require_not_moving(request.agent)
-            with AGENT_DB.write(
+            with self._agent_write_pool.write(
                 database, darwin=self.node.darwin, timeout_s=self.node.timeout_s
             ) as conn:
-                result = self.stage_inbound(conn, request, target=request.agent)
+                result = self.stage_inbound(conn, request, target=request.agent, hosted=hosted)
         if result.inserted:
             if self.notify_delivery is not None:
                 self.notify_delivery(request.agent, result.receipt.inbox_id)
@@ -564,10 +804,10 @@ class HostLocalWrites:
         before_commit: Callable[[Connection], None] | None = None,
     ) -> DeliveryResult | None:
         transaction = self.local_turn_transaction(request.agent, write=commit)
-        with transaction as (conn, _):
+        with transaction as (conn, hosted):
             if not commit:
                 return sqlite_store.read_inbound_replay(conn, request)
-            result = self.stage_inbound(conn, request, target=request.agent)
+            result = self.stage_inbound(conn, request, target=request.agent, hosted=hosted)
             if before_commit is not None and result.inserted:
                 before_commit(conn)
         self.announce_inbound(
@@ -581,7 +821,9 @@ class HostLocalWrites:
     ) -> Generator[tuple[Connection, Hosted]]:
         """One transaction on the database of an Agent this host has and runs as active."""
         database = self.agent_database(agent)
-        with self.node.commit_gate:
+        flags_after: RosterFlags | None = None
+        flag_seq = 0
+        with self.agent_gate(agent):
             hosted = self.require_active(agent)
             if not database.is_file():
                 raise NotCurrentHostError(f"agent {agent} has no database on this host")
@@ -594,6 +836,11 @@ class HostLocalWrites:
             )
             with transaction as conn:
                 yield conn, hosted
+                if write:
+                    flags_after = read_agent_roster_flags(conn)
+                    flag_seq = self._next_flag_seq(agent)
+        if flags_after is not None:
+            self._sync_roster_flags(agent, flags_after, seq=flag_seq)
 
     # meiva:note
     # One connection to an agent's `agent.db` for the schedule engine. It raises, as
@@ -604,16 +851,21 @@ class HostLocalWrites:
             yield conn
 
     def stage_inbound(
-        self, conn: Connection, request: InboundRequest, *, target: UUID
+        self,
+        conn: Connection,
+        request: InboundRequest,
+        *,
+        target: UUID,
+        hosted: Hosted | None = None,
     ) -> DeliveryResult:
-        hosted = self.require_active(target)
+        current = self.require_active(target) if hosted is None else hosted
         facts = HostFacts(target, self.admit_inbound(request.principal, target))
         require_inbound_authority(request, facts=facts)
         receipt = sqlite_store.read_receipt(conn, target, request.principal, request.operation_key)
         decision = decide_inbound(receipt, request)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
-        if hosted.runner is Runner.BRIDGE:
+        if current.runner is Runner.BRIDGE:
             validate_client_input(request)
         return DeliveryResult(
             sqlite_store.insert_inbound(
@@ -636,7 +888,9 @@ class HostLocalWrites:
 
     def database_placed(self, agent: UUID) -> None:
         """Say that the Agent's database file is another one now, which no commit tells."""
-        self.changes.mark(self.agent_database(agent))
+        database = self.agent_database(agent)
+        self._agent_write_pool.evict(database)
+        self.changes.mark(database)
 
     # meiva:note
     # The one way to the file of an Agent's database. Every read and write of the Host asks here, so
@@ -657,7 +911,7 @@ class HostLocalWrites:
     # the row can be read.
     @contextmanager
     def _transaction(self, agent: UUID) -> Generator[Connection]:
-        with AGENT_DB.write(
+        with self._agent_write_pool.write(
             self.agent_database(agent), darwin=self.node.darwin, timeout_s=self.node.timeout_s
         ) as conn:
             before = sqlite_store.newest_inbox_id(conn)
@@ -698,7 +952,7 @@ class HostLocalBoot:
             local_node,
             darwin=darwin,
             timeout_s=self.timeout_s,
-            commit_gate=Lock(),
+            commit_gate=CommitGate(),
         )
         return HostLocalWrites(node, self.admit_inbound, self.waker)
 

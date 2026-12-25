@@ -39,7 +39,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_reco
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     on_user_roster,
 )
-from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, Runner
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.roster_filter import (
+    add_hidden_ancestors,
+    not_focused,
+    prune_idle_workers,
+    select_cold_candidates,
+)
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, RosterFlags, Runner
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 
@@ -201,6 +207,7 @@ class UserActivity:
         *,
         include_schedules: bool,
         include_workers: bool,
+        prune_idle: bool = False,
     ) -> LiveUserAgent:
         """Add what the Agent's harness and the Agents below it run."""
         harness_items = items.get(row.agent, ())
@@ -220,6 +227,10 @@ class UserActivity:
         own_worker = below.pop(row.agent, None)
         # The row carries its own harness's descendants itself.
         _ = harness.pop(row.agent, None)
+        if prune_idle:
+            below, harness = prune_idle_workers(
+                below, harness, {agent: item.above for agent, item in identities.items()}
+            )
         return row.model_copy(
             update={
                 "shells": combined_shells or None,
@@ -276,6 +287,115 @@ class UserActivity:
 
         return dict(self.writes.read_keyed(agents, project, self.records, hosted))
 
+    def _select_cold_candidates(
+        self,
+        agents_seq: Sequence[UUID],
+        workers_map: Mapping[UUID, WorkerIdentity],
+        hosted: Mapping[UUID, Hosted],
+        roster_flags: Mapping[UUID, RosterFlags],
+        shells: Mapping[UUID, int],
+        is_focused: Callable[[UUID], bool],
+    ) -> tuple[list[UUID], list[UUID]]:
+        state = str(self.writes.node.agent_state_dir)
+        return select_cold_candidates(
+            agents_seq,
+            above_map={agent: item.above for agent, item in workers_map.items()},
+            born_displayed={agent: item.born_displayed for agent, item in workers_map.items()},
+            local_harnesses=self.agents,
+            hosted=hosted,
+            roster_flags=roster_flags,
+            shells=shells,
+            running_turn_id=self.running_turn_id,
+            is_focused=is_focused,
+            versions=self.writes.changes.versions(
+                [f"{state}/{agent}/agent.db" for agent in agents_seq]
+            ),
+            heard_from=self.writes.changes.heard_from(),
+        )
+
+    async def _hydrate_skipped_with_work(
+        self,
+        skipped_host: Sequence[UUID],
+        workers_map: Mapping[UUID, WorkerIdentity],
+        hosted: Mapping[UUID, Hosted],
+        records: dict[UUID, AgentRecord],
+    ) -> dict[UUID, tuple[BackgroundItem, ...]]:
+        skipped_items: dict[UUID, tuple[BackgroundItem, ...]] = {}
+        late_needed: set[UUID] = set()
+        for agent in skipped_host:
+            found_items = await self.schedule_work(agent)
+            if found_items:
+                skipped_items[agent] = found_items
+                late_needed.add(agent)
+        if late_needed:
+            add_hidden_ancestors(
+                late_needed,
+                {agent: item.above for agent, item in workers_map.items()},
+                {agent: item.born_displayed for agent, item in workers_map.items()},
+                hosted,
+            )
+            late_list = [agent for agent in late_needed if agent not in records]
+            if late_list:
+                records.update(await asyncio.to_thread(self._records, late_list, hosted))
+        return skipped_items
+
+    def _build_prepared_roster(
+        self,
+        local_agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        hosted: Mapping[UUID, Hosted],
+        birth: dict[UUID, UUID],
+        nested: dict[UUID, UUID],
+        workers_map: Mapping[UUID, WorkerIdentity],
+        records: dict[UUID, AgentRecord],
+        shells: Mapping[UUID, int],
+        *,
+        select_listed: Callable[
+            [Mapping[UUID, AgentRecord], Mapping[UUID, WorkerIdentity]], tuple[UUID, ...]
+        ],
+        select_roots: Callable[
+            [Mapping[UUID, UUID], Mapping[UUID, UUID], Sequence[UUID], Mapping[UUID, Hosted]],
+            tuple[UUID, ...],
+        ],
+    ) -> _PreparedRoster:
+        listed = select_listed(records, workers_map)
+        run = tuple(agent for agent in listed if agent in self.agents)
+        index = _children_index_from(tuple(workers_map.items()), include_visible=False)
+        workers_by_listed, below_listed = _workers_from(run, workers_map, index, self.agents)
+        active_listed = tuple(
+            agent
+            for agent in run
+            if (found := hosted.get(agent)) is not None and found.active and agent in records
+        )
+        roots = select_roots(birth, nested, active_listed, hosted)
+        remote_identities = _below(roots, index) if roots else {}
+        local_set = set(local_agents)
+        missing = tuple(
+            dict.fromkeys(
+                agent
+                for agent in (*below_listed, *remote_identities)
+                if agent not in records and agent not in local_set
+            )
+        )
+        if missing:
+            records.update(self._records(missing, hosted))
+        read = _Read(hosted, records, shells, index)
+        rows = tuple(
+            self._project_activity(
+                agent,
+                read,
+                self.agents[agent],
+                capabilities,
+                include_schedules=True,
+                include_shells=True,
+                workers=workers_map,
+            )
+            for agent in active_listed
+        )
+        return _PreparedRoster(
+            hosted, birth, nested, records, read, rows, workers_by_listed, remote_identities
+        )
+
     async def read_roster_pass(
         self,
         local_agents: Sequence[UUID],
@@ -288,66 +408,63 @@ class UserActivity:
             [Mapping[UUID, UUID], Mapping[UUID, UUID], Sequence[UUID], Mapping[UUID, Hosted]],
             tuple[UUID, ...],
         ],
+        is_focused: Callable[[UUID], bool] = not_focused,
     ) -> RosterPassData:
         """Read a Host's roster rows, remote-root hidden workers, and registry state in one pass:
-        one `host.db` read, one `shells.sqlite3` read, one `RosterCache` pass, and one thread hop."""
+        one `host.db` read, one `shells.sqlite3` read, and `agent.db` opens only for visible,
+        focused, shown, scheduled, active, non-HOST, or recently mutated Agents."""
 
-        def prepare() -> _PreparedRoster:
+        def prepare() -> tuple[
+            Mapping[UUID, Hosted],
+            dict[UUID, UUID],
+            dict[UUID, UUID],
+            dict[UUID, WorkerIdentity],
+            dict[UUID, AgentRecord],
+            Mapping[UUID, int],
+            list[UUID],
+        ]:
             workers_map = dict(self.workers.items())
-            hosted, birth, nested = self.writes.read_registry()
+            hosted, birth, nested, roster_flags = self.writes.read_registry_with_flags()
             for agent, identity in workers_map.items():
                 if identity.parent is not None:
                     birth[agent] = identity.parent
-            records = self._records(local_agents, hosted)
-            listed = select_listed(records, workers_map)
-            run = tuple(agent for agent in listed if agent in self.agents)
-            index = _children_index_from(tuple(workers_map.items()), include_visible=False)
-            workers_by_listed, below_listed = _workers_from(run, workers_map, index, self.agents)
-            active_listed = tuple(
-                agent
-                for agent in run
-                if (found := hosted.get(agent)) is not None and found.active and agent in records
+            shells = self._running_shells(local_agents)
+            candidates, skipped_host = self._select_cold_candidates(
+                local_agents, workers_map, hosted, roster_flags, shells, is_focused
             )
-            roots = select_roots(birth, nested, active_listed, hosted)
-            remote_identities = _below(roots, index) if roots else {}
-            missing = tuple(
-                dict.fromkeys(
-                    agent for agent in (*below_listed, *remote_identities) if agent not in records
-                )
-            )
-            if missing:
-                records.update(self._records(missing, hosted))
-            every = tuple(dict.fromkeys((*run, *below_listed, *remote_identities)))
-            read = _Read(hosted, records, self._running_shells(every), index)
-            rows = tuple(
-                self._project_activity(
-                    agent,
-                    read,
-                    self.agents[agent],
-                    capabilities,
-                    include_schedules=True,
-                    include_shells=True,
-                    workers=workers_map,
-                )
-                for agent in active_listed
-            )
-            return _PreparedRoster(
-                hosted=hosted,
-                birth=birth,
-                nested=nested,
-                records=records,
-                read=read,
-                rows=rows,
-                workers_by_listed=workers_by_listed,
-                remote_identities=remote_identities,
+            return (
+                hosted,
+                birth,
+                nested,
+                workers_map,
+                self._records(candidates, hosted),
+                shells,
+                skipped_host,
             )
 
-        prepared = await asyncio.to_thread(prepare)
+        hosted, birth, nested, workers_map, records, shells, skipped_host = await asyncio.to_thread(
+            prepare
+        )
+        items = await self._hydrate_skipped_with_work(skipped_host, workers_map, hosted, records)
+        prepared = self._build_prepared_roster(
+            local_agents,
+            capabilities,
+            hosted,
+            birth,
+            nested,
+            workers_map,
+            records,
+            shells,
+            select_listed=select_listed,
+            select_roots=select_roots,
+        )
         wanted: set[UUID] = {row.agent for row in prepared.rows}
         for found in prepared.workers_by_listed.values():
-            wanted.update(found)
-        wanted.update(prepared.remote_identities)
-        items = {agent: await self.schedule_work(agent) for agent in wanted}
+            wanted.update(agent for agent in found if agent in prepared.records)
+        wanted.update(agent for agent in prepared.remote_identities if agent in prepared.records)
+        for agent in wanted:
+            if agent not in items:
+                items[agent] = await self.schedule_work(agent)
         agents = tuple(
             self._complete(
                 row,
@@ -356,15 +473,21 @@ class UserActivity:
                 prepared.workers_by_listed.get(row.agent),
                 include_schedules=True,
                 include_workers=True,
+                prune_idle=True,
             )
             for row in prepared.rows
         )
         remote_workers, remote_harness = self._with_harness(
             prepared.remote_identities, prepared.read, items
         )
+        remote_workers, remote_harness = prune_idle_workers(
+            remote_workers,
+            remote_harness,
+            {agent: item.above for agent, item in prepared.remote_identities.items()},
+        )
         workers = (
             _observations(remote_workers, remote_harness, prepared.remote_identities)
-            if prepared.remote_identities
+            if remote_workers or remote_harness
             else ()
         )
         return RosterPassData(

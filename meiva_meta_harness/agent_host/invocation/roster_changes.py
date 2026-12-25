@@ -43,6 +43,11 @@ class Changes:
         with self._lock:
             return self._databases.get(database, self._heard_from)
 
+    def heard_from(self) -> int | None:
+        """The baseline version assigned to databases unchanged since `hear_commits` began."""
+        with self._lock:
+            return self._heard_from
+
     def versions(self, databases: Sequence[str]) -> list[int | None]:
         """`version` for each path in `databases`, read under one lock."""
         with self._lock:

@@ -224,6 +224,7 @@ class TargetHost:
             return ActivateReply(outcome=Activation.REFUSED, reason=f"{error}{stays}")
         # It may have lived here before, and what was read then is of its old database.
         self.workers.writes.database_placed(request.entry.agent)
+        await asyncio.to_thread(self.workers.writes.sync_roster_flags, request.entry.agent)
         await asyncio.to_thread(self._register, request)
         return None
 

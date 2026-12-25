@@ -363,35 +363,38 @@ async def serve_host(
         provider_roster.update(
             {agent: local.registry.agents[agent].harness for agent in client_run}
         )
-        await _run_live_services(
-            home,
-            process,
-            local.registry,
-            local.managed,
-            provisioned,
-            local.fleet,
-            writes,
-            stop,
-            local.active,
-            local.inbox,
-            local.user,
-            delivery,
-            sdk,
-            peer,
-            harness,
-            delivery_service,
-            provider_roster,
-            quiesce,
-            watch,
-            shells,
-            lifecycle,
-            usage,
-            local.balances,
-            local.clients,
-            inherited_link,
-            checks=_opened_beside(home, local),
-            no_agent_database_opens=local.no_agent_database_opens,
-        )
+        try:
+            await _run_live_services(
+                home,
+                process,
+                local.registry,
+                local.managed,
+                provisioned,
+                local.fleet,
+                writes,
+                stop,
+                local.active,
+                local.inbox,
+                local.user,
+                delivery,
+                sdk,
+                peer,
+                harness,
+                delivery_service,
+                provider_roster,
+                quiesce,
+                watch,
+                shells,
+                lifecycle,
+                usage,
+                local.balances,
+                local.clients,
+                inherited_link,
+                checks=_opened_beside(home, local),
+                no_agent_database_opens=local.no_agent_database_opens,
+            )
+        finally:
+            writes.close()
 
 
 def _opened_beside(home: Path, local: PreparedHost) -> dict[str, Callable[[], None]]:
