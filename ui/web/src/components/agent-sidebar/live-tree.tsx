@@ -14,6 +14,7 @@ import { NestDialog } from "@/components/agent-sidebar/nest-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { type LiveNode } from "@/lib/agents/live-tree";
 import {
+  isAgentUuid,
   isAgentWorking,
   liveConversationAddress,
   liveConversationLabel,
@@ -67,7 +68,10 @@ export function LiveAgentTree({ rows, ...actions }: TreeActions & {
       showToast("Fork scheduled for the end of the current turn");
       return;
     }
-    const createdUuid = created.agent as AgentUuid;
+    if (!isAgentUuid(created.agent)) {
+      throw new Error("Invalid forked agent identifier");
+    }
+    const createdUuid = created.agent;
     const address = liveConversationAddress({ agent: createdUuid, alias: created.alias });
     actions.onSelect(address, createdUuid);
   }, [actions, fork, showToast]);
