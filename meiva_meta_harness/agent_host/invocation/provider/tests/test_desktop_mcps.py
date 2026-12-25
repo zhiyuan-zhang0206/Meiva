@@ -10,6 +10,8 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
@@ -197,7 +199,10 @@ def test_claude_mounts_both_desktop_tools_and_codex_only_chrome() -> None:
         codex = open_host_codex_session(config(Harness.CODEX, services=True), system_clock())
 
     argv = build_cli_args(claude.config, cli_path="claude")
-    claude_servers = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
+    mcp_config = object_of(json.loads, argv[argv.index("--mcp-config") + 1])
+    assert is_object_dict(mcp_config)
+    claude_servers = mcp_config["mcpServers"]
+    assert is_object_dict(claude_servers)
     assert sorted(claude_servers) == ["chrome", "computer-use"]
     assert [server.name for server in codex.config.mcp_servers] == ["meiva_chrome"]
     assert "Shared Chrome" in (claude.config.system_prompt_append or "")

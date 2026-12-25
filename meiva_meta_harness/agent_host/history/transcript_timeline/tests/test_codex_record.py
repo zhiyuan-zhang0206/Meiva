@@ -5,6 +5,7 @@ from pathlib import Path
 
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.lm.harness.session.transcript.record_file import (
     RecordFile,
 )
@@ -150,7 +151,7 @@ def _inflate(node: object, url: str) -> None:
 
 
 def test_a_picture_in_a_row_never_reaches_an_item(tmp_path: Path) -> None:
-    rows = [json.loads(line) for line in _text("session").splitlines()]
+    rows = [object_of(json.loads, line) for line in _text("session").splitlines()]
     huge = "data:image/png;base64," + "A" * 4_000_000
     for row in rows:
         _inflate(row, huge)

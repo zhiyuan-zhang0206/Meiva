@@ -9,25 +9,17 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import NotRequired, TypedDict
 from uuid import uuid4
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 _HOME = Path(os.environ["HOME"])
 _THREAD = "00000000-0000-0000-0000-000000000007"
 _RECORD = _HOME / f".codex/sessions/2026/12/18/rollout-2026-12-18T00-00-00-{_THREAD}.jsonl"
 _MS = 1797033600000
-
-
-class _Params(TypedDict):
-    clientUserMessageId: str
-    input: list[dict[str, str]]
-
-
-class _Frame(TypedDict):
-    id: NotRequired[int]
-    method: str
-    params: _Params
 
 
 def _send(**frame: object) -> None:
@@ -47,8 +39,8 @@ def _item(turn: str, **item: object) -> None:
     _record("event_msg", type="item_completed", turn_id=turn, thread_id=_THREAD, item=item, **span)
 
 
-def _run_turn(turn: str, key: str, content: list[dict[str, str]]) -> None:
-    text = " ".join(block.get("text", "") for block in content)
+def _run_turn(turn: str, key: str, content: Sequence[dict[str, object]]) -> None:
+    text = " ".join(part for block in content if isinstance(part := block.get("text"), str))
     where = {"threadId": _THREAD, "turnId": turn}
     if not _RECORD.exists():
         _record("session_meta", id=_THREAD)
@@ -77,22 +69,27 @@ def _run_turn(turn: str, key: str, content: list[dict[str, str]]) -> None:
 
 def _main() -> None:
     for line in sys.stdin:
-        frame: _Frame = json.loads(line)
-        if "id" not in frame:
+        frame = object_of(json.loads, line)
+        if not is_object_dict(frame) or "id" not in frame:
             continue
-        method, params = frame["method"], frame["params"]
+        frame_id, method, params = frame["id"], frame.get("method"), frame.get("params")
         if method in ("thread/start", "thread/resume"):
             with (_HOME / "opened").open("a", encoding="utf-8") as stream:
                 _ = stream.write(f"{method}\n")
             result: dict[str, object] = {"thread": {"id": _THREAD, "cwd": str(Path.cwd())}}
         elif method == "turn/start":
+            assert is_object_dict(params)
+            key, raw_content = params["clientUserMessageId"], params["input"]
+            assert isinstance(key, str) and is_object_list(raw_content)
+            content = [block for block in raw_content if is_object_dict(block)]
+            assert len(content) == len(raw_content)
             turn = str(uuid4())
-            _send(id=frame["id"], result={"turn": {"id": turn, "status": "inProgress"}})
-            _run_turn(turn, params["clientUserMessageId"], params["input"])
+            _send(id=frame_id, result={"turn": {"id": turn, "status": "inProgress"}})
+            _run_turn(turn, key, content)
             continue
         else:
             result = {}
-        _send(id=frame["id"], result=result)
+        _send(id=frame_id, result=result)
 
 
 if __name__ == "__main__":

@@ -158,8 +158,8 @@ async def test_a_call_the_ledger_cannot_hold_costs_no_other_call(
     await book_reported_calls(writes, AGENT, (huge, fine))
 
     assert _ledger(writes) == [("fine", 1)]
-    [error] = [record for record in loguru_records if record["level"].name == "ERROR"]
-    assert "huge" in error["message"]
+    [error] = loguru_records.messages("ERROR")
+    assert "huge" in error
 
 
 async def test_a_call_with_contradictory_counts_is_booked_unpriced_beside_the_others(

@@ -42,6 +42,7 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -133,7 +134,9 @@ def _seed_inbound(
 
 def _load_jsonl(path: Path) -> list[dict[str, object]]:
     rows = [
-        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+        object_of(json.loads, line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
     ]
     return [row for row in rows if is_object_dict(row)]
 
@@ -201,16 +204,21 @@ def _assert_timeline_invariants(
     turn_key: str,
     expect_reply: bool,
 ) -> None:
-    item_ids = [
-        str(row[0])
-        for row in conn.execute("SELECT item_id FROM timeline_items ORDER BY seq").fetchall()
-    ]
+    item_ids: list[str] = []
+    for row in object_sequence(
+        conn.execute("SELECT item_id FROM timeline_items ORDER BY seq").fetchall()
+    ):
+        match row:
+            case (object() as item_id,):
+                item_ids.append(str(item_id))
+            case other:
+                raise AssertionError(f"Expected 1-column item_id row, got {other!r}")
     assert len(item_ids) == len(set(item_ids)), f"Duplicate timeline item_ids: {item_ids}"
 
     # Verify projection gaps (stored as timeline_items with source='projection_gap' since v7).
-    gap_count = conn.execute(
-        "SELECT COUNT(*) FROM timeline_items WHERE source = 'projection_gap'"
-    ).fetchone()
+    gap_count = object_of(
+        conn.execute("SELECT COUNT(*) FROM timeline_items WHERE source = 'projection_gap'").fetchone
+    )
     assert gap_count == (0,)
 
     # Verify no duplicate assistant_message / reasoning / tool_call content inside the turn.
@@ -229,10 +237,16 @@ def _assert_timeline_invariants(
     if expect_reply:
         assert stored_turn.reply_item_id is not None
     elif expected_status is ProjectedTurnStatus.COMPLETED:
-        assistant_rows = conn.execute(
-            "SELECT COUNT(*) FROM timeline_items WHERE kind = 'assistant_message'"
-        ).fetchone()
-        assert assistant_rows is not None and assistant_rows[0] >= 1
+        assistant_rows = object_of(
+            conn.execute(
+                "SELECT COUNT(*) FROM timeline_items WHERE kind = 'assistant_message'"
+            ).fetchone
+        )
+        match assistant_rows:
+            case (int() as count,):
+                assert count >= 1
+            case other:
+                raise AssertionError(f"Expected integer count row, got {other!r}")
 
 
 def _reconcile_and_check_idempotent(

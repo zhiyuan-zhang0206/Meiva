@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -298,7 +299,7 @@ _CLIS: dict[str, type[_Cli]] = {"claude": _ClaudeCli, "codex": _CodexCli}
 
 @pytest.fixture(params=list(_CLIS))
 def cli(request: pytest.FixtureRequest, tmp_path: Path) -> _Cli:
-    made = _CLIS[str(request.param)](tmp_path.resolve())
+    made = _CLIS[str(object_of(getattr, request, "param"))](tmp_path.resolve())
     made.path.parent.mkdir(parents=True)
     return made
 

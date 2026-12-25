@@ -8,6 +8,8 @@ import base.lm.harness.claude.tests.fake_transport as claude_fakes
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.values import TimelineItem
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness import TurnCompleted, TurnStarted
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.claude import BridgeConfig
@@ -31,8 +33,8 @@ async def _live_items(workspace: Path, frames: Path) -> dict[str, TimelineItem]:
     """What the live path publishes for one turn, fed as the host's delivery loop feeds it."""
     emitted = [
         claude_fakes.Emit(frame)
-        for frame in map(json.loads, frames.read_text().splitlines())
-        if not frame.get("isReplay")
+        for line in frames.read_text().splitlines()
+        if is_object_dict(frame := object_of(json.loads, line)) and not frame.get("isReplay")
     ]
     session = ClaudeSession(
         BridgeConfig(cwd=workspace),
