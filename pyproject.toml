@@ -397,9 +397,6 @@ reportUnusedCallResult = "warning"
 # generator and this region go when the last prefix leaves that file, that is when reportAny is a global error.
 # BEGIN GENERATED pyright tests environments (scripts/codegen/gen_pyright_test_environments.py; edit nothing between the markers)
 [[tool.pyright.executionEnvironments]]
-root = "base/host/env/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/lm/harness/antigravity/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -620,45 +617,6 @@ root = "meiva_meta_harness/pty_sessions/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/ci/helper_smoke/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/ci/pull_requests/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/ci/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/host_ops/onboarding/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/host_ops/release/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/host_ops/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/lint/diagnostics/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/lint/locks/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/lint/ratchets/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/lint/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/model_registry/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/structure/imports/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/structure/tests"
 
 # END GENERATED pyright tests environments
 

@@ -7,7 +7,6 @@ import os
 import plistlib
 import sys
 from pathlib import Path
-from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -23,7 +22,7 @@ _STR = TypeAdapter(dict[str, str])
 
 
 def _deploy(tmp_path: Path, *, embedding: bool = False) -> LocalDeployConfig:
-    sidecars: dict[str, Any] = {}
+    sidecars: dict[str, object] = {}
     if embedding:
         sidecars = {
             "memory-indexer": {
@@ -34,7 +33,7 @@ def _deploy(tmp_path: Path, *, embedding: bool = False) -> LocalDeployConfig:
                 "data_dir": str(tmp_path / "memory-search"),
             },
         }
-    document: dict[str, Any] = {
+    document: dict[str, object] = {
         "python_bin": str(Path(sys.executable)),
         "uv_bin": str(Path(sys.executable)),
         "node_bin": str(Path(sys.executable)),
@@ -56,7 +55,7 @@ def _write_config(
     memory_search_uri: str | None = None,
 ) -> Path:
     config = home / "host.json"
-    document: dict[str, Any] = {
+    document: dict[str, object] = {
         "node": "mini",
         "cluster": "c",
         "port": 8280,
@@ -252,8 +251,13 @@ def test_rendered_memory_units_share_search_coordinates(tmp_path: Path) -> None:
     context = _render_context(tmp_path)
     host_args = _program_arguments_for_test(render_unit_content("host", context))
     parsed_host = build_arg_parser(exit_on_error=False).parse_args(host_args[2:])
+    parsed_host_fields: dict[str, object] = vars(parsed_host)
+    parsed_config = parsed_host_fields["config"]
+    parsed_home = parsed_host_fields["home"]
+    assert isinstance(parsed_config, Path)
+    assert isinstance(parsed_home, Path)
     _write_config(context.host_home, context.deploy, memory_search_uri=context.memory_search_uri)
-    host_config = read_bootstrap_config(parsed_host.config, home=parsed_host.home)
+    host_config = read_bootstrap_config(parsed_config, home=parsed_home)
     indexer = _module_arguments_for_test(render_unit_content("memory-indexer", context))
     parsed_indexer = parse_explicit_launch(
         indexer, default_home=context.meiva_home, uid=os.geteuid()

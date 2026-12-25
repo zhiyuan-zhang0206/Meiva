@@ -10,6 +10,8 @@ from typing import cast
 import pytest
 import yaml
 
+from base.host.boundary.untyped import object_of
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CI_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
 _GROUPS = range(1, 6)
@@ -26,7 +28,7 @@ def _string(value: object, label: str) -> str:
 
 
 def _load_workflow(path: Path) -> dict[str, object]:
-    parsed: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+    parsed = object_of(yaml.safe_load, path.read_text(encoding="utf-8"))
     return _mapping(parsed, path.name)
 
 

@@ -6,10 +6,12 @@ row vocabulary, per-path aggregation, exact cosine ordering.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
 
@@ -163,34 +165,38 @@ def test_search_topk_exact_cosine_order_and_aggregation(tmp_path: Path) -> None:
     assert [hit.path for hit in store.search_topk(ones, k=1)] == ["a.md"]
 
 
+def _basis(index: int) -> NDArray[np.float32]:
+    vector = np.zeros(_DIM, dtype=np.float32)
+    vector[index] = 1.0
+    return vector
+
+
 def test_search_topk_reports_each_files_best_chunk_and_cosine_score(tmp_path: Path) -> None:
     """The hit names the winning row (kind + chunk_idx) and its cosine similarity."""
     store = _store(tmp_path)
-    axis = np.eye(_DIM, dtype=np.float32)
-    store.upsert("a.md", 1.0, "ha", axis[0], kind="body", chunk_idx=0)
-    store.upsert("a.md", 1.0, "ha", axis[1], kind="body", chunk_idx=1)
-    store.upsert("a.md", 1.0, "ha", axis[2], kind="desc", chunk_idx=0)
-    store.upsert("b.md", 2.0, "hb", axis[0], kind="body", chunk_idx=0)
-    query = axis[2] + 0.5 * axis[0]
+    store.upsert("a.md", 1.0, "ha", _basis(0), kind="body", chunk_idx=0)
+    store.upsert("a.md", 1.0, "ha", _basis(1), kind="body", chunk_idx=1)
+    store.upsert("a.md", 1.0, "ha", _basis(2), kind="desc", chunk_idx=0)
+    store.upsert("b.md", 2.0, "hb", _basis(0), kind="body", chunk_idx=0)
+    query = np.array([0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32)
     hits = store.search_topk(query, k=5)
     assert [(h.path, h.kind, h.chunk_idx) for h in hits] == [
         ("a.md", "desc", 0),
         ("b.md", "body", 0),
     ]
-    norm = 1.25**0.5  # |axis[2] + 0.5 * axis[0]|
+    norm = math.sqrt(1.25)  # |axis[2] + 0.5 * axis[0]|
     assert hits[0].score == pytest.approx(1.0 / norm)
     assert hits[1].score == pytest.approx(0.5 / norm)
 
 
 def test_search_topk_returns_top_chunks_per_path_globally_ordered(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    axis = np.eye(_DIM, dtype=np.float32)
-    store.upsert("long.md", 1.0, "ha", axis[0], kind="body", chunk_idx=0)
-    store.upsert("long.md", 1.0, "ha", axis[1], kind="body", chunk_idx=1)
-    store.upsert("long.md", 1.0, "ha", axis[2], kind="body", chunk_idx=2)
-    store.upsert("mid.md", 2.0, "hb", axis[3], kind="body", chunk_idx=0)
-    store.upsert("far.md", 3.0, "hc", axis[4], kind="body", chunk_idx=0)
-    query = 1.0 * axis[0] + 0.8 * axis[1] + 0.2 * axis[2] + 0.9 * axis[3] + 0.1 * axis[4]
+    store.upsert("long.md", 1.0, "ha", _basis(0), kind="body", chunk_idx=0)
+    store.upsert("long.md", 1.0, "ha", _basis(1), kind="body", chunk_idx=1)
+    store.upsert("long.md", 1.0, "ha", _basis(2), kind="body", chunk_idx=2)
+    store.upsert("mid.md", 2.0, "hb", _basis(3), kind="body", chunk_idx=0)
+    store.upsert("far.md", 3.0, "hc", _basis(4), kind="body", chunk_idx=0)
+    query = np.array([1.0, 0.8, 0.2, 0.9, 0.1, 0.0, 0.0, 0.0], dtype=np.float32)
 
     hits = store.search_topk(query, k=2, chunks_per_path=2)
 

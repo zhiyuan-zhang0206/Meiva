@@ -5,7 +5,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 ROOT = Path(__file__).resolve().parents[3]
 PLUGIN = "scripts.ci.file_shards"
@@ -75,7 +77,30 @@ def project(root: Path) -> None:
     )
 
 
-def plan(root: Path) -> tuple[Path, dict[str, Any]]:
+def _object_dict(value: object, label: str) -> dict[str, object]:
+    assert is_object_dict(value), f"expected dict for {label}"
+    return value
+
+
+def _object_list(value: object, label: str) -> list[object]:
+    assert is_object_list(value), f"expected list for {label}"
+    return value
+
+
+def _str_value(value: object, label: str) -> str:
+    assert isinstance(value, str), f"expected str for {label}"
+    return value
+
+
+def _groups(data: dict[str, object]) -> list[dict[str, object]]:
+    return [_object_dict(group, "group") for group in _object_list(data["groups"], "groups")]
+
+
+def _nodes(group: dict[str, object]) -> list[dict[str, object]]:
+    return [_object_dict(node, "node") for node in _object_list(group["nodes"], "nodes")]
+
+
+def plan(root: Path) -> tuple[Path, dict[str, object]]:
     project(root)
     output = root / "plan.json"
     result = run(
@@ -89,12 +114,12 @@ def plan(root: Path) -> tuple[Path, dict[str, Any]]:
         str(output),
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    return output, json.loads(output.read_text())
+    return output, _object_dict(object_of(json.loads, output.read_text()), "plan")
 
 
 def check(
     root: Path, manifest: Path, group: int
-) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
     output = root / f"check-{group}.json"
     result = run(
         root,
@@ -108,20 +133,21 @@ def check(
         "--file-shard-report",
         str(output),
     )
-    return result, json.loads(output.read_text())
+    return result, _object_dict(object_of(json.loads, output.read_text()), "report")
 
 
 def test_file_groups_preserve_parameters_dynamic_collection_and_fixture_behavior(
     tmp_path: Path,
 ) -> None:
     manifest, data = plan(tmp_path)
-    nodes = [node for group in data["groups"] for node in group["nodes"]]
+    groups = _groups(data)
+    nodes = [node for group in groups for node in _nodes(group)]
     assert len(nodes) == 10
-    assert len({node["nodeid"] for node in nodes}) == 10
-    assert all("scope_marker" in node["fixtures"] for node in nodes)
+    assert len({_str_value(node["nodeid"], "nodeid") for node in nodes}) == 10
+    assert all("scope_marker" in _object_list(node["fixtures"], "fixtures") for node in nodes)
     owners: dict[str, int] = {}
-    for index, group in enumerate(data["groups"], 1):
-        files = sorted({node["file"] for node in group["nodes"]})
+    for index, group in enumerate(groups, 1):
+        files = sorted({_str_value(node["file"], "file") for node in _nodes(group)})
         assert not set(files) & owners.keys()
         owners.update(dict.fromkeys(files, index))
         collected, report = check(tmp_path, manifest, index)
@@ -141,8 +167,8 @@ def test_changed_autouse_closure_is_reported_even_when_node_ids_stay_the_same(
     directory.write_text(directory.read_text().replace("def scope_marker", "def changed_scope"))
     group = next(
         index
-        for index, shard in enumerate(data["groups"], 1)
-        if any(node["file"].startswith("tests/a/") for node in shard["nodes"])
+        for index, shard in enumerate(_groups(data), 1)
+        if any(_str_value(node["file"], "file").startswith("tests/a/") for node in _nodes(shard))
     )
     result, report = check(tmp_path, manifest, group)
     assert result.returncode != 0
@@ -158,8 +184,8 @@ def test_added_parameter_is_reported_as_an_unplanned_node(tmp_path: Path) -> Non
     source.write_text(source.read_text().replace("[1, 2]", "[1, 2, 3]"))
     group = next(
         index
-        for index, shard in enumerate(data["groups"], 1)
-        if any(node["file"] == file for node in shard["nodes"])
+        for index, shard in enumerate(_groups(data), 1)
+        if any(_str_value(node["file"], "file") == file for node in _nodes(shard))
     )
     result, report = check(tmp_path, manifest, group)
     assert result.returncode != 0
@@ -169,7 +195,7 @@ def test_added_parameter_is_reported_as_an_unplanned_node(tmp_path: Path) -> Non
 
 def test_invalid_plan_cannot_select_a_collection(tmp_path: Path) -> None:
     manifest, data = plan(tmp_path)
-    data["groups"][0]["nodes"][0]["file"] = "../outside.py"
+    _nodes(_groups(data)[0])[0]["file"] = "../outside.py"
     manifest.write_text(json.dumps(data))
     report = tmp_path / "check.json"
     result = run(

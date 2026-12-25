@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from typing import Any
-
 from scripts.ci.pull_requests import status
 from scripts.ci.pull_requests.tests.test_ci_monitor import (
     TEST_CLOCK,
     CIStatus,
+    GhFixture,
     status_check_rollup_entry,
 )
 from scripts.ci.pull_requests.tests.test_ci_monitor import (
@@ -13,7 +12,7 @@ from scripts.ci.pull_requests.tests.test_ci_monitor import (
 )
 
 
-def test_pre_expansion_cancelled_run_does_not_poison_the_head(gh: Any) -> None:
+def test_pre_expansion_cancelled_run_does_not_poison_the_head(gh: GhFixture) -> None:
     cancelled_at = "2026-10-12T15:45:03Z"
     succeeded_at = "2026-10-12T15:58:00Z"
     host = gh(
@@ -44,7 +43,7 @@ def test_pre_expansion_cancelled_run_does_not_poison_the_head(gh: Any) -> None:
     ]
 
 
-def test_named_cancellation_without_a_successor_stays_red(gh: Any) -> None:
+def test_named_cancellation_without_a_successor_stays_red(gh: GhFixture) -> None:
     host = gh(
         [
             status_check_rollup_entry("backend shard (3/16)", "CANCELLED"),
