@@ -175,18 +175,26 @@ _USER_ATTENTION = (
     "summary."
 )
 
+_SUMMARIZED_BEFORE_TOOLS = (
+    "Text you write before a tool call does not reach the user as you wrote it: once it is longer "
+    "than a sentence or two, the platform replaces it with a short summary and its prefix is lost. "
+    "Write whatever the user should read in full in the last message of the turn."
+)
+
 _FAST_ACK = (
     "Before the tools of a clear new instruction from the human, also display one brief "
     "confirmation in their language."
 )
 
 
-def _user_reply(slices: AgentSlices) -> str:
+def _user_reply(slices: AgentSlices, harness: Harness) -> str:
+    summarized = INPUT_PROFILES[harness].summarizes_text_before_tools
+    before_tools = f"\n\n{_SUMMARIZED_BEFORE_TOOLS}" if summarized else ""
     acknowledgement = f"\n\n{_FAST_ACK}" if slices.prompt.fast_acknowledgement else ""
     return (
         "# Responding to the user\n\n"
         f"## Visibility syntax\n\n{_INBOUND_MESSAGES}\n\n{_VISIBILITY_SYNTAX}\n\n"
-        f"## When to surface to the user\n\n{_USER_ATTENTION}{acknowledgement}"
+        f"## When to surface to the user\n\n{_USER_ATTENTION}{before_tools}{acknowledgement}"
     )
 
 
@@ -219,7 +227,7 @@ def startup_guidelines(slices: AgentSlices, *, harness: Harness, model: str | No
     sections = (
         when("prompt_keep_it_simple_enabled", _KEEP_IT_SIMPLE),
         when("prompt_memory_behavior_enabled", _MEMORY_DISCIPLINE) if _keeps_memory(slices) else "",
-        _user_reply(slices),
+        _user_reply(slices, harness),
         when("prompt_output_conciseness_enabled", _REPLY_LENGTH),
         when("prompt_user_tone_enabled", _user_tone(harness, model)),
         when("prompt_delegation_check_enabled", _BEFORE_YOU_ACT),
