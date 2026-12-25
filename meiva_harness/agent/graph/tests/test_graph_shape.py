@@ -25,8 +25,8 @@ from base.paths import meiva_home, resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
 from meiva.support.context.tests.agents import agent_uuid, fixture_identity
-from meiva_harness.agent.graph import build_graph
 from meiva_harness.agent.graph._init_context import init_context_node
+from meiva_harness.agent.graph.build import build_graph
 from meiva_harness.agent.graph.claim.node import claim_node, settle_claimed_batch
 from meiva_harness.agent.graph.exec.node import exec_node
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess

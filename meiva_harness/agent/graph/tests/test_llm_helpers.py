@@ -23,7 +23,7 @@ from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
-from meiva_harness.agent.graph import llm_node
+from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.providers.registry import build_model_catalog

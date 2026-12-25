@@ -38,9 +38,9 @@ Each node's discard behavior is described in [Interrupting a turn](turn-interrup
 
 ## Entry Points
 
-- `meiva_harness/agent/graph/_build.py:build_graph()` — Assembles the 5-node Meiva Harness topology, compiles `CompiledStateGraph`
+- `meiva_harness/agent/graph/build.py:build_graph()` — Assembles the 5-node Meiva Harness topology, compiles `CompiledStateGraph`
 - `meiva_harness/agent/nodes.py` — Node name constants (`CLAIM`, `BEFORE_TURN`, `LLM`, `EXEC`, `INIT_CONTEXT`; located in `meiva_harness/agent/` top-level, not under `meiva_harness/agent/graph/`; see `meiva_harness/agent/nodes.py` docstring for the hooks⇄graph circular dependency explanation)
-- `meiva_harness/agent/graph/__init__.py` — Public API re-exports
+- `meiva_harness/agent/graph/__init__.py` — Empty package door so light submodule imports skip the graph stack
 
 ## Notes
 
