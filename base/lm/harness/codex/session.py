@@ -10,6 +10,7 @@ from base.api_contracts.harness.arp.events import (
     AssistantText,
     HarnessCause,
     InterruptConfirmed,
+    ModelRerouted,
     SessionFailed,
     SessionStarted,
     StreamEnd,
@@ -43,6 +44,13 @@ from base.lm.harness.codex.frames import (
     as_text,
 )
 from base.lm.harness.codex.mapping import item_event, text_delta, token_usage_from
+from base.lm.harness.codex.notifications import (
+    auth_recovery_from,
+    mcp_tool_progress_from,
+    model_reroute_from,
+    rate_limits_from,
+    safety_buffering_from,
+)
 from base.lm.harness.codex.operations import (
     PendingCompact,
     compact_operation,
@@ -100,6 +108,7 @@ from base.lm.harness.session.failure import (
     HarnessCompactError,
     HarnessConfigurationError,
 )
+from base.log import logger
 
 # meiva:note
 # The three boundaries are the ones every harness bridge has, expressed in
@@ -423,6 +432,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                     item,
                     model=self.config.model,
                     reasoning_effort=self.config.reasoning_effort,
+                    service_tier=self.config.service_tier,
                 )
             )
         except Exception as exc:
@@ -483,7 +493,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         message = inbound(method, params, session_id=self._session_id)
         if message is None:
             return
-        if self._starting and message.kind is not NotificationKind.TURN_STARTED:
+        if self._starting and message.kind not in (
+            NotificationKind.TURN_STARTED,
+            NotificationKind.RATE_LIMITS,
+        ):
             self._buffer_early_notification(message, params)
             return
         self._dispatch_notification(message, params)
@@ -510,6 +523,16 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 self._on_item(message, params)
             case NotificationKind.USAGE:
                 self._on_usage(message, params)
+            case NotificationKind.RATE_LIMITS:
+                self._on_rate_limits(params)
+            case NotificationKind.MODEL_REROUTED:
+                self._on_model_rerouted(message, params)
+            case NotificationKind.MCP_TOOL_PROGRESS:
+                self._on_mcp_tool_progress(message, params)
+            case NotificationKind.SAFETY_BUFFERING:
+                self._on_safety_buffering(params)
+            case NotificationKind.AUTH_RECOVERY_STARTED | NotificationKind.AUTH_RECOVERY_COMPLETED:
+                self._on_auth_recovery(message.kind, params)
             case NotificationKind.TURN_STARTED:
                 self._on_turn_started(params)
             case NotificationKind.TURN_COMPLETED:
@@ -573,6 +596,75 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._records[local] = self._turn_record(local).with_usage(reading.usage)
         if reading.context is not None:
             self._emit(replace(reading.context, generation=self.generation))
+
+    def _on_rate_limits(self, params: JsonObject) -> None:
+        for event in rate_limits_from(params, session_id=self._session_id):
+            self._emit(event)
+
+    def _on_model_rerouted(self, message: Inbound, params: JsonObject) -> None:
+        reroute = model_reroute_from(params)
+        if reroute is None:
+            return
+        self._model = reroute.to_model
+        local = self._attribute(message.turn_id)
+        logger.warning(
+            "Codex model rerouted: {} -> {} (reason={})",
+            reroute.from_model or "unknown",
+            reroute.to_model,
+            reroute.reason or "unknown",
+            agent_id=self.agent_id,
+            harness="codex",
+        )
+        self._emit(
+            ModelRerouted(
+                from_model=reroute.from_model,
+                to_model=reroute.to_model,
+                reason=reroute.reason,
+                turn_id=local,
+                session_id=self._session_id,
+            )
+        )
+
+    def _on_mcp_tool_progress(self, message: Inbound, params: JsonObject) -> None:
+        local = self._attribute(message.turn_id)
+        if local is None:
+            return
+        progress = mcp_tool_progress_from(params, turn_id=local)
+        if progress is not None:
+            self._emit(progress)
+
+    def _on_safety_buffering(self, params: JsonObject) -> None:
+        buffering = safety_buffering_from(params)
+        log = logger.warning if buffering.show_buffering_ui else logger.info
+        log(
+            "Codex safety buffering updated (model={}, show_ui={}, faster_model={}, reasons={}, use_cases={})",
+            buffering.model or "unknown",
+            buffering.show_buffering_ui,
+            buffering.faster_model or "none",
+            ",".join(buffering.reasons) or "none",
+            ",".join(buffering.use_cases) or "none",
+            agent_id=self.agent_id,
+            harness="codex",
+        )
+
+    def _on_auth_recovery(self, kind: NotificationKind, params: JsonObject) -> None:
+        recovery = auth_recovery_from(params)
+        if kind is NotificationKind.AUTH_RECOVERY_STARTED:
+            logger.warning(
+                "Codex auth recovery started (provider={}): {}",
+                recovery.provider or "unknown",
+                recovery.message or "",
+                agent_id=self.agent_id,
+                harness="codex",
+            )
+        else:
+            logger.info(
+                "Codex auth recovery completed (provider={}): {}",
+                recovery.provider or "unknown",
+                recovery.message or "",
+                agent_id=self.agent_id,
+                harness="codex",
+            )
 
     # meiva:note
     # An error the server will not retry, on a turn this session is not running, is
@@ -690,6 +782,14 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         )
 
     def _on_request(self, method: str, params: JsonObject) -> JsonObject:
+        if method == "mcpServer/elicitation/request":
+            logger.warning(
+                "Declining unsupported Codex MCP elicitation request (server={}, mode={})",
+                as_text(params.get("serverName")) or "unknown",
+                as_text(params.get("mode")) or "unknown",
+                agent_id=self.agent_id,
+                harness="codex",
+            )
         answer = answer_request(method, params, decision=self.config.approval_decision)
         local = self._running_turn_id()
         if answer.denial is not None and local is not None:

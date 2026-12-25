@@ -102,6 +102,19 @@ class RateLimitObserved:
     type: Literal["rate_limit_observed"] = field(default="rate_limit_observed", kw_only=True)
 
 
+# meiva:note
+# The provider rerouted a turn or session to a different model mid-flight (e.g. Codex `model/rerouted`).
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
+class ModelRerouted:
+    from_model: str | None
+    to_model: Nonempty
+    reason: str | None = None
+    turn_id: str | None = None
+    session_id: str | None = None
+    type: Literal["model_rerouted"] = field(default="model_rerouted", kw_only=True)
+
+
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class SessionClosed:

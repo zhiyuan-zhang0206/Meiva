@@ -62,6 +62,8 @@ def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, J
     }
     if config.model:
         params["model"] = config.model
+    if config.service_tier and config.service_tier.strip():
+        params["serviceTier"] = config.service_tier.strip()
     if config.developer_instructions is not None:
         params["developerInstructions"] = config.developer_instructions
     if resume:
@@ -90,6 +92,7 @@ def turn_start_request(
     *,
     model: str | None = None,
     reasoning_effort: str | None = None,
+    service_tier: str | None = None,
 ) -> tuple[str, JsonObject]:
     params: JsonObject = {
         "threadId": thread_id,
@@ -100,6 +103,8 @@ def turn_start_request(
         params["model"] = model
     if reasoning_effort is not None:
         params["effort"] = reasoning_effort
+    if service_tier is not None and service_tier.strip():
+        params["serviceTier"] = service_tier.strip()
     return "turn/start", params
 
 
@@ -147,6 +152,8 @@ def answer_request(method: str, params: RequestParams, *, decision: str) -> Requ
         return RequestAnswer({"permissions": {}, "scope": "turn"})
     if method == "item/tool/requestUserInput":
         return RequestAnswer({"answers": {}})
+    if method == "mcpServer/elicitation/request":
+        return RequestAnswer({"action": "decline"}, approval_denial(method, params))
     return RequestAnswer({})
 
 

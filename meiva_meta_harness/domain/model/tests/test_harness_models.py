@@ -228,3 +228,46 @@ def test_classify_codex_account_probe_distinguishes_dead_refresh_network_and_liv
     assert classify_codex_account_probe(
         {"account": {"type": "apiKey"}, "requiresOpenaiAuth": True}, None, None, ""
     ) == (True, None)
+
+
+def test_parse_codex_model_list_extracts_service_tiers_and_default() -> None:
+    page = {
+        "data": [
+            {
+                "id": "gpt-6.2-sol",
+                "defaultReasoningEffort": "medium",
+                "supportedReasoningEfforts": [{"reasoningEffort": "medium"}],
+                "serviceTiers": [
+                    {"id": "fast", "name": "Fast", "description": "Lower latency"},
+                    {"id": "ultrafast", "name": "Ultrafast", "description": "Lowest latency"},
+                    {"id": "fast", "name": "Duplicate", "description": "Ignored"},
+                ],
+                "defaultServiceTier": "fast",
+            },
+            {
+                "id": "gpt-6.2-terra",
+                "defaultReasoningEffort": "low",
+                "supportedReasoningEfforts": [{"reasoningEffort": "low"}],
+                "serviceTiers": [{"id": "standard", "name": "Standard", "description": ""}],
+                "defaultServiceTier": "missing-tier",
+            },
+        ]
+    }
+    result = parse_codex_model_list([page])
+    assert result.error is None
+    assert result.models == (
+        ProbedHarnessModel(
+            id="gpt-6.2-sol",
+            reasoning_effort_options=("medium",),
+            reasoning_effort_default="medium",
+            service_tier_options=("fast", "ultrafast"),
+            service_tier_default="fast",
+        ),
+        ProbedHarnessModel(
+            id="gpt-6.2-terra",
+            reasoning_effort_options=("low",),
+            reasoning_effort_default="low",
+            service_tier_options=("standard",),
+            service_tier_default=None,
+        ),
+    )

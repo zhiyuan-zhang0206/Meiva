@@ -9,9 +9,9 @@ exports = ["daemon_peer.py", "daemon_transport.py", "desktop.py", "frames.py", "
 "operations.py" = ["frames.py", "mapping.py"]
 "probe.py" = ["config.py", "frames.py", "requests.py", "transport.py"]
 "requests.py" = ["config.py", "frames.py", "mapping.py"]
-"session.py" = ["admission.py", "commands.py", "config.py", "frames.py", "mapping.py", "operations.py", "probe.py", "requests.py", "subagents.py", "transport.py", "turns.py"]
+"session.py" = ["admission.py", "commands.py", "config.py", "frames.py", "mapping.py", "notifications.py", "operations.py", "probe.py", "requests.py", "subagents.py", "transport.py", "turns.py"]
 "subagents.py" = ["config.py", "frames.py"]
-"tests" = ["__init__.py", "daemon_transport.py", "desktop.py", "frames.py", "mapping.py", "requests.py", "session.py", "transport.py", "turns.py"]
+"tests" = ["__init__.py", "daemon_transport.py", "desktop.py", "frames.py", "mapping.py", "notifications.py", "requests.py", "session.py", "transport.py", "turns.py"]
 "transport.py" = ["config.py", "frames.py"]
 "turns.py" = ["frames.py", "mapping.py"]
 
@@ -22,6 +22,7 @@ exports = ["daemon_peer.py", "daemon_transport.py", "desktop.py", "frames.py", "
 "config.py" = "strict"
 "frames.py" = "strict"
 "mapping.py" = "strict"
+"notifications.py" = "strict"
 "operations.py" = { mode = "off", why = "awaits the app-server compaction request, holds the pending compaction through its attributed turn and gates pending commands on the process tree; the RPC call and process probes are shells" }
 "probe.py" = { mode = "off", why = "spawns the codex app-server child over stdio and drains stderr under one bounded timeout; classification lives in base/agents/model/harness_models.py" }
 "requests.py" = "strict"

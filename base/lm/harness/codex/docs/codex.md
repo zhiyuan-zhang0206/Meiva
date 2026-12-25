@@ -78,6 +78,7 @@ caller opts into it.
 | Field | Default | Reason |
 |---|---|---|
 | `model` | `None` | inherit the machine's `codex` config; pinning an id the account does not serve fails every turn |
+| `service_tier` | `None` | optional Codex service tier id (e.g. fast / ultrafast); omitted when unset |
 | `sandbox` | `danger-full-access` | the only sandbox that runs on Ubuntu 24.04 — see the [execution policy](execution-policy.md) node |
 | `approval_policy` | `never` | headless: no prompt to park on |
 | `approval_decision` | `accept` | only consulted when the policy produces requests |
@@ -150,8 +151,15 @@ writes the installed binary's exact schema — generate it at build time and dif
 it. 0.163.0 removed the legacy `newConversation` / `sendUserTurn` RPCs, so a
 client written against older docs fails outright.
 
-The adapter uses the **stable surface only** (105 client methods on 0.163.0); the
-experimental surface is not adopted.
+Verified against `codex-cli 0.180.0`: **111** client methods, **88** server
+notifications, and **10** server requests. The adapter uses the **stable surface
+only**; the experimental surface is not adopted. `InitializeCapabilities` in
+`0.180.0` supports `optOutNotificationMethods` to suppress exact notification
+names on a connection; `initialize_request()` currently keeps `capabilities: {}`
+because `turns.inbound` already ignores unmodeled methods cheaply and opting out
+of specific methods requires live notification-volume evidence first.
+`serviceTier` is passed on `thread/start`, `thread/resume`, and `turn/start`
+only when `CodexConfig.service_tier` is non-empty.
 
 See [Session environment](environment.md) for authentication filtering,
 explicit environment inputs and construction/reconnect timing.

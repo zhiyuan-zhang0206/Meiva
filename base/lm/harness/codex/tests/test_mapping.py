@@ -1,10 +1,29 @@
 from __future__ import annotations
 
-from base.api_contracts.harness.arp.events import ContextCompacted, TextDelta, ToolResult, ToolUse
+from base.api_contracts.harness.arp.events import (
+    ContextCompacted,
+    RateLimitObserved,
+    TextDelta,
+    ToolProgress,
+    ToolResult,
+    ToolUse,
+    is_droppable,
+)
 from base.lm.harness.codex.mapping import (
+    approval_denial,
     item_event,
     text_delta,
     token_usage_from,
+)
+from base.lm.harness.codex.notifications import (
+    AuthRecovery,
+    ModelReroute,
+    SafetyBuffering,
+    auth_recovery_from,
+    mcp_tool_progress_from,
+    model_reroute_from,
+    rate_limits_from,
+    safety_buffering_from,
 )
 
 
@@ -160,3 +179,102 @@ def test_a_completed_context_compaction_item_maps_to_context_compacted() -> None
     assert item_event(item, phase="completed", turn_id="turn-1") == [
         ContextCompacted(turn_id="turn-1")
     ]
+
+
+def test_rate_limits_from_maps_windows_and_limit_reached_states() -> None:
+    events = rate_limits_from(
+        {
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 25, "resetsAt": 1797613200, "windowDurationMins": 300},
+                "secondary": {"usedPercent": 100, "resetsAt": 0, "windowDurationMins": 10080},
+            }
+        },
+        session_id="thread-1",
+    )
+    assert events == [
+        RateLimitObserved(
+            status="allowed",
+            utilization=0.25,
+            resets_at=1797613200,
+            rate_limit_type="primary",
+            session_id="thread-1",
+        ),
+        RateLimitObserved(
+            status="rejected",
+            utilization=1.0,
+            resets_at=None,
+            rate_limit_type="secondary",
+            session_id="thread-1",
+        ),
+    ]
+
+    aliased = rate_limits_from(
+        {
+            "rateLimits": {
+                "limitId": "codex_fast",
+                "rateLimitReachedType": "rate_limit_reached",
+                "primary": {"usedPercent": 40, "resetsAt": 1797613200},
+                "secondary": {"usedPercent": True},
+            }
+        },
+        session_id="thread-2",
+    )
+    assert aliased == [
+        RateLimitObserved(
+            status="rejected",
+            utilization=0.4,
+            resets_at=1797613200,
+            rate_limit_type="codex_fast:primary",
+            session_id="thread-2",
+        )
+    ]
+
+    sparse = rate_limits_from({"rateLimits": {"spendControlReached": True}}, session_id="thread-3")
+    assert sparse == [
+        RateLimitObserved(
+            status="rejected",
+            utilization=None,
+            resets_at=None,
+            rate_limit_type="codex",
+            session_id="thread-3",
+        )
+    ]
+    assert rate_limits_from({}) == []
+
+
+def test_model_reroute_and_tool_progress_and_metadata_mappers() -> None:
+    assert model_reroute_from(
+        {"fromModel": " gpt-6 ", "toModel": " gpt-6-safe ", "reason": "highRiskCyberActivity"}
+    ) == ModelReroute(from_model="gpt-6", to_model="gpt-6-safe", reason="highRiskCyberActivity")
+    assert model_reroute_from({"fromModel": "gpt-6", "toModel": "   "}) is None
+
+    progress = mcp_tool_progress_from({"itemId": "mcp-1", "message": "50% done"}, turn_id="t-1")
+    assert progress == ToolProgress(turn_id="t-1", tool_use_id="mcp-1", message="50% done")
+    assert is_droppable(progress) is True
+    assert mcp_tool_progress_from({"itemId": "mcp-1"}, turn_id="t-1") is None
+    assert mcp_tool_progress_from({"message": "hi"}, turn_id="t-1") is None
+
+    assert safety_buffering_from(
+        {
+            "model": "gpt-6",
+            "showBufferingUi": True,
+            "fasterModel": "gpt-6-fast",
+            "reasons": ["policy", 123],
+            "useCases": ["cyber"],
+        }
+    ) == SafetyBuffering(
+        model="gpt-6",
+        show_buffering_ui=True,
+        faster_model="gpt-6-fast",
+        reasons=("policy",),
+        use_cases=("cyber",),
+    )
+    assert auth_recovery_from({"provider": "openai", "message": "refreshed"}) == AuthRecovery(
+        provider="openai", message="refreshed"
+    )
+    assert (
+        approval_denial("mcpServer/elicitation/request", {"serverName": "docs"})
+        == "mcp elicitation: docs"
+    )
+    assert approval_denial("mcpServer/elicitation/request", {}) == "mcp elicitation"

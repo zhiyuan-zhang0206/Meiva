@@ -19,6 +19,7 @@ from base.api_contracts.harness.arp.drafts import ReasoningText as ReasoningText
 from base.api_contracts.harness.arp.drafts import TextBlockCompleted as TextBlockCompleted
 from base.api_contracts.harness.arp.drafts import TextDelta as TextDelta
 from base.api_contracts.harness.arp.drafts import TimelineItemAdded as TimelineItemAdded
+from base.api_contracts.harness.arp.drafts import ToolProgress as ToolProgress
 from base.api_contracts.harness.arp.drafts import ToolResult as ToolResult
 from base.api_contracts.harness.arp.drafts import ToolUse as ToolUse
 from base.api_contracts.harness.arp.drafts import command_output_text as command_output_text
@@ -27,6 +28,7 @@ from base.api_contracts.harness.arp.session import CompactionFailed as Compactio
 from base.api_contracts.harness.arp.session import ContextCompacted as ContextCompacted
 from base.api_contracts.harness.arp.session import ContextUsage as ContextUsage
 from base.api_contracts.harness.arp.session import ModelCallFinished as ModelCallFinished
+from base.api_contracts.harness.arp.session import ModelRerouted as ModelRerouted
 from base.api_contracts.harness.arp.session import RateLimitObserved as RateLimitObserved
 from base.api_contracts.harness.arp.session import SessionBound as SessionBound
 from base.api_contracts.harness.arp.session import SessionClosed as SessionClosed
@@ -47,6 +49,7 @@ ArpEvent = (
     | ContextCompacted
     | ContextUsage
     | ModelCallFinished
+    | ModelRerouted
     | CompactionFailed
     | RateLimitObserved
     | SessionClosed
@@ -58,6 +61,7 @@ ArpEvent = (
     | TextBlockCompleted
     | AssistantText
     | TimelineItemAdded
+    | ToolProgress
     | ToolUse
     | ToolResult
     | TurnCompleted

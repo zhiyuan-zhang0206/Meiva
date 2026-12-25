@@ -155,12 +155,16 @@ HarnessStatus = Literal["available", "unavailable", "unknown"]
 # One model option and its reasoning-effort ladder as reported live by an
 # external harness CLI probe. `reasoning_effort_options` is empty when the CLI
 # model accepts no effort control (`reasoning_effort_default` is then `None`).
+# `service_tier_options` and `service_tier_default` carry optional service tier
+# ids reported by the probe (e.g. Codex `0.180.0` `serviceTiers`).
 # meiva:link meiva_meta_harness/docs/agents/harness/harness-models.md
 @dataclass(frozen=True)
 class ProbedHarnessModel:
     id: str
     reasoning_effort_options: tuple[str, ...] = ()
     reasoning_effort_default: str | None = None
+    service_tier_options: tuple[str, ...] = ()
+    service_tier_default: str | None = None
 
     def __str__(self) -> str:
         if not self.reasoning_effort_options:

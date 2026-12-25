@@ -12,6 +12,7 @@ must answer on the same pipe:
 | `applyPatchApproval` (legacy) | `{"decision": approved \| denied}` |
 | `item/permissions/requestApproval` | grants nothing (`{"permissions": {}, "scope": "turn"}`) |
 | `item/tool/requestUserInput` | empty answers |
+| `mcpServer/elicitation/request` | explicitly declined (`{"action": "decline"}`), logged at WARNING and recorded as a denial |
 
 `approval_decision` is the single knob: `accept` (default) or `decline`. A
 declined request is recorded as `TurnCompleted.permission_denials`, so "the model
