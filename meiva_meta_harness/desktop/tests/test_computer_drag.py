@@ -66,6 +66,7 @@ def desktop(audit_log: AuditLog) -> Iterator[Desktop]:
             helper=PermissionsHelperClient(path),
             clock=system_clock(),
             home=meiva_home(),
+            swiftc=None,
         )
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(str(path))
