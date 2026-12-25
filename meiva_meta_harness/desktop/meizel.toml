@@ -1,6 +1,6 @@
-exports = ["browser", "computer", "mcp_socket_bridge.py", "permissions_helper", "sidecar_launch.py"]
+exports = ["browser", "computer", "mcp_socket_bridge.py", "permissions_helper", "rust_bridge_bin.py", "sidecar_launch.py"]
 
 [uses]
 "browser" = ["mcp_socket_bridge.py", "sidecar_launch.py"]
 "computer" = ["mcp_socket_bridge.py", "sidecar_launch.py"]
-"tests" = ["browser", "computer", "mcp_socket_bridge.py"]
+"tests" = ["browser", "computer", "mcp_socket_bridge.py", "rust_bridge_bin.py"]

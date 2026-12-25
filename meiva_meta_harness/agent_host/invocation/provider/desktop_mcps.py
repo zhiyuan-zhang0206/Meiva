@@ -24,6 +24,7 @@ from base.paths import (
     chrome_mcp_socket_candidates,
     computer_mcp_socket,
 )
+from meiva_meta_harness.desktop.rust_bridge_bin import BridgeKind, resolve_mcp_bridge_command
 
 
 def resolve_run_dir(socket_path: Path | None, environ: Mapping[str, str]) -> Path | None:
@@ -115,7 +116,7 @@ def desktop_mcp_servers(
     shared_facts = {AGENT_ID_ENV: str(agent_id)}
     if host_sock := host_sdk_socket_from(environ):
         shared_facts[HOST_SDK_SOCKET_ENV] = host_sock
-    candidates = (
+    candidates: tuple[tuple[bool, str, BridgeKind, str, Path | None], ...] = (
         (
             browser,
             "chrome",
@@ -131,16 +132,20 @@ def desktop_mcp_servers(
             _resolve_computer_socket(run_dir, environ),
         ),
     )
-    return tuple(
-        StdioMcpServer(
-            name=name,
-            command=python,
-            args=("-m", f"meiva_meta_harness.desktop.{package}.mcp_wrapper"),
-            env=tuple({**shared_facts, socket_env: str(sock)}.items()),
+    servers: list[StdioMcpServer] = []
+    for configured, name, package, socket_env, sock in candidates:
+        if not (configured and sock is not None):
+            continue
+        command, args = resolve_mcp_bridge_command(package, python=python, environ=environ)
+        servers.append(
+            StdioMcpServer(
+                name=name,
+                command=command,
+                args=args,
+                env=tuple({**shared_facts, socket_env: str(sock)}.items()),
+            )
         )
-        for configured, name, package, socket_env, sock in candidates
-        if configured and sock is not None
-    )
+    return tuple(servers)
 
 
 def desktop_mcp_scopes(
