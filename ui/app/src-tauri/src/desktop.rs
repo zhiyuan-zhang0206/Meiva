@@ -186,9 +186,9 @@ pub fn check_for_updates(app: AppHandle, interactive: bool) {
 /// permission is the only consent gate.
 pub fn setup_notifications(app: &AppHandle) {
     #[cfg(target_os = "macos")]
-    if crate::macos_notify::is_available() {
-        crate::macos_notify::install(app);
-        crate::macos_notify::request_authorization();
+    if crate::notify::macos::is_available() {
+        crate::notify::macos::install(app);
+        crate::notify::macos::request_authorization();
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
@@ -200,7 +200,7 @@ pub fn setup_notifications(app: &AppHandle) {
 /// Android renders, so both platforms agree on what is worth interrupting for.
 ///
 /// On macOS from an app bundle all three modes go through the native notification centre
-/// (`macos_notify`). Everywhere else the notification plugin can only post: it has no id, no
+/// (`notify::macos`). Everywhere else the notification plugin can only post: it has no id, no
 /// silent update and no way to withdraw one that is shown, so a replace and a retract do nothing
 /// and the one alert per unread round stays until the user clears it. A macOS binary that is not
 /// in a bundle (`tauri dev`) takes that same path.
@@ -215,8 +215,8 @@ pub fn show_notification(
     use tauri_plugin_notification::NotificationExt;
 
     #[cfg(target_os = "macos")]
-    if crate::macos_notify::is_available() {
-        crate::macos_notify::apply(mode, &agent, tag, title, body);
+    if crate::notify::macos::is_available() {
+        crate::notify::macos::apply(mode, &agent, tag, title, body);
         return;
     }
     let _ = agent;

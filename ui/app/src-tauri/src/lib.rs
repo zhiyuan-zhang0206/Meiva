@@ -8,26 +8,20 @@
 
 #[cfg(target_os = "android")]
 mod android;
-mod app_origins;
 mod autologin;
 mod command_names;
 mod commands;
 #[cfg(desktop)]
 mod desktop;
-mod endpoint_candidates;
 mod external;
 #[cfg(desktop)]
 mod host_home;
-#[cfg(target_os = "macos")]
-mod macos_notify;
 mod notify;
+mod origins;
 mod settings;
 mod state;
 #[cfg(any(target_os = "android", test))]
 mod update;
-#[cfg(target_os = "android")]
-mod update_android;
-mod urls;
 mod window;
 #[cfg(target_os = "macos")]
 mod window_buttons;
@@ -63,7 +57,7 @@ pub fn run() {
         .plugin(android::secret_plugin())
         .plugin(android::cookie_plugin())
         .plugin(android::click_plugin())
-        .plugin(update_android::plugin());
+        .plugin(update::android::plugin());
 
     builder
         .invoke_handler(tauri::generate_handler![

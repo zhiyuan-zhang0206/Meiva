@@ -4,8 +4,11 @@
 //!
 //! The unified client release publishes `android-latest.json` beside the
 //! versioned APK. The rules live here, free of device APIs, so they run under
-//! `cargo test` on any host; `update_android` adds the manifest location, the
+//! `cargo test` on any host; `update::android` adds the manifest location, the
 //! network and the installer half behind `target_os = "android"`.
+
+#[cfg(target_os = "android")]
+pub mod android;
 
 use serde::Deserialize;
 
@@ -159,7 +162,7 @@ mod tests {
     #[test]
     fn shared_manifest_cases_match_the_parser() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../scripts/codegen/tests/fixtures/android_update_manifest.json"
+            "../../../../../scripts/codegen/tests/fixtures/android_update_manifest.json"
         ))
         .expect("shared manifest fixture must parse");
         for case in fixture["valid_cases"].as_array().expect("valid_cases") {
@@ -209,7 +212,7 @@ mod tests {
     #[test]
     fn android_update_plugin_payloads_match_the_mobile_bridge() {
         let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../tests/fixtures/app_ipc_payloads.json"))
+            serde_json::from_str(include_str!("../../tests/fixtures/app_ipc_payloads.json"))
                 .expect("shared IPC fixture must parse");
         let plugin = &fixture["android_update_plugin"];
         let info: super::PluginVersionInfo =

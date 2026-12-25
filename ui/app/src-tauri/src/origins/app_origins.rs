@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 const FIXTURE: &str =
-    include_str!("../../../../meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json");
+    include_str!("../../../../../meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json");
 
 #[cfg(test)]
 #[derive(Deserialize)]

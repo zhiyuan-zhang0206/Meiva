@@ -28,7 +28,7 @@ use tauri::WebviewWindow;
 
 #[cfg(desktop)]
 use crate::host_home::host_home;
-use crate::urls::Endpoints;
+use crate::origins::Endpoints;
 
 /// Unified name of the host's bearer token file, owned by `meiva_meta_harness/host/host_bootstrap.py`.
 #[cfg(desktop)]
