@@ -293,7 +293,8 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
                       Select a file to view
                     </div>
                   ) : <ToUserDocumentView key={documentKey} document={document}
-                    failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
+                    failure={failure} pending={docQuery.isPending || docQuery.isFetching}
+                    onRetry={() => void docQuery.refetch()} onViewportMount={trackReadingPosition}
                     agentId={conversation.agent} onQuote={onQuote}
                     user={workspace && openWorkspace ? { workspace, scope: userScope, base: "", sourceItemId, replyReference: true } : undefined}
                     onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}

@@ -11,8 +11,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { AgentUuid, ChatQuote, LiveWorkspaceDocument } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
-import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
-import { FILES_SHARED_CONTEXT, LOADING, UNREADABLE_FILE } from "@/lib/shared-copy";
+import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
+import { FILES_SHARED_CONTEXT, LOADING, RETRY, UNREADABLE_FILE } from "@/lib/shared-copy";
 import { DOCUMENT_FILENAME } from "./path-bar";
 
 
@@ -46,7 +46,7 @@ function refusalOf(error: unknown): RefusalText {
 // another file of the workspace opens that file as a tab (Markdown included), so every file is a
 // browser history entry and the document itself is the one place Home leads to.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function ToUserDocumentView({ document, failure, pending, bodyHidden = false, onViewportMount, user, onOpenFile, agentId, onQuote }: {
+export function ToUserDocumentView({ document, failure, pending, onRetry, bodyHidden = false, onViewportMount, user, onOpenFile, agentId, onQuote }: {
   user?: UserImages;
   onOpenFile?: (path: string, lineRange?: string) => void;
   agentId?: AgentUuid;
@@ -54,6 +54,7 @@ export function ToUserDocumentView({ document, failure, pending, bodyHidden = fa
   document: LiveWorkspaceDocument | undefined;
   failure: unknown;
   pending: boolean;
+  onRetry?: () => void;
   bodyHidden?: boolean;
   onViewportMount?: (viewport: HTMLDivElement) => () => void;
 }) {
@@ -83,11 +84,6 @@ export function ToUserDocumentView({ document, failure, pending, bodyHidden = fa
       {!bodyHidden && onQuote && agentId && content ? (
         <RangeQuotePopover scope={sectionRef} resolve={resolveQuote} onQuote={onQuote} />
       ) : null}
-      {!bodyHidden && current && refusal ? (
-        <InlineError data-testid="document-stale" className={cn("relative shrink-0 px-5 py-2", BAR_DIVIDER_CLASS)} detail={REFUSAL_TEXT[refusal]}>
-          Refresh failed. Showing the last loaded version.
-        </InlineError>
-      ) : null}
       <ScrollArea data-testid="shared-document" hidden={bodyHidden} viewportRef={viewportRef} className={cn(MIN_H_0, FLEX_1)}>
         {bodyHidden ? null : (
           <>
@@ -95,7 +91,9 @@ export function ToUserDocumentView({ document, failure, pending, bodyHidden = fa
               <DocumentEmpty>
                 {pending && !current ? <Spinner className="size-4" label={LOADING} /> : refusal && !current ? (
                   <div data-testid="document-failure" className="space-y-1">
-                    <InlineError>{REFUSAL_TEXT[refusal]}</InlineError>
+                    <InlineError onRetry={refusal === "unavailable" ? onRetry : undefined} retryLabel={RETRY}>
+                      {REFUSAL_TEXT[refusal]}
+                    </InlineError>
                   </div>
                 ) : "No content"}
               </DocumentEmpty>

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -19,6 +21,7 @@ from .mock_state import (
     BUSY_AGENT_ID,
     DASHBOARD_HTML,
     DASHBOARD_HTML_PATH,
+    HOME_NOTES_DIR,
     IDLE_AGENT_ID,
     MALICIOUS_HTML_PATH,
     NODE_ID,
@@ -331,7 +334,13 @@ def test_html_preview_postmessage_quote_and_security_isolation(
     expect(composer_quote).to_be_visible()
     expect(composer_quote).to_contain_text(f"Quoted · {DASHBOARD_HTML_PATH}")
     expect(composer_quote).to_contain_text("Throughput improved steadily")
-    remaining = frame.locator("body").evaluate("() => window.getSelection()?.toString() ?? ''")
+    deadline = time.monotonic() + 3.0
+    remaining = ""
+    while time.monotonic() < deadline:
+        remaining = frame.locator("body").evaluate("() => window.getSelection()?.toString() ?? ''")
+        if remaining == "":
+            break
+        page.wait_for_timeout(50)
     assert remaining == "", f"Expected iframe selection to clear, got {remaining!r}"
 
     # Spoofed postMessage from parent window (wrong event.source) must be ignored.
@@ -530,3 +539,172 @@ def test_html_preview_download_raw_bytes_and_range_206(
     downloaded_path = download_info.value.path()
     assert downloaded_path is not None
     assert Path(downloaded_path).read_bytes() == raw_bytes
+
+
+_FORBIDDEN_URL_PARAMS = frozenset({"view", "lines", "view_scope", "view_source", "view_via"})
+
+
+def _assert_clean_workspace_url(page: Page) -> None:
+    params = parse_qs(urlsplit(page.url).query, keep_blank_values=True)
+    leaked = sorted(_FORBIDDEN_URL_PARAMS.intersection(params))
+    assert not leaked, f"Forbidden query params leaked in URL {page.url!r}: {leaked}"
+
+
+def _ensure_file_tree_open(page: Page) -> None:
+    tree = page.get_by_role("tree", name="Path")
+    if tree.count() > 0 and tree.is_visible():
+        return
+    show_btn = page.get_by_role("button", name="Show file tree")
+    expect(show_btn).to_be_visible(timeout=10_000)
+    show_btn.click()
+    expect(tree).to_be_visible(timeout=10_000)
+
+
+def test_workbench_navigation_history_dedup_and_silent_questions_failure(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, recorder = e2e_session
+    harness.state.fail_questions = True
+    recorder.allow_console(r"status of 503|questions unavailable")
+
+    _open_idle_agent(page, harness.origin)
+    _open_context_panel(page)
+
+    tablist = page.get_by_role("tablist", name="Workbench tabs")
+    expect(tablist).to_be_visible(timeout=10_000)
+    expect(page.get_by_role("button", name="Hide workbench")).to_be_visible()
+    expect(page.get_by_text("Could not load pending questions.")).to_have_count(0)
+    expect(page.get_by_role("tab", name="Questions")).to_have_count(0)
+
+    # Open src/app.py from the to_user.md link (synthesized host-doc: source_item_id).
+    doc = page.get_by_test_id("document-content")
+    expect(doc).to_be_visible(timeout=10_000)
+    doc.get_by_role("link", name="Source file").click()
+    expect(page.get_by_test_id("workspace-code-content")).to_be_visible(timeout=10_000)
+    _assert_clean_workspace_url(page)
+
+    # Re-open the same file from the File Tree -> host-doc: dedup leaves exactly 1 app.py tab.
+    _ensure_file_tree_open(page)
+    tree = page.get_by_role("tree", name="Path")
+    app_btn = tree.get_by_role("button", name="app.py", exact=True)
+    expect(app_btn).to_be_visible(timeout=10_000)
+    app_btn.click()
+    expect(page.get_by_test_id("workspace-code-content")).to_be_visible(timeout=10_000)
+    expect(tablist.get_by_role("tab", name="app.py", exact=True)).to_have_count(1)
+    _assert_clean_workspace_url(page)
+
+    # Switch to reports/dashboard.html directly in the open tree (no intermediate Files tab push).
+    tree.get_by_role("button", name="reports", exact=True).click()
+    tree.get_by_role("button", name="dashboard.html", exact=True).click()
+    expect(page.get_by_test_id("workspace-html")).to_be_visible(timeout=10_000)
+    _assert_clean_workspace_url(page)
+
+    # Native history back/forward and reload restore the active file without polluting the URL.
+    page.go_back()
+    expect(page.get_by_test_id("workspace-code-content")).to_be_visible(timeout=10_000)
+    _assert_clean_workspace_url(page)
+
+    page.go_forward()
+    expect(page.get_by_test_id("workspace-html")).to_be_visible(timeout=10_000)
+    _assert_clean_workspace_url(page)
+
+    page.reload(wait_until="domcontentloaded")
+    expect(page.get_by_test_id("workspace-html")).to_be_visible(timeout=15_000)
+    _assert_clean_workspace_url(page)
+
+    # Files tab empty state copy stays exact.
+    page.get_by_role("tab", name="Files").click()
+    empty_state = page.get_by_test_id("files-empty-state")
+    expect(empty_state).to_be_visible(timeout=10_000)
+    expect(empty_state).to_have_text("Select a file to view")
+    expect(page.get_by_text("Could not load pending questions.")).to_have_count(0)
+
+
+def test_workbench_directory_links_parent_tab_and_home_tree_sync(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, recorder = e2e_session
+    # Bare `./subdir` probes content first and intentionally receives HTTP 400 (file_is_directory).
+    recorder.allow_console(r"status of 400 \(Bad Request\)")
+    _open_idle_agent(page, harness.origin)
+    _open_context_panel(page)
+
+    tablist = page.get_by_role("tablist", name="Workbench tabs")
+    doc = page.get_by_test_id("document-content")
+    expect(doc).to_be_visible(timeout=10_000)
+
+    # 1) Trailing-slash directory link opens the directory view; clicking ".." opens "Workspace" tab.
+    doc.get_by_role("link", name="Subdir with slash").click()
+    dir_view = page.get_by_test_id("workspace-dir-view")
+    expect(dir_view).to_be_visible(timeout=10_000)
+    expect(dir_view.get_by_role("button", name="readme.md")).to_be_visible()
+    _assert_clean_workspace_url(page)
+
+    dir_view.get_by_test_id("dir-parent-row").click()
+    expect(tablist.get_by_role("tab", name="Workspace", exact=True)).to_be_visible(timeout=10_000)
+    expect(dir_view.get_by_role("button", name="subdir")).to_be_visible()
+
+    # 2) Bare directory link (no trailing slash) falls back via file_is_directory to dir view.
+    page.get_by_role("tab", name="Shared context").click()
+    expect(doc).to_be_visible(timeout=10_000)
+    doc.get_by_role("link", name="Subdir without slash").click()
+    expect(dir_view).to_be_visible(timeout=10_000)
+    expect(dir_view.get_by_role("button", name="readme.md")).to_be_visible()
+
+    # 3) External `~` directory link switches breadcrumb & File Tree root to `~`, and child click keeps sync.
+    page.get_by_role("tab", name="Shared context").click()
+    expect(doc).to_be_visible(timeout=10_000)
+    doc.get_by_role("link", name="Home dir").click()
+    expect(dir_view).to_be_visible(timeout=10_000)
+    expect(dir_view.get_by_role("button", name="nested")).to_be_visible()
+    _ensure_file_tree_open(page)
+    expect(page.get_by_test_id("file-tree-root-label")).to_have_text("~", timeout=10_000)
+    expect(page.get_by_test_id("path-prefix")).to_contain_text("~")
+
+    dir_view.get_by_role("button", name="nested").click()
+    expect(dir_view.get_by_role("button", name="guide.md")).to_be_visible(timeout=10_000)
+    dir_view.get_by_role("button", name="guide.md").click()
+    expect(page.get_by_test_id("workspace-file-view")).to_contain_text(
+        "External Guide", timeout=10_000
+    )
+    expect(page.get_by_test_id("file-tree-root-label")).to_have_text("~")
+    expect(page.get_by_test_id("path-prefix")).to_contain_text(HOME_NOTES_DIR)
+    tree = page.get_by_role("tree", name="Path")
+    selected_item = tree.locator('li[role="treeitem"][aria-selected="true"]')
+    expect(selected_item).to_be_visible(timeout=10_000)
+    expect(selected_item).to_contain_text("guide.md")
+    _assert_clean_workspace_url(page)
+
+
+def test_dark_mode_html_iframe_transparent_and_sandboxed(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, _ = e2e_session
+    page.emulate_media(color_scheme="dark")
+    _open_idle_agent(page, harness.origin)
+    expect(page.locator("html")).to_have_class(re.compile(r"\bdark\b"), timeout=10_000)
+
+    _open_dashboard_preview(page)
+    iframe = page.get_by_test_id("workspace-html")
+    expect(iframe).to_be_visible(timeout=10_000)
+    expect(iframe).not_to_have_class(re.compile(r"\bbg-white\b"))
+    expect(iframe).to_have_attribute(
+        "sandbox",
+        "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+    )
+
+    backgrounds = page.evaluate(
+        """() => {
+            const iframe = document.querySelector('[data-testid="workspace-html"]');
+            const container = document.querySelector('[data-testid="workspace-file-view"]');
+            return {
+                iframeBg: iframe ? getComputedStyle(iframe).backgroundColor : null,
+                containerBg: container ? getComputedStyle(container).backgroundColor : null,
+            };
+        }"""
+    )
+    assert backgrounds["iframeBg"] is not None
+    assert backgrounds["containerBg"] is not None
+    assert backgrounds["iframeBg"] != "rgb(255, 255, 255)", backgrounds
+    assert backgrounds["containerBg"] != "rgb(255, 255, 255)", backgrounds
+    _assert_clean_workspace_url(page)
