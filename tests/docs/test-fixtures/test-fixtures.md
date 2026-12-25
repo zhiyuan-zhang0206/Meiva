@@ -15,7 +15,7 @@ fixture re-export: [Root Conftest Fixture Re-export](root-conftest.md)), apply t
 - `plugin_registrations` — per-test reset of plugin registrations
 - `static_environment` — hook-only static process ownership; loads before its consumer `provisioning`
 - `provisioning` — session hooks: full-run guard, runaway-memory check and home cleanup
-- `guards` — autouse host guards and the `stub_everywhere` helper
+- `guards` — autouse host guards and external-network refusal
 - `path_scopes` — registers component-owned fixture modules and the remaining `tests/path_scoped/` modules for the paths the `path_scopes.toml` files name (`PATH_SCOPES`, below); a plugin with hooks only, it adds no fixture of its own
 - `_asyncio_stall_probe`, `collection_guard` — hook-only plugins (stall forensics; one collector node per directory)
 - `pytester` — opt-in subprocess harness; no autouse fixtures

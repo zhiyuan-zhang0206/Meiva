@@ -25,13 +25,11 @@ from typing import Any, cast
 import pytest
 
 from base.log.tests.stdlib_logging import stdlib_logging_isolated
-from tests.fixtures.loaded_modules import loaded_attribute
+from tests.fixtures.loaded_modules import loaded_module
 
 __all__ = [
     "HelperDoorGuard",
     "refuse_external_network",
-    "stub_boundaries",
-    "stub_everywhere",
 ]
 
 
@@ -130,52 +128,36 @@ def _restore_call_counting(sdk_call_counting: None) -> None:
 
 
 # meiva:note
-# Replace `module.name` AND every already-imported alias of it.
+# Replace each `(module, name)` boundary AND every already-imported alias of `real` under `name`.
 #
 # Patching only the definition site is a half-guard: `from mod import f` binds
 # the function object into the importing module at ITS import time, and that
-# alias is what gets called (a caller may hold one for
-# `publish_inbound_wake`, `services.supervision.healthchecks.frontend` one for
-# `respawn_service`). Nothing is imported to find them — only modules the run
-# already loaded are touched.
-#
-# **This is not a pattern for a new test.** A test does not patch what it wants to control:
-# the code under test takes it as a parameter (see "The one allowed form per kind of
-# dependency" and "Existing patches" in `docs/conventions/python-conventions.md`). This
-# helper serves two jobs that remain: the host guards below, which refuse a host effect
-# everywhere it could be reached, and the patches that are still recorded debt, where an
-# alias is already frozen because a third-party module or an existing direct import
-# retains a function object. The alias scan reads module `__dict__`s only —
+# alias is what gets called. Nothing is imported to find them — only modules the run
+# already loaded are touched. Callers pass the `real` object they already read, so no
+# dynamic attribute lookup is needed. The alias scan reads module `__dict__`s only —
 # it must not probe `__getattr__` (PEP 562), which can execute arbitrary
 # code with side effects.
-def stub_everywhere(
-    monkeypatch: pytest.MonkeyPatch, module: object, name: str, stub: object
-) -> None:
-    stub_boundaries(monkeypatch, ((module, name, stub),))
-
-
 # meiva:link tests/fixtures/docs/native-provisioning.md
-def stub_boundaries(
-    monkeypatch: pytest.MonkeyPatch, boundaries: Sequence[tuple[object, str, object]]
+def _stub_resolved_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+    boundaries: Sequence[tuple[object, str, object, object]],
 ) -> None:
     modules = list(sys.modules.values())
     registered = {id(mod) for mod in modules}
     replacements: dict[str, dict[int, tuple[object, object]]] = {}
-    for module, name, stub in boundaries:
+    for module, name, real, stub in boundaries:
         by_identity = replacements.setdefault(name, {})
-        real = getattr(module, name)
-        if id(module) in registered:
-            real = by_identity.get(id(real), (real, real))[1]
+        current = by_identity.get(id(real), (real, real))[1] if id(module) in registered else real
         monkeypatch.setattr(module, name, stub)
         # meiva:note
         # Repeated targets can replace a refusal installed earlier in this batch.
         for identity, (original, replacement) in tuple(by_identity.items()):
-            if replacement is real:
+            if replacement is current:
                 by_identity[identity] = (original, stub)
         # meiva:note
         # Shared callables keep the first refusal on frozen module aliases,
         # just as consecutive single-boundary scans do.
-        by_identity.setdefault(id(real), (real, stub))
+        by_identity.setdefault(id(current), (current, stub))
     for mod in modules:
         namespace = getattr(mod, "__dict__", {})
         for name, by_identity in replacements.items():
@@ -203,14 +185,11 @@ def _rebind_function_aliases(
     real: Callable[..., object],
     replacement: Callable[..., object],
 ) -> None:
-    aliases: dict[str, ModuleType] = {}
     for owner in tuple(sys.modules.values()):
         if isinstance(owner, ModuleType):
             for name, value in tuple(vars(owner).items()):
                 if value is real:
-                    aliases.setdefault(name, owner)
-    for name, owner in aliases.items():
-        stub_everywhere(patch, owner, name, replacement)
+                    patch.setattr(owner, name, replacement)
 
 
 def _refuse_helper_converge(*_args: object, **_kwargs: object) -> Any:
@@ -279,7 +258,7 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
                 continue
             spec = finder.find_spec(fullname, path, target)
             if spec is not None and spec.loader is not None:
-                spec.loader = _GuardedDoorLoader(spec.loader, self)
+                spec.loader = _wrap_door_loader(spec.loader, self)
                 return spec
         return None
 
@@ -298,6 +277,26 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
 
 # meiva:note
 # The door's own loader, followed by the session's default refusal before aliases bind.
+# Plain `SourceFileLoader` instances are subclassed directly so every file/source/resource
+# method and attribute (`name`, `path`, `get_source`, etc.) stays native without `__getattr__`.
+def _wrap_door_loader(loader: importlib.abc.Loader, guard: HelperDoorGuard) -> importlib.abc.Loader:
+    if type(loader) is importlib.machinery.SourceFileLoader:
+        return _GuardedSourceFileLoader(loader, guard)
+    return _GuardedDoorLoader(loader, guard)
+
+
+class _GuardedSourceFileLoader(importlib.machinery.SourceFileLoader):
+    def __init__(
+        self, loader: importlib.machinery.SourceFileLoader, guard: HelperDoorGuard
+    ) -> None:
+        super().__init__(loader.name, loader.path)
+        self._guard = guard
+
+    def exec_module(self, module: ModuleType) -> None:
+        super().exec_module(module)
+        self._guard.refuse_converge_in(module)
+
+
 class _GuardedDoorLoader(importlib.abc.Loader):
     def __init__(self, loader: importlib.abc.Loader, guard: HelperDoorGuard) -> None:
         self._loader = loader
@@ -309,9 +308,6 @@ class _GuardedDoorLoader(importlib.abc.Loader):
     def exec_module(self, module: ModuleType) -> None:
         self._loader.exec_module(module)
         self._guard.refuse_converge_in(module)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._loader, name)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -399,7 +395,7 @@ def _no_stdlib_telemetry_bridge() -> Iterator[None]:
 # guard silently skips its own initialization. Which tests share a worker changes with every PR's
 # selected subset and with `--dist load`, so the victim is red only on some runs, on
 # unrelated PRs. Releasing at teardown puts every worker back where it started, wherever the
-# opener lives. The module is read through `loaded_attribute`, so a test that
+# opener lives. The module is read through `loaded_module`, so a test that
 # never loaded it pays one dict lookup, and a test that owns its sinks
 # (`release_process_logging`'s own) is unaffected.
 #
@@ -412,12 +408,12 @@ def _no_stdlib_telemetry_bridge() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _release_process_logging() -> Iterator[None]:
     yield
-    loguru_logger = loaded_attribute("loguru", "logger")
-    if loguru_logger is not None:
-        loguru_logger.configure(extra={})
-    release = loaded_attribute("base.log.process", "release_process_logging")
-    if release is not None:
-        release()
+    loguru = loaded_module("loguru")
+    if loguru is not None:
+        loguru.logger.configure(extra={})
+    log_process = loaded_module("base.log.process")
+    if log_process is not None:
+        log_process.release_process_logging()
 
 
 def _is_local_host(host: object) -> bool:
@@ -484,12 +480,12 @@ def refuse_external_network(patch: pytest.MonkeyPatch) -> None:
             _fail_if_external_host(host, f"getaddrinfo for {host!r}")
         return real_getaddrinfo(host, port, *args, **kwargs)
 
-    stub_boundaries(
+    _stub_resolved_boundaries(
         patch,
         (
-            (socket.socket, "connect", guarded_connect),
-            (socket.socket, "connect_ex", guarded_connect_ex),
-            (socket, "create_connection", guarded_create_connection),
-            (socket, "getaddrinfo", guarded_getaddrinfo),
+            (socket.socket, "connect", real_connect, guarded_connect),
+            (socket.socket, "connect_ex", real_connect_ex, guarded_connect_ex),
+            (socket, "create_connection", real_create_connection, guarded_create_connection),
+            (socket, "getaddrinfo", real_getaddrinfo, guarded_getaddrinfo),
         ),
     )

@@ -612,8 +612,6 @@ the plain use of an interval clock.
 Existing patches stay recorded debt until their component is converted. Do not add one,
 and do not repoint one at another module to keep a test green. When a change makes a
 patched thing injectable, convert the tests of that component in the same change.
-`stub_everywhere` in `tests/fixtures/guards.py` reaches aliases that are already frozen;
-it serves the debt that remains and is not a pattern for a new test.
 
 Three kinds of test-support file patch on purpose and are listed under `[approved-patches.files]`
 in `meizel.policy.toml` ([patching](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/checker/patching/patching.md)): an autouse guard

@@ -70,7 +70,10 @@ def _own_binding(old: object, new: object, compared: str) -> bool:
     if identity is None or identity != _definition(old):
         return False
     module, name = identity
-    served = getattr(sys.modules.get(module), name, MISSING)
+    defining = sys.modules.get(module)
+    if not isinstance(defining, types.ModuleType):
+        return False
+    served = vars(defining).get(name, MISSING)
     return served is (new if isinstance(new, (type, types.FunctionType)) else type(new))
 
 
