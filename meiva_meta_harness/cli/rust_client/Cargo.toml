@@ -1,5 +1,5 @@
 [package]
-name = "meiva-fast"
+name = "meiva-cli"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
@@ -7,7 +7,7 @@ license = "Apache-2.0"
 publish = false
 
 [[bin]]
-name = "meiva-fast"
+name = "meiva"
 path = "src/main.rs"
 
 [dependencies]

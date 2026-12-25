@@ -1,4 +1,4 @@
-//! Command implementations for `meiva-fast`.
+//! Command implementations for the single-entrypoint `meiva` CLI binary.
 
 use crate::config::{
     load_host_config, read_token_file, require_browser_port, resolve_host_home,
