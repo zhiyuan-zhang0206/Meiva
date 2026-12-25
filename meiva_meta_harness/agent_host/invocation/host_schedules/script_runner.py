@@ -1,8 +1,9 @@
 # meiva:note
-# Thin subprocess entrypoint that runs a schedule's Python file. Scripts defining a
-# top-level `def run()` return a `ScheduleRunResult` serialized to
-# `MEIVA_SCHEDULE_RESULT_PATH`; scripts without `def run()` execute as `__main__`
-# so existing built-in and imperative scripts keep exact Python behavior.
+# Thin subprocess entrypoint that runs a schedule's Python file. Scripts whose last
+# top-level `def run` can be called with zero arguments return a `ScheduleRunResult`
+# serialized to `MEIVA_SCHEDULE_RESULT_PATH`; otherwise they execute as `__main__`
+# so existing built-in and imperative scripts (including helpers like `def run(a, b)`)
+# keep exact Python behavior.
 
 from __future__ import annotations
 
@@ -19,10 +20,14 @@ from base.host.env.agent_env import SCHEDULE_RESULT_PATH_ENV
 
 
 def _has_top_level_run_def(tree: ast.Module) -> bool:
-    return any(
-        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "run"
-        for node in tree.body
-    )
+    for node in reversed(tree.body):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "run":
+            args = node.args
+            required_positional = len(args.posonlyargs) + len(args.args) - len(args.defaults)
+            return required_positional == 0 and all(
+                default is not None for default in args.kw_defaults
+            )
+    return False
 
 
 def _write_result(result: ScheduleRunResult) -> None:

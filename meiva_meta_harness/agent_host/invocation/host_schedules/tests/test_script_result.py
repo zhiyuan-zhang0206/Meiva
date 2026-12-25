@@ -418,6 +418,107 @@ def test_imperative_script_importing_subprocess_run_and_main_guard(rig: Rig) -> 
     assert run.state is RunState.SUCCEEDED and run.error == "from run"
 
 
+def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
+    positional_helper = rig.engine.create(
+        None,
+        _script(
+            "def run(target, command):\n"
+            "    return f'{target}:{command}'\n"
+            "if __name__ == '__main__':\n"
+            "    print(run('host', 'echo ok'))\n",
+            name="pos-helper",
+            created_by="release",
+        ),
+    )
+    pos_run = _settle(rig, None, positional_helper.id)
+    assert pos_run.state is RunState.SUCCEEDED and pos_run.error is None
+    pos_log = rig.engine.launch.work_root / str(positional_helper.id) / LOG_FILE
+    assert "host:echo ok" in pos_log.read_text()
+
+    kwonly_helper = rig.engine.create(
+        None,
+        _script(
+            "def run(*, cmd):\n"
+            "    return cmd\n"
+            "if __name__ == '__main__':\n"
+            "    print(run(cmd='kw-ok'))\n",
+            name="kw-helper",
+            created_by="release",
+        ),
+    )
+    kw_run = _settle(rig, None, kwonly_helper.id)
+    assert kw_run.state is RunState.SUCCEEDED and kw_run.error is None
+    kw_log = rig.engine.launch.work_root / str(kwonly_helper.id) / LOG_FILE
+    assert "kw-ok" in kw_log.read_text()
+
+    async_helper = rig.engine.create(
+        None,
+        _script(
+            "async def run(target, command):\n"
+            "    return f'{target}:{command}'\n"
+            "if __name__ == '__main__':\n"
+            "    print('async-helper-main')\n",
+            name="async-helper",
+            created_by="release",
+        ),
+    )
+    async_run = _settle(rig, None, async_helper.id)
+    assert async_run.state is RunState.SUCCEEDED and async_run.error is None
+    async_log = rig.engine.launch.work_root / str(async_helper.id) / LOG_FILE
+    assert "async-helper-main" in async_log.read_text()
+
+    default_entry = rig.engine.create(
+        OWNER,
+        _script(
+            "from meiva.schedules import ScheduleRunResult\n"
+            "def run(opt=1) -> ScheduleRunResult:\n"
+            "    return ScheduleRunResult.noop(note=f'opt={opt}')\n"
+            "if __name__ == '__main__':\n"
+            "    raise SystemExit(99)\n",
+            name="default-entry",
+        ),
+    )
+    default_run = _settle(rig, OWNER, default_entry.id)
+    assert default_run.state is RunState.SUCCEEDED and default_run.error == "opt=1"
+
+    last_is_helper = rig.engine.create(
+        None,
+        _script(
+            "from meiva.schedules import ScheduleRunResult\n"
+            "def run() -> ScheduleRunResult:\n"
+            "    return ScheduleRunResult.wake('wrong')\n"
+            "def run(target, command):\n"
+            "    return f'{target}:{command}'\n"
+            "if __name__ == '__main__':\n"
+            "    print(run('last', 'helper'))\n",
+            name="last-helper",
+            created_by="release",
+        ),
+    )
+    last_helper_run = _settle(rig, None, last_is_helper.id)
+    assert last_helper_run.state is RunState.SUCCEEDED and last_helper_run.error is None
+    last_helper_log = rig.engine.launch.work_root / str(last_is_helper.id) / LOG_FILE
+    assert "last:helper" in last_helper_log.read_text()
+
+    last_is_entry = rig.engine.create(
+        OWNER,
+        _script(
+            "from meiva.schedules import ScheduleRunResult\n"
+            "def run(target, command):\n"
+            "    return f'{target}:{command}'\n"
+            "def run() -> ScheduleRunResult:\n"
+            "    return ScheduleRunResult.noop(note='last wins')\n"
+            "if __name__ == '__main__':\n"
+            "    raise SystemExit(99)\n",
+            name="last-entry",
+        ),
+    )
+    last_entry_run = _settle(rig, OWNER, last_is_entry.id)
+    assert last_entry_run.state is RunState.SUCCEEDED and last_entry_run.error == "last wins"
+
+    assert rig.sink.sent == []
+
+
 def test_concurrency_cap_defers_excess_scripts_without_blocking_messages(tmp_path: Path) -> None:
     made = make_rig(tmp_path)
     engine = HostScheduleEngine(

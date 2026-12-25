@@ -80,6 +80,11 @@ A script does one bounded round and exits 0: no `while True`, no sleeping until 
 - It calls `meiva.*` as you. Its messages arrive as a fire of your schedule, not from the user.
   `send_message` takes no `operation_key` or `delivery` there. `MEIVA_SCHEDULE_ID` and
   `MEIVA_SCHEDULED_FOR` name the schedule and the slot.
+- If the script's last top-level `def run` can be called with zero arguments (e.g.
+  `def run() -> ScheduleRunResult:` or `def run(opt=1) -> ScheduleRunResult:`), it runs as the
+  structured schedule entrypoint and must synchronously return a `ScheduleRunResult`. A top-level
+  helper with required parameters (such as `def run(a, b)` or `def run(*, cmd)`) is not treated as
+  an entrypoint; the script executes as a normal `__main__` script.
 - `timeout_seconds` ends a run that takes too long. A slot that comes while the previous run is
   still going is skipped. After an outage the script runs once, not once per missed slot.
 - Let errors raise. When the script starts to fail (it cannot start, times out or exits with an
