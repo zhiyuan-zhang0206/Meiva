@@ -117,6 +117,7 @@ export interface FilePathMatch {
   path: string;
   lineRange?: string;
   extension: string;
+  isDir?: boolean;
 }
 
 export function parseLineRange(lineRange?: string): { start: number; end: number } | null {
@@ -162,6 +163,11 @@ export function isFilePath(text: string, { replyReference = false } = {}): FileP
   const schemeStripped = pathPart.startsWith("file://")
     ? pathPart.slice("file://".length)
     : pathPart;
+  const trailingSlash = schemeStripped.endsWith("/") && lineRange === undefined;
+  const trimmedPath = trailingSlash ? schemeStripped.replace(/\/+$/, "") : schemeStripped;
+
+  // Reject bare root `/` (often an app home link) and empty `file:///` roots.
+  if (trailingSlash && !trimmedPath) return notPath;
 
   const hasPathPrefix =
     pathPart.startsWith("file://") ||
@@ -172,15 +178,17 @@ export function isFilePath(text: string, { replyReference = false } = {}): FileP
 
   const hasSeparators = schemeStripped.includes("/") || schemeStripped.includes("\\");
 
-  const lastDot = schemeStripped.lastIndexOf(".");
-  const lastSlash = Math.max(schemeStripped.lastIndexOf("/"), schemeStripped.lastIndexOf("\\"));
-  const ext = lastDot > lastSlash ? schemeStripped.slice(lastDot).toLowerCase() : "";
-  const filename = lastSlash >= 0 ? schemeStripped.slice(lastSlash + 1) : schemeStripped;
+  const lastDot = trimmedPath.lastIndexOf(".");
+  const lastSlash = Math.max(trimmedPath.lastIndexOf("/"), trimmedPath.lastIndexOf("\\"));
+  const ext = trailingSlash ? "" : (lastDot > lastSlash ? trimmedPath.slice(lastDot).toLowerCase() : "");
+  const filename = lastSlash >= 0 ? trimmedPath.slice(lastSlash + 1) : trimmedPath;
 
   const hasKnownExt = COMMON_FILE_EXTENSIONS.includes(ext);
 
-  const isValid = hasPathPrefix || (hasSeparators && (hasKnownExt || !ext)) || hasKnownExt ||
-    (replyReference && !schemeStripped.includes(":") && (hasSeparators || Boolean(ext)));
+  const isValid = trailingSlash
+    ? hasPathPrefix || hasSeparators
+    : hasPathPrefix || (hasSeparators && (hasKnownExt || !ext)) || hasKnownExt ||
+      (replyReference && !schemeStripped.includes(":") && (hasSeparators || Boolean(ext)));
 
   if (!isValid || !filename) return notPath;
 
@@ -189,5 +197,6 @@ export function isFilePath(text: string, { replyReference = false } = {}): FileP
     path: pathPart,
     lineRange,
     extension: ext,
+    ...(trailingSlash ? { isDir: true } : {}),
   };
 }

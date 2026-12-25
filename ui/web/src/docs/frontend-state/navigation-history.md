@@ -32,8 +32,8 @@ reads. A UUID opens a live conversation only when the authorized live roster
 contains that exact UUID. The sidebar does not infer an alias or grant action
 permissions from a row's presence.
 
-A workspace file open in the Workbench is stored in the current history entry's
-`history.state.meivaWorkspaceFile` (`{ scope, path, lineRange?, sourceItemId?, via? }`),
+A workspace file or directory open in the Workbench is stored in the current history entry's
+`history.state.meivaWorkspaceFile` (`{ scope, path, lineRange?, sourceItemId?, via?, kind? }`),
 leaving the URL untouched:
 
 - **Opening.** Opening a file, from the panel, a conversation message or a link inside another file,

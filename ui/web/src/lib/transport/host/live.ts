@@ -188,9 +188,14 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
   return {
     workspace(row: LiveChatAgent): HostWorkspace {
       return {
-        list: async (path, signal) => readWorkspaceList(await scopedFileRequest(row, "workspace_files")(
-          AGENT_FILES, signal, undefined, new URLSearchParams(path ? { path } : {}), { mode: "list" },
-        )),
+        list: async (path, signal, sourceItemId, via) => {
+          const query = path || sourceItemId !== undefined || (via && via.length > 0)
+            ? fileQuery(path ?? "", sourceItemId, via)
+            : new URLSearchParams();
+          return readWorkspaceList(await scopedFileRequest(row, "workspace_files")(
+            AGENT_FILES, signal, undefined, query, { mode: "list" },
+          ));
+        },
         content: async (path, signal, sourceItemId, via) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
           AGENT_FILES, signal, undefined, fileQuery(path, sourceItemId, via), { mode: "content" },
         )),

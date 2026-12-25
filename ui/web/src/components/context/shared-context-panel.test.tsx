@@ -1,5 +1,5 @@
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, type RenderOptions, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, type RenderOptions, screen, within } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -488,4 +488,115 @@ it("exits the Files tab back to to_user.md when documentFocusToken increments", 
     />,
   );
   expect(await screen.findByRole("heading", { name: "Shared home" })).toBeTruthy();
+});
+
+it("opens home-rooted directory links, strips root prefix in path bar, switches file tree root, and falls back on file_is_directory", async () => {
+  const modified_at = "2026-12-25T16:00:00Z";
+  const homeRoot = { kind: "home", path: "/Users/demo", agent_id: null } as const;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    url: (path) => `/api/agents/${AGENT}/files/media?path=${encodeURIComponent(path)}`,
+    content: (path) => {
+      if (path === "~/project/docs") {
+        return Promise.reject(new ApiError(400, "Directories cannot be opened as a file.", { code: "file_is_directory" }));
+      }
+      return Promise.resolve({
+        path,
+        root: homeRoot,
+        name: "guide.md",
+        extension: ".md",
+        size: 12,
+        binary: false,
+        content: "# Guide body",
+        modified_at,
+      });
+    },
+    list: (path) => {
+      const clean = (path ?? "").replace(/\/+$/, "");
+      if (clean === "/Users/demo") {
+        return Promise.resolve({
+          path: "/Users/demo",
+          root: homeRoot,
+          parent: "/Users",
+          truncated: false,
+          entries: [{ path: "/Users/demo/project", name: "project", kind: "dir", size: null, modified_at }],
+        });
+      }
+      if (clean === "/Users/demo/project") {
+        return Promise.resolve({
+          path: "/Users/demo/project",
+          root: homeRoot,
+          parent: "/Users/demo",
+          truncated: false,
+          entries: [{ path: "/Users/demo/project/docs", name: "docs", kind: "dir", size: null, modified_at }],
+        });
+      }
+      return Promise.resolve({
+        path: "/Users/demo/project/docs",
+        root: homeRoot,
+        parent: "/Users/demo/project",
+        truncated: false,
+        entries: [{ path: "/Users/demo/project/docs/guide.md", name: "guide.md", kind: "file", size: 12, modified_at }],
+      });
+    },
+  };
+  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () => Promise.resolve({
+    content: "# Home\n[Docs](~/project/docs)",
+    modified_at,
+  });
+
+  function Panel() {
+    const [active, setActive] = useState<LiveContinuationView["workspaceFile"]>();
+    const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([]);
+    return (
+      <CurrentSharedContextPanel
+        metadata={{ node: "mini", harness: "codex" }}
+        conversation={{
+          agent: AGENT,
+          workspace,
+          readDocument,
+          workspaceFile: active,
+          workspaceTabs: tabs,
+          openWorkspaceFile: (path, lineRange, sourceItemId, via, kind) => {
+            const next = path ? { path, lineRange, sourceItemId, via, kind } : undefined;
+            setActive(next);
+            if (next) setTabs((old) => [...old.filter((t) => t.path !== path), next]);
+          },
+          closeWorkspaceTab: (file) => {
+            setTabs((old) => old.filter((t) => t !== file));
+            setActive(undefined);
+          },
+        }}
+        mobile={false}
+        inspecting={false}
+        onDocument={vi.fn()}
+        onClose={vi.fn()}
+        onInspect={vi.fn()}
+      />
+    );
+  }
+
+  renderPanel(<Panel />);
+  fireEvent.click(await screen.findByRole("link", { name: "Docs" }));
+
+  // Smoothly switches to directory view without error, hides Download button, and switches tree root to ~.
+  expect(await screen.findByTestId("workspace-dir-view")).toBeTruthy();
+  expect(await screen.findByRole("listitem")).toBeTruthy();
+  expect(screen.queryByTestId("file-download-button")).toBeNull();
+  const pathBar = screen.getByTestId("path-bar");
+  expect(pathBar.textContent).toContain("~");
+  expect(pathBar.textContent).toContain("project");
+  expect(pathBar.textContent).toContain("docs");
+  expect(pathBar.textContent).not.toContain("/Users/demo");
+  fireEvent.click(screen.getByRole("button", { name: "Show file tree" }));
+  const fileTree = screen.getByTestId("file-tree");
+  expect((await within(fileTree).findByTestId("file-tree-root-label")).textContent).toBe("~");
+  expect(await within(fileTree).findByRole("button", { name: "project" })).toBeTruthy();
+  const docsButton = await within(fileTree).findByRole("button", { name: "docs" });
+  expect(docsButton.closest('[role="treeitem"]')?.getAttribute("aria-selected")).toBe("true");
+
+  // Clicking a file in the directory listing opens it while keeping the ~ tree rooted.
+  fireEvent.click(within(screen.getByTestId("workspace-dir-view")).getByRole("button", { name: /guide\.md/ }));
+  expect(await screen.findByRole("heading", { name: "Guide body" })).toBeTruthy();
+  expect(screen.getByTestId("file-tree-root-label").textContent).toBe("~");
+  expect(screen.getByTestId("file-download-button")).toBeTruthy();
 });

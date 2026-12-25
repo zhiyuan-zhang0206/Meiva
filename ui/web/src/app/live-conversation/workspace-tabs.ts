@@ -11,7 +11,13 @@ import {
 } from "@/lib/context/live-workspace-tab";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 
-function selection(path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]): LiveWorkspaceFile {
+function selection(
+  path: string,
+  lineRange?: string,
+  sourceItemId?: string,
+  via?: readonly string[],
+  kind?: "dir",
+): LiveWorkspaceFile {
   const fragment = path.includes("#") ? path.slice(path.indexOf("#") + 1) : "";
   let anchor: string | undefined;
   if (fragment && !lineRange) {
@@ -21,7 +27,18 @@ function selection(path: string, lineRange?: string, sourceItemId?: string, via?
       anchor = fragment;
     }
   }
-  return { path, lineRange, sourceItemId, anchor, via };
+  const bare = path.split("#", 1)[0].trim();
+  const resolvedKind = kind === "dir" || (lineRange === undefined && bare.length > 0 && bare.endsWith("/"))
+    ? "dir"
+    : undefined;
+  return {
+    path,
+    lineRange,
+    sourceItemId,
+    anchor,
+    via,
+    ...(resolvedKind === "dir" ? { kind: "dir" as const } : {}),
+  };
 }
 
 function historyEntry(scope: string, file: LiveWorkspaceFile | undefined): WorkspaceFileHistoryState | undefined {
@@ -32,6 +49,7 @@ function historyEntry(scope: string, file: LiveWorkspaceFile | undefined): Works
     ...(file.lineRange !== undefined ? { lineRange: file.lineRange } : {}),
     ...(file.sourceItemId !== undefined ? { sourceItemId: file.sourceItemId } : {}),
     ...(file.via !== undefined && file.via.length > 0 ? { via: file.via } : {}),
+    ...(file.kind === "dir" ? { kind: "dir" as const } : {}),
   };
 }
 
@@ -44,7 +62,8 @@ function sameHistoryEntry(
     a.scope !== b.scope ||
     a.path !== b.path ||
     a.lineRange !== b.lineRange ||
-    a.sourceItemId !== b.sourceItemId
+    a.sourceItemId !== b.sourceItemId ||
+    a.kind !== b.kind
   ) {
     return false;
   }
@@ -91,7 +110,7 @@ export function useLiveWorkspaceTabs(scope: string | undefined) {
         return;
       }
       if (entry.scope !== scope) return;
-      const file = selection(entry.path, entry.lineRange, entry.sourceItemId, entry.via);
+      const file = selection(entry.path, entry.lineRange, entry.sourceItemId, entry.via, entry.kind);
       setState((all) => {
         const tabs = all.get(scope)?.tabs ?? [];
         const key = workspaceTabKey(file);
@@ -120,8 +139,8 @@ export function useLiveWorkspaceTabs(scope: string | undefined) {
   return {
     active: current?.active,
     tabs: current?.tabs,
-    open: (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[]) =>
-      navigate(path === undefined ? undefined : selection(path, lineRange, sourceItemId, via)),
+    open: (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[], kind?: "dir") =>
+      navigate(path === undefined ? undefined : selection(path, lineRange, sourceItemId, via, kind)),
     close: (file: LiveWorkspaceFile) => {
       const active = current?.active;
       if (active && workspaceTabKey(active) === workspaceTabKey(file)) {

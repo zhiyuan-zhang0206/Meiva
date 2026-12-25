@@ -1,6 +1,6 @@
 "use client";
 
-import { Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "lucide-react";
+import { Folder, Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
@@ -26,8 +26,8 @@ function scrollTabIntoView(element: HTMLElement | null) {
   }
 }
 
-export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
-  selected: boolean; name: string; path: string; onSelect: () => void; onClose: () => void;
+export function ClosableFileTab({ selected, name, path, isDir, onSelect, onClose }: {
+  selected: boolean; name: string; path: string; isDir?: boolean; onSelect: () => void; onClose: () => void;
 }) {
   const tabRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -44,8 +44,9 @@ export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
           if (selected) scrollTabIntoView(tabRef.current);
           onSelect();
         }}
-        className={cn("h-full cursor-pointer scroll-mr-8 items-center rounded-l-md pl-2 pr-1", MIN_W_0, FLEX)}
+        className={cn("h-full cursor-pointer scroll-mr-8 items-center gap-1 rounded-l-md pl-2 pr-1", MIN_W_0, FLEX)}
       >
+        {isDir && <Folder aria-hidden className="size-3 shrink-0 opacity-70" />}
         <span className="max-w-40 truncate" title={path}>{name}</span>
       </button>
       <SidebarIconButton label={`Close ${name}`} onClick={onClose}>

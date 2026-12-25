@@ -22,6 +22,7 @@ import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { useSvgImageUrl } from "@/lib/context/host-file-url";
 import { useWatchFile } from "@/lib/context/watched-files";
+import { ApiError } from "@/lib/transport/api";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import type { HostWorkspace } from "@/lib/transport/host/live";
 import { LOADING } from "@/lib/shared-copy";
@@ -80,6 +81,7 @@ interface WorkspaceFileViewProps {
   target: LiveWorkspaceFile;
   agentId?: AgentUuid;
   onQuote?: (quote: ChatQuote) => void;
+  onIsDirectory?: () => void;
   user: { workspace: HostWorkspace; scope: string; choose: (file: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void };
 }
 
@@ -96,7 +98,7 @@ interface MediaFailure {
 // meiva:note
 // One file's reading area. The panel bar above owns the tabs and controls; the path bar its name.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function WorkspaceFileView({ target, agentId, onQuote, user }: WorkspaceFileViewProps) {
+export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, user }: WorkspaceFileViewProps) {
 
   const requestPath = target.path;
   const { sourceItemId, via } = target;
@@ -117,6 +119,10 @@ export function WorkspaceFileView({ target, agentId, onQuote, user }: WorkspaceF
     refetchOnMount: "always",
   });
   const { error, refetch } = query;
+  const isDirectoryError = error instanceof ApiError && error.code === "file_is_directory";
+  useEffect(() => {
+    if (isDirectoryError) onIsDirectory?.();
+  }, [isDirectoryError, onIsDirectory]);
   const checkPending = sourceItemId !== undefined && !query.isFetchedAfterMount && query.isFetching;
   const isLoading = query.isLoading || checkPending;
   const data = checkPending || (sourceItemId !== undefined && error !== null) ? undefined : query.data;
@@ -318,7 +324,7 @@ export function WorkspaceFileView({ target, agentId, onQuote, user }: WorkspaceF
           <div className={cn("items-center justify-center px-8 py-20", FLEX, FLEX_1)}>
             <Spinner className="size-4" label={LOADING} />
           </div>
-        ) : error ? (
+        ) : isDirectoryError ? null : error ? (
           <div className="p-6 space-y-3 text-center">
             <InlineError>{error instanceof Error ? error.message : "Failed to read file"}</InlineError>
             <div>

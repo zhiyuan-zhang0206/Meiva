@@ -66,3 +66,22 @@ describe("isSvgPath", () => {
     expect(isSvgPath("chart")).toBe(false);
   });
 });
+
+describe("folder links", () => {
+  it("identifies folder links with trailing slashes while filtering invalid schemes and app routes", () => {
+    for (const dir of ["./reports/", "../docs/", "~/project/", "/tmp/out/", "file:///Users/demo/dir/", "reports/", "docs/api/", "./", "../"]) {
+      const match = isFilePath(dir, { replyReference: true });
+      expect(match.isPath, dir).toBe(true);
+      expect(match.isDir, dir).toBe(true);
+    }
+    expect(isFilePath("/").isPath).toBe(false);
+    expect(isFilePath("file:///").isPath).toBe(false);
+    expect(isFilePath("https://example.com/dir/").isPath).toBe(false);
+    expect(isFilePath("//example.com/dir/").isPath).toBe(false);
+    expect(isFilePath("mailto:test@example.com/").isPath).toBe(false);
+    expect(isFilePath("#section/").isPath).toBe(false);
+    expect(isFilePath("/api/", { replyReference: true }).isPath).toBe(false);
+    expect(isFilePath("/_next/", { replyReference: true }).isPath).toBe(false);
+    expect(isFilePath("/login/", { replyReference: true }).isPath).toBe(false);
+  });
+});

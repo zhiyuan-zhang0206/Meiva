@@ -11,6 +11,7 @@ import { HostFileTree } from "./file-tree";
 import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBarChrome } from "./panel-bar";
 import { FixedDocumentPath, HostWorkspacePathBar } from "./path-bar";
 import { ToUserDocumentView } from "./to-user-document";
+import { WorkspaceDirView } from "./workspace-dir-view";
 import { WorkspaceFileView } from "./workspace-file-view";
 import {
   clampFileTreeWidth,
@@ -18,11 +19,11 @@ import {
   FILE_TREE_MIN_WIDTH,
   useFileTreeWidth,
 } from "@/lib/context/file-tree-width";
-import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
+import { isWorkspaceDirTarget, workspaceTabKey } from "@/lib/context/live-workspace-tab";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { liveWorkspaceQueryKey, useLiveWorkspaceDocument } from "@/lib/context/use-to-user";
 import { useWatchFile } from "@/lib/context/watched-files";
-import type { ChatQuote, LiveInspectorMetadata } from "@/lib/contracts/types";
+import type { ChatQuote, LiveInspectorMetadata, WorkspaceDirListing } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveContinuationView } from "@/lib/transport/transport-context";
@@ -74,7 +75,28 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     lastDocumentFocusRef.current = documentFocusToken;
     setBrowsing(false);
   }, [documentFocusToken, setBrowsing]);
+  const [resolvedTargets, setResolvedTargets] = useState<ReadonlyMap<string, { root: WorkspaceDirListing["root"]; path: string }>>(() => new Map());
   const currentFile = conversation.workspaceFile;
+  const currentIsDir = isWorkspaceDirTarget(currentFile);
+  const currentTargetKey = currentFile ? `${userScope}\0${workspaceTabKey(currentFile)}` : undefined;
+  const resolvedCurrent = currentTargetKey ? resolvedTargets.get(currentTargetKey) : undefined;
+  const activeTreeRoot = currentFile ? resolvedCurrent?.root : undefined;
+  const activeTreeSelected = currentFile ? (resolvedCurrent?.path ?? currentFile.path) : undefined;
+  const handleTargetResolved = useCallback((info: { root: WorkspaceDirListing["root"]; path: string } | undefined) => {
+    if (!currentTargetKey || !info) return;
+    setResolvedTargets((previous) => {
+      const existing = previous.get(currentTargetKey);
+      if (existing === undefined) return new Map(previous).set(currentTargetKey, info);
+      if (
+        existing.root.kind === info.root.kind &&
+        existing.root.path === info.root.path &&
+        existing.path === info.path
+      ) {
+        return previous;
+      }
+      return new Map(previous).set(currentTargetKey, info);
+    });
+  }, [currentTargetKey]);
   const openWorkspace = conversation.openWorkspaceFile;
   const workspace = conversation.workspace;
   const sharedContextAvailable = workspace !== undefined || conversation.readDocument !== undefined;
@@ -175,10 +197,10 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   );
   const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
   // Preserve browsing intent per agent scope so closing the last file tab opened from Files returns to Files.
-  const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
+  const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via, kind) => {
     // The tree stays as it is on screen. A phone's covers the file, so there it goes.
     setTreeOpen(treeVisible && !mobile);
-    openWorkspace?.(path, lines, source, via);
+    openWorkspace?.(path, lines, source, via, kind);
   };
   return (
     <ContextFrame mobile={mobile} onClose={onClose} inspecting={effectiveInspecting} onInspect={sharedContextAvailable ? onInspect : undefined}>
@@ -199,13 +221,14 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             }}>Files</ContextTab>}
             {conversation.workspaceTabs?.map((file) => {
               const key = workspaceTabKey(file);
+              const isDir = isWorkspaceDirTarget(file);
               let name = fileName(file.path.split("#", 1)[0]);
               try { name = decodeURIComponent(name); } catch { name = fileName(file.path); }
-              return <ClosableFileTab key={key} path={file.path} name={name}
+              return <ClosableFileTab key={key} path={file.path} name={name} isDir={isDir}
                 selected={currentFile !== undefined && workspaceTabKey(currentFile) === key}
                 onSelect={() => {
                   if (mobile) setTreeOpen(false);
-                  openWorkspace?.(file.path, file.lineRange, file.sourceItemId, file.via);
+                  openWorkspace?.(file.path, file.lineRange, file.sourceItemId, file.via, file.kind);
                 }}
                 onClose={() => conversation.closeWorkspaceTab?.(file)} />;
             })}
@@ -214,7 +237,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
       />
       {!effectiveInspecting && (workspace && openWorkspace ? (
         <HostWorkspacePathBar
-          key={JSON.stringify([userScope, currentFile?.path, currentFile?.sourceItemId, showFiles, kind])}
+          key={JSON.stringify([userScope, currentFile?.path, currentFile?.sourceItemId, currentIsDir, showFiles, kind])}
           workspace={workspace}
           scope={userScope}
           file={currentFile}
@@ -224,6 +247,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           treeVisible={treeVisible}
           onToggleTree={treeAvailable && !showFiles ? toggleTree : undefined}
           onRefreshDocument={!showFiles && !currentFile ? () => docQuery.refetch() : undefined}
+          onResolved={handleTargetResolved}
         />
       ) : <FixedDocumentPath documentModifiedAt={document?.modified_at} />)}
       <div ref={splitContainerRef} className={cn("relative", MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
@@ -233,11 +257,27 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           <>
             {!(mobile && showFiles) && (
               <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
-                {currentFile && workspace && openWorkspace ? <WorkspaceFileView
-                  key={JSON.stringify([userScope, currentFile])} target={currentFile}
-                  agentId={conversation.agent} onQuote={onQuote}
-                  user={{ workspace, scope: userScope, choose }} />
-                  : showFiles ? (
+                {currentFile && workspace && openWorkspace ? (
+                  currentIsDir ? (
+                    <WorkspaceDirView
+                      key={JSON.stringify([userScope, "dir", currentFile.path, currentFile.sourceItemId, currentFile.via])}
+                      target={currentFile}
+                      workspace={workspace}
+                      scope={userScope}
+                      onResolved={handleTargetResolved}
+                      choose={choose}
+                    />
+                  ) : (
+                    <WorkspaceFileView
+                      key={JSON.stringify([userScope, currentFile])}
+                      target={currentFile}
+                      agentId={conversation.agent}
+                      onQuote={onQuote}
+                      onIsDirectory={() => openWorkspace(currentFile.path, undefined, currentFile.sourceItemId, currentFile.via, "dir")}
+                      user={{ workspace, scope: userScope, choose }}
+                    />
+                  )
+                ) : showFiles ? (
                     <div
                       data-testid="files-empty-state"
                       className={cn("items-center justify-center px-8 py-20 text-center text-[13px] text-muted-foreground", FLEX, FLEX_1)}
@@ -300,8 +340,9 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             <HostFileTree
               workspace={workspace}
               scope={userScope}
+              root={activeTreeRoot}
               visible={treeVisible}
-              selected={currentFile?.path}
+              selected={activeTreeSelected}
               choose={choose}
               className={cn("w-full", mobile && showFiles && "border-l-0")}
             />

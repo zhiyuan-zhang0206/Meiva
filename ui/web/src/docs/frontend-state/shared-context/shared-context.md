@@ -119,10 +119,21 @@ The panel is a file viewer (decision record
   suppress spinner flashes and show calm static `Loading…` text only after 250 ms.
 - **Unified address and info bar.** Shown in both side-panel and maximized modes beneath the tab
   bar.
-  - **Its root.** The root is the workspace the file lies in, otherwise the home directory (`~`),
-    otherwise the machine's root (`/`), each shown by its real path (a workspace as its directory,
-    never as an agent alias). The host reports the root with each file and listing, and the
-    path shows once it has.
+  - **Its root.** The root is the workspace the file or directory lies in (`Workspace`), otherwise
+    the home directory (`~`), otherwise the machine's root (`/`). The host reports `FileRoot` with
+    each file and directory listing, and both the path bar and the right-side file tree mount at
+    that root dynamically (stripping `root.path` for `~` so `/home/user/project/docs` renders as
+    `~ / project / docs`). When a deep file or directory is opened, the tree auto-expands its
+    ancestor directories and highlights the selected entry without overriding later manual
+    collapses.
+  - **Folder links and directory view.** Markdown links targeting directories (with a trailing
+    slash such as `./reports/`, `../docs/`, `~/project/`, `/tmp/out/`, or `file:///path/to/dir/`,
+    or without a trailing slash when the host returns `file_is_directory`) open directly inside the
+    Workbench as a closable directory tab (`kind: "dir"` in `history.state.meivaWorkspaceFile`)
+    showing folders before files with parent navigation (`..`), file sizes, modified times, empty
+    and truncated states, and Tier 1 `InlineError` + `Retry` only on cold failure. Directory tabs
+    hide the file-only Download button in the path bar while keeping Refresh and the file-tree
+    toggle.
   - **In-place folder drop-downs.** The path reads as one, `/` between its parts (no arrows). Clicking a part drops down that folder's entries, so the file's own folder
     lists its neighbours. Clicking a folder inside the drop-down expands or collapses it in place
     with per-level indentation while keeping its parent folder visible above (no `..` parent
