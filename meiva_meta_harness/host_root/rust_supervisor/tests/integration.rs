@@ -13,15 +13,13 @@ use flate2::Compression;
 use meiva_host_root::auth::verify_bearer;
 use meiva_host_root::config::{load_root_config, read_bearer_token, validate_peer_bind};
 use meiva_host_root::fs_ops::{atomic_symlink, read_symlink_target, HostLayout};
-use meiva_host_root::lifecycle::{
-    Clock, FakeHostProber, FakeStageBuilder, RootRuntime, UnconfiguredStageBuilder,
-};
+use meiva_host_root::lifecycle::{Clock, FakeHostProber, RootRuntime};
 use meiva_host_root::server::RootServer;
+use meiva_host_root::stage_builder::{FakeStageBuilder, StageBuilder, SubprocessStageBuilder};
 use meiva_host_root::supervisor::FakeSupervisor;
 use meiva_host_root::wire::{
-    RELEASE_RECORD, RELEASE_SCHEMA, ROOT_ACTIVATE_PATH, ROOT_HEALTH_PATH, ROOT_RELEASE_ID_HEADER,
-    ROOT_RELEASE_SHA_HEADER, ROOT_ROLLBACK_PATH, ROOT_STAGE_PATH, ROOT_START_PATH,
-    ROOT_STATUS_PATH, ROOT_STOP_PATH,
+    RELEASE_RECORD, RELEASE_SCHEMA, ROOT_ACTIVATE_PATH, ROOT_RELEASE_ID_HEADER,
+    ROOT_RELEASE_SHA_HEADER, ROOT_STAGE_PATH, ROOT_START_PATH, ROOT_STATUS_PATH, ROOT_STOP_PATH,
 };
 use serde_json::{json, Value};
 use tar::{Builder, EntryType, Header};
@@ -420,19 +418,26 @@ fn auth_and_strict_schema_enforcement() {
     );
     assert_eq!(code, 401);
 
-    // Health and status succeed with valid token; `degraded` omitted when empty.
+    // Speculative `/root/v1/health` and `/root/v1/rollback` routes are not exposed (HTTP 404).
     let auth = env.auth();
     let (code, body) = http_call(
         port,
         "GET",
-        ROOT_HEALTH_PATH,
+        "/root/v1/health",
         &[("Authorization", &auth)],
         &[],
     );
-    assert_eq!(code, 200);
-    let health: Value = serde_json::from_str(&body).expect("json");
-    assert_eq!(health["ok"], true);
-    assert_eq!(health["node"], "demo");
+    assert_eq!(code, 404, "{body}");
+    let (code, body) = http_call(
+        port,
+        "POST",
+        "/root/v1/rollback",
+        &[("Authorization", &auth)],
+        b"{}",
+    );
+    assert_eq!(code, 404, "{body}");
+
+    // Status succeeds with valid token; `degraded` omitted when empty.
 
     let (code, body) = http_call(
         port,
@@ -570,15 +575,15 @@ fn stage_activate_rollback_and_bridge_retarget() {
     let auth = env.auth();
     let layout = HostLayout::new(env.host_home.clone());
 
-    // Rollback fails closed when no previous symlink exists.
+    // Rollback route removed; reverting uses explicit activate with old release_id.
     let (code, body) = http_call(
         port,
         "POST",
-        ROOT_ROLLBACK_PATH,
+        "/root/v1/rollback",
         &[("Authorization", &auth)],
         b"{}",
     );
-    assert_eq!(code, 400, "{body}");
+    assert_eq!(code, 404, "{body}");
 
     // Activate missing release fails closed with HTTP 500 and leaves `current` intact.
     let (code, body) = http_call(
@@ -748,13 +753,13 @@ fn stage_activate_rollback_and_bridge_retarget() {
     assert!(status_doc["timings"]["bridges_s"].is_number());
     assert!(status_doc["downtime"]["service_downtime_s"].is_number());
 
-    // Rollback flips `current` back to REL_A and `previous` to REL_B atomically.
+    // Schema-free revert flips `current` back to REL_A and `previous` to REL_B via activate.
     let (code, body) = http_call(
         port,
         "POST",
-        ROOT_ROLLBACK_PATH,
+        ROOT_ACTIVATE_PATH,
         &[("Authorization", &auth)],
-        br#"{"include_bridges":false,"force":true}"#,
+        format!(r#"{{"release_id":"{REL_A}","include_bridges":false,"force":true}}"#).as_bytes(),
     );
     assert_eq!(code, 200, "{body}");
     let rb: Value = serde_json::from_str(&body).expect("json");
@@ -859,13 +864,12 @@ fn concurrent_mutations_return_409_while_status_stays_readable() {
 }
 
 #[test]
-fn peer_bind_validation_and_unconfigured_stage_builder_fail_closed() {
+fn peer_bind_validation_and_subprocess_stage_builder_fail_closed() {
     assert!(validate_peer_bind("127.0.0.1", None).is_ok());
     assert!(validate_peer_bind("10.10.20.30", Some("10.0.0.0/8")).is_ok());
     assert!(validate_peer_bind("8.8.8.8", Some("0.0.0.0/0")).is_err());
     assert!(validate_peer_bind("10.10.20.30", None).is_err());
 
-    use meiva_host_root::lifecycle::StageBuilder;
     let tmp = TempDir::new("stage-fail");
     let cfg_dir = tmp.path.join("host");
     write_file(
@@ -874,7 +878,7 @@ fn peer_bind_validation_and_unconfigured_stage_builder_fail_closed() {
             "node": "demo",
             "port": 18281,
             "deploy": {
-                "python_bin": "/opt/toolchain/bin/python3.12",
+                "python_bin": "/opt/toolchain/bin/interpreter",
                 "uv_bin": "/opt/toolchain/bin/uv",
                 "host_label": "meiva.host.demo",
                 "host": {"browser_session_db": "/tmp/sessions.sqlite3"}
@@ -885,9 +889,12 @@ fn peer_bind_validation_and_unconfigured_stage_builder_fail_closed() {
         0o600,
     );
     let cfg = load_root_config(&cfg_dir, &tmp.path, None).expect("cfg");
-    let builder = UnconfiguredStageBuilder;
+    let builder = SubprocessStageBuilder::new(
+        Some(tmp.path.join("missing-stage-builder")),
+        Duration::from_secs(5),
+    );
     let err = builder
         .build(tmp.path.as_path(), REL_B, SHA_B, false, &cfg)
-        .expect_err("must fail closed");
-    assert!(err.contains("not yet enabled"));
+        .expect_err("missing stage builder must fail closed");
+    assert!(err.contains("failed spawning"), "{err}");
 }

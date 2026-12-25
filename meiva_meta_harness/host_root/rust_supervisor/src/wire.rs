@@ -15,13 +15,11 @@ pub const HOST_NAME: &str = "agent_host";
 pub const RELEASE_RECORD: &str = ".meiva-release.json";
 pub const RELEASE_SCHEMA: &str = "meiva-source-release/v1";
 
-pub const ROOT_HEALTH_PATH: &str = "/root/v1/health";
 pub const ROOT_STATUS_PATH: &str = "/root/v1/status";
 pub const ROOT_STOP_PATH: &str = "/root/v1/stop";
 pub const ROOT_START_PATH: &str = "/root/v1/start";
 pub const ROOT_STAGE_PATH: &str = "/root/v1/stage";
 pub const ROOT_ACTIVATE_PATH: &str = "/root/v1/activate";
-pub const ROOT_ROLLBACK_PATH: &str = "/root/v1/rollback";
 pub const HOST_QUIESCE_PATH: &str = "/host-local/quiesce";
 
 pub const ROOT_RELEASE_SHA_HEADER: &str = "X-Meiva-Release-Sha";
@@ -110,18 +108,6 @@ fn validate_positive_seconds(name: &str, value: f64) -> Result<(), String> {
 #[serde(deny_unknown_fields)]
 pub struct RootErrorReply {
     pub error: String,
-}
-
-/// Liveness reply returned by `GET /root/v1/health`.
-///
-/// Proposed addition to `base/api_contracts/host/root.py` at cutover.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RootHealthReply {
-    pub ok: bool,
-    pub node: String,
-    pub root_pid: u32,
-    pub root_sha: Option<String>,
 }
 
 /// Observed supervisor state for one managed service or external bridge.
@@ -246,57 +232,7 @@ impl RootActivateRequest {
     }
 }
 
-/// Request body for `POST /root/v1/rollback` (targets the `previous` release symlink).
-///
-/// Proposed addition to `base/api_contracts/host/root.py` at cutover.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RootRollbackRequest {
-    #[serde(default = "default_true")]
-    pub include_bridges: bool,
-    #[serde(default)]
-    pub force: bool,
-    #[serde(default = "default_drain_timeout_s")]
-    pub drain_timeout_s: f64,
-    #[serde(default = "default_health_timeout_s")]
-    pub health_timeout_s: f64,
-    #[serde(default = "default_web_health_timeout_s")]
-    pub web_health_timeout_s: f64,
-}
-
-impl Default for RootRollbackRequest {
-    fn default() -> Self {
-        Self {
-            include_bridges: true,
-            force: false,
-            drain_timeout_s: default_drain_timeout_s(),
-            health_timeout_s: default_health_timeout_s(),
-            web_health_timeout_s: default_web_health_timeout_s(),
-        }
-    }
-}
-
-impl RootRollbackRequest {
-    pub fn validate(&self) -> Result<(), String> {
-        validate_non_negative_seconds("drain_timeout_s", self.drain_timeout_s)?;
-        validate_positive_seconds("health_timeout_s", self.health_timeout_s)?;
-        validate_positive_seconds("web_health_timeout_s", self.web_health_timeout_s)?;
-        Ok(())
-    }
-
-    pub fn into_activate_request(self, release_id: String) -> RootActivateRequest {
-        RootActivateRequest {
-            release_id,
-            include_bridges: self.include_bridges,
-            force: self.force,
-            drain_timeout_s: self.drain_timeout_s,
-            health_timeout_s: self.health_timeout_s,
-            web_health_timeout_s: self.web_health_timeout_s,
-        }
-    }
-}
-
-/// Response body for `POST /root/v1/activate` and `POST /root/v1/rollback`.
+/// Response body for `POST /root/v1/activate`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RootActivateReply {

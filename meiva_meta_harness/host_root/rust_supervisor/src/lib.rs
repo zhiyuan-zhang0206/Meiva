@@ -1,5 +1,6 @@
 //! Thin Rust host supervisor daemon implementing the `/root/v1/*` control-plane wire contract.
 
+pub mod activate;
 pub mod archive;
 pub mod auth;
 pub mod config;
@@ -9,5 +10,6 @@ pub mod lifecycle;
 pub mod metrics;
 pub mod plist;
 pub mod server;
+pub mod stage_builder;
 pub mod supervisor;
 pub mod wire;

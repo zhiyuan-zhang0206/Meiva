@@ -7,14 +7,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use meiva_host_root::config::{load_root_config, resolve_host_home};
+use meiva_host_root::config::{load_root_config, resolve_host_home, RootConfig};
 use meiva_host_root::fs_ops::{read_symlink_target, resolve_path};
 use meiva_host_root::lifecycle::{
-    FakeHostProber, FakeStageBuilder, HostProber, HttpHostProber, RootRuntime, StageBuilder,
-    SystemClock, UnconfiguredStageBuilder,
+    FakeHostProber, HostProber, HttpHostProber, RootRuntime, SystemClock,
 };
 use meiva_host_root::plist::{discover_bridges, find_installed};
 use meiva_host_root::server::RootServer;
+use meiva_host_root::stage_builder::{
+    FakeStageBuilder, StageBuilder, SubprocessStageBuilder, DEFAULT_STAGE_TIMEOUT,
+};
 use meiva_host_root::supervisor::{
     FakeSupervisor, LaunchdSupervisor, ServiceSupervisor, SystemdSupervisor,
 };
@@ -43,6 +45,8 @@ struct CliArgs {
     supervisor: SupervisorKind,
     fake_delay_ms: u64,
     max_archive_bytes: u64,
+    stage_command: Option<PathBuf>,
+    stage_timeout_s: u64,
     version: bool,
 }
 
@@ -69,6 +73,8 @@ fn parse_args() -> Result<CliArgs, String> {
         supervisor: default_supervisor(),
         fake_delay_ms: 0,
         max_archive_bytes: DEFAULT_MAX_ARCHIVE_BYTES,
+        stage_command: None,
+        stage_timeout_s: DEFAULT_STAGE_TIMEOUT.as_secs(),
         version: false,
     };
     let mut iter = env::args().skip(1);
@@ -117,9 +123,22 @@ fn parse_args() -> Result<CliArgs, String> {
                     .parse::<u64>()
                     .map_err(|_| format!("invalid --max-archive-bytes: {raw:?}"))?;
             }
+            "--stage-command" => {
+                parsed.stage_command = Some(PathBuf::from(next_arg(&mut iter, "--stage-command")?));
+            }
+            "--stage-timeout-s" => {
+                let raw = next_arg(&mut iter, "--stage-timeout-s")?;
+                let secs = raw
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --stage-timeout-s: {raw:?}"))?;
+                if secs == 0 {
+                    return Err("--stage-timeout-s must be > 0".to_owned());
+                }
+                parsed.stage_timeout_s = secs;
+            }
             "--help" | "-h" => {
                 println!(
-                    "meiva-host-root [--host-home PATH] [--user-home PATH] [--host ADDR] [--port PORT] [--agents-dir PATH] [--supervisor launchd|systemd|fake] [--fake-delay-ms MS] [--max-archive-bytes BYTES] [--version]"
+                    "meiva-host-root [--host-home PATH] [--user-home PATH] [--host ADDR] [--port PORT] [--agents-dir PATH] [--supervisor launchd|systemd|fake] [--stage-command PATH] [--stage-timeout-s SECS] [--fake-delay-ms MS] [--max-archive-bytes BYTES] [--version]"
                 );
                 std::process::exit(0);
             }
@@ -138,11 +157,10 @@ fn non_empty_env(name: &str) -> Option<String> {
 
 fn build_backends(
     kind: SupervisorKind,
-    host_home: &std::path::Path,
-    agents_dir: &std::path::Path,
-    local_port: u16,
-    web_port: u16,
+    config: &RootConfig,
     uid: u32,
+    stage_command: Option<PathBuf>,
+    stage_timeout: Duration,
 ) -> (
     Arc<dyn ServiceSupervisor>,
     Arc<dyn HostProber>,
@@ -152,32 +170,32 @@ fn build_backends(
         SupervisorKind::Launchd => (
             Arc::new(LaunchdSupervisor),
             Arc::new(HttpHostProber),
-            Arc::new(UnconfiguredStageBuilder),
+            Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
         ),
         SupervisorKind::Systemd => (
             Arc::new(SystemdSupervisor),
             Arc::new(HttpHostProber),
-            Arc::new(UnconfiguredStageBuilder),
+            Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
         ),
         SupervisorKind::Fake => {
-            let fake = Arc::new(FakeSupervisor::new(host_home.to_path_buf()));
-            let cur_name = read_symlink_target(&host_home.join("current"))
+            let fake = Arc::new(FakeSupervisor::new(config.host_home.clone()));
+            let cur_name = read_symlink_target(&config.host_home.join("current"))
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
-            let installed = find_installed(agents_dir, host_home, uid);
+            let installed = find_installed(&config.agents_dir, &config.host_home, uid);
             for one in &installed.services {
                 let ports = match one.kind.as_str() {
-                    "host" => vec![local_port],
-                    "web" => vec![one.web_port.unwrap_or(web_port)],
+                    "host" => vec![config.local_port],
+                    "web" => vec![one.web_port.unwrap_or(config.web_port)],
                     _ => Vec::new(),
                 };
                 let _ = fake.seed_running(&one.service.label, cur_name.as_deref(), ports);
             }
-            for bridge in discover_bridges(agents_dir).units {
+            for bridge in discover_bridges(&config.agents_dir).units {
                 let _ = fake.seed_running(&bridge.label, None, Vec::new());
             }
             (
                 fake,
-                Arc::new(FakeHostProber::new(host_home.to_path_buf())),
+                Arc::new(FakeHostProber::new(config.host_home.clone())),
                 Arc::new(FakeStageBuilder),
             )
         }
@@ -208,11 +226,10 @@ fn run() -> Result<(), String> {
     let uid = unsafe { libc::geteuid() };
     let (supervisor, prober, stage_builder) = build_backends(
         args.supervisor,
-        &config.host_home,
-        &config.agents_dir,
-        config.local_port,
-        config.web_port,
+        &config,
         uid,
+        args.stage_command,
+        Duration::from_secs(args.stage_timeout_s),
     );
     let runtime = Arc::new(RootRuntime {
         config,

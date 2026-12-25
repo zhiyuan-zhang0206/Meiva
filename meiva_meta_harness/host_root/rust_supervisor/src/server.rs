@@ -11,18 +11,17 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tiny_http::{Header, Method, Request, Response, Server};
 
+use crate::activate::activate_release;
 use crate::auth::verify_bearer;
 use crate::config::read_bearer_token;
 use crate::fs_ops::{create_unique_temp_file, HostLayout};
 use crate::lifecycle::{
-    activate_release, get_health, get_status, rollback_release, stage_release, start_services,
-    stop_services, RootRuntime, StageError,
+    get_status, stage_release, start_services, stop_services, RootRuntime, StageError,
 };
 use crate::wire::{
     validate_git_sha, validate_release_id, RootActivateRequest, RootErrorReply,
-    RootLifecycleRequest, RootRollbackRequest, RootStageReply, ROOT_ACTIVATE_PATH,
-    ROOT_HEALTH_PATH, ROOT_RELEASE_ID_HEADER, ROOT_RELEASE_SHA_HEADER, ROOT_ROLLBACK_PATH,
-    ROOT_STAGE_PATH, ROOT_START_PATH, ROOT_STATUS_PATH, ROOT_STOP_PATH,
+    RootLifecycleRequest, RootStageReply, ROOT_ACTIVATE_PATH, ROOT_RELEASE_ID_HEADER,
+    ROOT_RELEASE_SHA_HEADER, ROOT_STAGE_PATH, ROOT_START_PATH, ROOT_STATUS_PATH, ROOT_STOP_PATH,
 };
 
 const WORKER_COUNT: usize = 8;
@@ -259,9 +258,6 @@ fn handle_request(
     let (path, query) = split_path_and_query(&url);
 
     match (method, path) {
-        (Method::Get, ROOT_HEALTH_PATH) => {
-            let _ = request.respond(json_response(200, &get_health(rt)));
-        }
         (Method::Get, ROOT_STATUS_PATH) => {
             let _ = request.respond(json_response(200, &get_status(rt)));
         }
@@ -384,29 +380,10 @@ fn handle_request(
             let status = if reply.ok { 200 } else { 500 };
             let _ = request.respond(json_response(status, &reply));
         }
-        (Method::Post, ROOT_ROLLBACK_PATH) => {
-            let req: RootRollbackRequest = match parse_json_body(&mut request, true) {
-                Ok(parsed) => parsed,
-                Err(err) => return respond_error(request, 400, err),
-            };
-            if let Err(err) = req.validate() {
-                return respond_error(request, 400, err);
-            }
-            let Some(_guard) = OperationGuard::try_acquire(busy) else {
-                return respond_error(request, 409, "another root operation is already in flight");
-            };
-            match rollback_release(rt, req) {
-                Ok(reply) => {
-                    let status = if reply.ok { 200 } else { 500 };
-                    let _ = request.respond(json_response(status, &reply));
-                }
-                Err(err) => respond_error(request, 400, err),
-            }
-        }
         (
             _,
-            ROOT_HEALTH_PATH | ROOT_STATUS_PATH | ROOT_STOP_PATH | ROOT_START_PATH
-            | ROOT_STAGE_PATH | ROOT_ACTIVATE_PATH | ROOT_ROLLBACK_PATH,
+            ROOT_STATUS_PATH | ROOT_STOP_PATH | ROOT_START_PATH | ROOT_STAGE_PATH
+            | ROOT_ACTIVATE_PATH,
         ) => respond_error(request, 405, "method not allowed"),
         _ => respond_error(request, 404, "not found"),
     }

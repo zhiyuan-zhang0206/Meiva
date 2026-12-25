@@ -66,8 +66,8 @@ _NODE = "demo"
 _HOST_LABEL = "meiva.host.demo"
 _WEB_LABEL = "meiva.web.demo"
 _BRIDGE_LABEL = "meiva.bridge.sample"
-_HEALTH_PATH = "/root/v1/health"
-_ROLLBACK_PATH = "/root/v1/rollback"
+_REMOVED_HEALTH_PATH = "/root/v1/health"
+_REMOVED_ROLLBACK_PATH = "/root/v1/rollback"
 
 
 def _free_port() -> int:
@@ -241,7 +241,7 @@ def _run_daemon(
                 break
             try:
                 resp = httpx.get(
-                    f"{base_url}{_HEALTH_PATH}",
+                    f"{base_url}{ROOT_STATUS_PATH}",
                     headers={"Authorization": f"Bearer {_TOKEN}"},
                     timeout=0.5,
                     trust_env=False,
@@ -288,6 +288,14 @@ def _check_auth_and_schema(http: httpx.Client, base_url: str, auth: dict[str, st
         f"expected 400 bad release_id, got {bad_rel.status_code}", ok=bad_rel.status_code == 400
     )
     _ = RootErrorReply.model_validate_json(bad_rel.content)
+
+    # Confirm speculative routes are not exposed; /root/v1/* stays strictly 5 canonical routes.
+    removed_health = http.get(f"{base_url}{_REMOVED_HEALTH_PATH}", headers=auth)
+    _require("health route should return 404", ok=removed_health.status_code == 404)
+    _ = RootErrorReply.model_validate_json(removed_health.content)
+    removed_rb = http.post(f"{base_url}{_REMOVED_ROLLBACK_PATH}", headers=auth, json={})
+    _require("rollback route should return 404", ok=removed_rb.status_code == 404)
+    _ = RootErrorReply.model_validate_json(removed_rb.content)
 
 
 def _check_status_and_lifecycle(
@@ -378,17 +386,12 @@ def _check_stage_activate_rollback(
     _require("missing release activate should return 500", ok=miss.status_code == 500)
     _require("missing must fail", ok=not RootActivateReply.model_validate_json(miss.content).ok)
 
-    _check_activate_and_rollback(
-        client, http, target, base_url, auth, meiva_home, agents_dir, layout
-    )
+    _check_activate_and_rollback(client, target, meiva_home, agents_dir, layout)
 
 
 def _check_activate_and_rollback(
     client: RootControlClient,
-    http: httpx.Client,
     target: RootTarget,
-    base_url: str,
-    auth: dict[str, str],
     meiva_home: Path,
     agents_dir: Path,
     layout: HostLayout,
@@ -409,13 +412,11 @@ def _check_activate_and_rollback(
     run_doc = read_deploy_status(layout.deploy_runs_dir / f"{_REL_B}.json")
     _require("deploy run not active", ok=run_doc is not None and run_doc.get("status") == "active")
 
-    rb_resp = http.post(
-        f"{base_url}{_ROLLBACK_PATH}", headers=auth, json={"include_bridges": False, "force": True}
+    rb_reply = client.activate(
+        target, RootActivateRequest(release_id=_REL_A, include_bridges=False, force=True)
     )
-    _require("rollback did not return 200", ok=rb_resp.status_code == 200)
-    rb_reply = RootActivateReply.model_validate_json(rb_resp.content)
     _require(
-        "rollback symlink swap mismatch",
+        "explicit activate revert symlink swap mismatch",
         ok=rb_reply.ok
         and rb_reply.current_release == _REL_A
         and rb_reply.previous_release == _REL_B,

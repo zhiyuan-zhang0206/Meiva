@@ -34,6 +34,7 @@ pub struct RootConfig {
     pub web_label: Option<String>,
     pub keep_releases: usize,
     pub min_free_mb: u64,
+    pub python_bin: PathBuf,
     pub meiva_harness_executable: Option<PathBuf>,
 }
 
@@ -60,6 +61,7 @@ struct RawPeerConfig {
 
 #[derive(Debug, Deserialize)]
 struct RawDeployConfig {
+    python_bin: PathBuf,
     host_label: String,
     #[serde(default)]
     web_label: Option<String>,
@@ -318,6 +320,7 @@ pub fn load_root_config(
         web_label: deploy.web_label,
         keep_releases: deploy.keep_releases,
         min_free_mb: deploy.min_free_mb,
+        python_bin: deploy.python_bin,
         meiva_harness_executable: parsed.meiva_harness_executable,
     })
 }

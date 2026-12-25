@@ -1,4 +1,4 @@
-//! Core `/root/v1/*` lifecycle operations decoupled from OS/network/clock side effects.
+//! Core `/root/v1/*` lifecycle operations (`status`, `stop`, `start`, `stage`) and shared ports.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,24 +10,21 @@ use serde_json::{Map, Value};
 use crate::archive::extract_release_archive;
 use crate::config::{read_bearer_token, read_release_record, RootConfig};
 use crate::fs_ops::{
-    atomic_symlink, disk_free_bytes, elapsed_seconds, read_symlink_target, FileLock, HostLayout,
+    atomic_symlink, disk_free_bytes, elapsed_seconds, read_symlink_target, resolve_path, HostLayout,
 };
 use crate::http_client::{loopback_get, loopback_post_json};
 use crate::metrics::{
-    base_status_extra, build_cross_step_downtime, clear_last_stop, read_last_stop,
-    record_bridge_activation_metrics, record_stage_timings, record_start_metrics,
-    record_stop_metrics, write_deploy_status, DeployStatusRecord, DrainOutcome,
+    read_last_stop, record_stage_timings, record_start_metrics, record_stop_metrics, DrainOutcome,
 };
 use crate::plist::{
-    bridge_release_python, discover_bridges, find_installed, retarget_bridge_plist, BridgeUnit,
-    InstalledService, InstalledServices,
+    discover_bridges, find_installed, BridgeUnit, InstalledService, InstalledServices,
 };
-use crate::supervisor::{ServiceRef, ServiceState, ServiceSupervisor, UnitSpec};
+use crate::stage_builder::StageBuilder;
+use crate::supervisor::{ServiceRef, ServiceState, ServiceSupervisor};
 use crate::wire::{
     validate_git_sha, validate_release_id, HostHealth, HostQuiesceReply, HostQuiesceRequest,
-    RootAction, RootActivateReply, RootActivateRequest, RootHealthReply, RootLifecycleReply,
-    RootLifecycleRequest, RootRollbackRequest, RootServiceState, RootStageReply, RootStatusReply,
-    HOST_NAME, HOST_QUIESCE_PATH,
+    RootAction, RootLifecycleReply, RootLifecycleRequest, RootServiceState, RootStageReply,
+    RootStatusReply, HOST_NAME, HOST_QUIESCE_PATH,
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -163,86 +160,6 @@ impl HostProber for FakeHostProber {
     }
 }
 
-/// Stage builder responsible for turning an extracted source tree into a runnable release.
-pub trait StageBuilder: Send + Sync {
-    fn build(
-        &self,
-        source_root: &Path,
-        release_id: &str,
-        sha: &str,
-        include_bridges: bool,
-        config: &RootConfig,
-    ) -> Result<Vec<String>, String>;
-}
-
-/// Default production builder until Python/Node venv staging is migrated out of `host_deploy`.
-#[derive(Debug, Default)]
-pub struct UnconfiguredStageBuilder;
-
-impl StageBuilder for UnconfiguredStageBuilder {
-    fn build(
-        &self,
-        _source_root: &Path,
-        _release_id: &str,
-        _sha: &str,
-        _include_bridges: bool,
-        _config: &RootConfig,
-    ) -> Result<Vec<String>, String> {
-        Err(
-            "archive validated, but production venv/web staging is not yet enabled in meiva-host-root; use Python host_root during dual-run"
-                .to_owned(),
-        )
-    }
-}
-
-/// Test-mode builder (`--supervisor fake`) copying the verified extracted tree into `releases/<id>`.
-#[derive(Debug, Default)]
-pub struct FakeStageBuilder;
-
-fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|err| err.to_string())?;
-    for entry_res in fs::read_dir(src).map_err(|err| err.to_string())? {
-        let entry = entry_res.map_err(|err| err.to_string())?;
-        let ty = entry.file_type().map_err(|err| err.to_string())?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if ty.is_dir() {
-            copy_dir_all(&from, &to)?;
-        } else if ty.is_file() {
-            let _ = fs::copy(&from, &to).map_err(|err| err.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-impl StageBuilder for FakeStageBuilder {
-    fn build(
-        &self,
-        source_root: &Path,
-        release_id: &str,
-        _sha: &str,
-        include_bridges: bool,
-        config: &RootConfig,
-    ) -> Result<Vec<String>, String> {
-        let layout = HostLayout::new(config.host_home.clone());
-        let release_dir = layout.releases_dir().join(release_id);
-        if release_dir.exists() {
-            fs::remove_dir_all(&release_dir).map_err(|err| err.to_string())?;
-        }
-        copy_dir_all(source_root, &release_dir)?;
-        let bridges = if include_bridges {
-            discover_bridges(&config.agents_dir)
-                .units
-                .into_iter()
-                .map(|b| b.label)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Ok(bridges)
-    }
-}
-
 /// Shared runtime collaborators injected into the HTTP server and lifecycle handlers.
 pub struct RootRuntime {
     pub config: RootConfig,
@@ -262,7 +179,7 @@ pub enum StageError {
     Internal(String),
 }
 
-fn link_name(link: &Path) -> Option<String> {
+pub(crate) fn link_name(link: &Path) -> Option<String> {
     read_symlink_target(link).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
@@ -276,13 +193,12 @@ fn service_state(rt: &RootRuntime, name: &str, service: &ServiceRef) -> RootServ
     }
 }
 
-fn answering_host(rt: &RootRuntime, service: &ServiceRef) -> Option<(u16, HostHealth)> {
+pub(crate) fn answering_host(rt: &RootRuntime, service: &ServiceRef) -> Option<(u16, HostHealth)> {
     let pid = rt.supervisor.status(service).pid?;
     for port in rt.supervisor.loopback_ports(pid) {
         if let Some(health) = rt.prober.probe_health(port, PROBE_TIMEOUT) {
             if health.name == HOST_NAME
-                && crate::fs_ops::resolve_path(Path::new(&health.home))
-                    == crate::fs_ops::resolve_path(&rt.config.host_home)
+                && resolve_path(Path::new(&health.home)) == resolve_path(&rt.config.host_home)
             {
                 return Some((port, health));
             }
@@ -291,7 +207,12 @@ fn answering_host(rt: &RootRuntime, service: &ServiceRef) -> Option<(u16, HostHe
     None
 }
 
-fn web_serves_release(rt: &RootRuntime, service: &ServiceRef, port: u16, release: &Path) -> bool {
+pub(crate) fn web_serves_release(
+    rt: &RootRuntime,
+    service: &ServiceRef,
+    port: u16,
+    release: &Path,
+) -> bool {
     let Some(pid) = rt.supervisor.status(service).pid else {
         return false;
     };
@@ -311,7 +232,7 @@ fn release_commit(release: &Path) -> Result<String, String> {
     Ok(record.commit)
 }
 
-fn wait_until<F>(clock: &dyn Clock, timeout_s: f64, mut predicate: F) -> bool
+pub(crate) fn wait_until<F>(clock: &dyn Clock, timeout_s: f64, mut predicate: F) -> bool
 where
     F: FnMut() -> bool,
 {
@@ -325,18 +246,9 @@ where
     true
 }
 
-fn maybe_delay(rt: &RootRuntime) {
+pub(crate) fn maybe_delay(rt: &RootRuntime) {
     if !rt.op_delay.is_zero() {
         rt.clock.sleep(rt.op_delay);
-    }
-}
-
-pub fn get_health(rt: &RootRuntime) -> RootHealthReply {
-    RootHealthReply {
-        ok: true,
-        node: rt.config.node.clone(),
-        root_pid: rt.root_pid,
-        root_sha: rt.root_sha.clone(),
     }
 }
 
@@ -469,7 +381,7 @@ fn evaluate_host_state(
     (true, said)
 }
 
-fn drain_host_if_running(
+pub(crate) fn drain_host_if_running(
     rt: &RootRuntime,
     service: &ServiceRef,
     timeout_s: f64,
@@ -604,7 +516,7 @@ pub fn stop_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifecy
     }
 }
 
-fn require_release_serving(
+pub(crate) fn require_release_serving(
     rt: &RootRuntime,
     service: &ServiceRef,
     expected_sha: &str,
@@ -623,7 +535,10 @@ fn require_release_serving(
     Ok(health)
 }
 
-fn maybe_switch_harness_current(config: &RootConfig, commit_sha: &str) -> Result<(), String> {
+pub(crate) fn maybe_switch_harness_current(
+    config: &RootConfig,
+    commit_sha: &str,
+) -> Result<(), String> {
     if config.meiva_harness_executable.is_none() {
         return Ok(());
     }
@@ -634,6 +549,108 @@ fn maybe_switch_harness_current(config: &RootConfig, commit_sha: &str) -> Result
             .map_err(|err| format!("failed switching harness current symlink: {err}"))?;
     }
     Ok(())
+}
+
+fn start_beside_and_bridges(
+    rt: &RootRuntime,
+    installed: &InstalledServices,
+    release: &Path,
+    req: &RootLifecycleRequest,
+    started: &mut Vec<String>,
+    degraded: &mut Vec<String>,
+    timings: &mut Map<String, Value>,
+) -> SystemTime {
+    let release_name = release
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let t_beside = rt.clock.monotonic_s();
+    let mut beside_services: Vec<&InstalledService> = installed
+        .services
+        .iter()
+        .filter(|s| s.kind != "host" && s.kind != "web")
+        .collect();
+    beside_services.extend(installed.services.iter().filter(|s| s.kind == "web"));
+    for one in beside_services {
+        if rt.supervisor.status(&one.service).state != ServiceState::Running {
+            if let Err(err) = rt.supervisor.start(&one.service, Some(&one.path)) {
+                degraded.push(format!("{}: {err}", one.kind));
+                continue;
+            }
+        }
+        started.push(one.service.label.clone());
+    }
+
+    let found_bridges = if req.include_bridges {
+        discover_bridges(&rt.config.agents_dir)
+    } else {
+        Default::default()
+    };
+    if !found_bridges.units.is_empty() {
+        let t_bridges = rt.clock.monotonic_s();
+        for bridge in &found_bridges.units {
+            let ref_svc = ServiceRef {
+                label: bridge.label.clone(),
+                uid: rt.uid,
+            };
+            if let Err(err) = rt.supervisor.start(&ref_svc, Some(&bridge.plist_path)) {
+                degraded.push(format!("{}: {err}", bridge.label));
+                continue;
+            }
+            started.push(bridge.label.clone());
+        }
+        timings.insert(
+            "bridges_s".to_owned(),
+            Value::from(elapsed_seconds(t_bridges, rt.clock.monotonic_s())),
+        );
+    }
+
+    let settled = wait_until(rt.clock.as_ref(), req.web_health_timeout_s, || {
+        let web_ok = installed
+            .services
+            .iter()
+            .filter(|s| s.kind == "web")
+            .all(|s| {
+                let port = s.web_port.unwrap_or(rt.config.web_port);
+                web_serves_release(rt, &s.service, port, release)
+            });
+        let beside_ok = installed
+            .services
+            .iter()
+            .filter(|s| s.kind != "host" && s.kind != "web")
+            .all(|s| rt.supervisor.status(&s.service).state == ServiceState::Running);
+        let bridges_ok = found_bridges.units.iter().all(|b| {
+            rt.supervisor
+                .status(&ServiceRef {
+                    label: b.label.clone(),
+                    uid: rt.uid,
+                })
+                .state
+                == ServiceState::Running
+        });
+        web_ok && beside_ok && bridges_ok
+    });
+    if !settled {
+        for one in &installed.services {
+            if one.kind == "web" {
+                let port = one.web_port.unwrap_or(rt.config.web_port);
+                if !web_serves_release(rt, &one.service, port, release) {
+                    degraded.push(format!(
+                        "web: it does not serve /login from {release_name} on port {port}"
+                    ));
+                }
+            } else if one.kind != "host"
+                && rt.supervisor.status(&one.service).state != ServiceState::Running
+            {
+                degraded.push(format!("{}: it is not running", one.kind));
+            }
+        }
+    }
+    degraded.extend(found_bridges.unreadable);
+    timings.insert(
+        "start_beside_s".to_owned(),
+        Value::from(elapsed_seconds(t_beside, rt.clock.monotonic_s())),
+    );
+    rt.clock.now_utc()
 }
 
 pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifecycleReply {
@@ -681,94 +698,15 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
         );
         started.push(host_unit.service.label.clone());
 
-        let t_beside = rt.clock.monotonic_s();
-        let mut beside_services: Vec<&InstalledService> = installed
-            .services
-            .iter()
-            .filter(|s| s.kind != "host" && s.kind != "web")
-            .collect();
-        beside_services.extend(installed.services.iter().filter(|s| s.kind == "web"));
-        for one in beside_services {
-            if rt.supervisor.status(&one.service).state != ServiceState::Running {
-                if let Err(err) = rt.supervisor.start(&one.service, Some(&one.path)) {
-                    degraded.push(format!("{}: {err}", one.kind));
-                    continue;
-                }
-            }
-            started.push(one.service.label.clone());
-        }
-
-        let found_bridges = if req.include_bridges {
-            discover_bridges(&rt.config.agents_dir)
-        } else {
-            Default::default()
-        };
-        if !found_bridges.units.is_empty() {
-            let t_bridges = rt.clock.monotonic_s();
-            for bridge in &found_bridges.units {
-                let ref_svc = ServiceRef {
-                    label: bridge.label.clone(),
-                    uid: rt.uid,
-                };
-                if let Err(err) = rt.supervisor.start(&ref_svc, Some(&bridge.plist_path)) {
-                    degraded.push(format!("{}: {err}", bridge.label));
-                    continue;
-                }
-                started.push(bridge.label.clone());
-            }
-            timings.insert(
-                "bridges_s".to_owned(),
-                Value::from(elapsed_seconds(t_bridges, rt.clock.monotonic_s())),
-            );
-        }
-
-        let settled = wait_until(rt.clock.as_ref(), req.web_health_timeout_s, || {
-            let web_ok = installed
-                .services
-                .iter()
-                .filter(|s| s.kind == "web")
-                .all(|s| {
-                    let port = s.web_port.unwrap_or(rt.config.web_port);
-                    web_serves_release(rt, &s.service, port, &release)
-                });
-            let beside_ok = installed
-                .services
-                .iter()
-                .filter(|s| s.kind != "host" && s.kind != "web")
-                .all(|s| rt.supervisor.status(&s.service).state == ServiceState::Running);
-            let bridges_ok = found_bridges.units.iter().all(|b| {
-                rt.supervisor
-                    .status(&ServiceRef {
-                        label: b.label.clone(),
-                        uid: rt.uid,
-                    })
-                    .state
-                    == ServiceState::Running
-            });
-            web_ok && beside_ok && bridges_ok
-        });
-        if !settled {
-            for one in &installed.services {
-                if one.kind == "web" {
-                    let port = one.web_port.unwrap_or(rt.config.web_port);
-                    if !web_serves_release(rt, &one.service, port, &release) {
-                        degraded.push(format!(
-                            "web: it does not serve /login from {release_name} on port {port}"
-                        ));
-                    }
-                } else if one.kind != "host"
-                    && rt.supervisor.status(&one.service).state != ServiceState::Running
-                {
-                    degraded.push(format!("{}: it is not running", one.kind));
-                }
-            }
-        }
-        let wall_services_ready = rt.clock.now_utc();
-        timings.insert(
-            "start_beside_s".to_owned(),
-            Value::from(elapsed_seconds(t_beside, rt.clock.monotonic_s())),
+        let wall_services_ready = start_beside_and_bridges(
+            rt,
+            &installed,
+            &release,
+            req,
+            &mut started,
+            &mut degraded,
+            &mut timings,
         );
-        degraded.extend(found_bridges.unreadable);
         degraded.extend(serving.services_down());
         degraded.extend(serving.agents_left_out());
         timings.insert(
@@ -822,7 +760,7 @@ pub fn stage_release(
     let valid_id = validate_release_id(release_id).map_err(StageError::BadRequest)?;
     let valid_sha = validate_git_sha(sha).map_err(StageError::BadRequest)?;
     let layout = HostLayout::new(rt.config.host_home.clone());
-    let target_release = crate::fs_ops::resolve_path(&layout.releases_dir().join(&valid_id));
+    let target_release = resolve_path(&layout.releases_dir().join(&valid_id));
     for link in [layout.current_link(), layout.previous_link()] {
         if let Some(selected) = read_symlink_target(&link) {
             if selected == target_release {
@@ -902,486 +840,4 @@ pub fn stage_release(
         staged_bridges,
         error: None,
     })
-}
-
-pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActivateReply {
-    maybe_delay(rt);
-    let layout = HostLayout::new(rt.config.host_home.clone());
-    let release_id = req.release_id.clone();
-    let mut restarted_services = Vec::new();
-    let mut restarted_bridges = Vec::new();
-    let mut degraded = Vec::new();
-    let mut failed_service: Option<&str> = None;
-    let mut host_state = "untouched";
-
-    let status_path = layout.deploy_runs_dir().join(format!("{release_id}.json"));
-    let _lock = match FileLock::acquire_exclusive(&layout.activation_lock()) {
-        Ok(lock) => lock,
-        Err(err) => {
-            return RootActivateReply {
-                node: rt.config.node.clone(),
-                ok: false,
-                release_id,
-                current_release: link_name(&layout.current_link()),
-                previous_release: link_name(&layout.previous_link()),
-                restarted_services,
-                restarted_bridges,
-                degraded: Vec::new(),
-                error: Some(format!("failed acquiring activation lock: {err}")),
-            };
-        }
-    };
-
-    let t_act_start = rt.clock.monotonic_s();
-    let wall_act_start = rt.clock.now_utc();
-    let last_stop = read_last_stop(&layout);
-    let mut timings = Map::new();
-    let mut quiesce_info: Option<Map<String, Value>> = None;
-    let mut was_stopped_before = false;
-    let mut t_quiesce_start: Option<f64> = None;
-    let mut t_stop_start: Option<f64> = None;
-    let mut t_host_ready: Option<f64> = None;
-    let mut t_services_ready: Option<f64> = None;
-    let mut wall_host_ready: Option<SystemTime> = None;
-    let mut wall_services_ready: Option<SystemTime> = None;
-
-    let preflight: Result<(PathBuf, String), String> = (|| {
-        let valid_id = validate_release_id(&release_id)?;
-        let release_dir = layout.releases_dir().join(&valid_id);
-        if !release_dir.is_dir() {
-            return Err(format!(
-                "Staged release not found: {}",
-                release_dir.display()
-            ));
-        }
-        let record = read_release_record(&release_dir)?
-            .ok_or_else(|| format!("Staged release missing .meiva-release.json: {valid_id}"))?;
-        Ok((release_dir, record.commit))
-    })();
-
-    let (release_dir, commit_sha) = match preflight {
-        Ok(pair) => pair,
-        Err(err) => {
-            return RootActivateReply {
-                node: rt.config.node.clone(),
-                ok: false,
-                release_id,
-                current_release: link_name(&layout.current_link()),
-                previous_release: link_name(&layout.previous_link()),
-                restarted_services,
-                restarted_bridges,
-                degraded: Vec::new(),
-                error: Some(err),
-            };
-        }
-    };
-
-    let base_extra = base_status_extra(&status_path, &commit_sha);
-    let cur_before = read_symlink_target(&layout.current_link()).map(|p| p.display().to_string());
-    let prev_before = read_symlink_target(&layout.previous_link()).map(|p| p.display().to_string());
-    write_deploy_status(
-        &status_path,
-        &DeployStatusRecord {
-            release_id: &release_id,
-            status: "activating",
-            current_target: cur_before.as_deref(),
-            previous_target: prev_before.as_deref(),
-            message: &format!("Activating release {release_id}"),
-            degraded: &[],
-            now: wall_act_start,
-        },
-        &base_extra,
-    );
-
-    let act_result: Result<(), String> = (|| {
-        let installed = find_installed(&rt.config.agents_dir, &rt.config.host_home, rt.uid);
-        let hosts: Vec<&InstalledService> = installed.hosts().collect();
-        let running_hosts: Vec<&InstalledService> = hosts
-            .iter()
-            .copied()
-            .filter(|h| rt.supervisor.status(&h.service).state == ServiceState::Running)
-            .collect();
-        was_stopped_before = running_hosts.is_empty();
-
-        if req.force {
-            let mut q = Map::new();
-            q.insert("forced".to_owned(), Value::from(true));
-            q.insert("drained".to_owned(), Value::Null);
-            q.insert("remaining_turns".to_owned(), Value::Null);
-            quiesce_info = Some(q);
-        } else if !running_hosts.is_empty() && req.drain_timeout_s > 0.0 {
-            let t_q = rt.clock.monotonic_s();
-            t_quiesce_start = Some(t_q);
-            let mut drained_all = true;
-            let mut total_remaining = 0u64;
-            for h in &running_hosts {
-                host_state = "asked to stop";
-                let outcome = drain_host_if_running(rt, &h.service, req.drain_timeout_s)?;
-                if !outcome.quiesced {
-                    return Err(format!(
-                        "{} runs but does not answer; a forced update does not ask",
-                        h.service.label
-                    ));
-                }
-                drained_all &= outcome.drained.unwrap_or(false);
-                total_remaining += outcome.remaining_turns.unwrap_or(0);
-            }
-            timings.insert(
-                "quiesce_s".to_owned(),
-                Value::from(elapsed_seconds(t_q, rt.clock.monotonic_s())),
-            );
-            let mut q = Map::new();
-            q.insert("forced".to_owned(), Value::from(false));
-            q.insert("drained".to_owned(), Value::from(drained_all));
-            q.insert("remaining_turns".to_owned(), Value::from(total_remaining));
-            quiesce_info = Some(q);
-        }
-
-        let t_stop = rt.clock.monotonic_s();
-        t_stop_start = Some(t_stop);
-        for h in &hosts {
-            host_state = "asked to stop";
-            rt.supervisor.stop(&h.service)?;
-        }
-        timings.insert(
-            "stop_host_s".to_owned(),
-            Value::from(elapsed_seconds(t_stop, rt.clock.monotonic_s())),
-        );
-        host_state = "stopped";
-
-        let t_switch = rt.clock.monotonic_s();
-        let prior = read_symlink_target(&layout.current_link());
-        let resolved_new = crate::fs_ops::resolve_path(&release_dir);
-        if let Some(prev_target) = prior {
-            if prev_target != resolved_new {
-                atomic_symlink(&layout.previous_link(), &prev_target)
-                    .map_err(|err| format!("failed swapping previous symlink: {err}"))?;
-            }
-        }
-        maybe_switch_harness_current(&rt.config, &commit_sha)?;
-        atomic_symlink(&layout.current_link(), &release_dir)
-            .map_err(|err| format!("failed swapping current symlink: {err}"))?;
-        timings.insert(
-            "switch_release_s".to_owned(),
-            Value::from(elapsed_seconds(t_switch, rt.clock.monotonic_s())),
-        );
-
-        let t_start_host = rt.clock.monotonic_s();
-        let host_svc = match hosts.first() {
-            Some(one) => one.service.clone(),
-            None => ServiceRef {
-                label: rt.config.host_label.clone(),
-                uid: rt.uid,
-            },
-        };
-        if let Some(host_unit) = hosts.first() {
-            let content = fs::read(&host_unit.path).map_err(|err| err.to_string())?;
-            let _ = rt.supervisor.reload(&UnitSpec {
-                service: host_svc.clone(),
-                path: host_unit.path.clone(),
-                content,
-                mode: 0o600,
-            })?;
-        } else {
-            rt.supervisor.start(&host_svc, None)?;
-        }
-        restarted_services.push("host".to_owned());
-        host_state = "started";
-
-        let healthy = wait_until(rt.clock.as_ref(), req.health_timeout_s, || {
-            answering_host(rt, &host_svc)
-                .is_some_and(|(_, h)| h.sha.as_deref() == Some(commit_sha.as_str()))
-        });
-        if !healthy {
-            failed_service = Some("host");
-            return Err("host health probe failed".to_owned());
-        }
-        let serving = require_release_serving(rt, &host_svc, &commit_sha)?;
-        if serving.no_agent_database_opens {
-            failed_service = Some("host");
-            return Err(format!(
-                "this release opens the database of no Agent here: {}",
-                serving.agents_left_out().join("; ")
-            ));
-        }
-        let host_ready_m = rt.clock.monotonic_s();
-        t_host_ready = Some(host_ready_m);
-        wall_host_ready = Some(rt.clock.now_utc());
-        timings.insert(
-            "start_host_s".to_owned(),
-            Value::from(elapsed_seconds(t_start_host, host_ready_m)),
-        );
-
-        let t_beside = rt.clock.monotonic_s();
-        for one in &installed.services {
-            if one.kind == "host" {
-                continue;
-            }
-            let Ok(content) = fs::read(&one.path) else {
-                degraded.push(format!("{}: could not read unit file", one.kind));
-                continue;
-            };
-            if let Err(err) = rt.supervisor.reload(&UnitSpec {
-                service: one.service.clone(),
-                path: one.path.clone(),
-                content,
-                mode: 0o600,
-            }) {
-                degraded.push(format!("{}: {err}", one.kind));
-                continue;
-            }
-            restarted_services.push(one.kind.clone());
-        }
-        let settled = wait_until(rt.clock.as_ref(), req.web_health_timeout_s, || {
-            installed.services.iter().all(|one| {
-                if one.kind == "host" {
-                    true
-                } else if one.kind == "web" {
-                    let port = one.web_port.unwrap_or(rt.config.web_port);
-                    web_serves_release(rt, &one.service, port, &release_dir)
-                } else {
-                    rt.supervisor.status(&one.service).state == ServiceState::Running
-                }
-            })
-        });
-        if !settled {
-            for one in &installed.services {
-                if one.kind == "web" {
-                    let port = one.web_port.unwrap_or(rt.config.web_port);
-                    if !web_serves_release(rt, &one.service, port, &release_dir) {
-                        degraded.push(format!(
-                            "web: it does not serve /login from {release_id} with HTTP 200"
-                        ));
-                    }
-                } else if one.kind != "host"
-                    && rt.supervisor.status(&one.service).state != ServiceState::Running
-                {
-                    degraded.push(format!("{}: it is not running after its restart", one.kind));
-                }
-            }
-        }
-        let services_ready_m = rt.clock.monotonic_s();
-        t_services_ready = Some(services_ready_m);
-        wall_services_ready = Some(rt.clock.now_utc());
-        timings.insert(
-            "start_beside_s".to_owned(),
-            Value::from(elapsed_seconds(t_beside, services_ready_m)),
-        );
-        degraded.extend(serving.services_down());
-        degraded.extend(serving.agents_left_out());
-
-        let found_bridges = if req.include_bridges {
-            discover_bridges(&rt.config.agents_dir)
-        } else {
-            Default::default()
-        };
-        degraded.extend(found_bridges.unreadable);
-        if !found_bridges.units.is_empty() {
-            let t_bridges = rt.clock.monotonic_s();
-            let py_bin = bridge_release_python(&rt.config.meiva_home, &release_id)?;
-            for bridge in &found_bridges.units {
-                if !py_bin.is_file() {
-                    degraded.push(format!(
-                        "{}: Staged bridge venv not found: {}",
-                        bridge.label,
-                        py_bin.display()
-                    ));
-                    continue;
-                }
-                let updated = match retarget_bridge_plist(bridge, &py_bin) {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        degraded.push(format!("{}: {err}", bridge.label));
-                        continue;
-                    }
-                };
-                let ref_svc = ServiceRef {
-                    label: bridge.label.clone(),
-                    uid: rt.uid,
-                };
-                if let Err(err) = rt.supervisor.reload(&UnitSpec {
-                    service: ref_svc,
-                    path: bridge.plist_path.clone(),
-                    content: updated,
-                    mode: bridge.mode,
-                }) {
-                    degraded.push(format!("{}: {err}", bridge.label));
-                    continue;
-                }
-                restarted_bridges.push(bridge.label.clone());
-            }
-            let _ = require_release_serving(rt, &host_svc, &commit_sha)?;
-            let t_bridges_end = rt.clock.monotonic_s();
-            let bridges_s = elapsed_seconds(t_bridges, t_bridges_end);
-            let total_s = elapsed_seconds(t_act_start, t_bridges_end);
-            timings.insert("bridges_s".to_owned(), Value::from(bridges_s));
-            timings.insert("total_s".to_owned(), Value::from(total_s));
-            record_bridge_activation_metrics(
-                &layout,
-                &release_id,
-                bridges_s,
-                total_s,
-                last_stop.as_ref(),
-                rt.clock.now_utc(),
-            );
-        }
-        Ok(())
-    })();
-
-    let total_s = elapsed_seconds(t_act_start, rt.clock.monotonic_s());
-    timings
-        .entry("total_s".to_owned())
-        .or_insert_with(|| Value::from(total_s));
-
-    let anchor = if was_stopped_before {
-        t_act_start
-    } else {
-        t_stop_start.unwrap_or(t_act_start)
-    };
-    let freeze_anchor = t_quiesce_start.unwrap_or(anchor);
-    let mut downtime = Map::new();
-    downtime.insert(
-        "was_stopped_before_activate".to_owned(),
-        Value::from(was_stopped_before),
-    );
-    if let Some(hr) = t_host_ready {
-        downtime.insert(
-            "host_downtime_s".to_owned(),
-            Value::from(elapsed_seconds(anchor, hr)),
-        );
-        downtime.insert(
-            "turn_freeze_s".to_owned(),
-            Value::from(elapsed_seconds(freeze_anchor, hr)),
-        );
-    }
-    if let Some(sr) = t_services_ready {
-        downtime.insert(
-            "service_downtime_s".to_owned(),
-            Value::from(elapsed_seconds(anchor, sr)),
-        );
-    }
-    if let Some(prev) = last_stop.as_ref() {
-        for (k, v) in build_cross_step_downtime(
-            prev,
-            wall_host_ready,
-            wall_services_ready,
-            Some(wall_act_start),
-        ) {
-            downtime.insert(k, v);
-        }
-    }
-
-    let mut extra = base_extra;
-    extra.insert("timings".to_owned(), Value::Object(timings));
-    extra.insert("downtime".to_owned(), Value::Object(downtime));
-    if let Some(q) = quiesce_info {
-        extra.insert("quiesce".to_owned(), Value::Object(q));
-    }
-    extra.insert(
-        "restarted_services".to_owned(),
-        Value::Array(
-            restarted_services
-                .iter()
-                .map(|s| Value::from(s.as_str()))
-                .collect(),
-        ),
-    );
-    extra.insert("prune_pending".to_owned(), Value::from(false));
-
-    let cur_after = read_symlink_target(&layout.current_link()).map(|p| p.display().to_string());
-    let prev_after = read_symlink_target(&layout.previous_link()).map(|p| p.display().to_string());
-    let now = rt.clock.now_utc();
-
-    match act_result {
-        Ok(()) => {
-            extra.insert("ok".to_owned(), Value::from(true));
-            let msg = if degraded.is_empty() {
-                format!("Activated release {release_id}")
-            } else {
-                format!(
-                    "Activated release {release_id}; degraded: {}",
-                    degraded.join("; ")
-                )
-            };
-            write_deploy_status(
-                &status_path,
-                &DeployStatusRecord {
-                    release_id: &release_id,
-                    status: "active",
-                    current_target: cur_after.as_deref(),
-                    previous_target: prev_after.as_deref(),
-                    message: &msg,
-                    degraded: &degraded,
-                    now,
-                },
-                &extra,
-            );
-            clear_last_stop(&layout);
-            RootActivateReply {
-                node: rt.config.node.clone(),
-                ok: true,
-                release_id,
-                current_release: link_name(&layout.current_link()),
-                previous_release: link_name(&layout.previous_link()),
-                restarted_services,
-                restarted_bridges,
-                degraded,
-                error: None,
-            }
-        }
-        Err(err) => {
-            extra.insert("ok".to_owned(), Value::from(false));
-            extra.insert(
-                "failed_service".to_owned(),
-                match failed_service {
-                    Some(s) => Value::from(s),
-                    None => Value::Null,
-                },
-            );
-            extra.insert("host_state".to_owned(), Value::from(host_state));
-            let msg = format!("{err}. host_state={host_state}");
-            write_deploy_status(
-                &status_path,
-                &DeployStatusRecord {
-                    release_id: &release_id,
-                    status: "failed",
-                    current_target: cur_after.as_deref(),
-                    previous_target: prev_after.as_deref(),
-                    message: &msg,
-                    degraded: &[],
-                    now,
-                },
-                &extra,
-            );
-            RootActivateReply {
-                node: rt.config.node.clone(),
-                ok: false,
-                release_id,
-                current_release: link_name(&layout.current_link()),
-                previous_release: link_name(&layout.previous_link()),
-                restarted_services,
-                restarted_bridges,
-                degraded: Vec::new(),
-                error: Some(err),
-            }
-        }
-    }
-}
-
-/// Atomically roll back to the `previous` release symlink via `activate_release`.
-///
-/// Proposed addition to `base/api_contracts/host/root.py` at cutover.
-pub fn rollback_release(
-    rt: &RootRuntime,
-    req: RootRollbackRequest,
-) -> Result<RootActivateReply, String> {
-    let layout = HostLayout::new(rt.config.host_home.clone());
-    let prev = read_symlink_target(&layout.previous_link())
-        .ok_or_else(|| "no previous release is available for rollback".to_owned())?;
-    let prev_id = prev
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .ok_or_else(|| "previous release symlink has no name".to_owned())?;
-    let valid_id = validate_release_id(&prev_id)?;
-    Ok(activate_release(rt, &req.into_activate_request(valid_id)))
 }
