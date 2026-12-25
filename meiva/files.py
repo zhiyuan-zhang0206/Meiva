@@ -18,6 +18,7 @@ import glob as _glob
 import os
 import stat
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TypeGuard
@@ -95,6 +96,10 @@ def _is_object_dict(val: object) -> TypeGuard[dict[str, object]]:
     return isinstance(val, dict)
 
 
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
 def _cwd_get() -> Path:
     """Return the current agent logical working directory as a `Path`."""
     if not process_context.in_exec_turn():
@@ -105,10 +110,12 @@ def _cwd_get() -> Path:
         if cwd_entry:
             return Path(str(cwd_entry))
     slot = process_context.get_state()
-    cwd_val = getattr(slot, "cwd", None)
-    if not cwd_val:
-        return Path(default_cwd())
-    return Path(cwd_val)
+    cwd_val = _object_of(getattr, slot, "cwd", None)
+    if isinstance(cwd_val, str) and cwd_val:
+        return Path(cwd_val)
+    if isinstance(cwd_val, Path):
+        return cwd_val
+    return Path(default_cwd())
 
 
 def _cwd_set(path: str | Path) -> None:

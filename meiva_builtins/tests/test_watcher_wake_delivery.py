@@ -10,10 +10,10 @@ from __future__ import annotations
 import ast
 import importlib.util
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 from uuid import UUID
 
 import pytest
@@ -53,14 +53,62 @@ def _load(name: str, path: Path) -> ModuleType:
     return module
 
 
-watch_idle = _load(
-    "watch_idle_under_test",
-    _REPO / "meiva_builtins/skills/coordination/meiva-goal/scripts/watch_idle.py",
-)
-gather_files = _load(
-    "gather_files_under_test",
-    _DYNAMIC_WORKFLOW_REFERENCES / "gather_files.py",
-)
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
+def _attr(module: ModuleType, name: str) -> object:
+    return _object_of(getattr, module, name)
+
+
+def _callable_attr(module: ModuleType, name: str) -> Callable[..., object]:
+    value = _attr(module, name)
+    assert callable(value), f"{module.__name__}.{name} must be callable"
+    return value
+
+
+def _str_attr(module: ModuleType, name: str) -> str:
+    value = _attr(module, name)
+    assert isinstance(value, str), f"{module.__name__}.{name} must be str"
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class _WatchIdleModule:
+    notify: Callable[[int | str], object]
+    wake_operation_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class _GatherFilesModule:
+    checkpoint: Callable[[str, tuple[str, ...], str, int, int | str], object]
+    watch: Callable[[object, float], object]
+
+
+def _load_watch_idle() -> _WatchIdleModule:
+    module = _load(
+        "watch_idle_under_test",
+        _REPO / "meiva_builtins/skills/coordination/meiva-goal/scripts/watch_idle.py",
+    )
+    return _WatchIdleModule(
+        notify=_callable_attr(module, "_notify"),
+        wake_operation_key=_str_attr(module, "WAKE_OPERATION_KEY"),
+    )
+
+
+def _load_gather_files() -> _GatherFilesModule:
+    module = _load(
+        "gather_files_under_test",
+        _DYNAMIC_WORKFLOW_REFERENCES / "gather_files.py",
+    )
+    return _GatherFilesModule(
+        checkpoint=_callable_attr(module, "Checkpoint"),
+        watch=_callable_attr(module, "watch"),
+    )
+
+
+watch_idle = _load_watch_idle()
+gather_files = _load_gather_files()
 
 
 @pytest.fixture
@@ -108,10 +156,10 @@ def _one_send_to_the_launcher(host: HostSDKStub, target: int | UUID) -> SendToAg
 
 def test_watch_idle_sends_the_reminder_once(launcher: HostSDKStub) -> None:
     """The idle reminder reaches the launching agent with one keyed send."""
-    watch_idle._notify(7)
+    _ = watch_idle.notify(7)
 
     sent = _one_send_to_the_launcher(launcher, _LAUNCHER_UUID)
-    assert sent.operation_key == watch_idle.WAKE_OPERATION_KEY
+    assert sent.operation_key == watch_idle.wake_operation_key
     assert "target agent 7 idled" in sent.content
 
 
@@ -121,7 +169,7 @@ def test_watch_idle_failed_send_exits_2_without_a_retry_window(
     refusing_launcher: HostSDKStub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        watch_idle._notify(7)
+        _ = watch_idle.notify(7)
 
     assert excinfo.value.code == 2
     _ = _one_send_to_the_launcher(refusing_launcher, _LAUNCHER_UUID)
@@ -132,17 +180,17 @@ def test_watch_idle_failed_send_exits_2_without_a_retry_window(
 
 # meiva:note
 # A checkpoint over a tmp handoff dir with both files landed.
-def _checkpoint(tmp_path: Path) -> Any:
-    (tmp_path / "a.json").write_text("{}")
-    (tmp_path / "b.json").write_text("{}")
-    return gather_files.Checkpoint(str(tmp_path), ("a.json", "b.json"), "", 0, _LAUNCHER)
+def _checkpoint(tmp_path: Path) -> object:
+    _ = (tmp_path / "a.json").write_text("{}")
+    _ = (tmp_path / "b.json").write_text("{}")
+    return gather_files.checkpoint(str(tmp_path), ("a.json", "b.json"), "", 0, _LAUNCHER)
 
 
 def test_gather_files_failed_send_exits_2_without_a_retry_window(
     refusing_launcher: HostSDKStub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        gather_files.watch(_checkpoint(tmp_path), 0)
+        _ = gather_files.watch(_checkpoint(tmp_path), 0)
 
     assert excinfo.value.code == 2
     _ = _one_send_to_the_launcher(refusing_launcher, _LAUNCHER)
@@ -156,7 +204,7 @@ def test_gather_files_failed_send_exits_2_without_a_retry_window(
 # --------------------------------------------------------------------------- #
 
 
-def _exec_prefix_through(path: Path, target: str, namespace: dict[str, Any]) -> None:
+def _exec_prefix_through(path: Path, target: str, namespace: dict[str, object]) -> None:
     """Exec `path`'s top-level statements up to and including its first
     `target = ...` assignment, then stop.
 
@@ -203,7 +251,7 @@ def test_lite_script_handoff_dir_uses_workspace_dir(
     filename = "codebase_sweep_lite.py"
     """Importing a lite script only defines functions at module top level
     (unlike the full orchestrators below), so a full exec is safe here."""
-    namespace: dict[str, Any] = {"__name__": f"{filename}_under_test"}
+    namespace: dict[str, object] = {"__name__": f"{filename}_under_test"}
     exec(
         compile(
             (_DYNAMIC_WORKFLOW_SCRIPTS / filename).read_text(encoding="utf-8"), filename, "exec"
@@ -214,7 +262,7 @@ def test_lite_script_handoff_dir_uses_workspace_dir(
 
 
 def test_orchestrator_template_handoff_dir_uses_workspace_dir(agent_home: UUID) -> None:
-    namespace: dict[str, Any] = {"__name__": "orchestrator_template_under_test"}
+    namespace: dict[str, object] = {"__name__": "orchestrator_template_under_test"}
     _exec_prefix_through(
         _DYNAMIC_WORKFLOW_REFERENCES / "orchestrator_template.py", "handoff", namespace
     )

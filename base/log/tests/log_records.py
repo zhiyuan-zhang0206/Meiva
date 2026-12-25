@@ -1,6 +1,6 @@
 """Capture loguru output in tests (pytest's `caplog` only sees stdlib logging)."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, TypeGuard
 
 import pytest
@@ -8,10 +8,22 @@ import pytest
 __all__ = ["LogRecords", "loguru_records"]
 
 
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
+def _as_object_records(records: Sequence[Mapping[str, object]]) -> Sequence[Mapping[str, object]]:
+    return records
+
+
 # meiva:note
 # A record's `extra`: loguru keys it by the keyword names of the log call.
 def _is_extra(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict)
+
+
+def _level_name(level: object) -> object:
+    return _object_of(getattr, level, "name", None)
 
 
 class LogRecords(list[dict[str, Any]]):
@@ -24,7 +36,13 @@ class LogRecords(list[dict[str, Any]]):
 
     def messages(self, level: str | None = None) -> list[str]:
         """The formatted message of every record, optionally only those of one level name."""
-        return [r["message"] for r in self if level is None or r["level"].name == level]
+        found: list[str] = []
+        for record in _as_object_records(self):
+            if level is not None and _level_name(record.get("level")) != level:
+                continue
+            message = record["message"]
+            found.append(message if isinstance(message, str) else str(message))
+        return found
 
     # meiva:note
     # The `extra` mapping of every record, optionally only those logged with `event=<event>`,
@@ -33,11 +51,11 @@ class LogRecords(list[dict[str, Any]]):
         self, *, event: str | None = None, level: str | None = None, message: str | None = None
     ) -> list[dict[str, object]]:
         found: list[dict[str, object]] = []
-        for record in self:
+        for record in _as_object_records(self):
             extra = record.get("extra")
             if not _is_extra(extra):
                 continue
-            level_name = getattr(record.get("level"), "name", None)
+            level_name = _level_name(record.get("level"))
             if (
                 (level is None or level_name == level)
                 and (event is None or extra.get("event") == event)
@@ -48,7 +66,12 @@ class LogRecords(list[dict[str, Any]]):
 
     def events(self, name: str) -> list[dict[str, Any]]:
         """The records logged with `event=<name>` (the structured-event convention)."""
-        return [r for r in self if r["extra"].get("event") == name]
+        matched_indices = [
+            index
+            for index, viewed in enumerate(_as_object_records(self))
+            if _is_extra(extra := viewed.get("extra")) and extra.get("event") == name
+        ]
+        return [self[index] for index in matched_indices]
 
 
 @pytest.fixture

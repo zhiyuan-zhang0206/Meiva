@@ -41,6 +41,10 @@ def snapshot_clients() -> ClientSet:
     return default_clients()
 
 
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
 def pin_agent(
     agent_id: int | None,
     *,
@@ -52,7 +56,8 @@ def pin_agent(
     harness: Harness = Harness.MEIVA,
     meiva_home: Path | None = None,
 ) -> None:
-    bound = getattr(meiva, "context", None)
+    raw_bound = _object_of(getattr, meiva, "context", None)
+    bound = raw_bound if isinstance(raw_bound, MeivaContext) else None
     process_context.bind_context(
         MeivaContext(
             meiva_home=resolve_meiva_home() if meiva_home is None else meiva_home,

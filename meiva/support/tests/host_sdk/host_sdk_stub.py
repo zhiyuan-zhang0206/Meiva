@@ -40,7 +40,7 @@ def _serve(
 ) -> None:
     while not stop.is_set():
         try:
-            conn, _ = server.accept()
+            conn = server.accept()[0]
         except TimeoutError:
             continue
         except OSError:

@@ -33,10 +33,7 @@ _EMPTY_PARTS_MARKER = "converted to no Gemini parts"
 
 def _messages(loguru_records: LogRecords) -> list[str]:
     """Loguru messages captured by the `loguru_records` fixture."""
-    return [
-        str(record["message"])  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-        for record in loguru_records
-    ]
+    return loguru_records.messages()
 
 
 def _convert(ai_message: AIMessage) -> None:

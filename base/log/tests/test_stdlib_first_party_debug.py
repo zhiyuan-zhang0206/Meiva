@@ -55,8 +55,7 @@ def test_first_party_controller_debug_reaches_loguru(loguru_records: LogRecords)
         "gateway not healthy, deferring respawn of %d agent(s)", 3
     )
     assert any(
-        r["level"].name == "DEBUG" and "deferring respawn of 3 agent(s)" in r["message"]  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-        for r in loguru_records
+        "deferring respawn of 3 agent(s)" in message for message in loguru_records.messages("DEBUG")
     )
 
 
