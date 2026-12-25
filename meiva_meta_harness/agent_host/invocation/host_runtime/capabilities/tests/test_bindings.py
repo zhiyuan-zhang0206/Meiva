@@ -49,7 +49,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings
     local_mcp_tools,
     mcp_tools,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedules.decisions import (
     ScheduleSpec,
     schedule_spec,
 )

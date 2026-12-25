@@ -105,23 +105,23 @@ state to the rows.
   callbacks.
 - `callers.py` holds the caller principals (`AgentCaller`,
   `ScheduleProcessCaller`, `DetachedShellCaller`, `ExternalCaller`,
-  `UserCaller`) and routing facts shared
-  by the table, routes and handlers.
+  `UserCaller`), routing facts, and MCP caller rule shape check and admission:
+  the operation table rejects a query model whose `caller` field disagrees
+  with its row's rule, and `mcp_tools` verifies any supplied or required
+  `caller` before dispatch.
 - `handlers.py` holds the transport adapters that shape one row's SDK socket or
   `/mcp` request into a service call and its strict wire result. `bindings.py`
   owns the row descriptions, principal rules and contracts that mount
   them.
-- `mcp_caller.py` holds the MCP caller rule shape check and admission: the
-  operation table rejects a query model whose `caller` field disagrees with its
-  row's rule, and `mcp_tools` verifies any supplied or required `caller` before
-  dispatch.
-- `decisions.py` (strict) decides which agent a new schedule targets, that it
+- `schedules/decisions.py` (strict) decides which agent a new schedule targets, that it
   runs on this host, and how a stored schedule row reads as a
   `meiva.schedules.Schedule`.
-- `schedule_rows.py` builds the row a new schedule is stored as (zone,
+- `schedules/schedule_rows.py` builds the row a new schedule is stored as (zone,
   trigger validation, first fire) and the wire dict a stored row is answered
   with. It touches the schedule engine's types, so it is not part of the
   strict decisions.
+- `schedules/operations.py` executes schedule CRUD and `send_from_schedule`
+  against `HostScheduleEngine` using the passed host handles.
 - `reads.py` (strict) shapes the memory hits a search answers with and walks the
   consecutive ancestors on this Host from the effective parents (the recorded
   birth parent, or the parent a nesting puts in force). A chain ends at the first

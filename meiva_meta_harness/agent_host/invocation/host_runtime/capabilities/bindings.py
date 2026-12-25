@@ -115,7 +115,7 @@ from meiva.support.host_sdk import (
 )
 from meiva_meta_harness.browser_http.external_mcp.protocol import McpTool, McpToolContext
 
-from .callers import AgentCaller, DetachedShellCaller, ScheduleProcessCaller
+from .callers import AgentCaller, DetachedShellCaller, ScheduleProcessCaller, admit_mcp_caller
 from .handlers import (
     ack_inbox_mcp,
     allocate_shell_sdk,
@@ -166,7 +166,6 @@ from .handlers import (
     spawn_agent_mcp,
     spawn_agent_sdk,
 )
-from .mcp_caller import admit_mcp_caller
 from .service import HostCapabilityService
 from .user.bindings import USER_BINDINGS
 from .user.table import (

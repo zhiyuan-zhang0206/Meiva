@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -26,13 +27,20 @@ from base.api_contracts.harness.values import (
     AttachedRunStatus,
     agent_liveness_from_attached,
 )
-from base.api_contracts.host.agent_roster import AgentDirectoryRow
-from base.api_contracts.host.peer_capability import SpawnAgentResult
+from base.api_contracts.host.agent_roster import AgentDirectoryRow, RosterAgent
+from base.api_contracts.host.peer_capability import (
+    InterruptAgentResult,
+    SpawnAgentQuery,
+    SpawnAgentResult,
+)
+from base.api_contracts.identity import try_parse_agent_alias
 from meiva.support.host_sdk import (
+    AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
     HostAgentCall,
     HostAgentResult,
+    InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
     SpawnAgent,
@@ -51,7 +59,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
     read_local_status,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    DirectoryUnavailableError,
     ReadPeerDirectory,
+    SilentHostsError,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_contracts import (
     HostStatusAck,
@@ -65,10 +75,360 @@ from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
     OperationKey,
+    PrincipalNotAuthorizedError,
 )
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
+from .callers import AgentCaller, ExternalCaller
+
 _log = logging.getLogger(__name__)
+
+
+class UnknownAgentError(LookupError):
+    """A target alias does not resolve to one agent of the cluster."""
+
+
+def agent_reference(value: int | str) -> int | UUID | None:
+    """The alias or UUID `value` spells, or None."""
+    alias = try_parse_agent_alias(value)
+    if alias is not None:
+        return alias
+    try:
+        return UUID(str(value))
+    except ValueError:
+        return None
+
+
+def _runs_here(peer: PeerAccess, agent: UUID) -> bool:
+    hosted = peer.writes.read_hosted((agent,)).get(agent)
+    return hosted is not None and hosted.active
+
+
+async def _require_still_named(
+    target: int | str | UUID,
+    known: UUID,
+    resolve_target: Callable[[int | str], UUID | None],
+) -> None:
+    """For a number this Host knows, whose Agent no Host has: it names nothing once this
+    Host forgot it too."""
+    if await asyncio.to_thread(resolve_target, str(known)) is None:
+        raise UnknownAgentError(f"Unknown agent: {target}")
+
+
+async def _find_in_directory(
+    target: int | str | UUID,
+    known: UUID | None,
+    reference: int | UUID,
+    peer: PeerAccess,
+    resolve_target: Callable[[int | str], UUID | None],
+) -> tuple[UUID, RosterAgent | None, tuple[str, ...]]:
+    directory = peer.directory
+    found = None
+    if directory is not None:
+        try:
+            found = await directory.find(known or reference)
+        except SilentHostsError as error:
+            if known is None:
+                raise
+            return known, None, error.hosts
+    if found is None:
+        if known is None:
+            raise UnknownAgentError(f"Unknown agent: {target}")
+        await _require_still_named(target, known, resolve_target)
+        return known, None, ()
+    return found.agent, found, ()
+
+
+async def find_agent(
+    target: int | str | UUID,
+    *,
+    peer: PeerAccess,
+    resolve_target: Callable[[int | str], UUID | None],
+) -> tuple[UUID, RosterAgent | None, tuple[str, ...]]:
+    """The Agent `target` names, the row of the peer that hosts it, and the silent peers.
+
+    Peers are asked only about an Agent this Host does not run. A number this Host knows
+    still names its Agent while that Agent's peer is unavailable.
+    """
+    value = str(target) if isinstance(target, UUID) else target
+    known = await asyncio.to_thread(resolve_target, value)
+    if known is not None and (not isinstance(value, int) and not value.isdecimal()):
+        return known, None, ()
+    if known is not None and await asyncio.to_thread(_runs_here, peer, known):
+        return known, None, ()
+    reference = agent_reference(value)
+    if reference is None:
+        raise UnknownAgentError(f"Unknown agent: {target}")
+    return await _find_in_directory(target, known, reference, peer, resolve_target)
+
+
+async def peer_details(
+    target: int | str | UUID,
+    *,
+    peer: PeerAccess,
+    resolve_target: Callable[[int | str], UUID | None],
+    local_node: str,
+    provider_roster: Mapping[UUID, Harness],
+    local_row: Callable[[UUID], AgentDirectoryRow],
+) -> tuple[UUID, AgentDirectoryRow, str]:
+    agent, found, unavailable = await find_agent(target, peer=peer, resolve_target=resolve_target)
+    if found is None:
+        if unavailable and agent not in provider_roster:
+            raise DirectoryUnavailableError(f"Unavailable hosts: {', '.join(unavailable)}")
+        return agent, await asyncio.to_thread(local_row, agent), local_node
+    return (
+        found.agent,
+        AgentDirectoryRow(uuid=str(found.agent), alias=found.alias, label=found.label),
+        found.node,
+    )
+
+
+async def message_target(
+    target: int | str | UUID,
+    *,
+    peer: PeerAccess,
+    resolve_target: Callable[[int | str], UUID | None],
+) -> tuple[UUID, AgentHome | None]:
+    """The Agent `target` names, and its Host when finding the Agent already found that."""
+    if isinstance(target, UUID):
+        return target, None
+    if isinstance(target, str):
+        with suppress(ValueError):
+            return UUID(target), None
+    agent, found, _ = await find_agent(target, peer=peer, resolve_target=resolve_target)
+    return agent, None if found is None else AgentHome(found.node)
+
+
+def _resolve_fork_spawner(caller: AgentCaller | ExternalCaller) -> UUID:
+    if isinstance(caller, AgentCaller):
+        return caller.agent
+    if caller.caller is None:
+        raise PermissionError("An external fork requires a verified caller")
+    return UUID(caller.caller)
+
+
+async def _forward_remote_fork(
+    peer: PeerAccess,
+    spawner: UUID,
+    source_host: str,
+    found: RosterAgent,
+    harness: Harness | None,
+    model: str | None,
+    forwarded: SpawnAgent,
+    caller: AgentCaller | ExternalCaller,
+) -> tuple[UUID, int | None, Harness, str, str]:
+    calls = peer.calls
+    if calls is None:
+        raise NotCurrentHostError("Remote fork requires peer agent calls on this host")
+    if isinstance(caller, AgentCaller):
+        child, alias = await calls.spawn_remote(spawner, source_host, forwarded)
+    else:
+        child, alias = await calls.spawn_remote_external(spawner, source_host, forwarded)
+    return child, alias, harness or Harness(found.harness), model or "inherited", source_host
+
+
+async def _fork_agent_request(
+    *,
+    peer: PeerAccess,
+    local_node: str,
+    resolve_target: Callable[[int | str], UUID | None],
+    fork_from: int | str | UUID,
+    label: str | None,
+    prompt: str | None,
+    machine: str | None,
+    harness: Harness | None,
+    model: str | None,
+    reasoning_effort: str | None,
+    display_to_user: bool,
+    caller: AgentCaller | ExternalCaller,
+) -> tuple[UUID, int | None, Harness, str, str]:
+    births = peer.births
+    if births is None:
+        raise PrincipalNotAuthorizedError("Managed birth is not configured on this host")
+    source_agent, found, _unavailable = await find_agent(
+        fork_from, peer=peer, resolve_target=resolve_target
+    )
+    source_host = local_node if found is None else found.node
+    if machine is not None:
+        requested_host = await asyncio.to_thread(births.resolve_host, machine)
+        if requested_host != source_host:
+            raise ValueError(
+                f"Fork must run on the source agent's host {source_host!r}, not {requested_host!r}"
+            )
+    spawner = _resolve_fork_spawner(caller)
+    if found is None:
+        fork_agent = peer.fork_agent
+        if fork_agent is None:
+            raise RuntimeError("Agent fork is not configured on this host")
+        child, alias, used_harness, used_model = await fork_agent(
+            source_agent=source_agent,
+            label=label,
+            prompt=prompt,
+            machine=source_host,
+            harness=harness,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            display_to_user=display_to_user,
+            parent=spawner,
+            prompt_kind=InboxKind.PEER,
+            prompt_principal=f"agent:{spawner}",
+        )
+        return child, alias, used_harness, used_model, local_node
+    if prompt is not None:
+        InboundRequest.require_content(prompt)
+    forwarded = SpawnAgent(
+        prompt=prompt,
+        label=label,
+        harness=harness,
+        model=model,
+        reasoning_effort=reasoning_effort,
+        machine=source_host,
+        display_to_user=display_to_user,
+        fork_from=source_agent,
+    )
+    return await _forward_remote_fork(
+        peer, spawner, source_host, found, harness, model, forwarded, caller
+    )
+
+
+async def spawn_peer_agent(
+    request: SpawnAgent | SpawnAgentQuery,
+    caller: AgentCaller | ExternalCaller,
+    *,
+    peer: PeerAccess,
+    local_node: str,
+    provider_roster: Mapping[UUID, Harness],
+    resolve_target: Callable[[int | str], UUID | None],
+) -> tuple[UUID, int | None] | SpawnAgentResult:
+    if isinstance(caller, AgentCaller):
+        if not isinstance(request, SpawnAgent):
+            raise TypeError(f"Agent spawn request is not SpawnAgent: {type(request).__name__}")
+        if request.fork_from is not None:
+            child, alias, _, _, _ = await _fork_agent_request(
+                peer=peer,
+                local_node=local_node,
+                resolve_target=resolve_target,
+                fork_from=request.fork_from,
+                label=request.label,
+                prompt=request.prompt,
+                machine=request.machine,
+                harness=request.harness,
+                model=request.model,
+                reasoning_effort=request.reasoning_effort,
+                display_to_user=request.display_to_user,
+                caller=caller,
+            )
+            return child, alias
+        births = peer.births
+        if births is None:
+            raise PrincipalNotAuthorizedError("Managed birth is not configured on this host")
+        target_host = await asyncio.to_thread(births.resolve_host, request.machine)
+        if target_host == local_node:
+            return await births.create_child(caller.agent, request)
+        calls = peer.calls
+        if calls is None:
+            raise NotCurrentHostError("Remote spawn requires peer agent calls on this host")
+
+        def authorize_local() -> SpawnAgent:
+            return births.authorize_remote_spawn(caller.agent, request)
+
+        admitted = await asyncio.to_thread(authorize_local)
+        return await calls.spawn_remote(caller.agent, target_host, admitted)
+    if not isinstance(request, SpawnAgentQuery):
+        raise TypeError(f"External spawn request is not SpawnAgentQuery: {type(request).__name__}")
+    if caller.caller is None:
+        raise PermissionError("An external spawn requires a verified caller")
+    if request.fork_from is not None:
+        child, alias, used_harness, used_model, host = await _fork_agent_request(
+            peer=peer,
+            local_node=local_node,
+            resolve_target=resolve_target,
+            fork_from=request.fork_from,
+            label=request.label,
+            prompt=request.prompt,
+            machine=request.machine,
+            harness=request.harness,
+            model=request.model,
+            reasoning_effort=request.reasoning_effort,
+            display_to_user=request.display_to_user,
+            caller=caller,
+        )
+        return SpawnAgentResult.model_validate(
+            {
+                "alias": alias,
+                "uuid": str(child),
+                "harness": used_harness,
+                "model": used_model,
+                "machine": host,
+            }
+        )
+    births = peer.births
+    if births is None:
+        raise RuntimeError("Agent spawning is not configured on this host")
+    return await spawn_external_agent(
+        births=births,
+        params=request.model_dump(mode="python", exclude={"caller"}),
+        spawner_uuid=UUID(caller.caller),
+        local_node=local_node,
+        provider_roster=provider_roster,
+        agent_calls=peer.calls,
+    )
+
+
+async def interrupt_peer_agent(
+    target: int | str | UUID,
+    caller: AgentCaller | ExternalCaller,
+    *,
+    message: str | None,
+    operation_key: str | None,
+    peer: PeerAccess,
+    local_node: str,
+    resolve_target: Callable[[int | str], UUID | None],
+    details: Callable[[int | str | UUID], Awaitable[tuple[UUID, AgentDirectoryRow, str]]],
+) -> bool | InterruptAgentResult:
+    if isinstance(caller, AgentCaller):
+        if isinstance(target, UUID):
+            resolved = target
+        elif isinstance(target, str):
+            try:
+                resolved = UUID(target)
+            except ValueError:
+                resolved = (await find_agent(target, peer=peer, resolve_target=resolve_target))[0]
+        else:
+            resolved = (await find_agent(target, peer=peer, resolve_target=resolve_target))[0]
+        calls = peer.calls
+        if calls is None:
+            raise NotCurrentHostError("Agent interruption requires peer agent calls")
+        if message is None:
+            raise ValueError("An agent interrupt requires a non-empty message")
+        result = await calls.call(
+            caller.agent,
+            resolved,
+            InterruptAgent(target=resolved, message=message, operation_key=operation_key),
+        )
+        if not isinstance(result, AgentInterruptResult):
+            raise TypeError("Agent interruption returned another result")
+        return result.interrupted
+    resolved, row, host = await details(target)
+    result = await interrupt_external_agent(
+        turns=peer.turns,
+        cluster_uuid=resolved,
+        host_node=host,
+        local_node=local_node,
+        allocate_op_key=lambda: spawn_op_key(peer.allocate_uuid, "ext-int"),
+        agent_calls=peer.calls,
+        message=message,
+        operation_key=operation_key,
+    )
+    return InterruptAgentResult.model_validate(
+        {
+            "uuid": row.uuid,
+            "alias": row.alias,
+            "label": row.label,
+            "interrupted": result.interrupted,
+            "inbox_id": result.inbox_id,
+        }
+    )
 
 
 class PeerCalls(Protocol):

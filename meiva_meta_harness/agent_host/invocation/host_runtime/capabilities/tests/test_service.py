@@ -17,7 +17,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import inbound_schedule
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
     ScheduleProcessCaller,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedules.decisions import (
     ScheduleSpec,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service import MemoryAccess

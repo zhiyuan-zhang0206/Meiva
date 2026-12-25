@@ -1,18 +1,17 @@
-exports = ["bindings.py", "callers.py", "directory.py", "handlers.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_engine.py", "sdk_routes.py", "self_capability.py", "service.py", "tests", "user"]
+exports = ["bindings.py", "callers.py", "directory.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_engine.py", "sdk_routes.py", "self_capability.py", "service.py", "tests", "user"]
 
 [uses]
-"bindings.py" = ["callers.py", "handlers.py", "mcp_caller.py", "service.py", "user"]
-"handlers.py" = ["callers.py", "decisions.py", "peer.py", "reads.py", "service.py"]
+"bindings.py" = ["callers.py", "handlers.py", "service.py", "user"]
+"handlers.py" = ["callers.py", "peer.py", "reads.py", "schedules", "service.py"]
 "lifecycle_capability.py" = ["callers.py"]
-"mcp_caller.py" = ["callers.py"]
-"schedule_rows.py" = ["decisions.py"]
+"peer.py" = ["callers.py"]
+"schedules" = ["callers.py"]
 "sdk_routes.py" = ["bindings.py", "callers.py", "service.py", "user"]
 "self_capability.py" = ["callers.py", "peer.py"]
-"service.py" = ["callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_rows.py", "self_capability.py", "user"]
-"tests" = ["bindings.py", "callers.py", "decisions.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_engine.py", "sdk_routes.py", "self_capability.py", "service.py", "user"]
-"user" = ["callers.py", "mcp_caller.py"]
+"service.py" = ["callers.py", "directory.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedules", "self_capability.py", "user"]
+"tests" = ["bindings.py", "callers.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_engine.py", "schedules", "sdk_routes.py", "self_capability.py", "service.py", "user"]
+"user" = ["callers.py"]
 
 [purity]
 "__init__.py" = "strict"
-"decisions.py" = "strict"
 "reads.py" = "strict"

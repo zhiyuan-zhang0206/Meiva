@@ -2,27 +2,20 @@
 # `HostCapabilityService`: the one owner of the host capabilities an agent reaches whichever
 # transport it speaks. An agent the host runs calls it through the Unix-socket SDK
 # (`HostSDKServer`, adapted by `sdk_routes.py`); an external agent calls it through its `/mcp`
-# tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, sends
-# schedule-process messages, reads peer status and last messages and lists hosts on demand, sends
-# messages, spawns workers and interrupts peers for both principals, searches the shared memory
-# pool through the memory-search sidecar, reads vault notes and answers the ancestor layers this Host holds. The decisions are `decisions.py` and `reads.py`; this shell reads the stores and runs the
-# effects with the handles a root passed in and `peer.py` holds the peer helpers and port.
+# tools (`HostExternalMcpBridge`). It delegates schedule operations to `schedules/`, memory search
+# and note reads to `memory.py`, peer resolution/effects to `peer.py`, and ancestor walks to
+# `reads.py`.
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass, field
+from contextlib import AbstractContextManager
 from datetime import datetime
-from pathlib import Path
 from sqlite3 import Connection
 from typing import overload
 from uuid import UUID
-
-import httpx
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AskBatch
@@ -64,39 +57,46 @@ from base.api_contracts.host.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
-from base.api_contracts.identity import try_parse_agent_alias
 from base.api_contracts.memory_search import MemoryContextBlock, MemorySearchPurpose
-from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
-from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
-from meiva_meta_harness.agent_host.invocation.composer.inherited_blocks import extract_inherit_body
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    DirectoryUnavailableError,
-    SilentHostsError,
-)
-from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
+from meiva.support.host_sdk import SpawnAgent
+from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine
 from meiva_meta_harness.agent_host.invocation.hosted.rows import RegisteredAgent, read_registered
-from meiva_meta_harness.domain.inbox.host_write import (
-    InboundRequest,
-    NotCurrentHostError,
-    OperationKey,
-    PrincipalNotAuthorizedError,
-)
+from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
 
 from ..config import AgentConfig
 from ..user_views.agent_label import ReadRosterFacts, RosterFacts
 from ..user_views.lineage import effective_parents
-from .callers import AgentCaller, CapabilityRouting, ExternalCaller, ScheduleProcessCaller
-from .decisions import ScheduleSpec, schedule_target
+from .callers import (
+    AgentCaller,
+    CapabilityRouting,
+    ScheduleProcessCaller,
+)
+from .callers import (
+    ExternalCaller as ExternalCaller,
+)
 from .directory import collect_agents_page
 from .lifecycle_capability import LifecycleAccess, LifecycleCapability, LifecycleOperations
-from .memory import DEFAULT_SEARCH_TIMEOUT_S, SemanticMemory, read_memory_note, search_memory
+from .memory import (
+    MemoryAccess as MemoryAccess,
+)
+from .memory import (
+    inherit_body,
+    read_memory_note,
+    search_memory_with_deadline,
+)
 from .peer import (
     HostSnapshot,
     PeerAccess,
-    interrupt_external_agent,
+    find_agent,
+    interrupt_peer_agent,
+    message_target,
+    peer_details,
     peer_row,
-    spawn_external_agent,
     spawn_op_key,
+    spawn_peer_agent,
+)
+from .peer import (
+    UnknownAgentError as UnknownAgentError,
 )
 from .peer import (
     list_machines_snapshot as host_inventory,
@@ -108,58 +108,14 @@ from .peer import (
     read_peer_message as read_cluster_last_message,
 )
 from .reads import local_ancestor_chain
-from .schedule_rows import new_schedule, schedule_wire
+from .schedules import operations as schedule_ops
+from .schedules.decisions import ScheduleSpec
 from .self_capability import SelfAccess, SelfCapability
 from .user.capability import (
     UserAccess,
     UserCapability,
     UserOperations,
 )
-
-_log = logging.getLogger(__name__)
-
-
-# meiva:note
-# The body of one ancestor's `memory/INHERIT.md`: frontmatter stripped, at most one character
-# over `max_body_chars` so the reader can see it was clipped; None when there is no file.
-def _inherit_body(path: Path, *, max_body_chars: int) -> str | None:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeDecodeError) as exc:
-        _log.warning("[standing-context] unreadable memory file %s: %s", path, exc)
-        return None
-    body = extract_inherit_body(text)
-    return body[: max_body_chars + 1] if body else None
-
-
-class UnknownAgentError(LookupError):
-    """A target alias does not resolve to one agent of the cluster."""
-
-
-# meiva:note
-# Where shared memory lives and how to reach the memory-search sidecar: the pool root, the
-# sidecar's text-search address, and the embedding-space target of semantic search.
-@dataclass(frozen=True, slots=True)
-class MemoryAccess:
-    root: Path | None
-    search_uri: str | None = None
-    semantic: SemanticMemory | None = None
-    http_client: httpx.AsyncClient | None = None
-    cluster_token: str | None = field(default=None, repr=False)
-    timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S
-
-
-def _agent_reference(value: int | str) -> int | UUID | None:
-    """The alias or UUID `value` spells, or None."""
-    alias = try_parse_agent_alias(value)
-    if alias is not None:
-        return alias
-    try:
-        return UUID(str(value))
-    except ValueError:
-        return None
 
 
 class HostCapabilityService(LifecycleOperations, UserOperations):
@@ -288,12 +244,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             query=query,
         )
 
-    # meiva:note
-    # An agent's schedule is stored in its own `agent.db`. It delivers a message from the agent, or
-    # runs a script as the agent, which only an SDK caller on this host can ask for.
-    # A caller with no `agent.db` (an `/mcp` or `/mcp/local` identity) creates a host schedule,
-    # which delivers as `machine-schedule:<node>` to a local or remote agent; only `/mcp/local`
-    # passes `allow_script=True` so remote OAuth clients on `/mcp` can never submit code.
     async def create_schedule(
         self,
         spec: ScheduleSpec,
@@ -302,42 +252,17 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         external: str | None = None,
         allow_script: bool = False,
     ) -> dict[str, object]:
-        if spec.script is not None and creator is None and not allow_script:
-            raise ValueError("only an agent of this host or /mcp/local creates a script schedule")
-        target = (
-            await self.resolve_agent(schedule_target(spec, creator))
-            if spec.script is None or spec.target is not None
-            else None
-        )
-
-        def run() -> dict[str, object]:
-            created_by = (
-                f"agent:{creator}"
-                if creator is not None
-                else None
-                if external is None
-                else f"external:{external}"
-            )
-            new = new_schedule(
-                spec,
-                target=target,
-                created_by=created_by,
-                now=self._clock(),
-                default_timezone=self._default_timezone,
-            )
-            return self._wire(self._engine.create(creator, new), creator)
-
-        return await asyncio.to_thread(run)
-
-    def _wire(
-        self, row: ScheduleRow, owner: UUID | None, *, removed: bool = False
-    ) -> dict[str, object]:
-        return schedule_wire(
-            row,
-            owner=owner,
+        return await schedule_ops.create_schedule(
+            self._engine,
+            spec,
+            creator=creator,
+            external=external,
+            allow_script=allow_script,
             node=self._local_node,
+            default_timezone=self._default_timezone,
+            clock=self._clock,
             alias_for=self._routing.alias_for,
-            removed=removed,
+            resolve_agent=self.resolve_agent,
         )
 
     async def _read_directory(self) -> tuple[tuple[RosterAgent, ...], tuple[str, ...]]:
@@ -350,59 +275,14 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             snapshot.unavailable_hosts,
         )
 
-    async def _find(
-        self, target: int | str | UUID
-    ) -> tuple[UUID, RosterAgent | None, tuple[str, ...]]:
-        """The Agent `target` names, the row of the peer that hosts it, and the silent peers.
-
-        Peers are asked only about an Agent this Host does not run. A number this Host knows
-        still names its Agent while that Agent's peer is unavailable.
-        """
-        value = str(target) if isinstance(target, UUID) else target
-        known = await asyncio.to_thread(self._routing.resolve_target, value)
-        if known is not None and (not isinstance(value, int) and not value.isdecimal()):
-            return known, None, ()
-        if known is not None and await asyncio.to_thread(self._runs_here, known):
-            return known, None, ()
-        reference = _agent_reference(value)
-        if reference is None:
-            raise UnknownAgentError(f"Unknown agent: {target}")
-        directory = self._peer.directory
-        peer = None
-        if directory is not None:
-            try:
-                peer = await directory.find(known or reference)
-            except SilentHostsError as error:
-                if known is None:
-                    raise
-                return known, None, error.hosts
-        if peer is None:
-            if known is None:
-                raise UnknownAgentError(f"Unknown agent: {target}")
-            await self._require_still_named(target, known)
-            return known, None, ()
-        return peer.agent, peer, ()
-
-    def _runs_here(self, agent: UUID) -> bool:
-        hosted = self._peer.writes.read_hosted((agent,)).get(agent)
-        return hosted is not None and hosted.active
-
-    async def _require_still_named(self, target: int | str | UUID, known: UUID) -> None:
-        """For a number this Host knows, whose Agent no Host has: it names nothing once this
-        Host forgot it too."""
-        if await asyncio.to_thread(self._routing.resolve_target, str(known)) is None:
-            raise UnknownAgentError(f"Unknown agent: {target}")
-
     async def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str]:
-        agent, peer, unavailable = await self._find(target)
-        if peer is None:
-            if unavailable and agent not in self._provider_roster:
-                raise DirectoryUnavailableError(f"Unavailable hosts: {', '.join(unavailable)}")
-            return agent, await asyncio.to_thread(self._local_row, agent), self._local_node
-        return (
-            peer.agent,
-            AgentDirectoryRow(uuid=str(peer.agent), alias=peer.alias, label=peer.label),
-            peer.node,
+        return await peer_details(
+            target,
+            peer=self._peer,
+            resolve_target=self._routing.resolve_target,
+            local_node=self._local_node,
+            provider_roster=self._provider_roster,
+            local_row=self._local_row,
         )
 
     def _shown_labels(self, agents: Sequence[UUID]) -> dict[UUID, str | None]:
@@ -417,25 +297,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         )
 
     async def resolve_agent(self, target: int | str | UUID) -> UUID:
-        return (await self._find(target))[0]
-
-    async def _agent_peer_target(self, target: int | str | UUID) -> UUID:
-        if isinstance(target, UUID):
-            return target
-        if isinstance(target, str):
-            with suppress(ValueError):
-                return UUID(target)
-        return await self.resolve_agent(target)
-
-    async def _message_target(self, target: int | str | UUID) -> tuple[UUID, AgentHome | None]:
-        """The Agent `target` names, and its Host when finding the Agent already found that."""
-        if isinstance(target, UUID):
-            return target, None
-        if isinstance(target, str):
-            with suppress(ValueError):
-                return UUID(target), None
-        agent, peer, _ = await self._find(target)
-        return agent, None if peer is None else AgentHome(peer.node)
+        return (
+            await find_agent(target, peer=self._peer, resolve_target=self._routing.resolve_target)
+        )[0]
 
     def _peer_source(self, caller: AgentCaller | ExternalCaller) -> UUID | None:
         return caller.agent if isinstance(caller, AgentCaller) else None
@@ -444,7 +308,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
     ) -> AgentStatusRow:
         resolved, row, peer_host = await self._peer_details(target)
-        source = self._peer_source(caller)
         snapshot = await read_cluster_liveness(
             cluster_uuid=resolved,
             host_node=peer_host,
@@ -454,7 +317,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             read_liveness=self._peer.read_liveness,
             last_contact=self._peer.last_contact,
             agent_calls=self._peer.calls,
-            source=source,
+            source=self._peer_source(caller),
         )
         return AgentStatusRow(
             uuid=row.uuid,
@@ -472,14 +335,13 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
     ) -> AgentMessageRow:
         resolved, row, peer_host = await self._peer_details(target)
-        source = self._peer_source(caller)
         message = await read_cluster_last_message(
             cluster_uuid=resolved,
             host_node=lambda: peer_host,
             local_node=self._local_node,
             latest_reply=self._peer.latest_reply,
             agent_calls=self._peer.calls,
-            source=source,
+            source=self._peer_source(caller),
         )
         return AgentMessageRow(uuid=row.uuid, alias=row.alias, label=row.label, text=message)
 
@@ -511,7 +373,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             if isinstance(caller, AgentCaller):
                 raise ValueError("An agent message requires an operation key")
             operation_key = spawn_op_key(self._peer.allocate_uuid, "ext-mcp")
-        resolved, home = await self._message_target(target)
+        resolved, home = await message_target(
+            target, peer=self._peer, resolve_target=self._routing.resolve_target
+        )
         _ = await sender.send(
             source,
             resolved,
@@ -529,11 +393,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             raise PermissionError("An external message requires a verified caller")
         return UUID(caller.caller)
 
-    # meiva:note
-    # An SDK agent spawns a child on this host, or asks the target node through `spawn_remote`
-    # after the local authorization. An external MCP caller must
-    # carry a verified identity; the child records the external spawner. The alias is None until
-    # the child has claimed one.
     @overload
     async def spawn_agent(
         self, request: SpawnAgent, caller: AgentCaller
@@ -544,169 +403,18 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self, request: SpawnAgentQuery, caller: ExternalCaller
     ) -> SpawnAgentResult: ...
 
-    @staticmethod
-    def _resolve_fork_spawner(caller: AgentCaller | ExternalCaller) -> UUID:
-        if isinstance(caller, AgentCaller):
-            return caller.agent
-        if caller.caller is None:
-            raise PermissionError("An external fork requires a verified caller")
-        return UUID(caller.caller)
-
-    async def _fork_agent_request(
-        self,
-        *,
-        fork_from: int | str | UUID,
-        label: str | None,
-        prompt: str | None,
-        machine: str | None,
-        harness: Harness | None,
-        model: str | None,
-        reasoning_effort: str | None,
-        display_to_user: bool,
-        caller: AgentCaller | ExternalCaller,
-    ) -> tuple[UUID, int | None, Harness, str, str]:
-        births = self._peer.births
-        if births is None:
-            raise PrincipalNotAuthorizedError("Managed birth is not configured on this host")
-        source_agent, peer, _unavailable = await self._find(fork_from)
-        source_host = self._local_node if peer is None else peer.node
-        if machine is not None:
-            requested_host = await asyncio.to_thread(births.resolve_host, machine)
-            if requested_host != source_host:
-                raise ValueError(
-                    f"Fork must run on the source agent's host {source_host!r}, not {requested_host!r}"
-                )
-        spawner = self._resolve_fork_spawner(caller)
-        if peer is None:
-            fork_agent = self._peer.fork_agent
-            if fork_agent is None:
-                raise RuntimeError("Agent fork is not configured on this host")
-            child, alias, used_harness, used_model = await fork_agent(
-                source_agent=source_agent,
-                label=label,
-                prompt=prompt,
-                machine=source_host,
-                harness=harness,
-                model=model,
-                reasoning_effort=reasoning_effort,
-                display_to_user=display_to_user,
-                parent=spawner,
-                prompt_kind=InboxKind.PEER,
-                prompt_principal=f"agent:{spawner}",
-            )
-            return child, alias, used_harness, used_model, self._local_node
-        if prompt is not None:
-            InboundRequest.require_content(prompt)
-        forwarded = SpawnAgent(
-            prompt=prompt,
-            label=label,
-            harness=harness,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            machine=source_host,
-            display_to_user=display_to_user,
-            fork_from=source_agent,
-        )
-        return await self._forward_remote_fork(
-            spawner, source_host, peer, harness, model, forwarded, caller
-        )
-
-    async def _forward_remote_fork(
-        self,
-        spawner: UUID,
-        source_host: str,
-        peer: RosterAgent,
-        harness: Harness | None,
-        model: str | None,
-        forwarded: SpawnAgent,
-        caller: AgentCaller | ExternalCaller,
-    ) -> tuple[UUID, int | None, Harness, str, str]:
-        calls = self._peer.calls
-        if calls is None:
-            raise NotCurrentHostError("Remote fork requires peer agent calls on this host")
-        if isinstance(caller, AgentCaller):
-            child, alias = await calls.spawn_remote(spawner, source_host, forwarded)
-        else:
-            child, alias = await calls.spawn_remote_external(spawner, source_host, forwarded)
-        return child, alias, harness or Harness(peer.harness), model or "inherited", source_host
-
     async def spawn_agent(
         self, request: SpawnAgent | SpawnAgentQuery, caller: AgentCaller | ExternalCaller
     ) -> tuple[UUID, int | None] | SpawnAgentResult:
-        if isinstance(caller, AgentCaller):
-            if not isinstance(request, SpawnAgent):
-                raise TypeError(f"Agent spawn request is not SpawnAgent: {type(request).__name__}")
-            if request.fork_from is not None:
-                child, alias, _, _, _ = await self._fork_agent_request(
-                    fork_from=request.fork_from,
-                    label=request.label,
-                    prompt=request.prompt,
-                    machine=request.machine,
-                    harness=request.harness,
-                    model=request.model,
-                    reasoning_effort=request.reasoning_effort,
-                    display_to_user=request.display_to_user,
-                    caller=caller,
-                )
-                return child, alias
-            births = self._peer.births
-            if births is None:
-                raise PrincipalNotAuthorizedError("Managed birth is not configured on this host")
-            target_host = await asyncio.to_thread(births.resolve_host, request.machine)
-            if target_host == self._local_node:
-                return await births.create_child(caller.agent, request)
-            calls = self._peer.calls
-            if calls is None:
-                raise NotCurrentHostError("Remote spawn requires peer agent calls on this host")
-
-            def authorize_local() -> SpawnAgent:
-                return births.authorize_remote_spawn(caller.agent, request)
-
-            admitted = await asyncio.to_thread(authorize_local)
-            return await calls.spawn_remote(caller.agent, target_host, admitted)
-        if not isinstance(request, SpawnAgentQuery):
-            raise TypeError(
-                f"External spawn request is not SpawnAgentQuery: {type(request).__name__}"
-            )
-        if caller.caller is None:
-            raise PermissionError("An external spawn requires a verified caller")
-        if request.fork_from is not None:
-            child, alias, used_harness, used_model, host = await self._fork_agent_request(
-                fork_from=request.fork_from,
-                label=request.label,
-                prompt=request.prompt,
-                machine=request.machine,
-                harness=request.harness,
-                model=request.model,
-                reasoning_effort=request.reasoning_effort,
-                display_to_user=request.display_to_user,
-                caller=caller,
-            )
-            return SpawnAgentResult.model_validate(
-                {
-                    "alias": alias,
-                    "uuid": str(child),
-                    "harness": used_harness,
-                    "model": used_model,
-                    "machine": host,
-                }
-            )
-        births = self._peer.births
-        if births is None:
-            raise RuntimeError("Agent spawning is not configured on this host")
-        return await spawn_external_agent(
-            births=births,
-            params=request.model_dump(mode="python", exclude={"caller"}),
-            spawner_uuid=UUID(caller.caller),
+        return await spawn_peer_agent(
+            request,
+            caller,
+            peer=self._peer,
             local_node=self._local_node,
             provider_roster=self._provider_roster,
-            agent_calls=self._peer.calls,
+            resolve_target=self._routing.resolve_target,
         )
 
-    # meiva:note
-    # An SDK agent interrupts through the peer-call intent/replay path as itself; an external MCP
-    # caller uses the node path, whose local interruption queues a message or cancels the running
-    # turn and whose remote call carries the default reason. Both return the boolean outcome.
     @overload
     async def interrupt_agent(
         self,
@@ -735,86 +443,43 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         message: str | None,
         operation_key: str | None,
     ) -> bool | InterruptAgentResult:
-        if isinstance(caller, AgentCaller):
-            resolved = await self._agent_peer_target(target)
-            calls = self._peer.calls
-            if calls is None:
-                raise NotCurrentHostError("Agent interruption requires peer agent calls")
-            if message is None:
-                raise ValueError("An agent interrupt requires a non-empty message")
-            result = await calls.call(
-                caller.agent,
-                resolved,
-                InterruptAgent(target=resolved, message=message, operation_key=operation_key),
-            )
-            if not isinstance(result, AgentInterruptResult):
-                raise TypeError("Agent interruption returned another result")
-            return result.interrupted
-        resolved, row, peer_host = await self._peer_details(target)
-        result = await interrupt_external_agent(
-            turns=self._peer.turns,
-            cluster_uuid=resolved,
-            host_node=peer_host,
-            local_node=self._local_node,
-            allocate_op_key=lambda: spawn_op_key(self._peer.allocate_uuid, "ext-int"),
-            agent_calls=self._peer.calls,
+        return await interrupt_peer_agent(
+            target,
+            caller,
             message=message,
             operation_key=operation_key,
-        )
-        return InterruptAgentResult.model_validate(
-            {
-                "uuid": row.uuid,
-                "alias": row.alias,
-                "label": row.label,
-                "interrupted": result.interrupted,
-                "inbox_id": result.inbox_id,
-            }
+            peer=self._peer,
+            local_node=self._local_node,
+            resolve_target=self._routing.resolve_target,
+            details=self._peer_details,
         )
 
     async def list_schedules(self, caller: UUID | None) -> list[dict[str, object]]:
-        def run() -> list[dict[str, object]]:
-            rows, _ = self._engine.snapshot(caller)
-            return [self._wire(row, caller) for row in rows]
-
-        return await asyncio.to_thread(run)
-
-    async def get_schedule(self, schedule_id: int, caller: UUID | None) -> dict[str, object]:
-        return await asyncio.to_thread(
-            lambda: self._wire(self._engine.read(caller, schedule_id), caller)
+        return await schedule_ops.list_schedules(
+            self._engine, caller, node=self._local_node, alias_for=self._routing.alias_for
         )
 
-    # meiva:note
-    # `cancel` removes the row and answers with it as it was, marked cancelled; `run_now`
-    # delivers the schedule once without moving its next fire.
+    async def get_schedule(self, schedule_id: int, caller: UUID | None) -> dict[str, object]:
+        return await schedule_ops.get_schedule(
+            self._engine,
+            schedule_id,
+            caller,
+            node=self._local_node,
+            alias_for=self._routing.alias_for,
+        )
+
     async def manage_schedule(
         self, schedule_id: int, action: str, *, caller: UUID | None
     ) -> dict[str, object]:
-        def run() -> dict[str, object]:
-            engine = self._engine
-            match action:
-                case "enable" | "disable":
-                    row = engine.set_enabled(caller, schedule_id, enabled=action == "enable")
-                    return {**self._wire(row, caller), "action": action}
-                case "cancel":
-                    row = engine.read(caller, schedule_id)
-                    engine.delete(caller, schedule_id)
-                    return {**self._wire(row, caller, removed=True), "action": action}
-                case "run_now":
-                    return {
-                        **self._wire(engine.run_now(caller, schedule_id), caller),
-                        "action": action,
-                    }
-                case _:
-                    raise ValueError(
-                        f"schedule action must be enable, disable, cancel or run_now: {action!r}"
-                    )
+        return await schedule_ops.manage_schedule(
+            self._engine,
+            schedule_id,
+            action,
+            caller=caller,
+            node=self._local_node,
+            alias_for=self._routing.alias_for,
+        )
 
-        return await asyncio.to_thread(run)
-
-    # meiva:note
-    # A schedule process sends as `machine-schedule:<node>` through the host's schedule sink,
-    # keyed by the operation key its client chose, so a repeated send delivers once. The script of
-    # an agent's schedule sends as its owner, under a key that names the schedule.
     async def send_from_schedule(
         self,
         target: int | UUID,
@@ -822,26 +487,16 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         operation_key: str,
         caller: ScheduleProcessCaller,
     ) -> None:
-        resolved = await self.resolve_agent(target)
+        await schedule_ops.send_from_schedule(
+            self._engine,
+            target,
+            content,
+            operation_key,
+            caller,
+            resolve_agent=self.resolve_agent,
+            send_schedule_message=self._send_schedule_message,
+        )
 
-        def run() -> None:
-            if caller.owner is not None:
-                key = f"{caller.run_key}:{operation_key}"
-                self._engine.sink.from_agent(caller.owner, resolved, key, content)
-                return
-            send = self._send_schedule_message
-            if send is None:
-                raise NotCurrentHostError("This host cannot deliver schedule messages")
-            send(resolved, f"schedule-sdk:{operation_key}", content)
-
-        await asyncio.to_thread(run)
-
-    # meiva:note
-    # Two-stage search against the shared memory-search service: Stage 1 embeds the query and
-    # retrieves fresh unique candidates (`POST /v1/search_text`);
-    # Stage 2 reranks with `gemini-decision-2` (`POST /v1/rerank`).
-    # `deadline_s` bounds the whole two-stage pass. Timeouts, unreachability, and errors skip
-    # cleanly and return `[]` with no cosine or keyword fallback.
     async def memory_search(
         self,
         query: str,
@@ -852,30 +507,15 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         context_blocks: Sequence[MemoryContextBlock] = (),
         deadline_s: float | None = None,
     ) -> list[dict[str, object]]:
-        memory = self._memory
-        search = search_memory(
-            memory.root,
-            memory.search_uri,
+        return await search_memory_with_deadline(
+            self._memory,
             query,
             k=k,
             purpose=purpose,
             exclude=exclude,
             context_blocks=context_blocks,
-            http_client=memory.http_client,
-            semantic=memory.semantic,
-            cluster_token=memory.cluster_token,
-            timeout_s=memory.timeout_s,
+            deadline_s=deadline_s,
         )
-        try:
-            async with asyncio.timeout(deadline_s):
-                rows = await search
-        except TimeoutError:
-            _log.warning(
-                "memory_search skipped (reason=deadline_timeout)",
-                extra={"event": "memory_search_skipped", "reason": "deadline_timeout"},
-            )
-            return []
-        return [row for row in rows if row.get("path") not in exclude][:k]
 
     async def memory_read(self, path: str) -> dict[str, object]:
         return await asyncio.to_thread(read_memory_note, self._memory.root, path)
@@ -933,5 +573,5 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             inherit_path=None if path is None else str(path),
             inherit_body=None
             if path is None
-            else _inherit_body(path, max_body_chars=max_body_chars),
+            else inherit_body(path, max_body_chars=max_body_chars),
         )

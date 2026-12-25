@@ -23,10 +23,11 @@ from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from ..callers import (
     AgentCaller,
     ExternalCaller,
+    McpCallerRule,
     ScheduleProcessCaller,
     UserCaller,
+    validate_mcp_caller_query,
 )
-from ..mcp_caller import McpCallerRule, validate_mcp_caller_query
 
 type _SdkOutcome = HostSDKResult | HostSDKRefusal
 type JSONAnswer = tuple[int, bytes, str]
