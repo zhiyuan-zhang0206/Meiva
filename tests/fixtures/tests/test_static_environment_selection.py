@@ -59,6 +59,9 @@ def owned_tree(tmp_path: Path) -> Path:
         "    monkeypatch.setenv('STATIC_SCOPE_VALUE', 'retained')\n",
         encoding="utf-8",
     )
+    # `meizel tests --lane` (v0.14.0 Rust engine) lists tracked files via `git ls-files`.
+    for git_args in (["git", "init", "-q"], ["git", "add", "-A"]):
+        subprocess.run(git_args, cwd=tmp_path, check=True)  # noqa: S603 — fixed git argv
     return tmp_path
 
 
