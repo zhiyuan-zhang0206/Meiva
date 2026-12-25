@@ -39,6 +39,7 @@ from base.api_contracts.harness.arp.events import (
     is_droppable,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -141,8 +142,19 @@ def _load_jsonl(path: Path) -> list[dict[str, object]]:
     return [
         row
         for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and is_object_dict(row := json.loads(line))
+        if line.strip() and is_object_dict(row := object_of(json.loads, line))
     ]
+
+
+def _first_strings(conn: sqlite3.Connection, sql: str) -> list[str]:
+    result: list[str] = []
+    for row in object_sequence(conn.execute(sql).fetchall()):
+        match row:
+            case (object() as value,):
+                result.append(str(value))
+            case other:
+                raise AssertionError(f"Expected 1-column row, got {other!r}")
+    return result
 
 
 def _assert_no_unread_anomalies(provider: str, record_path: Path) -> None:
@@ -152,14 +164,16 @@ def _assert_no_unread_anomalies(provider: str, record_path: Path) -> None:
         raw_bytes = raw_line.encode("utf-8")
         end = offset + len(raw_bytes)
         if raw_line.strip():
-            parsed: object = json.loads(raw_line)
+            parsed = object_of(json.loads, raw_line)
             if is_object_dict(parsed):
                 rows.append(FileRow(offset=offset, end=end, row=parsed))
         offset = end
     captured: list[str] = []
     sink_id = logger.add(
         lambda msg: captured.append(str(msg)),
-        filter=lambda record: record["extra"].get("event") == "harness_record_row_unread",
+        filter=lambda record: (
+            object_mapping(record["extra"]).get("event") == "harness_record_row_unread"
+        ),
     )
     try:
         unread = UnreadRows()
@@ -230,14 +244,11 @@ def _assert_projected_turn_invariants(
 
 
 def _assert_timeline_uniqueness(conn: sqlite3.Connection) -> None:
-    gap_count = conn.execute(
-        "SELECT COUNT(*) FROM timeline_items WHERE source = 'projection_gap'"
-    ).fetchone()
+    gap_count = object_of(
+        conn.execute("SELECT COUNT(*) FROM timeline_items WHERE source = 'projection_gap'").fetchone
+    )
     assert gap_count == (0,)
-    item_ids = [
-        str(row[0])
-        for row in conn.execute("SELECT item_id FROM timeline_items ORDER BY seq").fetchall()
-    ]
+    item_ids = _first_strings(conn, "SELECT item_id FROM timeline_items ORDER BY seq")
     assert len(item_ids) == len(set(item_ids)), f"Duplicate item_ids: {item_ids}"
 
 
@@ -282,12 +293,9 @@ def _reconcile_matrix_turn(
 
 def _assistant_visibilities(conn: sqlite3.Connection) -> list[tuple[bool, str]]:
     store = TimelineStoreV4()
-    ids = [
-        str(row[0])
-        for row in conn.execute(
-            "SELECT item_id FROM timeline_items WHERE kind = 'assistant_message' ORDER BY seq"
-        ).fetchall()
-    ]
+    ids = _first_strings(
+        conn, "SELECT item_id FROM timeline_items WHERE kind = 'assistant_message' ORDER BY seq"
+    )
     results: list[tuple[bool, str]] = []
     for item_id in ids:
         item = store.get_item(conn, item_id)
@@ -371,17 +379,23 @@ def test_claude_fault_matrix_in_real_agent_db(
         stored = read_projected_turn(conn, obs.turn_key)
         assert stored is not None and stored.published is True
         assert stored.reply_item_id is not None
-        reply_row = conn.execute(
-            "SELECT payload FROM timeline_items WHERE item_id = ?",
-            (stored.reply_item_id,),
-        ).fetchone()
-        assert reply_row is not None and "Synthetic check passed." in str(reply_row[0])
-        assert "Checking internal note." not in str(reply_row[0])
+        reply_row = object_of(
+            conn.execute(
+                "SELECT payload FROM timeline_items WHERE item_id = ?",
+                (stored.reply_item_id,),
+            ).fetchone
+        )
+        match reply_row:
+            case (object() as reply_payload,):
+                assert "Synthetic check passed." in str(reply_payload)
+                assert "Checking internal note." not in str(reply_payload)
+            case other:
+                raise AssertionError(f"Expected 1-column reply row, got {other!r}")
     elif scenario == "parallel_tool_error_recovery":
-        tool_count = conn.execute(
-            "SELECT COUNT(*) FROM timeline_items WHERE kind = 'tool_call'"
-        ).fetchone()
-        assert tool_count is not None and tool_count[0] == 2
+        tool_count = object_of(
+            conn.execute("SELECT COUNT(*) FROM timeline_items WHERE kind = 'tool_call'").fetchone
+        )
+        assert tool_count == (2,)
 
 
 def _bind_codex_user_row(row: dict[str, object], op_id: str) -> dict[str, object]:
@@ -522,10 +536,10 @@ def test_codex_fault_matrix_in_real_agent_db(
         inbox_ids=(inbox_id,),
     )
     if scenario == "parallel_tool_error_recovery":
-        tool_count = conn.execute(
-            "SELECT COUNT(*) FROM timeline_items WHERE kind = 'tool_call'"
-        ).fetchone()
-        assert tool_count is not None and tool_count[0] == 2
+        tool_count = object_of(
+            conn.execute("SELECT COUNT(*) FROM timeline_items WHERE kind = 'tool_call'").fetchone
+        )
+        assert tool_count == (2,)
 
 
 def _write_agy_session(
@@ -616,7 +630,8 @@ def test_antigravity_fault_matrix_in_real_agent_db(
     tmp_path: Path, scenario: str, failure_substring: str | None
 ) -> None:
     fixture_dir = _FIXTURE_ROOT / "antigravity" / scenario
-    meta = json.loads((fixture_dir / "source.json").read_text(encoding="utf-8"))
+    meta = object_of(json.loads, (fixture_dir / "source.json").read_text(encoding="utf-8"))
+    assert is_object_dict(meta)
     raw_prompts = list(_string_tuple(meta["prompts"]))
     rows = [
         entry["row"]

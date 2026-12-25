@@ -16,6 +16,8 @@ import pytest
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes, external_cli_base_environment
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import HarnessInput
@@ -184,7 +186,8 @@ async def test_turn_passes_configured_proxy_and_no_ambient_credentials(
     matched = replace(config, environ=base)
     result = await _run(matched, "env", "check provider environment")
     assert not result.is_error and result.session_id is not None, result
-    observed = json.loads(_recorded_reply(config, result.session_id, "env"))
+    observed = object_of(json.loads, _recorded_reply(config, result.session_id, "env"))
+    assert is_object_dict(observed)
     assert observed["HOME"] == str(config.provider_home.parent)
     assert observed["HTTPS_PROXY"] == "https://fixture.invalid:8443"
     assert observed["MEIVA_NODE_HOME"] == str(config.workspace.parent / "host-home")
@@ -229,7 +232,7 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
         result = await _run(ready, key, "read fixture permission mode", session)
         assert not result.is_error and result.session_id is not None
         session = result.session_id
-        reply = json.loads(_recorded_reply(config, session, key))
+        reply = object_of(json.loads, _recorded_reply(config, session, key))
         assert reply == {
             "mode": "bypassPermissions" if approved else "default",
             "allowed": sorted(allowed),

@@ -24,6 +24,7 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.jsonl import CommittedInput, CommittedTurn, TurnRef, input_uuid
 from base.api_contracts.harness.values import TimelineItem
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.untyped import object_sequence
 from base.lm.harness.claude.delivery import key_uuid
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
@@ -123,13 +124,20 @@ def _write_narrated_turn(
 
 def _requests(writes: HostLocalWrites) -> list[str]:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        return [
-            str(content)
-            for (content,) in conn.execute(
+        rows = object_sequence(
+            conn.execute(
                 "SELECT content FROM host_inbox WHERE kind = ? ORDER BY id",
                 (InboxKind.REPLY_VISIBILITY.value,),
-            )
-        ]
+            ).fetchall()
+        )
+    result: list[str] = []
+    for row in rows:
+        match row:
+            case (object() as content,):
+                result.append(str(content))
+            case other:
+                raise AssertionError(f"Expected 1-column content row, got {other!r}")
+    return result
 
 
 async def test_an_answer_given_only_between_tool_calls_is_asked_for_once(tmp_path: Path) -> None:
@@ -223,9 +231,16 @@ async def test_the_turn_that_answers_the_request_is_not_asked_again(tmp_path: Pa
     _write_narrated_turn(record_path(config), key, hidden)
     await project_own(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        ((request_id,),) = conn.execute(
-            "SELECT id FROM host_inbox WHERE kind = ?", (InboxKind.REPLY_VISIBILITY.value,)
-        ).fetchall()
+        rows = object_sequence(
+            conn.execute(
+                "SELECT id FROM host_inbox WHERE kind = ?", (InboxKind.REPLY_VISIBILITY.value,)
+            ).fetchall()
+        )
+    match rows:
+        case [(int() as request_id,)]:
+            pass
+        case other:
+            raise AssertionError(f"Expected one reply visibility request id, got {other!r}")
     again = combined_input_key(AGENT, [request_id])
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         at = record_time().isoformat()

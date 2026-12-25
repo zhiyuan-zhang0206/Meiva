@@ -7,6 +7,8 @@ from uuid import UUID
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.records.codex_record import (
     CodexHostRecordError,
@@ -111,9 +113,14 @@ def _write(home: Path, session: str, rows: tuple[dict[str, object], ...]) -> Non
 
 
 def test_a_codex_rollout_projects_native_record_reply(tmp_path: Path) -> None:
-    rows = tuple(json.loads(line) for line in _SAMPLE.read_text().splitlines())
+    parsed = tuple(object_of(json.loads, line) for line in _SAMPLE.read_text().splitlines())
+    rows = tuple(row for row in parsed if is_object_dict(row))
+    assert len(rows) == len(parsed)
     header = rows[0]
-    session = header["payload"]["id"]
+    payload = header["payload"]
+    assert is_object_dict(payload)
+    session = payload["id"]
+    assert isinstance(session, str)
     _write(tmp_path, session, rows)
     analysis, scan = scan_codex_record(
         tmp_path, session, ("cid-basic-1",), now=_NOW, writer_alive=False

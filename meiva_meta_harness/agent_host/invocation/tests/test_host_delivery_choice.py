@@ -19,6 +19,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.pricing.archive import load_price_book
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
@@ -253,10 +254,19 @@ def _session_record(config: HostHarnessConfig) -> Path:
 
 def _refusals(writes: HostLocalWrites) -> list[str]:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        rows = conn.execute(
-            "SELECT payload FROM timeline_items WHERE item_id LIKE 'session-refused:%'"
-        ).fetchall()
-    return [str(payload) for (payload,) in rows]
+        rows = object_sequence(
+            conn.execute(
+                "SELECT payload FROM timeline_items WHERE item_id LIKE 'session-refused:%'"
+            ).fetchall()
+        )
+    result: list[str] = []
+    for row in rows:
+        match row:
+            case (object() as payload,):
+                result.append(str(payload))
+            case other:
+                raise AssertionError(f"Expected 1-column payload row, got {other!r}")
+    return result
 
 
 @pytest.mark.parametrize("lost", ["the record", "the last completed turn"])
@@ -466,7 +476,8 @@ async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) 
             body,
         )
         assert status_code == 200
-        payload = json.loads(response)
+        payload = object_of(json.loads, response)
+        assert is_object_dict(payload)
         assert payload["binary"] is False
         assert payload["content"] == "linked report body"
 
@@ -542,21 +553,37 @@ async def test_startup_books_a_call_the_last_host_did_not_see(tmp_path: Path) ->
 
 def _gap_notes(writes: HostLocalWrites) -> list[object]:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        return [
-            payload
-            for (payload,) in conn.execute(
+        rows = object_sequence(
+            conn.execute(
                 "SELECT payload FROM timeline_items WHERE source = 'projection_gap'"
             ).fetchall()
-        ]
+        )
+    result: list[object] = []
+    for row in rows:
+        match row:
+            case (object() as payload,):
+                result.append(payload)
+            case other:
+                raise AssertionError(f"Expected 1-column payload row, got {other!r}")
+    return result
 
 
 def _own_turns(writes: HostLocalWrites) -> list[tuple[int, ...]]:
     """The inputs of each turn the CLI started by itself."""
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        keys = conn.execute(
-            "SELECT turn_key FROM host_projected_turns WHERE origin = 'harness'"
-        ).fetchall()
-        return [read_projected_turn_inputs(conn, str(key)) for (key,) in keys]
+        rows = object_sequence(
+            conn.execute(
+                "SELECT turn_key FROM host_projected_turns WHERE origin = 'harness'"
+            ).fetchall()
+        )
+        result: list[tuple[int, ...]] = []
+        for row in rows:
+            match row:
+                case (object() as key,):
+                    result.append(read_projected_turn_inputs(conn, str(key)))
+                case other:
+                    raise AssertionError(f"Expected 1-column turn_key row, got {other!r}")
+        return result
 
 
 async def test_a_message_that_joins_a_sub_agents_turn_is_settled(tmp_path: Path) -> None:
@@ -609,10 +636,18 @@ def _quiet_notice(writes: HostLocalWrites, key: str) -> int:
 
 def _timeline_row(writes: HostLocalWrites, inbox_id: int) -> tuple[object, ...] | None:
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
-        row = conn.execute(
-            "SELECT seq, status FROM timeline_items WHERE inbox_id = ?", (inbox_id,)
-        ).fetchone()
-    return None if row is None else tuple(row)
+        row = object_of(
+            conn.execute(
+                "SELECT seq, status FROM timeline_items WHERE inbox_id = ?", (inbox_id,)
+            ).fetchone
+        )
+    match row:
+        case None:
+            return None
+        case (object() as seq, object() as status):
+            return (seq, status)
+        case other:
+            raise AssertionError(f"Expected (seq, status) row or None, got {other!r}")
 
 
 async def test_a_quiet_notice_opens_no_turn_but_joins_the_next_one_after_a_restart(
@@ -672,7 +707,15 @@ async def test_a_quiet_notice_does_not_hold_up_compaction(tmp_path: Path) -> Non
 
 def _compact_items(writes: HostLocalWrites) -> int:
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) FROM timeline_items WHERE source_key LIKE 'host-compact:%'"
-        ).fetchone()
-    return 0 if row is None else int(row[0])
+        row = object_of(
+            conn.execute(
+                "SELECT COUNT(*) FROM timeline_items WHERE source_key LIKE 'host-compact:%'"
+            ).fetchone
+        )
+    match row:
+        case None:
+            return 0
+        case (int() as count,):
+            return count
+        case other:
+            raise AssertionError(f"Expected integer count row or None, got {other!r}")

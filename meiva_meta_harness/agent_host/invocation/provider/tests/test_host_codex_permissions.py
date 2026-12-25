@@ -11,6 +11,8 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import (
     ProcessHomes,
@@ -230,7 +232,8 @@ async def _codeact_round_trip(work: Path, socket: Path) -> None:
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            request: dict[str, object] = json.loads(await reader.readline())
+            request = object_of(json.loads, await reader.readline())
+            assert is_object_dict(request)
             action = str(request["action"])
             effects[action].append(request)
             writer.write(json.dumps(replies[action]).encode() + b"\n")
