@@ -13,9 +13,12 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.agent_version_5 import (
     downgrade_to_version_5,
 )
@@ -82,7 +85,8 @@ def _prompts(home: Path) -> str:
     inputs: list[str] = []
     for record in (home / ".claude").glob("projects/*/*.jsonl"):
         for line in record.read_text().splitlines():
-            row = json.loads(line)
+            row = object_of(json.loads, line)
+            assert is_object_dict(row)
             if row.get("type") == "user":
                 inputs.append(json.dumps(row["message"]))
     return "\n".join(inputs)
@@ -94,14 +98,22 @@ async def _until(ready: Callable[[], bool]) -> None:
             await asyncio.sleep(0.05)
 
 
+_SINGLE_COLUMN_ROWS = TypeAdapter(list[tuple[object]])
+_SCHEMA_ROWS = TypeAdapter(list[tuple[str, str]])
+
+
 def _column(database: Path, query: str) -> list[object]:
     with closing(sqlite3.connect(database)) as conn:
-        return [value for (value,) in conn.execute(query)]
+        rows = _SINGLE_COLUMN_ROWS.validate_python(object_of(conn.execute(query).fetchall))
+        return [value for (value,) in rows]
 
 
-def _schema(database: Path) -> dict[object, str]:
+def _schema(database: Path) -> dict[str, str]:
     with closing(sqlite3.connect(database)) as conn:
-        rows = conn.execute("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL")
+        raw = object_of(
+            conn.execute("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchall
+        )
+        rows = _SCHEMA_ROWS.validate_python(raw)
         return {name: " ".join(sql.replace('"', "").split()) for name, sql in rows}
 
 

@@ -9,6 +9,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.host.boundary.untyped import object_of
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -278,20 +279,24 @@ def test_host_registry_update_model_persists_entry_json(tmp_path: Path) -> None:
     assert not registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high")
     row_adapter = TypeAdapter(tuple[str])
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
-        raw_row: object = conn.execute(
-            "SELECT entry_json FROM host_agent_registry WHERE agent_uuid = ?",
-            (str(agent),),
-        ).fetchone()
+        raw_row = object_of(
+            conn.execute(
+                "SELECT entry_json FROM host_agent_registry WHERE agent_uuid = ?",
+                (str(agent),),
+            ).fetchone
+        )
     (entry_json,) = row_adapter.validate_python(raw_row, strict=True)
     reloaded = AgentConfig.model_validate_json(entry_json)
     assert (reloaded.model, reloaded.reasoning_effort) == ("gemini-4-neon", "high")
 
     assert registry.update_model(agent, model="gemini-pro-orchestrator", reasoning_effort=None)
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
-        raw_row = conn.execute(
-            "SELECT entry_json FROM host_agent_registry WHERE agent_uuid = ?",
-            (str(agent),),
-        ).fetchone()
+        raw_row = object_of(
+            conn.execute(
+                "SELECT entry_json FROM host_agent_registry WHERE agent_uuid = ?",
+                (str(agent),),
+            ).fetchone
+        )
     (entry_json,) = row_adapter.validate_python(raw_row, strict=True)
     reloaded = AgentConfig.model_validate_json(entry_json)
     assert (reloaded.model, reloaded.reasoning_effort) == ("gemini-pro-orchestrator", None)

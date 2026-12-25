@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 import pytest
 
@@ -13,7 +13,7 @@ from meiva.mcps.plan import (
 )
 
 
-def plan(spec: dict[str, Any], *, url: str | None = None) -> object:
+def plan(spec: Mapping[str, object], *, url: str | None = None) -> object:
     return plan_connect("srv", spec, url=url)
 
 
@@ -83,7 +83,9 @@ def test_a_command_entry_must_name_its_command() -> None:
         ({"command": "x", "env": {"K": 1}}, "env must map strings to strings"),
     ],
 )
-def test_malformed_args_or_env_never_reach_the_child(spec: dict[str, Any], message: str) -> None:
+def test_malformed_args_or_env_never_reach_the_child(
+    spec: Mapping[str, object], message: str
+) -> None:
     with pytest.raises(TypeError, match=message):
         plan(spec)
 

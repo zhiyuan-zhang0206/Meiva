@@ -3,15 +3,17 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any
 
 import psutil
 import pytest
 from mcp import ClientSession
 
 import meiva_meta_harness.entrypoints.mcp_server as daemon_mod
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_mapping
 from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
     ask,
     fixture_entry,
@@ -36,9 +38,22 @@ async def process_gone(pid: int, timeout: float = 15.0) -> bool:
     return False
 
 
-async def child_pid(session: Any) -> int:
+def _int_result(structured: object) -> int:
+    assert is_object_dict(structured)
+    value = structured["result"]
+    assert isinstance(value, int) and not isinstance(value, bool)
+    return value
+
+
+def _response_pid(response: Mapping[str, object]) -> int:
+    result = response["result"]
+    assert is_object_dict(result)
+    return _int_result(result["structuredContent"])
+
+
+async def child_pid(session: daemon_mod.ManagedSession) -> int:
     result = await session.call_tool("pid", {})
-    return int(result.structured_content["result"])
+    return _int_result(object_mapping(result.model_dump())["structured_content"])
 
 
 # meiva:note
@@ -102,7 +117,7 @@ async def test_connections_never_share_session_state(
         pids: list[int] = []
         for peer in (first, second):
             response = await ask(peer, "call_tool", "fs", tool="pid")
-            pids.append(response["result"]["structuredContent"]["result"])
+            pids.append(_response_pid(response))
 
     assert pids[0] != pids[1]
     assert sorted(pids) == sorted(started_pids(spawn_log))
@@ -118,7 +133,7 @@ async def test_closing_a_connection_releases_its_server_child(
     write_servers(unit_home, {"fs": fixture_entry()})
     async with served_connection(daemon_wide) as peer:
         response = await ask(peer, "call_tool", "fs", tool="pid")
-        pid = response["result"]["structuredContent"]["result"]
+        pid = _response_pid(response)
         assert psutil.pid_exists(pid)
 
     assert await process_gone(pid)
@@ -137,7 +152,7 @@ async def test_shared_connections_share_one_child_that_outlives_them(
     for _ in range(2):
         async with served_connection(daemon_wide) as peer:
             response = await ask(peer, "call_tool", "disc", tool="pid")
-            pids.append(response["result"]["structuredContent"]["result"])
+            pids.append(_response_pid(response))
 
     assert pids[0] == pids[1]
     assert started_pids(spawn_log) == [pids[0]]

@@ -23,6 +23,8 @@ from base.api_contracts.host.root import (
     RootLifecycleRequest,
     RootStatusReply,
 )
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
@@ -523,7 +525,9 @@ def test_a_host_that_was_asked_to_stop_is_not_taken_for_one_that_works(machine: 
 
 def test_how_a_definition_is_written_is_not_a_setting(machine: _Machine) -> None:
     path = machine.plist(_HOST)
-    _ = path.write_bytes(plistlib.dumps(plistlib.loads(path.read_bytes()), fmt=plistlib.FMT_BINARY))
+    loaded = object_of(plistlib.loads, path.read_bytes())
+    assert is_object_dict(loaded)
+    _ = path.write_bytes(plistlib.dumps(loaded, fmt=plistlib.FMT_BINARY))
     assert machine.start() == ()
 
     machine.stop()

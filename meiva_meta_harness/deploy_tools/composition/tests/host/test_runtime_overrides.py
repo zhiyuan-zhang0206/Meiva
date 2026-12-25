@@ -27,6 +27,8 @@ from base.api_contracts.host.status import (
 )
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_config
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
@@ -226,7 +228,9 @@ async def test_configure_refuses_what_the_harness_does_not_offer(
             )
             assert reply.status_code == 400, reply.text
             await _assert_roster(client, Harness.CODEX, "gpt-5.5", "low")
-            return str(reply.json()["error"])
+            body = object_of(reply.json)
+            assert is_object_dict(body) and isinstance(body["error"], str)
+            return body["error"]
 
         assert await refusal(model="gpt-typo") == not_offered.format("gpt-typo")
         assert await refusal(model="gpt-6.2-sol", reasoning_effort="xhigh") == (

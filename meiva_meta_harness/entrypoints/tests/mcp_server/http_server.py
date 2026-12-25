@@ -7,10 +7,16 @@ import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any
 
 import uvicorn
 from mcp.server.mcpserver import MCPServer
+from pydantic import TypeAdapter
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from base.host.boundary.untyped import object_mapping, object_of
+
+_HEADERS = TypeAdapter(list[tuple[bytes, bytes]])
+_ADDRESS = TypeAdapter(tuple[object, ...])
 
 
 @dataclass
@@ -20,13 +26,15 @@ class HttpMcp:
 
 
 class _Recorder:
-    def __init__(self, app: Any, sink: list[dict[str, str]]) -> None:
+    def __init__(self, app: ASGIApp, sink: list[dict[str, str]]) -> None:
         self._app = app
         self._sink = sink
 
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http":
-            self._sink.append({k.decode(): v.decode() for k, v in scope["headers"]})
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        fields = object_mapping(scope)
+        if fields["type"] == "http":
+            headers = _HEADERS.validate_python(fields["headers"])
+            self._sink.append({k.decode(): v.decode() for k, v in headers})
         await self._app(scope, receive, send)
 
 
@@ -51,7 +59,9 @@ async def http_mcp_server() -> AsyncGenerator[HttpMcp]:
     task = asyncio.create_task(serving.serve())
     while not serving.started:
         await asyncio.sleep(0.01)
-    port = serving.servers[0].sockets[0].getsockname()[1]
+    address = _ADDRESS.validate_python(object_of(serving.servers[0].sockets[0].getsockname))
+    assert len(address) >= 2 and isinstance(address[1], int)
+    port = address[1]
     # meiva:note
     # This server keeps no shutdown duty towards the process: uvicorn installs its own SIGTERM and
     # SIGINT handler while serving, and sse_starlette's per-loop watcher reads the bound server from

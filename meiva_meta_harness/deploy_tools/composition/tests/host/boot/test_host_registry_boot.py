@@ -18,6 +18,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeStatus,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.host.boundary.untyped import object_of
 from meiva.support.packages.skills import MANIFEST_NAME
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
@@ -284,7 +285,7 @@ async def test_attached_home_serves_bridge_status_projection(
 
 def _schema_version(database: Path) -> object:
     with closing(sqlite3.connect(database)) as conn:
-        return conn.execute("PRAGMA user_version").fetchone()
+        return object_of(conn.execute("PRAGMA user_version").fetchone)
 
 
 async def test_a_host_updated_from_version_5_agent_databases_boots_and_records_turns(

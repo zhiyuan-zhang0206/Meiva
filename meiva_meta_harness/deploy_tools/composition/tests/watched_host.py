@@ -18,6 +18,7 @@ import traceback
 from pathlib import Path
 
 from base.host.atomic_io import write_text_atomic
+from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.deploy_tools.composition.host_runtime import main
 
@@ -70,7 +71,11 @@ def _count_entries(wanted: Path, found: Path) -> None:
         if event != "sqlite3.connect" or not wanted.exists():
             return
         wanted.unlink(missing_ok=True)
-        entries = [str(each.agent) for each in gc.get_objects() if isinstance(each, AgentConfig)]
+        entries = [
+            str(each.agent)
+            for each in object_sequence(gc.get_objects())
+            if isinstance(each, AgentConfig)
+        ]
         write_text_atomic(found, json.dumps(entries), encoding="utf-8")
 
     sys.addaudithook(opened)

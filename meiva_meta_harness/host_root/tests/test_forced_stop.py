@@ -12,6 +12,8 @@ from typing import NoReturn
 import httpx
 
 from base.api_contracts.host.root import RootLifecycleRequest
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_mapping
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 from meiva_meta_harness.host_deploy.launchd import LaunchdSupervisor
@@ -110,7 +112,9 @@ def test_the_command_waits_as_long_as_a_forced_stop_can_take(tmp_path: Path) -> 
     host, waits = _host(tmp_path), list[float]()
 
     def root(request: httpx.Request) -> httpx.Response:
-        waits.append(request.extensions["timeout"]["read"])
+        timeout = object_mapping(request.extensions)["timeout"]
+        assert is_object_dict(timeout) and isinstance(timeout["read"], float)
+        waits.append(timeout["read"])
         asked = RootLifecycleRequest.model_validate_json(request.content)
         reply = stop_services(host, asked, effects=_effects(launchd))
         return httpx.Response(200, json=reply.model_dump(mode="json"))

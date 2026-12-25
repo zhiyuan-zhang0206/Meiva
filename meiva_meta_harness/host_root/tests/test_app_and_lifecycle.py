@@ -14,6 +14,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
 from base.api_contracts.host.health import (
     BesideCoreHealth,
@@ -36,6 +37,7 @@ from base.api_contracts.host.root import (
     RootStageReply,
     RootStatusReply,
 )
+from base.host.boundary.untyped import object_of
 from base.host.system.launchd import render_unit_plist
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from base.paths import harness_root
@@ -949,7 +951,11 @@ async def test_server_exits_after_answering_an_activation_of_another_commit(
         async with asyncio.timeout(10):
             while not server.started:
                 await asyncio.sleep(0.01)
-        port = server.servers[0].sockets[0].getsockname()[1]
+        address = TypeAdapter(tuple[object, ...]).validate_python(
+            object_of(server.servers[0].sockets[0].getsockname)
+        )
+        assert len(address) >= 2 and isinstance(address[1], int)
+        port = address[1]
         async with httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=10
         ) as client:
