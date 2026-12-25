@@ -47,12 +47,14 @@ from base.lm.harness.session.transcript.record_file import (
     UnreadRows,
     decoded_rows,
 )
-from meiva_meta_harness.agent_host.invocation.provider.claude_record import ClaudeRecordReader
-from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
+from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
+    ClaudeRecordReader,
+)
+from meiva_meta_harness.agent_host.invocation.provider.records.codex_record import (
     MAX_RECOVERY_BYTES,
     CodexRecordReader,
 )
-from meiva_meta_harness.agent_host.invocation.provider.record_reading import (
+from meiva_meta_harness.agent_host.invocation.provider.records.record_reading import (
     FollowedRecord,
     SpanRows,
     follow_record,

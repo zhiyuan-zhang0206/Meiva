@@ -40,7 +40,7 @@ either marker is withheld while streaming (`""`, hidden) but remains invalid if
 finalized. Other missing or malformed markers preserve the raw text in Details.
 An MMH `reply_visibility` system note asks once for a reply that did not reach a human who waits for
 it. The Host decides that between two turns, by the same rule for every harness
-(`_stage_correction` in `meiva_meta_harness/agent_host/invocation/host_runtime/serve/startup.py`):
+(`_stage_correction` in `meiva_meta_harness/agent_host/invocation/host_runtime/serve/delivery_loop/startup.py`):
 either the closing text block has no valid marker, or the whole turn left nothing the user can see
 (no visible text and no question). Each request is one `host_inbox` row of kind `reply_visibility`;
 count those rows. The Host also writes a warning to its log for a person to read.

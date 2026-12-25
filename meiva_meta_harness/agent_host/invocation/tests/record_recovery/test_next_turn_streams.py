@@ -12,7 +12,9 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemV4
 from base.api_contracts.harness.values import TimelineItem
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
+    LaneRecords,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import OpenTurn

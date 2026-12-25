@@ -24,10 +24,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.quiesce import QuiesceGate
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
     SessionDriver,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
+    LaneRecords,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import (
     fixed_now,
     fixture_host,

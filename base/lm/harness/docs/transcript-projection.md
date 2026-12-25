@@ -42,7 +42,7 @@ Antigravity reads the main full transcript in file order. The adapter ledger (`m
 - **The projection** (`projection.py`, `Projector`): pairs a call with its output (whichever arrives first),
   recognises an input we sent (by the id the CLI kept, else by text in send order) and expands
   it into the original inbound messages it carried, and opens and closes turns. It does not account for usage: the calls an external CLI records are read and
-  booked by the Host (`provider/recorded_calls.py`, `settlement/model_calls.py`). It does no I/O and reads no clock; an entry whose
+  booked by the Host (`provider/records/recorded_calls.py`, `settlement/model_calls.py`). It does no I/O and reads no clock; an entry whose
   key was projected gives nothing a second time unless it supplies a missing call ID for a previously shown non-opening notice. The update keeps the notice's original position and identity. Its output is `TimelineDraft`s (`drafts.py`) in the
   `TimelineItem` kind vocabulary, `Delivery` conclusions, turn observations and closings
   and `Anomaly` reports. An input of ours that the record shows a second time after it was delivered (Claude Code

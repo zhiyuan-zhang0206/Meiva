@@ -15,12 +15,12 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.delivery import HarnessInput, TextBlock
-from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
+from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
     load_claude_context,
     read_claude_turn_reply_with_work,
 )
+from meiva_meta_harness.agent_host.invocation.provider.records.work_steps import ProviderWorkSteps
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 _SESSION = "10000001-0000-4000-8000-100000000001"
 _KEY = "streamed-blocks-input"

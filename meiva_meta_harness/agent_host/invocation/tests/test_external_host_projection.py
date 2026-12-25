@@ -36,8 +36,8 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     observe_meiva_turn,
     result_turn_key,
 )
-from meiva_meta_harness.agent_host.invocation.provider.claude_record import cli_turn_id
-from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import cli_turn_id
+from meiva_meta_harness.agent_host.invocation.provider.records.record_analysis import (
     RecordAnalysisBatch,
     load_record_analysis,
 )

@@ -19,7 +19,7 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundWork
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
     RecordDrain,
     Terminal,
 )

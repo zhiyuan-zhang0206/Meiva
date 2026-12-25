@@ -34,7 +34,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
     HostRegistry,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import user_worker_identities
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
+    LaneRecords,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     birth_displays,
     birth_labels,

@@ -63,11 +63,11 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     scan_external_record,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
-from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+from meiva_meta_harness.agent_host.invocation.provider.records.record_analysis import (
     RecordAnalysisBatch,
     load_record_analysis,
 )
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from meiva_meta_harness.agent_host.invocation.provider.records.work_steps import ProviderWorkSteps
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     external_evidence,

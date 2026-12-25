@@ -61,8 +61,10 @@ from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture impor
     record_hosted,
     set_runner,
 )
-from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordedCall
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_recorded_call
+from meiva_meta_harness.agent_host.invocation.provider.records.recorded_calls import RecordedCall
+from meiva_meta_harness.agent_host.invocation.provider.records.usage_record import (
+    price_recorded_call,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse

@@ -14,11 +14,11 @@ from base.api_contracts.harness.arp.events import ArpEvent, TurnStarted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
-from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import (
+from meiva_meta_harness.agent_host.invocation.provider.records.work_steps import (
     ProviderWorkSteps,
     appended_text,
 )
+from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 
 from .lane_records import LaneRecords
 

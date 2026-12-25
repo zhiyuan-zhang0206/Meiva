@@ -34,7 +34,7 @@ Not booked:
 ## External CLIs
 
 Claude Code, Codex and Antigravity write every call to their session record. The Host reads the calls
-from there ([`recorded_calls.py`](../../../meiva_meta_harness/agent_host/invocation/provider/recorded_calls.py))
+from there ([`recorded_calls.py`](../../../meiva_meta_harness/agent_host/invocation/provider/records/recorded_calls.py))
 and books them without looking at turns
 ([decision](../../../docs/decisions/llm/2026-12-23-external-calls-are-booked-from-the-record.md)):
 after each context report while a turn runs, after a turn ends in any way, when a session closes, and for

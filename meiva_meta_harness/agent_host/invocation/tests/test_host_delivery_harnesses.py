@@ -39,7 +39,9 @@ from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts impo
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.startup import (
+    record_observations,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,

@@ -20,7 +20,7 @@ from base.host.env.processes import ProcessHomes, external_cli_base_environment
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import HarnessInput
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
-from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
+from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
     read_claude_turn_reply,
     scan_claude_record,
 )

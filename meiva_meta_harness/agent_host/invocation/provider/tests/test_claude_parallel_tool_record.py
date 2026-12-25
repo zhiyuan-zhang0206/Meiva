@@ -7,7 +7,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from base.lm.harness.claude.delivery import key_uuid
-from meiva_meta_harness.agent_host.invocation.provider.claude_record import scan_claude_record
+from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
+    scan_claude_record,
+)
 
 SESSION = "0f000003-0000-4000-8000-0f0000000003"
 INPUT_KEY = "parallel-tool-results-input"
