@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from meiva_meta_harness.desktop.permissions_helper.tests.test_permissions_helper import (
     HelperStarter,
@@ -16,10 +15,10 @@ _SWIFT = (Path(__file__).parents[1] / "helper" / "main.swift").read_text()
 
 def _recording_client(
     start_server: HelperStarter,
-) -> tuple[PermissionsHelperClient, list[tuple[str, dict[str, Any]]]]:
-    seen: list[tuple[str, dict[str, Any]]] = []
+) -> tuple[PermissionsHelperClient, list[tuple[str, dict[str, object]]]]:
+    seen: list[tuple[str, dict[str, object]]] = []
 
-    def handler(req: dict[str, Any]) -> dict[str, Any]:
+    def handler(req: dict[str, object]) -> dict[str, object]:
         args = {key: value for key, value in req.items() if key != "method"}
         seen.append((str(req["method"]), args))
         return {"id": req["id"], "ok": True, "result": {}}

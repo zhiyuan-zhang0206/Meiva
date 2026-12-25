@@ -16,9 +16,12 @@ import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import cast
+
+import psutil
 
 import meiva_meta_harness.desktop.browser.probe as probe_mod
+from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
 
 _PROFILE = Path("/home/u/.meiva/chrome-profile")
@@ -43,11 +46,13 @@ def _serve_cdp_once(status: int, body: bytes) -> Generator[int]:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(("127.0.0.1", 0))
         server.listen(1)
-        port = server.getsockname()[1]
+        addr = object_of(server.getsockname)
+        assert isinstance(addr, tuple) and isinstance(addr[1], int)
+        port = addr[1]
 
         def _handle() -> None:
             try:
-                conn, _addr = server.accept()
+                conn = server.accept()[0]
             except OSError:
                 return
             with conn:
@@ -115,7 +120,7 @@ def test_the_holder_and_socket_reads_survive_the_psutil_race() -> None:
         def net_connections(self, kind: str) -> list[object]:
             raise race
 
-    racing: Any = _RacingProc()
+    racing = cast("psutil.Process", _RacingProc())
     assert probe_mod.read_process_facts(racing) == ("", None)
     assert probe_mod.read_listens_on(racing, 9222) is None
     assert probe_mod.process_facts(999_999_999) == ("", None)

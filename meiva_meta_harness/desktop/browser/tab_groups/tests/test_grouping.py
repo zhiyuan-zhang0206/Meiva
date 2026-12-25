@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import inspect
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard
 from uuid import UUID
 
 import pytest
@@ -24,6 +23,9 @@ import websockets.asyncio.server
 from websockets.asyncio.server import ServerConnection
 
 from base.clock import SYSTEM_TIMERS
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tab_groups import grouping
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
@@ -38,15 +40,36 @@ from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
 EXTENSION_ID = "ext0123456789abcdefghijklmnopabcd"
 
 
+type CdpParams = dict[str, object]
+type CdpResult = dict[str, object]
+type CdpOutcome = CdpResult | Exception
+type CdpHandler = CdpOutcome | Callable[[CdpParams], CdpOutcome | Awaitable[CdpOutcome]]
+type CdpHandlers = dict[str, CdpHandler]
+
+
+def _is_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _sock_port(raw_addr: object) -> int:
+    assert _is_tuple(raw_addr) and len(raw_addr) >= 2 and isinstance(raw_addr[1], int)
+    return raw_addr[1]
+
+
 # meiva:note
 # Recorded CDP websocket state for assertions.
 class FakeCdpWS:
-    def __init__(self, handlers: dict[str, Any]) -> None:
+    def __init__(self, handlers: CdpHandlers) -> None:
         self.handlers = handlers
-        self.sent: list[dict[str, Any]] = []
+        self.sent: list[dict[str, object]] = []
 
     def methods(self) -> list[str]:
-        return [r["method"] for r in self.sent]
+        out: list[str] = []
+        for request in self.sent:
+            method = request.get("method")
+            if isinstance(method, str):
+                out.append(method)
+        return out
 
 
 def _page(target_id: str, url: str = "https://example.com/") -> dict[str, str]:
@@ -72,8 +95,8 @@ class ChromeModel:
         worker: str | None = None,
         script_delay: int = 0,
         ungrouped: bool = True,
-        report: dict[str, Any] | None = None,
-        converge: list[dict[str, Any]] | None = None,
+        report: CdpResult | None = None,
+        converge: list[CdpResult] | None = None,
         converge_error: Exception | None = None,
     ) -> None:
         self.loaded = loaded
@@ -99,7 +122,7 @@ class ChromeModel:
         self.expressions: list[str] = []
         self.uninstalled: list[str] = []
 
-    def handlers(self) -> dict[str, Any]:
+    def handlers(self) -> CdpHandlers:
         return {
             "Extensions.getExtensions": self._get_extensions,
             "Extensions.loadUnpacked": self._load_unpacked,
@@ -109,22 +132,24 @@ class ChromeModel:
             "Runtime.evaluate": self._evaluate,
         }
 
-    def _evaluate(self, params: dict[str, Any]) -> dict[str, Any] | Exception:
-        self.expressions.append(params["expression"])
-        if params["expression"] == "typeof meivaGroup":
+    def _evaluate(self, params: CdpParams) -> CdpOutcome:
+        expression = params["expression"]
+        assert isinstance(expression, str)
+        self.expressions.append(expression)
+        if expression == "typeof meivaGroup":
             if self.script_delay > 0:
                 self.script_delay -= 1
                 return {"result": {"type": "string", "value": "undefined"}}
             return {"result": {"type": "string", "value": "function"}}
-        if params["expression"].startswith("meivaUngroupLast("):
+        if expression.startswith("meivaUngroupLast("):
             return {"result": {"type": "boolean", "value": self.ungrouped}}
-        if params["expression"] == "meivaConvergeAll()":
+        if expression == "meivaConvergeAll()":
             if self.converge_error is not None:
                 return self.converge_error
             return {"result": {"type": "object", "value": self.converge}}
         return {"result": {"type": "object", "value": self.report}}
 
-    def _get_extensions(self, _params: dict[str, Any]) -> dict[str, Any]:
+    def _get_extensions(self, _params: CdpParams) -> CdpResult:
         found = (
             [{"id": EXTENSION_ID, "name": EXTENSION_NAME, "path": str(EXTENSION_DIR)}]
             if self.loaded
@@ -132,16 +157,16 @@ class ChromeModel:
         )
         return {"extensions": found}
 
-    def _load_unpacked(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _load_unpacked(self, params: CdpParams) -> CdpResult:
         assert params == {"path": str(EXTENSION_DIR)}
         self.loaded, self.worker = True, SHIPPED_WORKER
         return {"id": EXTENSION_ID}
 
-    def _uninstall(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _uninstall(self, params: CdpParams) -> CdpResult:
         self.uninstalled.append(str(params["id"]))
         return {}
 
-    def _get_targets(self, _params: dict[str, Any]) -> dict[str, Any]:
+    def _get_targets(self, _params: CdpParams) -> CdpResult:
         infos = [{"type": "page", "url": "https://example.com/", "targetId": "P1"}]
         if self.worker is not None:
             url = f"chrome-extension://{EXTENSION_ID}/{self.worker}"
@@ -149,7 +174,7 @@ class ChromeModel:
         return {"targetInfos": infos}
 
 
-def _chrome_handlers() -> dict[str, Any]:
+def _chrome_handlers() -> CdpHandlers:
     return ChromeModel().handlers()
 
 
@@ -158,13 +183,13 @@ def _chrome_handlers() -> dict[str, Any]:
 class FakeChrome:
     def __init__(
         self,
-        handlers: dict[str, Any],
+        handlers: CdpHandlers,
         *,
         wedged_http: bool = False,
         wedged_ws: bool = False,
         racy_groups: list[str] | None = None,
     ) -> None:
-        self.listings: list[Any] = []
+        self.listings: list[object] = []
         self.ws = FakeCdpWS(handlers)
         self.http_urls: list[str] = []
         self.port: int = 0
@@ -180,7 +205,7 @@ class FakeChrome:
     @classmethod
     async def start(
         cls,
-        handlers: dict[str, Any],
+        handlers: CdpHandlers,
         *,
         wedged_http: bool = False,
         wedged_ws: bool = False,
@@ -195,13 +220,11 @@ class FakeChrome:
         ws_server = await websockets.asyncio.server.serve(chrome._handle_ws, "127.0.0.1", 0)
         chrome._ws_server = ws_server
         ws_sock = next(iter(ws_server.sockets))
-        ws_addr: tuple[str, int] = ws_sock.getsockname()
-        chrome.ws_port = ws_addr[1]
+        chrome.ws_port = _sock_port(object_of(ws_sock.getsockname))
         http_server = await asyncio.start_server(chrome._handle_http, "127.0.0.1", 0)
         chrome._http_server = http_server
         http_sock = next(iter(http_server.sockets or ()))
-        http_addr: tuple[str, int] = http_sock.getsockname()
-        chrome.port = http_addr[1]
+        chrome.port = _sock_port(object_of(http_sock.getsockname))
         _CLEANUPS.append(chrome)
         return chrome
 
@@ -247,7 +270,7 @@ class FakeChrome:
                 await self._unwedge.wait()
                 return
             if path.endswith("/json/version"):
-                payload = {
+                payload: object = {
                     "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.ws_port}/devtools/browser"
                 }
             else:
@@ -269,6 +292,37 @@ class FakeChrome:
             with suppress(OSError):
                 await writer.wait_closed()
 
+    def _racy_group_state(self, method: str, params: dict[str, object]) -> tuple[str, bool | None]:
+        if self.racy_groups is None or method != "Runtime.evaluate":
+            return "", None
+        expression = params.get("expression")
+        if not isinstance(expression, str):
+            return "", None
+        match = re.fullmatch(r'meivaGroup\("[^"]+", "([^"]+)"\)', expression)
+        if not match:
+            return "", None
+        title = match.group(1)
+        return title, title in self.racy_groups
+
+    async def _ws_reply(
+        self, request: dict[str, object]
+    ) -> tuple[dict[str, object], str, bool | None]:
+        raw_params = request.get("params")
+        params = raw_params if is_object_dict(raw_params) else {}
+        method = request["method"]
+        assert isinstance(method, str)
+        title, exists = self._racy_group_state(method, params)
+        handler = self.ws.handlers[method]
+        outcome = handler(params) if callable(handler) else handler
+        if isinstance(outcome, Awaitable):
+            outcome = await outcome
+        reply: dict[str, object] = {"id": request["id"]}
+        if isinstance(outcome, Exception):
+            reply["error"] = {"code": -32000, "message": str(outcome)}
+        else:
+            reply["result"] = outcome
+        return reply, title, exists
+
     async def _handle_ws(self, conn: ServerConnection) -> None:
         self.ws_entered.set()
         if self.wedged_ws:
@@ -277,27 +331,10 @@ class FakeChrome:
         with suppress(websockets.ConnectionClosed):
             async for raw_msg in conn:
                 data = raw_msg if isinstance(raw_msg, str) else raw_msg.decode("utf-8")
-                request = json.loads(data)
+                request = object_of(json.loads, data)
+                assert is_object_dict(request)
                 self.ws.sent.append(request)
-                exists: bool | None = None
-                title = ""
-                if self.racy_groups is not None:
-                    match = re.fullmatch(
-                        r'meivaGroup\("[^"]+", "([^"]+)"\)',
-                        request.get("params", {}).get("expression", ""),
-                    )
-                    if request["method"] == "Runtime.evaluate" and match:
-                        title = match.group(1)
-                        exists = title in self.racy_groups
-                handler = self.ws.handlers[request["method"]]
-                outcome = handler(request.get("params", {})) if callable(handler) else handler
-                if inspect.isawaitable(outcome):
-                    outcome = await outcome
-                reply: dict[str, Any] = {"id": request["id"]}
-                if isinstance(outcome, Exception):
-                    reply["error"] = {"code": -32000, "message": str(outcome)}
-                else:
-                    reply["result"] = outcome
+                reply, title, exists = await self._ws_reply(request)
                 await conn.send(json.dumps({"method": "Target.targetInfoChanged", "params": {}}))
                 if exists is not None and self.racy_groups is not None:
                     await asyncio.sleep(0.02)
@@ -333,8 +370,8 @@ async def _group(
     await asyncio.gather(*groups._filing.values())
 
 
-def _warnings(records: list[dict[str, Any]]) -> list[str]:
-    return [r["message"] for r in records if r["level"].name == "WARNING"]
+def _warnings(records: LogRecords) -> list[str]:
+    return records.messages("WARNING")
 
 
 # ── The group title ──────────────────────────────────────────────────────────
@@ -406,7 +443,7 @@ async def test_snapshot_lists_page_targets_only() -> None:
 
 
 async def test_snapshot_failure_warns_and_returns_none(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     chrome = await FakeChrome.start({})
     chrome.listings.append(OSError("connection refused"))
@@ -420,7 +457,7 @@ async def test_snapshot_failure_warns_and_returns_none(
 
 
 async def test_group_new_page_files_the_new_target_into_the_agent_group(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     chrome = await FakeChrome.start(_chrome_handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
@@ -500,7 +537,7 @@ async def test_stale_tab_group_extensions_from_other_paths_are_uninstalled(
         ]
     }
 
-    def load_staged(params: dict[str, Any]) -> dict[str, Any]:
+    def load_staged(params: CdpParams) -> CdpResult:
         assert params == {"path": str(staged)}
         model.loaded, model.worker = True, SHIPPED_WORKER
         return {"id": EXTENSION_ID}
@@ -529,7 +566,7 @@ async def test_stale_tab_group_extensions_from_other_paths_are_uninstalled(
 async def test_ambiguous_diff_warns_and_groups_nothing(
     after: list[dict[str, str]],
     expected: str,
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     chrome = await FakeChrome.start(_chrome_handlers())
     chrome.listings.append(after)
@@ -540,7 +577,7 @@ async def test_ambiguous_diff_warns_and_groups_nothing(
     assert expected in messages[0] and f"agent {agent_uuid(7)}" in messages[0]
 
 
-def _evaluate_throws(params: dict[str, Any]) -> dict[str, Any]:
+def _evaluate_throws(params: CdpParams) -> CdpResult:
     if params["expression"] == "typeof meivaGroup":
         return {"result": {"type": "string", "value": "function"}}
     return {
@@ -575,9 +612,9 @@ def _evaluate_throws(params: dict[str, Any]) -> dict[str, Any]:
     ],
 )
 async def test_cdp_failure_warns_with_cause_and_never_raises(
-    override: dict[str, Any],
+    override: CdpHandlers,
     needle: str,
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     handlers = {**_chrome_handlers(), **override}
     chrome = await FakeChrome.start(handlers)
@@ -594,7 +631,7 @@ async def test_cdp_failure_warns_with_cause_and_never_raises(
 
 
 async def test_a_wedged_chrome_is_bounded(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     chrome = await FakeChrome.start({}, wedged_http=True)
     groups = chrome.groups(listing_timeout_s=0.05)
@@ -608,7 +645,7 @@ async def test_a_wedged_chrome_is_bounded(
 
 
 async def test_group_new_page_returns_before_the_grouping_runs(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     """The caller holds the daemon's serial lock: it gets control back after the one
     target listing, and the grouping (load, attach, call) happens afterwards."""

@@ -1,29 +1,42 @@
 from __future__ import annotations
 
 import json
-from typing import Any, cast
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from meiva.support.context.tests.agents import agent_uuid
 
+from ..computer.protocol import Response
+from ..computer.tests.slices import text_block
 from .test_computer_input import REGION, Desktop
 from .test_computer_input import desktop as desktop
 
 DRAG = {"start_x": 20, "start_y": 40, "end_x": 200, "end_y": 100}
 
 
-def _result(response: Any) -> dict[str, Any]:
+def _result(response: Response) -> dict[str, object]:
     assert response["ok"] is True, response
-    return json.loads(cast(dict[str, Any], response["result"])["content"][0]["text"])
+    payload = response["result"]
+    assert is_object_dict(payload)
+    decoded = object_of(json.loads, text_block(payload))
+    assert is_object_dict(decoded)
+    return decoded
 
 
 def _methods(desktop: Desktop) -> list[str]:
-    return [req["method"] for req in desktop.requests]
+    methods: list[str] = []
+    for req in desktop.requests:
+        method = req["method"]
+        assert isinstance(method, str)
+        methods.append(method)
+    return methods
 
 
-def _sent(desktop: Desktop, method: str) -> list[dict[str, Any]]:
+def _sent(desktop: Desktop, method: str) -> list[dict[str, object]]:
     return [req for req in desktop.requests if req["method"] == method]
 
 
@@ -60,7 +73,7 @@ async def test_drag_options_need_a_current_helper_but_a_plain_drag_does_not(
     [{"button": "purple"}, {"button": 1}, {"modifiers": ["super"]}, {"modifiers": ["cmd", "cmd"]}],
 )
 async def test_drag_rejects_bad_options_before_the_helper(
-    desktop: Desktop, extra: dict[str, Any]
+    desktop: Desktop, extra: dict[str, object]
 ) -> None:
     response = await desktop.call("drag", {**DRAG, **extra})
     assert response["ok"] is False
@@ -83,8 +96,8 @@ async def test_mouse_down_converts_the_position_and_passes_options(desktop: Desk
     }
     assert desktop.daemon._state.pointer == (40, -20)
     assert desktop.daemon._state.screen.holder == agent_uuid(7)
-    action = next(e for e in desktop.events if e.event_name == "computer_action")
-    assert action.attributes["coords"] == "40,-20,middle" and action.attributes["task_id"] == 9
+    action = next(e for e in desktop.events if e["event_type"] == "computer_action")
+    assert action["payload"]["coords"] == "40,-20,middle" and action["payload"]["task_id"] == 9
 
 
 async def test_mouse_down_and_up_convert_region_frame_coordinates(desktop: Desktop) -> None:
@@ -114,13 +127,13 @@ async def test_mouse_down_and_up_convert_region_frame_coordinates(desktop: Deskt
     ],
 )
 async def test_invalid_mouse_inputs_stop_before_the_helper(
-    desktop: Desktop, tool: str, args: dict[str, Any]
+    desktop: Desktop, tool: str, args: dict[str, object]
 ) -> None:
     response = await desktop.call(tool, args)
     assert response["ok"] is False
     assert not any(method.startswith("mouse_") for method in _methods(desktop))
     assert desktop.daemon._state.mouse_holder is None
-    assert desktop.events[-1].attributes["outcome"] == "error"
+    assert desktop.events[-1]["payload"]["outcome"] == "error"
 
 
 @pytest.mark.parametrize("tool", ["mouse_down", "mouse_up"])
@@ -165,24 +178,27 @@ async def test_release_control_lets_go_of_a_held_button(desktop: Desktop) -> Non
 
 
 async def test_a_failed_release_is_loud_and_retried(
-    desktop: Desktop, loguru_records: list[dict[str, Any]]
+    desktop: Desktop, loguru_records: LogRecords
 ) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
     desktop.refusals["mouse_release_all"] = "helper stuck"
     result = _result(await desktop.call("release_control", {}))
+    release_error = result["mouse_release_error"]
     assert (
-        result["released"] == str(agent_uuid(7)) and "helper stuck" in result["mouse_release_error"]
+        result["released"] == str(agent_uuid(7))
+        and isinstance(release_error, str)
+        and "helper stuck" in release_error
     )
     assert desktop.daemon._state.mouse_holder == agent_uuid(7), (
         "the holder stays recorded so the next call retries"
     )
-    assert any(
-        r["level"].name == "ERROR" and "helper stuck" in r["message"] for r in loguru_records
-    )
-    action = [e for e in desktop.events if e.attributes["action"] == "release_control"][-1]
+    assert any("helper stuck" in message for message in loguru_records.messages("ERROR"))
+    action = [e for e in desktop.events if e["payload"]["action"] == "release_control"][-1]
+    action_error = action["payload"]["error"]
     assert (
-        action.attributes["outcome"] == "error"
-        and "mouse not released" in action.attributes["error"]
+        action["payload"]["outcome"] == "error"
+        and isinstance(action_error, str)
+        and "mouse not released" in action_error
     )
     desktop.refusals.clear()
     await desktop.call("release_control", {"force": True})

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.desktop.permissions_helper import launchd_job as jobs
 from meiva_meta_harness.desktop.permissions_helper import lifecycle
 from meiva_meta_harness.desktop.permissions_helper.tests.support import (
@@ -184,7 +186,8 @@ def test_retired_stale_installed_helper_is_replaced_after_the_compile(
     assert lifecycle.build_and_sign(destination=None, env=env) == (exe.parents[2], True)
     assert exe.read_bytes() == b"new helper"
     assert " ".join(events) == "launchd swiftc launchd codesign read-dr"
-    state = json.loads((exe.parents[3] / "build-state.json").read_text())
+    state = object_of(json.loads, (exe.parents[3] / "build-state.json").read_text())
+    assert is_object_dict(state)
     assert state["dr"] == "adhoc-dr-new"
     assert state["source_hash"] == lifecycle.source_content_hash(env.sources)
     warned = "need granting again" in capsys.readouterr().err

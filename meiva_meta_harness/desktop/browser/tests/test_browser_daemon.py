@@ -25,6 +25,8 @@ import pytest
 import meiva_meta_harness.desktop.browser.daemon as bd
 from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from base.host.env.tests import port_lease
 from base.host.system.hostport import Host
@@ -74,11 +76,13 @@ def _serve_200_once() -> Generator[int]:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(("127.0.0.1", 0))
         server.listen(1)
-        port = server.getsockname()[1]
+        addr = object_of(server.getsockname)
+        assert isinstance(addr, tuple) and isinstance(addr[1], int)
+        port = addr[1]
 
         def _handle() -> None:
             try:
-                conn, _addr = server.accept()
+                conn = server.accept()[0]
             except OSError:
                 return
             with conn:
@@ -139,7 +143,10 @@ def test_main_asserts_capable_then_execvps_chrome(tmp_path: Path) -> None:
             companion_factory=_sleeping_companion,
         )
     assert exc.value.code == 1
-    captured_args: list[str] = json.loads(argv_out.read_text(encoding="utf-8"))
+    raw_args = object_of(json.loads, argv_out.read_text(encoding="utf-8"))
+    assert is_object_list(raw_args)
+    captured_args = [arg for arg in raw_args if isinstance(arg, str)]
+    assert len(captured_args) == len(raw_args)
     assert captured_args[0] == str(fake_chrome)
     assert f"--remote-debugging-port={port}" in captured_args
     # meiva:note

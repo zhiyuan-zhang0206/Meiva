@@ -8,7 +8,7 @@ import random
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import anyio
 import pytest
@@ -17,7 +17,9 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import REQUEST_TIMEOUT
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.untyped import object_mapping
 from base.host.env.tests import port_lease
+from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.mcp_upstream import UpstreamCallTimeoutError
 from meiva_meta_harness.desktop.browser.tests.fake_browser import serve_with_upstream
@@ -37,7 +39,7 @@ class SlowThenFineUpstream(FakeUpstream):
     async def send_ping(self) -> None:
         return None
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> types.CallToolResult:
+    async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         if name == "take_snapshot" and self.timeouts:
             self.timeouts -= 1
             raise MCPError(code=REQUEST_TIMEOUT, message="Request 'tools/call' timed out")
@@ -90,7 +92,7 @@ def _short_home() -> Path:
 
 
 async def test_a_dead_upstream_ends_the_daemon_and_says_why(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     home = _short_home()
     try:
@@ -101,11 +103,11 @@ async def test_a_dead_upstream_ends_the_daemon_and_says_why(
     finally:
         shutil.rmtree(home)
 
-    assert any("daemon exiting: upstream_exited" in r["message"] for r in loguru_records)
+    assert any("daemon exiting: upstream_exited" in m for m in loguru_records.messages())
 
 
 async def test_a_stop_ends_the_daemon_as_stopped_not_as_a_death(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     home = _short_home()
     stop = asyncio.Event()
@@ -117,6 +119,10 @@ async def test_a_stop_ends_the_daemon_as_stopped_not_as_a_death(
     finally:
         shutil.rmtree(home)
 
-    exits = [r for r in loguru_records if "daemon exiting" in r["message"]]
-    assert [r["message"].rsplit(": ", 1)[1] for r in exits] == ["stopped"]
-    assert exits[0]["level"].name == "INFO"
+    exits = [
+        object_mapping(r)
+        for r in loguru_records
+        if isinstance((msg := object_mapping(r)["message"]), str) and "daemon exiting" in msg
+    ]
+    assert [str(r["message"]).rsplit(": ", 1)[1] for r in exits] == ["stopped"]
+    assert getattr(exits[0]["level"], "name", None) == "INFO"

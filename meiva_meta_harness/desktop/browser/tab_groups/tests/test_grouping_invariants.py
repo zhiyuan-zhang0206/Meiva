@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from typing import Any
 from uuid import UUID
 
 import pytest
 
 from base.clock import SYSTEM_TIMERS
+from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
     UNGROUP_TIMEOUT_S,
@@ -25,6 +25,9 @@ from meiva_meta_harness.desktop.browser.tab_groups.grouping import (
 )
 from meiva_meta_harness.desktop.browser.tab_groups.tests.test_grouping import (
     SHIPPED_WORKER,
+    CdpHandlers,
+    CdpOutcome,
+    CdpParams,
     ChromeModel,
     FakeChrome,
 )
@@ -34,8 +37,8 @@ def _page(target_id: str, url: str = "https://example.com/") -> dict[str, str]:
     return {"id": target_id, "type": "page", "url": url}
 
 
-def _warnings(records: list[dict[str, Any]]) -> list[str]:
-    return [r["message"] for r in records if r["level"].name == "WARNING"]
+def _warnings(records: LogRecords) -> list[str]:
+    return records.messages("WARNING")
 
 
 def _groups(chrome: FakeChrome, tasks: asyncio.TaskGroup) -> AgentTabGroups:
@@ -55,11 +58,11 @@ async def _settle(agent_id: UUID) -> None:
 
 
 @pytest.fixture
-async def chrome_factory() -> AsyncIterator[Callable[[dict[str, Any]], Awaitable[FakeChrome]]]:
+async def chrome_factory() -> AsyncIterator[Callable[[CdpHandlers], Awaitable[FakeChrome]]]:
     """Start fake Chromes and close every one of them when the test ends."""
     started: list[FakeChrome] = []
 
-    async def start(handlers: dict[str, Any]) -> FakeChrome:
+    async def start(handlers: CdpHandlers) -> FakeChrome:
         chrome = await FakeChrome.start(handlers)
         started.append(chrome)
         return chrome
@@ -70,8 +73,8 @@ async def chrome_factory() -> AsyncIterator[Callable[[dict[str, Any]], Awaitable
 
 
 async def test_converge_all_failure_warns_and_never_raises(
-    loguru_records: list[dict[str, Any]],
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    loguru_records: LogRecords,
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     model = ChromeModel(
         loaded=True, worker=SHIPPED_WORKER, converge_error=RuntimeError("Runtime.evaluate: boom")
@@ -88,8 +91,8 @@ async def test_converge_all_failure_warns_and_never_raises(
 
 
 async def test_a_malformed_report_warns_and_keeps_the_page(
-    loguru_records: list[dict[str, Any]],
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    loguru_records: LogRecords,
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     model = ChromeModel(
         loaded=True,
@@ -114,8 +117,8 @@ async def test_a_malformed_report_warns_and_keeps_the_page(
 
 
 async def test_release_target_that_cannot_ungroup_warns_and_returns(
-    loguru_records: list[dict[str, Any]],
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    loguru_records: LogRecords,
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     handlers = ChromeModel(loaded=True, worker=SHIPPED_WORKER).handlers()
     handlers["Extensions.getExtensions"] = RuntimeError("no extensions")
@@ -129,8 +132,8 @@ async def test_release_target_that_cannot_ungroup_warns_and_returns(
 
 
 async def test_release_target_wakes_an_idled_out_worker_to_ungroup_the_last_tab(
-    loguru_records: list[dict[str, Any]],
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    loguru_records: LogRecords,
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     # meiva:note
     # Chrome stops the MV3 service worker ~30s after grouping finishes while the
@@ -157,8 +160,8 @@ async def test_release_target_wakes_an_idled_out_worker_to_ungroup_the_last_tab(
 
 
 async def test_release_target_serializes_behind_in_flight_grouping(
-    loguru_records: list[dict[str, Any]],
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    loguru_records: LogRecords,
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     # meiva:note
     # A page closed immediately after creation shares `ExtensionWorker`'s lock with
@@ -193,7 +196,7 @@ class _HeldClock(asyncio.SelectorEventLoop):
 # the wait is longer than the ungroup budget on a fast one.
 # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
 def test_a_close_waits_for_a_grouping_slower_than_the_ungroup_budget(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     asyncio.run(_close_during_slow_groupings(), loop_factory=_HeldClock)
     assert _warnings(loguru_records) == []
@@ -205,20 +208,23 @@ async def _close_during_slow_groupings() -> None:
     model = ChromeModel(loaded=True, worker=SHIPPED_WORKER)
     handlers = model.handlers()
     answer = handlers["Runtime.evaluate"]
+    assert callable(answer)
     asked: asyncio.Queue[asyncio.Event] = asyncio.Queue()
 
-    async def when_released(outcome: object) -> object:
+    async def when_released(outcome: CdpOutcome) -> CdpOutcome:
         release = asyncio.Event()
         asked.put_nowait(release)
         _ = await release.wait()
         return outcome
 
-    def evaluate(params: dict[str, Any]) -> object:
+    def evaluate(params: CdpParams) -> CdpOutcome | Awaitable[CdpOutcome]:
         outcome = answer(params)
-        grouping = params["expression"].startswith("meivaGroup(")
+        assert not isinstance(outcome, Awaitable)
+        expression = params["expression"]
+        grouping = isinstance(expression, str) and expression.startswith("meivaGroup(")
         return when_released(outcome) if grouping else outcome
 
-    async def during_a_slow_grouping[T](close: Coroutine[Any, Any, T]) -> T:
+    async def during_a_slow_grouping[T](close: Coroutine[object, object, T]) -> T:
         closing = asyncio.create_task(close)
         release = await asked.get()
         loop.now += UNGROUP_TIMEOUT_S + 1

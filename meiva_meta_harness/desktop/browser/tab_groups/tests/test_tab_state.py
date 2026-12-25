@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
 
 import httpx
 import pytest
@@ -16,6 +15,9 @@ from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
 from meiva_meta_harness.desktop.browser.tab_groups.tests.test_grouping import (
     SHIPPED_WORKER,
+    CdpHandlers,
+    CdpOutcome,
+    CdpParams,
     ChromeModel,
     FakeChrome,
 )
@@ -30,14 +32,15 @@ def _page(target_id: str, url: str) -> dict[str, str]:
 # meiva:note
 # A Chrome whose extension answers `meivaGroupedTargets` and `meivaUngroupLast`.
 class GroupedModel(ChromeModel):
-    def __init__(self, grouped: list[dict[str, Any]] | Exception) -> None:
+    def __init__(self, grouped: object) -> None:
         super().__init__(loaded=True, worker=SHIPPED_WORKER)
         self.grouped = grouped
         self.chrome: FakeChrome | None = None
         self.closes_seen_at_ungroup: list[int] = []
 
-    def _evaluate(self, params: dict[str, Any]) -> dict[str, Any] | Exception:
+    def _evaluate(self, params: CdpParams) -> CdpOutcome:
         expression = params["expression"]
+        assert isinstance(expression, str)
         if expression == "meivaGroupedTargets()":
             self.expressions.append(expression)
             if isinstance(self.grouped, Exception):
@@ -50,10 +53,10 @@ class GroupedModel(ChromeModel):
 
 
 @pytest.fixture
-async def chrome_factory() -> AsyncIterator[Callable[[dict[str, Any]], Awaitable[FakeChrome]]]:
+async def chrome_factory() -> AsyncIterator[Callable[[CdpHandlers], Awaitable[FakeChrome]]]:
     started: list[FakeChrome] = []
 
-    async def start(handlers: dict[str, Any]) -> FakeChrome:
+    async def start(handlers: CdpHandlers) -> FakeChrome:
         chrome = await FakeChrome.start(handlers)
         started.append(chrome)
         return chrome
@@ -70,7 +73,7 @@ def _groups(chrome: FakeChrome, tasks: asyncio.TaskGroup) -> AgentTabGroups:
 
 
 async def test_tab_state_reads_page_targets_and_the_agent_each_grouped_tab_belongs_to(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     model = GroupedModel(
         [
@@ -119,8 +122,8 @@ def _urls() -> list[str]:
     ],
 )
 async def test_tab_state_raises_when_the_extension_cannot_be_read(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
-    grouped: Any,
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
+    grouped: object,
 ) -> None:
     chrome = await chrome_factory(GroupedModel(grouped).handlers())
     chrome.listings.append([_page("T1", "https://a/")])
@@ -131,7 +134,7 @@ async def test_tab_state_raises_when_the_extension_cannot_be_read(
 
 
 async def test_tab_state_raises_when_chrome_cannot_be_listed(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     chrome = await chrome_factory(GroupedModel([]).handlers())
     chrome.listings.append(OSError("down"))
@@ -142,7 +145,7 @@ async def test_tab_state_raises_when_chrome_cannot_be_listed(
 
 
 async def test_close_target_ungroups_the_last_tab_closes_by_target_id_and_sees_it_gone(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     model = GroupedModel([])
     chrome = await chrome_factory(model.handlers())
@@ -162,7 +165,7 @@ async def test_close_target_ungroups_the_last_tab_closes_by_target_id_and_sees_i
 
 # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
 async def test_close_target_asks_the_extension_even_for_a_page_last_seen_ungrouped(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     model = GroupedModel([])
     model.ungrouped = False
@@ -178,7 +181,7 @@ async def test_close_target_asks_the_extension_even_for_a_page_last_seen_ungroup
 
 
 async def test_close_target_reports_a_target_that_is_still_open_after_the_close(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     chrome = await chrome_factory(GroupedModel([]).handlers())
     chrome.listings.append("Target is closing")
@@ -195,7 +198,7 @@ async def test_close_target_reports_a_target_that_is_still_open_after_the_close(
 
 
 async def test_close_target_quotes_the_target_id_into_the_url(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     chrome = await chrome_factory(GroupedModel([]).handlers())
     chrome.listings.extend(["Target is closing", []])
@@ -207,7 +210,7 @@ async def test_close_target_quotes_the_target_id_into_the_url(
 
 
 async def test_close_target_closes_nothing_when_the_last_tab_cannot_be_ungrouped(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     handlers = GroupedModel([]).handlers()
     handlers["Extensions.getExtensions"] = RuntimeError("no extensions")
@@ -221,7 +224,7 @@ async def test_close_target_closes_nothing_when_the_last_tab_cannot_be_ungrouped
 
 
 async def test_close_target_raises_when_chrome_does_not_answer_the_close(
-    chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
+    chrome_factory: Callable[[CdpHandlers], Awaitable[FakeChrome]],
 ) -> None:
     chrome = await chrome_factory(GroupedModel([]).handlers())
     chrome.listings.append(OSError("closed the connection"))

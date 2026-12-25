@@ -13,12 +13,14 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import psutil
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.paths import chrome_mcp_socket
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon_tab_groups import WedgedChrome
@@ -87,7 +89,9 @@ class _ChromeFake:
         self._sock.bind(("127.0.0.1", 0))
         self._sock.listen(1)
         self._sock.settimeout(0.2)
-        self.port = self._sock.getsockname()[1]
+        addr = object_of(self._sock.getsockname)
+        assert isinstance(addr, tuple) and isinstance(addr[1], int)
+        self.port = addr[1]
         self.accepted = 0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
@@ -96,7 +100,7 @@ class _ChromeFake:
     def _serve(self) -> None:
         while not self._stop.is_set():
             try:
-                conn, _addr = self._sock.accept()
+                conn = self._sock.accept()[0]
             except TimeoutError:
                 continue
             except OSError:
@@ -224,7 +228,9 @@ def _client_roundtrip(path: Path, request: dict[str, object]) -> dict[str, objec
             chunks.append(chunk)
             if b"\n" in chunk:
                 break
-        return json.loads(b"".join(chunks).split(b"\n", 1)[0].decode())
+        parsed = object_of(json.loads, b"".join(chunks).split(b"\n", 1)[0].decode())
+        assert is_object_dict(parsed)
+        return parsed
 
 
 def _client_roundtrip_until_ok(
@@ -287,7 +293,12 @@ def test_sigterm_normal_connection_closes_everything_except_chrome(
     try:
         _wait_socket(sock_path, daemon, daemon_log)
         resp = _client_roundtrip_until_ok(sock_path, {"id": 1, "method": "list_tools"})
-        tools = cast("list[dict[str, Any]]", resp["result"])
+        result = resp["result"]
+        assert is_object_list(result)
+        tools: list[dict[str, object]] = []
+        for item in result:
+            assert is_object_dict(item)
+            tools.append(item)
         assert [t["name"] for t in tools] == ["renew_page"]
 
         child_pid = _upstream_child_pid(daemon)
@@ -346,13 +357,24 @@ def test_upstream_death_exits_without_reconnecting(home: Path, tmp_path: Path) -
         chrome.close()
 
 
+class _TrackedStack:
+    def __init__(self, *, wedged: bool) -> None:
+        self.closed = False
+        self._wedged = wedged
+
+    async def aclose(self) -> None:
+        self.closed = True
+        if self._wedged:
+            await asyncio.Event().wait()
+
+
 async def _run_with_fakes(
     home: Path,
     stop: asyncio.Event,
     *,
     wedged_stack: bool = False,
     browser_cdp_port: int = 9222,
-) -> tuple[asyncio.Task[None], Any]:
+) -> tuple[asyncio.Task[None], _TrackedStack]:
     from contextlib import AsyncExitStack
 
     from mcp import ClientSession, types
@@ -363,25 +385,16 @@ async def _run_with_fakes(
         async def send_ping(self) -> None:
             await asyncio.sleep(0)
 
-        async def list_tools(self) -> Any:
-            return type("R", (), {"tools": []})()
+        async def list_tools(self) -> types.ListToolsResult:
+            return types.ListToolsResult(tools=[])
 
-        async def call_tool(self, *_a: object, **_k: object) -> Any:
+        async def call_tool(self, *_a: object, **_k: object) -> types.CallToolResult:
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text="1: https://a.example/ [selected]")],
                 is_error=False,
             )
 
-    class TrackedStack:
-        def __init__(self) -> None:
-            self.closed = False
-
-        async def aclose(self) -> None:
-            self.closed = True
-            if wedged_stack:
-                await asyncio.Event().wait()
-
-    stack = TrackedStack()
+    stack = _TrackedStack(wedged=wedged_stack)
     task = asyncio.create_task(
         serve_with_upstream(
             home=home,

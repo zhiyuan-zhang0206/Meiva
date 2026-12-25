@@ -1,8 +1,7 @@
 # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
 from __future__ import annotations
 
-from typing import Any
-
+from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.tests.browser_mcp_daemon.test_page_ledger_across_restarts import (
@@ -12,8 +11,8 @@ from meiva_meta_harness.desktop.browser.tests.browser_mcp_daemon.test_page_ledge
 )
 
 
-def _warnings(records: list[dict[str, Any]]) -> list[str]:
-    return [r["message"] for r in records if r["level"].name == "WARNING"]
+def _warnings(records: LogRecords) -> list[str]:
+    return records.messages("WARNING")
 
 
 async def test_close_page_after_a_daemon_restart_ungroups_the_last_tab_first() -> None:
@@ -40,7 +39,7 @@ async def test_close_page_after_a_daemon_restart_ungroups_the_last_tab_first() -
 
 
 async def test_close_page_of_a_tab_that_cannot_be_told_apart_still_closes_and_says_so(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     rig = Rig()
     d1, _ = rig.start()

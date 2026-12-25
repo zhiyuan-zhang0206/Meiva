@@ -103,6 +103,9 @@ class RosterFlagsCache:
         """Remove `agent`'s row from `host.db` and memory so a later return re-inserts it."""
         seq = self.next_seq(agent)
         with self._commit_gate:
+            with self._lock:
+                if seq < self._seq.get(agent, 0):
+                    return
             with HOST_DB.write(
                 self._host_db, darwin=self._darwin, timeout_s=self._timeout_s
             ) as conn:

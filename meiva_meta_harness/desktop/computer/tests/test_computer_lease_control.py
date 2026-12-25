@@ -8,6 +8,7 @@ from uuid import UUID
 
 from base.clock import Clock, ClockConfig
 from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.computer import mcp_daemon, session
 from meiva_meta_harness.desktop.computer.tests.slices import (
@@ -70,7 +71,7 @@ async def _call_ok(
     assert resp["ok"] is True
     res = resp["result"]
     assert is_object_dict(res)
-    parsed: object = json.loads(text_block(res))
+    parsed = object_of(json.loads, text_block(res))
     assert is_object_dict(parsed)
     return parsed
 
