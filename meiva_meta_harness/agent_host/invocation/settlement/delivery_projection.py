@@ -30,6 +30,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
     mask_keys,
     normalize_projected_timestamp,
+    provider_failure_detail,
 )
 from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
     read_agy_turn_reply_blocks,
@@ -274,12 +275,20 @@ def _split_published_reply(
 
 def observed_turn(observation: TurnObservation) -> ProjectedTurn:
     """The turn as the store holds it once this observation is written, before it is shown."""
+    failure_detail = mask_keys(observation.failure_detail)
+    if observation.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED:
+        failure_detail = provider_failure_detail(
+            observation.result.harness,
+            failure_detail,
+            source="delivery_projection",
+            provider_status=observation.result.provider_status,
+        )
     return ProjectedTurn(
         observation.turn_key,
         observation.status,
         observation.result,
         failure_reason=observation.failure_reason,
-        failure_detail=mask_keys(observation.failure_detail),
+        failure_detail=failure_detail,
         started_at=normalize_projected_timestamp(observation.started_at, "started_at"),
         ended_at=normalize_projected_timestamp(observation.ended_at, "ended_at"),
         origin=observation.origin,

@@ -333,10 +333,20 @@ def _stream_block(ref: str, raw: Mapping[str, object]) -> str | None:
 def _api_error(
     row: _Row, raw: Mapping[str, object], message: Mapping[str, object]
 ) -> tuple[AnyEntry, ...]:
-    text = _text(message.get("content"))
-    code = raw.get("error")
-    detail = text or (code if isinstance(code, str) else "")
-    if not detail:
+    text = (_text(message.get("content")) or "").strip()
+    raw_code = raw.get("error")
+    code = raw_code.strip() if isinstance(raw_code, str) else ""
+    raw_status = raw.get("apiErrorStatus")
+    api_status = raw_status if type(raw_status) is int else None
+    if text:
+        detail = text
+    elif code and api_status is not None:
+        detail = f"{code} (HTTP {api_status})"
+    elif code:
+        detail = code
+    elif api_status is not None:
+        detail = f"API error (HTTP {api_status})"
+    else:
         return (_missing(row, "message.content"),)
     return (Failure(**_entry_fields(row), message=detail),)
 

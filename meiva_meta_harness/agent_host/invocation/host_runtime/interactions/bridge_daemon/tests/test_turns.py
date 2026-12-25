@@ -14,7 +14,13 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeStatus,
 )
-from base.api_contracts.harness.arp.events import TurnCompleted, TurnOrigin, TurnStarted, Usage
+from base.api_contracts.harness.arp.events import (
+    TurnCompleted,
+    TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
+    Usage,
+)
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.directory_activity import read_last_activity
@@ -149,8 +155,76 @@ def test_a_failed_codex_turn_adds_no_note_to_the_provider_timeline(tmp_path: Pat
     session.push(_started("t1"), _item("t1", 1), _completed("t1", is_error=True))
     assert session.turns() == [(_key("t1", "codex"), "failed", _at(1), _at(1))]
     with session.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows = list(
+            object_sequence(
+                conn.execute(
+                    "SELECT failure_detail FROM host_projected_turns WHERE turn_key = ?",
+                    (_key("t1", "codex"),),
+                ).fetchall()
+            )
+        )
+        assert len(rows) == 1
+        match rows[0]:
+            case (str() as detail,):
+                assert "codex" in detail
+            case other:
+                raise AssertionError(f"Expected non-empty failure_detail, got {other!r}")
         notes = conn.execute("SELECT count(*) FROM timeline_items WHERE kind = 'system_note'")
         assert notes.fetchone() == (0,)
+
+
+def test_failed_bridge_turn_events_record_masked_failure_details(tmp_path: Path) -> None:
+    session = _Session(tmp_path, "claude_code")
+    session.push(
+        _started("t-err"),
+        BridgeArp(
+            event=TurnCompleted(
+                turn_id="t-err",
+                session_id="session-1",
+                text="",
+                subtype="success",
+                is_error=True,
+                interrupted=False,
+                stop_reason=None,
+                num_turns=1,
+                duration_ms=1,
+                usage=Usage(),
+                cost_usd=None,
+                cumulative_cost_usd=None,
+                permission_denials=(),
+                errors=("bad key sk-secret123456",),
+            )
+        ),
+        _started("t-code"),
+        BridgeArp(
+            event=TurnCompleted(
+                turn_id="t-code",
+                session_id="session-1",
+                text="",
+                subtype="success",
+                is_error=True,
+                interrupted=False,
+                stop_reason=None,
+                num_turns=1,
+                duration_ms=1,
+                usage=Usage(),
+                cost_usd=None,
+                cumulative_cost_usd=None,
+                permission_denials=(),
+                error_code="authentication_failed",
+                api_error_status=401,
+            )
+        ),
+        _started("t-fault"),
+        BridgeArp(event=TurnFaulted(turn_id="t-fault", error="crashed with sk-abcdef1234")),
+    )
+    with session.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        details = dict(
+            conn.execute("SELECT turn_key, failure_detail FROM host_projected_turns").fetchall()
+        )
+    assert details[_key("t-err", "claude_code")] == "bad key ***"
+    assert details[_key("t-code", "claude_code")] == "authentication_failed (HTTP 401)"
+    assert details[_key("t-fault", "claude_code")] == "crashed with ***"
 
 
 def test_turns_without_end_events_close_on_the_next_turn_and_on_idle(tmp_path: Path) -> None:

@@ -201,6 +201,25 @@ def _notice_row(
     return current
 
 
+def _row_failure_detail(row: Mapping[str, object]) -> str | None:
+    kind = row.get("type")
+    status = row.get("status")
+    if kind == "PLANNER_RESPONSE" and status in _FAILED:
+        error = row.get("error")
+        if isinstance(error, str) and error.strip():
+            return error.strip()
+        return f"Antigravity PLANNER_RESPONSE ended with status {status}"
+    if kind == "ERROR_MESSAGE":
+        error = row.get("error")
+        if isinstance(error, str) and error.strip():
+            return error.strip()
+        content = row.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        return f"Antigravity ERROR_MESSAGE without error text (status={status})"
+    return None
+
+
 def _other_row(
     row: LedgerRow,
     parsed: Sequence[AnyEntry],
@@ -208,8 +227,10 @@ def _other_row(
     entries: list[AnyEntry],
 ) -> None:
     failure = next((entry for entry in parsed if isinstance(entry, Failure)), None)
-    if failure is not None:
+    if failure is not None and failure.message.strip():
         current.failure = failure.message
+    elif (fallback := _row_failure_detail(row.row)) is not None:
+        current.failure = fallback
     _add_entries(entries, row, parsed, current)
 
 

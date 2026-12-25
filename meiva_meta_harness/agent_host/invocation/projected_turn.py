@@ -66,6 +66,24 @@ def mask_keys(text: str | None) -> str | None:
     return None if text is None else _KEY.sub("***", text)
 
 
+def provider_failure_detail(
+    harness: ProjectedHarness,
+    detail: str | None = None,
+    *,
+    source: str | None = None,
+    provider_status: HostProviderStatus | None = None,
+) -> str:
+    """Return provider error text or a non-empty fallback naming the harness and context."""
+    if detail is not None and detail.strip():
+        return detail
+    context = [str(harness)]
+    if provider_status is not None:
+        context.append(f"status={provider_status}")
+    if source is not None and source.strip():
+        context.append(f"source={source.strip()}")
+    return f"Provider reported a failed turn without error details ({', '.join(context)})"
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderTurn:
     """A turn as its harness names it, with its session: one harness counts its turns anew in each."""
@@ -296,5 +314,10 @@ def observe_meiva_turn(committed: CommittedTurn) -> TurnObservation:
             ProjectedTurnStatus.INTERRUPTED: ProjectedTurnFailure.INTERRUPTED,
             ProjectedTurnStatus.FAILED: ProjectedTurnFailure.PROVIDER_FAILED,
         }[status],
+        failure_detail=(
+            provider_failure_detail("meiva", source="committed_turn")
+            if status is ProjectedTurnStatus.FAILED
+            else None
+        ),
         committed=committed,
     )

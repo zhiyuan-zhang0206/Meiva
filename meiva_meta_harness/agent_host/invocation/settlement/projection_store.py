@@ -22,6 +22,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     ProviderTurn,
     normalize_projected_timestamp,
+    provider_failure_detail,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
@@ -44,6 +45,20 @@ def _normalized_turn(turn: ProjectedTurn) -> ProjectedTurn:
         turn,
         started_at=normalize_projected_timestamp(turn.started_at, "started_at"),
         ended_at=normalize_projected_timestamp(turn.ended_at, "ended_at"),
+    )
+
+
+def _with_provider_failure_detail(turn: ProjectedTurn) -> ProjectedTurn:
+    if turn.failure_reason is not ProjectedTurnFailure.PROVIDER_FAILED:
+        return turn
+    return replace(
+        turn,
+        failure_detail=provider_failure_detail(
+            turn.result.harness,
+            turn.failure_detail,
+            source="projection_store",
+            provider_status=turn.result.provider_status,
+        ),
     )
 
 
@@ -124,7 +139,19 @@ def _replace_interrupted(
 def _accept_closed(
     conn: Connection, stored: ProjectedTurn, existing: ProjectedTurn
 ) -> ProjectedTurn:
-    if replace(existing, reply_item_id=None) != replace(stored, reply_item_id=None):
+    comparable_existing = replace(existing, reply_item_id=None)
+    comparable_stored = replace(stored, reply_item_id=None)
+    if (
+        existing.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
+        and existing.failure_detail is None
+        and stored.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
+    ):
+        # Historical provider_failed rows written before non-empty failure details keep
+        # matching when rescanned, without rewriting the immutable closed row.
+        comparable_stored = replace(comparable_stored, failure_detail=None)
+        if comparable_existing == comparable_stored:
+            return existing
+    if comparable_existing != comparable_stored:
         raise ValueError("A projected turn is immutable")
     if stored.reply_item_id not in (None, existing.reply_item_id):
         raise ValueError("A projected turn's reply item is immutable")
@@ -149,10 +176,12 @@ def write_projected_turn(
     close_open_turn(conn, ProviderTurn(result.session_id, result.provider_turn_id))
     existing = read_projected_turn(conn, stored.turn_key)
     if existing is None:
+        stored = _with_provider_failure_detail(stored)
         _insert_turn(conn, stored)
     elif existing.status is ProjectedTurnStatus.INTERRUPTED:
         if not set(read_projected_turn_inputs(conn, stored.turn_key)).issubset(inbox_ids):
             raise ValueError("A closing turn lost previously observed inputs")
+        stored = _with_provider_failure_detail(stored)
         stored = _replace_interrupted(conn, stored, existing)
         _ = conn.execute(
             "DELETE FROM host_projected_turn_inputs WHERE turn_key = ?", (stored.turn_key,)
