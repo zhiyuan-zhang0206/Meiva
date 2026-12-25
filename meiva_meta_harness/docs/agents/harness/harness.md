@@ -117,7 +117,9 @@ The built-in loop reads its memory notes and discipline through its own window
 initialization. Its project skill note adds skills outside its SDK skill index.
 Handoff letters and per-turn items follow their original delivery rules.
 
-MMH launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and Codex app-server
+MMH launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, and with
+`CLAUDE_CODE_SILENT_TURN_REMINDER=0` because the CLI's reminder to update the user
+contradicts MMH's display rules. It launches Codex app-server
 with `-c features.memories=false`, `-c memories.generate_memories=false`, and
 `-c memories.use_memories=false`. These launch settings apply to MMH processes.
 Standalone use keeps its own settings. All MMH agents use

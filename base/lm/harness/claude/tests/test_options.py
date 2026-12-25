@@ -138,5 +138,6 @@ def test_build_child_env_preserves_closed_env_and_drops_sdk_version(tmp_path: Pa
     assert env["CLAUDE_CODE_ENTRYPOINT"] == "sdk-py"
     assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "0"
     assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+    assert env["CLAUDE_CODE_SILENT_TURN_REMINDER"] == "0"
     assert env["PWD"] == str(tmp_path)
     assert "CLAUDE_AGENT_SDK_VERSION" not in env
