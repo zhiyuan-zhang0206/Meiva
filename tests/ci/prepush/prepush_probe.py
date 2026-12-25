@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import yaml
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -43,6 +45,19 @@ def init_repo_with_origin_main(path: Path) -> str:
     return base_sha
 
 
-def hook_table() -> dict[str, dict[str, Any]]:
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-    return {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+def hook_table() -> dict[str, dict[str, object]]:
+    config = object_of(yaml.safe_load, (ROOT / ".pre-commit-config.yaml").read_text())
+    assert is_object_dict(config)
+    repos = config["repos"]
+    assert is_object_list(repos)
+    table: dict[str, dict[str, object]] = {}
+    for repo in repos:
+        assert is_object_dict(repo)
+        hooks = repo["hooks"]
+        assert is_object_list(hooks)
+        for hook in hooks:
+            assert is_object_dict(hook)
+            hook_id = hook["id"]
+            assert isinstance(hook_id, str)
+            table[hook_id] = hook
+    return table

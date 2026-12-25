@@ -2,11 +2,19 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
 import yaml
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
 
 
 @pytest.mark.parametrize(
@@ -22,12 +30,28 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 )
 def test_pr_result_requires_every_applicable_lane(results: dict[str, str], expected: int) -> None:
     path = _REPO_ROOT / ".github/workflows/ci.yml"
-    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["pr-result"]
+    # GitHub Actions' `on:` key parses as bool `True` under YAML 1.1 (`yaml.safe_load`).
+    workflow = object_of(yaml.safe_load, path.read_text(encoding="utf-8"))
+    assert _is_raw_dict(workflow)
+    jobs = workflow["jobs"]
+    assert is_object_dict(jobs)
+    job = jobs["pr-result"]
+    assert is_object_dict(job)
     assert job["name"] == "PR CI result"
-    assert set(job["needs"]) == {"classify", "locality", "backend", "frontend", "rust"}
-    assert "github.event.pull_request.draft == false" in job["if"]
+    needs = job["needs"]
+    assert is_object_list(needs)
+    assert set(needs) == {"classify", "locality", "backend", "frontend", "rust"}
+    condition = job["if"]
+    assert isinstance(condition, str)
+    assert "github.event.pull_request.draft == false" in condition
+    steps = job["steps"]
+    assert is_object_list(steps)
+    step = steps[0]
+    assert is_object_dict(step)
+    script = step["run"]
+    assert isinstance(script, str)
     run = subprocess.run(  # noqa: S603 - execute the checked-in gate with fixture outcomes
-        ["bash", "-e", "-c", job["steps"][0]["run"]],
+        ["bash", "-e", "-c", script],
         env={
             "CLASSIFY": "success",
             "LOCALITY": "success",

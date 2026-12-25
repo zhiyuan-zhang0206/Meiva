@@ -7,11 +7,11 @@ import sys
 import time
 from datetime import UTC, datetime
 from types import FrameType
-from typing import Any
 
 import httpx2
 import openai
 import pytest
+from langchain_core.messages import AIMessage, BaseMessage
 
 from base.paths import meiva_home
 from meiva_harness.lm.call import invoke_response
@@ -20,14 +20,14 @@ from meiva_harness.lm.providers.registry import build_model_catalog
 
 def main(error: Exception, provider_cause: bool) -> None:
     model_catalog = build_model_catalog(home=meiva_home())
-    calls: list[list[Any]] = []
+    calls: list[list[BaseMessage]] = []
     sleeps: list[object] = []
     if provider_cause:
         response = httpx2.Response(429, request=httpx2.Request("POST", "https://audit.invalid"))
         error.__cause__ = openai.RateLimitError("limited", response=response, body=None)
 
     class BrokenRunnable:
-        def invoke(self, messages: list[Any]) -> Any:
+        def invoke(self, messages: list[BaseMessage]) -> AIMessage:
             calls.append(messages)
             raise error
 

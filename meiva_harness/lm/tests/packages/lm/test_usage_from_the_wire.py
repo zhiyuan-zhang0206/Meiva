@@ -6,17 +6,18 @@ The real provider clients run here, on answers of a scripted transport.
 import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Protocol, cast
 
 import httpx2 as httpx
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.messages.ai import add_ai_message_chunks
-from langchain_core.runnables import Runnable
 
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.clock.tests.seeded_rng import seeded_rng
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import model_overrides
 from base.lm.pricing import Unpriced
 from base.lm.usage.reading import UsageReading
@@ -124,7 +125,9 @@ def _served(body: object) -> Callable[[httpx.Request], httpx.Response]:
     return send
 
 
-def _build(model: str, catalog: ModelCatalog, *, stream: bool, url: str | None = None) -> Any:
+def _build(
+    model: str, catalog: ModelCatalog, *, stream: bool, url: str | None = None
+) -> BaseChatModel:
     return build_chat_model(
         model,
         catalog=catalog,
@@ -137,19 +140,35 @@ def _build(model: str, catalog: ModelCatalog, *, stream: bool, url: str | None =
     )
 
 
+class _HasClient(Protocol):
+    _client: httpx.Client | httpx.AsyncClient
+
+
+def _set_sdk_client(sdk: object, client: httpx.Client | httpx.AsyncClient) -> None:
+    cast("_HasClient", sdk)._client = client
+
+
 def _answering(
     model: str, catalog: ModelCatalog, body: object, *, stream: bool, anthropic: bool = False
 ) -> BaseChatModel:
     llm = _build(model, catalog, stream=stream)
-    sdk = llm._async_client if anthropic or model in _ANTHROPIC else llm.root_async_client
-    sdk._client = httpx.AsyncClient(transport=httpx.MockTransport(_served(body)))
+    sdk = (
+        object_of(getattr, llm, "_async_client")
+        if anthropic or model in _ANTHROPIC
+        else object_of(getattr, llm, "root_async_client")
+    )
+    _set_sdk_client(sdk, httpx.AsyncClient(transport=httpx.MockTransport(_served(body))))
     return llm
 
 
-async def _reply(llm: Runnable[Any, Any], *, stream: bool) -> AIMessage:
+async def _reply(llm: BaseChatModel, *, stream: bool) -> AIMessage:
     if not stream:
         return await llm.ainvoke("hi")
-    return _merged([chunk async for chunk in llm.astream("hi")])
+    chunks: list[AIMessageChunk] = []
+    async for chunk in llm.astream("hi"):
+        assert isinstance(chunk, AIMessageChunk)
+        chunks.append(chunk)
+    return _merged(chunks)
 
 
 def _merged(chunks: list[AIMessageChunk]) -> AIMessageChunk:
@@ -557,25 +576,50 @@ def test_a_synchronous_call_is_read_too(
         else (_responses if model in _RESPONSES else _anthropic, _READ)
     )
     llm = _build(model, model_catalog, stream=stream)
-    sdk = llm._client if model in _ANTHROPIC else llm.root_client
-    sdk._client = httpx.Client(transport=httpx.MockTransport(_served(answer(usage, stream))))
-    chunks = list(llm.stream("hi")) if stream else [llm.invoke("hi")]
-    assert usage_of(_merged(chunks) if stream else chunks[0]) == UsageReading(100, 10)
+    sdk = (
+        object_of(getattr, llm, "_client")
+        if model in _ANTHROPIC
+        else object_of(getattr, llm, "root_client")
+    )
+    _set_sdk_client(
+        sdk, httpx.Client(transport=httpx.MockTransport(_served(answer(usage, stream))))
+    )
+    if stream:
+        chunks = list(llm.stream("hi"))
+        assert all(isinstance(chunk, AIMessageChunk) for chunk in chunks)
+        merged = _merged([chunk for chunk in chunks if isinstance(chunk, AIMessageChunk)])
+        assert usage_of(merged) == UsageReading(100, 10)
+    else:
+        assert usage_of(llm.invoke("hi")) == UsageReading(100, 10)
 
 
 async def test_calls_running_side_by_side_keep_their_own_usage(model_catalog: ModelCatalog) -> None:
     def send(request: httpx.Request) -> httpx.Response:
-        asked = json.loads(request.content)["messages"][0]["content"]
-        body = _chat({"prompt_tokens": int(asked), "completion_tokens": 1}, True)
+        asked = object_of(json.loads, request.content)
+        assert is_object_dict(asked)
+        messages = asked["messages"]
+        assert is_object_list(messages) and is_object_dict(messages[0])
+        content = messages[0]["content"]
+        assert isinstance(content, str)
+        body = _chat({"prompt_tokens": int(content), "completion_tokens": 1}, True)
         stream = {"content-type": "text/event-stream"}
         return httpx.Response(200, request=request, headers=stream, text=str(body))
 
     llm = _build("glm-5.3", model_catalog, stream=True)
-    llm.root_async_client._client = httpx.AsyncClient(transport=httpx.MockTransport(send))
+    _set_sdk_client(
+        object_of(getattr, llm, "root_async_client"),
+        httpx.AsyncClient(transport=httpx.MockTransport(send)),
+    )
     streams = [llm.astream(str(size)) for size in (100, 200)]
-    replies = [[await anext(stream)] for stream in streams]
+    replies: list[list[AIMessageChunk]] = []
+    for stream in streams:
+        first = await anext(stream)
+        assert isinstance(first, AIMessageChunk)
+        replies.append([first])
     for reply, stream in zip(replies, streams, strict=True):
-        reply += [chunk async for chunk in stream]
+        async for chunk in stream:
+            assert isinstance(chunk, AIMessageChunk)
+            reply.append(chunk)
     merged = [_merged(chunks) for chunks in replies]
     assert [usage_of(reply) for reply in merged] == [UsageReading(100, 1), UsageReading(200, 1)]
 
@@ -650,8 +694,15 @@ async def test_a_gemini_report_is_read_as_google_means_it(
     llm = _build(_GEMINI, model_catalog, stream=stream, url=gemini_server.url)
     reply = await _reply(llm, stream=stream)
     assert (reply.text, usage_of(reply)) == ("kept", expected)
-    sent = list(llm.stream("hi")) if stream else [llm.invoke("hi")]
-    assert usage_of(_merged(sent) if stream else sent[0]) == expected
+    if stream:
+        sent = list(llm.stream("hi"))
+        assert all(isinstance(chunk, AIMessageChunk) for chunk in sent)
+        assert (
+            usage_of(_merged([chunk for chunk in sent if isinstance(chunk, AIMessageChunk)]))
+            == expected
+        )
+    else:
+        assert usage_of(llm.invoke("hi")) == expected
 
 
 @pytest.mark.parametrize(

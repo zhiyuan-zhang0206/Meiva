@@ -17,6 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _RUFF = Path(sys.executable).parent / "ruff"
 
@@ -47,6 +50,12 @@ def test_contextvars_import_outside_allowlist_is_rejected(tmp_path: Path) -> Non
     result = _ruff_check(probe)
 
     assert result.returncode == 1
-    violation = next(item for item in json.loads(result.stdout) if item["code"] == "TID251")
-    assert "LangGraph Runtime[MeivaContext]" in violation["message"]
-    assert "explicit parameters outside a graph run" in violation["message"]
+    violations = object_of(json.loads, result.stdout)
+    assert is_object_list(violations)
+    violation = next(
+        item for item in violations if is_object_dict(item) and item.get("code") == "TID251"
+    )
+    message = violation["message"]
+    assert isinstance(message, str)
+    assert "LangGraph Runtime[MeivaContext]" in message
+    assert "explicit parameters outside a graph run" in message

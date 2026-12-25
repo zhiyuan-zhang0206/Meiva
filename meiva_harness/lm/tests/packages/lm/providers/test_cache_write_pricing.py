@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -7,6 +6,7 @@ from langchain_core.messages import AIMessage
 from base.lm import pricing
 from base.lm.pricing import CacheTokens, CostQuote, Unpriced, quote
 from base.lm.usage.reading import UsageReading
+from base.log.tests.log_records import LogRecords
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage import UsageOptions, log_usage_from_message
 from meiva_harness.lm.usage_reading import reading_kwargs
@@ -51,7 +51,7 @@ def test_writes_that_cannot_be_priced_are_unpriced(
 
 def test_usage_snapshot_prices_cache_writes_at_actual_served_speed(
     model_catalog: ModelCatalog,
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     message = AIMessage(
         content="answer",
@@ -68,7 +68,7 @@ def test_usage_snapshot_prices_cache_writes_at_actual_served_speed(
         now=datetime(2026, 10, 8, tzinfo=UTC),
     )
     expected = 0.00614 * 2
-    snapshot = next(r["extra"] for r in loguru_records if r["extra"].get("event") == "llm_usage")
+    [snapshot] = loguru_records.extras(event="llm_usage")
     assert snapshot["cache_write_5m"] == 300
     assert snapshot["cache_write_1h"] == 400
     assert snapshot["price_write_5m"] == 5 * 2

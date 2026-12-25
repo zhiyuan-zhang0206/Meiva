@@ -5,10 +5,13 @@ import subprocess
 import sys
 from itertools import product
 from pathlib import Path
-from typing import cast
+from typing import TypeGuard
 
 import pytest
 import yaml
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "e2aefdb2e92c68b28b6a9e7ddd11e50e3e97cbe7"
@@ -109,23 +112,42 @@ def writes(github: Path) -> list[str]:
     return [args[args.index("--method") + 1] for args in calls if "POST" in args or "PATCH" in args]
 
 
+def _obj(value: object) -> dict[str, object]:
+    assert is_object_dict(value)
+    return value
+
+
+def _list(value: object) -> list[object]:
+    assert is_object_list(value)
+    return value
+
+
+def _str(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _single_issue(github: Path) -> dict[str, object]:
+    issues = _list(object_of(json.loads, (github / "issues").read_text()))
+    assert len(issues) == 1
+    return _obj(issues[0])
+
+
 def test_issue_create_deduplicate_update_close_and_reopen(github: Path) -> None:
     for attempt, result in [("1", "failure"), ("1", "failure"), ("2", "failure"), ("3", "success")]:
         observed = sync(github, SOURCE_RUN_ATTEMPT=attempt, CHECK_RESULT=result)
         assert observed.returncode == 0, observed.stderr
     assert writes(github) == ["POST", "PATCH", "PATCH"]
-    issues = json.loads((github / "issues").read_text())
-    assert len(issues) == 1
-    assert issues[0]["state"] == "closed"
-    assert issues[0]["state_reason"] == "completed"
-    assert f"at `{SHA}`." in issues[0]["body"]
-    assert "actions/runs/1001/attempts/3" in issues[0]["body"]
+    issue = _single_issue(github)
+    assert issue["state"] == "closed"
+    assert issue["state_reason"] == "completed"
+    body = _str(issue["body"])
+    assert f"at `{SHA}`." in body
+    assert "actions/runs/1001/attempts/3" in body
 
     observed = sync(github, SOURCE_RUN_ATTEMPT="4")
     assert observed.returncode == 0, observed.stderr
-    issues = json.loads((github / "issues").read_text())
-    assert len(issues) == 1
-    assert issues[0]["state"] == "open"
+    assert _single_issue(github)["state"] == "open"
 
 
 def job(
@@ -228,8 +250,15 @@ def test_nightly_result_before_and_after_retry(
     retry: str,
     expected: str,
 ) -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci-rerun.yml").read_text())
-    script = workflow["jobs"]["report-main-result"]["steps"][0]["run"]
+    jobs = _workflow_jobs(ROOT / ".github/workflows/ci-rerun.yml")
+    report = jobs["report-main-result"]
+    assert is_object_dict(report)
+    steps = report["steps"]
+    assert is_object_list(steps)
+    step = steps[0]
+    assert is_object_dict(step)
+    script = step["run"]
+    assert isinstance(script, str)
     (github / "runs").write_text(
         json.dumps(
             {
@@ -266,11 +295,30 @@ def test_nightly_result_before_and_after_retry(
         assert (github / "calls").read_text() == ""
 
 
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _workflow_jobs(path: Path) -> dict[str, object]:
+    # GitHub Actions' `on:` key parses as bool `True` under YAML 1.1 (`yaml.safe_load`).
+    workflow = object_of(yaml.safe_load, path.read_text())
+    assert _is_raw_dict(workflow)
+    jobs = workflow["jobs"]
+    assert is_object_dict(jobs)
+    return jobs
+
+
 def display_job_names(job: dict[str, object]) -> list[str]:
     name = job["name"]
     assert isinstance(name, str)
-    strategy = cast("dict[str, dict[str, list[object]]]", job.get("strategy", {}))
-    matrix = strategy.get("matrix", {})
+    strategy = job.get("strategy", {})
+    assert is_object_dict(strategy)
+    raw_matrix = strategy.get("matrix", {})
+    assert is_object_dict(raw_matrix)
+    matrix: dict[str, list[object]] = {}
+    for axis, values in raw_matrix.items():
+        assert is_object_list(values)
+        matrix[axis] = values
     names: list[str] = []
     for row in product(*matrix.values()):
         rendered = name
@@ -281,13 +329,13 @@ def display_job_names(job: dict[str, object]) -> list[str]:
 
 
 def test_the_branch_protection_reporter_is_main_only_and_cannot_fail_the_source() -> None:
-    path = ROOT / ".github/workflows/audit-branch-protection.yml"
-    workflow = yaml.safe_load(path.read_text())
-    reporter = workflow["jobs"]["report-result"]
+    jobs = _workflow_jobs(ROOT / ".github/workflows/audit-branch-protection.yml")
+    reporter = _obj(jobs["report-result"])
     assert reporter["continue-on-error"] is True
-    assert "github.repository == 'zhiyuan-zhang0206/Meiva'" in reporter["if"]
-    assert "github.ref == 'refs/heads/main'" in reporter["if"]
-    assert '["schedule","workflow_dispatch"]' in reporter["if"]
+    condition = _str(reporter["if"])
+    assert "github.repository == 'zhiyuan-zhang0206/Meiva'" in condition
+    assert "github.ref == 'refs/heads/main'" in condition
+    assert '["schedule","workflow_dispatch"]' in condition
     assert reporter["permissions"] == {
         "actions": "read",
         "contents": "read",
@@ -296,10 +344,11 @@ def test_the_branch_protection_reporter_is_main_only_and_cannot_fail_the_source(
 
     sources = [
         job_name
-        for job_id in reporter["needs"]
-        for job_name in display_job_names(workflow["jobs"][job_id])
+        for job_id in _list(reporter["needs"])
+        for job_name in display_job_names(_obj(jobs[_str(job_id)]))
     ]
-    configured = json.loads(reporter["steps"][-1]["with"]["source-jobs"])
+    last_step = _obj(_list(reporter["steps"])[-1])
+    configured = _obj(object_of(json.loads, _str(_obj(last_step["with"])["source-jobs"])))
     assert all(
         sum(bool(re.search(pattern, job_name)) for pattern in configured) == 1
         for job_name in sources

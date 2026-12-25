@@ -10,22 +10,56 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import TypeGuard
 from unittest import TestCase
 
 import yaml
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from tests.ci.codegen_sources import SourceGraph
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-ALL_HOOKS = [hook for repo in CONFIG["repos"] for hook in repo["hooks"]]
-HOOKS = {hook["id"]: hook for hook in ALL_HOOKS}
+
+
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _dict(value: object) -> dict[str, object]:
+    assert is_object_dict(value)
+    return value
+
+
+def _list(value: object) -> list[object]:
+    assert is_object_list(value)
+    return value
+
+
+def _str(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _load_yaml_dict(path: Path) -> dict[str, object]:
+    return _dict(object_of(yaml.safe_load, path.read_text()))
+
+
+def _load_workflow_jobs(path: Path) -> dict[str, object]:
+    # GitHub Actions' `on:` key parses as bool `True` under YAML 1.1 (`yaml.safe_load`).
+    workflow = object_of(yaml.safe_load, path.read_text())
+    assert _is_raw_dict(workflow)
+    return _dict(workflow["jobs"])
+
+
+CONFIG = _load_yaml_dict(ROOT / ".pre-commit-config.yaml")
+ALL_HOOKS = [_dict(hook) for repo in _list(CONFIG["repos"]) for hook in _list(_dict(repo)["hooks"])]
+HOOKS = {_str(hook["id"]): hook for hook in ALL_HOOKS}
 CODEGEN = {hook_id for hook_id in HOOKS if hook_id.endswith("-fresh")}
-JOB = WORKFLOW["jobs"]["backend-structure"]
-STEPS = {step["name"]: step for step in JOB["steps"] if "name" in step}
+JOB = _dict(_load_workflow_jobs(ROOT / ".github/workflows/ci.yml")["backend-structure"])
+STEPS = {_str(step["name"]): step for raw in _list(JOB["steps"]) if "name" in (step := _dict(raw))}
 SELECT = STEPS["Select codegen freshness from changed files"]
-SCRIPT = SELECT["run"].split("<<'PY'\n", 1)[1].removesuffix("PY\n")
+SCRIPT = _str(SELECT["run"]).split("<<'PY'\n", 1)[1].removesuffix("PY\n")
 
 
 def assert_sources_covered(sources: Iterable[str], pattern: str) -> None:
@@ -44,12 +78,13 @@ def test_openapi_component_sources_are_in_types_hook() -> None:
             and node.value
         ):
             graph.expression(module, node.value)
-    components = json.loads((ROOT / "ui/web/openapi.json").read_text())["components"]["schemas"]
+    openapi = _dict(object_of(json.loads, (ROOT / "ui/web/openapi.json").read_text()))
+    components = _dict(_dict(openapi["components"])["schemas"])
     assert components.keys() <= {name for _, name in graph.classes}
     sources = {graph.relative_source(owner) for owner, _ in graph.classes} | {
         graph.relative_source(module)
     }
-    assert_sources_covered(sources, HOOKS["types-codegen-fresh"]["files"])
+    assert_sources_covered(sources, _str(HOOKS["types-codegen-fresh"]["files"]))
 
 
 def test_closure_follows_new_and_moved_definitions_without_name_collisions(tmp_path: Path) -> None:
@@ -164,7 +199,7 @@ def test_every_codegen_input_family_selects_freshness() -> None:
     )
     for path in paths:
         assert (ROOT / path).is_file(), f"Freshness matrix path no longer exists: {path}"
-        assert any(re.search(HOOKS[hook_id]["files"], path) for hook_id in CODEGEN), path
+        assert any(re.search(_str(HOOKS[hook_id]["files"]), path) for hook_id in CODEGEN), path
 
         output, log, calls = select("pull_request", (path,))
         assert output == "run=true\n", path

@@ -6,24 +6,53 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import TypeGuard, cast
 
 import pytest
 import yaml
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
 _OPTIONAL = ("helper-signing-smoke", "host-marks")
 
 
-def _workflow_jobs() -> dict[str, Any]:
-    document = cast("dict[str, Any]", yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8")))
-    return cast("dict[str, Any]", document["jobs"])
+def _dict(value: object) -> dict[str, object]:
+    assert is_object_dict(value)
+    return value
 
 
-def _step(job: dict[str, Any], name: str) -> dict[str, Any]:
-    matches = [step for step in job["steps"] if step.get("name") == name]
+def _str(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _str_list(value: object) -> list[str]:
+    assert is_object_list(value)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _workflow_jobs() -> dict[str, dict[str, object]]:
+    # GitHub Actions' `on:` key parses as bool `True` under YAML 1.1 (`yaml.safe_load`).
+    document = object_of(yaml.safe_load, _WORKFLOW.read_text(encoding="utf-8"))
+    assert _is_raw_dict(document)
+    jobs = _dict(document["jobs"])
+    return {name: _dict(job) for name, job in jobs.items()}
+
+
+def _step(job: Mapping[str, object], name: str) -> dict[str, object]:
+    steps = job["steps"]
+    assert is_object_list(steps)
+    matches = [step for raw in steps if is_object_dict(step := raw) and step.get("name") == name]
     assert len(matches) == 1, f"expected exactly one step named {name!r}"
     return matches[0]
 
@@ -39,7 +68,7 @@ def _bash(script: str, **env: str) -> subprocess.CompletedProcess[str]:
 
 
 def _backend_verdict(results: dict[str, str], *, optional: str) -> int:
-    script = _step(_workflow_jobs()["backend"], "Verify backend job results")["run"]
+    script = _str(_step(_workflow_jobs()["backend"], "Verify backend job results")["run"])
     for output in ("run_helper_smoke", "run_host_marks"):
         script = script.replace("${{ needs.classify.outputs." + output + " }}", optional)
     for job, result in results.items():
@@ -50,14 +79,18 @@ def _backend_verdict(results: dict[str, str], *, optional: str) -> int:
 
 @pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped"])
 def test_every_backend_job_must_succeed(outcome: str) -> None:
-    results: dict[str, str] = dict.fromkeys(_workflow_jobs()["backend"]["needs"], "success")
+    results: dict[str, str] = dict.fromkeys(
+        _str_list(_workflow_jobs()["backend"]["needs"]), "success"
+    )
     assert _backend_verdict(results, optional="true") == 0
     for job in results:
         assert _backend_verdict(results | {job: outcome}, optional="true") == 1, job
 
 
 def test_a_lane_the_change_does_not_reach_may_be_skipped_but_not_fail() -> None:
-    results: dict[str, str] = dict.fromkeys(_workflow_jobs()["backend"]["needs"], "success")
+    results: dict[str, str] = dict.fromkeys(
+        _str_list(_workflow_jobs()["backend"]["needs"]), "success"
+    )
     skipped = results | dict.fromkeys(_OPTIONAL, "skipped")
     assert _backend_verdict(skipped, optional="false") == 0
     for job in _OPTIONAL:
@@ -76,7 +109,7 @@ def test_a_lane_the_change_does_not_reach_may_be_skipped_but_not_fail() -> None:
 def test_the_backend_verdict_job_runs_whenever_the_backend_does(
     event: str, backend: str, cancelled: bool, expected: bool
 ) -> None:
-    condition = _workflow_jobs()["backend"]["if"].removeprefix("${{").removesuffix("}}")
+    condition = _str(_workflow_jobs()["backend"]["if"]).removeprefix("${{").removesuffix("}}")
     closed = condition.replace("!cancelled()", str(not cancelled))
     closed = closed.replace("github.event_name", repr(event))
     closed = closed.replace("needs.classify.outputs.backend", repr(backend))
@@ -147,5 +180,5 @@ def _assert_shard_failure_verdicts(root: Path, script: str) -> None:
 
 
 def test_a_native_shard_fails_on_planning_or_pytest(tmp_path: Path) -> None:
-    run = _step(_workflow_jobs()["backend-shard"], "Run pytest shard")["run"]
+    run = _str(_step(_workflow_jobs()["backend-shard"], "Run pytest shard")["run"])
     _assert_shard_failure_verdicts(tmp_path, run)

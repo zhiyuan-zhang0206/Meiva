@@ -17,11 +17,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from tests.ci.prepush.prepush_probe import hook_table, init_probe_repo, init_repo_with_origin_main
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -41,7 +42,7 @@ def _commit_all(repo: Path, message: str) -> None:
 # A checkout whose pre-push dispatcher runs every branch check as a probe that records the hook
 # id, the base it resolved and the pushed head; `main` is already on its bare origin. Returns the
 # checkout, the probed hooks, the record file and that base commit.
-def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, Any]], Path, str]:
+def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, object]], Path, str]:
     repo = tmp_path / "checkout"
     init_probe_repo(repo)
     remote = tmp_path / "remote.git"
@@ -58,7 +59,9 @@ def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, Any]], Pat
     }
     checks = [hook for hook in hook_table().values() if hook["id"] in branch_check_ids]
     assert len(checks) == 6
-    assert all("manual" in hook.get("stages", []) for hook in checks)
+    assert all(
+        is_object_list(stages := hook.get("stages", [])) and "manual" in stages for hook in checks
+    )
     assert all(hook.get("always_run") is True for hook in checks)
     base_script = "scripts/hooks/prepush-base.sh"
     (repo / base_script).parent.mkdir(parents=True)
@@ -123,11 +126,14 @@ def test_git_push_refreshes_origin_once_for_all_branch_checks(tmp_path: Path) ->
         assert seen.read_text().splitlines() == [f"{hook['id']} {base} {head}" for hook in checks]
         seen.unlink()
 
-    events = map(json.loads, trace.read_text().splitlines())
+    events = [object_of(json.loads, line) for line in trace.read_text().splitlines()]
     fetches = [
-        event["argv"]
+        argv
         for event in events
-        if event.get("event") == "start" and event["argv"][1:2] == ["fetch"]
+        if is_object_dict(event)
+        and event.get("event") == "start"
+        and is_object_list(argv := event.get("argv"))
+        and argv[1:2] == ["fetch"]
     ]
     assert len(fetches) == 2
 

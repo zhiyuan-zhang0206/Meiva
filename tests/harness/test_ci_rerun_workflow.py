@@ -11,9 +11,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
 import yaml
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "owner/repository"
@@ -65,9 +69,25 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
 def retry_script() -> str:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci-rerun.yml").read_text())
-    return workflow["jobs"]["rerun-failed-jobs"]["steps"][0]["run"]
+    # GitHub Actions' `on:` key parses as bool `True` under YAML 1.1 (`yaml.safe_load`).
+    workflow = object_of(yaml.safe_load, (ROOT / ".github/workflows/ci-rerun.yml").read_text())
+    assert _is_raw_dict(workflow)
+    jobs = workflow["jobs"]
+    assert is_object_dict(jobs)
+    job = jobs["rerun-failed-jobs"]
+    assert is_object_dict(job)
+    steps = job["steps"]
+    assert is_object_list(steps)
+    step = steps[0]
+    assert is_object_dict(step)
+    script = step["run"]
+    assert isinstance(script, str)
+    return script
 
 
 def run_retry(

@@ -30,6 +30,9 @@ import json
 import re
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BASELINE = Path(__file__).with_name("fixture_secret_baseline.json")
 _PREFIX = "fixture-"
@@ -69,14 +72,22 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:8]
 
 
+def _baseline_sha8s(baseline: dict[str, object], path: str, name: str) -> set[object]:
+    entries = baseline.get(path, [])
+    assert is_object_list(entries)
+    return {
+        entry["sha8"] for entry in entries if is_object_dict(entry) and entry.get("name") == name
+    }
+
+
 def test_a_new_test_fixture_naming_a_secret_says_it_is_a_fixture() -> None:
-    baseline = json.loads(_BASELINE.read_text(encoding="utf-8"))
+    baseline = object_of(json.loads, _BASELINE.read_text(encoding="utf-8"))
+    assert is_object_dict(baseline)
     unexplained = [
         f"{path} :: {name} :: {value!r}"
         for path, name, value in _offenders()
         if not value.startswith(_PREFIX)
-        and _digest(value)
-        not in {entry["sha8"] for entry in baseline.get(path, []) if entry["name"] == name}
+        and _digest(value) not in _baseline_sha8s(baseline, path, name)
     ]
 
     assert not unexplained, (

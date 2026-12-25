@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import random
 from datetime import UTC, datetime
-from typing import Any
 from uuid import UUID
 
 import httpx
 import httpx2
 import openai
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
 from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.harness.arp.jsonl import CallUsage
@@ -55,18 +55,18 @@ class _RecordingSleep:
 
 
 class _FakeResponse:
-    def __init__(self, content: Any) -> None:
+    def __init__(self, content: object) -> None:
         self.content = content
         self.response_metadata = {"usage": 1}
 
 
 class _FakeLLM:
-    def __init__(self, response: Any, *, model_name: str | None = None) -> None:
+    def __init__(self, response: AIMessage, *, model_name: str | None = None) -> None:
         self._response = response
         self.model_name = model_name
-        self.messages: list[Any] = []
+        self.messages: list[BaseMessage] = []
 
-    def invoke(self, messages: list[Any]) -> Any:
+    def invoke(self, messages: list[BaseMessage]) -> AIMessage:
         self.messages = messages
         return self._response
 
@@ -94,7 +94,7 @@ def test_extract_text_joins_text_blocks_skipping_non_text() -> None:
 
 
 def test_invoke_text_logs_priced_chat_usage_with_source(
-    loguru_records: list[dict[str, Any]], *, model_catalog: ModelCatalog
+    loguru_records: LogRecords, *, model_catalog: ModelCatalog
 ) -> None:
     """A successful auxiliary text call enters the durable usage ledger.
 
@@ -124,8 +124,7 @@ def test_invoke_text_logs_priced_chat_usage_with_source(
         == "answer"
     )
 
-    [record] = [record for record in loguru_records if record["extra"].get("event") == "llm_usage"]
-    extra = record["extra"]
+    [extra] = loguru_records.extras(event="llm_usage")
     assert extra["calls"] == 1
     assert extra["in_total"] == 100
     assert extra["cache_read"] == 20
@@ -135,13 +134,14 @@ def test_invoke_text_logs_priced_chat_usage_with_source(
     assert extra["usage_kind"] == "chat"
     assert extra["source"] == "web.fetch"
     assert extra["transport_source"] == "system"
-    assert extra["cost_usd"] > 0
+    cost_usd = extra["cost_usd"]
+    assert isinstance(cost_usd, (int, float)) and cost_usd > 0
 
 
 def test_invoke_text_empty_response_raises_error_type(*, model_catalog: ModelCatalog) -> None:
     """An empty (safety-blocked) response raises the caller's error type, not
     a silent empty string."""
-    llm = _FakeLLM(_FakeResponse(""))
+    llm = _FakeLLM(AIMessage(content=""))
     with pytest.raises(ValueError, match="empty response"):
         invoke_text(
             llm,
@@ -158,7 +158,7 @@ def test_invoke_text_upstream_error_wrapped_in_error_type(
     loguru_records: LogRecords, *, model_catalog: ModelCatalog
 ) -> None:
     class _Boom:
-        def invoke(self, messages: list[Any]) -> Any:
+        def invoke(self, messages: list[BaseMessage]) -> AIMessage:
             response = httpx2.Response(429, request=httpx2.Request("POST", "https://audit.invalid"))
             raise openai.RateLimitError("rate limit exceeded", response=response, body=None)
 
@@ -192,10 +192,10 @@ def test_invoke_text_upstream_error_wrapped_in_error_type(
     ],
 )
 def test_a_refusal_gives_the_providers_message_without_its_body(
-    body: dict[str, Any], reason: str, *, model_catalog: ModelCatalog
+    body: dict[str, object], reason: str, *, model_catalog: ModelCatalog
 ) -> None:
     class _Refusing:
-        def invoke(self, messages: list[Any]) -> Any:
+        def invoke(self, messages: list[BaseMessage]) -> AIMessage:
             response = httpx2.Response(400, request=httpx2.Request("POST", "https://audit.invalid"))
             raise openai.BadRequestError(f"Error code: 400 - {body}", response=response, body=body)
 
@@ -244,9 +244,9 @@ def test_answer_text_build_failure_raises_error_type(
         keys: ProviderKeys,
         llm_override: str,
         overrides: ModelOverrides,
-        reasoning_effort: Any = None,
+        reasoning_effort: str | None = None,
         timeout: float | None = None,
-    ) -> Any:
+    ) -> BaseChatModel:
         raise RuntimeError("DEEPSEEK_API_KEY not set")
 
     with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
@@ -278,11 +278,11 @@ def test_invoke_text_retries_transient_then_succeeds(*, model_catalog: ModelCata
     calls = {"n": 0}
 
     class _Flaky:
-        def invoke(self, messages: list[Any]) -> Any:
+        def invoke(self, messages: list[BaseMessage]) -> AIMessage:
             calls["n"] += 1
             if calls["n"] == 1:
                 raise httpx.ConnectError("boom")
-            return _FakeResponse("answer")
+            return AIMessage(content="answer")
 
     out = invoke_text(
         _Flaky(),
@@ -307,7 +307,7 @@ def test_invoke_text_retry_backoff_capped(*, model_catalog: ModelCatalog) -> Non
     timers = _RecordingSleep()
 
     class _Always:
-        def invoke(self, messages: list[Any]) -> Any:
+        def invoke(self, messages: list[BaseMessage]) -> AIMessage:
             raise httpx.ConnectError("boom")
 
     with pytest.raises(ValueError, match="after 5 attempt"):
@@ -335,7 +335,7 @@ class _RetryAfterLLM:
     def __init__(self, header: tuple[str, str]) -> None:
         self._header = header
 
-    def invoke(self, messages: list[Any]) -> Any:
+    def invoke(self, messages: list[BaseMessage]) -> AIMessage:
         response = httpx2.Response(
             429,
             request=httpx2.Request("POST", "https://audit.invalid"),
@@ -416,7 +416,7 @@ def test_invoke_text_does_not_retry_permanent(*, model_catalog: ModelCatalog) ->
     calls = {"n": 0}
 
     class _Auth:
-        def invoke(self, messages: list[Any]) -> Any:
+        def invoke(self, messages: list[BaseMessage]) -> AIMessage:
             calls["n"] += 1
             response = httpx2.Response(401, request=httpx2.Request("POST", "https://audit.invalid"))
             raise openai.AuthenticationError("401 unauthorized", response=response, body=None)
@@ -437,7 +437,7 @@ def test_invoke_text_does_not_retry_permanent(*, model_catalog: ModelCatalog) ->
 
 
 def test_invoke_response_attributes_usage_to_the_given_agent(
-    loguru_records: list[dict[str, Any]], *, model_catalog: ModelCatalog
+    loguru_records: LogRecords, *, model_catalog: ModelCatalog
 ) -> None:
     """A daemon call made for an agent passes its id; the usage row carries it."""
     from meiva_harness.lm.call import invoke_response
@@ -457,10 +457,10 @@ def test_invoke_response_attributes_usage_to_the_given_agent(
         rng=_seeded_rng(),
     )
 
-    [record] = [r for r in loguru_records if r["extra"].get("event") == "llm_usage"]
-    assert record["extra"]["agent_id"] == UUID(int=42)
-    assert record["extra"]["source"] == "hierarchy.group"
-    assert record["extra"]["usage_kind"] == "chat"
+    [extra] = loguru_records.extras(event="llm_usage")
+    assert extra["agent_id"] == UUID(int=42)
+    assert extra["source"] == "hierarchy.group"
+    assert extra["usage_kind"] == "chat"
 
 
 def test_invoke_response_returns_an_answer_whose_usage_cannot_be_priced(
