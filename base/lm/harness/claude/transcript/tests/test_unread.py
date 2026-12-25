@@ -29,3 +29,40 @@ def test_a_kind_the_reader_does_not_know_is_said_once_by_the_process_not_once_by
     said = loguru_records.extras(event="harness_record_row_unread")
     assert sorted(str(extra["detail"]) for extra in said) == ["mystery-row", "other-mystery-row"]
     assert {extra["cli"] for extra in said} == {"Claude Code"}
+
+
+def test_known_context_attachments_emit_no_anomaly_or_unread_warning(
+    loguru_records: LogRecords,
+) -> None:
+    rows = [
+        FileRow(
+            0,
+            1,
+            {
+                "type": "attachment",
+                "uuid": "u-att-1",
+                "timestamp": "2026-12-24T00:00:00Z",
+                "attachment": {
+                    "type": "critical_system_reminder",
+                    "content": "synthetic reminder",
+                    "onlyAsSystemMessage": True,
+                },
+            },
+        ),
+        FileRow(
+            1,
+            2,
+            {
+                "type": "attachment",
+                "uuid": "u-att-2",
+                "timestamp": "2026-12-24T00:00:01Z",
+                "attachment": {
+                    "type": "invoked_skills",
+                    "skills": [],
+                },
+            },
+        ),
+    ]
+    entries = EntryParser(UnreadRows()).entries(rows)
+    assert entries == ()
+    assert loguru_records.extras(event="harness_record_row_unread") == []
