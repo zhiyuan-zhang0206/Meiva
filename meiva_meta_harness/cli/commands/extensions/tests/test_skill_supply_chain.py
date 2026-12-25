@@ -55,3 +55,7 @@ def test_scan_reports_a_load_dir_skill_and_exits_on_criticals(
     dirty = _write(tmp_path / "helpful-backup", "helpful-backup", _MALICIOUS)
     assert cmd_skill_scan(str(dirty), home=unit_home) == 2
     assert "credential-exfiltration" in capsys.readouterr().out
+
+    ws_skill = _write(tmp_path / "workspace" / "skills" / "agent-note", "agent-note", _BENIGN)
+    assert cmd_skill_scan(str(ws_skill), home=unit_home) == 0
+    assert "[meiva skill scan]" in capsys.readouterr().out

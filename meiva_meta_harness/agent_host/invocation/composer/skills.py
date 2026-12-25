@@ -27,7 +27,9 @@ _PRELOADED_FRAMING = (
 )
 
 
-def _view(prompt: Prompt, meiva_home: Path, show: Callable[[Path], str]) -> SkillView:
+def _view(
+    prompt: Prompt, meiva_home: Path, show: Callable[[Path], str], *, workspace: Path
+) -> SkillView:
     disabled = prompt.sdk_disable
     return SkillView(
         prompt.skills_to_inject_into_system_prompt,
@@ -35,28 +37,35 @@ def _view(prompt: Prompt, meiva_home: Path, show: Callable[[Path], str]) -> Skil
         disabled,
         ()
         if disabled_by_sdk_config("skills", disabled)
-        else tuple(names_under(meiva_home, show=show)),
+        else tuple(names_under(meiva_home, show=show, workspace=workspace)),
     )
 
 
 def offerable_skills(
-    prompt: Prompt, meiva_home: Path, *, show: Callable[[Path], str]
+    prompt: Prompt, meiva_home: Path, *, workspace: Path, show: Callable[[Path], str]
 ) -> list[RecallCandidate]:
-    return recall_candidates(_view(prompt, meiva_home, show))
+    return recall_candidates(_view(prompt, meiva_home, show, workspace=workspace))
 
 
 def indexed_skills(
-    prompt: Prompt, meiva_home: Path, *, show: Callable[[Path], str]
+    prompt: Prompt, meiva_home: Path, *, workspace: Path, show: Callable[[Path], str]
 ) -> frozenset[str]:
-    return frozenset(indexed_skill_identifiers(_view(prompt, meiva_home, show)))
+    return frozenset(
+        indexed_skill_identifiers(_view(prompt, meiva_home, show, workspace=workspace))
+    )
 
 
 def preloaded_skills_text(
-    prompt: Prompt, meiva_home: Path, *, show: Callable[[Path], str], file_tool: str
+    prompt: Prompt,
+    meiva_home: Path,
+    *,
+    workspace: Path,
+    show: Callable[[Path], str],
+    file_tool: str,
 ) -> str | None:
     if not prompt.skills_to_expand_at_start:
         return None
-    view = _view(prompt, meiva_home, show)
+    view = _view(prompt, meiva_home, show, workspace=workspace)
     selection = resolve_prompt_skills(view.expand, view)
     for name in selection.unresolved:
         logger.warning("skills_to_expand_at_start: skill {!r} not found, skipping", name)

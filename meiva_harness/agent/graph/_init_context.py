@@ -98,11 +98,13 @@ async def init_context_node(
         # recorded, so the drift check names it one extra time, where the reverse
         # order would mark it known and drop it silently until the next
         # compaction.
+        workspace = None if ctx.identity is None else ctx.identity.workspace
         indexed = indexed_skill_identifiers(
             skill_view(
                 runtime.context.require_agent().prompt,
                 home=runtime.context.require_meiva_home(),
                 user_home=runtime.context.require_user_home(),
+                workspace=workspace,
             )
         )
 
@@ -126,6 +128,7 @@ async def init_context_node(
                     else None,
                     home=runtime.context.require_meiva_home(),
                     user_home=runtime.context.require_user_home(),
+                    workspace=workspace,
                 )
             ),
             *notes,

@@ -218,6 +218,33 @@ async def test_a_person_is_offered_the_skills_that_fit(host: _Host, harness: Har
     assert "Please review this" in server.states[0]
 
 
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
+async def test_recall_offers_workspace_skill_and_overrides_global(
+    host: _Host, harness: Harness
+) -> None:
+    ws_review = host.root / "skills" / "review"
+    ws_review.mkdir(parents=True)
+    _ = (ws_review / "SKILL.md").write_text(
+        "---\nname: review\ndescription: Workspace override review\n---\n# Workspace review\n",
+        encoding="utf-8",
+    )
+    ws_private = host.root / "skills" / "private-ws"
+    ws_private.mkdir(parents=True)
+    _ = (ws_private / "SKILL.md").write_text(
+        "---\nname: private-ws\ndescription: Private workspace playbook\n---\n# Private\n",
+        encoding="utf-8",
+    )
+    server = _likes("skills.review`", "skills.private-ws`")
+    offer = await host.offer(server, host.turn((_USER, "Use private review")), harness=harness)
+    assert offer.skills == {"private-ws", "review"}
+    (note,) = offer.notes
+    root = host.root if harness is Harness.ANTIGRAVITY else "~"
+    assert f"(`{root}/skills/review/SKILL.md`)" in note
+    assert f"(`{root}/skills/private-ws/SKILL.md`)" in note
+    assert "Workspace override review" in note
+    assert "Fixture playbook review" not in note
+
+
 async def test_the_judge_reads_the_earlier_dialogue_before_this_input(host: _Host) -> None:
     host.record("earlier-user", TimelineItemKind.USER_MESSAGE, "Fix the parser")
     host.record("earlier-reply", TimelineItemKind.ASSISTANT_MESSAGE, "Parser fixed")

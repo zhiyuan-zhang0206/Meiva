@@ -77,7 +77,7 @@ from base.host.env.agent_env import host_sdk_socket_from
 class HostSDKError(RuntimeError): ...
 
 
-class _HostSDKTransportError(HostSDKError): ...
+class HostSDKTransportError(HostSDKError): ...
 
 
 class _Wire(SdkWire):
@@ -501,7 +501,7 @@ class HostSDKClient:
         )
         try:
             reply = self._request(request)
-        except _HostSDKTransportError as exc:
+        except HostSDKTransportError as exc:
             raise HostSDKError(
                 f"{exc}: the message may have been delivered. Sending it again with "
                 f"operation_key {operation_key!r} is safe."
@@ -513,7 +513,7 @@ class HostSDKClient:
         request = AskUser(body=body, operation_key=operation_key)
         try:
             reply = self._request(request)
-        except _HostSDKTransportError:
+        except HostSDKTransportError:
             reply = self._request(request)
         if not isinstance(reply, QuestionsAsked):
             raise HostSDKError("Node host SDK returned another response")
@@ -538,7 +538,7 @@ class HostSDKClient:
         request = SetSteps(goal=goal, steps=list(items), operation_key=operation_key)
         try:
             reply = self._request(request)
-        except _HostSDKTransportError:
+        except HostSDKTransportError:
             reply = self._request(request)
         if not isinstance(reply, StepsUpdatedResult):
             raise HostSDKError("Node host SDK returned another response")
@@ -549,7 +549,7 @@ class HostSDKClient:
         request = SendFromSchedule(target=target, content=content, operation_key=operation_key)
         try:
             reply = self._request(request)
-        except _HostSDKTransportError:
+        except HostSDKTransportError:
             reply = self._request(request)
         if not isinstance(reply, SendDelivered):
             raise HostSDKError("Node host SDK returned another response")
@@ -693,7 +693,7 @@ class HostSDKClient:
         request = RecordModelCall(call=call)
         try:
             reply = self._request(request)
-        except _HostSDKTransportError:
+        except HostSDKTransportError:
             reply = self._request(request)
         if not isinstance(reply, ModelCallRecorded):
             raise HostSDKError("Node host SDK returned another response")
@@ -712,9 +712,9 @@ class HostSDKClient:
                 with channel.makefile("rb") as response:
                     line = response.readline(limit + 1)
         except OSError as exc:
-            raise _HostSDKTransportError("Node host SDK is unavailable") from exc
+            raise HostSDKTransportError("Node host SDK is unavailable") from exc
         if len(line) > limit or not line.endswith(b"\n"):
-            raise _HostSDKTransportError("Node host SDK response is incomplete")
+            raise HostSDKTransportError("Node host SDK response is incomplete")
         try:
             reply = HOST_SDK_RESPONSE.validate_json(line)
         except ValidationError as exc:

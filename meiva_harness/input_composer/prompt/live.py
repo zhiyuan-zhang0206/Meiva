@@ -76,13 +76,19 @@ def warn_unresolved(config_field: str, names: Sequence[str]) -> None:
         )
 
 
-def read_skills(disabled: Sequence[str], *, home: Path, user_home: Path) -> tuple[Skill, ...]:
+def read_skills(
+    disabled: Sequence[str], *, home: Path, user_home: Path, workspace: Path | None = None
+) -> tuple[Skill, ...]:
     if disabled_by_sdk_config("skills", disabled):
         return ()
     from meiva.skills import names_under
 
     return tuple(
-        names_under(home, show=partial(display_path, home=user_home, harness=Harness.MEIVA))
+        names_under(
+            home,
+            show=partial(display_path, home=user_home, harness=Harness.MEIVA),
+            workspace=workspace,
+        )
     )
 
 
@@ -93,23 +99,29 @@ def read_view(
     *,
     home: Path,
     user_home: Path,
+    workspace: Path | None = None,
 ) -> SkillView:
     disabled = effective_sdk_disable(configured_disable)
     return SkillView(
         inject,
         expand,
         disabled,
-        read_skills(disabled, home=home, user_home=user_home) if inject or expand else (),
+        read_skills(disabled, home=home, user_home=user_home, workspace=workspace)
+        if inject or expand
+        else (),
     )
 
 
-def skill_view(prompt: Prompt, *, home: Path, user_home: Path) -> SkillView:
+def skill_view(
+    prompt: Prompt, *, home: Path, user_home: Path, workspace: Path | None = None
+) -> SkillView:
     view = read_view(
         prompt.skills_to_inject_into_system_prompt,
         prompt.skills_to_expand_at_start,
         prompt.sdk_disable,
         home=home,
         user_home=user_home,
+        workspace=workspace,
     )
     warn_unresolved(
         "skills_to_inject_into_system_prompt", resolve_prompt_skills(view.inject, view).unresolved
@@ -150,8 +162,10 @@ def read_compact_doc() -> str | None:
     return compact.__doc__
 
 
-def read_live_sdk(prompt: Prompt, *, home: Path, user_home: Path) -> LiveSdk:
-    view = skill_view(prompt, home=home, user_home=user_home)
+def read_live_sdk(
+    prompt: Prompt, *, home: Path, user_home: Path, workspace: Path | None = None
+) -> LiveSdk:
+    view = skill_view(prompt, home=home, user_home=user_home, workspace=workspace)
     return LiveSdk(view, read_mcp_servers(view.disabled, home=home))
 
 

@@ -64,3 +64,28 @@ def test_the_readers_look_under_the_home_they_are_handed(tmp_path: Path) -> None
     handed = {m.name: m.description for m in read_mcp_servers((), home=other)}
     assert handed["fs"] == "files"
     assert "fs" not in {m.name for m in read_mcp_servers((), home=meiva_home())}
+
+
+def test_read_skills_includes_only_the_given_workspace_and_overrides_global(tmp_path: Path) -> None:
+    _ = start_without_builtins(meiva_home())
+    _install_skill("alpha")
+    ws_a, ws_b, ws_missing = tmp_path / "ws-a", tmp_path / "ws-b", tmp_path / "ws-missing"
+    write_skill(skills_dir(ws_a), "alpha", "alpha", "ws-a override")
+    write_skill(skills_dir(ws_a), "beta", "beta", "only a")
+    write_skill(skills_dir(ws_b), "gamma", "gamma", "only b")
+
+    skills_a = {
+        s["name"]: s["description"]
+        for s in read_skills((), home=meiva_home(), user_home=tmp_path, workspace=ws_a)
+    }
+    skills_b = {
+        s["name"]: s["description"]
+        for s in read_skills((), home=meiva_home(), user_home=tmp_path, workspace=ws_b)
+    }
+    skills_missing = {
+        s["name"]: s["description"]
+        for s in read_skills((), home=meiva_home(), user_home=tmp_path, workspace=ws_missing)
+    }
+    assert skills_a == {"alpha": "ws-a override", "beta": "only a"}
+    assert skills_b == {"alpha": "alpha desc", "gamma": "only b"}
+    assert skills_missing == {"alpha": "alpha desc"}

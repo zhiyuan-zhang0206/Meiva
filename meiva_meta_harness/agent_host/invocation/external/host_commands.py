@@ -128,6 +128,8 @@ class _ExternalSlashConfig(Protocol):
     def meiva_home(self) -> Path | None: ...
     @property
     def user_home(self) -> Path: ...
+    @property
+    def workspace(self) -> Path: ...
 
 
 async def expand_external_slash_input(
@@ -139,11 +141,14 @@ async def expand_external_slash_input(
     meiva_home = config.meiva_home
     if kind is InboxKind.RETIRED or meiva_home is None or not content.startswith("/"):
         return content
-    loader = _default_load_skills if load_skills is None else load_skills
+    show = partial(display_path, home=config.user_home, harness=config.harness)
+    skills = (
+        partial(meiva_skills.names_under, meiva_home, show=show, workspace=config.workspace)
+        if load_skills is None
+        else partial(load_skills, meiva_home, show)
+    )
     catalog = CommandCatalog.system(
-        skills=partial(
-            loader, meiva_home, partial(display_path, home=config.user_home, harness=config.harness)
-        ),
+        skills=skills,
         home=meiva_home,
         read_field=agent_default_reader,
     )

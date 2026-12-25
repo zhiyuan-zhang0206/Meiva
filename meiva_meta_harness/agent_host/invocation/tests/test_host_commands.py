@@ -337,3 +337,32 @@ async def test_a_slash_message_is_delivered_as_typed_when_its_expansion_fails(
     assert await expand_external_slash_input(text, InboxKind.USER, config, broken) == text
     (record,) = caplog.records
     assert record.levelname == "WARNING" and record.exc_info is not None
+
+
+async def test_external_slash_input_expands_workspace_skill_and_overrides_global(
+    tmp_path: Path,
+) -> None:
+    from meiva.support.packages.skills.tests.homes import start_without_builtins
+
+    home = tmp_path / "meiva-home"
+    workspace = tmp_path / "ws"
+    global_skills = start_without_builtins(home)
+    _ = _fake_skill(global_skills / "demo-skill", "demo-skill")
+    ws_dir = workspace / "skills" / "demo-skill"
+    ws_dir.mkdir(parents=True)
+    _ = (ws_dir / "SKILL.md").write_text(
+        "---\nname: demo-skill\ndescription: Workspace override\n---\n\n# Workspace demo\n",
+        encoding="utf-8",
+    )
+    config = HostHarnessConfig(
+        Harness.CODEX,
+        workspace,
+        {"HOME": str(tmp_path)},
+        tmp_path / "codex",
+        tmp_path,
+        meiva_home=home,
+        settings=prompt_settings(),
+    )
+    expanded = await expand_external_slash_input("/demo-skill run it", InboxKind.USER, config)
+    assert "# Workspace demo" in expanded
+    assert "Do the demo." not in expanded
