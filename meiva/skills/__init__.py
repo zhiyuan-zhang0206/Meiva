@@ -34,6 +34,8 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 #     user's own. Every top-level directory loads; dropping one in installs it and deleting it
 #     uninstalls it. The code tree the built-ins come from is never scanned, so a home no Host has
 #     started on raises `BuiltinSkillsNotInstalledError`.
+#   - `<workspace>/skills/` → tree root (optional per-agent private skills; overrides same-named
+#     skills in `$MEIVA_HOME/skills/`).
 #   - provider roots (a plugin's declared skill_sources) → tree root (runtime, project-local).
 #
 # Built-ins and user skills are one layer with the built-ins first: a user skill whose name folds
@@ -85,33 +87,47 @@ def _provider_roots() -> list[Path]:
 
 
 # meiva:note
-# The full namespace tree of `home`: its `skills/` and the provider roots. `show` writes a
-# skill's folder as the text an agent is shown. The agent host, which holds no process context, scans with the homes
-# its turn context carries.
-def scan_under(home: Path, *, show: Callable[[Path], str]) -> Tree:
+# The full namespace tree of `home`: its `skills/`, the optional agent `workspace/skills/` (which
+# overrides same-named entries under `home`), and the provider roots. `show` writes a skill's
+# folder as the text an agent is shown. The agent host, which holds no process context, scans with
+# the homes its turn context carries.
+def scan_under(home: Path, *, show: Callable[[Path], str], workspace: Path | None = None) -> Tree:
     from meiva.skills.skill_index import scan_tree
 
-    return scan_tree(skills_dir(home), _provider_roots(), show=show)
+    home_skills = skills_dir(home)
+    roots = _provider_roots()
+    if workspace is not None:
+        agent_skills = skills_dir(workspace)
+        if agent_skills != home_skills:
+            roots = [agent_skills, *roots]
+    return scan_tree(home_skills, roots, show=show)
 
 
 # meiva:note
-# Every skill under `home`, flattened (what `names()` returns for the bound context's home).
-def names_under(home: Path, *, show: Callable[[Path], str]) -> list[Skill]:
-    return flatten(scan_under(home, show=show))
+# Every skill under `home` and optional agent `workspace`, flattened (what `names()` returns for
+# the bound context's home and workspace).
+def names_under(
+    home: Path, *, show: Callable[[Path], str], workspace: Path | None = None
+) -> list[Skill]:
+    return flatten(scan_under(home, show=show, workspace=workspace))
 
 
 # meiva:note
-# The full namespace tree of this process's home: the bound context's, or, in a tool process of an
-# external harness (which binds none), the one its environment names. That process does not know
-# which harness started it, and Antigravity's file tool refuses `~`, so it shows full paths.
+# The full namespace tree of this process's home and workspace: the bound context's, or, in a tool
+# process of an external harness (which binds none), the one its environment names (workspace from
+# the host SDK identity). That process does not know which harness started it, and Antigravity's
+# file tool refuses `~`, so it shows full paths.
 def _scan_tree() -> Tree:
     external_home = attachment_transport.external_tool_home()
     if external_home is not None:
-        return scan_under(external_home, show=str)
+        host = attachment_transport.host_client()
+        workspace = None if host is None else host.identity().workspace
+        return scan_under(external_home, show=str, workspace=workspace)
     context = process_context.current_context()
     return scan_under(
         context.require_meiva_home(),
         show=partial(display_path, home=context.require_user_home(), harness=context.harness),
+        workspace=None if context.identity is None else context.identity.workspace,
     )
 
 

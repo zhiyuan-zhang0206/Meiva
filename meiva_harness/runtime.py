@@ -294,7 +294,7 @@ class HarnessRuntime:
         skills: Callable[[], Sequence[Skill]] = (
             _no_skills
             if "skills" in self._slices.prompt.sdk_disable
-            else _skills_reader(spec.meiva_home, spec.user_home)
+            else _skills_reader(spec.meiva_home, spec.user_home, spec.workspace)
         )
         return MeivaContext(
             clock_factory=lambda: self._clock,
@@ -474,11 +474,12 @@ def _no_skills() -> Sequence[Skill]:
     return ()
 
 
-def _skills_reader(home: Path, user_home: Path) -> Callable[[], Sequence[Skill]]:
+def _skills_reader(home: Path, user_home: Path, workspace: Path) -> Callable[[], Sequence[Skill]]:
     return partial(
         meiva_skills.names_under,
         home,
         show=partial(display_path, home=user_home, harness=Harness.MEIVA),
+        workspace=workspace,
     )
 
 

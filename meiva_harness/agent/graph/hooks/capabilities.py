@@ -94,6 +94,9 @@ class _NewlyInstalledSkillsHook(Hook):
                 runtime.context.require_agent().prompt,
                 home=runtime.context.require_meiva_home(),
                 user_home=runtime.context.require_user_home(),
+                workspace=None
+                if runtime.context.identity is None
+                else runtime.context.identity.workspace,
             ),
         )
         if known is None:

@@ -52,6 +52,21 @@ built-in folders; every other folder is yours, and the Host never changes it.
 A skill that lives in a git repo of your own is updated by pulling the repo and
 copying the skill directory over the load-dir copy again.
 
+## Per-agent skills
+
+An agent can also keep private skills under `<workspace>/skills/<name>/SKILL.md`,
+using the same directory layout as `$MEIVA_HOME/skills/`.
+
+- **Scope:** visible only to that agent (other agents do not load it).
+- **Precedence:** loaded after `$MEIVA_HOME/skills/`; when a skill in
+  `<workspace>/skills/` shares the same name as a global skill, the workspace
+  copy overrides it (last-wins). A missing `<workspace>/skills/` directory is
+  ignored without error.
+- **Child workers:** spawned workers get their own workspace and do not
+  automatically inherit the parent agent's `<workspace>/skills/`.
+- **Scanning:** run `meiva skill scan <workspace>/skills/<name>` before relying
+  on third-party content.
+
 ## Notes
 
 - A skill needs a `SKILL.md` at its directory root. Its frontmatter

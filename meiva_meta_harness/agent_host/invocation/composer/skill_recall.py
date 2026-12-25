@@ -47,6 +47,7 @@ async def recall_skills(
             offerable_skills,
             config.settings.slices.prompt,
             config.meiva_home,
+            workspace=config.workspace,
             show=partial(display_path, home=config.user_home, harness=config.harness),
         )
         if candidate.identifier not in seen.skills

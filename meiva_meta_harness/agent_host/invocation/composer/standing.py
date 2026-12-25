@@ -102,7 +102,7 @@ def _sections(
     shown = partial(display_path, home=config.user_home, harness=config.harness)
     # Meiva Harness lists these skills in its own capability index already.
     indexed = (
-        indexed_skills(slices.prompt, config.meiva_home, show=shown)
+        indexed_skills(slices.prompt, config.meiva_home, workspace=config.workspace, show=shown)
         if config.harness is Harness.MEIVA
         else frozenset[str]()
     )
@@ -128,6 +128,7 @@ def _sections(
             preloaded_skills_text(
                 slices.prompt,
                 config.meiva_home,
+                workspace=config.workspace,
                 show=shown,
                 file_tool=INPUT_PROFILES[config.harness].file_tool,
             ),

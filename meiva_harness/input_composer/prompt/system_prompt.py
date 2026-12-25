@@ -168,6 +168,7 @@ def build_system_prompt(
     catalog: ModelCatalog,
     home: Path,
     user_home: Path,
+    workspace: Path | None = None,
 ) -> str:
 
     from ._base_prompt import (
@@ -190,7 +191,9 @@ def build_system_prompt(
         parts = [CODE_ACTION_PREAMBLE.format(_SEQUENTIAL_TOOL_CALLS=sequential)]
 
     inputs = SectionInputs(
-        slices, catalog, read_live_sdk(slices.prompt, home=home, user_home=user_home)
+        slices,
+        catalog,
+        read_live_sdk(slices.prompt, home=home, user_home=user_home, workspace=workspace),
     )
     parts.extend(
         _assemble_sections(
