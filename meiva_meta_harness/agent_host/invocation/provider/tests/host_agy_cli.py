@@ -415,14 +415,14 @@ def _usage() -> None:
 
 
 def _is_usage_invocation(argv: list[str]) -> bool:
-    base = antigravity_usage_command(Path(argv[0]))
-    if tuple(argv) == base:
+    executable = Path(argv[0])
+    if tuple(argv) == antigravity_usage_command(executable):
         return True
     return (
-        len(argv) == len(base) + 2
-        and tuple(argv[: len(base)]) == base
-        and argv[-2] == "--log-file"
-        and bool(argv[-1])
+        len(argv) >= 4
+        and argv[1] == "--log-file"
+        and bool(argv[2])
+        and tuple(argv) == antigravity_usage_command(executable, log_file=Path(argv[2]))
     )
 
 
@@ -464,7 +464,7 @@ def main() -> None:
                     "id": req,
                     "result": {
                         "protocolVersion": 1,
-                        "agentInfo": {"version": "1.5.30"},
+                        "agentInfo": {"version": "1.6.2"},
                         "agentCapabilities": {
                             "promptCapabilities": {"image": not (home / "no-images").exists()}
                         },

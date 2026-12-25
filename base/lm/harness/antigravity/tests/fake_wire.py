@@ -20,7 +20,7 @@ def agy_version() -> str:
     for argument in sys.argv[1:]:
         if argument.startswith("--test-agy-version="):
             return argument.split("=", 1)[1]
-    return "1.5.14"
+    return "1.6.2"
 
 
 def initialize_result() -> dict[str, Any]:

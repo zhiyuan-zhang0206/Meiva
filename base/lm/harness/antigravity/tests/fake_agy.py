@@ -892,6 +892,6 @@ if __name__ == "__main__":
     elif "--test-legacy" in sys.argv:
         raw_peer(version="1.5.6", large_frames=False)
     elif "--test-large-frames" in sys.argv:
-        raw_peer(version="1.5.14", large_frames=True)
+        raw_peer(version="1.6.2", large_frames=True)
     else:
         main()

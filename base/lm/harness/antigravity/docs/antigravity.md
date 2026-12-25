@@ -2,15 +2,25 @@
 
 The bridge drives one Google Antigravity CLI conversation through
 [Agent Client Protocol v1](https://agentclientprotocol.com/protocol/v1/overview).
-It requires `agy` 1.5.14 or later. The minimum version is the first verified
-here to keep a running tool and both inputs through a mid-turn prompt.
+It requires `agy` 1.6.2 or later (aligned with `agy` 1.6.4). The minimum version
+includes lossless mid-turn steering (first verified on 1.5.14), the native `agy usage`
+subcommand (added in 1.5.22, headless `/dev/tty` and stray-conversation fixes through
+1.6.2), and default lazy MCP loading in `agy acp` (1.5.26+).
 
 ## Conversation and delivery
 
 `agy acp` exchanges newline-delimited JSON-RPC over stdio. The adapter sends
-`initialize` and either `session/new` or `session/load`. The protocol ends history playback at the load response. The adapter queues
+`initialize` and either `session/new` or `session/load`. Client-configured MCP servers supplied through
+`mcp_scopes` omit `_meta.antigravity.eagerMcpServers` so `agy acp` keeps its 1.5.26+
+default lazy tool loading through `call_mcp_tool` instead of injecting every tool
+schema into every prompt; note that any future `StdioMcpToolScope` relying on
+`authorize` will need to account for `call_mcp_tool` wrapping rather than direct
+tool names. The protocol ends history playback at the load response. The adapter queues
 later frames, including while it reapplies the configured model and reasoning effort
-with the combined model ID in `session/set_model`. The first prompt after a
+with the combined model ID in `session/set_model` (CLI effort levels accepted by
+`resolve_antigravity_cli_model`: `none`, `low`, `medium`, `high`, `xhigh`, `max`;
+`none` and `max` stay out of `ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS` so catalog
+resolution preserves non-Antigravity model stems such as `qwen3.8-max`). The first prompt after a
 load verifies output against the newly recorded input row and planner rows.
 This keeps late historical chunks outside the new prompt and allows the verified
 planner counters to supply usage when its ACP result omits usage.
@@ -144,8 +154,10 @@ regrows.
 
 Every ACP `usage_update` emits `ContextUsage` from `used` and `size` (the window is `None`
 when `size` is absent or invalid). `AgySession.context_usage()` returns the last emitted
-reading. The session startup gate (`agy` 1.5.14 or later) is the only version check;
-`agy` dispatches `/compact` over ACP through the same session.
+reading. The session startup gate (`agy` 1.6.2 or later) is the only version check;
+`agy` dispatches `/compact` over ACP through the same session. Quota probing runs
+`agy [--log-file <path>] usage --output-format json` (`--log-file` is a root flag
+that `agy` 1.6.4 rejects when placed after the `usage` subcommand).
 
 ## Background updates and record reads
 
