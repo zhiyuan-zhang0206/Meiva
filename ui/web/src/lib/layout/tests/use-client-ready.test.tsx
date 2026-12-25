@@ -13,7 +13,7 @@ import { act, render as rtlRender, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser, pageWrapper } from "@/lib/browser/testing";
-import { useDeferredMount } from "./use-client-ready";
+import { useDeferredMount } from "../use-client-ready";
 
 function render(ui: React.ReactElement) {
   return rtlRender(ui, { wrapper: pageWrapper(fakeBrowser()) });

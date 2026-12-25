@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { BrowserProvider } from "@/lib/browser/browser-provider";
 import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
-import { useMediaQuery } from "./use-media-query";
+import { useMediaQuery } from "../use-media-query";
 
 function page(browser: FakeBrowser) {
   return ({ children }: { children: React.ReactNode }) => (

@@ -6,7 +6,7 @@ import { act, renderHook } from "@testing-library/react";
 import { fakeBrowser, pageWrapper } from "@/lib/browser/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { useBreakpoint } from "./breakpoint";
+import { useBreakpoint } from "../breakpoint";
 
 const PHONE_PX = 390;
 

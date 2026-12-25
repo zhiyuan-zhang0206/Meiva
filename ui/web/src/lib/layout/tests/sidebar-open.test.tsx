@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { BrowserProvider } from "@/lib/browser/browser-provider";
 import { fakeBrowser } from "@/lib/browser/testing";
-import { readSidebarOpen, useSidebarOpen } from "./sidebar-open";
+import { readSidebarOpen, useSidebarOpen } from "../sidebar-open";
 
 const KEY = "meiva.home.sidebarOpen";
 
