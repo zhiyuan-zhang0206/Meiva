@@ -11,9 +11,9 @@ is removed too.
 The full-run guard resolves positional arguments against the invocation
 directory as well as the repository and recognizes options that consume values.
 
-`loaded_attribute` (`tests/fixtures/loaded_modules.py`) reads an attribute of an
-already imported module: `sys.modules.get` returns a module another thread may
-still be executing, whose attributes are not there yet.
+`loaded_module` (`tests/fixtures/loaded_modules.py`) returns an already
+imported module: `sys.modules.get` returns a module another thread may still be
+executing, whose attributes are not there yet.
 
 Session end fails on excessive in-process memory; macOS uses physical-footprint
 peak because compression hides anonymous memory from RSS, falling back to

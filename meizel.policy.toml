@@ -305,7 +305,7 @@ peer-request-owners = ["meiva_meta_harness/fleet/ask.py", "meiva_meta_harness/fl
 "max-files" = ["4"]
 
 [approved-patches.files]
-"tests/fixtures/guards.py" = "Guards that keep every test off the host: autouse ones refuse process exec and the helper converge and keep the suite outside the exec domain, and the port guard a home requests gives it its own ports; stub_everywhere and stub_boundaries take their targets as arguments, so no fixed list of targets exists to inject."
+"tests/fixtures/guards.py" = "Guards that keep every test off the host: autouse ones refuse process exec and the helper converge and keep the suite outside the exec domain, and the port guard a home requests gives it its own ports; _stub_resolved_boundaries and _rebind_function_aliases take their targets as arguments, so no fixed list of targets exists to inject."
 
 [path-imports]
 scope = [

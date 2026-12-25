@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from tests.fixtures.loaded_modules import loaded_attribute
+from tests.fixtures.loaded_modules import loaded_module
 
 _IMPORTING = "base.log.process"
 _SINK = "base.log.sink_under_test"
@@ -30,12 +30,12 @@ def _still_importing(name: str) -> Any:
     return module
 
 
-def test_an_attribute_of_a_module_still_importing_reads_as_absent(
+def test_a_module_still_importing_reads_as_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(sys.modules, _IMPORTING, _still_importing(_IMPORTING))
 
-    assert loaded_attribute(_IMPORTING, "release_process_logging") is None
+    assert loaded_module(_IMPORTING) is None
 
 
 def test_an_attribute_lost_by_a_finished_module_stays_an_error(
@@ -44,5 +44,12 @@ def test_an_attribute_lost_by_a_finished_module_stays_an_error(
     finished = types.ModuleType(_SINK)
     monkeypatch.setitem(sys.modules, _SINK, finished)
 
+    module = loaded_module(_SINK)
+    assert module is not None
+    assert module is finished
     with pytest.raises(AttributeError):
-        loaded_attribute(_SINK, "close")
+        _ = module.close
+
+
+def test_loaded_module_answers_none_for_an_absent_module() -> None:
+    assert loaded_module("no.such.module") is None
