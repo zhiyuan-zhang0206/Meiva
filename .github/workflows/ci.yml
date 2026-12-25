@@ -638,6 +638,18 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/pnpm-install
 
+      - name: Restore Playwright chromium cache
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      - name: Install Playwright chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: timeout 300 uv run playwright install chromium
+
       - name: Run static pytest contracts
         id: pytest-static
         run: |

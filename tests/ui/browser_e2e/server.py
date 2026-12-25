@@ -1,0 +1,519 @@
+"""Single-origin ASGI proxy combining built Next.js (`ui/web`) and real `file_stream()`."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Generator
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal, cast
+from uuid import UUID
+
+import httpx
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from meiva_meta_harness.browser_http.contracts import routes
+from meiva_meta_harness.domain.to_user.file_hold import FileHold
+from meiva_meta_harness.domain.to_user.file_stream import file_stream, fixed_stream
+from meiva_meta_harness.domain.to_user.host_workspace import (
+    FileMediaQuery,
+    HostWorkspaceRead,
+    open_host_file,
+    read_host_workspace,
+)
+
+from .mock_state import MockClusterState, write_fixture_workspace
+
+_NOT_BUILT = shutil.ignore_patterns("node_modules", ".next", "coverage", "*.test.*")
+_HOP_BY_HOP = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailers",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
+_PREBUILT_ENV = "MEIVA_WEB_E2E_PREBUILT"
+_KEEPALIVE_SECONDS = 5.0
+_STARTUP_TIMEOUT_SECONDS = 45.0
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _node_binary() -> Path:
+    found = shutil.which("node")
+    if found is None:
+        raise RuntimeError("node is required to build and serve ui/web")
+    return Path(found).resolve()
+
+
+def _prepare_web_dir(repo_root: Path, temp_root: Path) -> Path:
+    prebuilt = os.environ.get(_PREBUILT_ENV)
+    if prebuilt:
+        candidate = Path(prebuilt).resolve()
+        if (candidate / ".next" / "BUILD_ID").is_file():
+            return candidate
+        raise RuntimeError(f"{_PREBUILT_ENV}={candidate} does not contain .next/BUILD_ID")
+    src_web = repo_root / "ui" / "web"
+    node_modules = src_web / "node_modules"
+    if not node_modules.is_dir():
+        raise RuntimeError(f"ui/web/node_modules missing under {src_web}; run `pnpm install`")
+    web = temp_root / "ui" / "web"
+    shutil.copytree(src_web, web, ignore=_NOT_BUILT)
+    (web / "node_modules").symlink_to(node_modules.resolve())
+    node = _node_binary()
+    env = {
+        "HOME": str(temp_root),
+        "PATH": f"{node.parent}{os.pathsep}{os.defpath}",
+        "NODE_ENV": "production",
+        "NEXT_TELEMETRY_DISABLED": "1",
+        "MEIVA_TURBOPACK_ROOT": str(repo_root),
+    }
+    completed = subprocess.run(  # noqa: S603 - fixed local next build command
+        [str(node), "node_modules/next/dist/bin/next", "build"],
+        cwd=web,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        tail = (completed.stdout + completed.stderr)[-4000:]
+        raise RuntimeError(f"`next build` failed (exit {completed.returncode}):\n{tail}")
+    return web
+
+
+async def _sse_stream(
+    request: Request,
+    queue: asyncio.Queue[str],
+    initial_frames: list[str],
+    cleanup: object,
+) -> AsyncIterator[bytes]:
+    try:
+        for frame in initial_frames:
+            yield frame.encode("utf-8")
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                frame = await asyncio.wait_for(queue.get(), timeout=_KEEPALIVE_SECONDS)
+            except TimeoutError:
+                yield b": keepalive\n\n"
+                continue
+            yield frame.encode("utf-8")
+    finally:
+        if callable(cleanup):
+            cleanup()
+
+
+async def _json_body(request: Request) -> dict[str, object]:
+    raw = await request.body()
+    if not raw:
+        return {}
+    loaded: object = json.loads(raw.decode("utf-8"))
+    if not isinstance(loaded, dict):
+        return {}
+    return {str(key): value for key, value in cast("dict[object, object]", loaded).items()}
+
+
+def _media_query(request: Request) -> FileMediaQuery:
+    params = request.query_params
+    return FileMediaQuery(
+        path=params.get("path", ""),
+        source_item_id=params.get("source_item_id"),
+        via=params.getlist("via"),
+        range=request.headers.get("range"),
+        if_range=request.headers.get("if-range"),
+        if_none_match=request.headers.get("if-none-match"),
+        download=params.get("download") in {"1", "true"},
+        preview=params.get("preview") in {"1", "true"},
+    )
+
+
+def _core_routes(state: MockClusterState) -> list[Route]:
+    async def auth_check(_request: Request) -> Response:
+        return JSONResponse({"authenticated": True})
+
+    async def auth_ack(_request: Request) -> Response:
+        return JSONResponse({"ok": True})
+
+    async def agents_get(_request: Request) -> Response:
+        state.api_agents_calls += 1
+        return JSONResponse({"agents": list(state.agents.values())})
+
+    async def commands_get(_request: Request) -> Response:
+        return JSONResponse({"commands": []})
+
+    async def notifications_get(_request: Request) -> Response:
+        return JSONResponse({"notifications": [], "unavailable_hosts": []})
+
+    async def attention_focus(_request: Request) -> Response:
+        return JSONResponse({"ok": True})
+
+    async def live_agents_stream(request: Request) -> Response:
+        queue: asyncio.Queue[str] = asyncio.Queue()
+        state.roster_subscribers.add(queue)
+        initial = [state.roster_frame(reset=True)]
+        return StreamingResponse(
+            _sse_stream(
+                request,
+                queue,
+                initial,
+                lambda: state.roster_subscribers.discard(queue),
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    return [
+        Route(routes.AUTH_CHECK, auth_check, methods=["GET"]),
+        Route(routes.AUTH_LOGIN, auth_ack, methods=["POST"]),
+        Route(routes.AUTH_LOGOUT, auth_ack, methods=["POST"]),
+        Route(routes.AGENTS, agents_get, methods=["GET"]),
+        Route(routes.COMMANDS, commands_get, methods=["GET"]),
+        Route(routes.NOTIFICATIONS, notifications_get, methods=["GET"]),
+        Route(routes.ATTENTION_FOCUS, attention_focus, methods=["POST"]),
+        Route(routes.CHAT_LIVE_AGENTS_STREAM, live_agents_stream, methods=["GET"]),
+    ]
+
+
+def _agent_routes(state: MockClusterState) -> list[Route]:
+    async def agent_timeline(request: Request) -> Response:
+        return JSONResponse(state.timeline_page(request.path_params["agent"]))
+
+    async def agent_stream(request: Request) -> Response:
+        agent_id = request.path_params["agent"]
+        queue: asyncio.Queue[str] = asyncio.Queue()
+        subscribers = state.agent_subscribers.setdefault(agent_id, set())
+        subscribers.add(queue)
+        return StreamingResponse(
+            _sse_stream(
+                request,
+                queue,
+                [state.run_state_frame(agent_id)],
+                lambda: subscribers.discard(queue),
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    async def agent_questions(_request: Request) -> Response:
+        return JSONResponse({"open": []})
+
+    async def agent_steps(_request: Request) -> Response:
+        return JSONResponse({"goal": None, "steps": [], "updated_at": None, "max_visible_items": 6})
+
+    async def agent_commands(_request: Request) -> Response:
+        return JSONResponse({"commands": []})
+
+    async def agent_inbox(request: Request) -> Response:
+        body = await _json_body(request)
+        return JSONResponse(state.record_inbox_message(request.path_params["agent"], body))
+
+    async def agent_fork(request: Request) -> Response:
+        body = await _json_body(request)
+        status, payload = state.record_fork(request.path_params["agent"], body)
+        return JSONResponse(payload, status_code=status)
+
+    async def agent_view(request: Request) -> Response:
+        return JSONResponse(
+            {
+                "agent": request.path_params["agent"],
+                "chat_view": {
+                    "hidden": False,
+                    "unread": False,
+                    "seen_seq": "1",
+                    "manual_unread_revision": None,
+                    "has_open_question": False,
+                },
+                "applied": {"node": "local", "seq": state.inbox_seq + 1},
+            }
+        )
+
+    return [
+        Route(routes.AGENT_TIMELINE, agent_timeline, methods=["GET"]),
+        Route(routes.AGENT_STREAM, agent_stream, methods=["GET"]),
+        Route(routes.AGENT_QUESTIONS, agent_questions, methods=["GET"]),
+        Route(routes.AGENT_STEPS, agent_steps, methods=["GET"]),
+        Route(routes.AGENT_COMMANDS, agent_commands, methods=["GET"]),
+        Route(routes.AGENT_INBOX, agent_inbox, methods=["POST"]),
+        Route(routes.AGENT_FORK, agent_fork, methods=["POST"]),
+        Route(routes.AGENT_VIEW, agent_view, methods=["POST"]),
+    ]
+
+
+def _file_routes(state: MockClusterState) -> list[Route]:
+    async def agent_workspace_doc(request: Request) -> Response:
+        if request.path_params["kind"] != "to-user":
+            return JSONResponse({"error": "document unavailable"}, status_code=404)
+        doc_path = state.workspace / "to_user.md"
+        stat_info = doc_path.stat()
+        modified = datetime.fromtimestamp(stat_info.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return JSONResponse(
+            {"content": doc_path.read_text(encoding="utf-8"), "modified_at": modified}
+        )
+
+    async def agent_files(request: Request) -> Response:
+        mode: Literal["list", "content"] = (
+            "list" if request.path_params["mode"] == "list" else "content"
+        )
+        params = request.query_params
+        query = HostWorkspaceRead(
+            agent=UUID(request.path_params["agent"]),
+            mode=mode,
+            path=params.get("path", ""),
+            source_item_id=params.get("source_item_id"),
+            via=params.getlist("via"),
+        )
+        try:
+            result = await asyncio.to_thread(read_host_workspace, state.workspace, query)
+        except FileNotFoundError:
+            return JSONResponse({"code": "file_not_found"}, status_code=404)
+        except ValueError:
+            return JSONResponse({"code": "file_invalid_request"}, status_code=400)
+        return Response(result.model_dump_json(), media_type="application/json")
+
+    async def agent_file_media(request: Request) -> Response:
+        query = _media_query(request)
+        hold = FileHold()
+        try:
+            opened = await asyncio.to_thread(open_host_file, state.workspace, query, hold)
+            stream = file_stream(opened, query)
+        except FileNotFoundError:
+            hold.release()
+            empty = fixed_stream(404, b"", "application/octet-stream")
+            return Response(b"", status_code=empty.status, media_type=empty.content_type)
+        except ValueError:
+            hold.release()
+            empty = fixed_stream(400, b"", "application/octet-stream")
+            return Response(b"", status_code=empty.status, media_type=empty.content_type)
+
+        headers = dict(stream.headers)
+        headers["Content-Length"] = str(stream.length)
+
+        async def body() -> AsyncIterator[bytes]:
+            try:
+                async for chunk in stream.chunks:
+                    yield chunk
+            finally:
+                hold.release()
+
+        return StreamingResponse(
+            body(),
+            status_code=stream.status,
+            media_type=stream.content_type,
+            headers=headers,
+        )
+
+    return [
+        Route(routes.AGENT_WORKSPACE_DOCUMENT, agent_workspace_doc, methods=["GET"]),
+        Route(routes.AGENT_FILE_MEDIA, agent_file_media, methods=["GET"]),
+        Route(routes.AGENT_FILES, agent_files, methods=["GET"]),
+    ]
+
+
+def _status_routes(state: MockClusterState) -> list[Route]:
+    async def status_usage(request: Request) -> Response:
+        raw_hours = request.query_params.get("hours", "24")
+        hours = int(raw_hours) if raw_hours.isdigit() else 24
+        return JSONResponse(state.usage_payload(hours))
+
+    async def status_balances(_request: Request) -> Response:
+        return JSONResponse(state.balances_payload())
+
+    async def status_balances_refresh(_request: Request) -> Response:
+        state.balance_refresh_calls += 1
+        if state.balance_refresh_status == 429:
+            return JSONResponse(
+                {"error": "rate limited", "code": "rate_limited", "retryable": False},
+                status_code=429,
+                headers={"Retry-After": "60"},
+            )
+        return JSONResponse(state.balances_payload())
+
+    return [
+        Route(routes.STATUS_USAGE, status_usage, methods=["GET"]),
+        Route(routes.STATUS_BALANCES, status_balances, methods=["GET"]),
+        Route(routes.STATUS_BALANCES_REFRESH, status_balances_refresh, methods=["POST"]),
+    ]
+
+
+def create_proxy_app(state: MockClusterState, next_origin: str) -> Starlette:
+    """Build the single-origin ASGI app serving `/api/*` locally and proxying pages to Next."""
+    proxy_clients: list[httpx.AsyncClient] = []
+
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
+        async with httpx.AsyncClient(
+            base_url=next_origin,
+            trust_env=False,
+            follow_redirects=False,
+            timeout=httpx.Timeout(30.0),
+        ) as client:
+            proxy_clients.append(client)
+            try:
+                yield
+            finally:
+                proxy_clients.clear()
+
+    async def proxy_next(request: Request) -> Response:
+        path = request.url.path
+        target = f"{path}?{request.url.query}" if request.url.query else path
+        headers = {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower() not in _HOP_BY_HOP and k.lower() not in {"host", "accept-encoding"}
+        }
+        headers["host"] = request.headers.get("host", "127.0.0.1")
+        req_body = await request.body()
+        upstream = await proxy_clients[0].request(
+            request.method,
+            target,
+            headers=headers,
+            content=req_body or None,
+        )
+        out_headers = {
+            k: v
+            for k, v in upstream.headers.items()
+            if k.lower() not in _HOP_BY_HOP and k.lower() != "content-encoding"
+        }
+        return Response(upstream.content, status_code=upstream.status_code, headers=out_headers)
+
+    api_routes = [
+        *_core_routes(state),
+        *_agent_routes(state),
+        *_file_routes(state),
+        *_status_routes(state),
+        Route("/{full_path:path}", proxy_next, methods=["GET", "POST", "HEAD", "OPTIONS"]),
+    ]
+    return Starlette(routes=api_routes, lifespan=lifespan)
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserE2EHarness:
+    """Running single-origin proxy fronting the real built Next.js server."""
+
+    origin: str
+    state: MockClusterState
+    workspace: Path
+    main_csp: str
+
+
+def _wait_tcp(port: int) -> None:
+    deadline = time.monotonic() + _STARTUP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1.0):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"Next.js server did not start listening on 127.0.0.1:{port}")
+
+
+def _wait_ready(origin: str) -> str:
+    deadline = time.monotonic() + _STARTUP_TIMEOUT_SECONDS
+    last_error: str | None = None
+    with httpx.Client(trust_env=False, timeout=5.0) as client:
+        while time.monotonic() < deadline:
+            try:
+                resp = client.get(f"{origin}/")
+                if resp.status_code == 200:
+                    return resp.headers.get("content-security-policy", "")
+                last_error = f"HTTP {resp.status_code}"
+            except httpx.HTTPError as exc:
+                last_error = str(exc)
+            time.sleep(0.2)
+    raise RuntimeError(f"Single-origin E2E server did not become ready at {origin}: {last_error}")
+
+
+@contextmanager
+def start_harness(repo_root: Path) -> Generator[BrowserE2EHarness]:
+    """Build or reuse `ui/web`, boot Next.js + single-origin ASGI proxy, and tear down cleanly."""
+    scratch = repo_root / "tmp"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="web-browser-e2e-") as made:
+        temp_root = Path(made)
+        workspace = write_fixture_workspace(temp_root / "workspace")
+        state = MockClusterState(workspace=workspace)
+        web_dir = _prepare_web_dir(repo_root, temp_root)
+        next_port = _free_port()
+        proxy_port = _free_port()
+        node = _node_binary()
+        env = {
+            "HOME": str(temp_root),
+            "PATH": f"{node.parent}{os.pathsep}{os.defpath}",
+            "NODE_ENV": "production",
+            "NEXT_TELEMETRY_DISABLED": "1",
+        }
+        next_log_path = temp_root / "next.log"
+        next_log = next_log_path.open("wb")
+        next_proc = subprocess.Popen(  # noqa: S603 - fixed local next start command
+            [
+                str(node),
+                "node_modules/next/dist/bin/next",
+                "start",
+                "-H",
+                "127.0.0.1",
+                "-p",
+                str(next_port),
+            ],
+            cwd=web_dir,
+            env=env,
+            stdout=next_log,
+            stderr=subprocess.STDOUT,
+        )
+        app = create_proxy_app(state, f"http://127.0.0.1:{next_port}")
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=proxy_port,
+            log_level="warning",
+            access_log=False,
+        )
+        server = uvicorn.Server(config)
+        thread = threading.Thread(target=server.run, name="web-browser-e2e-proxy", daemon=True)
+        thread.start()
+        origin = f"http://127.0.0.1:{proxy_port}"
+        try:
+            _wait_tcp(next_port)
+            main_csp = _wait_ready(origin)
+            yield BrowserE2EHarness(
+                origin=origin,
+                state=state,
+                workspace=workspace,
+                main_csp=main_csp,
+            )
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10.0)
+            if next_proc.poll() is None:
+                next_proc.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    next_proc.wait(timeout=10.0)
+            if next_proc.poll() is None:
+                next_proc.kill()
+                next_proc.wait(timeout=5.0)
+            next_log.close()
