@@ -34,6 +34,8 @@ def build_cli_args(
     ]
     if config.system_prompt_append is not None:
         args.extend(["--append-system-prompt", config.system_prompt_append])
+    if config.exclude_dynamic_system_prompt_sections:
+        args.append("--exclude-dynamic-system-prompt-sections")
     if config.tools is not None:
         args.extend(["--tools", ",".join(config.tools)])
     if config.mcp_servers:
@@ -50,6 +52,8 @@ def build_cli_args(
     if config.allowed_tools:
         args.extend(["--allowedTools", ",".join(config.allowed_tools)])
     args.extend(["--model", config.model])
+    if config.fallback_model is not None:
+        args.extend(["--fallback-model", config.fallback_model])
     args.extend(["--permission-mode", config.permission_mode])
     if resume is not None:
         args.append(f"--resume={resume}")
@@ -60,6 +64,8 @@ def build_cli_args(
     args.extend(["--thinking", "adaptive", "--thinking-display", "summarized"])
     if config.reasoning_effort is not None:
         args.extend(["--effort", config.reasoning_effort])
+    if config.autocompact_tokens is not None:
+        args.extend(["--autocompact", str(config.autocompact_tokens)])
     args.extend(["--input-format", "stream-json"])
     return tuple(args)
 

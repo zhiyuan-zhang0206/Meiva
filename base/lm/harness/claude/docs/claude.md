@@ -47,6 +47,9 @@ exports come from `base.lm.harness.claude.session`, so the door itself stays `st
 | Field | Default | Reason |
 |---|---|---|
 | `model` | `claude-sonnet-5-6` | full id from the bundled CLI's model table; an alias would let an upgrade change the model |
+| `fallback_model` | `None` | optional `--fallback-model <model>` (single model or comma-separated list, rejecting empty segments). Verified on CLI 2.1.358: on HTTP 529 `overloaded_error`, the CLI retries the main model, switches to the fallback for that turn, and retries the main model on the next turn. Same value as `model` is accepted per the CLI contract |
+| `exclude_dynamic_system_prompt_sections` | `False` | optional `--exclude-dynamic-system-prompt-sections` flag. Verified on CLI 2.1.358 with `--append-system-prompt`, `stream-json` stdio, and bidirectional `--resume` (create/resume and cross-resume all succeed). Defaults to `False` because on 2.1.358 `cwd`, OS info, and git status already ride in `messages`, and enabling the flag only strips 354 bytes of static guidance (`# Session-specific guidance` and the `/fast` note) |
+| `autocompact_tokens` | `None` | optional `--autocompact <tokens>` override; `None` omits the flag so the CLI uses its default `auto`. Rejects booleans and integers below `100_000`, matching CLI 2.1.358's validation error (`must be 'auto', or at least 100k`) |
 | `tools` | `None` | retain the complete native CLI tool set; an explicit tuple restricts it |
 | `allowed_tools` | empty tuple | preapprove named tools without changing the available tool set |
 | `mcp_servers` | empty tuple | stdio servers added through `--mcp-config`; their `env` is on the command line, so it holds no secret |
@@ -107,8 +110,13 @@ the window unknown rather than guessing another model's window.
   tool left to cross, about a second after that turn's result, as a turn of its own (the echo arrives
   with no turn open and starts one: `TurnStarted(HARNESS, QUEUED_INPUT_REVIVED, keys)`). The same
   happens to an input queued when `interrupt()` ran. Observed on CLI 2.1.301 (the SDK's pinned binary;
-  the machine's `claude --version` can be older). The background-task answer below was observed
-  later, on CLI 2.1.322.
+  the machine's `claude --version` can be older). Later observations and CLI alignment:
+  - **2.1.322**: background-task answer behavior below and transcript-backed idle turn admission.
+  - **2.1.330+ / 2.1.358**: `CronCreate` / `/loop` session auto-expiry extended from 7 days to
+    30 days (`CRON_EXPIRY_SECONDS = 30 * 24 * 3600.0`). Optional
+    `--exclude-dynamic-system-prompt-sections`, `--autocompact <tokens>`, and
+    `--fallback-model <model>` flags are wired in `BridgeConfig` and `build_cli_args()`
+    (verified on CLI `2.1.358` against local Fake LLM).
 - **Turns open on provider evidence.** Claude 2.1.322 can write the opening user row
   before it starts the model request, then hold the replay echo until the model sends its
   first stream event. For an idle submission with an existing transcript, the session

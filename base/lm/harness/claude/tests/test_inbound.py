@@ -5,8 +5,10 @@ from base.api_contracts.harness.arp.events import (
     SessionStarted,
 )
 from base.lm.harness.claude.inbound import (
+    CRON_EXPIRY_SECONDS,
     BackgroundTasks,
     MessageKind,
+    ScheduledWork,
     SessionIdentity,
     is_tool_result,
     message_kind,
@@ -102,3 +104,71 @@ def test_raw_assistant_frame_preserves_is_api_error_message() -> None:
     assert error.api_error_status == 401
     assert error.text == "Authentication expired"
     assert map_message(frame, turn_id="turn-1") == []
+
+
+def test_recurring_cron_defaults_to_thirty_day_expiry() -> None:
+    assert CRON_EXPIRY_SECONDS == 30 * 24 * 3600.0
+    start = 1_700_000_000.0
+    scheduled = (
+        ScheduledWork()
+        .tool_used("c1", "CronCreate", {"cron": "0 * * * *", "prompt": "check"})
+        .tool_returned(
+            "c1",
+            content="Scheduled recurring job job1.",
+            is_error=False,
+            structured={"id": "job1", "recurring": True},
+            now=start,
+        )
+    )
+
+    assert len(scheduled.pending_at(start + 8 * 86400.0)) == 1
+    assert len(scheduled.pending_at(start + 30 * 86400.0 - 1.0)) == 1
+    assert scheduled.pending_at(start + 30 * 86400.0) == ()
+    assert scheduled.pending_at(start + 30 * 86400.0 + 1.0) == ()
+
+
+def test_cron_list_and_explicit_lifetime_overrides() -> None:
+    start = 1_700_000_000.0
+    listed = (
+        ScheduledWork()
+        .tool_used("l1", "CronList", {})
+        .tool_returned(
+            "l1",
+            content="",
+            is_error=False,
+            structured={
+                "jobs": [{"id": "job2", "cron": "0 * * * *", "prompt": "check", "recurring": True}]
+            },
+            now=start,
+        )
+    )
+    assert len(listed.pending_at(start + 8 * 86400.0)) == 1
+    assert listed.pending_at(start + 30 * 86400.0) == ()
+
+    explicit_days = (
+        ScheduledWork()
+        .tool_used("c2", "CronCreate", {"cron": "0 * * * *", "prompt": "check"})
+        .tool_returned(
+            "c2",
+            content="Scheduled recurring job job3. Auto-expires after 7 days.",
+            is_error=False,
+            structured={"id": "job3", "recurring": True},
+            now=start,
+        )
+    )
+    assert len(explicit_days.pending_at(start + 7 * 86400.0 - 1.0)) == 1
+    assert explicit_days.pending_at(start + 7 * 86400.0) == ()
+
+    explicit_ms = (
+        ScheduledWork()
+        .tool_used("c3", "CronCreate", {"cron": "0 * * * *", "prompt": "check"})
+        .tool_returned(
+            "c3",
+            content="Scheduled recurring job job4.",
+            is_error=False,
+            structured={"id": "job4", "recurring": True, "maxAgeMs": 5 * 86400 * 1000},
+            now=start,
+        )
+    )
+    assert len(explicit_ms.pending_at(start + 5 * 86400.0 - 1.0)) == 1
+    assert explicit_ms.pending_at(start + 5 * 86400.0) == ()

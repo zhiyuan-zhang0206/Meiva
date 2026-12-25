@@ -161,7 +161,8 @@ def started_identity(
     return SessionIdentity(session_id=event.session_id or session_id, model=event.model or model)
 
 
-CRON_EXPIRY_SECONDS = 7 * 24 * 3600.0
+# Claude Code v2.1.330+ extended CronCreate / /loop auto-expiry from 7 days to 30 days.
+CRON_EXPIRY_SECONDS = 30 * 24 * 3600.0
 AFTER_DUE_MARGIN_SECONDS = 180.0
 _SCHEDULING_TOOLS = frozenset({"CronCreate", "CronDelete", "CronList", "ScheduleWakeup"})
 _CRON_ID = re.compile(r"Scheduled (?:recurring job|one-shot task) (\w+)")

@@ -78,7 +78,8 @@ neither start nor end anything here. The timers the model sets with `CronCreate`
 results (`ScheduledWork` in `inbound.py`). They live only in the CLI
 process and do not survive a resume. No event says one fired, so a one-shot timer stops
 counting a few minutes after its due time and a recurring cron at `CronDelete` or the CLI's
-seven-day expiry; `CronList` replaces the cron set when it is in the stream. While any of
+30-day expiry (`CRON_EXPIRY_SECONDS`, extended from 7 days in Claude Code `v2.1.330+`; verified
+on `2.1.358`); `CronList` replaces the cron set when it is in the stream. While any of
 this is pending, the host keeps the session out of the idle TTL
 ([background work](../../docs/background-work.md)).
 
