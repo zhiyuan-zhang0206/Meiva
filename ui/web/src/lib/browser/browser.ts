@@ -163,6 +163,7 @@ export interface Browser {
   readonly idle: BrowserIdle;
 
   readonly objectUrls: BrowserObjectUrls;
+  readonly fetch: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
 // meiva:note

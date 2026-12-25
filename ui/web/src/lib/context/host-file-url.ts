@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { BrowserObjectUrls } from "@/lib/browser/browser";
+import type { Browser, BrowserObjectUrls } from "@/lib/browser/browser";
 import { useBrowser } from "@/lib/browser/browser-provider";
 
 interface ObjectUrlEntry {
@@ -113,8 +113,12 @@ export function seedHostFile(client: QueryClient, scope: string, id: string, blo
 
 const SVG_IMAGE_SCOPE = "workspace-svg-image";
 
-async function readSvgImageBlob(url: string, signal: AbortSignal): Promise<Blob> {
-  const response = await fetch(url, { credentials: "same-origin", signal });
+async function readSvgImageBlob(
+  browserFetch: Browser["fetch"],
+  url: string,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const response = await browserFetch(url, { credentials: "same-origin", signal });
   if (!response.ok) {
     throw new Error(`HTTP ${String(response.status)}`);
   }
@@ -167,10 +171,13 @@ export function useSvgImageUrl(
   enabled: boolean,
   options?: { readonly staleTime?: number },
 ) {
+  const { fetch: browserFetch } = useBrowser();
   const read = useCallback(
     (signal: AbortSignal) =>
-      url ? readSvgImageBlob(url, signal) : Promise.reject(new Error("Missing image URL")),
-    [url],
+      url
+        ? readSvgImageBlob(browserFetch, url, signal)
+        : Promise.reject(new Error("Missing image URL")),
+    [browserFetch, url],
   );
   return useHostFileUrl(SVG_IMAGE_SCOPE, url ?? "", read, Boolean(url) && enabled, {
     staleTime: options?.staleTime ?? 0,

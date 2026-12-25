@@ -81,6 +81,7 @@ export interface LivePage {
   localStorage(): Storage | null;
   createObjectUrl(file: Blob): string;
   revokeObjectUrl(url: string): void;
+  fetch(url: string, init?: RequestInit): Promise<Response>;
   sessionStorage(): Storage | null;
   matchMedia(query: string): MediaQueryList;
   readonly innerHeight: number;
@@ -540,6 +541,10 @@ export function browserOver(page: LivePage | null, warn: (message: string) => vo
     idle: idleOver(page),
 
     objectUrls: objectUrlsOver(page),
+    fetch:
+      page === null
+        ? () => Promise.reject(new Error("fetch is unavailable without a browser page"))
+        : (url, init) => page.fetch(url, init),
   };
 }
 
@@ -597,6 +602,7 @@ export const browser: Browser =
         confirm: (message) => window.confirm(message),
         createObjectUrl: (file) => URL.createObjectURL(file),
         revokeObjectUrl: (url) => URL.revokeObjectURL(url),
+        fetch: (url, init) => window.fetch(url, init),
         navigator: window.navigator,
         document: window.document,
       }, warnToConsole);

@@ -6,7 +6,7 @@ import type { WorkspaceFileResponse } from "@/lib/contracts/types";
 import { deferred } from "@/test-support/deferred";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
-import { fakeBrowser } from "@/lib/browser/testing";
+import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
 import { WorkspaceFileView } from "./workspace-file-view";
 import { renderWithBrowser } from "@/test-support/render";
 import { WallClockProvider } from "@/lib/transport/transport-context";
@@ -27,7 +27,7 @@ function response(fields: Omit<WorkspaceFileResponse, "root" | "modified_at"> & 
   return { root, modified_at: "2026-11-07T12:00:00Z", ...fields };
 }
 
-function show(path: string, read: () => Promise<WorkspaceFileResponse>) {
+function show(path: string, read: () => Promise<WorkspaceFileResponse>, browser?: FakeBrowser) {
   return renderWithBrowser(
     <WorkspaceFileView
       target={{ path }}
@@ -35,7 +35,7 @@ function show(path: string, read: () => Promise<WorkspaceFileResponse>) {
         list: vi.fn(), content: vi.fn(read), url: vi.fn((target: string) => `/media?path=${target}`),
       } }}
     />,
-    { wrapper: TestWrapper },
+    { wrapper: TestWrapper, browser },
   );
 }
 
@@ -48,10 +48,7 @@ describe("WorkspaceFileView", () => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
 
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-  });
+  afterEach(cleanup);
 
   it("isolates an incoming reply file whose request settles after the Agent switches", async () => {
     const first = deferred<WorkspaceFileResponse>();
@@ -99,13 +96,6 @@ describe("WorkspaceFileView", () => {
   });
 
   it("wraps .svg files as image/svg+xml blobs for ZoomableImage and its lightbox", async () => {
-    const browser = fakeBrowser();
-    const createdBlobs: Blob[] = [];
-    const origCreate = browser.objectUrls.create.bind(browser.objectUrls);
-    browser.objectUrls.create = (blob) => {
-      createdBlobs.push(blob);
-      return origCreate(blob);
-    };
     const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" width="756pt" height="561.6pt" viewBox="0 0 756 561.6"></svg>';
     const fetchMock = vi.fn(() =>
       Promise.resolve(
@@ -115,7 +105,13 @@ describe("WorkspaceFileView", () => {
         }),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    const browser = fakeBrowser({ fetch: fetchMock });
+    const createdBlobs: Blob[] = [];
+    const origCreate = browser.objectUrls.create.bind(browser.objectUrls);
+    browser.objectUrls.create = (blob) => {
+      createdBlobs.push(blob);
+      return origCreate(blob);
+    };
 
     renderWithBrowser(
       <WorkspaceFileView
@@ -177,13 +173,12 @@ describe("WorkspaceFileView", () => {
           headers: { "Content-Type": "application/octet-stream" },
         }),
       );
-    vi.stubGlobal("fetch", fetchMock);
     const read = vi
       .fn<() => Promise<WorkspaceFileResponse>>()
       .mockResolvedValueOnce(svgFile)
       .mockRejectedValueOnce(new Error("The agent's host is temporarily unreachable."))
       .mockResolvedValue(svgFile);
-    show("charts/plot.svg", read);
+    show("charts/plot.svg", read, fakeBrowser({ fetch: fetchMock }));
 
     expect(await screen.findByText("The agent's host is temporarily unreachable.")).toBeTruthy();
 

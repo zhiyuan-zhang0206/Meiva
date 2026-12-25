@@ -16,10 +16,7 @@ function SvgObserver({ target }: { target: string }) {
   return <output data-testid="svg">{error?.message ?? url ?? ""}</output>;
 }
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
+afterEach(cleanup);
 
 // A read that stays in flight until the test ends it, and the signals it was given.
 function heldRead() {
@@ -95,17 +92,9 @@ describe("useHostFileUrl", () => {
 
   it("keeps SVG image blobs isolated from raw download/attachment blobs", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const browser = fakeBrowser();
-    const created: Blob[] = [];
-    const createSpy = browser.objectUrls.create.bind(browser.objectUrls);
-    browser.objectUrls.create = (blob) => {
-      created.push(blob);
-      return createSpy(blob);
-    };
     const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>';
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() =>
+    const browser = fakeBrowser({
+      fetch: vi.fn(() =>
         Promise.resolve(
           new Response(new Blob([svgText], { type: "application/octet-stream" }), {
             status: 200,
@@ -113,7 +102,13 @@ describe("useHostFileUrl", () => {
           }),
         ),
       ),
-    );
+    });
+    const created: Blob[] = [];
+    const createSpy = browser.objectUrls.create.bind(browser.objectUrls);
+    browser.objectUrls.create = (blob) => {
+      created.push(blob);
+      return createSpy(blob);
+    };
     const rawRead = vi.fn(() => Promise.resolve(new Blob([svgText], { type: "application/octet-stream" })));
 
     renderWithBrowser(

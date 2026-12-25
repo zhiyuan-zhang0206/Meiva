@@ -34,10 +34,7 @@ function renderMarkdown(
   );
 }
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
+afterEach(cleanup);
 
 describe("ChatMarkdown", () => {
   it("shows a host image from the file's own address, without reading it first", async () => {
@@ -56,13 +53,6 @@ describe("ChatMarkdown", () => {
 
   it("wraps host SVG bytes as image/svg+xml for inline <img> rendering", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const browser = fakeBrowser();
-    const createdBlobs: Blob[] = [];
-    const origCreate = browser.objectUrls.create.bind(browser.objectUrls);
-    browser.objectUrls.create = (blob) => {
-      createdBlobs.push(blob);
-      return origCreate(blob);
-    };
     const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" width="12pt" height="8pt" viewBox="0 0 12 8"></svg>';
     const fetchMock = vi.fn(() =>
       Promise.resolve(
@@ -72,7 +62,13 @@ describe("ChatMarkdown", () => {
         }),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    const browser = fakeBrowser({ fetch: fetchMock });
+    const createdBlobs: Blob[] = [];
+    const origCreate = browser.objectUrls.create.bind(browser.objectUrls);
+    browser.objectUrls.create = (blob) => {
+      createdBlobs.push(blob);
+      return origCreate(blob);
+    };
     const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
 
     renderMarkdown(
@@ -97,7 +93,9 @@ describe("ChatMarkdown", () => {
 
   it("falls back to alt text when fetching a host SVG fails", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("missing", { status: 404 }))));
+    const browser = fakeBrowser({
+      fetch: vi.fn(() => Promise.resolve(new Response("missing", { status: 404 }))),
+    });
     const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
 
     renderMarkdown(
@@ -108,6 +106,7 @@ describe("ChatMarkdown", () => {
           onOpenFile={() => undefined}
         />
       </QueryClientProvider>,
+      { browser },
     );
 
     expect(await screen.findByText("missing chart")).toBeTruthy();
