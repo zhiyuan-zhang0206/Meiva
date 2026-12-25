@@ -9,10 +9,12 @@ from typing import override
 from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.arp.events import SessionClosed, TurnFaulted
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.untyped import object_sequence
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session.failure import HarnessStillRunningError
@@ -31,7 +33,7 @@ from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 from ..host_fixture import fixture_host
-from .session_fixture import ScriptedDriver, ScriptedSession, inbound_request
+from ..managed.session_fixture import ScriptedDriver, ScriptedSession, inbound_request
 
 # Recording that the Host ends the turn, and settling that after the harness is gone.
 _MARK = "UPDATE OF stop_cause ON host_open_turn"
@@ -130,11 +132,15 @@ class _Lane:
     def failures(self) -> list[str]:
         """What the timeline says of a session that does not close."""
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            rows = conn.execute(
-                "SELECT payload FROM timeline_items WHERE item_id LIKE 'session-not-closed:%' "
-                "AND status = 'failed'"
-            ).fetchall()
-        return [str(payload) for (payload,) in rows]
+            rows = TypeAdapter(list[tuple[str]]).validate_python(
+                object_sequence(
+                    conn.execute(
+                        "SELECT payload FROM timeline_items WHERE item_id LIKE 'session-not-closed:%' "
+                        "AND status = 'failed'"
+                    ).fetchall()
+                )
+            )
+        return [payload for (payload,) in rows]
 
     async def try_to_close(self, session: _Session, times: int) -> None:
         """Wake the lane, as a new message does, until it has tried so many times more."""

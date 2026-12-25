@@ -8,11 +8,14 @@ from sqlite3 import Connection
 from typing import Literal, override
 from uuid import UUID
 
+from pydantic import TypeAdapter
+
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.harness.arp.events import ArpEvent, TurnFaulted
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.untyped import object_sequence
 from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.protocol import HarnessSession
 from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
@@ -251,10 +254,14 @@ def stop_notes(writes: HostLocalWrites) -> list[str]:
 
 def _timeline_notes(writes: HostLocalWrites, name: str) -> list[str]:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        rows = conn.execute(
-            "SELECT payload FROM timeline_items WHERE item_id LIKE ? || ':%'", (name,)
-        ).fetchall()
-    return [str(payload) for (payload,) in rows]
+        rows = TypeAdapter(list[tuple[str]]).validate_python(
+            object_sequence(
+                conn.execute(
+                    "SELECT payload FROM timeline_items WHERE item_id LIKE ? || ':%'", (name,)
+                ).fetchall()
+            )
+        )
+    return [payload for (payload,) in rows]
 
 
 def not_rerun(writes: HostLocalWrites) -> list[str]:

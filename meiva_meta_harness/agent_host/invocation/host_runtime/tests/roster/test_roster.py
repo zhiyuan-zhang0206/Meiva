@@ -36,13 +36,13 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-from ..capabilities.user.capability import UserLabels
-from ..config import AgentConfig
-from ..interactions.auto_label.service import AutoLabelService
-from ..interactions.user_routing.agent_ref import with_agent_refs
-from ..routes import LocalRoutes
-from ..user_views.agent_label import timeline_sender_lookup
-from .host_fixture import fixed_now, fixture_host, submit_chat
+from ...capabilities.user.capability import UserLabels
+from ...config import AgentConfig
+from ...interactions.auto_label.service import AutoLabelService
+from ...interactions.user_routing.agent_ref import with_agent_refs
+from ...routes import LocalRoutes
+from ...user_views.agent_label import timeline_sender_lookup
+from ..host_fixture import fixed_now, fixture_host, submit_chat
 
 _ROSTER_SIZE = 1000
 _OBJECT = TypeAdapter(dict[str, JsonValue])

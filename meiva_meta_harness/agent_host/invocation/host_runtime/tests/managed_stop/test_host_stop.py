@@ -48,8 +48,8 @@ from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 from ..host_fixture import fixture_host, submit_chat
-from .session_fixture import ScriptedDriver, ScriptedSession, inbound_request
-from .stop_fixture import AT, close_turn, not_rerun, open_turn, stop_notes, waiting_inputs
+from ..managed.session_fixture import ScriptedDriver, ScriptedSession, inbound_request
+from ..managed.stop_fixture import AT, close_turn, not_rerun, open_turn, stop_notes, waiting_inputs
 
 
 async def _nothing() -> None:

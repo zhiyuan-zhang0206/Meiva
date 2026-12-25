@@ -25,9 +25,9 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
-from ..host_local_api import HostLocalAPI, LocalRosterSnapshot, roster_rows
-from ..user_views.chat_view import write_chat_view
-from ..user_views.user_activity import UserActivity, WorkerIdentity
+from ...host_local_api import HostLocalAPI, LocalRosterSnapshot, roster_rows
+from ...user_views.chat_view import write_chat_view
+from ...user_views.user_activity import UserActivity, WorkerIdentity
 
 _PARENT = UUID("0190a000-0000-7000-8000-000000000001")
 _CHILD = UUID("0190a000-0000-7000-8000-000000000002")

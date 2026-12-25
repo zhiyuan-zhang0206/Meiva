@@ -14,6 +14,8 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemStatus,
     TimelineItemV4,
 )
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationReplay,
     ConversationStreams,
@@ -71,7 +73,7 @@ async def test_upsert_and_coalesced_deltas_and_terminal_finalize() -> None:
         raw_delta = await asyncio.wait_for(anext(frames), 1)
         assert b"id:" not in raw_delta
         assert b"event: item_delta\n" in raw_delta
-        delta_data = json.loads(raw_delta.split(b"data: ", 1)[1])
+        delta_data = object_of(json.loads, raw_delta.split(b"data: ", 1)[1])
         assert delta_data == {
             "type": "item_delta",
             "item_id": "m1",
@@ -84,9 +86,12 @@ async def test_upsert_and_coalesced_deltas_and_terminal_finalize() -> None:
         streams.publish_upsert(_AGENT, final)
         raw_final = await asyncio.wait_for(anext(frames), 1)
         assert b"id: 2\nevent: item_upsert\n" in raw_final
-        final_data = json.loads(raw_final.split(b"data: ", 1)[1])
+        final_data = object_of(json.loads, raw_final.split(b"data: ", 1)[1])
+        assert is_object_dict(final_data)
         assert final_data["delta_seq"] is None
-        assert final_data["item"]["status"] == "completed"
+        final_item = final_data["item"]
+        assert is_object_dict(final_item)
+        assert final_item["status"] == "completed"
 
 
 async def test_delta_buffer_cap_emits_truncated_upsert() -> None:
@@ -101,8 +106,11 @@ async def test_delta_buffer_cap_emits_truncated_upsert() -> None:
         streams.publish_delta(_AGENT, "m1", "1", "x" * (MAX_STREAM_BUFFER_BYTES + 10))
         raw = await asyncio.wait_for(anext(frames), 1)
         assert b"event: item_upsert\n" in raw
-        payload = json.loads(raw.split(b"data: ", 1)[1])
-        assert payload["item"]["body_state"] == TimelineBodyState.TRUNCATED.value
+        payload = object_of(json.loads, raw.split(b"data: ", 1)[1])
+        assert is_object_dict(payload)
+        item = payload["item"]
+        assert is_object_dict(item)
+        assert item["body_state"] == TimelineBodyState.TRUNCATED.value
 
 
 async def test_slow_consumer_drops_oldest_delta_and_self_heals() -> None:
