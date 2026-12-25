@@ -20,6 +20,8 @@ from base.api_contracts.harness.arp.events import (
     TurnCompleted,
 )
 from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.acp import PlannerRowCodec
 from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import OutputProjection
@@ -40,15 +42,16 @@ from base.lm.harness.delivery import HarnessInput, TextBlock
 
 
 def _recorded_replies(scenario: str) -> list[str]:
-    rows = [
-        json.loads(line)["row"]
-        for line in (STREAMING / scenario / "record.jsonl").read_text().splitlines()
-    ]
-    return [
-        row["content"].strip()
-        for row in rows
-        if row["type"] == "PLANNER_RESPONSE" and row.get("content")
-    ]
+    replies: list[str] = []
+    for line in (STREAMING / scenario / "record.jsonl").read_text().splitlines():
+        parsed = object_of(json.loads, line)
+        assert is_object_dict(parsed)
+        row = parsed["row"]
+        assert is_object_dict(row)
+        content = row.get("content")
+        if row["type"] == "PLANNER_RESPONSE" and isinstance(content, str) and content:
+            replies.append(content.strip())
+    return replies
 
 
 @pytest.mark.parametrize("scenario", ["text_only", "tool_call"])

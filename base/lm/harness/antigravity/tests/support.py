@@ -7,11 +7,13 @@ import sys
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard
 from uuid import uuid4
 
 from base.api_contracts.harness.arp.events import ArpEvent, ToolResult, UnsolicitedSink
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import OutputProjection
@@ -105,7 +107,7 @@ class Harness:
         async for event in self.session.events():
             self.events.append(event)
 
-    async def wait_for(self, predicate: Callable[[Any], bool]) -> Any:
+    async def wait_for(self, predicate: Callable[[ArpEvent], bool]) -> ArpEvent:
         async with asyncio.timeout(20):
             while True:
                 for event in self.events:
@@ -119,15 +121,24 @@ class Harness:
                     )
                 await asyncio.sleep(0.002)
 
-    async def wait_for_type[T](self, event_type: type[T]) -> T:
-        event: object = await self.wait_for(lambda value: isinstance(value, event_type))
+    async def wait_for_type[T](
+        self, event_type: type[T], predicate: Callable[[T], bool] | None = None
+    ) -> T:
+        event = await self.wait_for(
+            lambda value: isinstance(value, event_type) and (predicate is None or predicate(value))
+        )
         assert isinstance(event, event_type)
         return event
 
-    def frames(self) -> list[dict[str, Any]]:
-        return [json.loads(line) for line in (self.cwd / "frames.jsonl").read_text().splitlines()]
+    def frames(self) -> list[dict[str, object]]:
+        parsed: list[dict[str, object]] = []
+        for line in (self.cwd / "frames.jsonl").read_text().splitlines():
+            row = object_of(json.loads, line)
+            assert is_object_dict(row)
+            parsed.append(row)
+        return parsed
 
-    def prompts(self) -> list[dict[str, Any]]:
+    def prompts(self) -> list[dict[str, object]]:
         return [frame for frame in self.frames() if frame.get("method") == "session/prompt"]
 
     def release(self, name: str = "release") -> None:
@@ -138,7 +149,7 @@ class Harness:
             while not any(frame.get("method") == method for frame in self.frames()):
                 await asyncio.sleep(0.005)
 
-    async def wait_for_prompts(self, count: int) -> list[dict[str, Any]]:
+    async def wait_for_prompts(self, count: int) -> list[dict[str, object]]:
         # The peer appends a frame after the session has written it, so a session event can lead it.
         async with asyncio.timeout(20):
             while len(self.prompts()) < count:
@@ -157,7 +168,7 @@ class Harness:
 
 async def release_timer(harness: Harness) -> ToolResult:
     harness.release("release-tool")
-    return await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+    return await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
 
 
 def make_session(
@@ -360,6 +371,10 @@ class TrajectoryHTTPStub:
                 await writer.wait_closed()
 
 
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
 @asynccontextmanager
 async def trajectory_http_stub(*, truncated: bool = False) -> AsyncGenerator[TrajectoryHTTPStub]:
     stub = TrajectoryHTTPStub(truncated=truncated)
@@ -369,7 +384,10 @@ async def trajectory_http_stub(*, truncated: bool = False) -> AsyncGenerator[Tra
             _ = tasks.create_task(stub.respond(reader, writer))
 
         async with await asyncio.start_server(accept, "127.0.0.1", 0) as server:
-            port = int(server.sockets[0].getsockname()[1])
+            sockname = object_of(server.sockets[0].getsockname)
+            assert _is_object_tuple(sockname)
+            port = sockname[1]
+            assert type(port) is int
             stub.address = f"127.0.0.1:{port}"
             try:
                 yield stub

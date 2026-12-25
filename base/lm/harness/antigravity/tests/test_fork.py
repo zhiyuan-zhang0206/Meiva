@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.config import AntigravityConfig, require_fork_support
 from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.tests.fake_wire import transcript_file
@@ -85,15 +87,19 @@ def test_agy_session_forks_via_acp_session_fork(
         await session.start(fork_from="conv-source")
         try:
             assert session.session_id == "conv-forked"
-            frames = [
-                json.loads(line)
-                for line in (tmp_path / "frames.jsonl").read_text().splitlines()
-                if line.strip()
-            ]
+            frames: list[dict[str, object]] = []
+            for line in (tmp_path / "frames.jsonl").read_text().splitlines():
+                if not line.strip():
+                    continue
+                parsed = object_of(json.loads, line)
+                assert is_object_dict(parsed)
+                frames.append(parsed)
             fork_frames = [f for f in frames if f.get("method") == "session/fork"]
             assert len(fork_frames) == 1
-            assert fork_frames[0]["params"]["sessionId"] == "conv-source"
-            assert fork_frames[0]["params"]["cwd"] == str(tmp_path)
+            params = fork_frames[0]["params"]
+            assert is_object_dict(params)
+            assert params["sessionId"] == "conv-source"
+            assert params["cwd"] == str(tmp_path)
         finally:
             await session.close()
 

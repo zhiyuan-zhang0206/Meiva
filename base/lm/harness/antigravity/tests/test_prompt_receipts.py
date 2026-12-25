@@ -93,9 +93,7 @@ def test_orchestrator_transcript_pairs_tools_across_handoffs(
     assert [call.name for call in calls] == ["exit_plan_mode", "read_file", "enter_plan_mode"]
     assert [result.call_id for result in results] == [call.call_id for call in calls]
     assert [entry.text for entry in entries if isinstance(entry, AgentText)] == ["LANTERN"]
-    assert not any(
-        record["extra"].get("event") == "harness_record_row_unread" for record in loguru_records
-    )
+    assert not loguru_records.extras(event="harness_record_row_unread")
 
 
 @pytest.mark.parametrize("scenario", ["unique", "duplicate", "overlap"])

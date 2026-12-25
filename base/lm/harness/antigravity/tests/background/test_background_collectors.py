@@ -5,7 +5,6 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
 
 from base.api_contracts.harness.arp.events import (
     ToolResult,
@@ -520,19 +519,11 @@ async def test_session_tracks_spawned_subagent_through_callback_without_opening_
             assert active.item_id == "child-conv"
 
             harness.release("return-to-parent")
-            wake = cast(
+            wake = await harness.wait_for_type(
                 TurnStarted,
-                await harness.wait_for(
-                    lambda e: (
-                        isinstance(e, TurnStarted)
-                        and e.origin is TurnOrigin.HARNESS
-                        and e.detail == "child-conv"
-                    )
-                ),
+                lambda e: e.origin is TurnOrigin.HARNESS and e.detail == "child-conv",
             )
-            _ = await harness.wait_for(
-                lambda e: isinstance(e, TurnCompleted) and e.turn_id == wake.turn_id
-            )
+            _ = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
 
             assert not harness.session.background_work().items
             assert opened == []
@@ -547,9 +538,7 @@ async def test_foreground_interrupt_keeps_background_command_and_subagent_alive(
     try:
         session = harness.session
         await session.deliver([HarnessInput.of("hold", "hold")])
-        fg_tool = await harness.wait_for(
-            lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
-        )
+        fg_tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
         session._background.observe_tool(
             ToolUse(fg_tool.turn_id, "bg-cmd", "run_command", {"CommandLine": "long_job.sh"})
         )

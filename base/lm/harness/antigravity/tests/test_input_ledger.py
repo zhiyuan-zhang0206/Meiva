@@ -12,6 +12,7 @@ from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     TurnFaulted,
 )
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.tests.support import sent_request, start
 from base.lm.harness.antigravity.transcript.input_store import (
     load_ledger,
@@ -91,27 +92,23 @@ async def test_steered_input_settles_in_context_during_running_turn_without_lega
     harness = await start(tmp_path)
     try:
         await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
-        first_ack = await harness.wait_for(
-            lambda e: isinstance(e, InputInContext) and e.key == "first"
-        )
+        tool = await harness.wait_for_type(ToolUse)
+        first_ack = await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
         assert first_ack.turn_id == tool.turn_id
 
         await harness.session.deliver([HarnessInput.of("steer-live", "steer")])
-        _ = await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "steer-live")
+        _ = await harness.wait_for_type(InputReceived, lambda e: e.key == "steer-live")
         assert not any(
             isinstance(e, InputInContext) and e.key == "steer-live" for e in harness.events
         )
         assert not any(isinstance(e, TurnCompleted) for e in harness.events)
 
         harness.release()
-        steer_ack = await harness.wait_for(
-            lambda e: isinstance(e, InputInContext) and e.key == "steer-live"
-        )
+        steer_ack = await harness.wait_for_type(InputInContext, lambda e: e.key == "steer-live")
         assert steer_ack.turn_id == tool.turn_id
         ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
         assert set(ledger.bound.values()) == {"first", "steer-live"}
-        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        done = await harness.wait_for_type(TurnCompleted)
         assert done.turn_id == tool.turn_id
     finally:
         await harness.stop()
@@ -125,16 +122,16 @@ async def test_prompt_with_control_chars_stays_bound_when_cli_drops_backspace(
         raw = "rg -in 'alpha|\x08item\x08|beta'"
         clean = "rg -in 'alpha|item|beta'"
         await harness.session.deliver([HarnessInput.of("bs", raw)])
-        in_context = await harness.wait_for(
-            lambda e: isinstance(e, InputInContext) and e.key == "bs"
-        )
+        in_context = await harness.wait_for_type(InputInContext, lambda e: e.key == "bs")
         done = await harness.wait_for_type(TurnCompleted)
 
         assert in_context.key == "bs"
         assert not any(isinstance(e, InputLost) and e.key == "bs" for e in harness.events)
         assert not done.is_error and not done.usage_uncertain
         [prompt] = harness.prompts()
-        assert prompt["params"]["prompt"] == [{"type": "text", "text": clean}]
+        params = prompt["params"]
+        assert is_object_dict(params)
+        assert params["prompt"] == [{"type": "text", "text": clean}]
         ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
         assert [(s.key, s.text_sha256, s.image_count) for s in ledger.sent] == [
             ("bs", text_sha256(clean), 0)

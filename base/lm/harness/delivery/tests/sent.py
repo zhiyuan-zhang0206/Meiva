@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Protocol
 
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -22,8 +22,26 @@ from base.lm.harness.delivery import HarnessInput, ImageBlock
 _keys = itertools.count(1)
 
 
+class _Session(Protocol):
+    @property
+    def active_turn_id(self) -> str | None: ...
+
+    @property
+    def active_provider_turn_id(self) -> str | None: ...
+
+    async def deliver(self, inputs: Sequence[HarnessInput]) -> None: ...
+
+
+class _Harness(Protocol):
+    @property
+    def events(self) -> Sequence[ArpEvent]: ...
+
+    @property
+    def session(self) -> _Session: ...
+
+
 class Sent:
-    def __init__(self, harness: Any, key: str) -> None:
+    def __init__(self, harness: _Harness, key: str) -> None:
         self.harness = harness
         self.key = key
         self.delivery: asyncio.Task[None] | None = None
@@ -82,7 +100,7 @@ class Sent:
 
 
 async def send(
-    harness: Any, text: str, *, key: str | None = None, images: tuple[ImageBlock, ...] = ()
+    harness: _Harness, text: str, *, key: str | None = None, images: tuple[ImageBlock, ...] = ()
 ) -> Sent:
     key = key or f"input-{next(_keys)}"
     await harness.session.deliver([HarnessInput.of(key=key, text=text, images=images)])
@@ -94,7 +112,7 @@ async def send(
 # For a test that holds the CLI's answer back on purpose: `deliver` does not return until the CLI has answered the
 # start of a turn, so the delivery runs as a task and the test keeps control while it waits.
 # meiva:link base/lm/harness/docs/delivery.md
-def send_nowait(harness: Any, text: str, *, key: str | None = None) -> Sent:
+def send_nowait(harness: _Harness, text: str, *, key: str | None = None) -> Sent:
     key = key or f"input-{next(_keys)}"
     sent = Sent(harness, key)
     sent.delivery = asyncio.create_task(

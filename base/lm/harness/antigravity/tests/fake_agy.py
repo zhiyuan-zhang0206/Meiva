@@ -8,9 +8,9 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
@@ -714,13 +714,29 @@ def regular_prompt(transcript: Path, request: int, command: str) -> None:
         plain_prompt(transcript, request, command)
 
 
-def prompt_text(data: dict[str, Any]) -> str:
-    return "".join(b["text"] for b in data["params"]["prompt"] if b["type"] == "text")
+def _prompt_blocks(data: Mapping[str, object]) -> list[dict[str, object]]:
+    params = data["params"]
+    assert is_object_dict(params)
+    prompt = params["prompt"]
+    assert is_object_list(prompt)
+    blocks: list[dict[str, object]] = []
+    for block in prompt:
+        assert is_object_dict(block)
+        blocks.append(block)
+    return blocks
 
 
-def prompt_media(data: dict[str, Any]) -> list[dict[str, object]]:
+def prompt_text(data: Mapping[str, object]) -> str:
+    return "".join(
+        block["text"]
+        for block in _prompt_blocks(data)
+        if block["type"] == "text" and isinstance(block["text"], str)
+    )
+
+
+def prompt_media(data: Mapping[str, object]) -> list[dict[str, object]]:
     media: list[dict[str, object]] = []
-    for block in data["params"]["prompt"]:
+    for block in _prompt_blocks(data):
         kind = block.get("type")
         if kind in ("image", "audio"):
             media.append({"mime_type": block.get("mimeType", ""), "uri": ""})
@@ -731,12 +747,18 @@ def prompt_media(data: dict[str, Any]) -> list[dict[str, object]]:
     return media
 
 
+def _request_id(data: Mapping[str, object]) -> int:
+    request = data["id"]
+    assert type(request) is int
+    return request
+
+
 def handle_prompt(
     transcript: Path,
-    data: dict[str, Any],
+    data: Mapping[str, object],
     original: int | None,
 ) -> tuple[int | None, int | None]:
-    request = data["id"]
+    request = _request_id(data)
     text = command = prompt_text(data)
     if "--test-force-reactive" in sys.argv:
         command = "reactive"
@@ -745,13 +767,11 @@ def handle_prompt(
     if command == "steer":
         assert original is not None
         result(original)
-        original = None
         complete_steer(transcript, request)
+        return None, None
     # agy may omit live user_message_chunk. Emit an echo on selected paths to exercise both.
     if command in {"hold", "reactive", "background", "permission", "overlap-first"}:
         update("user_message_chunk", content={"type": "text", "text": text})
-    if command == "steer":
-        return original, None
     if command in {"hold", "reactive", "hold-no-stdin"}:
         hold_prompt(transcript, command, request)
         return request, None
@@ -794,7 +814,8 @@ def handle_prompt(
 
 def raw_peer(*, version: str, large_frames: bool) -> None:
     for _ in range(3 if large_frames else 1):
-        request = json.loads(input())
+        request = object_of(json.loads, input())
+        assert is_object_dict(request)
         frame(
             {
                 "id": request["id"],
@@ -863,42 +884,70 @@ def set_model_reply(request: object, model: str) -> dict[str, object]:
     return {"id": request, "result": {}}
 
 
+def _handle_set_model(data: Mapping[str, object], request: object) -> None:
+    params = data["params"]
+    assert is_object_dict(params)
+    model_id = params["modelId"]
+    assert isinstance(model_id, str)
+    frame(set_model_reply(request, model_id))
+
+
+def _handle_permission_reply(data: Mapping[str, object], permission_prompt: int | None) -> None:
+    assert permission_prompt is not None
+    response = data["result"]
+    assert is_object_dict(response)
+    assert response["outcome"] == {"outcome": "selected", "optionId": "deny"}
+    update("tool_call_update", toolCallId="denied", status="failed")
+    result(permission_prompt)
+
+
+def _dispatch_frame(
+    data: Mapping[str, object],
+    transcript: Path,
+    original: int | None,
+    permission_prompt: int | None,
+) -> tuple[Path, int | None, int | None]:
+    method = data.get("method")
+    request = data.get("id")
+    if method == "initialize":
+        frame({"id": request, "result": initialize_result()})
+    elif method in ("session/new", "session/load"):
+        assert isinstance(method, str)
+        setup_session(method, _request_id(data))
+    elif method == "session/fork":
+        forked = fork_session(data, _request_id(data))
+        if forked is not None:
+            transcript = forked
+    elif method == "session/set_model":
+        _handle_set_model(data, request)
+    elif method == "session/cancel":
+        original = cancel_or_exit(transcript, original)
+    elif method == "session/prompt":
+        original, permission_prompt = handle_prompt(transcript, data, original)
+    elif request == "collision-receipt":
+        Path("collision-receipt-read").touch()
+    elif request in ("unresolved-stop", "foreground-stop"):
+        Path(f"{request}-read").touch()
+    elif request == "permission-1":
+        _handle_permission_reply(data, permission_prompt)
+    return transcript, original, permission_prompt
+
+
 def main() -> None:
     home = Path(os.environ["HOME"])
     transcript = transcript_file(home, SID)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     peer = ThreadingHTTPServer(("127.0.0.1", 0), LocalRPC)
     threading.Thread(target=peer.serve_forever, daemon=True).start()
-    original = None
-    permission_prompt = None
+    original: int | None = None
+    permission_prompt: int | None = None
     for line in sys.stdin:
-        data = json.loads(line)
+        data = object_of(json.loads, line)
+        assert is_object_dict(data)
         record(Path("frames.jsonl"), data)
-        method = data.get("method")
-        request = data.get("id")
-        if method == "initialize":
-            frame({"id": request, "result": initialize_result()})
-        elif method in ("session/new", "session/load"):
-            setup_session(method, request)
-        elif method == "session/fork":
-            forked = fork_session(data, request)
-            if forked is not None:
-                transcript = forked
-        elif method == "session/set_model":
-            frame(set_model_reply(request, data["params"]["modelId"]))
-        elif method == "session/cancel":
-            original = cancel_or_exit(transcript, original)
-        elif method == "session/prompt":
-            original, permission_prompt = handle_prompt(transcript, data, original)
-        elif request == "collision-receipt":
-            Path("collision-receipt-read").touch()
-        elif request in ("unresolved-stop", "foreground-stop"):
-            Path(f"{request}-read").touch()
-        elif request == "permission-1":
-            assert permission_prompt is not None
-            assert data["result"]["outcome"] == {"outcome": "selected", "optionId": "deny"}
-            update("tool_call_update", toolCallId="denied", status="failed")
-            result(permission_prompt)
+        transcript, original, permission_prompt = _dispatch_frame(
+            data, transcript, original, permission_prompt
+        )
 
 
 if __name__ == "__main__":

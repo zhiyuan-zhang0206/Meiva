@@ -28,6 +28,8 @@ from base.api_contracts.harness.arp.events import (
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.antigravity.config import (
@@ -57,7 +59,7 @@ from base.lm.harness.session.failure import HarnessConfigurationError
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 
-FAKE_CLI = Path(__file__).with_name("fake_agy.py")
+FAKE_CLI = Path(__file__).resolve().parent.parent / "fake_agy.py"
 
 
 def _transport(
@@ -148,10 +150,22 @@ async def test_open_session_with_mcp_scopes_uses_default_lazy_loading(tmp_path: 
         assert await transport.open_session(resume=None) == "conv-acp"
     finally:
         await transport.close()
-    frames = [json.loads(line) for line in (tmp_path / "frames.jsonl").read_text().splitlines()]
+    frames: list[dict[str, object]] = []
+    for line in (tmp_path / "frames.jsonl").read_text().splitlines():
+        parsed = object_of(json.loads, line)
+        assert is_object_dict(parsed)
+        frames.append(parsed)
     [open_frame] = [frame for frame in frames if frame.get("method") == "session/new"]
-    assert [entry["name"] for entry in open_frame["params"]["mcpServers"]] == ["chrome"]
-    assert "_meta" not in open_frame["params"]
+    params = open_frame["params"]
+    assert is_object_dict(params)
+    servers = params["mcpServers"]
+    assert is_object_list(servers)
+    names: list[object] = []
+    for entry in servers:
+        assert is_object_dict(entry)
+        names.append(entry["name"])
+    assert names == ["chrome"]
+    assert "_meta" not in params
 
 
 async def test_cli_that_cannot_start_acp_reports_version_exit_and_stderr(
@@ -261,7 +275,8 @@ async def test_acp_child_receives_closed_cli_environment(
         for message in loguru_records.messages()
         if message.startswith("antigravity stderr: {")
     ]
-    observed = json.loads(line)
+    observed = object_of(json.loads, line)
+    assert is_object_dict(observed)
     assert observed["HOME"] == str(home)
     assert observed["HTTPS_PROXY"] == proxy
     assert "GEMINI_API_KEY" not in observed
@@ -351,14 +366,10 @@ async def test_native_task_reply_is_a_harness_turn_without_inbound(
     harness = await start(tmp_path, unsolicited=sink.append, extra_args=extra_args)
     try:
         await harness.session.deliver([HarnessInput.of("foreground", command)])
-        foreground = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        foreground = await harness.wait_for_type(TurnCompleted)
         harness.release()
-        begun = await harness.wait_for(
-            lambda e: isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS
-        )
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == begun.turn_id
-        )
+        begun = await harness.wait_for_type(TurnStarted, lambda e: e.origin is TurnOrigin.HARNESS)
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == begun.turn_id)
         assert done.turn_id != foreground.turn_id and begun.keys == ()
         assert begun.cause is cause
         assert done.text == f"{prefix}\nTIMER_PURPLE"
@@ -380,7 +391,7 @@ async def test_load_discards_replay_and_sets_model_and_effort_before_prompt(tmp_
     )
     try:
         await harness.session.deliver([HarnessInput.of("new", "resumed")])
-        completed = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        completed = await harness.wait_for_type(TurnCompleted)
         assert completed.text == "MEIVA_DISPLAY_TO_USER\nFresh reply"
         assert completed.usage == Usage(250, 3, 0, 30) and not completed.usage_uncertain
         assert [e.text for e in harness.events if isinstance(e, AssistantText)] == [completed.text]
@@ -418,16 +429,16 @@ async def test_subagent_completion_overlaps_a_prompt_without_using_its_usage(
         await harness.session.deliver([HarnessInput.of("seed", "child-seed")])
         seed = await harness.wait_for_type(TurnCompleted)
         await harness.session.deliver([HarnessInput.of("overlap", command)])
-        foreground = await harness.wait_for(
-            lambda event: isinstance(event, TurnCompleted) and event.text == "FOREGROUND"
+        foreground = await harness.wait_for_type(
+            TurnCompleted, lambda event: event.text == "FOREGROUND"
         )
         if command == "child-deferred":
             harness.release()
-        native = await harness.wait_for(
-            lambda event: isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS
+        native = await harness.wait_for_type(
+            TurnStarted, lambda event: event.origin is TurnOrigin.HARNESS
         )
-        child = await harness.wait_for(
-            lambda event: isinstance(event, TurnCompleted) and event.turn_id == native.turn_id
+        child = await harness.wait_for_type(
+            TurnCompleted, lambda event: event.turn_id == native.turn_id
         )
         assert child.text == "CHILD CALLBACK" and child.usage == Usage(267, 3, 0, 30)
         assert foreground.usage == usage
@@ -486,8 +497,8 @@ async def test_resumed_cancel_keeps_proven_partial_text_and_usage(tmp_path: Path
         assert done.text == "VISIBLE PARTIAL" and done.usage == Usage(80, 6, 0, 60)
         pid = harness.session.cli_pid
         await harness.session.deliver([HarnessInput.of("next", "after-cancel")])
-        again = await harness.wait_for(
-            lambda event: isinstance(event, TurnCompleted) and event.turn_id != done.turn_id
+        again = await harness.wait_for_type(
+            TurnCompleted, lambda event: event.turn_id != done.turn_id
         )
         assert again.text == "OK" and harness.session.cli_pid == pid
         assert sink == []
@@ -578,18 +589,15 @@ async def _assert_reused_prompt(
         "foreground-preamble": "foreground-preamble",
     }.get(native_timing, "next")
     await harness.session.deliver([HarnessInput.of("second", followup)])
-    second = await harness.wait_for(
-        lambda event: (
-            isinstance(event, TurnStarted)
-            and event.origin is TurnOrigin.INPUT
-            and event.turn_id != first_turn_id
-        )
+    second = await harness.wait_for_type(
+        TurnStarted,
+        lambda event: event.origin is TurnOrigin.INPUT and event.turn_id != first_turn_id,
     )
     if native_timing.startswith("delayed-planner"):
         await harness.wait_for_marker("collision-receipt-read")
         harness.release("release-foreground")
-    again = await harness.wait_for(
-        lambda event: isinstance(event, TurnCompleted) and event.turn_id == second.turn_id
+    again = await harness.wait_for_type(
+        TurnCompleted, lambda event: event.turn_id == second.turn_id
     )
     expected = ["Working", "OK"] if native_timing == "foreground-preamble" else ["OK"]
     assert again.text == "\n".join(expected)
@@ -639,8 +647,8 @@ async def test_undrained_native_echo_preserves_followup(
         harness.release("delay-native-frame")
         harness.release("release-native")
         await harness.wait_for_marker("native-written")
-        native = await harness.wait_for(
-            lambda event: isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS
+        native = await harness.wait_for_type(
+            TurnStarted, lambda event: event.origin is TurnOrigin.HARNESS
         )
         pid, generation = harness.session.cli_pid, harness.session.generation
         followup = "same-text-without-planner" if case == "text" else "same-tool"
@@ -655,11 +663,9 @@ async def test_undrained_native_echo_preserves_followup(
                 timers.advance(2)
             else:
                 harness.release("write-foreground")
-        done = await harness.wait_for(
-            lambda event: (
-                isinstance(event, TurnCompleted)
-                and event.turn_id not in {first.turn_id, native.turn_id}
-            )
+        done = await harness.wait_for_type(
+            TurnCompleted,
+            lambda event: event.turn_id not in {first.turn_id, native.turn_id},
         )
         assert harness.session.cli_pid != pid and done.generation > generation
         assert sum(f.get("method") == "session/load" for f in harness.frames()) == 2
@@ -699,9 +705,7 @@ async def test_fenced_reload_projects_first_prompt(
         await _assert_native_reply(harness, with_tool=False)
         generation, pid = harness.session.generation, harness.session.cli_pid
         await harness.session.deliver([HarnessInput.of("second", command)])
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.generation > generation
-        )
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.generation > generation)
         assert harness.session.cli_pid != pid
         assert done.text == text and done.usage == usage and not done.usage_uncertain
         assert _assistant_texts(harness, done.turn_id) == ([text] if text else [])
@@ -719,16 +723,11 @@ async def test_early_native_output_survives_idle_snapshot(tmp_path: Path, case: 
         harness.release("send-early-idle")
         await harness.wait_for_marker("collision-receipt-read")
         harness.release("finish-early-idle")
-        native = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.text == "NATIVE RESPONSE"
-        )
+        native = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "NATIVE RESPONSE")
         await harness.session.deliver([HarnessInput.of("second", "next")])
-        second = await harness.wait_for(
-            lambda e: (
-                isinstance(e, TurnCompleted)
-                and e.text == "OK"
-                and e.turn_id not in {first.turn_id, native.turn_id}
-            )
+        second = await harness.wait_for_type(
+            TurnCompleted,
+            lambda e: e.text == "OK" and e.turn_id not in {first.turn_id, native.turn_id},
         )
         needs_fence = case != "recorded"
         assert (harness.session.cli_pid != pid) is needs_fence
@@ -857,14 +856,14 @@ async def test_pending_completed_child_survives_generation_fence(tmp_path: Path)
 
 
 async def _assert_native_reply(harness: Harness, *, with_tool: bool) -> None:
-    native = await harness.wait_for(
-        lambda event: isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS
+    native = await harness.wait_for_type(
+        TurnStarted, lambda event: event.origin is TurnOrigin.HARNESS
     )
     assert native.cause is HarnessCause.BACKGROUND_TASK
     assert _assistant_texts(harness, native.turn_id) == ["LATE NATIVE REPLY"]
     if with_tool:
-        completed = await harness.wait_for(
-            lambda event: isinstance(event, TurnCompleted) and event.turn_id == native.turn_id
+        completed = await harness.wait_for_type(
+            TurnCompleted, lambda event: event.turn_id == native.turn_id
         )
         assert completed.steps == (Usage(155, 3, 0, 30), Usage(267, 3, 0, 30))
         assert completed.num_turns == 2 and completed.usage == Usage(422, 6, 0, 60)
@@ -970,8 +969,8 @@ async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order:
         assert first.text == "" and first.usage_uncertain
         pid = harness.session.cli_pid
         await harness.session.deliver([HarnessInput.of("second", f"usage-tie-{order}")])
-        second = await harness.wait_for(
-            lambda event: isinstance(event, TurnCompleted) and event.turn_id != first.turn_id
+        second = await harness.wait_for_type(
+            TurnCompleted, lambda event: event.turn_id != first.turn_id
         )
         assert second.text == "" and second.usage_uncertain
         assert second.stop_reason == "end_turn" and not second.is_error
