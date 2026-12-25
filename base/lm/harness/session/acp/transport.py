@@ -328,13 +328,17 @@ class AcpTransport:
         return self._request_id
 
     def prompt(
-        self, request_id: int, blocks: list[dict[str, str]], *, before_write: Callable[[], None]
+        self,
+        request_id: int,
+        blocks: Sequence[Mapping[str, object]],
+        *,
+        before_write: Callable[[], None],
     ) -> None:
         self._write(
             {
                 "id": request_id,
                 "method": "session/prompt",
-                "params": {"sessionId": self._conversation_id, "prompt": blocks},
+                "params": {"sessionId": self._conversation_id, "prompt": list(blocks)},
             },
             before_write=before_write,
         )

@@ -23,6 +23,41 @@ from base.api_contracts.harness.version import ARP_CONFIG, Nonempty
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_INPUT_IMAGE_BYTES = 15 * 1024 * 1024
 IMAGE_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+AUDIO_MIME_TYPES = frozenset(
+    {
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/wav",
+        "audio/ogg",
+        "audio/flac",
+        "audio/aac",
+        "audio/opus",
+        "audio/mp4",
+        "audio/x-m4a",
+        "audio/webm",
+    }
+)
+VIDEO_MIME_TYPES = frozenset({"video/mp4", "video/webm", "video/quicktime"})
+FILE_MIME_TYPES = frozenset({"application/pdf"})
+
+
+def _validate_media_payload(
+    label: str,
+    mime_type: str,
+    allowed_mimes: frozenset[str],
+    data_base64: str,
+    uri: str | None = None,
+) -> None:
+    if mime_type not in allowed_mimes:
+        raise ValueError(f"unsupported {label} type {mime_type!r}")
+    if uri is not None and not uri.strip():
+        raise ValueError(f"{label} uri cannot be blank")
+    try:
+        decoded = base64.b64decode(data_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(f"{label} data is not valid base64") from exc
+    if not decoded:
+        raise ValueError(f"{label} data is empty")
 
 
 @with_config(ARP_CONFIG)
@@ -33,14 +68,47 @@ class ImageBlock:
     type: Literal["image"] = field(default="image", kw_only=True)
 
     def __post_init__(self) -> None:
-        if self.mime_type not in IMAGE_MIME_TYPES:
-            raise ValueError(f"unsupported image type {self.mime_type!r}")
-        try:
-            decoded = base64.b64decode(self.data_base64, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise ValueError("image data is not valid base64") from exc
-        if not decoded:
-            raise ValueError("image data is empty")
+        _validate_media_payload("image", self.mime_type, IMAGE_MIME_TYPES, self.data_base64)
+
+
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
+class AudioBlock:
+    mime_type: str
+    data_base64: str
+    uri: str | None = field(default=None, kw_only=True)
+    type: Literal["audio"] = field(default="audio", kw_only=True)
+
+    def __post_init__(self) -> None:
+        _validate_media_payload(
+            "audio", self.mime_type, AUDIO_MIME_TYPES, self.data_base64, self.uri
+        )
+
+
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
+class VideoBlock:
+    mime_type: str
+    data_base64: str
+    uri: str | None = field(default=None, kw_only=True)
+    type: Literal["video"] = field(default="video", kw_only=True)
+
+    def __post_init__(self) -> None:
+        _validate_media_payload(
+            "video", self.mime_type, VIDEO_MIME_TYPES, self.data_base64, self.uri
+        )
+
+
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
+class FileBlock:
+    mime_type: str
+    data_base64: str
+    uri: str | None = field(default=None, kw_only=True)
+    type: Literal["file"] = field(default="file", kw_only=True)
+
+    def __post_init__(self) -> None:
+        _validate_media_payload("file", self.mime_type, FILE_MIME_TYPES, self.data_base64, self.uri)
 
 
 @with_config(ARP_CONFIG)
@@ -54,14 +122,14 @@ class TextBlock:
             raise ValueError("a text block needs text")
 
 
-InputBlock = TextBlock | ImageBlock
+InputBlock = TextBlock | ImageBlock | AudioBlock | VideoBlock | FileBlock
 
 
 # meiva:note
-# What one input holds is an ordered sequence of blocks, text and images: a wake's messages each
-# become a text block with the images that belong to the message right behind it. Each adapter
-# sends the ordered blocks through its native protocol. Meiva Harness renders inbox messages itself, so
-# its input carries them as `prompt` and the blocks hold only what MMH says in front of them.
+# What one input holds is an ordered sequence of blocks, text and inline media: a wake's messages
+# each become a text block with the attachments that belong to the message right behind it. Each
+# adapter sends the ordered blocks through its native protocol. Meiva Harness renders inbox messages
+# itself, so its input carries them as `prompt` and the blocks hold only what MMH says in front of them.
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class HarnessInput:
@@ -75,7 +143,7 @@ class HarnessInput:
         if not self.key.strip():
             raise ValueError("an input needs a key")
         if self.prompt is None and not self.blocks:
-            raise ValueError("an input needs text or an image")
+            raise ValueError("an input needs text or an attachment")
         if self.accepted_input_watermark < 0:
             raise ValueError("an input watermark cannot be negative")
 

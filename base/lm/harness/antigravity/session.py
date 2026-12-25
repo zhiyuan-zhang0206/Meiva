@@ -394,7 +394,10 @@ class AgySession(SessionOperations):
         )
         if self._projection is not None:
             self._projection.keys.append(entry.key)
-        blocks = prompt_blocks(transport.prompt_input(entry))
+        blocks = prompt_blocks(
+            transport.prompt_input(entry),
+            capabilities=transport.prompt_capabilities,
+        )
 
         def writing() -> None:
             log_prompt(self._home, self._session_id, entry.key, blocks)

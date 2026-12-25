@@ -12,7 +12,7 @@ from base.lm.harness.codex.requests import (
     open_thread_request,
     turn_start_request,
 )
-from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.delivery import AudioBlock, FileBlock, HarnessInput, VideoBlock
 from base.lm.harness.session.mcp_server import StdioMcpServer
 
 
@@ -171,3 +171,16 @@ def test_service_tier_is_passed_only_when_non_empty() -> None:
         "thread-1", HarnessInput.of("k-2", "run"), service_tier="  "
     )
     assert "serviceTier" not in unset_turn_params
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        AudioBlock("audio/wav", "YQ=="),
+        VideoBlock("video/mp4", "YQ=="),
+        FileBlock("application/pdf", "YQ=="),
+    ],
+)
+def test_codex_rejects_non_image_media_blocks(block: AudioBlock | VideoBlock | FileBlock) -> None:
+    with pytest.raises(TypeError, match="Codex does not support"):
+        _ = turn_start_request("thread-1", HarnessInput("k-media", (block,)))

@@ -9,10 +9,13 @@ from base.api_contracts.harness.arp.events import (
     InputReceived,
 )
 from base.lm.harness.delivery import (
+    AudioBlock,
     DeliveryLedger,
+    FileBlock,
     HarnessInput,
     ImageBlock,
     InputPhase,
+    VideoBlock,
     validated_batch,
 )
 
@@ -71,12 +74,27 @@ def test_a_turn_ends_once_and_a_new_generation_forgets_open_turns() -> None:
 def test_inputs_are_validated_at_the_boundary() -> None:
     with pytest.raises(ValueError, match="key"):
         _ = HarnessInput.of("", "x")
-    with pytest.raises(ValueError, match="text or an image"):
+    with pytest.raises(ValueError, match="text or an attachment"):
         _ = HarnessInput.of("k", " ")
     with pytest.raises(ValueError, match="base64"):
         _ = ImageBlock("image/png", "***")
     with pytest.raises(ValueError, match="unsupported"):
         _ = ImageBlock("image/svg+xml", "aGk=")
+    with pytest.raises(ValueError, match="unsupported"):
+        _ = AudioBlock("text/plain", "aGk=")
+    with pytest.raises(ValueError, match="unsupported"):
+        _ = VideoBlock("video/x-msvideo", "aGk=")
+    with pytest.raises(ValueError, match="unsupported"):
+        _ = FileBlock("text/plain", "aGk=")
+    with pytest.raises(ValueError, match="base64"):
+        _ = AudioBlock("audio/wav", "***")
+    with pytest.raises(ValueError, match="empty"):
+        _ = FileBlock("application/pdf", "")
+    with pytest.raises(ValueError, match="uri cannot be blank"):
+        _ = VideoBlock("video/mp4", "aGk=", uri="   ")
+    audio_only = HarnessInput("a", (AudioBlock("audio/wav", "aGk="),))
+    assert audio_only.text == "" and audio_only.images == ()
+    assert len(audio_only.blocks) == 1
     with pytest.raises(ValueError, match="unique"):
         _ = validated_batch([HarnessInput.of("k", "a"), HarnessInput.of("k", "b")])
     with pytest.raises(ValueError, match="at least one"):

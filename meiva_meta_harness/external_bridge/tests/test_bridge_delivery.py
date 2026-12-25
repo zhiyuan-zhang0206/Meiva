@@ -810,3 +810,50 @@ def test_antigravity_record_projects_authoritative_work_item_timing(tmp_path: Pa
         ("reasoning", "2026-12-21T18:00:50+00:00", None),
         ("assistant_message", None, None),
     ]
+
+
+def test_antigravity_user_input_projects_non_image_media_without_duplicating_names(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    rows: list[dict[str, object]] = [
+        input_row(
+            1,
+            "",
+            created_at="2026-12-21T08:30:51Z",
+            media=[
+                {"mime_type": "audio/wav", "uri": "/ws/voice.wav"},
+                {"mime_type": "video/mp4", "uri": "/ws/clip.mp4"},
+                {"mime_type": "application/pdf", "uri": ""},
+            ],
+        ),
+        input_row(
+            2,
+            "Review uploads/id/report.pdf",
+            created_at="2026-12-21T08:31:00Z",
+            media=[{"mime_type": "application/pdf", "uri": "/ws/uploads/id/report.pdf"}],
+        ),
+        {
+            "step_index": 3,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T08:31:01Z",
+            "content": "Done.",
+            "tool_calls": [],
+        },
+    ]
+    _ = record.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    payloads = read_record(AntigravityRecord(record, session_id=_BINDING.native_session_id))
+    first, second = (
+        p.item
+        for p in payloads
+        if isinstance(p, BridgeProjection) and p.item.kind == "user_message"
+    )
+    assert first.images is None and first.image_dimensions is None
+    assert first.payload == (
+        "[Attached media: voice.wav (audio/wav)]\n"
+        "[Attached media: clip.mp4 (video/mp4)]\n"
+        "[Attached media: application/pdf]"
+    )
+    assert second.payload == "Review uploads/id/report.pdf"
+    assert second.images is None

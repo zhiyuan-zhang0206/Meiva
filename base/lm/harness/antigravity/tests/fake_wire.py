@@ -24,10 +24,21 @@ def agy_version() -> str:
 
 
 def initialize_result() -> dict[str, Any]:
+    agent_capabilities: dict[str, Any] = {}
+    if "--test-multimodal" in sys.argv:
+        agent_capabilities["promptCapabilities"] = {
+            "image": True,
+            "audio": True,
+            "embeddedContext": True,
+        }
+    for argument in sys.argv[1:]:
+        if argument.startswith("--test-prompt-caps="):
+            raw = argument.split("=", 1)[1]
+            agent_capabilities["promptCapabilities"] = json.loads(raw)
     return {
         "protocolVersion": 1,
         "agentInfo": {"version": agy_version()},
-        "agentCapabilities": {},
+        "agentCapabilities": agent_capabilities,
     }
 
 
@@ -209,15 +220,21 @@ def native_input_receipt(text: str) -> str:
     return text
 
 
-def record_user_input(transcript: Path, text: str, *, written: bool) -> None:
+def record_user_input(
+    transcript: Path,
+    text: str,
+    *,
+    written: bool,
+    media: list[dict[str, object]] | None = None,
+) -> None:
     if written:
         # Match agy CLI behavior: observed stripping U+0008 backspace when recording USER_INPUT.
         recorded = text.replace("\x08", "")
-        record(
-            transcript,
-            {
-                "type": "USER_INPUT",
-                "status": "DONE",
-                "content": f"<USER_REQUEST>\n{native_input_receipt(recorded)}\n</USER_REQUEST>",
-            },
-        )
+        row: dict[str, object] = {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "content": f"<USER_REQUEST>\n{native_input_receipt(recorded)}\n</USER_REQUEST>",
+        }
+        if media:
+            row["media"] = media
+        record(transcript, row)

@@ -5,22 +5,33 @@
 from __future__ import annotations
 
 from base.api_contracts.harness.arp.commands import (
+    AUDIO_MIME_TYPES,
+    FILE_MIME_TYPES,
     IMAGE_MIME_TYPES,
     MAX_IMAGE_BYTES,
     MAX_INPUT_IMAGE_BYTES,
+    VIDEO_MIME_TYPES,
+    AudioBlock,
+    FileBlock,
     HarnessInput,
     ImageBlock,
     InputBlock,
     TextBlock,
+    VideoBlock,
 )
 from base.lm.harness.delivery.inputs import InputPreparation, validated_batch
 from base.lm.harness.delivery.ledger import DeliveryLedger, InputPhase, LedgerStep
 
 __all__ = [
+    "AUDIO_MIME_TYPES",
+    "FILE_MIME_TYPES",
     "IMAGE_MIME_TYPES",
     "MAX_IMAGE_BYTES",
     "MAX_INPUT_IMAGE_BYTES",
+    "VIDEO_MIME_TYPES",
+    "AudioBlock",
     "DeliveryLedger",
+    "FileBlock",
     "HarnessInput",
     "ImageBlock",
     "InputBlock",
@@ -28,5 +39,6 @@ __all__ = [
     "InputPreparation",
     "LedgerStep",
     "TextBlock",
+    "VideoBlock",
     "validated_batch",
 ]

@@ -35,7 +35,15 @@ from base.api_contracts.harness.arp.events import (
     Usage,
     is_droppable,
 )
-from base.lm.harness.delivery import HarnessInput, ImageBlock, InputBlock, TextBlock
+from base.lm.harness.delivery import (
+    AudioBlock,
+    FileBlock,
+    HarnessInput,
+    ImageBlock,
+    InputBlock,
+    TextBlock,
+    VideoBlock,
+)
 from base.lm.harness.engine import HarnessTurn
 from base.lm.harness.faults import (
     sanitize_error_text,
@@ -52,12 +60,14 @@ from base.lm.harness.session.failure import (
 __all__ = [
     "ArpEvent",
     "AssistantText",
+    "AudioBlock",
     "BackgroundItem",
     "BackgroundKind",
     "BackgroundWork",
     "CompactWhileRunningError",
     "ContextCompacted",
     "ContextUsage",
+    "FileBlock",
     "FileSessionRegistry",
     "HarnessCause",
     "HarnessCompactError",
@@ -97,6 +107,7 @@ __all__ = [
     "UnsolicitedOutput",
     "UnsolicitedSink",
     "Usage",
+    "VideoBlock",
     "is_droppable",
     "sanitize_error_text",
 ]

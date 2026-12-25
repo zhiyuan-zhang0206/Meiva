@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.arp.events import InputLost, InputRejected
-from base.lm.harness.antigravity.acp import prompt_blocks
+from base.host.boundary.json_values import is_object_dict
+from base.lm.harness.antigravity.acp import (
+    MAX_ACP_MEDIA_BYTES,
+    PromptCapabilities,
+    prompt_blocks,
+)
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     BoundInput,
@@ -20,6 +25,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path_for,
     load_ledger,
     prompt_image_count,
+    prompt_media_count,
     prompt_text_sha256,
     received_keys,
     record_bound_inputs,
@@ -30,7 +36,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     unbound_inputs,
     verified_context_keys,
 )
-from base.lm.harness.delivery import ImageBlock, TextBlock
+from base.lm.harness.delivery import AudioBlock, FileBlock, ImageBlock, TextBlock, VideoBlock
 from base.lm.harness.session.transcript.record_file import RecordFile
 
 
@@ -240,3 +246,107 @@ def test_verified_context_keys_requires_done_user_input_and_llm_entry_evidence()
             u_done_output,
         ]
         assert verified_context_keys(rows, ["k-pending", "k-alone", "k-output"]) == ("k-alone",)
+
+
+def test_multimodal_prompt_blocks_encode_image_audio_video_and_pdf() -> None:
+    audio = AudioBlock("audio/wav", "YQ==")
+    video = VideoBlock("video/mp4", "Yg==", uri="file:///ws/clip.mp4")
+    pdf = FileBlock("application/pdf", "Yw==")
+    full = PromptCapabilities.from_initialize(
+        {
+            "agentCapabilities": {
+                "promptCapabilities": {"image": True, "audio": True, "embeddedContext": True}
+            }
+        }
+    )
+    encoded = prompt_blocks(
+        [TextBlock("hi"), ImageBlock("image/png", "ZA=="), audio, video, pdf],
+        capabilities=full,
+    )
+    assert encoded[:4] == [
+        {"type": "text", "text": "hi"},
+        {"type": "image", "mimeType": "image/png", "data": "ZA=="},
+        {"type": "audio", "mimeType": "audio/wav", "data": "YQ=="},
+        {
+            "type": "resource",
+            "resource": {"uri": "file:///ws/clip.mp4", "mimeType": "video/mp4", "blob": "Yg=="},
+        },
+    ]
+    resource = encoded[4].get("resource")
+    assert encoded[4]["type"] == "resource" and is_object_dict(resource)
+    pdf_uri = resource["uri"]
+    assert resource["mimeType"] == "application/pdf" and resource["blob"] == "Yw=="
+    assert isinstance(pdf_uri, str) and pdf_uri.startswith("urn:meiva:media:")
+    assert prompt_image_count(encoded) == 1 and prompt_media_count(encoded) == 4
+    assert prompt_text_sha256(encoded) == text_sha256("hi")
+
+    embedded_only = PromptCapabilities(image=True, audio=False, embedded_context=True)
+    audio_resource = prompt_blocks([audio], capabilities=embedded_only)[0].get("resource")
+    assert is_object_dict(audio_resource) and audio_resource["mimeType"] == "audio/wav"
+
+
+def test_multimodal_negotiation_handles_caps_and_size_limits() -> None:
+    import base64
+
+    full = PromptCapabilities(image=True, audio=True, embedded_context=True)
+    oversized = base64.b64encode(b"x" * (MAX_ACP_MEDIA_BYTES + 1)).decode()
+    fallback = full.negotiate([VideoBlock("video/mp4", oversized, uri="file:///ws/huge.mp4")])
+    assert len(fallback) == 1 and isinstance(fallback[0], TextBlock)
+    assert "Oversized video" in fallback[0].text and "file:///ws/huge.mp4" in fallback[0].text
+    with pytest.raises(ValueError, match="exceeds"):
+        _ = full.negotiate([VideoBlock("video/mp4", oversized)])
+    with pytest.raises(ValueError, match="exceeds"):
+        _ = full.negotiate([ImageBlock("image/png", oversized)])
+
+    legacy_caps = PromptCapabilities.from_initialize({"agentCapabilities": {}})
+    assert legacy_caps == PromptCapabilities(image=True, audio=False, embedded_context=False)
+    unsupported = legacy_caps.negotiate(
+        [VideoBlock("video/mp4", "Yg==", uri="file:///ws/clip.mp4")]
+    )
+    assert len(unsupported) == 1 and isinstance(unsupported[0], TextBlock)
+    assert "Unsupported video" in unsupported[0].text
+    with pytest.raises(ValueError, match="audio-only prompt"):
+        _ = legacy_caps.negotiate([AudioBlock("audio/wav", "YQ==")])
+    with pytest.raises(ValueError, match="image-only prompt"):
+        _ = PromptCapabilities(image=False).negotiate([ImageBlock("image/png", "YQ==")])
+
+
+def test_media_only_input_binds_by_media_count_and_keeps_legacy_image_count_rows(
+    tmp_path: Path,
+) -> None:
+    one: dict[str, object] = {**request(""), "media": [{"mime_type": "audio/wav"}]}
+    two: dict[str, object] = {
+        **request(""),
+        "media": [{"mime_type": "video/mp4"}, {"mime_type": "application/pdf"}],
+    }
+    sent_two = SentInput("vid-pdf", 0, text_sha256(""), image_count=0, media_count=2)
+    assert resolved([one, two], sent_two) == {1: "vid-pdf"}
+
+    path = tmp_path / "meiva-inputs.jsonl"
+    legacy_line = {
+        "kind": "sent",
+        "key": "legacy-img",
+        "min_offset": 0,
+        "text_sha256": text_sha256(""),
+        "image_count": 1,
+    }
+    _ = path.write_text(json.dumps(legacy_line) + "\n")
+    record_sent_input(
+        path,
+        key="new-media",
+        min_offset=10,
+        text_sha256=text_sha256(""),
+        image_count=0,
+        media_count=2,
+    )
+    loaded = load_ledger(path)
+    assert loaded.sent[0].media_count is None
+    assert loaded.sent[0].expected_media_count == 1
+    assert loaded.sent[1].media_count == 2
+    assert loaded.sent[1].expected_media_count == 2
+
+    bad_path = tmp_path / "bad.jsonl"
+    bad_line = {**legacy_line, "image_count": 2, "media_count": 1}
+    _ = bad_path.write_text(json.dumps(bad_line) + "\n")
+    with pytest.raises(ValueError, match="unexpected shape"):
+        _ = load_ledger(bad_path)

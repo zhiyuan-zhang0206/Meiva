@@ -16,7 +16,7 @@ from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.harness.arp.commands import ImageBlock
+from base.api_contracts.harness.arp.commands import AudioBlock, FileBlock, ImageBlock, VideoBlock
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.image_probe import verified_image_dimensions
@@ -366,3 +366,67 @@ async def test_external_slash_input_expands_workspace_skill_and_overrides_global
     expanded = await expand_external_slash_input("/demo-skill run it", InboxKind.USER, config)
     assert "# Workspace demo" in expanded
     assert "Do the demo." not in expanded
+
+
+async def test_antigravity_composer_forwards_multimodal_media_and_guards_size(
+    tmp_path: Path,
+) -> None:
+    writes = _build_node(tmp_path / "node", _CODEX_AGENT)
+    audio_bytes = b"RIFFdemo"
+    video_bytes = b"\x00\x00\x00\x18ftypmp42"
+    pdf_bytes = b"%PDF-1.4\n%%EOF\n"
+    huge_pdf = b"%PDF-1.4\n" + (b"x" * (2 * 1024 * 1024 + 1)) + b"\n%%EOF\n"
+    inbox_id = accept_with_files(
+        writes,
+        {
+            "clip.wav": audio_bytes,
+            "movie.mp4": video_bytes,
+            "note.pdf": pdf_bytes,
+            "huge.pdf": huge_pdf,
+        },
+        agent=_CODEX_AGENT,
+    )
+    with writes.local_turn_transaction(_CODEX_AGENT, write=False) as (conn, _):
+        fact = read_inbound_fact(conn, _CODEX_AGENT, inbox_id)
+    assert fact is not None
+
+    agy_config = HostHarnessConfig(
+        Harness.ANTIGRAVITY,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        tmp_path / "agy",
+        tmp_path,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
+    )
+    composer = ExternalInputComposer(writes, system_clock(), None, None)
+    agy_blocks = await composer.members(HarnessTurn("agy-media", (fact,)), agy_config)
+    assert [type(b) for b in agy_blocks[1:]] == [AudioBlock, VideoBlock, FileBlock]
+    audio_block, video_block, pdf_block = agy_blocks[1:]
+    assert (
+        isinstance(audio_block, AudioBlock)
+        and base64.b64decode(audio_block.data_base64) == audio_bytes
+    )
+    assert (
+        isinstance(video_block, VideoBlock)
+        and base64.b64decode(video_block.data_base64) == video_bytes
+    )
+    assert isinstance(pdf_block, FileBlock) and base64.b64decode(pdf_block.data_base64) == pdf_bytes
+    assert audio_block.uri is not None and audio_block.uri.startswith("file://")
+    assert video_block.uri is not None and video_block.uri.endswith("/movie.mp4")
+    assert pdf_block.uri is not None and pdf_block.uri.endswith("/note.pdf")
+    lead = led_input("agy-media", "", agy_blocks).text
+    assert "Not inlined (exceeds inline media limit):" in lead and "huge.pdf" in lead
+
+    codex_config = HostHarnessConfig(
+        Harness.CODEX,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        tmp_path / "codex",
+        tmp_path,
+        meiva_home=Path("/meiva-home"),
+        settings=prompt_settings(),
+    )
+    codex_blocks = await composer.members(HarnessTurn("codex-media", (fact,)), codex_config)
+    assert [b for b in codex_blocks if isinstance(b, (AudioBlock, VideoBlock, FileBlock))] == []
+    assert "Not inlined" not in led_input("codex-media", "", codex_blocks).text

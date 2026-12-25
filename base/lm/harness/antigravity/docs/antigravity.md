@@ -29,7 +29,33 @@ A `-32602` answer to `session/set_model` (a model ID outside the CLI's catalogue
 raises `HarnessConfigurationError`; the host then halts the Agent until its
 configuration changes ([availability](../../../../../meiva_meta_harness/docs/agents/harness/availability.md#halting-on-a-refused-open)).
 
-Each input is one `session/prompt` with ordered text and base64 image blocks.
+Each input is one `session/prompt` with ordered text and inline media blocks.
+Verified against `agy` 1.6.4 `initialize`, the server advertises
+`promptCapabilities: {"image": true, "audio": true, "embeddedContext": true}` (there is no
+`video` capability flag; video and PDF travel as embedded `resource` blocks, while top-level
+`type: "video"` blocks are silently ignored by `agy` 1.6.4). Exact ACP wire encodings:
+
+- `TextBlock`: `{"type": "text", "text": "<control-chars-stripped>"}`
+- `ImageBlock` (`promptCapabilities.image` not `false`): `{"type": "image", "mimeType": "<mime>", "data": "<base64>"}`
+- `AudioBlock` (`promptCapabilities.audio === true`): `{"type": "audio", "mimeType": "<mime>", "data": "<base64>"}`
+  (when `audio` is not advertised but `embeddedContext` is `true`, falls back to the embedded
+  `resource` shape below, which `agy` 1.6.4 also accepts for `audio/*`)
+- `VideoBlock` / `FileBlock` (`application/pdf`, `promptCapabilities.embeddedContext === true`):
+  `{"type": "resource", "resource": {"uri": "<uri>", "mimeType": "<mime>", "blob": "<base64>"}}`
+  (uses the block's `file://` URI when supplied, or a deterministic `urn:meiva:media:<sha256[:16]>` URI)
+
+`agy` 1.6.4 validates base64, PDF (`%PDF-`/`%%EOF`), MP4/QuickTime (ISO BMFF), and WebM (EBML)
+payloads up front and rejects decoded payloads above 20 MiB (`MAX_ACP_MEDIA_BYTES = 20 * 1024 * 1024`)
+with JSON-RPC `-32602` (`"media exceeds 20MB limit"`). Capability negotiation (`PromptCapabilities`
++ `PromptCapabilities.negotiate`) keeps `image` enabled unless explicitly `false` and treats `audio` and
+`embeddedContext` as strict opt-in (`is True`). When a server lacks the required capability or a
+media block exceeds `MAX_ACP_MEDIA_BYTES`, blocks carrying a `uri` fall back to a `TextBlock` warning
+naming the URI and MIME type (keeping `meiva-inputs.jsonl` hashing aligned with what `agy` records),
+while media-only prompts without a fallback `uri` fail fast with `ValueError`.
+In the Agent Host (`host_input.py`), Antigravity uses the existing conservative inline upload budget
+(`MAX_IMAGE_BYTES` per file = 5 MiB; per-input total capped at `min(MAX_INPUT_IMAGE_BYTES,
+MAX_BLOCK_BYTES * 3 // 8, MAX_SCAN_BYTES // 2)` = 2 MiB) and appends a workspace-path fallback note
+for oversized eligible attachments so large videos or PDFs do not OOM ACP JSON-RPC stdio.
 A steer sends another prompt within the foreground turn. On 1.5.14 the previous
 request can return `end_turn` immediately while its command keeps running. The
 latest request governs the foreground turn boundary. Earlier replies contribute
@@ -63,11 +89,13 @@ transcript (guarded by `meiva-inputs.lock`). Before the prompt is written,
 CLI drops control bytes (observed with U+0008 backspace) when recording
 `USER_INPUT`. It then appends a `sent` line with the input key, the
 transcript's last complete line boundary (`min_offset`), the SHA-256 of the
-prompt's text blocks joined with no separator and stripped, and the image
-count; a host that dies right after the write has still recorded it. The CLI
+prompt's text blocks joined with no separator and stripped, the `image_count`,
+and the total `media_count` (`image`, `audio`, and `resource` blocks; legacy ledger
+rows carrying only `image_count` remain valid and fall back to `image_count`); a host
+that dies right after the write has still recorded it. The CLI
 writes a `USER_INPUT` row whose request holds the same joined text, so the earliest row at or after `min_offset` that
 no other input has taken and whose whole request text hashes to the same digest
-(an image-only input also compares its `media` count) is a projection candidate
+(a media-only input also compares its `media` count) is a projection candidate
 for that input. Equal texts sent in a row take their rows one to one in file
 order. The writer appends each association as a `bound` line with its input key,
 exact byte offset and a digest of the provider row. Readers resolve a bound
@@ -398,6 +426,7 @@ kept: the next close, or the next open after a failed retirement, stops what is 
 | `background_command_ttl_seconds` | 7200 s | Caps how long a non-daemon background `run_command` task holds the session without a completion notice, still-running progress wakeup, or `manage_task` status/list confirmation. |
 | `daemon_command_ttl_seconds` | 86400 s | Caps how long an `IsDaemon=true` background `run_command` task holds the session without confirmation (matches the one-day bound for cron-like schedules so a crashed daemon whose exit notice was missed cannot pin a runtime indefinitely). |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |
+| `MAX_ACP_MEDIA_BYTES` | 20 MiB | Matches `agy` 1.6.4's per-item decoded payload limit (JSON-RPC `-32602` above 20 MiB) for inline images, inline audio, and embedded resources. |
 
 ## Reasoning timing
 

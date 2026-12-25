@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from base.api_contracts.harness.arp.events import HarnessCause, ToolResult, ToolUse, Usage
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.delivery import InputBlock, TextBlock
+from base.lm.harness.delivery import (
+    AudioBlock,
+    FileBlock,
+    ImageBlock,
+    InputBlock,
+    TextBlock,
+    VideoBlock,
+)
 
 Evidence = tuple[int, str, int]
 
@@ -29,14 +37,146 @@ def planner_block_key(offset: int, field: str, ordinal: int = 0) -> str:
 # meiva-inputs.jsonl digests aligned with what the CLI records. Tab, LF and CR are preserved.
 _STRIPPED_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
+# Empirically verified against agy 1.6.4: inline image, inline audio, and embedded resource
+# payloads each reject decoded sizes above 20 MiB with JSON-RPC -32602 ("media exceeds 20MB limit").
+MAX_ACP_MEDIA_BYTES = 20 * 1024 * 1024
 
-def prompt_blocks(blocks: Sequence[InputBlock]) -> list[dict[str, str]]:
-    return [
-        {"type": "text", "text": _STRIPPED_CONTROL_CHARS.sub("", block.text)}
-        if isinstance(block, TextBlock)
-        else {"type": "image", "mimeType": block.mime_type, "data": block.data_base64}
-        for block in blocks
-    ]
+
+def _decoded_base64_size(data_base64: str) -> int:
+    padding = 2 if data_base64.endswith("==") else 1 if data_base64.endswith("=") else 0
+    return len(data_base64) * 3 // 4 - padding
+
+
+def _resource_uri(block: AudioBlock | VideoBlock | FileBlock) -> str:
+    if block.uri is not None:
+        return block.uri
+    digest = hashlib.sha256(block.data_base64.encode("ascii")).hexdigest()[:16]
+    return f"urn:meiva:media:{digest}"
+
+
+def _media_fallback(label: str, mime_type: str, uri: str, *, oversized: bool) -> TextBlock:
+    reason = (
+        f"Oversized {label} attachment omitted ({mime_type}, exceeds 20 MiB inline limit)"
+        if oversized
+        else f"Unsupported {label} attachment omitted ({mime_type})"
+    )
+    return TextBlock(f"[{reason}: {uri}]")
+
+
+def _negotiate_block(
+    block: InputBlock, capabilities: PromptCapabilities
+) -> tuple[InputBlock | None, str | None]:
+    if isinstance(block, TextBlock):
+        return block, None
+    size = _decoded_base64_size(block.data_base64)
+    if isinstance(block, ImageBlock):
+        if not capabilities.image:
+            return None, "image"
+        if size > MAX_ACP_MEDIA_BYTES:
+            raise ValueError(
+                f"Antigravity image block ({block.mime_type}) exceeds {MAX_ACP_MEDIA_BYTES} bytes"
+            )
+        return block, None
+    supported = (
+        capabilities.audio or capabilities.embedded_context
+        if isinstance(block, AudioBlock)
+        else capabilities.embedded_context
+    )
+    if not supported:
+        if block.uri is not None:
+            return _media_fallback(block.type, block.mime_type, block.uri, oversized=False), None
+        return None, block.type
+    if size > MAX_ACP_MEDIA_BYTES:
+        if block.uri is not None:
+            return _media_fallback(block.type, block.mime_type, block.uri, oversized=True), None
+        raise ValueError(
+            f"Antigravity {block.type} block ({block.mime_type}) exceeds "
+            f"{MAX_ACP_MEDIA_BYTES} bytes"
+        )
+    return block, None
+
+
+@dataclass(frozen=True, slots=True)
+class PromptCapabilities:
+    image: bool = True
+    audio: bool = False
+    embedded_context: bool = False
+
+    @classmethod
+    def from_initialize(cls, initialized: Mapping[str, object]) -> PromptCapabilities:
+        caps = initialized.get("agentCapabilities")
+        prompt = caps.get("promptCapabilities") if is_object_dict(caps) else None
+        if not is_object_dict(prompt):
+            return cls()
+        return cls(
+            image=prompt.get("image") is not False,
+            audio=prompt.get("audio") is True,
+            embedded_context=prompt.get("embeddedContext") is True,
+        )
+
+    def negotiate(self, blocks: Sequence[InputBlock]) -> tuple[InputBlock, ...]:
+        out: list[InputBlock] = []
+        dropped_image = False
+        dropped_media: str | None = None
+        for block in blocks:
+            kept, dropped = _negotiate_block(block, self)
+            if kept is not None:
+                out.append(kept)
+            elif dropped == "image":
+                dropped_image = True
+            elif dropped is not None:
+                dropped_media = dropped
+        if not out:
+            if dropped_media is not None:
+                raise ValueError(
+                    f"Antigravity does not accept a {dropped_media}-only prompt without advertised capability"
+                )
+            if dropped_image:
+                raise ValueError("Antigravity does not accept an image-only prompt")
+        return tuple(out)
+
+
+def _encode_prompt_block(block: InputBlock, capabilities: PromptCapabilities) -> dict[str, object]:
+    if isinstance(block, TextBlock):
+        return {"type": "text", "text": _STRIPPED_CONTROL_CHARS.sub("", block.text)}
+    if isinstance(block, ImageBlock):
+        if not capabilities.image:
+            raise ValueError("ACP peer does not advertise image prompt capability")
+        return {"type": "image", "mimeType": block.mime_type, "data": block.data_base64}
+    if isinstance(block, AudioBlock):
+        if capabilities.audio:
+            return {"type": "audio", "mimeType": block.mime_type, "data": block.data_base64}
+        if capabilities.embedded_context:
+            return {
+                "type": "resource",
+                "resource": {
+                    "uri": _resource_uri(block),
+                    "mimeType": block.mime_type,
+                    "blob": block.data_base64,
+                },
+            }
+        raise ValueError("ACP peer does not advertise audio or embeddedContext prompt capability")
+    if capabilities.embedded_context:
+        return {
+            "type": "resource",
+            "resource": {
+                "uri": _resource_uri(block),
+                "mimeType": block.mime_type,
+                "blob": block.data_base64,
+            },
+        }
+    raise ValueError("ACP peer does not advertise embeddedContext prompt capability")
+
+
+def prompt_blocks(
+    blocks: Sequence[InputBlock], *, capabilities: PromptCapabilities | None = None
+) -> list[dict[str, object]]:
+    caps = (
+        capabilities
+        if capabilities is not None
+        else PromptCapabilities(image=True, audio=True, embedded_context=True)
+    )
+    return [_encode_prompt_block(block, caps) for block in blocks]
 
 
 _LEGACY_MARKER = re.compile(r"<!-- meiva-input:([a-f0-9]{64}) -->")

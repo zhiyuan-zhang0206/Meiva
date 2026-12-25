@@ -48,6 +48,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+    CHUNK_BYTES,
     AttachmentPart,
     attachment_info,
     claim_chat_attachments,
@@ -102,21 +103,24 @@ def accept(writes: HostLocalWrites, text: str, delivery: InboxDelivery) -> int:
 def accept_with_files(
     writes: HostLocalWrites, files: Mapping[str, bytes], *, agent: UUID = AGENT
 ) -> int:
-    """Accept a message with these files, each small enough for one upload window."""
+    """Accept a message with these files, staging each file in `CHUNK_BYTES` windows."""
     ids = tuple(uuid4() for _ in files)
     with writes.local_turn_transaction(agent, write=True) as (conn, _):
         for file_id, (name, data) in zip(ids, files.items(), strict=True):
-            part = AttachmentPart(
-                agent=agent,
-                id=file_id,
-                mode="stage",
-                name=name,
-                sha256=sha256(data).hexdigest(),
-                size=len(data),
-                offset=0,
-                data=base64.b64encode(data).decode(),
-            )
-            assert stage_attachment(conn, part) == len(data)
+            digest = sha256(data).hexdigest()
+            for offset in range(0, len(data), CHUNK_BYTES):
+                chunk = data[offset : offset + CHUNK_BYTES]
+                part = AttachmentPart(
+                    agent=agent,
+                    id=file_id,
+                    mode="stage",
+                    name=name,
+                    sha256=digest,
+                    size=len(data),
+                    offset=offset,
+                    data=base64.b64encode(chunk).decode(),
+                )
+                assert stage_attachment(conn, part) == offset + len(chunk)
         stored = [stored_file(conn, file_id) for file_id in ids]
         claim_chat_attachments(conn, stored)
         infos = [attachment_info(file).model_dump(mode="json") for file in stored]

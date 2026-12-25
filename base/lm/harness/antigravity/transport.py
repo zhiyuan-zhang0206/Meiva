@@ -18,6 +18,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import with_launch_facts
+from base.lm.harness.antigravity.acp import PromptCapabilities
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
@@ -33,7 +34,7 @@ from base.lm.harness.antigravity.rpc import (
 )
 from base.lm.harness.antigravity.trajectory import DescendantSnapshot, Trajectory
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
-from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
+from base.lm.harness.delivery import HarnessInput, InputBlock
 from base.lm.harness.process import ChildProbe, WaitClock, wait_gone
 from base.lm.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
@@ -106,7 +107,7 @@ class AgyTransport:
         self._config = config
         self._clock = clock
         self._mcp_scopes = mcp_scopes
-        self._accepts_prompt_images = True
+        self._prompt_capabilities = PromptCapabilities()
         self._initialized: dict[str, object] | None = None
         self._environ = dict(environ)
         self._process_marker = ("MEIVA_AGY_GEN_ID", generation_id)
@@ -221,13 +222,12 @@ class AgyTransport:
                 "antigravity stderr: {}", text, agent_id=self._agent_id, harness="antigravity"
             )
 
+    @property
+    def prompt_capabilities(self) -> PromptCapabilities:
+        return self._prompt_capabilities
+
     def prompt_input(self, item: HarnessInput) -> tuple[InputBlock, ...]:
-        if self._accepts_prompt_images:
-            return item.blocks
-        text = tuple(block for block in item.blocks if isinstance(block, TextBlock))
-        if not text:
-            raise ValueError("Antigravity does not accept an image-only prompt")
-        return text
+        return self._prompt_capabilities.negotiate(item.blocks)
 
     async def initialize(self) -> dict[str, object]:
         if self._initialized is not None:
@@ -237,9 +237,7 @@ class AgyTransport:
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
         require_steering_version(initialized)
-        caps = initialized.get("agentCapabilities")
-        prompt = caps.get("promptCapabilities") if is_object_dict(caps) else None
-        self._accepts_prompt_images = not (is_object_dict(prompt) and prompt.get("image") is False)
+        self._prompt_capabilities = PromptCapabilities.from_initialize(initialized)
         self._initialized = initialized
         return initialized
 

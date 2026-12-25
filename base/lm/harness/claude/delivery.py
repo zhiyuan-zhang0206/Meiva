@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from base.api_contracts.harness.arp.events import HarnessCause
 from base.lm.harness.claude.mapping import AssistantError
-from base.lm.harness.delivery import HarnessInput, TextBlock
+from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 
 # meiva:note
 # Claude Code's side of the delivery contract, as pure decisions. An input is sent as a user
@@ -30,19 +30,23 @@ def key_uuid(key: str) -> str:
 
 
 def user_message(item: HarnessInput) -> dict[str, object]:
-    blocks: list[dict[str, object]] = [
-        {"type": "text", "text": block.text}
-        if isinstance(block, TextBlock)
-        else {
-            "type": "image",
-            "source": {
-                "type": "base64",
-                "media_type": block.mime_type,
-                "data": block.data_base64,
-            },
-        }
-        for block in item.blocks
-    ]
+    blocks: list[dict[str, object]] = []
+    for block in item.blocks:
+        if isinstance(block, TextBlock):
+            blocks.append({"type": "text", "text": block.text})
+        elif isinstance(block, ImageBlock):
+            blocks.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": block.mime_type,
+                        "data": block.data_base64,
+                    },
+                }
+            )
+        else:
+            raise TypeError(f"Claude Code does not support {block.type!r} input blocks")
     only = item.blocks[0]
     content: object = only.text if len(item.blocks) == 1 and isinstance(only, TextBlock) else blocks
     return {
