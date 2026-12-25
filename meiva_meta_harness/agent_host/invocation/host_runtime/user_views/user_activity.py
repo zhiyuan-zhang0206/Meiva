@@ -65,8 +65,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.activity.r
     db_path_list,
     finish_roster_pass,
     hydrate_schedule_work,
+    read_bridge_bindings,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.activity.warm_pass import (
+    warm_attached_ids,
     warm_pass_matches,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
@@ -203,11 +205,14 @@ class UserActivity:
             index = self._children_index(include_visible=include_visible)
             identities = workers_below(roots, index)
             hosted = self.writes.read_hosted(tuple(identities))
+            records = self._records(tuple(identities), hosted)
+            bindings = read_bridge_bindings(self.has_bridge_binding, identities, records)
             return identities, RosterRead(
                 hosted,
-                self._records(tuple(identities), hosted),
+                records,
                 self._running_shells(identities),
                 index,
+                bindings,
             )
 
         identities, found = await asyncio.to_thread(read)
@@ -273,9 +278,18 @@ class UserActivity:
         if capabilities != warm.capabilities or local_tuple != warm.local_agents:
             return None
         items = await self.schedule_work(warm.schedule_agents)
+        seq_after = self.writes.changes.seq
+        if seq_after != warm.seq or dict(items) != warm.items:
+            return None
+        if self.has_bridge_binding is not None and (attached_ids := warm_attached_ids(warm)):
+            bridge_bindings = await asyncio.to_thread(
+                read_bridge_bindings, self.has_bridge_binding, attached_ids, warm.result.records
+            )
+        else:
+            bridge_bindings = {}
         matched = warm_pass_matches(
             warm,
-            seq=self.writes.changes.seq,
+            seq=seq_after,
             local_tuple=local_tuple,
             capabilities=capabilities,
             items=items,
@@ -284,7 +298,7 @@ class UserActivity:
             context_usage=self.context_usage,
             models=self.models,
             workers=self.workers,
-            has_bridge_binding=self.has_bridge_binding,
+            bridge_bindings=bridge_bindings,
         )
         return warm.result if matched else None
 
@@ -374,6 +388,7 @@ class UserActivity:
             shells,
             local_harnesses=self.agents,
             read_records=self._records,
+            has_bridge_binding=self.has_bridge_binding,
             project_activity=lambda agent, read, harness, caps, wmap: self._project_activity(
                 agent,
                 read,
@@ -417,7 +432,6 @@ class UserActivity:
             context_usage=self.context_usage,
             models=self.models,
             workers=self.workers,
-            has_bridge_binding=self.has_bridge_binding,
             store_warm=store_warm,
         )
 
@@ -447,7 +461,9 @@ class UserActivity:
         index, workers, below = self._workers_of(run) if include_workers else no_workers()
         every = tuple(dict.fromkeys((*run, *below)))
         hosted = self.writes.read_hosted(every)
-        read = RosterRead(hosted, self._records(every, hosted), self._running_shells(every), index)
+        records = self._records(every, hosted)
+        bindings = read_bridge_bindings(self.has_bridge_binding, every, records)
+        read = RosterRead(hosted, records, self._running_shells(every), index, bindings)
         rows = tuple(
             self._project_activity(
                 agent,
@@ -475,7 +491,14 @@ class UserActivity:
             hosted, record = read.hosted.get(agent), read.records.get(agent)
             if hosted is None or not hosted.active or record is None:
                 continue
-            worker = self._worker(agent, identity, record, hosted.runner, read.shells.get(agent, 0))
+            worker = self._worker(
+                agent,
+                identity,
+                record,
+                hosted.runner,
+                read.shells.get(agent, 0),
+                bridge_binding=read.bridge_bindings.get(agent),
+            )
             work = items.get(agent, ())
             listed = worker
             if worker.active_shells_count and self.shell_rows is not None:
@@ -496,12 +519,14 @@ class UserActivity:
         record: AgentRecord,
         runner: Runner,
         shells: int,
+        *,
+        bridge_binding: bool | None,
     ) -> LiveDescendant:
         alias = self.alias_for(agent)
         reachable, working = foreground_state(
             agent,
             record.attached,
-            has_bridge_binding=self.has_bridge_binding,
+            bridge_binding=bridge_binding,
             running_turn_id=self.running_turn_id,
         )
         key = (record, identity, runner, alias, shells, reachable, working)
@@ -548,7 +573,6 @@ class UserActivity:
             birth_displays=self.birth_displays,
             birth_fork_sources=self.birth_fork_sources,
             context_usage=self.context_usage,
-            has_bridge_binding=self.has_bridge_binding,
             running_turn_id=self.running_turn_id,
             has_workspace=self.has_workspace,
             last_contact=self.last_contact,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
@@ -54,6 +54,25 @@ type WithHarnessFn = Callable[
     ],
     tuple[dict[UUID, LiveDescendant], dict[UUID, tuple[LiveDescendant, ...]]],
 ]
+
+
+def read_bridge_bindings(
+    has_bridge_binding: Callable[[UUID], bool] | None,
+    agents: Iterable[UUID],
+    records: Mapping[UUID, AgentRecord],
+) -> dict[UUID, bool]:
+    """Snapshot bridge binding presence for attached Agents in `agents` (must run off-loop)."""
+    if has_bridge_binding is None:
+        return {}
+    bindings: dict[UUID, bool] = {}
+    for agent in agents:
+        if (
+            agent not in bindings
+            and (record := records.get(agent)) is not None
+            and record.attached is not None
+        ):
+            bindings[agent] = has_bridge_binding(agent)
+    return bindings
 
 
 def db_path_list(
@@ -162,6 +181,7 @@ def build_prepared_roster(
     *,
     local_harnesses: Mapping[UUID, Harness],
     read_records: Callable[[Sequence[UUID], Mapping[UUID, Hosted]], dict[UUID, AgentRecord]],
+    has_bridge_binding: Callable[[UUID], bool] | None,
     project_activity: Callable[
         [UUID, RosterRead, Harness, LiveOperations, Mapping[UUID, WorkerIdentity]],
         LiveUserAgent,
@@ -191,7 +211,12 @@ def build_prepared_roster(
     missing = missing_external_records(below_listed, remote_identities, records, local_set)
     if missing:
         records.update(read_records(missing, hosted))
-    read = RosterRead(hosted, records, shells, index)
+    binding_ids: list[UUID] = list(active_listed)
+    for found in workers_by_listed.values():
+        binding_ids.extend(found)
+    binding_ids.extend(remote_identities)
+    bridge_bindings = read_bridge_bindings(has_bridge_binding, binding_ids, records)
+    read = RosterRead(hosted, records, shells, index, bridge_bindings)
     rows = tuple(
         project_activity(agent, read, local_harnesses[agent], capabilities, workers_map)
         for agent in active_listed
@@ -229,7 +254,6 @@ def finish_roster_pass(
     context_usage: Callable[[UUID], ContextUsage | None] | None,
     models: Mapping[UUID, LiveHostModel],
     workers: Mapping[UUID, WorkerIdentity],
-    has_bridge_binding: Callable[[UUID], bool] | None,
     store_warm: Callable[[WarmRosterPass], None],
 ) -> RosterPassData:
     agents = tuple(
@@ -269,7 +293,6 @@ def finish_roster_pass(
                 context_usage=context_usage,
                 models=models,
                 workers=workers,
-                has_bridge_binding=has_bridge_binding,
                 result=result,
             )
         )
