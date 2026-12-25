@@ -14,10 +14,10 @@ use reqwest::StatusCode;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::commands::AppConfig;
+use crate::external;
+use crate::origins::{self, Endpoints};
 use crate::settings::Settings;
 use crate::state::AppState;
-use crate::urls::Endpoints;
-use crate::{external, urls};
 
 pub const MAIN_WINDOW: &str = "main";
 
@@ -37,7 +37,7 @@ pub fn open_saved_entry(app: &AppHandle, reuse_session: bool) {
     let state = app.state::<AppState>();
     let attempt = state.begin_attempt();
     let settings = state.settings();
-    let endpoints = urls::resolve_checked(&settings, cfg!(target_os = "android"));
+    let endpoints = origins::resolve_checked(&settings, cfg!(target_os = "android"));
     let screen = if endpoints.is_some() {
         CONNECTING_PAGE
     } else {
@@ -83,13 +83,13 @@ fn connect_entry(
     tauri::async_runtime::spawn(async move {
         let probe_settings = settings.clone();
         let available = tauri::async_runtime::spawn_blocking(move || {
-            let mut fallbacks = crate::endpoint_candidates::fallback_candidates(
+            let mut fallbacks = crate::origins::endpoint_candidates::fallback_candidates(
                 &probe_settings,
                 &primary.entry,
                 cfg!(desktop),
             );
             if cfg!(target_os = "android") {
-                fallbacks.retain(urls::is_private_host);
+                fallbacks.retain(origins::is_private_host);
             }
             let failure_page = FailurePage::of(&primary, &fallbacks, cfg!(desktop));
             choose_route(primary, &fallbacks, reuse_session)
@@ -187,7 +187,7 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
         // URLs are cancelled here and handed to the external opener.
         .on_navigation(move |url| {
             let allowed = navigation_handle.state::<AppState>().endpoints();
-            if urls::is_allowed_nav(url, allowed.as_ref()) {
+            if origins::is_allowed_nav(url, allowed.as_ref()) {
                 return true;
             }
             let _ = external::open_external(&navigation_handle, url.as_str());
@@ -384,9 +384,9 @@ fn choose_route(
         .map_err(|_| EntryFailure::Http)?;
     let entry = match probe_entry(&client, &primary.entry) {
         Ok(()) => primary.clone(),
-        Err(failure) => crate::endpoint_candidates::select_reachable(
+        Err(failure) => crate::origins::endpoint_candidates::select_reachable(
             fallbacks,
-            crate::endpoint_candidates::probe_login_page,
+            crate::origins::endpoint_candidates::probe_login_page,
         )
         .map(|entry| Endpoints { entry })
         .ok_or(failure)?,
@@ -430,7 +430,7 @@ enum FailurePage {
 
 impl FailurePage {
     fn of(primary: &Endpoints, fallbacks: &[Url], desktop: bool) -> Self {
-        let local = |url: &Url| urls::is_loopback(url);
+        let local = |url: &Url| origins::is_loopback(url);
         if desktop && local(&primary.entry) && fallbacks.iter().all(local) {
             Self::LocalHostDown
         } else {
@@ -485,7 +485,7 @@ mod route_tests {
     use tauri::Url;
 
     use super::{choose_route, screen_url, EntryFailure, FailurePage, Route};
-    use crate::urls::Endpoints;
+    use crate::origins::Endpoints;
 
     const TOKEN: &str = "fixture-access-token-aaaaaaaaaaaaaaaaaaaa";
     const OK: &str = "200 OK";

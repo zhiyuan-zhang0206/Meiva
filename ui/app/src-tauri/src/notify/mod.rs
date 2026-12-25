@@ -7,6 +7,9 @@
 //! replaces or retracts the same notification across webview reloads and app restarts. macOS
 //! keys by a string request identifier instead, derived from the same tag.
 
+#[cfg(target_os = "macos")]
+pub mod macos;
+
 use serde::{Deserialize, Serialize};
 
 /// Native notification limits, matching the wire contract's `subject` and `body` bounds.
@@ -185,7 +188,7 @@ mod tests {
     use serde_json::json;
 
     const FIXTURE: &str =
-        include_str!("../../../../base/api_contracts/tests/fixtures/notifications.json");
+        include_str!("../../../../../base/api_contracts/tests/fixtures/notifications.json");
 
     #[derive(Deserialize)]
     struct FixtureAndroidClick {

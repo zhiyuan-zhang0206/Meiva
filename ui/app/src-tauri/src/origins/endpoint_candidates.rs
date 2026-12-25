@@ -9,9 +9,9 @@ use std::time::Duration;
 use reqwest::redirect::Policy;
 use tauri::Url;
 
-use crate::app_origins::default_entry_url;
+use super::app_origins::default_entry_url;
+use super::parse_entry;
 use crate::settings::Settings;
-use crate::urls::parse_entry;
 
 /// Per-candidate probe budget; a dead route must not stall the launch.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);

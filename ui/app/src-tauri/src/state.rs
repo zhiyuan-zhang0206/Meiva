@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use crate::origins::{self, Endpoints};
 use crate::settings::Settings;
-use crate::urls::{self, Endpoints};
 
 /// Persisted settings and the browser endpoint chosen for this session.
 pub struct AppState {
@@ -38,7 +38,7 @@ impl AppState {
         if let Some(adopted) = self.failover.lock().expect("failover lock").clone() {
             return Some(adopted);
         }
-        urls::resolve_checked(&self.settings(), cfg!(target_os = "android"))
+        origins::resolve_checked(&self.settings(), cfg!(target_os = "android"))
     }
 
     /// Replace the settings and persist them. The caller decides what to do
@@ -70,8 +70,8 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::AppState;
+    use crate::origins::{self, Endpoints};
     use crate::settings::Settings;
-    use crate::urls::{self, Endpoints};
 
     #[test]
     fn a_connection_attempt_is_superseded_by_a_retry_or_a_save() {
@@ -92,7 +92,7 @@ mod tests {
         let dir = std::env::temp_dir().join("meiva-app-state-failover");
         let state = AppState::new(dir.clone(), Settings::default());
         let primary = state.endpoints().expect("default endpoints");
-        let origin = urls::parse_entry("https://meiva.example.com").expect("url");
+        let origin = origins::parse_entry("https://meiva.example.com").expect("url");
         state.adopt_failover(Endpoints {
             entry: origin.clone(),
         });

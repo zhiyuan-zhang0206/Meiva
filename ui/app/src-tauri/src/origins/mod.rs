@@ -2,11 +2,14 @@
 //!
 //! The entry origin serves the console, API and SSE and owns the browser session cookie.
 
+pub mod app_origins;
+pub mod endpoint_candidates;
+
 use std::net::ToSocketAddrs;
 
 use tauri::Url;
 
-use crate::app_origins::default_web_port;
+use self::app_origins::default_web_port;
 use crate::settings::Settings;
 
 /// The browser endpoint the app talks to.
@@ -173,7 +176,7 @@ mod tests {
 
     #[test]
     fn normalization_matches_the_shared_host_cases() {
-        for case in &crate::app_origins::fixture().normalize_cases {
+        for case in &super::app_origins::fixture().normalize_cases {
             let result = normalize_server_address(&case.input);
             if case.error {
                 assert!(

@@ -22,7 +22,7 @@ const FILE_NAME: &str = "settings.json";
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub entry_url: Option<String>,
-    /// Addresses tried in order when the entry stops answering; see `endpoint_candidates`.
+    /// Addresses tried in order when the entry stops answering; see `origins::endpoint_candidates`.
     pub backup_urls: Vec<String>,
     /// Desktop only: log in with the host's local access token when one exists.
     /// Android starts from its Keystore-held token instead.
@@ -36,7 +36,7 @@ impl Default for Settings {
             #[cfg(target_os = "android")]
             entry_url: None,
             #[cfg(not(target_os = "android"))]
-            entry_url: Some(crate::app_origins::default_entry_url().to_string()),
+            entry_url: Some(crate::origins::app_origins::default_entry_url().to_string()),
             backup_urls: Vec::new(),
             auto_login: true,
         }

@@ -63,8 +63,8 @@ pub struct SettingsPatch {
 #[tauri::command]
 pub fn app_config(app: AppHandle, state: State<'_, AppState>) -> SetupConfig {
     let settings = state.settings();
-    let tried = crate::urls::resolve(&settings).map_or_else(Vec::new, |primary| {
-        let fallbacks = crate::endpoint_candidates::fallback_candidates(
+    let tried = crate::origins::resolve(&settings).map_or_else(Vec::new, |primary| {
+        let fallbacks = crate::origins::endpoint_candidates::fallback_candidates(
             &settings,
             &primary.entry,
             cfg!(desktop),
@@ -92,7 +92,7 @@ pub fn app_open_external(app: AppHandle, url: String) -> Result<(), String> {
 /// guards, and localhost is the overwhelming case there.
 fn check_cleartext_target(url: &tauri::Url) -> Result<(), String> {
     #[cfg(target_os = "android")]
-    if !crate::urls::is_private_host(url) {
+    if !crate::origins::is_private_host(url) {
         return Err(format!(
             "{url} is not on a private network — plain HTTP would send your \
              session cookie in the clear. Use a private address or https."
@@ -108,7 +108,7 @@ fn check_cleartext_target(url: &tauri::Url) -> Result<(), String> {
 /// Validate before persisting: a stored address that cannot be parsed would strand the app on
 /// the onboarding screen with no way back.
 fn accept_address(raw: &str) -> Result<String, String> {
-    let url = crate::urls::normalize_server_address(raw)?;
+    let url = crate::origins::normalize_server_address(raw)?;
     check_cleartext_target(&url)?;
     Ok(url.to_string())
 }
@@ -138,7 +138,7 @@ pub async fn app_save_settings(
         if token.is_empty() {
             crate::android::clear_secret_async(&app).await?;
         } else {
-            let endpoints = crate::urls::resolve_checked(&settings, true)
+            let endpoints = crate::origins::resolve_checked(&settings, true)
                 .ok_or_else(|| "server address cannot be resolved".to_string())?;
             crate::autologin::login(&app, &endpoints, &token)
                 .await
@@ -220,7 +220,7 @@ pub async fn app_take_pending_click(app: AppHandle) -> Option<PendingClick> {
     #[cfg(target_os = "macos")]
     {
         let _ = app;
-        crate::macos_notify::take_pending_click()
+        crate::notify::macos::take_pending_click()
     }
     #[cfg(not(any(target_os = "android", target_os = "macos")))]
     {
@@ -290,13 +290,13 @@ fn install_outcome(status: &'static str, reason: Option<&'static str>) -> Instal
 
 #[cfg(target_os = "android")]
 async fn check_update(app: &AppHandle) -> UpdateCheck {
-    let installed = match crate::update_android::version_code(app).await {
+    let installed = match crate::update::android::version_code(app).await {
         Ok(code) => code,
         Err(failure) => return UpdateCheck::new("failed").with_reason(failure.code()),
     };
     let mut check = UpdateCheck::new("current");
     check.current_version_code = Some(installed);
-    match crate::update_android::check(installed).await {
+    match crate::update::android::check(installed).await {
         Ok(Some(manifest)) => {
             check.status = "available";
             check.latest_version_name = Some(manifest.version_name);
@@ -313,9 +313,9 @@ async fn check_update(app: &AppHandle) -> UpdateCheck {
 
 #[cfg(target_os = "android")]
 async fn install_update(app: &AppHandle) -> InstallOutcome {
-    use crate::update_android::InstallState;
+    use crate::update::android::InstallState;
 
-    match crate::update_android::install(app).await {
+    match crate::update::android::install(app).await {
         Ok(InstallState::InstallerOpened) => install_outcome("installer-opened", None),
         Ok(InstallState::PermissionRequired) => install_outcome("permission-required", None),
         Ok(InstallState::Current) => install_outcome("current", None),
@@ -328,7 +328,7 @@ async fn install_update(app: &AppHandle) -> InstallOutcome {
 pub async fn app_update_info(app: AppHandle) -> UpdateInfo {
     let version_name = app.package_info().version.to_string();
     #[cfg(target_os = "android")]
-    let version_code = crate::update_android::version_code(&app).await.ok();
+    let version_code = crate::update::android::version_code(&app).await.ok();
     #[cfg(not(target_os = "android"))]
     let version_code = None;
     UpdateInfo {
