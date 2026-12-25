@@ -477,7 +477,6 @@ function HomeContent({
                   agentId={resumed.agent}
                   maxWidthCss={contentColumnMaxWidth}
                   questions={resumed.pendingQuestions}
-                  questionsFailed={resumed.questionsFailed === true}
                   answerQuestions={resumed.answerQuestions}
                   answerable={resumed.canSend}
                   onQuestionsSettled={resumed.refreshQuestions}

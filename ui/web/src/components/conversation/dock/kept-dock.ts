@@ -23,14 +23,13 @@ export interface KeptDock extends AgentRecord {
   // meiva:note
   // The open questions the reader left behind: only another one opens the dock on return.
   readonly questions: readonly number[];
-  readonly questionsFailed: boolean;
 }
 
 export const keptDocks = agentRecords<KeptDock>("meiva.dock.v1", (raw) => {
-  const { open, tab, forPending, questionsCollapsed, questions, questionsFailed, savedAt } = raw;
+  const { open, tab, forPending, questionsCollapsed, questions, savedAt } = raw;
   if (typeof open !== "boolean" || typeof forPending !== "boolean" || typeof questionsCollapsed !== "boolean") return null;
-  if (typeof questionsFailed !== "boolean" || typeof savedAt !== "number") return null;
+  if (typeof savedAt !== "number") return null;
   if (tab !== null && !isDockTab(tab)) return null;
   if (!Array.isArray(questions) || !questions.every((id) => typeof id === "number")) return null;
-  return { open, tab, forPending, questionsCollapsed, questions, questionsFailed, savedAt };
+  return { open, tab, forPending, questionsCollapsed, questions, savedAt };
 });

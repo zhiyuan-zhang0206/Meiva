@@ -155,6 +155,40 @@ describe("SchedulesPanel", () => {
     await waitFor(() => expect(restart).toHaveBeenCalledWith(target(12)));
   });
 
+  it("shows an inline error with Retry on cold load failure and recovers on retry", async () => {
+    transport.nodeSchedules.list
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(snapshot([SCHEDULE]));
+    wrap(<SchedulesPanel />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not load schedules.");
+    expect(alert.textContent).not.toContain("retrying");
+
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await screen.findByText("custom-nightly");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps cached schedules visible silently when a background refresh fails", async () => {
+    let changed: ((kind: "schedules" | "notifications") => void) | undefined;
+    transport.liveChat.followList.mockImplementation((...args: never[]) => {
+      changed = (args[0] as { changed: typeof changed }).changed;
+      return { update: () => undefined, close: () => undefined };
+    });
+    const list = vi.fn<NodeSchedulesClient["list"]>()
+      .mockResolvedValueOnce(snapshot([SCHEDULE]))
+      .mockRejectedValueOnce(new Error("transient blip"));
+    wrap(<ApiProvider api={{ ...transport, nodeSchedules: { ...transport.nodeSchedules, list } }}><SchedulesPanel /></ApiProvider>);
+
+    await screen.findByText("custom-nightly");
+    act(() => changed?.("schedules"));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByText("custom-nightly")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
 });
 
 describe("Node mode multi-host schedules", () => {

@@ -5,8 +5,8 @@ replaces the separate stacked `AgentStepsCard`, `PendingStrip`, and
 `QuestionPanel` cards with one upward-expanding dock anchored directly above
 the untouched `Composer`. It is an in-flow card resting flat on the
 composer's top rule (open bottom edge, no drop shadow) whenever any tab is
-active and returns `null` when an agent has no open questions, failed question
-feed, steps, background shells, schedules, active descendants, or pending user
+active and returns `null` when an agent has no open questions, steps,
+background shells, schedules, active descendants, or pending user
 messages. Its height, open panel included, is part of the bottom dock the
 timeline measures: the timeline keeps the last reply above it, opening a panel
 lifts a reader on the tail, and closing one brings the messages back down
@@ -20,7 +20,10 @@ intercepts clicks on the collapsed bar.
 Tabs appear in fixed order with static, monochrome icons and text (no spinning
 indicators or warning/accent colors in the dock bar):
 
-1. **Questions** (`CircleHelp`) — hidden when count is 0 and no load failure.
+1. **Questions** (`CircleHelp`) — hidden when count is 0. A failed
+   pending-questions read stays silent (Tier 0 in
+   [Error states](../../frontend-components/error-states.md)): it keeps any
+   cached questions and never opens an empty tab or shows a load-failure notice.
    When open questions transition `0 -> >0`, the dock selects `Questions` and
    expands unless the user explicitly collapsed questions for that agent, while
    keeping `Steps` and other active tabs one click away.
@@ -95,8 +98,9 @@ from. If the set changes, the latest questions replace that agent's cached rows,
 the panel reports the change, and drafts for still-open questions stay intact.
 Drafts live in memory per agent and question and survive navigation, collapse,
 and switching agents. Resolved and closed questions leave no drafts behind.
-Successful submission refreshes the conversation's open questions. A
-failed feed visibly reports the failure and preserves stale questions.
+Successful submission refreshes the conversation's open questions. A failed
+background refresh keeps cached questions silently without showing a failure
+notice or opening the tab.
 
 Pending forms appear here once. The right panel remains a document/Inspector
 surface, and resolved questions arrive in the message list as ordinary system
