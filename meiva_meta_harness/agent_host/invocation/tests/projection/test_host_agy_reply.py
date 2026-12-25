@@ -74,7 +74,7 @@ def _configured(home: Path) -> tuple[HostLocalWrites, HostHarnessConfig]:
 
 
 def _agy_executable(home: Path) -> Path:
-    fixture = Path(__file__).parents[1] / "provider/tests/host_agy_cli.py"
+    fixture = Path(__file__).parents[2] / "provider/tests/host_agy_cli.py"
     executable = home / "agy"
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)

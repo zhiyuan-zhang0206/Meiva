@@ -62,7 +62,7 @@ from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
-_CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_claude_cli.py"
+_CLI = Path(__file__).parents[2] / "provider" / "tests" / "host_claude_cli.py"
 
 
 def _host(path: Path, wakes: HostWake) -> HostLocalWrites:
