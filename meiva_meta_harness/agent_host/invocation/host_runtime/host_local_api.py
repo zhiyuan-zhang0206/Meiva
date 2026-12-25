@@ -58,6 +58,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     RosterPassData,
     UserActivity,
     WorkerIdentity,
+    not_focused,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     ClusterLiveness,
@@ -261,7 +262,10 @@ class HostLocalAPI:
 
     def _agents_here(self) -> tuple[UUID, ...]:
         # One held for a move is not active here and is still the user's to see and read.
-        return tuple(dict.fromkeys((*self.local_agents(), *tuple(self.writes.paused))))
+        paused = self.writes.paused
+        if not paused:
+            return tuple(self.local_agents())
+        return tuple(dict.fromkeys((*self.local_agents(), *tuple(paused))))
 
     def hosted_here(self, agent: UUID) -> bool:
         return agent in self._agents_here()
@@ -418,8 +422,14 @@ class HostLocalAPI:
                         records, focuses, workers
                     ),
                     select_roots=_remote_roots,
-                    is_focused=lambda agent: any(
-                        focus.matches(agent, self.alias_for(agent)) for focus in focuses
+                    is_focused=(
+                        (
+                            lambda agent: any(
+                                focus.matches(agent, self.alias_for(agent)) for focus in focuses
+                            )
+                        )
+                        if focuses
+                        else not_focused
                     ),
                     keep_hidden=keep_hidden,
                 )

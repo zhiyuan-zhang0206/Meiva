@@ -162,8 +162,8 @@ async def _unused_apply(*_args: object) -> tuple[int, bytes, str]:
     raise AssertionError("benchmark roster reads must stay read-only")
 
 
-async def _no_schedule(_agent: UUID) -> tuple[()]:
-    return ()
+async def _no_schedule(_agents: Sequence[UUID]) -> dict[UUID, tuple[()]]:
+    return {}
 
 
 @dataclass(slots=True)

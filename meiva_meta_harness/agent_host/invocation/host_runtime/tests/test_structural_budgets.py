@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -83,10 +83,6 @@ async def _unused_apply(*_args: object) -> tuple[int, bytes, str]:
     raise AssertionError("roster reads must stay read-only")
 
 
-async def _no_schedule(_agent: UUID) -> tuple[()]:
-    return ()
-
-
 def _make_agent_uuid(index: int) -> UUID:
     return UUID(int=0x0190_D000_0000_7000_8000_0000_0000_0000 + index)
 
@@ -95,7 +91,7 @@ def _setup_synthetic_roster_host(
     root: Path,
     total_agents: int,
     visible_agents: int,
-) -> tuple[HostLocalWrites, HostLocalAPI]:
+) -> tuple[HostLocalWrites, HostLocalAPI, list[int]]:
     home = root.resolve()
     state = home / "state"
     agents_dir = state / "agents"
@@ -141,11 +137,17 @@ def _setup_synthetic_roster_host(
     shells = HostShells(writes, home, lambda: _BASE_TIME)
     shells.open()
     workers = user_worker_identities(registry, agents, lambda _entry: "model-x")
+    schedule_calls: list[int] = []
+
+    async def count_schedule(agents_batch: Sequence[UUID]) -> dict[UUID, tuple[()]]:
+        schedule_calls.append(len(agents_batch))
+        return {}
+
     activity = UserActivity(
         writes=writes,
         agents=agents,
         alias_for=lambda _agent: None,
-        schedule_work=_no_schedule,
+        schedule_work=count_schedule,
         models={},
         workers=workers,
         shell_counts=shells.active_counts,
@@ -166,7 +168,7 @@ def _setup_synthetic_roster_host(
         alias_for=activity.alias_for,
         read_roster_pass=activity.read_roster_pass,
     )
-    return writes, api
+    return writes, api, schedule_calls
 
 
 _ACTIVE_OPEN_COUNTERS: list[dict[str, int]] = []
@@ -205,79 +207,76 @@ def _count_sqlite_opens() -> Generator[dict[str, int]]:
         _ACTIVE_OPEN_COUNTERS.remove(counts)
 
 
+async def _measure_roster_budget(root: Path, total: int) -> tuple[int, int, int, int]:
+    writes, api, schedule_calls = _setup_synthetic_roster_host(root, total, _VISIBLE_COUNT)
+    with (
+        writes.changes.hear_commits(writes.node.host_db.parent),
+        _count_sqlite_opens() as counts,
+    ):
+        cold_snap, cold_recs = await api.read_roster()
+        assert counts["host_db"] == 1, (
+            f"N={total}: cold read_roster opened host.db {counts['host_db']} times (expected 1)"
+        )
+        assert counts["agent_db"] == _VISIBLE_COUNT, (
+            f"N={total}: cold read_roster opened agent.db {counts['agent_db']} times "
+            f"(expected {_VISIBLE_COUNT})"
+        )
+        counts["host_db"] = counts["agent_db"] = counts["shells_db"] = 0
+        schedule_calls.clear()
+
+        # OS-level guard proves warm read_roster performs zero disk opens at all.
+        sample_worker = writes.node.agent_state_dir / str(_make_agent_uuid(total)) / "agent.db"
+        shells_db = writes.node.host_db.parent / "shells.sqlite3"
+        for path in (writes.node.host_db, shells_db, sample_worker):
+            path.chmod(0)
+        try:
+            warm_snap, warm_recs = await api.read_roster()
+        finally:
+            for path in (writes.node.host_db, shells_db, sample_worker):
+                path.chmod(0o600)
+
+        warm_schedule_calls = len(schedule_calls)
+        assert warm_schedule_calls == 1, (
+            f"N={total}: warm read_roster made {warm_schedule_calls} schedule_work calls "
+            "(expected O(1) == 1 batch call)"
+        )
+        assert warm_snap == cold_snap
+        assert warm_recs == cold_recs
+        assert counts == {"host_db": 0, "agent_db": 0, "shells_db": 0}, (
+            f"N={total}: warm read_roster opened SQLite files: {counts}"
+        )
+        assert len(warm_snap.agents) == _VISIBLE_COUNT
+        assert all(row.worker_observations is None for row in warm_snap.agents)
+        return (
+            len(json.dumps(roster_rows(None, (warm_snap,))).encode("utf-8")),
+            len(warm_snap.model_dump_json().encode("utf-8")),
+            len(warm_recs),
+            warm_schedule_calls,
+        )
+
+
 async def test_roster_scalability_budget_across_hidden_workers(tmp_path: Path) -> None:
     """Budget 1: cold/warm read_roster opens O(visible) agent.db files, host.db is O(1),
-    and wire + internal snapshot + record bytes do not grow with idle hidden workers."""
-    results: dict[int, tuple[int, int, int, int, int, int, int]] = {}
-    for total in (50, 1_000):
-        writes, api = _setup_synthetic_roster_host(tmp_path / f"n-{total}", total, _VISIBLE_COUNT)
-        with (
-            writes.changes.hear_commits(writes.node.host_db.parent),
-            _count_sqlite_opens() as counts,
-        ):
-            cold_snap, cold_recs = await api.read_roster()
-            cold_host_opens = counts["host_db"]
-            cold_agent_opens = counts["agent_db"]
-            counts["host_db"] = 0
-            counts["agent_db"] = 0
-            counts["shells_db"] = 0
-
-            # OS-level guard proves warm read_roster performs zero disk opens at all.
-            sample_worker = writes.node.agent_state_dir / str(_make_agent_uuid(total)) / "agent.db"
-            shells_db = writes.node.host_db.parent / "shells.sqlite3"
-            writes.node.host_db.chmod(0)
-            shells_db.chmod(0)
-            sample_worker.chmod(0)
-            try:
-                warm_snap, warm_recs = await api.read_roster()
-            finally:
-                writes.node.host_db.chmod(0o600)
-                shells_db.chmod(0o600)
-                sample_worker.chmod(0o600)
-            assert warm_snap == cold_snap
-            assert warm_recs == cold_recs
-            assert counts["agent_db"] == 0, (
-                f"N={total}: warm read_roster opened agent.db {counts['agent_db']} times (expected 0)"
-            )
-            assert counts["host_db"] == 0, (
-                f"N={total}: warm read_roster opened host.db {counts['host_db']} times (expected 0)"
-            )
-            assert counts["shells_db"] == 0, (
-                f"N={total}: warm read_roster opened shells.sqlite3 {counts['shells_db']} times (expected 0)"
-            )
-            assert cold_host_opens == 1, (
-                f"N={total}: cold read_roster opened host.db {cold_host_opens} times (expected O(1) == 1)"
-            )
-            assert cold_agent_opens == _VISIBLE_COUNT, (
-                f"N={total}: cold read_roster opened agent.db {cold_agent_opens} times "
-                f"(expected O(visible) == {_VISIBLE_COUNT})"
-            )
-            assert len(warm_snap.agents) == _VISIBLE_COUNT
-            assert all(row.worker_observations is None for row in warm_snap.agents)
-            visible_bytes = len(json.dumps(roster_rows(None, (warm_snap,))).encode("utf-8"))
-            internal_bytes = len(warm_snap.model_dump_json().encode("utf-8"))
-            record_count = len(warm_recs)
-            results[total] = (
-                cold_host_opens,
-                cold_agent_opens,
-                counts["agent_db"],
-                len(warm_snap.agents),
-                visible_bytes,
-                internal_bytes,
-                record_count,
-            )
-
-    assert results[1_000][4] == results[50][4], (
+    schedule-work probes stay O(1) batch calls, and wire + internal snapshot + record bytes
+    do not grow with idle hidden workers."""
+    results = {
+        total: await _measure_roster_budget(tmp_path / f"n-{total}", total) for total in (50, 1_000)
+    }
+    assert results[1_000][0] == results[50][0], (
         f"visible roster payload grew with hidden workers: "
-        f"N=50 -> {results[50][4]}B, N=1000 -> {results[1_000][4]}B"
+        f"N=50 -> {results[50][0]}B, N=1000 -> {results[1_000][0]}B"
     )
-    assert results[1_000][5] == results[50][5], (
+    assert results[1_000][1] == results[50][1], (
         f"internal snapshot grew with hidden workers: "
-        f"N=50 -> {results[50][5]}B, N=1000 -> {results[1_000][5]}B"
+        f"N=50 -> {results[50][1]}B, N=1000 -> {results[1_000][1]}B"
     )
-    assert results[1_000][6] == results[50][6] == _VISIBLE_COUNT, (
+    assert results[1_000][2] == results[50][2] == _VISIBLE_COUNT, (
         f"hydrated records grew with hidden workers: "
-        f"N=50 -> {results[50][6]}, N=1000 -> {results[1_000][6]}"
+        f"N=50 -> {results[50][2]}, N=1000 -> {results[1_000][2]}"
+    )
+    assert results[1_000][3] == results[50][3] == 1, (
+        f"warm schedule_work calls grew with hidden workers: "
+        f"N=50 -> {results[50][3]}, N=1000 -> {results[1_000][3]}"
     )
 
 

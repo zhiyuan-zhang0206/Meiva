@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
@@ -44,6 +44,17 @@ class AttachedRunStatusReader:
             return ()
         with self.writes.read_agent(agent) as conn:
             return read_bridge_background(conn, binding.binding_id)
+
+    def background_work_batch(
+        self, agents: Sequence[UUID], *, now: float
+    ) -> dict[UUID, tuple[BackgroundItem, ...]]:
+        """Non-empty pending background work reported by attached sessions for `agents`."""
+        found: dict[UUID, tuple[BackgroundItem, ...]] = {}
+        for agent in agents:
+            items = tuple(item for item in self.background_work(agent) if item.pending_at(now))
+            if items:
+                found[agent] = items
+        return found
 
     def _read(self, agent: UUID) -> AttachedRunStatus | None:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, hosted):
