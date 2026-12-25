@@ -4,7 +4,6 @@ exports = [
     "fake_llm.py",
     "record_cli.py",
     "sanitize.py",
-    "scenarios.py",
     "synthetic_giants.py",
     "transcript_dataset.py",
     "transcript_stress.py",
@@ -13,10 +12,11 @@ exports = [
 [uses]
 "agy_fixtures.py" = ["sanitize.py"]
 "collect_dataset.py" = ["sanitize.py", "transcript_dataset.py"]
-"fake_llm.py" = ["scenarios.py"]
+"fake_llm.py" = ["fake_llm_protocol.py", "scenarios.py"]
+"fake_llm_protocol.py" = ["scenarios.py"]
 "record_cli.py" = ["fake_llm.py", "sanitize.py", "scenarios.py"]
-"synthetic_giants.py" = ["transcript_dataset.py"]
-"transcript_stress.py" = ["synthetic_giants.py", "transcript_dataset.py"]
+"synthetic_giants.py" = ["synthetic_rows.py", "transcript_dataset.py"]
+"transcript_stress.py" = ["stress", "synthetic_giants.py", "transcript_dataset.py"]
 "tests" = [
     "agy_fixtures.py",
     "collect_dataset.py",
@@ -28,6 +28,11 @@ exports = [
     "transcript_dataset.py",
     "transcript_stress.py",
 ]
+
+[purity]
+"fake_llm_protocol.py" = "strict"
+"scenarios.py" = "strict"
+"synthetic_rows.py" = "strict"
 
 [roots]
 "agy_fixtures.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }

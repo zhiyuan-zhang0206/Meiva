@@ -7,47 +7,26 @@ Never prints raw transcript contents or anomaly detail text.
 from __future__ import annotations
 
 import argparse
-import io
-import json
 import os
 import shutil
-import sqlite3
 import sys
 import tempfile
 import time
 import tracemalloc
-from collections import Counter
-from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
-    TimelineItemKind,
-    TimelineItemMeta,
-    TimelineItemStatus,
-)
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.options import options
-from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
 from base.lm.harness.antigravity.transcript.snapshot import IncrementalTranscriptReader
 from base.lm.harness.antigravity.transcript.window import EntryParser as AgyEntryParser
 from base.lm.harness.claude.transcript.window import EntryParser as ClaudeEntryParser
 from base.lm.harness.codex.transcript.window import EntryParser as CodexEntryParser
-from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry
-from base.lm.harness.session.transcript.projection import GrowingLedger, Projector
-from base.lm.harness.session.transcript.record_file import (
-    MAX_BLOCK_BYTES,
-    FileRow,
-    RecordFile,
-    UnreadRows,
-)
 from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
     ClaudeRecordReader,
 )
@@ -57,21 +36,37 @@ from meiva_meta_harness.agent_host.invocation.provider.records.codex_record impo
 )
 from meiva_meta_harness.agent_host.invocation.provider.records.record_reading import (
     FollowedRecord,
-    SpanRows,
-    follow_record,
 )
-from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.external_bridge.core.antigravity_record import (
     AntigravityRecord,
     DescendantTranscriptTracker,
     KnownInputs,
 )
 from meiva_meta_harness.external_bridge.core.claude.record import ClaudeRecord
-from meiva_meta_harness.external_bridge.core.claude.subagents import (
-    CATCH_UP_BYTES,
-    SubagentRecords,
+from scripts.harness_lab.stress.scorecard import (
+    CaseMeasurements,
+    CaseScore,
+    PaginationScore,
+    StressReport,
+    build_case_score,
+    format_json,
+    format_markdown,
 )
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from scripts.harness_lab.stress.stream_io import (
+    BASE_TIME,
+    append_codex_turn,
+    catch_up_subagents,
+    copy_subagents,
+    count_rows_and_max_line,
+    empty_span_rows,
+    extract_claude_session_id,
+    extract_codex_session_id,
+    extract_last_agy_step,
+    follow_counting,
+    open_agent_db,
+    stream_into_agent_db,
+)
 from scripts.harness_lab.synthetic_giants import (
     Scale,
     append_agy_probe_turn,
@@ -86,464 +81,38 @@ from scripts.harness_lab.transcript_dataset import (
     resolve_dataset_source,
 )
 
-_BASE_TIME = datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC)
+__all__ = [
+    "CaseScore",
+    "PaginationScore",
+    "StressReport",
+    "format_json",
+    "format_markdown",
+    "main",
+    "run_case",
+    "run_dataset_suite",
+    "run_pagination_benchmark",
+    "run_synthetic_suite",
+]
+
 _TAIL_GUARD_BYTES = 64 * 1024  # _TAIL_BYTES in record_reading.py
 _APPEND_READ_SLACK = 16 * 1024
-
-
-class _EntryParserProtocol(Protocol):
-    def entries(self, rows: Sequence[FileRow]) -> tuple[AnyEntry, ...]: ...
-
-
-class _CountingRawFile(io.FileIO):
-    """Counts exact bytes returned by OS ``read`` / ``readinto`` calls."""
-
-    def __init__(self, path: Path) -> None:
-        super().__init__(path, "rb")
-        self.bytes_read = 0
-
-    def read(self, size: int | None = -1) -> bytes:
-        data = super().read(size)
-        self.bytes_read += len(data)
-        return data
-
-    def readinto(self, buffer: object) -> int:
-        count = super().readinto(buffer)  # type: ignore[arg-type]
-        if count:
-            self.bytes_read += count
-        return count
-
-
-class _CountingUnreadRows(UnreadRows):
-    """Counts ``EntryParser`` anomalies by kind without storing raw detail strings."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.counts: Counter[str] = Counter()
-
-    def report(self, cli: str, anomaly: Anomaly) -> None:
-        del cli
-        self.counts[anomaly.anomaly.value] += 1
-
-
-@dataclass(frozen=True, slots=True)
-class CaseScore:
-    """Sanitized structural & performance metrics for one transcript case."""
-
-    id: str
-    harness: str
-    byte_size: int
-    row_count: int
-    max_line_bytes: int
-    turn_count: int
-    timeline_items_count: int
-    projection_gap_count: int
-    unread_rows_count: int
-    unread_by_kind: dict[str, int]
-    projector_anomaly_count: int
-    projector_anomaly_by_kind: dict[str, int]
-    cold_duration_s: float
-    peak_tracemalloc_mib: float
-    delta_bytes_appended: int
-    incremental_bytes_read: int | None
-    incremental_rows_written: int
-    incremental_duration_s: float
-    idempotent_rows_written: int
-    idempotent_bytes_read: int | None
-    subagent_count: int
-    subagent_total_bytes: int
-    subagent_caught_up_first_pass: bool | None
-    ok: bool
-    skipped_reader_reason: str | None = None
-    failure_reasons: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class PaginationScore:
-    """Metrics from deep cursor pagination over ``TimelineStoreV4``."""
-
-    row_count: int
-    backward_pages: int
-    forward_pages: int
-    backward_seen: int
-    forward_seen: int
-    duplicates: int
-    duration_s: float
-    peak_tracemalloc_mib: float
-    ok: bool
-
-
-@dataclass(frozen=True, slots=True)
-class StressReport:
-    """Complete sanitized stress-run scorecard."""
-
-    mode: str
-    cases: tuple[CaseScore, ...]
-    pagination: PaginationScore | None = None
-
-    @property
-    def ok(self) -> bool:
-        return all(c.ok for c in self.cases) and (self.pagination is None or self.pagination.ok)
-
-
-@dataclass(frozen=True, slots=True)
-class _StreamSummary:
-    turns_count: int
-    items_count: int
-    gaps_count: int
-    unread_by_kind: dict[str, int]
-    projector_by_kind: dict[str, int]
-
-
-def _empty_span_rows() -> SpanRows:
-    return SpanRows(lambda _span: b"", lambda _offset, _data: ())
-
-
-def _open_agent_db(db_path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
-    _ = conn.executescript(AGENT_DB.ddl)
-    _ = conn.execute("BEGIN")
-    return conn
-
-
-def _count_rows_and_max_line(path: Path) -> tuple[int, int]:
-    row_count = 0
-    max_line = 0
-    with path.open("rb") as handle:
-        for raw in handle:
-            if raw.strip():
-                row_count += 1
-            max_line = max(max_line, len(raw))
-    return row_count, max_line
-
-
-def _parse_json_dict(raw: bytes) -> dict[str, object] | None:
-    stripped = raw.strip()
-    if not stripped:
-        return None
-    try:
-        parsed = object_of(json.loads, stripped)
-    except json.JSONDecodeError:
-        return None
-    return {str(k): v for k, v in parsed.items()} if is_object_dict(parsed) else None
-
-
-def _extract_claude_session_id(path: Path) -> str:
-    with path.open("rb") as handle:
-        for raw in handle:
-            obj = _parse_json_dict(raw)
-            if obj is not None and isinstance(sid := obj.get("sessionId"), str) and sid.strip():
-                return sid.strip()
-    return "00000000-0000-4000-8000-000000000001"
-
-
-def _extract_codex_session_id(path: Path) -> str:
-    with path.open("rb") as handle:
-        obj = _parse_json_dict(handle.readline())
-    if (
-        obj is not None
-        and is_object_dict(payload := obj.get("payload"))
-        and isinstance(sid := payload.get("id"), str)
-        and sid.strip()
-    ):
-        return sid.strip()
-    raise ValueError("Codex rollout is missing session_meta.payload.id")
-
-
-def _extract_last_agy_step(path: Path) -> int:
-    last_step = 0
-    size = path.stat().st_size
-    with path.open("rb") as handle:
-        if size > 64 * 1024:
-            _ = handle.seek(size - 64 * 1024)
-            _ = handle.readline()
-        for raw in handle:
-            obj = _parse_json_dict(raw)
-            if obj is not None and type(step := obj.get("step_index")) is int:
-                last_step = max(last_step, step)
-    return last_step
-
-
-def _write_jsonl_append(path: Path, rows: Sequence[dict[str, object]]) -> int:
-    payload = ("\n".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n").encode("utf-8")
-    with path.open("ab") as handle:
-        _ = handle.write(payload)
-    return len(payload)
-
-
-def _inc_stamp() -> str:
-    return (_BASE_TIME + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-
-def _codex_event(stamp: str, kind: str, payload: dict[str, object]) -> dict[str, object]:
-    return {"timestamp": stamp, "type": "event_msg", "payload": {"type": kind, **payload}}
-
-
-def _append_codex_turn(path: Path, session_id: str, turn_id: str) -> int:
-    stamp, epoch = _inc_stamp(), int((_BASE_TIME + timedelta(hours=1)).timestamp())
-    return _write_jsonl_append(
-        path,
-        [
-            _codex_event(
-                stamp,
-                "task_started",
-                {
-                    "turn_id": turn_id,
-                    "root_turn_id": turn_id,
-                    "started_at": epoch,
-                    "turn_attribution": {
-                        "turn_id": turn_id,
-                        "root_turn_id": turn_id,
-                        "parent_turn_id": None,
-                        "turn_trigger": None,
-                    },
-                },
-            ),
-            _codex_event(
-                stamp,
-                "item_completed",
-                {
-                    "thread_id": session_id,
-                    "turn_id": turn_id,
-                    "item": {
-                        "type": "UserMessage",
-                        "id": f"um-{turn_id}",
-                        "client_id": f"cid-{turn_id}",
-                        "content": [{"type": "text", "text": "Incremental codex probe."}],
-                    },
-                    "started_at_ms": epoch * 1000,
-                    "completed_at_ms": epoch * 1000,
-                },
-            ),
-            _codex_event(
-                stamp,
-                "item_completed",
-                {
-                    "thread_id": session_id,
-                    "turn_id": turn_id,
-                    "item": {
-                        "type": "AgentMessage",
-                        "id": f"msg-{turn_id}",
-                        "content": [{"type": "Text", "text": "Incremental codex reply."}],
-                        "phase": "final_answer",
-                    },
-                    "started_at_ms": epoch * 1000,
-                    "completed_at_ms": epoch * 1000,
-                },
-            ),
-            _codex_event(
-                stamp,
-                "task_complete",
-                {
-                    "turn_id": turn_id,
-                    "root_turn_id": turn_id,
-                    "last_agent_message": "Incremental codex reply.",
-                    "started_at": epoch,
-                    "completed_at": epoch,
-                    "duration_ms": 1,
-                },
-            ),
-        ],
-    )
-
-
-def _draft_kind_to_v4(raw: str) -> TimelineItemKind:
-    return next((m for m in TimelineItemKind if m.value == raw), TimelineItemKind.SYSTEM_NOTE)
-
-
-def _scalar_int(conn: sqlite3.Connection, sql: str) -> int:
-    raw = object_of(conn.execute(sql).fetchone)
-    return raw[0] if isinstance(raw, tuple) and raw and isinstance(raw[0], int) else 0
-
-
-def _persist_items(
-    conn: sqlite3.Connection,
-    store: TimelineStoreV4,
-    *,
-    items: Sequence[tuple[str, str | None, TimelineItemKind, str, str | None]],
-    harness: Harness,
-) -> None:
-    for item_id, turn_id, kind, payload, created_at in items:
-        _ = store.upsert_item(
-            conn,
-            TimelineItemWrite(
-                item_id=item_id,
-                turn_id=turn_id,
-                kind=kind,
-                status=TimelineItemStatus.COMPLETED,
-                payload=payload[:4096],
-                created_at=created_at,
-                meta=TimelineItemMeta(harness=harness),
-            ),
-        )
-    conn.commit()
-    _ = conn.execute("BEGIN")
-
-
-def _stream_into_agent_db(
-    path: Path,
-    db_path: Path,
-    *,
-    harness: Harness,
-    parser_factory: Callable[[UnreadRows], _EntryParserProtocol],
-) -> _StreamSummary:
-    conn, store, unread = _open_agent_db(db_path), TimelineStoreV4(), _CountingUnreadRows()
-    parser, projector, ledger = parser_factory(unread), Projector(), GrowingLedger()
-    proj_anomalies: Counter[str] = Counter()
-    pending: list[tuple[str, str | None, TimelineItemKind, str, str | None]] = []
-
-    def record_projection(entries: tuple[AnyEntry, ...], *, release_held: bool) -> None:
-        proj = projector.feed(entries, release_held=release_held)
-        ledger.add(proj)
-        for anomaly in proj.anomalies:
-            proj_anomalies[anomaly.anomaly.value] += 1
-        pending.extend(
-            (
-                f"h{d.order.seq}.{d.order.sub}.{d.slot}",
-                d.turn,
-                _draft_kind_to_v4(d.kind.value),
-                d.payload,
-                d.at,
-            )
-            for d in proj.drafts
-        )
-        if len(pending) >= 500:
-            _persist_items(conn, store, items=pending, harness=harness)
-            pending.clear()
-
-    def on_row(row: FileRow) -> None:
-        record_projection(parser.entries((row,)), release_held=False)
-
-    try:
-        size = path.stat().st_size
-        result = RecordFile(path).stream_rows_after(
-            0, on_row=on_row, end_limit=size, max_row_bytes=MAX_BLOCK_BYTES
-        )
-        if result.end >= size:
-            record_projection((), release_held=True)
-        if pending:
-            _persist_items(conn, store, items=pending, harness=harness)
-        items_count = _scalar_int(conn, "SELECT COUNT(*) FROM timeline_items")
-        gaps_count = _scalar_int(
-            conn, "SELECT COUNT(*) FROM timeline_items WHERE source = 'projection_gap'"
-        )
-    finally:
-        conn.close()
-    return _StreamSummary(
-        turns_count=len(ledger.ledger().turns),
-        items_count=items_count,
-        gaps_count=gaps_count,
-        unread_by_kind=dict(sorted(unread.counts.items())),
-        projector_by_kind=dict(sorted(proj_anomalies.items())),
-    )
-
-
-def _follow_counting[R: (ClaudeRecordReader, CodexRecordReader)](
-    held: FollowedRecord[R] | None,
-    path: Path,
-    keys: tuple[str, ...],
-    start: Callable[[], R],
-) -> tuple[FollowedRecord[R], int]:
-    raw = _CountingRawFile(path)
-    with io.BufferedReader(raw, buffer_size=65536) as buffered:
-        updated = follow_record(held, path, buffered, keys, start)
-    return updated, raw.bytes_read
-
-
-def _copy_subagents(case: TranscriptCase, sub_dir: Path) -> tuple[int, int]:
-    count = total = 0
-    for src in case.subagents:
-        sub_dir.mkdir(parents=True, exist_ok=True)
-        _ = shutil.copyfile(src, sub_dir / src.name)
-        if src.name.endswith(".jsonl"):
-            count += 1
-            total += src.stat().st_size
-    return count, total
-
-
-def _catch_up_subagents(sub_dir: Path, failures: list[str]) -> bool:
-    sub_reader = SubagentRecords(sub_dir, step_bytes=CATCH_UP_BYTES)
-    sub_reader.refresh()
-    first_pass = sub_reader.caught_up
-    for _ in range(64):
-        if sub_reader.caught_up:
-            return first_pass
-        sub_reader.refresh()
-    failures.append("subagents_did_not_catch_up")
-    return first_pass
-
-
-def _build_score(
-    case: TranscriptCase,
-    *,
-    byte_size: int,
-    row_count: int,
-    max_line: int,
-    turn_count: int,
-    stream: _StreamSummary,
-    cold_duration_s: float,
-    peak_bytes: int,
-    delta_bytes: int,
-    inc_bytes_read: int | None,
-    inc_rows_written: int,
-    inc_duration_s: float,
-    idem_rows_written: int,
-    idem_bytes_read: int | None,
-    subagent_count: int,
-    subagent_total_bytes: int,
-    subagent_caught_up_first: bool | None,
-    failures: list[str],
-    skipped_reason: str | None = None,
-) -> CaseScore:
-    if stream.gaps_count != 0:
-        failures.append(f"projection_gap={stream.gaps_count}")
-    if case.expected_min_turns is not None and turn_count < case.expected_min_turns:
-        failures.append(f"turns_below_min({turn_count}<{case.expected_min_turns})")
-    return CaseScore(
-        id=case.id,
-        harness=case.harness,
-        byte_size=byte_size,
-        row_count=row_count,
-        max_line_bytes=max_line,
-        turn_count=turn_count,
-        timeline_items_count=stream.items_count,
-        projection_gap_count=stream.gaps_count,
-        unread_rows_count=sum(stream.unread_by_kind.values()),
-        unread_by_kind=stream.unread_by_kind,
-        projector_anomaly_count=sum(stream.projector_by_kind.values()),
-        projector_anomaly_by_kind=stream.projector_by_kind,
-        cold_duration_s=round(cold_duration_s, 4),
-        peak_tracemalloc_mib=round(peak_bytes / (1024 * 1024), 2),
-        delta_bytes_appended=delta_bytes,
-        incremental_bytes_read=inc_bytes_read,
-        incremental_rows_written=inc_rows_written,
-        incremental_duration_s=round(inc_duration_s, 4),
-        idempotent_rows_written=idem_rows_written,
-        idempotent_bytes_read=idem_bytes_read,
-        subagent_count=subagent_count,
-        subagent_total_bytes=subagent_total_bytes,
-        subagent_caught_up_first_pass=subagent_caught_up_first,
-        ok=not failures,
-        skipped_reader_reason=skipped_reason,
-        failure_reasons=tuple(failures),
-    )
 
 
 def _run_claude_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     failures: list[str] = []
     byte_size = case.path.stat().st_size
-    row_count, max_line = _count_rows_and_max_line(case.path)
-    session_id = _extract_claude_session_id(case.path)
+    row_count, max_line = count_rows_and_max_line(case.path)
+    session_id = extract_claude_session_id(case.path)
     copy_path = work_dir / f"{session_id}.jsonl"
     _ = shutil.copyfile(case.path, copy_path)
     sub_dir = work_dir / session_id / "subagents"
-    sub_count, sub_bytes = _copy_subagents(case, sub_dir)
+    sub_count, sub_bytes = copy_subagents(case.subagents, sub_dir)
 
     tracemalloc.start()
     t0 = time.perf_counter()
-    held, _ = _follow_counting(None, copy_path, (), lambda: ClaudeRecordReader(session_id, ()))
-    cold_turns = len(held.reader.context(rows=_empty_span_rows()).ledger.turns)
-    stream = _stream_into_agent_db(
+    held, _ = follow_counting(None, copy_path, (), lambda: ClaudeRecordReader(session_id, ()))
+    cold_turns = len(held.reader.context(rows=empty_span_rows()).ledger.turns)
+    stream = stream_into_agent_db(
         copy_path,
         work_dir / "agent.db",
         harness=Harness.CLAUDE_CODE,
@@ -552,7 +121,7 @@ def _run_claude_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     bridge_record = ClaudeRecord(copy_path, session_id)
     while not bridge_record.at_end:
         _ = bridge_record.read()
-    sub_first = _catch_up_subagents(sub_dir, failures) if sub_count > 0 else None
+    sub_first = catch_up_subagents(sub_dir, failures) if sub_count > 0 else None
     cold_duration = time.perf_counter() - t0
     _, peak_bytes = tracemalloc.get_traced_memory()
     tracemalloc.stop()
@@ -560,12 +129,12 @@ def _run_claude_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     inc_input_id = "stress-inc-claude-001"
     delta_bytes = append_claude_probe_turn(copy_path, session_id, inc_input_id)
     inc_t0 = time.perf_counter()
-    held, inc_bytes_read = _follow_counting(
+    held, inc_bytes_read = follow_counting(
         held, copy_path, (inc_input_id,), lambda: ClaudeRecordReader(session_id, (inc_input_id,))
     )
     inc_duration = time.perf_counter() - inc_t0
     inc_rows = len(bridge_record.read())
-    held, idem_bytes_read = _follow_counting(
+    held, idem_bytes_read = follow_counting(
         held, copy_path, (inc_input_id,), lambda: ClaudeRecordReader(session_id, (inc_input_id,))
     )
     idem_rows = len(bridge_record.read())
@@ -576,32 +145,36 @@ def _run_claude_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     if idem_rows != 0:
         failures.append(f"idempotent_reread_wrote_{idem_rows}")
 
-    return _build_score(
-        case,
-        byte_size=byte_size,
-        row_count=row_count,
-        max_line=max_line,
-        turn_count=cold_turns,
-        stream=stream,
-        cold_duration_s=cold_duration,
-        peak_bytes=peak_bytes,
-        delta_bytes=delta_bytes,
-        inc_bytes_read=inc_bytes_read,
-        inc_rows_written=inc_rows,
-        inc_duration_s=inc_duration,
-        idem_rows_written=idem_rows,
-        idem_bytes_read=idem_bytes_read,
-        subagent_count=sub_count,
-        subagent_total_bytes=sub_bytes,
-        subagent_caught_up_first=sub_first,
-        failures=failures,
+    return build_case_score(
+        CaseMeasurements(
+            case_id=case.id,
+            harness=case.harness,
+            expected_min_turns=case.expected_min_turns,
+            byte_size=byte_size,
+            row_count=row_count,
+            max_line=max_line,
+            turn_count=cold_turns,
+            cold_duration_s=cold_duration,
+            peak_bytes=peak_bytes,
+            delta_bytes=delta_bytes,
+            inc_bytes_read=inc_bytes_read,
+            inc_rows_written=inc_rows,
+            inc_duration_s=inc_duration,
+            idem_rows_written=idem_rows,
+            idem_bytes_read=idem_bytes_read,
+            subagent_count=sub_count,
+            subagent_total_bytes=sub_bytes,
+            subagent_caught_up_first=sub_first,
+        ),
+        stream,
+        failures,
     )
 
 
 def _run_antigravity_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     failures: list[str] = []
     byte_size = case.path.stat().st_size
-    row_count, max_line = _count_rows_and_max_line(case.path)
+    row_count, max_line = count_rows_and_max_line(case.path)
     session_id = "10000003-0000-4000-8000-000000000099"
     copy_path = work_dir / "transcript_full.jsonl"
     _ = shutil.copyfile(case.path, copy_path)
@@ -617,8 +190,8 @@ def _run_antigravity_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     inc_reader = IncrementalTranscriptReader()
     snapshot = inc_reader.read(copy_path)
     tracker = DescendantTranscriptTracker()
-    _ = tracker.probe(session_id, copy_path, now=_BASE_TIME.timestamp())
-    stream = _stream_into_agent_db(
+    _ = tracker.probe(session_id, copy_path, now=BASE_TIME.timestamp())
+    stream = stream_into_agent_db(
         copy_path, work_dir / "agent.db", harness=Harness.ANTIGRAVITY, parser_factory=AgyEntryParser
     )
     cold_duration = time.perf_counter() - t0
@@ -626,13 +199,13 @@ def _run_antigravity_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     tracemalloc.stop()
 
     delta_bytes = append_agy_probe_turn(
-        copy_path, _extract_last_agy_step(copy_path) + 1, "agy-inc-001"
+        copy_path, extract_last_agy_step(copy_path) + 1, "agy-inc-001"
     )
     inc_t0 = time.perf_counter()
     new_bound = copy_path.stat().st_size
     inc_payloads = agy_record.read(inputs=KnownInputs(through=new_bound))
     snapshot_after = inc_reader.read(copy_path)
-    _ = tracker.probe(session_id, copy_path, now=_BASE_TIME.timestamp())
+    _ = tracker.probe(session_id, copy_path, now=BASE_TIME.timestamp())
     inc_duration = time.perf_counter() - inc_t0
     inc_rows = len(snapshot_after.rows) - len(snapshot.rows) or len(inc_payloads)
     idem_payloads = agy_record.read(inputs=KnownInputs(through=new_bound))
@@ -643,33 +216,37 @@ def _run_antigravity_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     if idem_rows != 0:
         failures.append(f"idempotent_reread_wrote_{idem_rows}")
 
-    return _build_score(
-        case,
-        byte_size=byte_size,
-        row_count=row_count,
-        max_line=max_line,
-        turn_count=stream.turns_count,
-        stream=stream,
-        cold_duration_s=cold_duration,
-        peak_bytes=peak_bytes,
-        delta_bytes=delta_bytes,
-        inc_bytes_read=delta_bytes,
-        inc_rows_written=inc_rows,
-        inc_duration_s=inc_duration,
-        idem_rows_written=idem_rows,
-        idem_bytes_read=0,
-        subagent_count=len(case.subagents),
-        subagent_total_bytes=sum(p.stat().st_size for p in case.subagents),
-        subagent_caught_up_first=None,
-        failures=failures,
+    return build_case_score(
+        CaseMeasurements(
+            case_id=case.id,
+            harness=case.harness,
+            expected_min_turns=case.expected_min_turns,
+            byte_size=byte_size,
+            row_count=row_count,
+            max_line=max_line,
+            turn_count=stream.turns_count,
+            cold_duration_s=cold_duration,
+            peak_bytes=peak_bytes,
+            delta_bytes=delta_bytes,
+            inc_bytes_read=delta_bytes,
+            inc_rows_written=inc_rows,
+            inc_duration_s=inc_duration,
+            idem_rows_written=idem_rows,
+            idem_bytes_read=0,
+            subagent_count=len(case.subagents),
+            subagent_total_bytes=sum(p.stat().st_size for p in case.subagents),
+            subagent_caught_up_first=None,
+        ),
+        stream,
+        failures,
     )
 
 
 def _run_codex_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     failures: list[str] = []
     byte_size = case.path.stat().st_size
-    row_count, max_line = _count_rows_and_max_line(case.path)
-    session_id = _extract_codex_session_id(case.path)
+    row_count, max_line = count_rows_and_max_line(case.path)
+    session_id = extract_codex_session_id(case.path)
     copy_path = work_dir / f"rollout-{session_id}.jsonl"
     _ = shutil.copyfile(case.path, copy_path)
     skipped_reason: str | None = None
@@ -681,9 +258,9 @@ def _run_codex_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     if byte_size > MAX_RECOVERY_BYTES:
         skipped_reason = f"exceeds_MAX_RECOVERY_BYTES({byte_size}>{MAX_RECOVERY_BYTES})"
     else:
-        held, _ = _follow_counting(None, copy_path, (), lambda: CodexRecordReader(session_id, ()))
-        cold_turns = len(held.reader.analysis(rows=_empty_span_rows()).ledger.turns)
-    stream = _stream_into_agent_db(
+        held, _ = follow_counting(None, copy_path, (), lambda: CodexRecordReader(session_id, ()))
+        cold_turns = len(held.reader.analysis(rows=empty_span_rows()).ledger.turns)
+    stream = stream_into_agent_db(
         copy_path, work_dir / "agent.db", harness=Harness.CODEX, parser_factory=CodexEntryParser
     )
     cold_duration = time.perf_counter() - t0
@@ -697,45 +274,49 @@ def _run_codex_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     if held is not None:
         turn_id = "00000000-0000-7000-8000-ffffffff0001"
         inc_key = f"cid-{turn_id}"
-        delta_bytes = _append_codex_turn(copy_path, session_id, turn_id)
+        delta_bytes = append_codex_turn(copy_path, session_id, turn_id)
         inc_t0 = time.perf_counter()
-        held, inc_bytes_read = _follow_counting(
+        held, inc_bytes_read = follow_counting(
             held, copy_path, (inc_key,), lambda: CodexRecordReader(session_id, (inc_key,))
         )
         inc_duration = time.perf_counter() - inc_t0
-        after_turns = len(held.reader.analysis(rows=_empty_span_rows()).ledger.turns)
+        after_turns = len(held.reader.analysis(rows=empty_span_rows()).ledger.turns)
         inc_rows = max(0, after_turns - cold_turns)
-        held, idem_bytes_read = _follow_counting(
+        held, idem_bytes_read = follow_counting(
             held, copy_path, (inc_key,), lambda: CodexRecordReader(session_id, (inc_key,))
         )
         idem_rows = max(
-            0, len(held.reader.analysis(rows=_empty_span_rows()).ledger.turns) - after_turns
+            0, len(held.reader.analysis(rows=empty_span_rows()).ledger.turns) - after_turns
         )
         if inc_bytes_read > delta_bytes + _TAIL_GUARD_BYTES + _APPEND_READ_SLACK:
             failures.append(f"incremental_read_not_o_delta({inc_bytes_read}>{delta_bytes})")
         if idem_rows != 0:
             failures.append(f"idempotent_reread_wrote_{idem_rows}")
 
-    return _build_score(
-        case,
-        byte_size=byte_size,
-        row_count=row_count,
-        max_line=max_line,
-        turn_count=cold_turns if held is not None else stream.turns_count,
-        stream=stream,
-        cold_duration_s=cold_duration,
-        peak_bytes=peak_bytes,
-        delta_bytes=delta_bytes,
-        inc_bytes_read=inc_bytes_read,
-        inc_rows_written=inc_rows,
-        inc_duration_s=inc_duration,
-        idem_rows_written=idem_rows,
-        idem_bytes_read=idem_bytes_read,
-        subagent_count=len(case.subagents),
-        subagent_total_bytes=sum(p.stat().st_size for p in case.subagents),
-        subagent_caught_up_first=None,
-        failures=failures,
-        skipped_reason=skipped_reason,
+    return build_case_score(
+        CaseMeasurements(
+            case_id=case.id,
+            harness=case.harness,
+            expected_min_turns=case.expected_min_turns,
+            byte_size=byte_size,
+            row_count=row_count,
+            max_line=max_line,
+            turn_count=cold_turns if held is not None else stream.turns_count,
+            cold_duration_s=cold_duration,
+            peak_bytes=peak_bytes,
+            delta_bytes=delta_bytes,
+            inc_bytes_read=inc_bytes_read,
+            inc_rows_written=inc_rows,
+            inc_duration_s=inc_duration,
+            idem_rows_written=idem_rows,
+            idem_bytes_read=idem_bytes_read,
+            subagent_count=len(case.subagents),
+            subagent_total_bytes=sum(p.stat().st_size for p in case.subagents),
+            subagent_caught_up_first=None,
+            skipped_reason=skipped_reason,
+        ),
+        stream,
+        failures,
     )
 
 
@@ -743,7 +324,7 @@ def run_pagination_benchmark(*, row_count: int = 5200, page_limit: int = 128) ->
     """Populate a temporary ``agent.db`` with ``row_count`` rows and verify cursor pagination."""
     store = TimelineStoreV4()
     with tempfile.TemporaryDirectory(prefix="meiva-pagination-stress-") as tmp:
-        conn = _open_agent_db(Path(tmp) / "agent.db")
+        conn = open_agent_db(Path(tmp) / "agent.db")
         _ = populate_timeline_v4_deep(conn, row_count=row_count)
         tracemalloc.start()
         t0 = time.perf_counter()
@@ -826,65 +407,6 @@ def run_dataset_suite(dataset_path: Path) -> StressReport:
         mode="archive" if loaded.source_is_archive else "directory",
         cases=scores,
     )
-
-
-def format_markdown(report: StressReport) -> str:
-    """Format a sanitized Markdown scorecard (never includes transcript text)."""
-    lines = [
-        f"## Transcript Stress Report (`{report.mode}`)",
-        "",
-        "| Case | Harness | Size (MiB) | Rows | MaxLine (MiB) | Turns | Items | Gaps | Unread | Cold (s) | Peak (MiB) | Inc Read / Δ | Idem | OK |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
-    ]
-    for c in report.cases:
-        inc = (
-            f"{c.incremental_bytes_read}/{c.delta_bytes_appended}"
-            if c.incremental_bytes_read is not None
-            else "n/a"
-        )
-        status = "PASS" if c.ok else f"FAIL ({','.join(c.failure_reasons)})"
-        lines.append(
-            f"| `{c.id}` | `{c.harness}` | {c.byte_size / (1024 * 1024):.2f} | {c.row_count} "
-            f"| {c.max_line_bytes / (1024 * 1024):.2f} | {c.turn_count} "
-            f"| {c.timeline_items_count} | {c.projection_gap_count} | {c.unread_rows_count} "
-            f"| {c.cold_duration_s:.3f} | {c.peak_tracemalloc_mib:.2f} | {inc} "
-            f"| {c.idempotent_rows_written} | {status} |"
-        )
-        if c.unread_by_kind:
-            lines.append(f"  - unread kinds for `{c.id}`: `{c.unread_by_kind}`")
-        if c.projector_anomaly_by_kind:
-            lines.append(f"  - projector anomalies for `{c.id}`: `{c.projector_anomaly_by_kind}`")
-        if c.skipped_reader_reason:
-            lines.append(f"  - reader note for `{c.id}`: `{c.skipped_reader_reason}`")
-        if c.subagent_count:
-            lines.append(
-                f"  - subagents for `{c.id}`: count={c.subagent_count}, "
-                f"bytes={c.subagent_total_bytes / (1024 * 1024):.2f} MiB, "
-                f"caught_up_first_pass={c.subagent_caught_up_first_pass}"
-            )
-    if report.pagination is not None:
-        p = report.pagination
-        lines.extend(
-            [
-                "",
-                f"- `timeline_v4_deep_pagination`: rows={p.row_count}, "
-                f"back_pages={p.backward_pages}, fwd_pages={p.forward_pages}, "
-                f"dups={p.duplicates}, duration={p.duration_s:.3f}s, "
-                f"peak={p.peak_tracemalloc_mib:.2f} MiB, ok={p.ok}",
-            ]
-        )
-    return "\n".join(lines) + "\n"
-
-
-def format_json(report: StressReport) -> str:
-    """Format a sanitized JSON scorecard."""
-    payload = {
-        "mode": report.mode,
-        "ok": report.ok,
-        "cases": [asdict(case) for case in report.cases],
-        "pagination": asdict(report.pagination) if report.pagination is not None else None,
-    }
-    return json.dumps(payload, indent=2) + "\n"
 
 
 @dataclass(frozen=True)
