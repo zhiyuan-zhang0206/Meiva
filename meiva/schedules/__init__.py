@@ -12,11 +12,15 @@ from base.api_contracts.host.schedule_capability import (
     ScheduleOperation,
     ScheduleTriggerKind,
 )
+from base.api_contracts.host.schedule_capability import (
+    ScheduleRunResult as ScheduleRunResult,
+)
 from meiva.sdk_surface import attachment_transport
 from meiva.sdk_surface.validation import peer_target
 
 __all_for_meiva__ = [
     "Schedule",
+    "ScheduleRunResult",
     "at",
     "cancel",
     "cron",
@@ -48,8 +52,6 @@ def _create(
 ) -> Schedule:
     if (script is None) == (message is None):
         raise ValueError("exactly one of script or message is required")
-    if script is not None and target_agent_id is not None:
-        raise ValueError("target_agent_id is for a message; a script names its own targets")
     request = CreateSchedule(
         name=name,
         trigger_kind=trigger_kind,
@@ -155,11 +157,14 @@ def every(
 
     Pass exactly one of `script` and `message`. Each fire delivers `message` to
     `target_agent_id`, an Agent's UUID or alias, which defaults to you, or runs `script`: plain
-    Python that starts no turn and costs no tokens unless it calls
-    `meiva.agents.send_message(agent_id, text)`. It runs as you, in `schedules/<id>/` of your
-    workspace, where its files stay between fires, `latest.log` has its last output and
-    `timeout_seconds` ends it. When it starts to fail you get one message, and no more until a
-    run succeeds. You own the schedule.
+    Python that starts no turn and costs no tokens unless it wakes an agent. A script may define
+    a top-level `def run() -> ScheduleRunResult` returning `ScheduleRunResult.noop(...)`,
+    `.wake(message, stop=..., cancel=...)`, `.stop(...)`, or `.cancel(...)`; `.wake(...)` targets
+    `target_agent_id` when set, otherwise you. A script without `def run()` executes as `__main__`
+    and may call `meiva.agents.send_message(agent_id, text)`. It runs as you, in `schedules/<id>/`
+    of your workspace, where its files stay between fires, `latest.log` has its last output and
+    `timeout_seconds` ends it. When it starts to fail you get one message, and after 5 consecutive
+    failures the schedule is disabled automatically with one notice. You own the schedule.
     """
     if interval_seconds < 30:
         raise ValueError("interval_seconds must be at least 30")

@@ -1,17 +1,26 @@
-exports = ["__init__.py", "contracts.py", "engine.py", "plan.py", "service.py", "store.py", "tests", "triggers.py"]
+exports = ["__init__.py", "contracts.py", "engine.py", "plan.py", "script_runner.py", "service.py", "store.py", "tests", "triggers.py"]
 
 [uses]
-"__init__.py" = ["builtins.py", "contracts.py", "engine.py", "service.py", "store.py"]
+"__init__.py" = ["builtins.py", "contracts.py", "engine.py", "script_result.py", "service.py", "store.py"]
 "builtins.py" = ["plan.py", "store.py", "triggers.py"]
 "contracts.py" = ["plan.py", "store.py"]
-"engine.py" = ["builtins.py", "plan.py", "run_files.py", "run_records.py", "script_process.py", "store.py", "triggers.py"]
+"engine.py" = ["builtins.py", "failure_notices.py", "plan.py", "run_files.py", "run_records.py", "script_process.py", "script_result.py", "store.py", "triggers.py"]
+"failure_notices.py" = ["plan.py", "run_files.py", "run_records.py", "script_process.py", "script_result.py", "store.py"]
 "run_files.py" = ["store.py"]
 "run_records.py" = ["plan.py", "run_files.py", "store.py"]
 "script_process.py" = ["plan.py", "run_files.py", "store.py"]
+"script_result.py" = ["plan.py"]
 "service.py" = ["contracts.py", "engine.py", "store.py"]
 "store.py" = ["plan.py"]
-"tests" = ["builtins.py", "engine.py", "plan.py", "run_files.py", "run_records.py", "store.py", "triggers.py"]
+"tests" = ["builtins.py", "contracts.py", "engine.py", "plan.py", "run_files.py", "run_records.py", "script_result.py", "store.py", "triggers.py"]
 "triggers.py" = ["plan.py"]
+
+[external]
+"script_runner.py" = "executes one scheduled Python script file and optionally invokes its top-level run()"
+
+[roots]
+"script_runner.py" = { kinds = ["argv", "environ"], why = "subprocess entrypoint for schedule scripts; reads the script path argument and MEIVA_SCHEDULE_RESULT_PATH" }
 
 [purity]
 "plan.py" = "strict"
+"script_result.py" = "strict"

@@ -11,7 +11,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Final
 
@@ -26,6 +28,7 @@ from .store import RunRow
 CLAIM_FILE: Final[str] = "run-claim.json"
 RUNS_FILE: Final[str] = "runs.json"
 TOLD_FILE: Final[str] = "owner-told.json"
+RESULTS_DIR: Final[str] = ".results"
 
 _log = logging.getLogger(__name__)
 
@@ -114,6 +117,55 @@ def clear_claim(directory: Path) -> None:
         (directory / CLAIM_FILE).unlink(missing_ok=True)
     except OSError as exc:
         _log.warning("Schedule run claim in %s stays: %s", directory, exc)
+
+
+def allocate_result_path(work_root: Path, slot_key: str) -> Path:
+    """Create a private per-run result file path under `<work_root>/.results`."""
+    results_dir = work_root / RESULTS_DIR
+    results_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    digest = sha256(slot_key.encode("utf-8")).hexdigest()
+    path = results_dir / f"{digest}.json"
+    remove_result_file(path)
+    return path
+
+
+def remove_result_file(path: Path | None) -> None:
+    """Remove a per-run result file if present, logging instead of crashing settlement."""
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        _log.warning("Schedule result file %s stays: %s", path, exc)
+
+
+def consume_result_file(path: Path | None) -> tuple[bytes | None, str | None]:
+    """Read and always remove a per-run result file; missing returns `(None, None)`."""
+    if path is None:
+        return None, None
+    try:
+        return path.read_bytes(), None
+    except FileNotFoundError:
+        return None, None
+    except OSError as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+    finally:
+        remove_result_file(path)
+
+
+def clear_stale_results(work_root: Path, active: Collection[Path]) -> None:
+    """Remove orphaned result files left behind by a killed host."""
+    results_dir = work_root / RESULTS_DIR
+    try:
+        entries = list(results_dir.iterdir())
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        _log.warning("Schedule result directory %s cannot be cleaned: %s", results_dir, exc)
+        return
+    for entry in entries:
+        if entry not in active and entry.is_file():
+            remove_result_file(entry)
 
 
 class ClaimUnverifiableError(RuntimeError):

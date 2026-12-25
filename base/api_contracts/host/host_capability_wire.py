@@ -18,6 +18,7 @@ from base.api_contracts.host.schedule_capability import (
     Schedule,
     ScheduleId,
     ScheduleOperation,
+    ScheduleScript,
     ScheduleTriggerKind,
 )
 from base.api_contracts.memory_search import (
@@ -53,10 +54,6 @@ class SdkWire(BaseModel):
         return self.sdk_read_limit_bytes
 
 
-# A listing answers with every script an Agent has, within one reply (`HOST_SDK_READ_LIMIT`).
-type ScheduleScript = Annotated[str, Field(min_length=1, max_length=64 * 1024, pattern=r"\S")]
-
-
 class CreateSchedule(SdkWire):
     action: Literal["schedule_create"] = "schedule_create"
     name: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
@@ -76,8 +73,6 @@ class CreateSchedule(SdkWire):
     def _one_action(self) -> Self:
         if (self.script is None) == (self.message is None):
             raise ValueError("exactly one of script or message is required")
-        if self.script is not None and self.target is not None:
-            raise ValueError("a script names its own targets; only a message takes one")
         return self
 
 

@@ -69,3 +69,5 @@ Of the old parameters, these stay out:
   each fire, says so in `last_error` and moves to the next slot. Recurring schedules go on after
   an upgrade; a one-shot that came due meanwhile is used up.
 - After an outage a script schedule runs once, for the latest slot it missed, like any schedule.
+
+Extended on 2026-12-25: [unified script schedules with `ScheduleRunResult`](2026-12-25-unified-script-schedules.md).

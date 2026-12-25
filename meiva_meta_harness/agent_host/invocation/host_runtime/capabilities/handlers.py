@@ -39,6 +39,7 @@ from base.api_contracts.host.peer_capability import ListMachinesQuery as HostInv
 from base.api_contracts.host.schedule_capability import (
     CapabilityScheduleActionRow,
     CapabilityScheduleRow,
+    CreateLocalScheduleQuery,
     CreateScheduleQuery,
     GetScheduleQuery,
     ListSchedulesQuery,
@@ -310,6 +311,29 @@ async def create_schedule_mcp(
         enabled=query.enabled,
     )
     row = await service.create_schedule(spec, creator=None, external=caller.caller)
+    return CapabilityScheduleRow.model_validate(row)
+
+
+async def create_schedule_local_mcp(
+    service: HostCapabilityService, query: CreateLocalScheduleQuery, caller: ExternalCaller
+) -> CapabilityScheduleRow:
+    spec = ScheduleSpec(
+        name=query.name,
+        trigger_kind=query.trigger_kind,
+        message=query.message,
+        script=query.script,
+        target=query.target_agent,
+        run_at=query.run_at,
+        cron_expr=query.cron_expr,
+        interval_seconds=query.interval_seconds,
+        timezone=query.timezone,
+        timeout_seconds=query.timeout_seconds,
+        description=query.description,
+        enabled=query.enabled,
+    )
+    row = await service.create_schedule(
+        spec, creator=None, external=caller.caller, allow_script=True
+    )
     return CapabilityScheduleRow.model_validate(row)
 
 

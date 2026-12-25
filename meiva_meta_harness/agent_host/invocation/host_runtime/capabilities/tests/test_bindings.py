@@ -26,6 +26,7 @@ from base.api_contracts.host.peer_capability import (
     SpawnAgentQuery,
 )
 from base.api_contracts.host.schedule_capability import (
+    CreateLocalScheduleQuery,
     CreateScheduleQuery,
     GetScheduleQuery,
     ListSchedulesQuery,
@@ -297,10 +298,58 @@ def test_mcp_schedule_run_at_requires_an_aware_one_shot() -> None:
             )
 
 
-def test_only_the_sdk_schedules_a_script() -> None:
+def test_public_mcp_stays_message_only_while_local_mcp_accepts_scripts(tmp_path: Path) -> None:
     assert "script" in CreateSchedule.model_fields
     assert "script" not in CreateScheduleQuery.model_fields
     assert CreateScheduleQuery.model_fields["message"].is_required()
+    assert "script" in CreateLocalScheduleQuery.model_fields
+    assert not CreateLocalScheduleQuery.model_fields["message"].is_required()
+
+    with pytest.raises(ValidationError):
+        _ = CreateLocalScheduleQuery.model_validate(
+            {
+                "name": "both",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "script": "x",
+                "message": "m",
+                "target_agent": 305,
+            }
+        )
+    with pytest.raises(ValidationError):
+        _ = CreateLocalScheduleQuery.model_validate(
+            {
+                "name": "neither",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "target_agent": 305,
+            }
+        )
+    with pytest.raises(ValidationError):
+        _ = CreateLocalScheduleQuery.model_validate(
+            {"name": "no-target", "trigger_kind": "every", "interval_seconds": 60, "message": "m"}
+        )
+    parsed = CreateLocalScheduleQuery.model_validate(
+        {"name": "local-script", "trigger_kind": "every", "interval_seconds": 60, "script": "pass"}
+    )
+    assert parsed.script == "pass" and parsed.target_agent is None
+
+    host = capability_host(tmp_path)
+
+    async def claim(_args: object, _context: McpToolContext) -> dict[str, object]:
+        return {}
+
+    claim_tool = McpTool("claim_identity", {"name": "claim_identity"}, claim)
+    cloud = {tool.name: tool for tool in mcp_tools(host.service)}
+    local = {tool.name: tool for tool in local_mcp_tools(host.service, claim_tool)}
+    cloud_props = _OBJ.validate_python(cloud["create_schedule"].descriptor["inputSchema"])[
+        "properties"
+    ]
+    local_props = _OBJ.validate_python(local["create_schedule"].descriptor["inputSchema"])[
+        "properties"
+    ]
+    assert "script" not in _OBJ.validate_python(cloud_props)
+    assert "script" in _OBJ.validate_python(local_props)
 
 
 def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
