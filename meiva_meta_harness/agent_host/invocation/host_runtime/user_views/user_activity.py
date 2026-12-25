@@ -88,6 +88,30 @@ class _Read:
 
 
 @dataclass(frozen=True, slots=True)
+class RosterPassData:
+    """What one single-pass roster read returns to `HostLocalAPI.read_roster`."""
+
+    agents: tuple[LiveUserAgent, ...]
+    workers: tuple[WorkerObservation, ...]
+    birth: dict[UUID, UUID]
+    nested: dict[UUID, UUID]
+    hosted: Mapping[UUID, Hosted]
+    records: Mapping[UUID, AgentRecord]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedRoster:
+    hosted: Mapping[UUID, Hosted]
+    birth: dict[UUID, UUID]
+    nested: dict[UUID, UUID]
+    records: dict[UUID, AgentRecord]
+    read: _Read
+    rows: tuple[LiveUserAgent, ...]
+    workers_by_listed: dict[UUID, dict[UUID, WorkerIdentity]]
+    remote_identities: dict[UUID, WorkerIdentity]
+
+
+@dataclass(frozen=True, slots=True)
 class UserActivity:
     writes: HostLocalWrites
     agents: Mapping[UUID, Harness]
@@ -237,12 +261,7 @@ class UserActivity:
     def _children_index(
         self, *, include_visible: bool = False
     ) -> Mapping[UUID, Mapping[UUID, WorkerIdentity]]:
-        children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
-        for agent, identity in tuple(self.workers.items()):
-            if include_visible or not identity.born_displayed:
-                for above in identity.above:
-                    children[above][agent] = identity
-        return children
+        return _children_index_from(tuple(self.workers.items()), include_visible=include_visible)
 
     def _records(
         self, agents: Sequence[UUID], hosted: Mapping[UUID, Hosted]
@@ -257,6 +276,106 @@ class UserActivity:
 
         return dict(self.writes.read_keyed(agents, project, self.records, hosted))
 
+    async def read_roster_pass(
+        self,
+        local_agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        *,
+        select_listed: Callable[
+            [Mapping[UUID, AgentRecord], Mapping[UUID, WorkerIdentity]], tuple[UUID, ...]
+        ],
+        select_roots: Callable[
+            [Mapping[UUID, UUID], Mapping[UUID, UUID], Sequence[UUID], Mapping[UUID, Hosted]],
+            tuple[UUID, ...],
+        ],
+    ) -> RosterPassData:
+        """Read a Host's roster rows, remote-root hidden workers, and registry state in one pass:
+        one `host.db` read, one `shells.sqlite3` read, one `RosterCache` pass, and one thread hop."""
+
+        def prepare() -> _PreparedRoster:
+            workers_map = dict(self.workers.items())
+            hosted, birth, nested = self.writes.read_registry()
+            for agent, identity in workers_map.items():
+                if identity.parent is not None:
+                    birth[agent] = identity.parent
+            records = self._records(local_agents, hosted)
+            listed = select_listed(records, workers_map)
+            run = tuple(agent for agent in listed if agent in self.agents)
+            index = _children_index_from(tuple(workers_map.items()), include_visible=False)
+            workers_by_listed, below_listed = _workers_from(run, workers_map, index, self.agents)
+            active_listed = tuple(
+                agent
+                for agent in run
+                if (found := hosted.get(agent)) is not None and found.active and agent in records
+            )
+            roots = select_roots(birth, nested, active_listed, hosted)
+            remote_identities = _below(roots, index) if roots else {}
+            missing = tuple(
+                dict.fromkeys(
+                    agent for agent in (*below_listed, *remote_identities) if agent not in records
+                )
+            )
+            if missing:
+                records.update(self._records(missing, hosted))
+            every = tuple(dict.fromkeys((*run, *below_listed, *remote_identities)))
+            read = _Read(hosted, records, self._running_shells(every), index)
+            rows = tuple(
+                self._project_activity(
+                    agent,
+                    read,
+                    self.agents[agent],
+                    capabilities,
+                    include_schedules=True,
+                    include_shells=True,
+                    workers=workers_map,
+                )
+                for agent in active_listed
+            )
+            return _PreparedRoster(
+                hosted=hosted,
+                birth=birth,
+                nested=nested,
+                records=records,
+                read=read,
+                rows=rows,
+                workers_by_listed=workers_by_listed,
+                remote_identities=remote_identities,
+            )
+
+        prepared = await asyncio.to_thread(prepare)
+        wanted: set[UUID] = {row.agent for row in prepared.rows}
+        for found in prepared.workers_by_listed.values():
+            wanted.update(found)
+        wanted.update(prepared.remote_identities)
+        items = {agent: await self.schedule_work(agent) for agent in wanted}
+        agents = tuple(
+            self._complete(
+                row,
+                items,
+                prepared.read,
+                prepared.workers_by_listed.get(row.agent),
+                include_schedules=True,
+                include_workers=True,
+            )
+            for row in prepared.rows
+        )
+        remote_workers, remote_harness = self._with_harness(
+            prepared.remote_identities, prepared.read, items
+        )
+        workers = (
+            _observations(remote_workers, remote_harness, prepared.remote_identities)
+            if prepared.remote_identities
+            else ()
+        )
+        return RosterPassData(
+            agents=agents,
+            workers=workers,
+            birth=prepared.birth,
+            nested=prepared.nested,
+            hosted=prepared.hosted,
+            records=prepared.records,
+        )
+
     def _workers_of(
         self, run: Sequence[UUID]
     ) -> tuple[
@@ -266,18 +385,9 @@ class UserActivity:
     ]:
         """The workers index, the workers below each of `run`, and every worker whose own entry is
         read: those below, and each of `run` that is a worker itself."""
-        index = self._children_index()
-        workers = {agent: _below((agent,), index) for agent in run}
-        below = {
-            one: identity
-            for found in workers.values()
-            for one, identity in found.items()
-            if one in self.agents
-        }
-        # A worker's own row entry is built from its identity, also when nothing is above it here.
-        below |= {
-            agent: identity for agent in run if (identity := self.workers.get(agent)) is not None
-        }
+        workers_map = dict(self.workers.items())
+        index = _children_index_from(tuple(workers_map.items()), include_visible=False)
+        workers, below = _workers_from(run, workers_map, index, self.agents)
         return index, workers, below
 
     def _read_rows(
@@ -392,15 +502,19 @@ class UserActivity:
             return platform_shells, len(platform_shells)
         return (), count
 
-    def _parent(self, agent: UUID) -> LiveAgentParent | None:
-        identity = self.workers.get(agent)
+    def _parent(
+        self, agent: UUID, workers: Mapping[UUID, WorkerIdentity] | None = None
+    ) -> LiveAgentParent | None:
+        identity = (self.workers if workers is None else workers).get(agent)
         if identity is None or identity.parent is None:
             return None
         alias = self.alias_for(identity.parent)
         return LiveAgentParent(agent=identity.parent, alias=None if alias is None else str(alias))
 
-    def _nested_under(self, agent: UUID) -> UUID | None:
-        identity = self.workers.get(agent)
+    def _nested_under(
+        self, agent: UUID, workers: Mapping[UUID, WorkerIdentity] | None = None
+    ) -> UUID | None:
+        identity = (self.workers if workers is None else workers).get(agent)
         return None if identity is None else identity.nested_under
 
     def _project_activity(
@@ -412,6 +526,7 @@ class UserActivity:
         *,
         include_schedules: bool,
         include_shells: bool,
+        workers: Mapping[UUID, WorkerIdentity] | None = None,
     ) -> LiveUserAgent:
         hosted, record = read.hosted[agent], read.records[agent]
         alias = self.alias_for(agent)
@@ -438,14 +553,14 @@ class UserActivity:
             chat_view=record.chat_view(born_displayed=born_displayed),
             alias=None if alias is None else str(alias),
             label=record.label_or(birth),
-            parent=self._parent(agent),
+            parent=self._parent(agent, workers),
             host_model=self.models.get(agent),
             context_usage=self._context_reading(agent),
             active_schedules=schedules,
             shells=platform_shells or None,
             active_shells_count=shell_count,
             moving_to=hosted.moving_to,
-            nested_under=self._nested_under(agent),
+            nested_under=self._nested_under(agent, workers),
         )
 
     def _effective_capabilities(
@@ -484,6 +599,35 @@ def _no_workers() -> tuple[
     dict[UUID, WorkerIdentity],
 ]:
     return {}, {}, {}
+
+
+def _children_index_from(
+    entries: Sequence[tuple[UUID, WorkerIdentity]], *, include_visible: bool
+) -> Mapping[UUID, Mapping[UUID, WorkerIdentity]]:
+    children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
+    for agent, identity in entries:
+        if include_visible or not identity.born_displayed:
+            for above in identity.above:
+                children[above][agent] = identity
+    return children
+
+
+def _workers_from(
+    run: Sequence[UUID],
+    workers_map: Mapping[UUID, WorkerIdentity],
+    index: Mapping[UUID, Mapping[UUID, WorkerIdentity]],
+    agents: Mapping[UUID, Harness],
+) -> tuple[dict[UUID, dict[UUID, WorkerIdentity]], dict[UUID, WorkerIdentity]]:
+    workers = {agent: _below((agent,), index) for agent in run}
+    below = {
+        one: identity
+        for found in workers.values()
+        for one, identity in found.items()
+        if one in agents
+    }
+    # A worker's own row entry is built from its identity, also when nothing is above it here.
+    below |= {agent: identity for agent in run if (identity := workers_map.get(agent)) is not None}
+    return workers, below
 
 
 def _below(

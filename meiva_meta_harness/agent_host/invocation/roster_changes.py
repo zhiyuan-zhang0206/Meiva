@@ -11,6 +11,7 @@ from collections.abc import (
     Iterable,
     Iterator,
     MutableSet,
+    Sequence,
 )
 from contextlib import contextmanager
 from pathlib import Path
@@ -41,6 +42,11 @@ class Changes:
         before a read, it tells whether what was read is still current."""
         with self._lock:
             return self._databases.get(database, self._heard_from)
+
+    def versions(self, databases: Sequence[str]) -> list[int | None]:
+        """`version` for each path in `databases`, read under one lock."""
+        with self._lock:
+            return [self._databases.get(database, self._heard_from) for database in databases]
 
     def mark(self, database: Path | None = None) -> None:
         """`database` names the file that changed, for a change that is one of a file."""

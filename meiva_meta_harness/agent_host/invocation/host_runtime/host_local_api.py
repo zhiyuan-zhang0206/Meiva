@@ -55,6 +55,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope impo
     ReadAgentRows,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    RosterPassData,
     UserActivity,
     WorkerIdentity,
 )
@@ -65,6 +66,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     visible_roster,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules, run_states
+from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted
 from meiva_meta_harness.browser_http.contracts.receipts import AppliedAt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
@@ -218,6 +220,22 @@ type ReadRemoteSubtrees = Callable[
 ]
 
 
+class ReadRosterPass(Protocol):
+    async def __call__(
+        self,
+        local_agents: Sequence[UUID],
+        capabilities: LiveOperations,
+        *,
+        select_listed: Callable[
+            [Mapping[UUID, AgentRecord], Mapping[UUID, WorkerIdentity]], tuple[UUID, ...]
+        ],
+        select_roots: Callable[
+            [Mapping[UUID, UUID], Mapping[UUID, UUID], Sequence[UUID], Mapping[UUID, Hosted]],
+            tuple[UUID, ...],
+        ],
+    ) -> RosterPassData: ...
+
+
 @dataclass(frozen=True, slots=True)
 class HostLocalAPI:
     """Local application actions and snapshots for the browser and admitted Peer requests."""
@@ -233,6 +251,7 @@ class HostLocalAPI:
     alias_for: Callable[[UUID], int | None] = no_alias
     agent_rows: ReadAgentRows | None = None
     local_notifications: LocalNotificationSnapshot | None = None
+    read_roster_pass: ReadRosterPass | None = None
 
     @property
     def node(self) -> str:
@@ -388,23 +407,41 @@ class HostLocalAPI:
         """This Host's own rows, with what every local Agent's database said on the way;
         `focuses` are listed even if hidden."""
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
-            records = await self.records(self._agents_here())
-            agents = await self.activities(
-                self._listed_agents(records, focuses),
-                live_operations(),
-                include_schedules=True,
-                include_workers=True,
-            )
-            birth, nested = await asyncio.to_thread(self._local_links)
-            linked = effective_parents(birth, nested)
-            tops = set(linked.values()) - linked.keys() - {a.agent for a in agents}
-            # Nothing is above a top this Host has, and it is not listed: no row anywhere
-            # counts its hidden workers. Another Host's Agent may be listed there.
-            here = await asyncio.to_thread(self.writes.read_hosted, tuple(tops))
-            roots = tuple(sorted(tops - here.keys()))
-            workers = await self.local_children(*roots) if roots else ()
-            named = {*named_agents(agents, workers), *nested, *nested.values()}
-            known = await asyncio.to_thread(self._births_above, named, birth)
+            if self.read_roster_pass is not None:
+                data = await self.read_roster_pass(
+                    self._agents_here(),
+                    live_operations(),
+                    select_listed=lambda records, workers: self._listed_agents(
+                        records, focuses, workers
+                    ),
+                    select_roots=_remote_roots,
+                )
+                agents, workers = data.agents, data.workers
+                birth, nested, records = data.birth, data.nested, data.records
+                named = {*named_agents(agents, workers), *nested, *nested.values()}
+                known = {
+                    one: birth.get(one)
+                    for one in lineage(named, birth)
+                    if one in birth or one in data.hosted
+                }
+            else:
+                records = await self.records(self._agents_here())
+                agents = await self.activities(
+                    self._listed_agents(records, focuses),
+                    live_operations(),
+                    include_schedules=True,
+                    include_workers=True,
+                )
+                birth, nested = await asyncio.to_thread(self._local_links)
+                linked = effective_parents(birth, nested)
+                tops = set(linked.values()) - linked.keys() - {a.agent for a in agents}
+                # Nothing is above a top this Host has, and it is not listed: no row anywhere
+                # counts its hidden workers. Another Host's Agent may be listed there.
+                here = await asyncio.to_thread(self.writes.read_hosted, tuple(tops))
+                roots = tuple(sorted(tops - here.keys()))
+                workers = await self.local_children(*roots) if roots else ()
+                named = {*named_agents(agents, workers), *nested, *nested.values()}
+                known = await asyncio.to_thread(self._births_above, named, birth)
         snapshot = LocalRosterSnapshot(
             node=self.node,
             agents=agents,
@@ -435,10 +472,15 @@ class HostLocalAPI:
     # their parent's worker observations instead. A host carries thousands of finished hidden
     # workers, so only the listed ones get a row. The user's focus is listed even if hidden.
     def _listed_agents(
-        self, records: Mapping[UUID, AgentRecord], focuses: Sequence[RosterFocus]
+        self,
+        records: Mapping[UUID, AgentRecord],
+        focuses: Sequence[RosterFocus],
+        workers: Mapping[UUID, WorkerIdentity] | None = None,
     ) -> tuple[UUID, ...]:
+        worker_map = self.workers if workers is None else workers
+
         def listed(agent: UUID, *, choice: bool | None) -> bool:
-            identity = self.workers.get(agent)
+            identity = worker_map.get(agent)
             born = identity is None or identity.born_displayed
             if on_user_roster(born_displayed=born, choice=choice):
                 return True
@@ -447,6 +489,19 @@ class HostLocalAPI:
         return tuple(
             agent for agent, record in records.items() if listed(agent, choice=record.choice)
         )
+
+
+def _remote_roots(
+    birth: Mapping[UUID, UUID],
+    nested: Mapping[UUID, UUID],
+    listed_agents: Sequence[UUID],
+    hosted: Mapping[UUID, Hosted],
+) -> tuple[UUID, ...]:
+    linked = effective_parents(birth, nested)
+    tops = set(linked.values()) - linked.keys() - set(listed_agents)
+    # Nothing is above a top this Host has, and it is not listed: no row anywhere
+    # counts its hidden workers. Another Host's Agent may be listed there.
+    return tuple(sorted(tops - hosted.keys()))
 
 
 def _solve_nested(
@@ -562,4 +617,5 @@ def build_local_api(
         alias_for=activity.alias_for,
         agent_rows=agent_rows,
         local_notifications=local_notifications,
+        read_roster_pass=activity.read_roster_pass,
     )
