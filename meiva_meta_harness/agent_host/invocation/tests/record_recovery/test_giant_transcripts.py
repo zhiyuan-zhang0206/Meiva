@@ -337,6 +337,23 @@ def test_claude_multi_compaction_and_bookkeeping_rows(tmp_path: Path) -> None:
         assert not [e for e in parsed if isinstance(e, Anomaly)]
 
 
+def _assert_incremental_compaction(record_path: Path, half_line: bytes, cut: int) -> None:
+    tracemalloc.start()
+    reader = IncrementalTranscriptReader()
+    initial_snap = reader.read(record_path)
+    agy_cur, _agy_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert len(initial_snap.rows) == 5
+    assert initial_snap.rows[2]["media"] == [{}]
+    # The 4+ MiB inline media payload must not remain resident in the incremental reader cache.
+    assert agy_cur < 1024 * 1024
+    with record_path.open("ab") as handle:
+        _ = handle.write(half_line[cut:])
+    snap_full = reader.read(record_path)
+    assert len(snap_full.rows) == 6
+    assert any(row.get("step_index") == 4 for row in snap_full.rows)
+
+
 def test_antigravity_max_scan_boundary_truncated_tail_and_parser_regressions(
     tmp_path: Path,
 ) -> None:
@@ -441,13 +458,7 @@ def test_antigravity_max_scan_boundary_truncated_tail_and_parser_regressions(
     with record_path.open("ab") as handle:
         _ = handle.write(half_line[:cut])
 
-    reader = IncrementalTranscriptReader()
-    assert len(reader.read(record_path).rows) == 5
-    with record_path.open("ab") as handle:
-        _ = handle.write(half_line[cut:])
-    snap_full = reader.read(record_path)
-    assert len(snap_full.rows) == 6
-    assert any(row.get("step_index") == 4 for row in snap_full.rows)
+    _assert_incremental_compaction(record_path, half_line, cut)
 
     # Regressions from real giant Antigravity transcripts (exercised through EntryParser door):
     # 1) tool_call omitting 'args' defaults to {} (malformed non-dict 'args' still errors).
