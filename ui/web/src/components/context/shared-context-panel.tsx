@@ -22,7 +22,7 @@ import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { liveWorkspaceQueryKey, useLiveWorkspaceDocument } from "@/lib/context/use-to-user";
 import { useWatchFile } from "@/lib/context/watched-files";
-import type { LiveInspectorMetadata } from "@/lib/contracts/types";
+import type { ChatQuote, LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveContinuationView } from "@/lib/transport/transport-context";
@@ -36,7 +36,7 @@ const RESIZE_STEP_PX = 16;
 // left and a resizable workspace file tree on the right: always there on Files, and beside a file or
 // document for as long as the reader keeps it open (a right-side drawer on mobile).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, onQuote, documentFocusToken }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
@@ -45,6 +45,8 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   inspecting: boolean;
   onDocument: () => void;
   onInspect: () => void;
+  onQuote?: (quote: ChatQuote) => void;
+  documentFocusToken?: number;
 }) {
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const userScope = `${conversation.agent}:${metadata.node}`;
@@ -57,7 +59,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
   const browsing = browsingScopes.has(userScope);
-  const setBrowsing = (value: boolean) => {
+  const setBrowsing = useCallback((value: boolean) => {
     setBrowsingScopes((previous) => {
       if (previous.has(userScope) === value) return previous;
       const next = new Set(previous);
@@ -65,7 +67,13 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
       else next.delete(userScope);
       return next;
     });
-  };
+  }, [userScope]);
+  const lastDocumentFocusRef = useRef(documentFocusToken ?? 0);
+  useEffect(() => {
+    if (documentFocusToken === undefined || documentFocusToken === lastDocumentFocusRef.current) return;
+    lastDocumentFocusRef.current = documentFocusToken;
+    setBrowsing(false);
+  }, [documentFocusToken, setBrowsing]);
   const currentFile = conversation.workspaceFile;
   const openWorkspace = conversation.openWorkspaceFile;
   const workspace = conversation.workspace;
@@ -227,6 +235,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
               <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
                 {currentFile && workspace && openWorkspace ? <WorkspaceFileView
                   key={JSON.stringify([userScope, currentFile])} target={currentFile}
+                  agentId={conversation.agent} onQuote={onQuote}
                   user={{ workspace, scope: userScope, choose }} />
                   : showFiles ? (
                     <div
@@ -237,6 +246,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
                     </div>
                   ) : <ToUserDocumentView key={documentKey} document={document}
                     failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
+                    agentId={conversation.agent} onQuote={onQuote}
                     user={workspace && openWorkspace ? { workspace, scope: userScope, base: "", sourceItemId, replyReference: true } : undefined}
                     onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}
               </div>

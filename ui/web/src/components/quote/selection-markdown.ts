@@ -1,5 +1,9 @@
 export const quoteExcluded = "input,textarea,button,[role=button],[contenteditable],[data-quote-exclude]";
 
+export function parentElement(node: Node): Element | null {
+  return node instanceof Element ? node : node.parentElement;
+}
+
 
 const textEscapes = /[\\`*_{}[\]<>|~$]/g;
 
@@ -15,7 +19,7 @@ function delimit(text: string, mark: string): string {
   return text.replace(/\S(?:[\s\S]*\S)?/, (value) => mark + value + mark);
 }
 
-function fence(text: string, min: number): string {
+export function codeFence(text: string, min: number): string {
   return "`".repeat(Math.max(min, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)));
 }
 
@@ -41,13 +45,13 @@ function codeBlock(pre: Element): string {
   const lines = Array.from(pre.children).filter((child) => child.tagName === "DIV");
   const text = lines.length ? lines.map(codeText).join("\n") : codeText(pre);
   if (!text.trim()) return "";
-  const mark = fence(text, 3);
+  const mark = codeFence(text, 3);
   return block(`${mark}${language}\n${text}\n${mark}`);
 }
 
 function inlineCode(text: string): string {
   if (!text.trim()) return text;
-  const mark = fence(text, 1);
+  const mark = codeFence(text, 1);
   const pad = /^[ `]|[ `]$/.test(text) ? " " : "";
   return mark + pad + text + pad + mark;
 }
@@ -65,10 +69,11 @@ type SourceOf = (node: Element) => Element;
 
 function tableMarkdown(table: Element, sourceOf: SourceOf, render: (node: Node) => string): string {
   const rows = Array.from(table.querySelectorAll<HTMLTableRowElement>("tr"), (row) => {
-    const cells = new Map(Array.from(row.cells, (cell) => [
-      (sourceOf(cell) as HTMLTableCellElement).cellIndex,
-      render(cell).trim().replace(/(?<!\\)\|/g, "\\|").replace(/\n+/g, "<br>"),
-    ]));
+    const cells = new Map(Array.from(row.cells, (cell) => {
+      const origin = sourceOf(cell);
+      const column = origin instanceof HTMLTableCellElement ? origin.cellIndex : cell.cellIndex;
+      return [column, render(cell).trim().replace(/(?<!\\)\|/g, "\\|").replace(/\n+/g, "<br>")];
+    }));
     return { header: row.parentElement?.tagName === "THEAD", cells };
   }).filter(({ cells }) => cells.size > 0);
   if (!rows.some(({ cells }) => Array.from(cells.values()).some(Boolean))) return "";
@@ -202,7 +207,7 @@ export function selectionMarkdown(range: Range, body: Element): string {
 
   const firstClonedChild = new Map<Node, number>([[range.startContainer, range.startOffset]]);
   for (let node = range.startContainer; node !== common && node.parentNode; node = node.parentNode) {
-    firstClonedChild.set(node.parentNode, Array.from(node.parentNode.childNodes).indexOf(node as ChildNode));
+    firstClonedChild.set(node.parentNode, Array.from<Node>(node.parentNode.childNodes).indexOf(node));
   }
   function matchChildren(clone: Node, source: Node): void {
     const offset = firstClonedChild.get(source) ?? 0;
@@ -217,10 +222,12 @@ export function selectionMarkdown(range: Range, body: Element): string {
   if (common instanceof Element) matchChildren(fragment, common);
   for (let source = common instanceof Element ? common : common.parentElement; source; source = source.parentElement) {
     if (shouldWrapAncestor(source, range, fragment)) {
-      const wrapper = source.cloneNode(false) as Element;
-      sources.set(wrapper, source);
-      wrapper.append(fragment);
-      fragment.append(wrapper);
+      const wrapper = source.cloneNode(false);
+      if (wrapper instanceof Element) {
+        sources.set(wrapper, source);
+        wrapper.append(fragment);
+        fragment.append(wrapper);
+      }
     }
     if (source === body) break;
   }

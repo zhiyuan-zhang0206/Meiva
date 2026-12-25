@@ -1465,6 +1465,88 @@
         "type": "object"
       },
       "HostChatQuote": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/HostMessageQuote"
+          },
+          {
+            "$ref": "#/components/schemas/HostFileQuote"
+          }
+        ]
+      },
+      "HostFileQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "file",
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "line_range": {
+            "anyOf": [
+              {
+                "pattern": "^L[1-9]\\d*(?:-L[1-9]\\d*)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Range"
+          },
+          "source_item_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Item Id"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 2048,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "text"
+        ],
+        "title": "HostFileQuote",
+        "type": "object"
+      },
+      "HostMessageQuote": {
         "additionalProperties": false,
         "properties": {
           "source_item_id": {
@@ -1493,7 +1575,7 @@
           "role",
           "text"
         ],
-        "title": "HostChatQuote",
+        "title": "HostMessageQuote",
         "type": "object"
       },
       "HostScheduleEntry": {

@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/contracts/types";
+import { isHostFileQuote, type BackendTimelineItem, type ChatQuote, type ConversationAddress, type HostFileQuote } from "@/lib/contracts/types";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { findOldestTimelineCursor, isReattachedTimelineContext, standingHeadNoteIds } from "@/lib/timeline/timeline";
 import type { OlderLoadOrigin } from "@/lib/timeline/timeline-plan";
@@ -34,6 +34,7 @@ const COLD_FILL_MAX_PAGES = 2;
 
 interface Props {
   onQuote?: (quote: ChatQuote) => void;
+  onOpenFileQuote?: (quote: HostFileQuote) => void;
   quoteAgent?: ConversationAddress;
   // meiva:note
   // How far the composer dock rises above its resting band over the bottom of the timeline. It
@@ -100,6 +101,7 @@ export const TimelineView = memo(function TimelineView({
   onReadingTail,
   scrollToBottomSignal,
   onQuote,
+  onOpenFileQuote,
   quoteAgent,
   bottomOverlayHeight = 0,
 }: Props) {
@@ -308,16 +310,24 @@ export const TimelineView = memo(function TimelineView({
   }, [request, scrollToBottomSignal]);
 
   const navigateQuote = useCallback((quote: ChatQuote) => {
+    if (isHostFileQuote(quote)) {
+      onOpenFileQuote?.(quote);
+      return;
+    }
     if (typeof quote.source_agent_id === "number" && !quote.source_seq && quote.source_inbound_id == null) {
       setQuoteStatus("Original message is currently unavailable.");
       return;
     }
     setQuoteStatus(null);
     setQuoteRequest({ quote, pages: 0 });
-  }, []);
+  }, [onOpenFileQuote]);
   useEffect(() => {
     if (!quoteRequest) return;
     const { quote, pages } = quoteRequest;
+    if (isHostFileQuote(quote)) {
+      setQuoteRequest(null);
+      return;
+    }
     const item = items.find((candidate) =>
       quote.source_agent_id === (quoteAgent ?? Number(threadKey)) &&
       (typeof quote.source_agent_id === "string" ? candidate.item_id === quote.source_item_id :

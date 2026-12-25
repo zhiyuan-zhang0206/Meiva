@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { errMsg } from "@/lib/contracts/errors";
-import { isHostQuote, type AgentUuid, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
+import { isHostQuote, toHostQuoteInput, type AgentUuid, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
 import { ApiError } from "@/lib/transport/api";
 import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { seedHostFile } from "@/lib/context/host-file-url";
@@ -322,9 +322,7 @@ export function useLiveConversation(
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isHostQuote(quote) || quote.source_agent_id !== row.agent))) return false;
     const hostQuote = quote && isHostQuote(quote) ? quote : undefined;
-    const reference = hostQuote && {
-      source_item_id: hostQuote.source_item_id, text: hostQuote.text, role: hostQuote.source_role,
-    };
+    const reference = hostQuote && toHostQuoteInput(hostQuote);
     const target = row.agent;
     const id = BROWSER_SEND_PREFIX + clientMessageId;
     let post: ReturnType<LiveChatClient["prepareSubmit"]>;

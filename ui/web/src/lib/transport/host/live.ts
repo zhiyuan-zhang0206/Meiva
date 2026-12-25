@@ -29,7 +29,7 @@ import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
-import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
+import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateHostFileQuote, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
   applyListFrame,
   checkLiveSubmission,
@@ -379,10 +379,29 @@ function fileQuery(path: string, sourceItemId?: string, via?: readonly string[])
 
 export type LiveChatClient = ReturnType<typeof createLiveChatClient>;
 
+function orderedLineRange(value: string): boolean {
+  const match = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(value);
+  if (!match) return false;
+  return !match[2] || Number(match[2]) >= Number(match[1]);
+}
+
+function nonblankSingleLine(value: string): boolean {
+  return value.trim().length > 0 && !value.includes("\0") && !value.includes("\r") && !value.includes("\n");
+}
+
 export function isChatQuote(value: unknown): value is ChatQuote {
   if (validateQuote(value)) return true;
   if (!record(value)) return false;
   if (!("source_agent_id" in value) || !isAgentUuid(value.source_agent_id)) return false;
+  if ("kind" in value) {
+    if (value.kind !== "file") return false;
+    const { source_agent_id: _agent, ...wire } = value;
+    if (!validateHostFileQuote(wire)) return false;
+    if (!nonblankSingleLine(wire.path) || wire.text.trim().length === 0 || Array.from(wire.text).length > 4000) return false;
+    if (wire.line_range != null && !orderedLineRange(wire.line_range)) return false;
+    if (wire.via != null && !wire.via.every(nonblankSingleLine)) return false;
+    return true;
+  }
   if (!("source_role" in value) || (value.source_role !== "user" && value.source_role !== "assistant")) return false;
   return "source_item_id" in value && typeof value.source_item_id === "string" &&
     "author" in value && typeof value.author === "string" &&

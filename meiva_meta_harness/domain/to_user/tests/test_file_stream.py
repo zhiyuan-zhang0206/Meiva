@@ -7,6 +7,7 @@ import pytest
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.file_stream import (
     CHUNK_BYTES,
+    HTML_QUOTE_BRIDGE_SCRIPT,
     FileChangedError,
     FileStream,
     RangeNotSatisfiableError,
@@ -104,6 +105,7 @@ async def test_a_type_that_can_run_script_is_only_downloaded(tmp_path: Path) -> 
         assert stream.content_type == "application/octet-stream"
         assert stream.headers["Content-Disposition"].startswith("attachment;")
         assert "Content-Security-Policy" not in stream.headers
+        assert await _body(stream) == b"<script></script>"
 
 
 @pytest.mark.parametrize("name", ["page.html", "report.HTM"])
@@ -126,7 +128,59 @@ async def test_html_preview_renders_inline_under_opaque_sandbox_csp(
         assert "frame-ancestors 'self'" in csp
         assert stream.headers["X-Content-Type-Options"] == "nosniff"
         assert stream.headers["Cross-Origin-Resource-Policy"] == "same-origin"
-        assert await _body(stream) == body
+        expected = body + HTML_QUOTE_BRIDGE_SCRIPT
+        assert stream.length == len(expected)
+        assert await _body(stream) == expected
+
+
+@pytest.mark.parametrize("name", ["page.html", "report.HTM"])
+async def test_html_preview_range_etag_and_if_none_match(tmp_path: Path, name: str) -> None:
+    workspace = tmp_path.resolve()
+    body = b"<!doctype html><h1>Preview</h1>"
+    _ = (workspace / name).write_bytes(body)
+    query = FileMediaQuery(path=name, preview=True)
+    download_query = FileMediaQuery(path=name, download=True)
+    with FileHold() as raw_file:
+        raw = file_stream(open_host_file(workspace, download_query, raw_file), download_query)
+        assert await _body(raw) == body
+        assert raw.length == len(body)
+        raw_etag = raw.headers["ETag"]
+    with FileHold() as preview_file:
+        preview = file_stream(open_host_file(workspace, query, preview_file), query)
+        preview_etag = preview.headers["ETag"]
+    assert raw_etag != preview_etag
+    expected = body + HTML_QUOTE_BRIDGE_SCRIPT
+
+    total = len(expected)
+    boundary = len(body)
+    for header, start, stop in [
+        (f"bytes={boundary - 5}-{boundary + 10}", boundary - 5, boundary + 11),
+        (f"bytes={boundary + 2}-{boundary + 15}", boundary + 2, boundary + 16),
+        ("bytes=-12", total - 12, total),
+    ]:
+        ranged_query = FileMediaQuery(path=name, preview=True, range=header, if_range=preview_etag)
+        with FileHold() as file:
+            part = file_stream(open_host_file(workspace, ranged_query, file), ranged_query)
+            assert part.status == 206
+            assert part.headers["Content-Range"] == f"bytes {start}-{stop - 1}/{total}"
+            assert part.length == stop - start
+            assert await _body(part) == expected[start:stop]
+
+    with FileHold() as file:
+        oob_query = FileMediaQuery(path=name, preview=True, range=f"bytes={total}-")
+        beyond = file_stream(open_host_file(workspace, oob_query, file), oob_query)
+        assert beyond.status == 416
+        assert beyond.headers["Content-Range"] == f"bytes */{total}"
+        assert await _body(beyond) == b""
+
+    with FileHold() as stale_file:
+        stale_query = FileMediaQuery(path=name, preview=True, if_none_match=raw_etag)
+        not_cached = file_stream(open_host_file(workspace, stale_query, stale_file), stale_query)
+        assert not_cached.status == 200
+    with FileHold() as cached_file:
+        cached_query = FileMediaQuery(path=name, preview=True, if_none_match=preview_etag)
+        cached = file_stream(open_host_file(workspace, cached_query, cached_file), cached_query)
+        assert cached.status == 304
 
 
 @pytest.mark.parametrize("name", ["page.html", "chart.svg", "app.js"])
@@ -139,3 +193,4 @@ async def test_preview_never_relaxes_downloads_or_non_html_types(tmp_path: Path,
         assert stream.content_type == "application/octet-stream"
         assert stream.headers["Content-Disposition"].startswith("attachment;")
         assert "Content-Security-Policy" not in stream.headers
+        assert await _body(stream) == b"data"

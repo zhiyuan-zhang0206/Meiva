@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 
 import { noAgentList } from "./tests/agent-list";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment } from "./host-files";
-import { createLiveChatClient, readLiveCommands } from "./live";
+import { createLiveChatClient, isChatQuote, readLiveCommands } from "./live";
 import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { readLiveChatStream } from "./live-stream";
 import { applyListFrame, checkLiveSubmission, readListEvent, readLiveCancellation, readTimelinePageV4, readLiveWorkspaceDocument } from "./live-wire";
@@ -105,4 +105,29 @@ it("reads the attachment staging receipt through the uploader", async () => {
   );
   await expect(stage(valid)).resolves.toMatchObject({ size: 1, name: "a.txt" });
   await expect(stage(invalid)).rejects.toThrow();
+});
+
+it("validates file and message quotes through isChatQuote", () => {
+  const id = "0190a000-0000-7000-8000-000000000305";
+  expect(isChatQuote({
+    source_agent_id: id, source_role: "assistant", source_item_id: "pub:1",
+    author: "Agent", created_at: "", text: "legacy reply",
+  })).toBe(true);
+  expect(isChatQuote({ kind: "file", source_agent_id: id, path: "to_user.md", text: "status" })).toBe(true);
+  expect(isChatQuote({
+    kind: "file", source_agent_id: id, path: "src/app.py", text: "```python\nx = 1\n```",
+    line_range: "L10-L12", source_item_id: "pub:1", via: ["docs/index.md"],
+  })).toBe(true);
+  for (const bad of [
+    { kind: "file", source_agent_id: id, path: "", text: "x" },
+    { kind: "file", source_agent_id: id, path: "a\nb", text: "x" },
+    { kind: "file", source_agent_id: id, path: "a.py", text: "   " },
+    { kind: "file", source_agent_id: id, path: "a.py", text: "x", line_range: "L12-L10" },
+    { kind: "file", source_agent_id: id, path: "a.py", text: "x", line_range: "10-12" },
+    { kind: "file", source_agent_id: id, path: "a.py", text: "x", via: [] },
+    { kind: "file", source_agent_id: id, path: "a.py", text: "x", extra: true },
+    { kind: "other", source_agent_id: id, path: "a.py", text: "x" },
+  ]) {
+    expect(isChatQuote(bad)).toBe(false);
+  }
 });

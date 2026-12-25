@@ -1,0 +1,8 @@
+exports = ["code-selection.ts", "quote-popover.tsx", "selection-markdown.ts"]
+
+[uses]
+"code-selection.ts" = ["selection-markdown.ts"]
+"code-selection.test.ts" = ["code-selection.ts"]
+"quote-popover.tsx" = []
+"quote-popover.test.tsx" = ["quote-popover.tsx"]
+"selection-markdown.test.ts" = ["selection-markdown.ts"]

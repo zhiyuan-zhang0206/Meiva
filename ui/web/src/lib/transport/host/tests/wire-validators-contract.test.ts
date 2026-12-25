@@ -56,6 +56,8 @@ const CLOSED_VALIDATORS = new Set([
   "validateAuthCheck",
   "validateBrowserError",
   "validateInboxSubmission",
+  "validateHostMessageQuote",
+  "validateHostFileQuote",
   "validateQuestionSubmission",
   "validateLabelSubmission",
   "validateCreateAgentSubmission",

@@ -4,6 +4,12 @@ import pytest
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.quote import (
+    HostFileQuote,
+    host_chat_payload,
+    host_chat_quote,
+    quoted_context,
+)
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from meiva_meta_harness.domain.timeline.mapping import inbox_item_write
 
@@ -40,3 +46,32 @@ def test_each_kind_has_one_timeline_row(
     )
 
     assert (write.kind, write.note_type, write.source) == row
+
+
+def test_file_quote_round_trips_into_timeline_row_meta_and_prompt_context() -> None:
+    quote = HostFileQuote(
+        kind="file",
+        path="src/app.py",
+        text="```python\nx = 1\n```",
+        line_range="L10-L12",
+        source_item_id="pub:r1",
+        via=("docs/index.md",),
+    )
+    payload_json = host_chat_payload(quote)
+    write = inbox_item_write(
+        inbox_id=7,
+        principal="user:c",
+        operation_key="user-send:1",
+        kind=InboxKind.USER,
+        content="Explain this snippet",
+        payload_json=payload_json,
+        delivery=InboxDelivery.STEER,
+        received_at=None,
+        status=TimelineItemStatus.PENDING,
+    )
+    assert write.meta.quote == quote
+    assert host_chat_quote(payload_json) == quote
+    prompt = quoted_context("Explain this snippet", host_chat_quote(payload_json))
+    assert '"kind": "file"' in prompt
+    assert '"path": "src/app.py"' in prompt
+    assert '"line_range": "L10-L12"' in prompt

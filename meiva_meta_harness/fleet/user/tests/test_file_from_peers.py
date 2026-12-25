@@ -206,6 +206,7 @@ async def test_html_preview_forwards_preview_flag_and_sandbox_csp_across_peers()
             "content-type": "text/html; charset=utf-8",
             "Content-Disposition": "inline; filename*=UTF-8''index.html",
             "Content-Security-Policy": csp,
+            "ETag": '"abc-preview-v1"',
             "X-Content-Type-Options": "nosniff",
             "X-Meiva-Stream-Host": "home",
             "X-Meiva-File-Length": str(len(_FILE)),
@@ -225,6 +226,7 @@ async def test_html_preview_forwards_preview_flag_and_sandbox_csp_across_peers()
         assert reply.status == 200
         assert reply.content_type == "text/html; charset=utf-8"
         assert reply.headers["Content-Security-Policy"] == csp
+        assert reply.headers["ETag"] == '"abc-preview-v1"'
         assert reply.headers["Content-Disposition"].startswith("inline;")
         assert b"".join([part async for part in reply.chunks]) == _FILE
     payload = cast("dict[str, object]", json.loads(seen_bodies[0]))

@@ -11,6 +11,17 @@ import type { LocalTimelineItem } from "./timeline";
 function hostQuote(item: TimelineItemV4Wire, agent: AgentUuid): HostQuote | undefined {
   const q = item.meta?.quote;
   if (!q) return undefined;
+  if ("kind" in q) {
+    return {
+      kind: "file",
+      source_agent_id: agent,
+      path: q.path,
+      text: q.text,
+      ...(q.line_range ? { line_range: q.line_range } : {}),
+      ...(q.source_item_id ? { source_item_id: q.source_item_id } : {}),
+      ...(q.via?.length ? { via: [...q.via] } : {}),
+    };
+  }
   return {
     source_agent_id: agent,
     source_item_id: q.source_item_id,

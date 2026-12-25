@@ -11,9 +11,13 @@ import { CopyButton } from "@/components/content/copy-button";
 import { isAudioExtension, isImageExtension, isVideoExtension, parseLineRange } from "@/components/content/file-path-utils";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { ZoomableImage } from "@/components/content/zoomable-image";
+import { codeQuoteFromRange } from "@/components/quote/code-selection";
+import { HtmlQuotePopover, RangeQuotePopover } from "@/components/quote/quote-popover";
+import { parentElement, quoteExcluded, selectionMarkdown } from "@/components/quote/selection-markdown";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import type { AgentUuid, ChatQuote } from "@/lib/contracts/types";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { useSvgImageUrl } from "@/lib/context/host-file-url";
@@ -74,6 +78,8 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 
 interface WorkspaceFileViewProps {
   target: LiveWorkspaceFile;
+  agentId?: AgentUuid;
+  onQuote?: (quote: ChatQuote) => void;
   user: { workspace: HostWorkspace; scope: string; choose: (file: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void };
 }
 
@@ -90,11 +96,16 @@ interface MediaFailure {
 // meiva:note
 // One file's reading area. The panel bar above owns the tabs and controls; the path bar its name.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
+export function WorkspaceFileView({ target, agentId, onQuote, user }: WorkspaceFileViewProps) {
 
   const requestPath = target.path;
   const { sourceItemId, via } = target;
   const nestedVia = sourceItemId ? [...(via ?? []), requestPath] : undefined;
+  // Synthetic `host-doc:` tags scope frontend cache entries for links from `to_user.md`;
+  // only real timeline item IDs go onto durable file quotes.
+  const realSourceItemId =
+    sourceItemId && !sourceItemId.startsWith("host-doc:") ? sourceItemId : undefined;
+  const realVia = realSourceItemId && via?.length ? via : undefined;
   const fileKey = ["workspace-file", user.scope, requestPath];
   const [failure, setFailure] = useState<MediaFailure | null>(null);
   const queryKey = sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via];
@@ -113,6 +124,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const parsedRange = useMemo(() => parseLineRange(target.lineRange), [target.lineRange]);
   const firstHighlightedLineRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const namedAnchor = target.anchor;
 
   // meiva:note
@@ -180,21 +192,101 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   );
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";
+  const canQuoteFile = Boolean(
+    onQuote &&
+      agentId &&
+      data &&
+      mediaReason === null &&
+      !isLoading &&
+      !error &&
+      (realSourceItemId !== undefined || data.root.kind === "workspace"),
+  );
+  const isMarkdownView =
+    !isRenderedHtml &&
+    Boolean(data) &&
+    isMarkdown &&
+    !data?.binary &&
+    (sourceItemId === undefined || parsedRange === null);
+  const isCodeView =
+    !isRenderedHtml &&
+    Boolean(data) &&
+    !isMarkdownView &&
+    !isImage &&
+    !isVideo &&
+    !isAudio &&
+    !isPdf &&
+    !data?.binary;
+
+  const buildFileQuote = useCallback(
+    (text: string, lineRange?: string): ChatQuote | null => {
+      if (!agentId || !data) return null;
+      return {
+        kind: "file",
+        source_agent_id: agentId,
+        path: data.path,
+        text,
+        ...(lineRange ? { line_range: lineRange } : {}),
+        ...(realSourceItemId ? { source_item_id: realSourceItemId } : {}),
+        ...(realVia ? { via: [...realVia] } : {}),
+      };
+    },
+    [agentId, data, realSourceItemId, realVia],
+  );
+
+  const resolveRangeQuote = useCallback(
+    (range: Range, root: HTMLElement): ChatQuote | null => {
+      const start = parentElement(range.startContainer);
+      const end = parentElement(range.endContainer);
+      if (!start || !end) return null;
+      const mdBody = start.closest("[data-quote-body]");
+      if (mdBody && root.contains(mdBody) && mdBody === end.closest("[data-quote-body]")) {
+        if (start.closest(quoteExcluded) || end.closest(quoteExcluded)) return null;
+        const text = selectionMarkdown(range, mdBody);
+        return text ? buildFileQuote(text) : null;
+      }
+      const codeSnippet = codeQuoteFromRange(range, root, language);
+      return codeSnippet ? buildFileQuote(codeSnippet.text, codeSnippet.lineRange) : null;
+    },
+    [buildFileQuote, language],
+  );
+
+  const handleHtmlQuote = useCallback(
+    (text: string) => {
+      const quote = buildFileQuote(text);
+      if (quote) onQuote?.(quote);
+    },
+    [buildFileQuote, onQuote],
+  );
 
   return (
     <section
       ref={sectionRef}
       id="workspace-file-view"
       data-testid="workspace-file-view"
-      className={cn(FLEX, MIN_H_0, FLEX_COL, FLEX_1)}
+      className={cn("relative", FLEX, MIN_H_0, FLEX_COL, FLEX_1)}
       aria-label={data?.path ?? fallbackName}
     >
+      {isRenderedHtml && canQuoteFile && rawUrl ? (
+        <HtmlQuotePopover
+          scope={sectionRef}
+          iframeRef={iframeRef}
+          resetKey={`${rawUrl}&preview=1`}
+          onSelectText={handleHtmlQuote}
+        />
+      ) : canQuoteFile && (isMarkdownView || isCodeView) ? (
+        <RangeQuotePopover
+          scope={sectionRef}
+          resolve={resolveRangeQuote}
+          onQuote={onQuote}
+        />
+      ) : null}
       {isRenderedHtml && !isLoading && !error && data && mediaReason === null ? (
         // meiva:note
         // HTML files render in a sandboxed iframe over the preview media URL (opaque origin CSP
         // on the response itself, plus the matching sandbox attribute here). Placed outside
         // ScrollArea so the embedded page owns its own scrolling at full height.
         <iframe
+          ref={iframeRef}
           src={`${rawUrl ?? ""}&preview=1`}
           title={data.name}
           data-testid="workspace-html"
@@ -239,7 +331,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
             </div>
           </div>
         ) : isMarkdown && !data.binary && (sourceItemId === undefined || parsedRange === null) ? (
-          <div className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
+          <div data-quote-body="" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
             <ChatMarkdown
               content={data.content}
               userImages={{ scope: user.scope, workspace: user.workspace, base: data.path, sourceItemId, via: nestedVia, replyReference: true }}
@@ -297,7 +389,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
             <Highlight theme={theme} code={data.content} language={language}>
               {({ tokens, getTokenProps }) => (
                 <ScrollArea showVerticalScrollbar={false} showHorizontalScrollbar viewportTestId="workspace-code-content">
-                  <div className="w-max min-w-full font-mono text-[12px] leading-relaxed py-2">
+                  <div data-quote-code-body="" className="w-max min-w-full font-mono text-[12px] leading-relaxed py-2">
                     {tokens.map((line, i) => {
                       const lineNumber = i + 1;
                       const isHighlighted =
@@ -321,7 +413,7 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
                           <span className="select-none pr-4 text-right text-muted-foreground/40 w-10 shrink-0 text-[11px]">
                             {lineNumber}
                           </span>
-                          <span className="whitespace-pre">
+                          <span data-code-line="" className="whitespace-pre">
                             {line.map((token, key) => (
                               <span key={key} {...getTokenProps({ token })} />
                             ))}
