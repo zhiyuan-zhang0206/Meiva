@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
@@ -81,7 +82,8 @@ class _Walk:
             params=params,
             headers=headers,
         ) as reply:
-            if reply.headers.get("content-type", "").startswith("text/event-stream"):
+            content_type = object_of(reply.headers.get, "content-type", "")
+            if isinstance(content_type, str) and content_type.startswith("text/event-stream"):
                 with suppress(TimeoutError):
                     async with asyncio.timeout(1):
                         _ = await anext(reply.aiter_bytes())

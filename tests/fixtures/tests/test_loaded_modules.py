@@ -12,20 +12,20 @@ from __future__ import annotations
 import importlib.machinery
 import sys
 import types
-from typing import Any
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from tests.fixtures.loaded_modules import loaded_module
 
 _IMPORTING = "base.log.process"
 _SINK = "base.log.sink_under_test"
 
 
-def _still_importing(name: str) -> Any:
-    module: Any = types.ModuleType(name)
-    spec: Any = importlib.machinery.ModuleSpec(name, loader=None)
-    spec._initializing = True
+def _still_importing(name: str) -> types.ModuleType:
+    module = types.ModuleType(name)
+    spec = importlib.machinery.ModuleSpec(name, loader=None)
+    vars(spec)["_initializing"] = True
     module.__spec__ = spec
     return module
 
@@ -48,7 +48,7 @@ def test_an_attribute_lost_by_a_finished_module_stays_an_error(
     assert module is not None
     assert module is finished
     with pytest.raises(AttributeError):
-        _ = module.close
+        _ = object_of(getattr, module, "close")
 
 
 def test_loaded_module_answers_none_for_an_absent_module() -> None:

@@ -55,7 +55,8 @@ def launched_identity() -> None:
     from meiva.support.context.tests.agents import agent_uuid
 
     ambient_id = agent_identity.agent_id()
-    context = getattr(meiva, "context", None)
+    context: object = getattr(meiva, "context", None)
+    assert context is None or isinstance(context, MeivaContext)
     identity = None if context is None else context.identity
     turn = MeivaContext(identity=AgentIdentity(agent_uuid(5), True))
     outcome: dict[str, object] = {

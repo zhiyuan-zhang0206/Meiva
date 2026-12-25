@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.paths.tests.homes import short_unit_home as short_unit_home
 from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.env_forwarding import cwd_is_inside_checkout
@@ -73,7 +75,8 @@ def test_pty_child_virtual_env_projection(
         while not report.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert report.exists(), backend.capture_pane(name)
-        child_env = json.loads(report.read_text())
+        child_env = object_of(json.loads, report.read_text())
+        assert is_object_dict(child_env)
         expected = {"checkout": str(checkout / ".venv"), "explicit": "/explicit/venv", None: None}
         assert child_env["VIRTUAL_ENV"] == expected[expected_venv]
         assert child_env["PTY_AMBIENT_SENTINEL"] is None

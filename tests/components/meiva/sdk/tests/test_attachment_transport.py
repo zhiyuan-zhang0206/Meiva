@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -27,9 +26,9 @@ _TEXT_ONLY_MODEL = "deepseek-v4-pro"
 
 
 @pytest.fixture
-def exec_turn() -> Iterator[dict[str, Any]]:
+def exec_turn() -> Iterator[dict[str, object]]:
     prior = process_context.ambient_context()
-    update: dict[str, Any] = {}
+    update: dict[str, object] = {}
     process_context.set_state(object())
     process_context.set_state_update(update)
     yield update
@@ -49,7 +48,7 @@ def _pin_exec_model(model: str) -> None:
 def test_register_reads_the_process_and_records_into_the_turn(
     tmp_path: Path,
     model_catalog: ModelCatalog,
-    exec_turn: dict[str, Any],
+    exec_turn: dict[str, object],
     unit_home: Path,
 ) -> None:
     _pin_exec_model(_MEDIA_MODEL)
@@ -69,7 +68,7 @@ def test_register_reads_the_process_and_records_into_the_turn(
 def test_register_gates_on_the_model_its_settings_configure(
     tmp_path: Path,
     model_catalog: ModelCatalog,
-    exec_turn: dict[str, Any],
+    exec_turn: dict[str, object],
     unit_home: Path,
 ) -> None:
     _pin_exec_model(_TEXT_ONLY_MODEL)
@@ -92,7 +91,7 @@ def test_register_gates_on_the_model_its_settings_configure(
 def test_attach_resolves_a_relative_path_under_the_identitys_workspace(
     tmp_path: Path,
     model_catalog: ModelCatalog,
-    exec_turn: dict[str, Any],
+    exec_turn: dict[str, object],
     unit_home: Path,
 ) -> None:
     from meiva.self import attach

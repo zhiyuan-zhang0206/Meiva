@@ -13,20 +13,23 @@
 
 
 import json
-from typing import Any
 
 import pytest
 
 import meiva
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import pin_agent
 from tests.components.meiva.sdk.tests.bootstrap.probe_runner import run_probe
 
 
-def _probe(scenario: str, env: dict[str, str]) -> dict[str, Any]:
+def _probe(scenario: str, env: dict[str, str]) -> dict[str, object]:
     result = run_probe(scenario, env=env)
     assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout.strip().splitlines()[-1])
+    parsed = object_of(json.loads, result.stdout.strip().splitlines()[-1])
+    assert is_object_dict(parsed)
+    return parsed
 
 
 def test_the_launch_environment_establishes_a_non_owning_identity() -> None:
@@ -44,7 +47,7 @@ def test_the_launch_environment_establishes_a_non_owning_identity() -> None:
     # meiva:note
     # Turn metadata handed in explicitly never grants a launched script the turn loop.
     assert outcome["turn_agent_id"] == str(agent_uuid(5))
-    assert "background script" in outcome["self_action"]
+    assert "background script" in str(outcome["self_action"])
 
 
 # meiva:note
@@ -54,9 +57,9 @@ def test_the_launch_environment_establishes_a_non_owning_identity() -> None:
 def test_a_process_nobody_launched_has_no_identity_and_no_context() -> None:
     outcome = _probe("unestablished_identity", {})
     assert outcome["agent_id"] is None
-    assert "no established agent identity" in outcome["require_agent_id"]
-    assert "established agent identity" in outcome["assert_self_action"]
-    assert "meiva.context requires an execution child" in outcome["context"]
+    assert "no established agent identity" in str(outcome["require_agent_id"])
+    assert "established agent identity" in str(outcome["assert_self_action"])
+    assert "meiva.context requires an execution child" in str(outcome["context"])
     assert outcome["launched_child"] is False
     assert outcome["has_context"] is False
 

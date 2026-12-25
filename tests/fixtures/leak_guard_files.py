@@ -10,33 +10,34 @@ import time
 import types
 from collections.abc import Callable, Iterable, Sequence
 from itertools import chain, compress, repeat
-from typing import Any
+
+from base.host.boundary.untyped import object_mapping
 
 _now = time.perf_counter_ns
 _is_dunder = operator.methodcaller("startswith", "__")
 _module_dict = operator.attrgetter("__dict__")
-_dict_values: Callable[[dict[str, Any]], Iterable[Any]] = dict[str, Any].values
-_dict_get: Callable[[dict[str, Any], str], Any] = dict[str, Any].get
+_dict_values: Callable[[dict[str, object]], Iterable[object]] = dict[str, object].values
+_dict_get: Callable[[dict[str, object], str], object] = dict[str, object].get
 MISSING = object()
 # meiva:note
 # (module name, attribute, the object it pointed at when the file began, the object found at its end)
-Replaced = tuple[str, str, Any, Any]
+Replaced = tuple[str, str, object, object]
 # meiva:note
 # Cached per-module snapshot: (module name, module dict, all keys, all values, watched callable keys, watched callables).
 _Entry = tuple[
     str,
-    dict[str, Any],
+    dict[str, object],
     tuple[str, ...],
-    tuple[Any, ...],
+    tuple[object, ...],
     tuple[str, ...],
-    tuple[Any, ...],
+    tuple[object, ...],
 ]
 _Flat = tuple[
     tuple[str, ...],
-    tuple[Any, ...],
-    tuple[dict[str, Any], ...],
+    tuple[object, ...],
+    tuple[dict[str, object], ...],
     tuple[str, ...],
-    tuple[Any, ...],
+    tuple[object, ...],
 ]
 
 
@@ -73,7 +74,7 @@ def _own_binding(old: object, new: object, compared: str) -> bool:
     defining = sys.modules.get(module)
     if not isinstance(defining, types.ModuleType):
         return False
-    served = vars(defining).get(name, MISSING)
+    served = object_mapping(vars(defining)).get(name, MISSING)
     return served is (new if isinstance(new, (type, types.FunctionType)) else type(new))
 
 
@@ -82,7 +83,7 @@ def _own_binding(old: object, new: object, compared: str) -> bool:
 # to a module is a stand-in every later reader calls; a plain object (the bound agent identity is
 # one) is per-test state with its own owner (`tests/fixtures/identity_restore.py` puts that slot
 # back after every test), and comparing it here would name every file as a leaker.
-def _index_module(name: str, module_dict: dict[str, Any]) -> _Entry:
+def _index_module(name: str, module_dict: dict[str, object]) -> _Entry:
     keys = tuple(module_dict)
     vals = tuple(module_dict.values())
     non_dunder = (
@@ -122,7 +123,7 @@ def _find_replaced(entries: Sequence[_Entry]) -> list[Replaced]:
         if all(map(operator.is_, watched_vals, map(module_dict.get, watched_attrs))):
             continue
         for attr, old in zip(watched_attrs, watched_vals, strict=True):
-            new = module_dict.get(attr, MISSING)
+            new: object = module_dict.get(attr, MISSING)
             if new is old or _own_binding(old, new, name):
                 continue
             found.append((name, attr, old, new))
@@ -159,14 +160,14 @@ class FileIdentities:
     def __init__(self) -> None:
         self.label: str | None = None
         self._names: list[str] = []
-        self._dicts: list[dict[str, Any]] = []
+        self._dicts: list[dict[str, object]] = []
         self._lens: list[int] = []
         self._entries: list[_Entry] = []
         self._all_keys: tuple[str, ...] = ()
-        self._all_vals: tuple[Any, ...] = ()
-        self._watched_dicts: tuple[dict[str, Any], ...] = ()
+        self._all_vals: tuple[object, ...] = ()
+        self._watched_dicts: tuple[dict[str, object], ...] = ()
         self._watched_attrs: tuple[str, ...] = ()
-        self._watched_vals: tuple[Any, ...] = ()
+        self._watched_vals: tuple[object, ...] = ()
         self.replaced: list[Replaced] = []
         self.scans = 0
         self.ns = 0
@@ -195,7 +196,7 @@ class FileIdentities:
         self._watched_attrs += w_attrs
         self._watched_vals += w_vals
 
-    def _refresh_dirty_prefix(self, names: list[str], dicts: list[dict[str, Any]]) -> None:
+    def _refresh_dirty_prefix(self, names: list[str], dicts: list[dict[str, object]]) -> None:
         for i, entry in enumerate(self._entries):
             current = dicts[i]
             if (
@@ -211,7 +212,7 @@ class FileIdentities:
     # Take the baseline from the modules the guard's watch already located. Unchanged modules reuse
     # their cached callable tuples through one bulk C identity pass; only newly imported or mutated
     # modules re-index.
-    def open(self, modules: list[tuple[str, dict[str, Any]]], label: str) -> None:
+    def open(self, modules: list[tuple[str, dict[str, object]]], label: str) -> None:
         started = _now()
         self.label = label
         names = list(map(operator.itemgetter(0), modules))
@@ -280,7 +281,7 @@ class FileIdentities:
     # happen BEFORE the next baseline: otherwise the new file's baseline would record the stand-in as
     # the original shape and report the restore itself as a replacement at its own end.
     def track(
-        self, modules: list[tuple[str, dict[str, Any]]], label: str, *, restore: bool
+        self, modules: list[tuple[str, dict[str, object]]], label: str, *, restore: bool
     ) -> list[Replaced]:
         if label == self.label:
             return []

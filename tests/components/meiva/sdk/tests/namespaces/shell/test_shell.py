@@ -8,6 +8,7 @@ import subprocess
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import psutil
 import pytest
@@ -32,7 +33,9 @@ def test_run_returns_plain_tuple_on_nonzero_exit() -> None:
 def test_run_timeout_stops_the_background_child() -> None:
     with pytest.raises(subprocess.TimeoutExpired) as caught:
         meiva.shell.run("sleep 30 & echo $!; wait", timeout=1.0)
-    child_pid = int(caught.value.output)
+    output = cast("object", caught.value.output)
+    assert isinstance(output, (bytes, str))
+    child_pid = int(output)
     with suppress(psutil.NoSuchProcess):
         child = psutil.Process(child_pid)
         if child.status() != psutil.STATUS_ZOMBIE:
@@ -44,7 +47,9 @@ def test_run_timeout_stops_the_background_child() -> None:
 def test_run_stops_a_slow_command_it_cannot_move() -> None:
     with pytest.raises(subprocess.TimeoutExpired) as caught:
         meiva.shell.run("sleep 300 & echo $!; wait", wait=0.5)
-    child = int(caught.value.output)
+    output = cast("object", caught.value.output)
+    assert isinstance(output, (bytes, str))
+    child = int(output)
     with suppress(psutil.NoSuchProcess):
         psutil.Process(child).wait(timeout=5)
     assert not psutil.pid_exists(child)

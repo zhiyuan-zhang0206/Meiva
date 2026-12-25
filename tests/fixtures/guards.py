@@ -20,10 +20,11 @@ import sys
 from collections.abc import Callable, Generator, Iterator, Sequence
 from functools import wraps
 from types import ModuleType
-from typing import Any, cast
+from typing import NoReturn, Protocol, cast
 
 import pytest
 
+from base.host.boundary.untyped import object_mapping, object_of
 from base.log.tests.stdlib_logging import stdlib_logging_isolated
 from tests.fixtures.loaded_modules import loaded_module
 
@@ -31,6 +32,10 @@ __all__ = [
     "HelperDoorGuard",
     "refuse_external_network",
 ]
+
+
+class _OAuthContext(Protocol):
+    prepare_token_auth: object
 
 
 # meiva:note
@@ -67,23 +72,26 @@ def no_pinned_sdk_context_leaks() -> Iterator[None]:
 # imported it.
 @pytest.fixture(autouse=True)
 def mcp_oauth_sdk_is_unpatched() -> Iterator[None]:
-    def unwrapped(patched: Any) -> Any:
+    def unwrapped(patched: object) -> object:
         while hasattr(patched, "__wrapped__"):
-            patched = patched.__wrapped__
+            patched = object_of(getattr, patched, "__wrapped__")
         return patched
 
     def unwrap() -> None:
         oauth2 = sys.modules.get("mcp.client.auth.oauth2")
-        context = getattr(oauth2, "OAuthContext", None)
+        context = object_of(getattr, oauth2, "OAuthContext", None)
         if oauth2 is not None and context is not None:
-            context.prepare_token_auth = unwrapped(context.prepare_token_auth)
+            prepare = object_of(getattr, context, "prepare_token_auth")
+            cast("_OAuthContext", context).prepare_token_auth = unwrapped(prepare)
+            oauth2_vars = object_mapping(vars(oauth2))
             vars(oauth2).update(
-                validate_metadata_issuer=unwrapped(vars(oauth2)["validate_metadata_issuer"])
+                validate_metadata_issuer=unwrapped(oauth2_vars["validate_metadata_issuer"])
             )
         utils = sys.modules.get("mcp.client.auth.utils")
         if utils is not None and hasattr(utils, "validate_metadata_issuer"):
+            utils_vars = object_mapping(vars(utils))
             vars(utils).update(
-                validate_metadata_issuer=unwrapped(vars(utils)["validate_metadata_issuer"])
+                validate_metadata_issuer=unwrapped(utils_vars["validate_metadata_issuer"])
             )
 
     unwrap()
@@ -187,12 +195,12 @@ def _rebind_function_aliases(
 ) -> None:
     for owner in tuple(sys.modules.values()):
         if isinstance(owner, ModuleType):
-            for name, value in tuple(vars(owner).items()):
+            for name, value in tuple(object_mapping(vars(owner)).items()):
                 if value is real:
                     patch.setattr(owner, name, replacement)
 
 
-def _refuse_helper_converge(*_args: object, **_kwargs: object) -> Any:
+def _refuse_helper_converge(*_args: object, **_kwargs: object) -> NoReturn:
     pytest.fail(
         "permissions helper native effect forbidden in unit tests: mock the helper "
         "caller or its native command boundary explicitly. Only an isolated native "
@@ -263,7 +271,7 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
         return None
 
     def refuse_converge_in(self, door: ModuleType) -> None:
-        real = cast(Callable[..., object], door.converge)
+        real = cast("Callable[..., object]", door.converge)
 
         @wraps(real)
         def guarded_converge(*args: object, **kwargs: object) -> object:
@@ -353,8 +361,8 @@ def _guard_process_exec(monkeypatch: pytest.MonkeyPatch) -> None:
     process inside the fork.
     """
 
-    def _refuse(name: str):  # type: ignore[no-untyped-def]
-        def _boom(*_args: object, **_kwargs: object) -> object:
+    def _refuse(name: str) -> Callable[..., NoReturn]:
+        def _boom(*_args: object, **_kwargs: object) -> NoReturn:
             raise AssertionError(
                 f"os.{name}() would replace the pytest process image — the run would end "
                 f"here with no summary and no failure report. Stub the code path that "
@@ -410,10 +418,15 @@ def _release_process_logging() -> Iterator[None]:
     yield
     loguru = loaded_module("loguru")
     if loguru is not None:
-        loguru.logger.configure(extra={})
+        loguru_logger = object_of(getattr, loguru, "logger")
+        configure = cast("Callable[..., object]", object_of(getattr, loguru_logger, "configure"))
+        _ = configure(extra={})
     log_process = loaded_module("base.log.process")
     if log_process is not None:
-        log_process.release_process_logging()
+        release = cast(
+            "Callable[[], object]", object_of(getattr, log_process, "release_process_logging")
+        )
+        _ = release()
 
 
 def _is_local_host(host: object) -> bool:
@@ -454,31 +467,39 @@ def refuse_external_network(patch: pytest.MonkeyPatch) -> None:
             )
 
     def _check_socket_address(address: object, op: str) -> None:
-        if isinstance(address, tuple) and len(cast(tuple[object, ...], address)) >= 1:
-            target = cast(tuple[object, ...], address)[0]
+        if isinstance(address, tuple) and len(cast("tuple[object, ...]", address)) >= 1:
+            target = cast("tuple[object, ...]", address)[0]
             _fail_if_external_host(target, f"{op} to {address!r}")
 
-    def guarded_connect(self: Any, address: Any) -> None:
-        if hasattr(socket, "AF_UNIX") and getattr(self, "family", None) == socket.AF_UNIX:
-            return real_connect(self, address)
+    connect_fn = cast("Callable[[socket.socket, object], None]", real_connect)
+    connect_ex_fn = cast("Callable[[socket.socket, object], int]", real_connect_ex)
+    create_conn_fn = cast("Callable[..., socket.socket]", real_create_connection)
+    getaddrinfo_fn = cast("Callable[..., object]", real_getaddrinfo)
+
+    def guarded_connect(self: socket.socket, address: object) -> None:
+        if hasattr(socket, "AF_UNIX") and self.family == socket.AF_UNIX:
+            connect_fn(self, address)
+            return
         _check_socket_address(address, "connect")
-        return real_connect(self, address)
+        connect_fn(self, address)
 
-    def guarded_connect_ex(self: Any, address: Any) -> int:
-        if hasattr(socket, "AF_UNIX") and getattr(self, "family", None) == socket.AF_UNIX:
-            return real_connect_ex(self, address)
+    def guarded_connect_ex(self: socket.socket, address: object) -> int:
+        if hasattr(socket, "AF_UNIX") and self.family == socket.AF_UNIX:
+            return connect_ex_fn(self, address)
         _check_socket_address(address, "connect_ex")
-        return real_connect_ex(self, address)
+        return connect_ex_fn(self, address)
 
-    def guarded_create_connection(address: Any, *args: Any, **kwargs: Any) -> Any:
+    def guarded_create_connection(
+        address: tuple[object, object], *args: object, **kwargs: object
+    ) -> socket.socket:
         host, port = address
         _fail_if_external_host(host, f"create_connection to {(host, port)!r}")
-        return real_create_connection((host, port), *args, **kwargs)
+        return create_conn_fn((host, port), *args, **kwargs)
 
-    def guarded_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+    def guarded_getaddrinfo(host: object, port: object, *args: object, **kwargs: object) -> object:
         if host is not None:
             _fail_if_external_host(host, f"getaddrinfo for {host!r}")
-        return real_getaddrinfo(host, port, *args, **kwargs)
+        return getaddrinfo_fn(host, port, *args, **kwargs)
 
     _stub_resolved_boundaries(
         patch,

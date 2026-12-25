@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.untyped import object_of
 from base.lm.harness.process import ProcessFamily, PsutilChildProbe, terminate
 
 SLEEPER = Path(__file__).with_name("sleeper.py")
@@ -80,13 +81,13 @@ async def test_terminate_ends_a_command_and_what_it_started() -> None:
 # The process is `sleeper.py` in its ignore-SIGTERM mode (fixed argv).
 async def test_terminate_escalates_for_a_process_that_ignores_sigterm() -> None:
     probe = PsutilChildProbe()
-    process = subprocess.Popen(  # noqa: S603
+    process: subprocess.Popen[bytes] = subprocess.Popen(  # noqa: S603
         IGNORING_SIGTERM, start_new_session=True, stdout=subprocess.PIPE
     )
     try:
         assert process.stdout is not None
         with process.stdout as stdout:
-            _ = stdout.readline()
+            _ = object_of(stdout.readline)
         stubborn = await terminate(
             probe, [process.pid], grace_seconds=0.2, poll_seconds=0.02, clock=system_clock()
         )

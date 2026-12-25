@@ -25,12 +25,13 @@ def required_host(item: pytest.Item) -> str | None:
             f"{item.nodeid}: two @pytest.mark.requires_host markers; a test needs one host"
         )
     mark = marks[0]
-    if len(mark.args) != 1 or mark.kwargs:
+    args: tuple[object, ...] = mark.args
+    if len(args) != 1 or mark.kwargs:
         raise pytest.UsageError(
             f"{item.nodeid}: @pytest.mark.requires_host takes exactly one system name, "
             'e.g. @pytest.mark.requires_host("darwin")'
         )
-    return _system(mark.args[0], item.nodeid)
+    return _system(args[0], item.nodeid)
 
 
 def _system(system: object, nodeid: str) -> str:

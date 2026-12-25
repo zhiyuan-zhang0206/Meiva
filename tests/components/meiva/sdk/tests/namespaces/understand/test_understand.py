@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from langchain_core.exceptions import ModelRateLimitError
@@ -48,7 +48,7 @@ def test_effort_invalid_value_raises(understand_harness: UnderstandHarness) -> N
     with pytest.raises(ValueError, match="effort"):
         understand_harness.understand([{"prompt": "x", "text": "y"}], effort="minimal")
     with pytest.raises(TypeError, match="effort"):
-        understand_harness.understand([{"prompt": "x", "text": "y"}], effort=cast(Any, 3))
+        understand_harness.understand([{"prompt": "x", "text": "y"}], effort=cast("str", 3))
     assert understand_harness.text.requests == []
 
 

@@ -397,39 +397,6 @@ reportUnusedCallResult = "warning"
 # generator and this region go when the last prefix leaves that file, that is when reportAny is a global error.
 # BEGIN GENERATED pyright tests environments (scripts/codegen/gen_pyright_test_environments.py; edit nothing between the markers)
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/antigravity/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/antigravity/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/claude/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/claude/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/codex/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/codex/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/session/acp/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/session/evidence/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/session/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/daemon/schedules/tests"
 
 [[tool.pyright.executionEnvironments]]

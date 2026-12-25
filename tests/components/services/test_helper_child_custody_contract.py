@@ -13,11 +13,12 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
 
 import psutil
 import pytest
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess, stable_create_time
 from meiva_meta_harness.desktop.permissions_helper import lifecycle
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
@@ -51,12 +52,34 @@ def test_helper_native_reaping_cannot_race_owned_signal_delivery(tmp_path: Path)
     assert "foreign-child isolation passed" in result.stdout
 
 
-def _request(sock: Path, method: str, **arguments: object) -> dict[str, Any]:
+def _as_dict(value: object) -> dict[str, object]:
+    assert is_object_dict(value), f"expected JSON object, got {value!r}"
+    return value
+
+
+def _as_list(value: object) -> list[object]:
+    assert is_object_list(value), f"expected JSON list, got {value!r}"
+    return value
+
+
+def _as_int(value: object) -> int:
+    assert isinstance(value, int) and not isinstance(value, bool), f"expected int, got {value!r}"
+    return value
+
+
+def _as_float(value: object) -> float:
+    assert isinstance(value, (int, float)) and not isinstance(value, bool), (
+        f"expected float, got {value!r}"
+    )
+    return float(value)
+
+
+def _request(sock: Path, method: str, **arguments: object) -> dict[str, object]:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(5)
         connection.connect(str(sock))
         connection.sendall(json.dumps({"id": 1, "method": method, **arguments}).encode() + b"\n")
-        return json.loads(connection.makefile("rb").readline())
+        return _as_dict(object_of(json.loads, connection.makefile("rb").readline()))
 
 
 def _start_daemon(executable: Path, env: dict[str, str], sock: Path) -> subprocess.Popen[bytes]:
@@ -72,7 +95,7 @@ def _start_daemon(executable: Path, env: dict[str, str], sock: Path) -> subproce
             time.sleep(0.02)
             continue
         if reply.get("ok") is True:
-            assert reply["result"]["pid"] == process.pid
+            assert _as_dict(reply["result"])["pid"] == process.pid
             return process
         time.sleep(0.02)
 
@@ -95,7 +118,7 @@ def restart_daemon(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return executable
 
 
-def _spawn_args(home: Path, name: str, argv: list[str]) -> dict[str, Any]:
+def _spawn_args(home: Path, name: str, argv: list[str]) -> dict[str, object]:
     return {
         "name": name,
         "argv": argv,
@@ -110,9 +133,9 @@ def _wait_until_gone(sock: Path, name: str, message: str) -> None:
     deadline = time.monotonic() + 5
     while True:
         assert time.monotonic() < deadline, message
-        alive = _request(sock, "session_has", name=name)["result"]["alive"]
-        listed = _request(sock, "session_list", prefix="")["result"]["sessions"]
-        if not alive and all(entry["name"] != name for entry in listed):
+        alive = _as_dict(_request(sock, "session_has", name=name)["result"])["alive"]
+        listed = _as_list(_as_dict(_request(sock, "session_list", prefix="")["result"])["sessions"])
+        if not alive and all(_as_dict(entry)["name"] != name for entry in listed):
             return
         time.sleep(0.02)
 
@@ -143,21 +166,21 @@ def _helper_environment(sock: Path) -> dict[str, str]:
 
 def _assert_adopted_child_restart(
     sock: Path,
-    spawn_args: dict[str, Any],
+    spawn_args: dict[str, object],
     pid: int,
     create_time: float,
 ) -> None:
-    assert _request(sock, "session_has", name="fixture")["result"]["alive"] is True
-    listed = _request(sock, "session_list", prefix="")["result"]["sessions"]
+    assert _as_dict(_request(sock, "session_has", name="fixture")["result"])["alive"] is True
+    listed = _as_list(_as_dict(_request(sock, "session_list", prefix="")["result"])["sessions"])
     assert listed == [{"name": "fixture", "pid": pid, "alive": True}]
-    again = _request(sock, "spawn", **spawn_args)["result"]
+    again = _as_dict(_request(sock, "spawn", **spawn_args)["result"])
     assert again == {"pid": pid, "reused": True, "create_time": create_time}
 
     table = Path(str(sock) + ".children.json")
     assert stat.S_IMODE(table.stat().st_mode) == 0o600
-    assert _request(sock, "signal", name="fixture", sig=9)["result"]["sent"] is True
+    assert _as_dict(_request(sock, "signal", name="fixture", sig=9)["result"])["sent"] is True
     _wait_until_gone(sock, "fixture", "adopted child did not exit")
-    assert _request(sock, "session_list", prefix="")["result"]["sessions"] == []
+    assert _as_dict(_request(sock, "session_list", prefix="")["result"])["sessions"] == []
 
 
 @pytest.mark.requires_host("darwin")
@@ -174,9 +197,9 @@ def test_helper_restart_readopts_live_children(restart_daemon: Path) -> None:
         try:
             first_helper = _start_daemon(restart_daemon, env, sock)
             first = _request(sock, "spawn", **spawn_args)
-            result = first["result"]
+            result = _as_dict(first["result"])
             assert first["ok"] is True and result["reused"] is False
-            pid, create_time = int(result["pid"]), float(result["create_time"])
+            pid, create_time = _as_int(result["pid"]), _as_float(result["create_time"])
             assert psutil.Process(pid).is_running()
             assert create_time == _create_time(pid)
 
@@ -204,8 +227,8 @@ def test_named_helper_timeout_kills_the_child_group(restart_daemon: Path) -> Non
         try:
             argv = ["/bin/sh", "-c", '/bin/sleep 60 & echo "$!"; wait']
             client = PermissionsHelperClient(sock)
-            spawned = _request(sock, "spawn", **_spawn_args(home, name, argv))["result"]
-            parent = OwnedProcess.capture(psutil.Process(spawned["pid"]))
+            spawned = _as_dict(_request(sock, "spawn", **_spawn_args(home, name, argv))["result"])
+            parent = OwnedProcess.capture(psutil.Process(_as_int(spawned["pid"])))
             deadline = time.monotonic() + 5
             output = home / f"{name}.out"
             while not (pid_text := output.read_text().strip()):
@@ -247,15 +270,17 @@ def test_helper_restart_refuses_a_recycled_pid(restart_daemon: Path) -> None:
             }
             Path(str(sock) + ".children.json").write_text(json.dumps(stale))
             helper = _start_daemon(restart_daemon, env, sock)
-            assert _request(sock, "session_has", name="ghost")["result"]["alive"] is False
-            assert _request(sock, "session_list", prefix="")["result"]["sessions"] == []
-            reply = _request(sock, "spawn", **_spawn_args(home, "ghost", ["/bin/sleep", "30"]))[
-                "result"
-            ]
+            assert _as_dict(_request(sock, "session_has", name="ghost")["result"])["alive"] is False
+            assert _as_dict(_request(sock, "session_list", prefix="")["result"])["sessions"] == []
+            reply = _as_dict(
+                _request(sock, "spawn", **_spawn_args(home, "ghost", ["/bin/sleep", "30"]))[
+                    "result"
+                ]
+            )
             assert reply["reused"] is False and reply["pid"] != foreign.pid
-            reclaimed = (int(reply["pid"]), float(reply["create_time"]))
+            reclaimed = (_as_int(reply["pid"]), _as_float(reply["create_time"]))
             assert reclaimed[1] == _create_time(reclaimed[0])
-            assert _request(sock, "signal", name="ghost", sig=9)["result"]["sent"] is True
+            assert _as_dict(_request(sock, "signal", name="ghost", sig=9)["result"])["sent"] is True
             _wait_until_gone(sock, "ghost", "reclaimed child did not exit")
         finally:
             foreign.kill()
@@ -287,18 +312,25 @@ def test_helper_starts_with_a_corrupt_child_table(restart_daemon: Path, contents
         try:
             helper = _start_daemon(restart_daemon, env, sock)
             assert corrupt.read_text() == contents
-            assert _request(sock, "session_has", name="bad")["result"]["alive"] is False
-            assert _request(sock, "session_list", prefix="")["result"]["sessions"] == []
-            reply = _request(sock, "spawn", **_spawn_args(home, "recovered", ["/bin/sleep", "30"]))[
-                "result"
-            ]
+            assert _as_dict(_request(sock, "session_has", name="bad")["result"])["alive"] is False
+            assert _as_dict(_request(sock, "session_list", prefix="")["result"])["sessions"] == []
+            reply = _as_dict(
+                _request(sock, "spawn", **_spawn_args(home, "recovered", ["/bin/sleep", "30"]))[
+                    "result"
+                ]
+            )
             assert reply["reused"] is False
-            recovered = (int(reply["pid"]), float(reply["create_time"]))
-            assert _request(sock, "session_has", name="recovered")["result"]["alive"] is True
-            records = json.loads(table.read_text())
+            recovered = (_as_int(reply["pid"]), _as_float(reply["create_time"]))
+            assert (
+                _as_dict(_request(sock, "session_has", name="recovered")["result"])["alive"] is True
+            )
+            records = _as_dict(object_of(json.loads, table.read_text()))
             assert list(records) == ["recovered"]
-            assert records["recovered"]["pid"] == recovered[0]
-            assert _request(sock, "signal", name="recovered", sig=9)["result"]["sent"] is True
+            assert _as_dict(records["recovered"])["pid"] == recovered[0]
+            assert (
+                _as_dict(_request(sock, "signal", name="recovered", sig=9)["result"])["sent"]
+                is True
+            )
             _wait_until_gone(sock, "recovered", "recovered child did not exit")
         finally:
             _stop_helper(helper)
@@ -319,8 +351,8 @@ def test_helper_drops_a_child_that_exits_while_it_is_down(restart_daemon: Path) 
         create_time = 0.0
         try:
             first_helper = _start_daemon(restart_daemon, env, sock)
-            spawned = _request(sock, "spawn", **spawn_args)["result"]
-            pid, create_time = int(spawned["pid"]), float(spawned["create_time"])
+            spawned = _as_dict(_request(sock, "spawn", **spawn_args)["result"])
+            pid, create_time = _as_int(spawned["pid"]), _as_float(spawned["create_time"])
             first_helper.kill()
             first_helper.wait(timeout=5)
             psutil.Process(pid).kill()
@@ -335,8 +367,11 @@ def test_helper_drops_a_child_that_exits_while_it_is_down(restart_daemon: Path) 
                 time.sleep(0.02)
 
             second_helper = _start_daemon(restart_daemon, env, sock)
-            assert _request(sock, "session_has", name="ephemeral")["result"]["alive"] is False
-            assert _request(sock, "session_list", prefix="")["result"]["sessions"] == []
+            assert (
+                _as_dict(_request(sock, "session_has", name="ephemeral")["result"])["alive"]
+                is False
+            )
+            assert _as_dict(_request(sock, "session_list", prefix="")["result"])["sessions"] == []
         finally:
             _stop_helper(first_helper)
             _stop_helper(second_helper)
@@ -383,7 +418,9 @@ def test_spawn_persist_failure_errors_and_retry_reuses_the_child(
                 "create_time": create_time,
             }
             assert table.is_file()
-            assert _request(sock, "signal", name="durable", sig=9)["result"]["sent"] is True
+            assert (
+                _as_dict(_request(sock, "signal", name="durable", sig=9)["result"])["sent"] is True
+            )
             _wait_until_gone(sock, "durable", "persisted child did not exit")
         finally:
             _stop_helper(helper)

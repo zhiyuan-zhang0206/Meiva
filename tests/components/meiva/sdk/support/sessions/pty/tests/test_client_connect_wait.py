@@ -27,7 +27,8 @@ def test_a_service_that_comes_up_inside_the_wait_answers(short_tmp: Path) -> Non
             listener.bind(str(short_tmp / "service.sock"))
             listener.listen(1)
             ready.set()
-            conn, _ = listener.accept()
+            accepted: tuple[socket.socket, object] = listener.accept()
+            conn = accepted[0]
             with conn:
                 line = protocol.read_line(conn, limit=1 << 20)
                 assert line is not None

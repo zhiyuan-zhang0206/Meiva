@@ -65,14 +65,39 @@ import signal
 import sys
 import time
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from itertools import compress, filterfalse, repeat
-from typing import Any, cast
+from typing import Any, Protocol, TypedDict, cast
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from tests.fixtures.leak_guard_files import MISSING as _MISSING
-from tests.fixtures.leak_guard_files import FileIdentities
+from tests.fixtures.leak_guard_files import FileIdentities, Replaced
+
+_SignalHandler = Callable[[int, types.FrameType | None], object] | int | signal.Handlers | None
+
+
+class _WorkerStats(TypedDict):
+    checked: int
+    ns: int
+    scan_ns: int
+    tracked: int
+    discover_ns: int
+    judged: int
+    passes: int
+    slow: int
+    file_scans: int
+    file_ns: int
+    file_stopped: int
+    faults: dict[str, list[int | str]]
+
+
+class _TerminalReporter(Protocol):
+    def write_line(self, line: str) -> object: ...
+    def write_sep(self, sep: str, title: str) -> object: ...
+
 
 _Finding = tuple[str, str]  # (kind, detail)
 MODES = ("off", "warn", "fail")
@@ -81,19 +106,19 @@ STRICT_KINDS = ("env", "module-attr", "module-attr-replaced", "cwd", "signal", "
 _VERDICT_STAGES = ("snapshot", "compare")  # a fault of either leaves no verdict: loud in fail mode
 NOTE_KINDS = ("sys.path",)
 
-SIGNALS = tuple(
+SIGNALS: tuple[int, ...] = tuple(
     value
     for value in (
-        getattr(signal, "SIGINT", None),
-        getattr(signal, "SIGTERM", None),
-        getattr(signal, "SIGHUP", None),
-        getattr(signal, "SIGALRM", None),
-        getattr(signal, "SIGUSR1", None),
-        getattr(signal, "SIGUSR2", None),
-        getattr(signal, "SIGPIPE", None),
-        getattr(signal, "SIGCHLD", None),
+        object_of(getattr, signal, "SIGINT", None),
+        object_of(getattr, signal, "SIGTERM", None),
+        object_of(getattr, signal, "SIGHUP", None),
+        object_of(getattr, signal, "SIGALRM", None),
+        object_of(getattr, signal, "SIGUSR1", None),
+        object_of(getattr, signal, "SIGUSR2", None),
+        object_of(getattr, signal, "SIGPIPE", None),
+        object_of(getattr, signal, "SIGCHLD", None),
     )
-    if value is not None
+    if isinstance(value, int)
 )
 # meiva:note
 # `signal.getsignal` wraps this C function to turn 0 and 1 into enum members: three Python frames
@@ -101,11 +126,13 @@ SIGNALS = tuple(
 # `_signal` C module ships no stub, so its attribute is typed by the cast.
 _getsignal = cast("Callable[[int], Any]", _signal.getsignal)
 _now = time.perf_counter_ns
-_IGNORED_ENV = os.environ.encodekey("PYTEST_CURRENT_TEST")  # pytest rewrites it on every phase
+_IGNORED_ENV = cast(
+    "bytes", os.environ.encodekey("PYTEST_CURRENT_TEST")
+)  # pytest rewrites it on every phase
 _EXCLUDED_DIRS = r"(?:tests|site-packages|node_modules)"
-_module_dict = operator.attrgetter("__dict__")
-_module_file = operator.methodcaller("get", "__file__")
-_module_spec = operator.methodcaller("get", "__spec__")
+_module_dict: Callable[[types.ModuleType], dict[str, object]] = operator.attrgetter("__dict__")
+_module_file: Callable[[dict[str, object]], object] = operator.methodcaller("get", "__file__")
+_module_spec: Callable[[dict[str, object]], object] = operator.methodcaller("get", "__spec__")
 
 
 def first_party_pattern(root: str) -> re.Pattern[str]:
@@ -138,7 +165,7 @@ class ModuleWatch:
         self._judged: set[str] = set()
         self._importing: list[str] = []  # first-party modules some thread is still importing
         self._names: list[str] = []
-        self._dicts: list[dict[str, Any]] = []
+        self._dicts: list[dict[str, object]] = []
         self._lens: list[int] = []
         self._total = 0
         self.discover_ns = 0  # time spent locating modules, one-time pass included
@@ -148,7 +175,7 @@ class ModuleWatch:
         self.passes = 0
         self.slow = 0
         # (module dict, attr) of the last check(): what fail mode takes back out.
-        self.reported: list[tuple[dict[str, Any], str]] = []
+        self.reported: list[tuple[dict[str, object], str]] = []
 
     def _unjudged(self) -> list[str]:
         """The names in `sys.modules` that no earlier discovery judged.
@@ -179,13 +206,19 @@ class ModuleWatch:
         modules = list(map(sys.modules.get, unique))
         is_module = list(map(isinstance, modules, repeat(types.ModuleType)))
         unique = list(compress(unique, is_module))
-        files: list[Any] = list(map(_module_file, map(_module_dict, compress(modules, is_module))))
+        files: list[object] = list(
+            map(
+                _module_file,
+                map(_module_dict, cast("Iterable[types.ModuleType]", compress(modules, is_module))),
+            )
+        )
         has_file = list(map(isinstance, files, repeat(str)))
-        unique, files = list(compress(unique, has_file)), list(compress(files, has_file))
-        outside = set(compress(unique, map(operator.not_, map(self._match, files))))
+        unique = list(compress(unique, has_file))
+        str_files = cast("list[str]", list(compress(files, has_file)))
+        outside = set(compress(unique, map(operator.not_, map(self._match, str_files))))
         return list(compress(names, map(operator.not_, map(outside.__contains__, tops))))
 
-    def _locate(self, names: list[str]) -> tuple[list[str], list[dict[str, Any]]]:
+    def _locate(self, names: list[str]) -> tuple[list[str], list[dict[str, object]]]:
         """The first-party modules among `names`: their names, and their module dicts.
 
         Every step is one `map`, `compress` or `list` over all the names (no Python call per module),
@@ -197,16 +230,18 @@ class ModuleWatch:
         modules = list(map(sys.modules.get, names))
         is_module = list(map(isinstance, modules, repeat(types.ModuleType)))
         names = list(compress(names, is_module))
-        dicts: list[dict[str, Any]] = list(map(_module_dict, compress(modules, is_module)))
-        files: list[Any] = list(map(_module_file, dicts))
+        dicts: list[dict[str, object]] = list(
+            map(_module_dict, cast("Iterable[types.ModuleType]", compress(modules, is_module)))
+        )
+        files: list[object] = list(map(_module_file, dicts))
         has_file = list(map(isinstance, files, repeat(str)))
         names, dicts = list(compress(names, has_file)), list(compress(dicts, has_file))
-        ours = list(map(self._match, compress(files, has_file)))
+        ours = list(map(self._match, cast("list[str]", list(compress(files, has_file)))))
         return list(compress(names, ours)), list(compress(dicts, ours))
 
     def _settled(
-        self, found: list[str], dicts: list[dict[str, Any]]
-    ) -> tuple[list[str], list[dict[str, Any]]]:
+        self, found: list[str], dicts: list[dict[str, object]]
+    ) -> tuple[list[str], list[dict[str, object]]]:
         """`found` without the modules some thread is still importing, which are looked at again.
 
         A lazy import in a background thread registers the module before its body has run, and the
@@ -214,7 +249,7 @@ class ModuleWatch:
         is watched from the pass after its import finished (`__spec__._initializing` is False).
         """
         specs = map(_module_spec, dicts)
-        importing = [getattr(spec, "_initializing", False) for spec in specs]
+        importing = [bool(getattr(spec, "_initializing", False)) for spec in specs]
         self._importing = list(compress(found, importing))
         if not self._importing:
             return found, dicts
@@ -280,7 +315,7 @@ class ModuleWatch:
     # meiva:note
     # Every first-party module located so far: its name and its module dict.
     @property
-    def modules(self) -> list[tuple[str, dict[str, Any]]]:
+    def modules(self) -> list[tuple[str, dict[str, object]]]:
         return list(zip(self._names, self._dicts, strict=True))
 
 
@@ -315,13 +350,14 @@ _HINTS = {
 }
 
 
-def _environ_data() -> dict[Any, Any]:
+def _environ_data() -> dict[bytes, bytes]:
     """The raw mapping behind `os.environ`: a copy through the public API is ~90 times slower."""
-    return vars(os.environ)["_data"]
+    return cast("dict[bytes, bytes]", vars(os.environ)["_data"])
 
 
 def _show(value: object) -> str:
-    return getattr(value, "__qualname__", None) or repr(value)
+    qualname: object = getattr(value, "__qualname__", None)
+    return qualname if isinstance(qualname, str) and qualname else repr(value)
 
 
 def _show_handler(handler: object) -> str:
@@ -336,7 +372,7 @@ def _cwd() -> str | None:
         return None
 
 
-def _handlers() -> tuple[Any, ...]:
+def _handlers() -> tuple[object, ...]:
     """The raw handler of every watched signal: one C call, no Python frame per signal."""
     return tuple(map(_getsignal, SIGNALS))
 
@@ -362,7 +398,7 @@ class _Snapshot:
         self.tz = _process_tz()
 
 
-def _ignore_env_noise(before: dict[Any, Any], env_now: dict[Any, Any]) -> None:
+def _ignore_env_noise(before: dict[bytes, bytes], env_now: dict[bytes, bytes]) -> None:
     """Make the key pytest rewrites on every phase equal on both sides, so one `==` decides."""
     if _IGNORED_ENV in env_now:
         before[_IGNORED_ENV] = env_now[_IGNORED_ENV]
@@ -370,7 +406,7 @@ def _ignore_env_noise(before: dict[Any, Any], env_now: dict[Any, Any]) -> None:
         before.pop(_IGNORED_ENV, None)
 
 
-def _env_findings(before: dict[Any, Any], env_now: dict[Any, Any]) -> list[_Finding]:
+def _env_findings(before: dict[bytes, bytes], env_now: dict[bytes, bytes]) -> list[_Finding]:
     found: list[_Finding] = []
     for key in sorted(before.keys() | env_now.keys()):
         old, new = before.get(key), env_now.get(key)
@@ -390,7 +426,7 @@ def _cwd_findings(before: str | None, now: str | None) -> list[_Finding]:
     return [("cwd", f"{before} -> {now or 'a directory that no longer exists'}")]
 
 
-def signal_findings(before: tuple[Any, ...], now: tuple[Any, ...]) -> list[_Finding]:
+def signal_findings(before: tuple[object, ...], now: tuple[object, ...]) -> list[_Finding]:
     return [
         (
             "signal",
@@ -409,7 +445,7 @@ def _path_findings(before: list[str]) -> list[_Finding]:
     return [("sys.path", f"added {added} removed {removed}")]
 
 
-def _restore_env(before: dict[Any, Any]) -> None:
+def _restore_env(before: dict[bytes, bytes]) -> None:
     env_now = _environ_data()
     for key in [k for k in env_now if k not in before and k != _IGNORED_ENV]:
         del os.environ[os.fsdecode(key)]
@@ -418,10 +454,10 @@ def _restore_env(before: dict[Any, Any]) -> None:
             os.environ[os.fsdecode(key)] = os.fsdecode(value)
 
 
-def _restore_signals(before: tuple[Any, ...]) -> None:
+def _restore_signals(before: tuple[object, ...]) -> None:
     for sig, old_handler in zip(SIGNALS, before, strict=True):
         if old_handler is not None and _getsignal(sig) != old_handler:
-            signal.signal(sig, old_handler)
+            signal.signal(sig, cast("_SignalHandler", old_handler))
 
 
 class Run:
@@ -442,7 +478,7 @@ class Run:
         # meiva:note
         # Findings with no test to carry them (a file boundary at session end): handed over by key.
         self.pending: list[tuple[str, str, str, str]] = []
-        self.worker_stats: list[dict[str, Any]] = []
+        self.worker_stats: list[_WorkerStats] = []
 
     def configure(self, rootpath: str) -> None:
         mode = os.environ.get("MEIVA_LEAK_GUARD", "fail")
@@ -535,7 +571,7 @@ class Run:
                 module_dict.pop(attr, None)
             self.watch.sync()
 
-    def stats(self) -> dict[str, Any]:
+    def stats(self) -> _WorkerStats:
         return {
             "checked": self.checked,
             "ns": self.ns,
@@ -558,7 +594,7 @@ _RUN = Run()
 
 
 def _contained[T](
-    stage: str, item: pytest.Item | None, call: Callable[..., T], *args: Any, **kwargs: Any
+    stage: str, item: pytest.Item | None, call: Callable[..., T], *args: object, **kwargs: object
 ) -> T | None:
     """A fault of the guard itself is one report line (and one JUnit property), never a test result.
 
@@ -592,7 +628,7 @@ def _file_label(item: pytest.Item) -> str:
 # meiva:note
 # Compare against the file's baseline and name what it left: the one place that turns the comparison
 # into a finding, so the boundary of a move and the boundary of the run's last file read the same.
-def _boundary_findings(ended: str | None, replaced: list[Any]) -> list[_Finding]:
+def _boundary_findings(ended: str | None, replaced: list[Replaced]) -> list[_Finding]:
     if ended is None:
         return []
     return [
@@ -671,7 +707,7 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         _contained("collect", None, _collect, report)
 
 
-def _hand_over(output: dict[str, Any]) -> None:
+def _hand_over(output: dict[str, object]) -> None:
     output[LEAK] = _RUN.stats()
     output[LEAK + "-findings"] = _RUN.pending
 
@@ -683,8 +719,8 @@ def _hand_over(output: dict[str, Any]) -> None:
 def pytest_sessionfinish(session: pytest.Session) -> None:
     if _RUN.mode != "off":
         _close_last_file()
-    output = getattr(session.config, "workeroutput", None)
-    if output is not None and _RUN.mode != "off":
+    output = object_of(getattr, session.config, "workeroutput", None)
+    if is_object_dict(output) and _RUN.mode != "off":
         _contained("handoff", None, _hand_over, output)
     if _RUN.mode == "fail":
         own = _contained("summary", None, _RUN.stats)
@@ -693,47 +729,53 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
             session.exitstatus = 1
 
 
-def _take_over(node: Any) -> None:
-    output = getattr(node, "workeroutput", {})
+def _take_over(node: object) -> None:
+    output = object_of(getattr, node, "workeroutput", None)
+    if not is_object_dict(output):
+        return
     stats = output.get(LEAK)
-    if stats:
-        _RUN.worker_stats.append(stats)
-    _RUN.findings.extend(output.get(LEAK + "-findings", ()))
+    if isinstance(stats, dict):
+        _RUN.worker_stats.append(cast("_WorkerStats", stats))
+    pending = output.get(LEAK + "-findings", ())
+    if isinstance(pending, (list, tuple)):
+        _RUN.findings.extend(cast("list[tuple[str, str, str, str]]", pending))
 
 
 @pytest.hookimpl(optionalhook=True)
-def pytest_testnodedown(node: Any, error: object) -> None:  # xdist only
+def pytest_testnodedown(node: object, error: object) -> None:  # xdist only
     del error
     _contained("handoff", None, _take_over, node)
 
 
-def pytest_terminal_summary(terminalreporter: Any) -> None:
+def pytest_terminal_summary(terminalreporter: _TerminalReporter) -> None:
     if _RUN.mode == "off":
         return
     try:
         _write_summary(terminalreporter)
     except Exception as exc:  # the one place a fault cannot be reported through the summary itself
-        terminalreporter.write_line(
+        _ = terminalreporter.write_line(
             f"leak guard ({_RUN.mode}): the summary failed: {type(exc).__name__}: {exc}"
         )
 
 
-def _merged_faults(stats: list[dict[str, Any]]) -> dict[str, list[Any]]:
-    faults: dict[str, list[Any]] = {}
+def _merged_faults(stats: list[_WorkerStats]) -> dict[str, tuple[int, str]]:
+    faults: dict[str, tuple[int, str]] = {}
     for stat in stats:
-        for stage, (count, first) in stat["faults"].items():
-            faults.setdefault(stage, [0, first])[0] += count
+        for stage, entry in stat["faults"].items():
+            count, first = int(entry[0]), str(entry[1])
+            prev = faults.get(stage)
+            faults[stage] = (count, first) if prev is None else (prev[0] + count, prev[1])
     return faults
 
 
-def _micros_per_test(stats: list[dict[str, Any]]) -> float:
+def _micros_per_test(stats: list[_WorkerStats]) -> float:
     checked = sum(s["checked"] for s in stats)
     return sum(s["ns"] for s in stats) / checked / 1000 if checked else 0.0
 
 
 # meiva:note
 # What the guard cost: per test, what locating the modules took, and the file boundaries.
-def _cost_fragment(stats: list[dict[str, Any]]) -> str:
+def _cost_fragment(stats: list[_WorkerStats]) -> str:
     checked = sum(s["checked"] for s in stats)
     locating_ns = sum(s["discover_ns"] for s in stats)
     scan_us = max(sum(s["scan_ns"] for s in stats) - locating_ns, 0) / max(checked, 1) / 1000
@@ -748,7 +790,7 @@ def _cost_fragment(stats: list[dict[str, Any]]) -> str:
     )
 
 
-def _summary_head(stats: list[dict[str, Any]], faults: dict[str, list[Any]]) -> str:
+def _summary_head(stats: list[_WorkerStats], faults: dict[str, tuple[int, str]]) -> str:
     leaks = [f for f in _RUN.findings if f[1] == LEAK]
     notes = sum(f[1] == NOTE for f in _RUN.findings)
     return (
@@ -774,9 +816,9 @@ def _summary_lines() -> list[str]:
     ]
 
 
-def _write_summary(terminalreporter: Any) -> None:
+def _write_summary(terminalreporter: _TerminalReporter) -> None:
     lines = _summary_lines()
     if lines:
-        terminalreporter.write_sep("=", "leak guard")
+        _ = terminalreporter.write_sep("=", "leak guard")
         for line in lines:
-            terminalreporter.write_line(line)
+            _ = terminalreporter.write_line(line)
