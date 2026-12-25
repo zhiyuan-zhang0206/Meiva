@@ -74,8 +74,8 @@ attachment: a thumbnail for an image of inline size, a file card otherwise. A
 pending row wraps its attachments as 40 px square thumbnails and short file
 cards above one truncated body line.
 
-Every message reads in one order: its quote, its images, its other files, then
-its body. Attach captions are the exception and keep their per-image pairing,
+Every message reads in one order: its quote, its attachments in the order they
+were added (images and other files mixed), then its body. Attach captions are the exception and keep their per-image pairing,
 each image under its own line. Thumbnails
 use their natural aspect ratio within the pane and a 256 × 192 px cap; small
 images keep their natural size. This avoids the empty vertical space a fixed
