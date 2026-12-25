@@ -280,6 +280,12 @@ class AgentLane:
         projecting = self.projection is not None and not self.projection.done()
         return self.active is not None or bool(self.terminals) or projecting
 
+    @property
+    def record_read_due(self) -> bool:
+        """Whether a live read of the record has something to look for. Once the session is being
+        closed, only the end of a turn does: the close reads the whole record itself."""
+        return bool(self.terminals) or (self.tail_dirty and self.close is None)
+
     def turn_to_stop(self, selection: str | None) -> StoppedTurn | None:
         """What a stop of `selection` stops; None when that turn is over."""
         for turn in (self.ending, self.active):

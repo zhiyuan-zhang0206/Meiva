@@ -220,8 +220,7 @@ class SessionEvents:
         if await self._driver.observe_event(agent, session, event):
             state.exited = True
         await self._observe_boundary(agent, state, event, active)
-        # The close reads the whole record once the harness is gone.
-        if state.terminals or (state.tail_dirty and state.close is None):
+        if state.record_read_due:
             self._schedule_projection(agent, state, session)
         if active is not None and active.view is not None:
             await self._timeline.observe(agent, active.view, event, active.keys)
@@ -247,7 +246,7 @@ class SessionEvents:
 
     async def _project_live(self, agent: UUID, state: AgentLane, session: HarnessSession) -> None:
         try:
-            while state.terminals or state.tail_dirty:
+            while state.record_read_due:
                 terminal = state.terminals.popleft() if state.terminals else None
                 state.tail_dirty = False
                 lost, state.lost = state.lost, set()

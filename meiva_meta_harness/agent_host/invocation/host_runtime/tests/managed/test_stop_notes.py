@@ -173,6 +173,40 @@ async def test_a_turn_whose_start_the_host_reads_after_the_stop_was_interrupted(
     assert open_turn(writes) is None
 
 
+async def test_a_close_waits_only_for_the_read_of_the_record_in_progress(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "long work")
+    session = RecordedSession("meiva", "on close")
+    driver = RecordedDriver(writes, session)
+    reading, reads, at_close = asyncio.Event(), 0, list[int]()
+
+    async def read() -> None:
+        nonlocal reads
+        reads += 1
+        reading.set()
+        while (row := open_turn(writes)) is None or row.stop is None:
+            await asyncio.sleep(0.01)
+        # The close has begun, and the record changes once more.
+        await asyncio.sleep(0.05)
+        session.stream.put_nowait(ContextCompacted())
+        await asyncio.sleep(0.05)
+
+    async def close() -> None:
+        at_close.append(reads)
+
+    async def start_a_read(_service: DeliveryService) -> None:
+        session.stream.put_nowait(ContextCompacted())
+        _ = await reading.wait()
+
+    driver.on_live_read, session.on_close = read, close
+    await stop_during_a_turn(writes, driver, before_stop=start_a_read)
+    assert at_close == [1]
+    [note] = stop_notes(writes)
+    assert f"inbox #{inbox_id}" in note
+
+
 async def test_a_turn_that_failed_before_the_stop_is_not_resumed(tmp_path: Path) -> None:
     """The Host has seen it fail, and reads its record only when it stops."""
     writes = fixture_host(tmp_path)
