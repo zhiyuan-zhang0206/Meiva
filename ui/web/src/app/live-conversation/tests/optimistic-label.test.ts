@@ -8,7 +8,7 @@ import {
   removePendingLabel,
   settlePendingLabel,
   type OptimisticLabelState,
-} from "./optimistic-label";
+} from "../optimistic-label";
 
 const AGENT_A = "0190a000-0000-7000-8000-000000000001" as const;
 const AT = { node: "mini", seq: 2 };

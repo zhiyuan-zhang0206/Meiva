@@ -11,7 +11,7 @@ import {
   setReadingAgent,
   settlePendingChatView,
   type OptimisticChatViewState,
-} from "./optimistic-view";
+} from "../optimistic-view";
 
 const AGENT_A = "0190a000-0000-7000-8000-000000000001" as const;
 const AGENT_B = "0190a000-0000-7000-8000-000000000002" as const;

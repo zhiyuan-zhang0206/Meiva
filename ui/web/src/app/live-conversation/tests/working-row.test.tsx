@@ -11,7 +11,7 @@ import { PageProvider, WallClockProvider } from "@/lib/transport/transport-conte
 import { fakePagePort } from "@/test-support/page";
 import { renderWithBrowser } from "@/test-support/render";
 
-import { useLiveConversation } from "./view";
+import { useLiveConversation } from "../view";
 
 const AGENT = "0190a000-0000-7000-8000-00000045a121";
 const SEND = "00000000-0000-4000-8000-00000000000a";

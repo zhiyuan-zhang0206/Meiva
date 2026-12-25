@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest";
 import type { DocumentViewingSource } from "@/lib/layout/use-document-viewing";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
-import { useLiveReadState } from "./read-state";
+import { useLiveReadState } from "../read-state";
 
 const row: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000001",

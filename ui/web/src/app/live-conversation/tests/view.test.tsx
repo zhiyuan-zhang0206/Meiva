@@ -22,7 +22,7 @@ import { deferred, type Deferred } from "@/test-support/deferred";
 import { fakePagePort } from "@/test-support/page";
 
 import { ApiError } from "@/lib/transport/api";
-import { sendFailureReason, useLiveConversation } from "./view";
+import { sendFailureReason, useLiveConversation } from "../view";
 
 afterEach(() => {
   useStagedUploads.getState().clear();

@@ -10,7 +10,7 @@ import { deferred, type Deferred } from "@/test-support/deferred";
 import { fakePagePort } from "@/test-support/page";
 import { renderWithBrowser } from "@/test-support/render";
 
-import { useLiveConversation } from "./view";
+import { useLiveConversation } from "../view";
 
 const agentA: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000459104",

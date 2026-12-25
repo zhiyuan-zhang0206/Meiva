@@ -9,7 +9,7 @@ import { fakeAgentList, type ListSnapshot } from "@/lib/transport/host/tests/age
 import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 
-import { LiveChat } from "./index";
+import { LiveChat } from "../index";
 
 const PARENT: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000001", alias: "305", node: "mini",

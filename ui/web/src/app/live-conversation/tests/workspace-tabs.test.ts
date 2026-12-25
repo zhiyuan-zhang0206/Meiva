@@ -5,7 +5,7 @@ import { useConversationSelection } from "@/lib/agents/use-conversation-selectio
 import { fakeBrowser, pageWrapper } from "@/lib/browser/testing";
 import { readWorkspaceFileHistoryState, workspaceTabKey } from "@/lib/context/live-workspace-tab";
 import { useStore } from "@/lib/state/store";
-import { useLiveWorkspaceTabs } from "./workspace-tabs";
+import { useLiveWorkspaceTabs } from "../workspace-tabs";
 
 const POLLUTING_PARAMS = ["view", "view_scope", "view_source", "view_via", "view_agent", "lines", "file"];
 

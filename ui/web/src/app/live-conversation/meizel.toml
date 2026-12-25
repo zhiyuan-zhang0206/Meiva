@@ -1,22 +1,13 @@
 exports = ["index.tsx"]
 
 [uses]
-"focus.integration.test.tsx" = ["index.tsx"]
 "index.tsx" = ["optimistic-label.ts", "optimistic-view.ts", "read-state.ts", "view.tsx", "workspace-tabs.ts"]
-"optimistic-label.test.ts" = ["optimistic-label.ts"]
 "optimistic-label.ts" = []
-"optimistic-view.test.ts" = ["optimistic-view.ts"]
 "optimistic-view.ts" = []
 "questions-steps.ts" = []
-"read-state.test.ts" = ["read-state.ts"]
-"view-snapshots.integration.test.tsx" = ["index.tsx"]
-"view.test.tsx" = ["view.tsx"]
-"view-switch.test.tsx" = ["view.tsx"]
+"tests" = ["index.tsx", "optimistic-label.ts", "optimistic-view.ts", "read-state.ts", "use-live-stream.ts", "view.tsx", "workspace-tabs.ts"]
 "view.tsx" = ["questions-steps.ts", "timeline", "use-live-stream.ts"]
-"use-live-stream.test.ts" = ["use-live-stream.ts"]
 "use-live-stream.ts" = []
-"working-row.test.tsx" = ["view.tsx"]
-"workspace-tabs.test.ts" = ["workspace-tabs.ts"]
 
 [purity]
 "optimistic-label.ts" = "strict"
