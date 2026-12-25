@@ -13,7 +13,7 @@ exports = ["config.py", "mapping.py", "reconciliation", "rpc.py", "session.py", 
 "subagent_files.py" = ["background", "foreground.py", "mapping.py", "subagents.py", "transcript"]
 "tests" = ["acp.py", "background", "config.py", "foreground.py", "mapping.py", "rpc.py", "session.py", "subagent_files.py", "subagents.py", "trajectory.py", "transcript", "transport.py"]
 "transcript" = ["acp.py", "timing.py"]
-"transport.py" = ["config.py", "rpc.py", "trajectory.py"]
+"transport.py" = ["acp.py", "config.py", "rpc.py", "trajectory.py"]
 
 [purity]
 "acp.py" = "strict"

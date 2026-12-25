@@ -26,6 +26,7 @@ from meiva_meta_harness.domain.to_user.host_links import (
 
 _TEXT_LIMIT = 1 << 20
 _ENTRY_LIMIT = 200
+_MIME_ALIASES = {"audio/x-wav": "audio/wav"}
 _MIME = frozenset(
     {
         "application/pdf",
@@ -84,7 +85,8 @@ class HostFileMediaRead(FileMediaQuery):
 
 def passive_content_type(name: str) -> str:
     mime, _ = mimetypes.guess_type(name)
-    return mime if mime in _MIME else "application/octet-stream"
+    canonical = _MIME_ALIASES.get(mime, mime) if mime is not None else None
+    return canonical if canonical in _MIME else "application/octet-stream"
 
 
 def _modified(info: os.stat_result) -> datetime:

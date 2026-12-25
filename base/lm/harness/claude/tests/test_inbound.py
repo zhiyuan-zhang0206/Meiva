@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import pytest
+
 from base.api_contracts.harness.arp.events import (
     RateLimitObserved,
     SessionStarted,
 )
+from base.lm.harness.claude.delivery import user_message
 from base.lm.harness.claude.inbound import (
     CRON_EXPIRY_SECONDS,
     BackgroundTasks,
@@ -15,6 +18,7 @@ from base.lm.harness.claude.inbound import (
     started_identity,
 )
 from base.lm.harness.claude.mapping import map_message, parse_assistant_error
+from base.lm.harness.delivery import AudioBlock, FileBlock, HarnessInput, VideoBlock
 
 
 def test_frame_type_and_subtype_decide_message_kind() -> None:
@@ -172,3 +176,16 @@ def test_cron_list_and_explicit_lifetime_overrides() -> None:
     )
     assert len(explicit_ms.pending_at(start + 5 * 86400.0 - 1.0)) == 1
     assert explicit_ms.pending_at(start + 5 * 86400.0) == ()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        AudioBlock("audio/wav", "YQ=="),
+        VideoBlock("video/mp4", "YQ=="),
+        FileBlock("application/pdf", "YQ=="),
+    ],
+)
+def test_claude_rejects_non_image_media_blocks(block: AudioBlock | VideoBlock | FileBlock) -> None:
+    with pytest.raises(TypeError, match="Claude Code does not support"):
+        _ = user_message(HarnessInput("k-media", (block,)))

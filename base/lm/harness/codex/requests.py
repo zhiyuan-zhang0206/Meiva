@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from base.lm.harness.codex.mapping import approval_denial
-from base.lm.harness.delivery import HarnessInput, TextBlock
+from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 
 # meiva:note
 # What this bridge tells the app-server about itself. The version is the protocol handshake's, not a
@@ -78,12 +78,17 @@ def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, J
 # `userMessage` with our `clientId` and the items unchanged.
 # meiva:link base/lm/harness/codex/docs/codex.md
 def _input_blocks(item: HarnessInput) -> list[JsonObject]:
-    return [
-        {"type": "text", "text": block.text}
-        if isinstance(block, TextBlock)
-        else {"type": "image", "url": f"data:{block.mime_type};base64,{block.data_base64}"}
-        for block in item.blocks
-    ]
+    out: list[JsonObject] = []
+    for block in item.blocks:
+        if isinstance(block, TextBlock):
+            out.append({"type": "text", "text": block.text})
+        elif isinstance(block, ImageBlock):
+            out.append(
+                {"type": "image", "url": f"data:{block.mime_type};base64,{block.data_base64}"}
+            )
+        else:
+            raise TypeError(f"Codex does not support {block.type!r} input blocks")
+    return out
 
 
 def turn_start_request(

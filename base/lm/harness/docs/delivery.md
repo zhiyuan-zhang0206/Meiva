@@ -8,18 +8,22 @@ its evidence are in
 ## The input
 
 `HarnessInput(key, blocks)` (`delivery/inputs.py`). `key` is the caller's own id and names the
-input in every later event. `blocks` is an ordered sequence of `TextBlock(text)` and
-`ImageBlock(mime_type, data_base64)`; a wake's messages are one input, a text block per message with
-that message's images right behind it, the synthetic hints first and the hook note last.
+input in every later event. `blocks` is an ordered sequence of `TextBlock(text)`,
+`ImageBlock(mime_type, data_base64)`, `AudioBlock(mime_type, data_base64, uri=None)`,
+`VideoBlock(mime_type, data_base64, uri=None)`, and `FileBlock(mime_type, data_base64, uri=None)`
+(`application/pdf`); a wake's messages are one input, a text block per message with
+that message's attachments right behind it, the synthetic hints first and the hook note last.
 `HarnessInput.of(key, text, images)` is the single-message shape (one text block, then the images). The
-type and the base64 are validated when the value is built, and a batch must have unique keys.
+type, optional URI, and base64 are validated when the value is built, and a batch must have unique keys.
 `HarnessInput.text` (the text blocks joined by a blank line) and `.images` are the flattened views.
 What rides in front of the first message (the standing context, the handoff) is part of the first
 text block. Claude Code takes the blocks as the `content` of one user message
 (a single text block is sent as a plain string), Codex as the items of one `input` array; both were
 recorded accepting several text blocks and alternating images with the echo (`uuid` / `clientId`)
-arriving as usual. Antigravity sends the blocks
-in a single ACP `session/prompt` for both new turns and steers. It prepares the
+arriving as usual, and both raise `TypeError` on non-image media blocks (`audio`, `video`, `file`).
+Antigravity sends the blocks in a single ACP `session/prompt` for both new turns and steers,
+negotiating `image`, `audio`, and `embeddedContext` (`video` and `application/pdf` use embedded
+`resource` blocks) from `initialize` `promptCapabilities`. It prepares the
 caller's opening text just before submitting the prompt, after any wait for
 timer retirement and `session/load`. This lets the input carry work lost while
 it was waiting, under the same acknowledgement contract.

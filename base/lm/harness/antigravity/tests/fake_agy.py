@@ -717,6 +717,19 @@ def prompt_text(data: dict[str, Any]) -> str:
     return "".join(b["text"] for b in data["params"]["prompt"] if b["type"] == "text")
 
 
+def prompt_media(data: dict[str, Any]) -> list[dict[str, object]]:
+    media: list[dict[str, object]] = []
+    for block in data["params"]["prompt"]:
+        kind = block.get("type")
+        if kind in ("image", "audio"):
+            media.append({"mime_type": block.get("mimeType", ""), "uri": ""})
+        elif kind == "resource" and is_object_dict(resource := block.get("resource")):
+            media.append(
+                {"mime_type": resource.get("mimeType", ""), "uri": resource.get("uri", "")}
+            )
+    return media
+
+
 def handle_prompt(
     transcript: Path,
     data: dict[str, Any],
@@ -727,7 +740,7 @@ def handle_prompt(
     if "--test-force-reactive" in sys.argv:
         command = "reactive"
     written = command not in {"unwritten", "provider-error-unrecorded"}
-    record_user_input(transcript, text, written=written)
+    record_user_input(transcript, text, written=written, media=prompt_media(data))
     if command == "steer":
         assert original is not None
         result(original)

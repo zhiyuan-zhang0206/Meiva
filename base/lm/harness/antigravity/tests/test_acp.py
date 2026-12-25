@@ -34,8 +34,16 @@ from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.session import ActiveTurn
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.support import input_row, release_timer, start
+from base.lm.harness.antigravity.transcript.input_store import load_ledger, text_sha256
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
-from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
+from base.lm.harness.delivery import (
+    AudioBlock,
+    FileBlock,
+    HarnessInput,
+    ImageBlock,
+    TextBlock,
+    VideoBlock,
+)
 from base.lm.harness.process import PsutilChildProbe
 from base.lm.harness.session import InputsNotWrittenError, SessionClosedError
 
@@ -773,3 +781,126 @@ def test_command_completion_after_foreground_closes_keeps_native_ownership() -> 
         and reply.notice is not None
         and reply.notice.belongs_to("conv", None)
     )
+
+
+async def test_multimodal_prompt_delivers_all_media_blocks_and_binds_ledger(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path, extra_args=("--test-multimodal",))
+    image = ImageBlock("image/png", "YQ==")
+    audio = AudioBlock("audio/wav", "Yg==")
+    video = VideoBlock("video/mp4", "Yw==", uri="file:///ws/demo.mp4")
+    pdf = FileBlock("application/pdf", "ZA==", uri="file:///ws/spec.pdf")
+    try:
+        await harness.session.deliver(
+            [HarnessInput("multi", (TextBlock("inspect"), image, audio, video, pdf))]
+        )
+        in_context = await harness.wait_for(
+            lambda e: isinstance(e, InputInContext) and e.key == "multi"
+        )
+        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        assert in_context.turn_id == done.turn_id
+        [prompt] = harness.prompts()
+        assert prompt["params"]["prompt"] == [
+            {"type": "text", "text": "inspect"},
+            {"type": "image", "mimeType": "image/png", "data": "YQ=="},
+            {"type": "audio", "mimeType": "audio/wav", "data": "Yg=="},
+            {
+                "type": "resource",
+                "resource": {
+                    "uri": "file:///ws/demo.mp4",
+                    "mimeType": "video/mp4",
+                    "blob": "Yw==",
+                },
+            },
+            {
+                "type": "resource",
+                "resource": {
+                    "uri": "file:///ws/spec.pdf",
+                    "mimeType": "application/pdf",
+                    "blob": "ZA==",
+                },
+            },
+        ]
+        ledger = load_ledger(
+            harness.home
+            / ".gemini/antigravity-cli/brain/conv-acp/.system_generated/logs/meiva-inputs.jsonl"
+        )
+        assert [(s.key, s.text_sha256, s.image_count, s.media_count) for s in ledger.sent] == [
+            ("multi", text_sha256("inspect"), 1, 4)
+        ]
+        assert ledger.bound == {0: "multi"}
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        AudioBlock("audio/mpeg", "Yg=="),
+        VideoBlock("video/webm", "Yw==", uri="file:///ws/clip.webm"),
+        FileBlock("application/pdf", "ZA==", uri="file:///ws/doc.pdf"),
+    ],
+)
+async def test_media_only_multimodal_prompt_reaches_in_context(
+    tmp_path: Path, block: AudioBlock | VideoBlock | FileBlock
+) -> None:
+    harness = await start(tmp_path, extra_args=("--test-multimodal",))
+    try:
+        await harness.session.deliver([HarnessInput("media-only", (block,))])
+        in_context = await harness.wait_for(
+            lambda e: isinstance(e, InputInContext) and e.key == "media-only"
+        )
+        done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        assert in_context.turn_id == done.turn_id
+        ledger = load_ledger(
+            harness.home
+            / ".gemini/antigravity-cli/brain/conv-acp/.system_generated/logs/meiva-inputs.jsonl"
+        )
+        assert [(s.key, s.text_sha256, s.image_count, s.media_count) for s in ledger.sent] == [
+            ("media-only", text_sha256(""), 0, 1)
+        ]
+        assert ledger.bound == {0: "media-only"}
+    finally:
+        await harness.stop()
+
+
+async def test_legacy_server_falls_back_to_uri_note_for_unsupported_media(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    pdf = FileBlock("application/pdf", "ZA==", uri="file:///ws/spec.pdf")
+    try:
+        await harness.session.deliver([HarnessInput("fallback", (TextBlock("read"), pdf))])
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "fallback")
+        _ = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        [prompt] = harness.prompts()
+        assert prompt["params"]["prompt"] == [
+            {"type": "text", "text": "read"},
+            {
+                "type": "text",
+                "text": "[Unsupported file attachment omitted (application/pdf): file:///ws/spec.pdf]",
+            },
+        ]
+    finally:
+        await harness.stop()
+
+
+async def test_embedded_context_only_server_sends_audio_as_resource(tmp_path: Path) -> None:
+    caps = '--test-prompt-caps={"image":true,"audio":false,"embeddedContext":true}'
+    harness = await start(tmp_path, extra_args=(caps,))
+    try:
+        await harness.session.deliver(
+            [HarnessInput("aud", (AudioBlock("audio/wav", "Yg==", uri="file:///ws/a.wav"),))]
+        )
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "aud")
+        _ = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        [prompt] = harness.prompts()
+        assert prompt["params"]["prompt"] == [
+            {
+                "type": "resource",
+                "resource": {"uri": "file:///ws/a.wav", "mimeType": "audio/wav", "blob": "Yg=="},
+            }
+        ]
+    finally:
+        await harness.stop()

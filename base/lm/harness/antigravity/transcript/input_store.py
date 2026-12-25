@@ -26,6 +26,7 @@ from base.lm.harness.session.transcript.record_file import (
 LEDGER_NAME = "meiva-inputs.jsonl"
 RECORD_NAMES = ("transcript_full.jsonl", "transcript.jsonl")
 MAX_SCAN_BYTES = 4 * 1024 * 1024
+_MEDIA_BLOCK_TYPES = frozenset({"image", "audio", "resource"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,11 @@ class SentInput:
     min_offset: int
     text_sha256: str
     image_count: int
+    media_count: int | None = None
+
+    @property
+    def expected_media_count(self) -> int:
+        return self.image_count if self.media_count is None else self.media_count
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,14 +90,22 @@ def text_sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def prompt_text_sha256(blocks: Sequence[Mapping[str, str]]) -> str:
-    return text_sha256(
-        "".join(block["text"] for block in blocks if block["type"] == "text").strip()
-    )
+def prompt_text_sha256(blocks: Sequence[Mapping[str, object]]) -> str:
+    parts: list[str] = []
+    for block in blocks:
+        if block.get("type") == "text":
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return text_sha256("".join(parts).strip())
 
 
-def prompt_image_count(blocks: Sequence[Mapping[str, str]]) -> int:
-    return sum(1 for block in blocks if block["type"] == "image")
+def prompt_image_count(blocks: Sequence[Mapping[str, object]]) -> int:
+    return sum(1 for block in blocks if block.get("type") == "image")
+
+
+def prompt_media_count(blocks: Sequence[Mapping[str, object]]) -> int:
+    return sum(1 for block in blocks if block.get("type") in _MEDIA_BLOCK_TYPES)
 
 
 def load_ledger(path: Path, *, max_bytes: int | None = None) -> Ledger:
@@ -164,6 +178,21 @@ def _read_line(
             raise ValueError(f"{path}:{number}: an input ledger line of an unexpected shape")
 
 
+def _decode_sent_entry(key: str, row: Mapping[str, object]) -> SentInput | None:
+    digest = row.get("text_sha256")
+    floor = _count(row.get("min_offset"))
+    images = _count(row.get("image_count"))
+    if not isinstance(digest, str) or floor is None or images is None:
+        return None
+    raw_media = row.get("media_count")
+    if raw_media is None:
+        return SentInput(key, floor, digest, images, None)
+    media = _count(raw_media)
+    if media is None or media < images:
+        return None
+    return SentInput(key, floor, digest, images, media)
+
+
 def decode_ledger_entry(row: object) -> InputLedgerEntry | None:
     if not is_object_dict(row):
         return None
@@ -172,11 +201,7 @@ def decode_ledger_entry(row: object) -> InputLedgerEntry | None:
         return None
     match kind:
         case "sent":
-            digest = row.get("text_sha256")
-            floor = _count(row.get("min_offset"))
-            images = _count(row.get("image_count"))
-            if isinstance(digest, str) and floor is not None and images is not None:
-                return SentInput(key, floor, digest, images)
+            return _decode_sent_entry(key, row)
         case "bound":
             offset = _count(row.get("offset"))
             proof = row.get("row_digest")
@@ -210,15 +235,23 @@ def _append(path: Path, build: Callable[[Ledger], Sequence[Mapping[str, object]]
 
 
 def record_sent_input(
-    path: Path, *, key: str, min_offset: int, text_sha256: str, image_count: int
+    path: Path,
+    *,
+    key: str,
+    min_offset: int,
+    text_sha256: str,
+    image_count: int,
+    media_count: int | None = None,
 ) -> None:
-    line = {
+    line: dict[str, object] = {
         "kind": "sent",
         "key": key,
         "min_offset": min_offset,
         "text_sha256": text_sha256,
         "image_count": image_count,
     }
+    if media_count is not None:
+        line["media_count"] = media_count
     _append(path, lambda _ledger: [line])
 
 
@@ -376,8 +409,8 @@ def answers(row: Mapping[str, object], sent: SentInput) -> bool:
 def _matches_answer(signature: tuple[str, int | None] | None, sent: SentInput) -> bool:
     if signature is None:
         return False
-    digest, images = signature
-    return digest == sent.text_sha256 and (images is None or images == sent.image_count)
+    digest, media = signature
+    return digest == sent.text_sha256 and (media is None or media == sent.expected_media_count)
 
 
 def _answer_signature(row: Mapping[str, object]) -> tuple[str, int | None] | None:
@@ -471,7 +504,7 @@ def verified_context_keys(
 
 
 def log_prompt(
-    home: Path | None, conversation_id: str | None, key: str, blocks: Sequence[Mapping[str, str]]
+    home: Path | None, conversation_id: str | None, key: str, blocks: Sequence[Mapping[str, object]]
 ) -> None:
     if conversation_id is None:
         raise RuntimeError("an input is sent before the conversation has an id")
@@ -487,4 +520,5 @@ def log_prompt(
         min_offset=0 if record is None else RecordFile(record).complete_end(),
         text_sha256=prompt_text_sha256(blocks),
         image_count=prompt_image_count(blocks),
+        media_count=prompt_media_count(blocks),
     )

@@ -126,6 +126,38 @@ def _payload(draft: TimelineDraft) -> str:
     return text
 
 
+def _non_image_media_label(entry: object, payload: str) -> str | None:
+    if not is_object_dict(entry):
+        return None
+    mime = entry.get("mime_type")
+    if not isinstance(mime, str) or not (
+        mime.startswith(("audio/", "video/")) or mime == "application/pdf"
+    ):
+        return None
+    uri = entry.get("uri")
+    name = Path(uri).name if isinstance(uri, str) and uri else ""
+    if name and name in payload:
+        return None
+    return f"[Attached media: {name} ({mime})]" if name else f"[Attached media: {mime}]"
+
+
+def _with_non_image_media_notes(payload: str, row: FileRow | None) -> str:
+    if row is None or row.row.get("type") != "USER_INPUT" or row.row.get("status") != "DONE":
+        return payload
+    raw_media = row.row.get("media")
+    if not is_object_list(raw_media) or not raw_media:
+        return payload
+    notes = [
+        label
+        for entry in raw_media
+        if (label := _non_image_media_label(entry, payload)) is not None
+    ]
+    if not notes:
+        return payload
+    joined = "\n".join(notes)
+    return f"{payload}\n{joined}" if payload.strip() else joined
+
+
 def _media_entries(row: FileRow | None) -> list[tuple[str, Path]]:
     if row is None or row.row.get("type") != "USER_INPUT" or row.row.get("status") != "DONE":
         return []
@@ -266,6 +298,8 @@ def _item(
     item_id = f"h{draft.order.seq}.{draft.order.sub}.{draft.slot}"
     note_type, note_harness, source = _note_metadata(draft, subagent_sender)
     payload = _payload(draft)
+    if draft.kind is DraftKind.USER_MESSAGE:
+        payload = _with_non_image_media_notes(payload, source_row)
     started_at, ended_at = _work_timing(draft, source_row)
     images, image_dimensions = (
         _user_input_media(source_row, media_root=media_root, text_bytes=len(payload.encode()))
