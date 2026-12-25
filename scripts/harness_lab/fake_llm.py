@@ -112,7 +112,23 @@ def _combined_thinking(step: TurnStep) -> str:
     return "\n".join(block.text for block in step.blocks if block.kind == "thinking")
 
 
-def _openai_responses_json(response_id: str, model: str, step: TurnStep) -> dict[str, object]:
+def _responses_tool_call(
+    block: ContentBlock, *, prefer_exec_command: bool
+) -> tuple[str, dict[str, object]]:
+    name = block.tool_name or "Bash"
+    args = dict(block.tool_input or {})
+    if prefer_exec_command and name == "Bash" and "command" in args:
+        return "exec_command", {"cmd": args["command"]}
+    return name, args
+
+
+def _openai_responses_json(
+    response_id: str,
+    model: str,
+    step: TurnStep,
+    *,
+    prefer_exec_command: bool = False,
+) -> dict[str, object]:
     output: list[dict[str, object]] = []
     for index, block in enumerate(step.blocks, start=1):
         if block.kind == "thinking":
@@ -124,13 +140,16 @@ def _openai_responses_json(response_id: str, model: str, step: TurnStep) -> dict
                 }
             )
         elif block.kind == "tool_use":
+            tool_name, tool_args = _responses_tool_call(
+                block, prefer_exec_command=prefer_exec_command
+            )
             output.append(
                 {
                     "id": f"fc_lab_{index:02d}",
                     "type": "function_call",
                     "call_id": block.tool_id or f"call_lab_{index:02d}",
-                    "name": block.tool_name or "Bash",
-                    "arguments": json.dumps(block.tool_input or {}),
+                    "name": tool_name,
+                    "arguments": json.dumps(tool_args),
                     "status": "completed",
                 }
             )
@@ -253,6 +272,13 @@ def _read_chunked_body(rfile: io.BufferedIOBase) -> bytes:
         chunks.append(rfile.read(size))
         _ = rfile.readline()
     return b"".join(chunks)
+
+
+def _error_headers(error: ErrorSpec) -> dict[str, str]:
+    headers = dict(error.extra_headers)
+    if error.retry_after is not None:
+        headers["Retry-After"] = error.retry_after
+    return headers
 
 
 def _redact_headers(headers: Mapping[str, str] | list[tuple[str, str]]) -> dict[str, str]:
@@ -495,11 +521,21 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 _anthropic_error_json(ErrorSpec(404, "not_found_error", f"Unknown path: {path}")),
             )
 
+        def _send_error(self, error: ErrorSpec, *, openai: bool) -> None:
+            payload = _openai_error_json(error) if openai else _anthropic_error_json(error)
+            headers = _error_headers(error)
+            self._send_json(error.status_code, payload, headers or None)
+
+        def _emit_extra_sse(self, step: TurnStep) -> bool:
+            for event_name, payload in step.extra_sse_events:
+                if not self._write_sse(event_name, payload):
+                    return False
+            return True
+
         def _handle_anthropic_messages(self, body: dict[str, object]) -> None:
             error = state.current_error()
             if error is not None:
-                headers = {"Retry-After": error.retry_after} if error.retry_after else None
-                self._send_json(error.status_code, _anthropic_error_json(error), headers)
+                self._send_error(error, openai=False)
                 return
             stream = bool(body.get("stream", False))
             if stream and state.should_drop_sse():
@@ -523,6 +559,9 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 self._drop_socket()
                 return
             message_id, model, step, chunk_size = state.next_step()
+            if step.error is not None:
+                self._send_error(step.error, openai=False)
+                return
             req_model = body.get("model")
             effective_model = req_model if isinstance(req_model, str) and req_model else model
             if not stream:
@@ -541,6 +580,18 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                     "input": {},
                 }
             return {"type": "text", "text": ""}
+
+        def _after_anthropic_delta(
+            self, step: TurnStep, delta_count: int, *, paused: bool
+        ) -> tuple[bool, bool]:
+            if delta_count == 1 and not self._emit_extra_sse(step):
+                return False, paused
+            if step.truncate_sse_after_deltas and delta_count >= step.truncate_sse_after_deltas:
+                self._drop_socket()
+                return False, paused
+            if not paused:
+                paused = self._handle_pause_if_requested(step, sent_first=True)
+            return True, paused
 
         def _stream_anthropic_deltas(
             self,
@@ -563,15 +614,16 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 return True, paused
             delta_key = "thinking" if block.kind == "thinking" else "text"
             delta_type = f"{delta_key}_delta"
-            for chunk in _split_chunks(block.text, chunk_size):
+            for delta_count, chunk in enumerate(_split_chunks(block.text, chunk_size), start=1):
                 delta = {"type": delta_type, delta_key: chunk}
                 if not self._write_sse(
                     "content_block_delta",
                     {"type": "content_block_delta", "index": index, "delta": delta},
                 ):
                     return False, paused
-                if not paused:
-                    paused = self._handle_pause_if_requested(step, sent_first=True)
+                ok, paused = self._after_anthropic_delta(step, delta_count, paused=paused)
+                if not ok:
+                    return False, paused
             if block.kind == "thinking":
                 ok = self._write_sse(
                     "content_block_delta",
@@ -634,6 +686,37 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 return
             _ = self._write_sse("message_stop", {"type": "message_stop"})
 
+        def _stream_openai_text_deltas(
+            self,
+            item_id: object,
+            output_index: int,
+            text: str,
+            step: TurnStep,
+            chunk_size: int,
+            *,
+            paused: bool,
+        ) -> tuple[bool, bool]:
+            for delta_count, chunk in enumerate(_split_chunks(text, chunk_size), start=1):
+                if not self._write_sse(
+                    "response.output_text.delta",
+                    {
+                        "type": "response.output_text.delta",
+                        "item_id": item_id,
+                        "output_index": output_index,
+                        "content_index": 0,
+                        "delta": chunk,
+                    },
+                ):
+                    return False, paused
+                if delta_count == 1 and not self._emit_extra_sse(step):
+                    return False, paused
+                if step.truncate_sse_after_deltas and delta_count >= step.truncate_sse_after_deltas:
+                    self._drop_socket()
+                    return False, paused
+                if not paused:
+                    paused = self._handle_pause_if_requested(step, sent_first=True)
+            return True, paused
+
         def _stream_openai_response_item(
             self,
             output_index: int,
@@ -652,20 +735,11 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 raw_content = item.get("content")
                 first_part = raw_content[0] if _is_raw_list(raw_content) and raw_content else None
                 text = str(first_part["text"]) if _is_raw_dict(first_part) else ""
-                for chunk in _split_chunks(text, chunk_size):
-                    if not self._write_sse(
-                        "response.output_text.delta",
-                        {
-                            "type": "response.output_text.delta",
-                            "item_id": item["id"],
-                            "output_index": output_index,
-                            "content_index": 0,
-                            "delta": chunk,
-                        },
-                    ):
-                        return False, paused
-                    if not paused:
-                        paused = self._handle_pause_if_requested(step, sent_first=True)
+                ok, paused = self._stream_openai_text_deltas(
+                    item["id"], output_index, text, step, chunk_size, paused=paused
+                )
+                if not ok:
+                    return False, paused
                 if not self._write_sse(
                     "response.output_text.done",
                     {
@@ -716,8 +790,7 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
         def _handle_openai_responses(self, body: dict[str, object]) -> None:
             error = state.current_error()
             if error is not None:
-                headers = {"Retry-After": error.retry_after} if error.retry_after else None
-                self._send_json(error.status_code, _openai_error_json(error), headers)
+                self._send_error(error, openai=True)
                 return
             stream = bool(body.get("stream", False))
             if stream and state.should_drop_sse():
@@ -732,10 +805,19 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 self._drop_socket()
                 return
             message_id, model, step, chunk_size = state.next_step()
+            if step.error is not None:
+                self._send_error(step.error, openai=True)
+                return
             response_id = message_id.replace("msg_", "resp_")
             req_model = body.get("model")
             effective_model = req_model if isinstance(req_model, str) and req_model else model
-            full = _openai_responses_json(response_id, effective_model, step)
+            raw_tools = body.get("tools")
+            prefer_exec = _is_raw_list(raw_tools) and any(
+                _is_raw_dict(tool) and tool.get("name") == "exec_command" for tool in raw_tools
+            )
+            full = _openai_responses_json(
+                response_id, effective_model, step, prefer_exec_command=prefer_exec
+            )
             if not stream:
                 self._send_json(200, full)
                 return
@@ -769,13 +851,13 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
             ):
                 return
             paused = False
-            for chunk in _split_chunks(_combined_text(step), chunk_size):
-                if not chunk:
-                    continue
+            chunks = [chunk for chunk in _split_chunks(_combined_text(step), chunk_size) if chunk]
+            for delta_count, chunk in enumerate(chunks, start=1):
                 if not self._write_chat_chunk(completion_id, model, {"content": chunk}):
                     return
-                if not paused:
-                    paused = self._handle_pause_if_requested(step, sent_first=True)
+                ok, paused = self._after_anthropic_delta(step, delta_count, paused=paused)
+                if not ok:
+                    return
             tool_calls = _openai_chat_tool_calls(step)
             if tool_calls and not self._write_chat_chunk(
                 completion_id, model, {"tool_calls": tool_calls}
@@ -789,8 +871,7 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
         def _handle_openai_chat(self, body: dict[str, object]) -> None:
             error = state.current_error()
             if error is not None:
-                headers = {"Retry-After": error.retry_after} if error.retry_after else None
-                self._send_json(error.status_code, _openai_error_json(error), headers)
+                self._send_error(error, openai=True)
                 return
             stream = bool(body.get("stream", False))
             if stream and state.should_drop_sse():
@@ -801,6 +882,9 @@ def _make_httpd(host: str, port: int, state: _ServerState) -> ThreadingHTTPServe
                 self._drop_socket()
                 return
             message_id, model, step, chunk_size = state.next_step()
+            if step.error is not None:
+                self._send_error(step.error, openai=True)
+                return
             completion_id = message_id.replace("msg_", "chatcmpl_")
             req_model = body.get("model")
             effective_model = req_model if isinstance(req_model, str) and req_model else model

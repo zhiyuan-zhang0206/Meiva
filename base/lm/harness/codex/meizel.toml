@@ -1,4 +1,4 @@
-exports = ["daemon_peer.py", "daemon_transport.py", "desktop.py", "frames.py", "mapping.py", "turns.py", "probe.py", "session.py", "subagents.py", "tests", "transcript"]
+exports = ["daemon_peer.py", "daemon_transport.py", "desktop.py", "frames.py", "mapping.py", "notifications.py", "turns.py", "probe.py", "session.py", "subagents.py", "tests", "transcript"]
 
 [uses]
 "__init__.py" = ["config.py", "frames.py"]

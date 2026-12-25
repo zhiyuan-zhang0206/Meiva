@@ -1,0 +1,7 @@
+{
+  "provider": "claude",
+  "cli": "2.1.358 (Claude Code)",
+  "scenario": "context_compaction_resume",
+  "expected_status": "completed",
+  "origin": "derived from real claude 2.1.358 recording + compact_boundary + PR #220 attachments"
+}

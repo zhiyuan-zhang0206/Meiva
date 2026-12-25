@@ -1,0 +1,8 @@
+{"t": 1.0, "method": "account/rateLimits/updated", "params": {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 42, "resetsAt": 1767229200, "windowDurationMins": 300}}}}
+{"t": 2.0, "method": "modelProvider/authRecoveryStarted", "params": {"provider": "openai", "message": "refreshing token"}}
+{"t": 2.5, "method": "model/rerouted", "params": {"fromModel": "gpt-6", "toModel": "gpt-6-safe", "reason": "capacity"}}
+{"t": 3.0, "method": "item/mcpToolCall/progress", "params": {"itemId": "call_lab_01", "message": "50% done"}}
+{"t": 3.5, "method": "model/safetyBuffering/updated", "params": {"model": "gpt-6-safe", "showBufferingUi": false, "reasons": [], "useCases": []}}
+{"t": 4.0, "method": "modelProvider/authRecoveryCompleted", "params": {"provider": "openai", "message": "recovered"}}
+{"t": 4.5, "method": "item/agentMessage/delta", "params": {"itemId": "msg_lab_02", "delta": "MEIVA_DISPLAY_TO_USER\nInterleaved 0.180 notifications handled."}}
+{"t": 5.0, "method": "item/completed", "params": {"item": {"type": "agentMessage", "id": "msg_lab_02", "text": "MEIVA_DISPLAY_TO_USER\nInterleaved 0.180 notifications handled."}}}

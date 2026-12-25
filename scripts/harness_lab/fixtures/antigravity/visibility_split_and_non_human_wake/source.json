@@ -1,0 +1,23 @@
+{
+  "provider": "antigravity",
+  "cli": "1.6.4",
+  "scenario": "visibility_split_and_non_human_wake",
+  "description": "Splits hidden vs displayed blocks and filters sender=system notices.",
+  "prompts": [
+    "Emit hidden and displayed blocks, then receive wakes."
+  ],
+  "expected_statuses": [
+    "completed",
+    "completed"
+  ],
+  "expected_origins": [
+    "input",
+    "harness"
+  ],
+  "strip_control_bytes": false,
+  "writer_alive": false,
+  "corrupt_tail_line": null,
+  "unterminated_tail_prefix": null,
+  "expect_display_split": true,
+  "origin": "synthetic deterministic Antigravity transcript fixture"
+}

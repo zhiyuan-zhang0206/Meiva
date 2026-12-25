@@ -1,0 +1,18 @@
+{
+  "provider": "codex",
+  "cli": "codex-cli 0.180.0",
+  "scenario": "parallel_tool_error_recovery",
+  "recorded_at": "2026-01-01T00:00:00+00:00",
+  "exit_code": 0,
+  "requests": [
+    {
+      "path": "/v1/responses",
+      "stream": true
+    },
+    {
+      "path": "/v1/responses",
+      "stream": true
+    }
+  ],
+  "origin": "synthetic local FakeLLMServer recording (codex-cli 0.180.0), sanitized and compacted"
+}

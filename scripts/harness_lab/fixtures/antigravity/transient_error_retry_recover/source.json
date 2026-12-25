@@ -1,0 +1,21 @@
+{
+  "provider": "antigravity",
+  "cli": "1.6.4",
+  "scenario": "transient_error_retry_recover",
+  "description": "PR #239: ERROR_MESSAGE and failed PLANNER_RESPONSE recover on DONE retry.",
+  "prompts": [
+    "Run transient retry probe."
+  ],
+  "expected_statuses": [
+    "completed"
+  ],
+  "expected_origins": [
+    "input"
+  ],
+  "strip_control_bytes": false,
+  "writer_alive": false,
+  "corrupt_tail_line": null,
+  "unterminated_tail_prefix": null,
+  "expect_display_split": false,
+  "origin": "synthetic deterministic Antigravity transcript fixture"
+}

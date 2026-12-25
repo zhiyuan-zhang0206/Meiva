@@ -1,0 +1,2 @@
+{"t": 1.0, "row": {"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE", "created_at": "2026-01-01T00:00:00Z", "content": "<USER_REQUEST>\nTrigger blank terminal planner failure.\n</USER_REQUEST>"}}
+{"t": 2.0, "row": {"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "FAILED", "created_at": "2026-01-01T00:00:01Z", "content": "", "input_tokens": 120, "output_tokens": 24, "cache_read_tokens": 40}}

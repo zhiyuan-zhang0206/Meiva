@@ -1,0 +1,8 @@
+{
+  "provider": "codex",
+  "cli": "codex-cli 0.180.0",
+  "scenario": "context_compaction_resume",
+  "expected_status": "completed",
+  "stream_format": "app_server",
+  "origin": "synthetic codex 0.180.0 compaction rollout matching repository contract"
+}

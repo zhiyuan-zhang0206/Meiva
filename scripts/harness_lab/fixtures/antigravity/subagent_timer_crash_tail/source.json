@@ -1,0 +1,23 @@
+{
+  "provider": "antigravity",
+  "cli": "1.6.4",
+  "scenario": "subagent_timer_crash_tail",
+  "description": "Nested invoke_subagent + background task + timer wake + incomplete tail.",
+  "prompts": [
+    "Launch nested subagent and background check."
+  ],
+  "expected_statuses": [
+    "completed",
+    "completed"
+  ],
+  "expected_origins": [
+    "input",
+    "harness"
+  ],
+  "strip_control_bytes": false,
+  "writer_alive": false,
+  "corrupt_tail_line": null,
+  "unterminated_tail_prefix": null,
+  "expect_display_split": false,
+  "origin": "synthetic deterministic Antigravity transcript fixture"
+}

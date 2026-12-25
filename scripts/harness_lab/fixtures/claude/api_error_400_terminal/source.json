@@ -1,0 +1,22 @@
+{
+  "provider": "claude",
+  "cli": "2.1.358 (Claude Code)",
+  "scenario": "api_error_400_terminal",
+  "recorded_at": "2026-01-01T00:00:00+00:00",
+  "exit_code": 1,
+  "requests": [
+    {
+      "path": "/v1/messages",
+      "stream": true
+    },
+    {
+      "path": "/v1/messages",
+      "stream": true
+    },
+    {
+      "path": "/v1/messages",
+      "stream": true
+    }
+  ],
+  "origin": "synthetic local FakeLLMServer recording (claude 2.1.358), sanitized and compacted"
+}

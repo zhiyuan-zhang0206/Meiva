@@ -65,6 +65,15 @@ def test_sanitizer_preserves_cross_file_id_and_timestamp_consistency() -> None:
     assert find_leaks(json.dumps(clean_stream) + json.dumps(clean_record), forbidden) == []
 
 
+def test_sanitizer_redacts_emails_and_provider_tokens() -> None:
+    sanitizer = Sanitizer()
+    raw = "owner=alice@example.org tok=AIzaSySyntheticToken123 oauth=ya29.fakeOAuthToken rk-123456"
+    cleaned = sanitizer.sanitize_text(raw)
+    assert "<EMAIL>" in cleaned
+    assert cleaned.count("<REDACTED_KEY>") == 3
+    assert find_leaks(cleaned, ("alice@example.org", "AIzaSy", "ya29.fake", "rk-123456")) == []
+
+
 def test_find_leaks_detects_remaining_sensitive_terms_case_insensitively() -> None:
     leaks = find_leaks("path=/Users/Alice/work host=BuildBox", ("alice", "buildbox", "clean"))
     assert leaks == ["alice", "buildbox"]

@@ -15,12 +15,16 @@ from datetime import UTC, datetime, timedelta
 from typing import TypeGuard
 
 _UUID_RE = re.compile(
-    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+    r"(?<![0-9a-fA-F])[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![0-9a-fA-F])"
 )
 _ISO_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b")
-_PROVIDER_ID_RE = re.compile(r"\b(msg|toolu|call|resp|rs|fc|ctc|ctco)_[A-Za-z0-9_-]{4,}\b")
+_PROVIDER_ID_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(msg|toolu|call|resp|rs|fc|ctc|ctco)_[A-Za-z0-9_-]{4,}\b"
+)
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}")
-_SK_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{6,}")
+_SK_KEY_RE = re.compile(r"\b(?:sk|rk|pk)-[A-Za-z0-9_\-]{6,}")
+_GOOGLE_KEY_RE = re.compile(r"\b(?:AIza|ya29\.)[A-Za-z0-9_\-\.]{8,}")
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _BASE_TIME = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
 _REDACTED_FIELDS: Mapping[str, str] = {
@@ -28,7 +32,9 @@ _REDACTED_FIELDS: Mapping[str, str] = {
     "encrypted_content": "<encrypted>",
 }
 _EPOCH_SEC_FIELDS = frozenset({"started_at", "completed_at", "startedAt", "completedAt"})
-_EPOCH_MS_FIELDS = frozenset({"started_at_ms", "completed_at_ms", "startedAtMs", "completedAtMs"})
+_EPOCH_MS_FIELDS = frozenset(
+    {"started_at_ms", "completed_at_ms", "startedAtMs", "completedAtMs", "sentAtMs", "startTime"}
+)
 
 
 def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
@@ -104,6 +110,8 @@ class Sanitizer:
             result = result.replace(src, dst)
         result = _BEARER_RE.sub("Bearer <REDACTED_KEY>", result)
         result = _SK_KEY_RE.sub("<REDACTED_KEY>", result)
+        result = _GOOGLE_KEY_RE.sub("<REDACTED_KEY>", result)
+        result = _EMAIL_RE.sub("<EMAIL>", result)
         result = _UUID_RE.sub(self._map_uuid, result)
         result = _PROVIDER_ID_RE.sub(self._map_provider_id, result)
         return _ISO_TS_RE.sub(self._map_iso_timestamp, result)
