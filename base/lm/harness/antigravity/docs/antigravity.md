@@ -47,12 +47,15 @@ the stop is handled as a normal one.
 A write emits a weak receipt. ACP has no durable client input ID and the
 prompt carries nothing but the input's own text and images. The adapter keeps
 the binding outside the prompt, in `logs/meiva-inputs.jsonl` beside the
-transcript (guarded by `meiva-inputs.lock`). Before the prompt is written it
-appends a `sent` line with the input key, the transcript's last complete line
-boundary (`min_offset`), the SHA-256 of the prompt's text blocks joined with no
-separator and stripped, and the image count; a host that dies right after the
-write has still recorded it. The CLI writes a `USER_INPUT` row whose request
-holds the same joined text, so the earliest row at or after `min_offset` that
+transcript (guarded by `meiva-inputs.lock`). Before the prompt is written,
+`prompt_blocks` strips non-whitespace C0/DEL control bytes (`\x00-\x08`,
+`\x0b`, `\x0c`, `\x0e-\x1f`, `\x7f`; tab, LF and CR are preserved) because the
+CLI drops control bytes (observed with U+0008 backspace) when recording
+`USER_INPUT`. It then appends a `sent` line with the input key, the
+transcript's last complete line boundary (`min_offset`), the SHA-256 of the
+prompt's text blocks joined with no separator and stripped, and the image
+count; a host that dies right after the write has still recorded it. The CLI
+writes a `USER_INPUT` row whose request holds the same joined text, so the earliest row at or after `min_offset` that
 no other input has taken and whose whole request text hashes to the same digest
 (an image-only input also compares its `media` count) is a projection candidate
 for that input. Equal texts sent in a row take their rows one to one in file

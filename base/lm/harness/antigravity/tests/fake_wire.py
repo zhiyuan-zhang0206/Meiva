@@ -211,11 +211,13 @@ def native_input_receipt(text: str) -> str:
 
 def record_user_input(transcript: Path, text: str, *, written: bool) -> None:
     if written:
+        # Match agy CLI behavior: observed stripping U+0008 backspace when recording USER_INPUT.
+        recorded = text.replace("\x08", "")
         record(
             transcript,
             {
                 "type": "USER_INPUT",
                 "status": "DONE",
-                "content": f"<USER_REQUEST>\n{native_input_receipt(text)}\n</USER_REQUEST>",
+                "content": f"<USER_REQUEST>\n{native_input_receipt(recorded)}\n</USER_REQUEST>",
             },
         )

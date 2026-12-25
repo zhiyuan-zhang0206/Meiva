@@ -24,9 +24,15 @@ def planner_block_key(offset: int, field: str, ordinal: int = 0) -> str:
     raise ValueError(f"Unexpected planner block field {field!r}")
 
 
+# agy strips ASCII control bytes (observed with U+0008 backspace) when writing USER_INPUT to the
+# transcript. Dropping non-whitespace C0/DEL control bytes before both hashing and sending keeps
+# meiva-inputs.jsonl digests aligned with what the CLI records. Tab, LF and CR are preserved.
+_STRIPPED_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
 def prompt_blocks(blocks: Sequence[InputBlock]) -> list[dict[str, str]]:
     return [
-        {"type": "text", "text": block.text}
+        {"type": "text", "text": _STRIPPED_CONTROL_CHARS.sub("", block.text)}
         if isinstance(block, TextBlock)
         else {"type": "image", "mimeType": block.mime_type, "data": block.data_base64}
         for block in blocks

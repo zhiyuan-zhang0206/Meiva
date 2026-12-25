@@ -60,6 +60,12 @@ def test_the_prompt_carries_no_marker_and_hashes_to_what_the_cli_records() -> No
     assert prompt_blocks([ImageBlock("image/png", "YQ==")])[0]["type"] == "image"
 
 
+def test_prompt_blocks_strip_non_whitespace_control_chars_before_hashing() -> None:
+    blocks = prompt_blocks([TextBlock("a\x00b\x07c\x08d\x0be\x0cf\x1bg\x7fh\ti\nj\rk")])
+    assert blocks == [{"type": "text", "text": "abcdefgh\ti\nj\rk"}]
+    assert prompt_text_sha256(blocks) == text_sha256("abcdefgh\ti\nj\rk")
+
+
 def test_a_row_is_bound_by_the_digest_of_its_whole_text_never_by_a_part_of_it() -> None:
     rows = [request("[2026-11-26 Thu 15:06:52]\n\nB"), request("B")]
     assert resolved(rows, sent("one", "B")) == {1: "one"}
