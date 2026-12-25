@@ -3,18 +3,23 @@ from __future__ import annotations
 
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
 
 import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.host.env.tests import port_lease
+from base.log.tests.log_records import LogRecords
 from meiva_meta_harness.desktop.browser.tab_groups.auto_pin import (
     AUTO_PIN_PREF,
     SETTINGS_URL,
     stop_pinning_new_tab_groups,
 )
-from meiva_meta_harness.desktop.browser.tab_groups.tests.test_grouping import FakeChrome
+from meiva_meta_harness.desktop.browser.tab_groups.tests.test_grouping import (
+    CdpHandlers,
+    CdpParams,
+    CdpResult,
+    FakeChrome,
+)
 
 
 class SettingsPage:
@@ -25,11 +30,11 @@ class SettingsPage:
         self.not_ready = not_ready
         self.stuck = stuck
         self.broken = broken
-        self.created: list[dict[str, Any]] = []
+        self.created: list[CdpParams] = []
         self.closed: list[str] = []
         self.writes = 0
 
-    def handlers(self) -> dict[str, Any]:
+    def handlers(self) -> CdpHandlers:
         return {
             "Target.createTarget": self._create,
             "Target.attachToTarget": {"sessionId": "S9"},
@@ -37,16 +42,19 @@ class SettingsPage:
             "Target.closeTarget": self._close,
         }
 
-    def _create(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _create(self, params: CdpParams) -> CdpResult:
         self.created.append(params)
         return {"targetId": "SETTINGS"}
 
-    def _close(self, params: dict[str, Any]) -> dict[str, Any]:
-        self.closed.append(params["targetId"])
+    def _close(self, params: CdpParams) -> CdpResult:
+        target_id = params["targetId"]
+        assert isinstance(target_id, str)
+        self.closed.append(target_id)
         return {"success": True}
 
-    def _evaluate(self, params: dict[str, Any]) -> dict[str, Any]:
-        expression: str = params["expression"]
+    def _evaluate(self, params: CdpParams) -> CdpResult:
+        expression = params["expression"]
+        assert isinstance(expression, str)
         if expression.startswith("typeof "):
             if self.not_ready > 0:
                 self.not_ready -= 1
@@ -80,12 +88,12 @@ async def chrome_factory() -> AsyncIterator[Callable[[SettingsPage], Awaitable[F
         await chrome.close()
 
 
-def _messages(records: list[dict[str, Any]], level: str) -> list[str]:
-    return [r["message"] for r in records if r["level"].name == level]
+def _messages(records: LogRecords, level: str) -> list[str]:
+    return records.messages(level)
 
 
 async def test_a_pinning_chrome_is_turned_off_from_a_background_tab_that_is_closed_again(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
     chrome_factory: Callable[[SettingsPage], Awaitable[FakeChrome]],
 ) -> None:
     page = SettingsPage(pinning=True)
@@ -110,7 +118,7 @@ async def test_a_pinning_chrome_is_turned_off_from_a_background_tab_that_is_clos
     ],
 )
 async def test_a_failure_warns_once_and_still_closes_the_settings_tab(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
     chrome_factory: Callable[[SettingsPage], Awaitable[FakeChrome]],
     page: SettingsPage,
     cause: str,
@@ -125,7 +133,7 @@ async def test_a_failure_warns_once_and_still_closes_the_settings_tab(
 
 
 async def test_an_unreachable_chrome_warns_and_never_raises(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 

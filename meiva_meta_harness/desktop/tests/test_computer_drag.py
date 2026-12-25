@@ -6,31 +6,33 @@ import tempfile
 import threading
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
 
 from ..computer.config import ComputerUseConfig
 from ..computer.mcp_daemon import ComputerMcpDaemon
-from ..computer.tests.slices import AuditLog
+from ..computer.tests.slices import AuditLog, text_block
 from ..computer.tests.slices import audit_log as audit_log
 
 
-class RequestLog(list[dict[str, Any]]):
+class RequestLog(list[dict[str, object]]):
     def __init__(self) -> None:
         super().__init__()
         self.error: str | None = None
 
-    def respond(self, request: dict[str, Any]) -> dict[str, Any]:
+    def respond(self, request: dict[str, object]) -> dict[str, object]:
         self.append(request)
         method = request["method"]
+        assert isinstance(method, str)
         if method == "drag":
-            result: dict[str, Any] = {
+            result: dict[str, object] = {
                 "start": {"x": request["start_x"], "y": request["start_y"]},
                 "end": {"x": request["end_x"], "y": request["end_y"]},
             }
@@ -76,12 +78,14 @@ def desktop(audit_log: AuditLog) -> Iterator[Desktop]:
             def serve() -> None:
                 while not stopped.is_set():
                     try:
-                        connection, _ = listener.accept()
+                        connection = listener.accept()[0]
                     except TimeoutError:
                         continue
                     try:
                         with connection, connection.makefile("rb") as stream:
-                            response = requests.respond(json.loads(stream.readline()))
+                            req = object_of(json.loads, stream.readline())
+                            assert is_object_dict(req)
+                            response = requests.respond(req)
                             connection.sendall(json.dumps(response).encode() + b"\n")
                     except BaseException as exc:
                         errors.append(exc)
@@ -124,8 +128,9 @@ async def test_drag_converts_both_endpoints_and_tracks_release_point(
         "method": "drag",
         **{key: value / scale for key, value in ARGS.items()},
     }
-    payload = cast(dict[str, Any], response["result"])
-    result = json.loads(payload["content"][0]["text"])
+    payload = response["result"]
+    assert is_object_dict(payload)
+    result = object_of(json.loads, text_block(payload))
     assert result == {
         "start": {"x": -100 / scale, "y": 200 / scale},
         "end": {"x": 500 / scale, "y": 600 / scale},
@@ -159,16 +164,16 @@ async def test_drag_renews_screen_and_records_task_session_and_coordinates(
     )
     assert response["ok"] is True
     assert daemon._state.screen.holder == agent_uuid(7)
-    action = next(event for event in events if event.event_name == "computer_action")
-    assert action.attributes["coords"] == "-100,200->500,600"
-    assert action.attributes["task_id"] == 42
-    assert action.attributes["outcome"] == "ok"
+    action = next(event for event in events if event["event_type"] == "computer_action")
+    assert action["payload"]["coords"] == "-100,200->500,600"
+    assert action["payload"]["task_id"] == 42
+    assert action["payload"]["outcome"] == "ok"
 
 
 @pytest.mark.parametrize("key", list(ARGS))
 @pytest.mark.parametrize("invalid", [None, True, "12", float("nan"), float("inf"), 10**400])
 async def test_drag_rejects_nonfinite_or_nonnumeric_coordinates(
-    desktop: Desktop, key: str, invalid: Any
+    desktop: Desktop, key: str, invalid: object
 ) -> None:
     daemon, requests, events = desktop
     response = await daemon._dispatch(
@@ -184,7 +189,7 @@ async def test_drag_rejects_nonfinite_or_nonnumeric_coordinates(
     assert key in response["error"]
     assert not any(req["method"] == "drag" for req in requests)
     assert daemon._state.pointer is None
-    assert events[-1].attributes["outcome"] == "error"
+    assert events[-1]["payload"]["outcome"] == "error"
 
 
 async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(
@@ -204,7 +209,7 @@ async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(
     assert response["ok"] is False
     assert "Accessibility grant missing" in response["error"]
     assert daemon._state.pointer is None
-    assert events[-1].attributes["outcome"] == "error"
+    assert events[-1]["payload"]["outcome"] == "error"
     requests.clear()
     response = await daemon._dispatch(
         {

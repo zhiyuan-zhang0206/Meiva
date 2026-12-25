@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.desktop.permissions_helper import launchd_job
 from meiva_meta_harness.desktop.permissions_helper.launchd_job import helper_job_loaded
 from meiva_meta_harness.desktop.permissions_helper.tests.refuse_helper import refuse_helper
@@ -183,6 +185,14 @@ def test_unresponsive_loaded_helper_keeps_unknown_custody(
     assert silent.calls == ["ping"] * 10
 
 
+def _load_plist_with_env(path: Path) -> tuple[dict[str, object], dict[str, object]]:
+    plist = object_of(plistlib.loads, path.read_bytes())
+    assert is_object_dict(plist)
+    launch = plist["EnvironmentVariables"]
+    assert is_object_dict(launch)
+    return plist, launch
+
+
 def test_unloaded_helper_bootstraps_and_must_answer_ping(
     tmp_path: Path,
 ) -> None:
@@ -204,10 +214,9 @@ def test_unloaded_helper_bootstraps_and_must_answer_ping(
     lifecycle.install_and_load(app, rebuilt=False, helper=serve(helper), env=env)
 
     assert ["launchctl", "bootstrap", "gui/777", str(plist_path)] in run_calls
-    plist = plistlib.loads(plist_path.read_bytes())
+    plist, launch = _load_plist_with_env(plist_path)
     assert plist["ProgramArguments"] == [str(app / "Contents" / "MacOS" / "MeivaPermissionsHelper")]
     assert plist["KeepAlive"] == {"SuccessfulExit": False}
-    launch = plist["EnvironmentVariables"]
     build = env.build
     assert launch["HOME"] == str(build.facts.user_home)
     assert launch["MEIVA_NODE_HOME"] == str(build.host_home)

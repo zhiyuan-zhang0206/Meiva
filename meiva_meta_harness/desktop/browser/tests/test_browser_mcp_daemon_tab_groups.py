@@ -5,12 +5,16 @@ import json
 import random
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import cast
 from uuid import UUID
+
+from mcp import ClientSession, types
 
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
+from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon
 from meiva_meta_harness.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
@@ -26,7 +30,7 @@ from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
 class RecordingGroups(FakeBrowser):
     def __init__(self, *, order: list[str] | None = None) -> None:
         super().__init__()
-        self.events: list[tuple[str, Any]] = []
+        self.events: list[tuple[str, object]] = []
         self.snapshots = 0
         self._order = order
 
@@ -59,8 +63,13 @@ class RecordingGroups(FakeBrowser):
     async def converge_all(self) -> None:
         self.events.append(("converge", len(self.events)))
 
-    def grouped(self) -> list[int]:
-        return [payload[0] for kind, payload in self.events if kind == "group"]
+    def grouped(self) -> list[UUID]:
+        found: list[UUID] = []
+        for kind, payload in self.events:
+            if kind == "group":
+                assert isinstance(payload, tuple) and isinstance(payload[0], UUID)
+                found.append(payload[0])
+        return found
 
 
 def _grouped_daemon() -> tuple[ChromeMcpDaemon, FakeUpstream, RecordingGroups]:
@@ -103,7 +112,7 @@ async def test_only_pages_the_stack_creates_are_grouped() -> None:
 
 async def test_a_failed_new_page_is_not_grouped() -> None:
     class Failing(FakeUpstream):
-        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
             if name == "new_page":
                 return err("net::ERR_NAME_NOT_RESOLVED")
             return await super().call_tool(name, args)
@@ -123,7 +132,7 @@ def _closed_local_port() -> int:
 
 
 async def test_grouping_failure_leaves_the_page_created_and_selected_without_a_ttl_record(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     up = FakeUpstream()
     closed_port = _closed_local_port()
@@ -146,12 +155,12 @@ async def test_grouping_failure_leaves_the_page_created_and_selected_without_a_t
     assert d.pages.affinity.get(agent_uuid(7)) == 1
     assert d.pages.affinity.get(agent_uuid(8)) == 2
     assert d.pages.records == {}
-    warnings = [r for r in loguru_records if r["level"].name == "WARNING"]
+    warnings = loguru_records.messages("WARNING")
     assert warnings, "a grouping failure must leave a trace"
     # meiva:note
     # The same unreadable Chrome also stops the agent's selection from being saved for a
     # restart; that is a warning of its own, never an error of the call.
-    assert all("tab group" in r["message"] or "to save agent" in r["message"] for r in warnings)
+    assert all("tab group" in m or "to save agent" in m for m in warnings)
 
 
 class WedgedChrome:
@@ -163,7 +172,9 @@ class WedgedChrome:
 
     async def __aenter__(self) -> WedgedChrome:
         self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
-        self.port = self.server.sockets[0].getsockname()[1]
+        addr = object_of(self.server.sockets[0].getsockname)
+        assert isinstance(addr, tuple) and isinstance(addr[1], int)
+        self.port = addr[1]
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -232,7 +243,7 @@ async def test_close_page_ungroups_the_last_tab_before_the_upstream_closes_it() 
     order: list[str] = []
 
     class OrderedUpstream(FakeUpstream):
-        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
             if name == "close_page":
                 order.append("close_page")
             return await super().call_tool(name, args)
@@ -260,13 +271,13 @@ class _StubUpstream:
 
 
 async def test_a_served_connection_converges_the_agents_groups_first(
-    tmp_path: Path, loguru_records: list[dict[str, Any]]
+    tmp_path: Path, loguru_records: LogRecords
 ) -> None:
     stop = asyncio.Event()
     # meiva:note
     # A duck-typed session: this test drives the daemon's own serve loop, and the one
     # method it uses upstream (`send_ping`) is all the loop needs.
-    upstream: Any = _StubUpstream()
+    upstream = cast("ClientSession", _StubUpstream())
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(
             serve_with_upstream(
@@ -282,7 +293,7 @@ async def test_a_served_connection_converges_the_agents_groups_first(
         converged: list[str] = []
         unpinned: list[str] = []
         for _ in range(200):
-            messages = [r["message"] for r in loguru_records if r["level"].name == "WARNING"]
+            messages = loguru_records.messages("WARNING")
             converged = [m for m in messages if "converge the agents' tab groups" in m]
             unpinned = [m for m in messages if "auto_pin_new_tab_groups" in m]
             if converged and unpinned:

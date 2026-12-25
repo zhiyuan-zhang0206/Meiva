@@ -19,10 +19,12 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol
+from typing import NamedTuple, Protocol
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.desktop.permissions_helper import launchd_job, lifecycle, signing_identity
 from meiva_meta_harness.desktop.permissions_helper.tests.support import (
     helper_build_env,
@@ -74,7 +76,7 @@ class FakeHelper:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                conn, _ = self._srv.accept()
+                conn = self._srv.accept()[0]
             except TimeoutError:
                 continue
             with conn:
@@ -82,7 +84,9 @@ class FakeHelper:
                     self._raw(conn)
                     continue
                 assert self._handler is not None
-                resp = self._handler(json.loads(read_line(conn)))
+                req = object_of(json.loads, read_line(conn))
+                assert is_object_dict(req)
+                resp = self._handler(req)
                 conn.sendall((json.dumps(resp) + "\n").encode())
 
     def close(self) -> None:
@@ -491,13 +495,13 @@ def fake_tools(
     )
     recorded: list[_Call] = []
 
-    def run(cmd: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def run(
+        cmd: Sequence[str], *, timeout: float, **_kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
         argv = list(cmd)
-        # Every call must arrive with a bound -- KeyError here means an unbounded
-        # call site slipped back in.
-        recorded.append(_Call(argv, kwargs["timeout"]))
+        recorded.append(_Call(argv, timeout))
         if hang and argv[: len(hang)] == list(hang):
-            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            raise subprocess.TimeoutExpired(argv, timeout)
         return outputs.respond(argv)
 
     env = bundle.build_env(run) if bundle is not None else helper_build_env(_home_of(home), run)

@@ -4,9 +4,10 @@ import asyncio
 import json
 import tempfile
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon, handle_client
 from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
@@ -25,7 +26,7 @@ async def test_handle_client_renew_page_wire_roundtrip() -> None:
         lambda r, w: handle_client(r, w, daemon_ref), path=sock_path
     )
 
-    async def roundtrip(payload: dict[str, Any]) -> dict[str, Any]:
+    async def roundtrip(payload: dict[str, object]) -> dict[str, object]:
         reader, writer = await asyncio.open_unix_connection(path=sock_path)
         writer.write((json.dumps(payload) + "\n").encode())
         await writer.drain()
@@ -33,7 +34,9 @@ async def test_handle_client_renew_page_wire_roundtrip() -> None:
         writer.close()
         with contextlib.suppress(Exception):
             await writer.wait_closed()
-        return json.loads(line)
+        parsed = object_of(json.loads, line)
+        assert is_object_dict(parsed)
+        return parsed
 
     try:
         opened = await roundtrip(
@@ -56,8 +59,16 @@ async def test_handle_client_renew_page_wire_roundtrip() -> None:
             }
         )
         assert renewed["ok"] is True
-        assert renewed["result"]["isError"] is False
-        assert "renewed" in renewed["result"]["content"][0]["text"]
+        result = renewed["result"]
+        assert is_object_dict(result)
+        assert result["isError"] is False
+        content = result["content"]
+        assert is_object_list(content)
+        first = content[0]
+        assert is_object_dict(first)
+        text = first["text"]
+        assert isinstance(text, str)
+        assert "renewed" in text
     finally:
         server.close()
         await server.wait_closed()

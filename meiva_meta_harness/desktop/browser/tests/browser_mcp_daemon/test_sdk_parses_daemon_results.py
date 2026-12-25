@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
 import pytest
 from mcp import types
@@ -24,14 +23,14 @@ from meiva_meta_harness.desktop.browser.tests.test_browser_mcp_daemon import (
 
 
 class StructuredUpstream(FakeUpstream):
-    async def call_tool(self, name: str, args: dict[str, Any]) -> types.CallToolResult:
+    async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         if name == "evaluate_script":
             return types.CallToolResult(content=[], structured_content={"value": 3})
         return await super().call_tool(name, args)
 
 
 @asynccontextmanager
-async def served_chrome(upstream: FakeUpstream) -> AsyncGenerator[Any]:
+async def served_chrome(upstream: FakeUpstream):
     daemon = new_daemon(upstream)
     with tempfile.TemporaryDirectory(prefix="meiva-sdk-", dir="/tmp") as home:
         sock = Path(home) / "chrome.sock"
@@ -44,7 +43,9 @@ async def served_chrome(upstream: FakeUpstream) -> AsyncGenerator[Any]:
             AGENT_ID_ENV: str(agent_uuid(7)),
         }
         try:
-            yield mcps.direct_desktop_proxy("chrome", env)
+            proxy = mcps.direct_desktop_proxy("chrome", env)
+            assert proxy is not None
+            yield proxy
         finally:
             server.close()
             await server.wait_closed()

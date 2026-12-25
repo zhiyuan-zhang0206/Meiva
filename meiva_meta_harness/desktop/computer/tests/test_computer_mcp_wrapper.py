@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
 
 import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.computer.mcp_wrapper import Link, ReconnectingSocketLink
 from meiva_meta_harness.host.permissions_helper import client
@@ -73,7 +74,7 @@ def _one_second() -> float:
     return 1.0
 
 
-def _line(obj: dict[str, Any]) -> bytes:
+def _line(obj: dict[str, object]) -> bytes:
     return (json.dumps(obj) + "\n").encode()
 
 
@@ -102,10 +103,12 @@ _SOCK = "/nonexistent-wrapper-test.sock"
 # real listener at a path of the test's own answers the request and sees the stamped identity.
 async def test_the_reconnecting_link_dials_the_socket_it_is_given() -> None:
     d, sock, cleanup = short_sock_dir()
-    seen: list[dict[str, Any]] = []
+    seen: list[dict[str, object]] = []
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        seen.append(json.loads(await reader.readline()))
+        raw = object_of(json.loads, await reader.readline())
+        assert is_object_dict(raw)
+        seen.append(raw)
         writer.write(_line({"id": seen[0]["id"], "ok": True, "result": {"served": True}}))
         await writer.drain()
         writer.close()

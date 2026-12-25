@@ -6,10 +6,10 @@ import stat
 import struct
 import tempfile
 import time
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
+from uuid import UUID
 
 import pytest
 
@@ -18,6 +18,34 @@ from base.paths import meiva_home
 from base.telemetry.tests.capture.event_capture import EmittedEvents, capturing_events
 from meiva_meta_harness.desktop.computer import ocr as ocr_mod
 from meiva_meta_harness.desktop.computer.config import COMPUTER_USE_CONFIG, ComputerUseConfig
+from meiva_meta_harness.host.permissions_helper.wire import (
+    AppsResult,
+    AxActResult,
+    AxTreeResult,
+    AxWindowInfo,
+    ClickPoint,
+    ClickResult,
+    ClipboardReadResult,
+    ClipboardWriteResult,
+    DragResult,
+    FocusAppResult,
+    FrontmostApp,
+    IndicatorStopResult,
+    KeyResult,
+    MouseDownResult,
+    MouseReleaseAllResult,
+    MouseUpResult,
+    MoveResult,
+    PingResult,
+    ScreencaptureResult,
+    ScreenSize,
+    ScrollResult,
+    SessionInfo,
+    TypeResult,
+    WindowCaptureResult,
+    WindowInfo,
+    WindowsResult,
+)
 
 
 # meiva:note
@@ -32,11 +60,22 @@ def text_block(result: dict[str, object]) -> str:
     return text
 
 
-def computer_use_config(**overrides: Any) -> ComputerUseConfig:
-    return replace(COMPUTER_USE_CONFIG, **overrides)
+def computer_use_config(
+    *,
+    computer_use_lease_s: float = COMPUTER_USE_CONFIG.computer_use_lease_s,
+    computer_use_queue_timeout_s: float = COMPUTER_USE_CONFIG.computer_use_queue_timeout_s,
+    computer_use_loop_stall_s: float = COMPUTER_USE_CONFIG.computer_use_loop_stall_s,
+    computer_use_shutdown_drain_s: float = COMPUTER_USE_CONFIG.computer_use_shutdown_drain_s,
+) -> ComputerUseConfig:
+    return ComputerUseConfig(
+        computer_use_lease_s=computer_use_lease_s,
+        computer_use_queue_timeout_s=computer_use_queue_timeout_s,
+        computer_use_loop_stall_s=computer_use_loop_stall_s,
+        computer_use_shutdown_drain_s=computer_use_shutdown_drain_s,
+    )
 
 
-def short_sock_dir() -> tuple[Path, Path, Any]:
+def short_sock_dir() -> tuple[Path, Path, Callable[[Path], None]]:
     d = Path(tempfile.mkdtemp(prefix="meiva-cmcp-", dir="/tmp"))
     return d, d / "computer-mcp.sock", shutil.rmtree
 
@@ -49,14 +88,11 @@ def write_png(path: str | Path, width: int, height: int) -> None:
     )
 
 
-class AuditRow(dict[str, Any]):
-    @property
-    def event_name(self) -> str:
-        return str(self["event_type"])
-
-    @property
-    def attributes(self) -> dict[str, Any]:
-        return dict(self["payload"])
+class AuditRow(TypedDict):
+    event_type: str
+    agent_id: UUID | None
+    source: str
+    payload: dict[str, object]
 
 
 @pytest.fixture
@@ -167,25 +203,29 @@ class FakeOcr:
 
 
 class FakeDesktopHelper:
-    def ping(self) -> Any:
+    def ping(self) -> PingResult:
         return {
             "pong": True,
+            "preflight_screen": True,
+            "ax_trusted": True,
             "ax_tree_v1": True,
             "ax_act_v1": True,
             "ax_act_v2": True,
             "ax_target_v1": True,
         }
 
-    def frontmost_app(self) -> Any:
+    def frontmost_app(self) -> FrontmostApp:
         return {"app": "Finder"}
 
-    def cursor_position(self) -> Any:
+    def cursor_position(self) -> ClickPoint:
         return {"x": 0.0, "y": 0.0}
 
-    def screen_size(self) -> Any:
+    def screen_size(self) -> ScreenSize:
         return {"x": 0.0, "y": 0.0, "w": 1512.0, "h": 982.0, "scale": 2.0}
 
-    def screencapture_region(self, x: int, y: int, w: int, h: int, path: str) -> Any:
+    def screencapture_region(
+        self, x: int, y: int, w: int, h: int, path: str
+    ) -> ScreencaptureResult:
         del x, y, w, h
         write_png(path, 3024, 1964)
         return {"path": path, "bytes": 42}
@@ -200,11 +240,11 @@ class FakeDesktopHelper:
         click_count: int | None = None,
         modifiers: list[str] | None = None,
         duration_ms: float | None = None,
-    ) -> Any:
+    ) -> ClickResult:
         del button, click_count, modifiers, duration_ms
         return {"clicked": {"x": x, "y": y}, "double": double}
 
-    def move(self, x: float, y: float, *, modifiers: list[str] | None = None) -> Any:
+    def move(self, x: float, y: float, *, modifiers: list[str] | None = None) -> MoveResult:
         del modifiers
         return {"moved": {"x": x, "y": y}}
 
@@ -217,7 +257,7 @@ class FakeDesktopHelper:
         *,
         button: str | None = None,
         modifiers: list[str] | None = None,
-    ) -> Any:
+    ) -> DragResult:
         del button, modifiers
         return {"start": {"x": start_x, "y": start_y}, "end": {"x": end_x, "y": end_y}}
 
@@ -228,9 +268,12 @@ class FakeDesktopHelper:
         *,
         button: str = "left",
         modifiers: list[str] | None = None,
-    ) -> Any:
-        del x, y, modifiers
-        return {"held": button}
+    ) -> MouseDownResult:
+        return {
+            "pressed": {"x": x if x is not None else 0.0, "y": y if y is not None else 0.0},
+            "button": button,
+            "modifiers": list(modifiers) if modifiers is not None else [],
+        }
 
     def mouse_up(
         self,
@@ -238,14 +281,17 @@ class FakeDesktopHelper:
         y: float | None = None,
         *,
         button: str = "left",
-    ) -> Any:
-        del x, y
-        return {"released": button}
+    ) -> MouseUpResult:
+        return {
+            "released": {"x": x if x is not None else 0.0, "y": y if y is not None else 0.0},
+            "button": button,
+            "held_ms": 0,
+        }
 
-    def mouse_release_all(self) -> Any:
+    def mouse_release_all(self) -> MouseReleaseAllResult:
         return {"released": []}
 
-    def type_text(self, text: str) -> Any:
+    def type_text(self, text: str) -> TypeResult:
         return {"typed": len(text)}
 
     def key(
@@ -255,7 +301,7 @@ class FakeDesktopHelper:
         cmd: bool = False,
         modifiers: list[str] | None = None,
         duration_ms: float | None = None,
-    ) -> Any:
+    ) -> KeyResult:
         del modifiers, duration_ms
         return {"key": code, "cmd": cmd}
 
@@ -267,48 +313,49 @@ class FakeDesktopHelper:
         *,
         dx: int | None = None,
         modifiers: list[str] | None = None,
-    ) -> Any:
+    ) -> ScrollResult:
         del x, y, dx, modifiers
         return {"scrolled": dy}
 
-    def clipboard_read(self) -> Any:
-        return {"text": None, "types": []}
+    def clipboard_read(self) -> ClipboardReadResult:
+        return {"text": None, "types": [], "length": 0, "truncated": False}
 
-    def clipboard_write(self, text: str) -> Any:
+    def clipboard_write(self, text: str) -> ClipboardWriteResult:
         return {"length": len(text)}
 
-    def indicator_stop(self) -> Any:
+    def indicator_stop(self) -> IndicatorStopResult:
         return {"stopped": False}
 
-    def list_apps(self) -> Any:
+    def list_apps(self) -> AppsResult:
         return {"apps": []}
 
-    def list_windows(self, app: str | None = None) -> Any:
+    def list_windows(self, app: str | None = None) -> WindowsResult:
         del app
         return {"windows": []}
 
-    def focus_app(self, target: dict[str, object]) -> Any:
+    def focus_app(self, target: dict[str, object]) -> FocusAppResult:
         del target
         return {"focused": True, "pid": 1}
 
-    def screencapture_window(self, pid: int, window_id: int, path: str) -> Any:
+    def screencapture_window(self, pid: int, window_id: int, path: str) -> WindowCaptureResult:
         del pid, window_id
         write_png(path, 800, 600)
         return {
             "path": path,
+            "bytes": 42,
             "width": 800,
             "height": 600,
             "origin": {"x": 0.0, "y": 0.0},
             "scale": 2.0,
         }
 
-    def ax_window_info(self, app: str) -> Any:
+    def ax_window_info(self, app: str) -> AxWindowInfo:
         return {"app": app, "x": 0.0, "y": 0.0, "w": 800.0, "h": 600.0}
 
-    def window_info(self, owner: str) -> Any:
+    def window_info(self, owner: str) -> WindowInfo:
         return {"owner": owner, "x": 0.0, "y": 0.0, "w": 800.0, "h": 600.0}
 
-    def session_info(self) -> Any:
+    def session_info(self) -> SessionInfo:
         return {"locked": False, "on_console": True}
 
     def ax_tree(
@@ -323,7 +370,7 @@ class FakeDesktopHelper:
         budget_ms: int = 1500,
         timeout_ms: int = 400,
         enable_ax: bool = True,
-    ) -> Any:
+    ) -> AxTreeResult:
         del app, target, scope, scope_fp, max_nodes, max_depth, budget_ms, timeout_ms, enable_ax
         raise NotImplementedError
 
@@ -341,7 +388,7 @@ class FakeDesktopHelper:
         suffix: str | None = None,
         selection_type: str | None = None,
         timeout_ms: int = 2000,
-    ) -> Any:
+    ) -> AxActResult:
         del (
             app,
             raw_id,

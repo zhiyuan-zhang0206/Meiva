@@ -1,17 +1,22 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import cast
 from uuid import uuid4
 
 import anyio
 import pytest
-from mcp import types
+from mcp import ClientSession, types
 from mcp.shared.exceptions import MCPError
 
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import (
@@ -21,6 +26,7 @@ from meiva_meta_harness.desktop.browser.mcp_daemon import (
     text_of,
 )
 from meiva_meta_harness.desktop.browser.mcp_upstream import UpstreamGuard
+from meiva_meta_harness.desktop.browser.tab_groups.grouping import AgentTabGroups
 from meiva_meta_harness.desktop.browser.tab_groups.page_registry import PageRegistry
 from meiva_meta_harness.desktop.browser.tab_groups.page_store import RecordStore, SelectionStore
 from meiva_meta_harness.desktop.browser.tests.fake_browser import (
@@ -36,47 +42,65 @@ class FakeUpstream:
         self.pages: dict[int, str] = {}
         self.selected: int | None = None
         self.browser: FakeBrowser | None = None
-        self.calls: list[tuple[str, dict[str, Any], int | None]] = []
+        self.calls: list[tuple[str, dict[str, object], int | None]] = []
 
-    async def list_tools(self) -> Any:
+    async def list_tools(self) -> types.ListToolsResult:
         tool = types.Tool(
             name="take_snapshot",
             description="",
             input_schema={"properties": {"pageId": {"type": "number"}}, "required": ["pageId"]},
         )
-        return type("R", (), {"tools": [tool]})()
+        return types.ListToolsResult(tools=[tool])
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> types.CallToolResult:
+    def _new_page(self, args: dict[str, object]) -> types.CallToolResult:
+        pid = self.next_id
+        self.next_id += 1
+        url = args.get("url", "about:blank")
+        assert isinstance(url, str)
+        self.pages[pid] = url
+        self.selected = pid
+        if self.browser is not None:
+            self.browser.upstream_page_created(pid, url)
+        return self._listing()
+
+    def _select_page(self, args: dict[str, object]) -> types.CallToolResult:
+        pid = args["pageId"]
+        assert isinstance(pid, int)
+        if pid not in self.pages:
+            return err("No page with that id")
+        self.selected = pid
+        return self._listing()
+
+    def _close_page(self, args: dict[str, object]) -> types.CallToolResult:
+        pid = args["pageId"]
+        assert isinstance(pid, int)
+        self.pages.pop(pid, None)
+        if self.browser is not None:
+            self.browser.upstream_page_closed(pid)
+        if self.selected == pid:
+            self.selected = None
+        return self._listing()
+
+    def _navigate_page(self, args: dict[str, object]) -> types.CallToolResult:
+        if self.selected is None:
+            return err("No page selected")
+        url = args.get("url", "about:blank")
+        assert isinstance(url, str)
+        self.pages[self.selected] = url
+        return _ok(f"navigated page {self.selected}")
+
+    async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         self.calls.append((name, dict(args), self.selected))
         if name == "new_page":
-            pid = self.next_id
-            self.next_id += 1
-            self.pages[pid] = args.get("url", "about:blank")
-            self.selected = pid
-            if self.browser is not None:
-                self.browser.upstream_page_created(pid, self.pages[pid])
-            return self._listing()
+            return self._new_page(args)
         if name == "select_page":
-            pid = args["pageId"]
-            if pid not in self.pages:
-                return err("No page with that id")
-            self.selected = pid
-            return self._listing()
+            return self._select_page(args)
         if name == "close_page":
-            pid = args["pageId"]
-            self.pages.pop(pid, None)
-            if self.browser is not None:
-                self.browser.upstream_page_closed(pid)
-            if self.selected == pid:
-                self.selected = None
-            return self._listing()
+            return self._close_page(args)
         if name == "list_pages":
             return self._listing()
         if name == "navigate_page":
-            if self.selected is None:
-                return err("No page selected")
-            self.pages[self.selected] = args.get("url", "about:blank")
-            return _ok(f"navigated page {self.selected}")
+            return self._navigate_page(args)
         page = args.get("pageId", self.selected)
         if page is None:
             return err("No page selected")
@@ -104,19 +128,19 @@ def err(text: str) -> types.CallToolResult:
 # A daemon over ``upstream``. Without ``tab_groups`` it gets a fresh ``FakeBrowser``
 # bound to the upstream; pass an existing one (and ``store``) to model a daemon restart.
 def new_daemon(
-    upstream: Any,
-    tab_groups: Any = None,
+    upstream: FakeUpstream | ListingUpstream,
+    tab_groups: AgentTabGroups | FakeBrowser | None = None,
     *,
     default_ttl_seconds: float = page_lifecycle.DEFAULT_PAGE_TTL_SECONDS,
     store: RecordStore | None = None,
     selection: SelectionStore | None = None,
     clock: Clock | None = None,
 ) -> ChromeMcpDaemon:
-    browser = tab_groups if tab_groups is not None else FakeBrowser()
+    browser: AgentTabGroups | FakeBrowser = tab_groups if tab_groups is not None else FakeBrowser()
     if isinstance(browser, FakeBrowser) and isinstance(upstream, FakeUpstream):
         browser.bind(upstream)
-    groups: Any = browser
-    session: Any = upstream
+    groups = cast("AgentTabGroups", browser)
+    session = cast("ClientSession", upstream)
     return ChromeMcpDaemon(
         session,
         PageRegistry(
@@ -241,17 +265,17 @@ async def test_call_tool_flags_dead_and_raises_on_upstream_death() -> None:
 
 
 class ListingUpstream:
-    async def list_tools(self) -> Any:
-        return type("R", (), {"tools": []})()
+    async def list_tools(self) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=[])
 
 
 class DiesOnCallUpstream(ListingUpstream):
-    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+    async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         raise anyio.ClosedResourceError
 
 
 class OtherMCPErrorUpstream(ListingUpstream):
-    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+    async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         raise MCPError(code=-32602, message="Invalid params")
 
 
@@ -262,7 +286,7 @@ async def test_other_mcp_error_does_not_flag_dead() -> None:
     assert not d.dead.is_set()
 
 
-def _short_sock_dir() -> tuple[Any, Any, Any]:
+def _short_sock_dir() -> tuple[Path, Path, Callable[[Path], None]]:
     import shutil
     import tempfile
 
@@ -345,7 +369,7 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
     )
     assert sock_path.exists()
 
-    async def roundtrip(payload: dict[str, Any]) -> dict[str, Any]:
+    async def roundtrip(payload: dict[str, object]) -> dict[str, object]:
         reader, writer = await asyncio.open_unix_connection(path=sock_path)
         writer.write((json.dumps(payload) + "\n").encode())
         await writer.drain()
@@ -353,7 +377,9 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
         writer.close()
         with contextlib.suppress(Exception):
             await writer.wait_closed()
-        return json.loads(line)
+        parsed = object_of(json.loads, line)
+        assert is_object_dict(parsed)
+        return parsed
 
     resp1 = await roundtrip(
         {
@@ -375,7 +401,14 @@ async def test_handle_client_agent_id_adopts_agent_page(tmp_path: Path) -> None:
         }
     )
     assert resp2["ok"] is True
-    text = resp2["result"]["content"][0]["text"]
+    result = resp2["result"]
+    assert is_object_dict(result)
+    content = result["content"]
+    assert is_object_list(content)
+    first = content[0]
+    assert is_object_dict(first)
+    text = first["text"]
+    assert isinstance(text, str)
     assert "page 1" in text
 
     server.close()

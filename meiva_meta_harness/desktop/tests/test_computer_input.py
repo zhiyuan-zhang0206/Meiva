@@ -4,13 +4,14 @@ import json
 import socket
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from base.telemetry.tests.capture.event_capture import capturing_events
 from meiva.support.context.tests.agents import agent_uuid
@@ -19,19 +20,19 @@ from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperC
 from ..computer.config import ComputerUseConfig
 from ..computer.mcp_daemon import ComputerMcpDaemon
 from ..computer.protocol import Response
-from ..computer.tests.slices import AuditLog
+from ..computer.tests.slices import AuditLog, text_block
 
 
 class Desktop:
     def __init__(self, *, helper: PermissionsHelperClient, audit_log: AuditLog) -> None:
-        self.requests: list[dict[str, Any]] = []
+        self.requests: list[dict[str, object]] = []
         self.events = audit_log
         self.capable = True
         self.clipboard_capable = True
         self.clipboard: str | None = None
         self.hold_capable = True
         self.held: str | None = None
-        self.notices: list[dict[str, Any]] = []
+        self.notices: list[Mapping[str, object]] = []
         self.refusals: dict[str, str] = {}
         self.denied: str | None = None
         self.daemon = ComputerMcpDaemon(
@@ -44,11 +45,12 @@ class Desktop:
         )
         self.daemon._state.scale = 2
 
-    def respond(self, req: dict[str, Any]) -> dict[str, Any]:
+    def respond(self, req: dict[str, object]) -> dict[str, object]:
         self.requests.append(req)
         method = req["method"]
+        assert isinstance(method, str)
         if method == "ping":
-            result: dict[str, Any] = {
+            result: dict[str, object] = {
                 "pong": True,
                 "native_input_v1": self.capable,
                 "clipboard_v1": self.clipboard_capable,
@@ -66,14 +68,14 @@ class Desktop:
             result = self.reply(method, req)
         return {"ok": True, "result": result}
 
-    def reply(self, method: str, req: dict[str, Any]) -> dict[str, Any]:
+    def reply(self, method: str, req: dict[str, object]) -> dict[str, object]:
         result = self.act(method, req)
         if self.notices and method in {"click", "move", "scroll", "drag", "mouse_down", "mouse_up"}:
             result["auto_released"], self.notices = self.notices, []
         return result
 
-    def act(self, method: str, req: dict[str, Any]) -> dict[str, Any]:
-        result: dict[str, Any]
+    def act(self, method: str, req: dict[str, object]) -> dict[str, object]:
+        result: dict[str, object]
         if method in {
             "list_apps",
             "list_windows",
@@ -99,9 +101,11 @@ class Desktop:
         elif method == "scroll":
             result = {"scrolled": req["dy"], "dx": req.get("dx", 0)}
         elif method == "key":
+            raw_mods = req.get("modifiers", [])
+            assert is_object_list(raw_mods)
             result = {
                 "key": req["code"],
-                "cmd": req.get("cmd", False) or "cmd" in req.get("modifiers", []),
+                "cmd": req.get("cmd", False) or "cmd" in raw_mods,
             }
         elif method == "drag":
             result = {
@@ -113,8 +117,9 @@ class Desktop:
             raise AssertionError(method)
         return result
 
-    def mouse_result(self, method: str, req: dict[str, Any]) -> dict[str, Any]:
+    def mouse_result(self, method: str, req: dict[str, object]) -> dict[str, object]:
         button = req.get("button", "left")
+        assert isinstance(button, str)
         point = {"x": req.get("x", 300), "y": req.get("y", 300)}
         if method == "mouse_down":
             self.held = button
@@ -126,10 +131,12 @@ class Desktop:
         self.held = None
         return {"released": released}
 
-    def clipboard_result(self, method: str, req: dict[str, Any]) -> dict[str, Any]:
+    def clipboard_result(self, method: str, req: dict[str, object]) -> dict[str, object]:
         if method == "clipboard_write":
-            self.clipboard = req["text"]
-            return {"length": len(req["text"])}
+            text = req["text"]
+            assert isinstance(text, str)
+            self.clipboard = text
+            return {"length": len(text)}
         text = self.clipboard
         return {
             "text": text,
@@ -138,10 +145,13 @@ class Desktop:
             "truncated": False,
         }
 
-    def observe(self, req: dict[str, Any]) -> dict[str, Any]:
+    def observe(self, req: dict[str, object]) -> dict[str, object]:
         method = req["method"]
+        assert isinstance(method, str)
         if method == "list_apps":
-            result = {"apps": [{"pid": 77, "name": None, "bundle_id": "org.test.target"}]}
+            result: dict[str, object] = {
+                "apps": [{"pid": 77, "name": None, "bundle_id": "org.test.target"}]
+            }
         elif method == "list_windows":
             result = {
                 "windows": [
@@ -161,16 +171,21 @@ class Desktop:
         elif method == "focus_app":
             result = {"focused": True, "pid": req.get("pid", 77)}
         elif method in {"screencapture_region", "screencapture_window"}:
-            width, height = (
-                (req["w"] * 2, req["h"] * 2) if method == "screencapture_region" else (200, 100)
-            )
-            Path(req["path"]).write_bytes(
+            if method == "screencapture_region":
+                w, h = req["w"], req["h"]
+                assert isinstance(w, int) and isinstance(h, int)
+                width, height = (w * 2, h * 2)
+            else:
+                width, height = (200, 100)
+            path = req["path"]
+            assert isinstance(path, str)
+            Path(path).write_bytes(
                 b"\x89PNG\r\n\x1a\n"
                 + b"\x00\x00\x00\x0dIHDR"
                 + width.to_bytes(4, "big")
                 + height.to_bytes(4, "big")
             )
-            result = {"path": req["path"], "bytes": 24}
+            result = {"path": path, "bytes": 24}
             if method == "screencapture_window":
                 result.update(
                     {"origin": {"x": 30, "y": 40}, "scale": 2, "width": width, "height": height}
@@ -179,18 +194,18 @@ class Desktop:
             raise AssertionError(method)
         return result
 
-    async def call(self, tool: str, args: dict[str, Any]) -> Response:
+    async def call(self, tool: str, args: Mapping[str, object]) -> Response:
         return await self.daemon._dispatch(
             {
                 "id": 1,
                 "method": "call_tool",
                 "tool": tool,
-                "args": args,
+                "args": dict(args),
                 "agent_id": str(agent_uuid(7)),
             }
         )
 
-    def action(self, method: str) -> dict[str, Any]:
+    def action(self, method: str) -> dict[str, object]:
         return next(req for req in reversed(self.requests) if req["method"] == method)
 
 
@@ -212,12 +227,14 @@ def desktop() -> Iterator[Desktop]:
             def serve() -> None:
                 while not stopped.is_set():
                     try:
-                        connection, _ = listener.accept()
+                        connection = listener.accept()[0]
                     except TimeoutError:
                         continue
                     try:
                         with connection, connection.makefile("rb") as stream:
-                            response = target.respond(json.loads(stream.readline()))
+                            req = object_of(json.loads, stream.readline())
+                            assert is_object_dict(req)
+                            response = target.respond(req)
                             connection.sendall(json.dumps(response).encode() + b"\n")
                     except BaseException as exc:
                         errors.append(exc)
@@ -261,8 +278,8 @@ async def test_click_wire_coordinates_options_audit_and_session(
         "duration_ms": 25,
     }
     assert desktop.daemon._state.screen.holder == agent_uuid(7)
-    action = next(event for event in desktop.events if event.event_name == "computer_action")
-    assert action.attributes["coords"] == "-20,40" and action.attributes["task_id"] == 42
+    action = next(event for event in desktop.events if event["event_type"] == "computer_action")
+    assert action["payload"]["coords"] == "-20,40" and action["payload"]["task_id"] == 42
 
 
 async def test_key_hold_modifiers_and_raw_code(desktop: Desktop) -> None:
@@ -282,8 +299,9 @@ async def test_move_cursor_and_horizontal_scroll_use_live_position(desktop: Desk
     assert desktop.action("move")["x"] == 40
     response = await desktop.call("cursor_position", {})
     assert response["ok"] is True
-    payload = cast(dict[str, Any], response["result"])
-    assert json.loads(payload["content"][0]["text"]) == {"x": -16, "y": 66, "scale": 2}
+    payload = response["result"]
+    assert is_object_dict(payload)
+    assert object_of(json.loads, text_block(payload)) == {"x": -16, "y": 66, "scale": 2}
     assert (await desktop.call("scroll", {"dx": 17, "modifiers": ["alt"]}))["ok"] is True
     assert desktop.action("scroll") == {
         "id": 1,
@@ -318,7 +336,7 @@ REGION = {
     ],
 )
 async def test_region_frame_converts_both_axes_without_global_state(
-    desktop: Desktop, tool: str, args: dict[str, Any], expected: dict[str, Any]
+    desktop: Desktop, tool: str, args: dict[str, object], expected: dict[str, object]
 ) -> None:
     desktop.daemon._state.pointer = (500, 600)
     assert (await desktop.call(tool, {**args, "frame": REGION}))["ok"] is True
@@ -354,7 +372,7 @@ async def test_region_frame_converts_both_axes_without_global_state(
     ],
 )
 async def test_invalid_inputs_stop_before_action(
-    desktop: Desktop, tool: str, args: dict[str, Any]
+    desktop: Desktop, tool: str, args: dict[str, object]
 ) -> None:
     response = await desktop.call(tool, args)
     assert response["ok"] is False
@@ -381,8 +399,8 @@ async def test_accessibility_denial_keeps_pointer_and_audits_failure(desktop: De
     response = await desktop.call("move", {"x": 10, "y": 20})
     assert response["ok"] is False and "Accessibility grant missing" in response["error"]
     assert desktop.daemon._state.pointer is None
-    action = next(event for event in desktop.events if event.event_name == "computer_action")
-    assert action.attributes["outcome"] == "error"
+    action = next(event for event in desktop.events if event["event_type"] == "computer_action")
+    assert action["payload"]["outcome"] == "error"
 
 
 @pytest.mark.parametrize("name", ["shift", "SHIFT"])

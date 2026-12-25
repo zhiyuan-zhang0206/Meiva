@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
+from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperError
 
@@ -57,7 +56,7 @@ async def test_a_refused_release_keeps_the_badge(
 async def test_a_failed_stop_is_logged_and_the_release_still_succeeds(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
     monkeypatch: pytest.MonkeyPatch,
     failure: Exception,
 ) -> None:
@@ -66,12 +65,8 @@ async def test_a_failed_stop_is_logged_and_the_release_still_succeeds(
     assert (await call(d, "type_text", {"text": "hi"}))["ok"] is True
     released = await call(d, "release_control")
     assert released["ok"] is True
-    [warning] = [
-        r
-        for r in loguru_records
-        if r["level"].name == "WARNING" and "capture indicator" in r["message"]
-    ]
-    assert "capture indicator" in warning["message"] and str(failure) in warning["message"]
+    [warning] = [m for m in loguru_records.messages("WARNING") if "capture indicator" in m]
+    assert "capture indicator" in warning and str(failure) in warning
     [row] = [
         ev
         for ev in audit_log

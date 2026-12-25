@@ -7,6 +7,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import AGENT_ID_ENV, CHROME_MCP_SOCKET_ENV
 from meiva.support.context.tests.agents import agent_uuid
 
@@ -28,9 +30,10 @@ def test_the_stdio_bridge_sends_its_agent_to_the_shared_daemon() -> None:
         listener.settimeout(30)
 
         def serve() -> None:
-            connection, _ = listener.accept()
+            connection = listener.accept()[0]
             with connection, connection.makefile("rwb") as stream:
-                request = json.loads(stream.readline())
+                request = object_of(json.loads, stream.readline())
+                assert is_object_dict(request)
                 received.append(request)
                 reply = json.dumps({"id": request["id"], "ok": True, "result": list[str]()})
                 _ = stream.write((reply + "\n").encode())
@@ -59,7 +62,11 @@ def test_the_stdio_bridge_sends_its_agent_to_the_shared_daemon() -> None:
                 _ = bridge.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
                 bridge.stdin.flush()
                 if "id" in message:
-                    assert json.loads(bridge.stdout.readline())["id"] == message["id"]
+                    reply_line = object_of(bridge.stdout.readline)
+                    assert isinstance(reply_line, str)
+                    reply = object_of(json.loads, reply_line)
+                    assert is_object_dict(reply)
+                    assert reply["id"] == message["id"]
         finally:
             bridge.kill()
             _ = bridge.wait()

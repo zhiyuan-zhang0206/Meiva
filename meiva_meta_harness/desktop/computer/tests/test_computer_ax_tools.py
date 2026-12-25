@@ -9,11 +9,12 @@ walk itself (the Swift side) needs a desktop and is not exercised here.
 from __future__ import annotations
 
 import json
-from typing import Any
 
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva_meta_harness.host.permissions_helper.client import AxNode, AxTreeResult
 from meiva_meta_harness.host.permissions_helper.wire import FrontmostApp, PingResult, ScreenSize
@@ -33,21 +34,34 @@ def node(
     depth: int,
     n: int = 0,
     frame: tuple[float, float, float, float] | None = (10.0, 20.0, 100.0, 40.0),
-    **attrs: Any,
+    title: str | None = None,
+    value: str | None = None,
+    focused: bool | None = None,
+    enabled: bool | None = None,
+    actions: list[str] | None = None,
 ) -> AxNode:
-    out: dict[str, Any] = {
+    out: AxNode = {
         "id": nid,
         "fp": f"fp{nid}",
         "depth": depth,
         "n": n,
         "role": role,
-        **attrs,
     }
     if parent is not None:
         out["parent"] = parent
     if frame is not None:
         out["x"], out["y"], out["w"], out["h"] = frame
-    return out  # pyright: ignore[reportReturnType]
+    if title is not None:
+        out["title"] = title
+    if value is not None:
+        out["value"] = value
+    if focused is not None:
+        out["focused"] = focused
+    if enabled is not None:
+        out["enabled"] = enabled
+    if actions is not None:
+        out["actions"] = actions
+    return out
 
 
 WINDOW = (0.0, 0.0, 1000.0, 800.0)
@@ -57,8 +71,8 @@ def window(n: int) -> AxNode:
     return node(1, None, "AXWindow", depth=0, n=n, frame=WINDOW, title="Compose")
 
 
-def result(nodes: list[AxNode], **overrides: Any) -> AxTreeResult:
-    base: dict[str, Any] = {
+def result(nodes: list[AxNode], *, unreadable: int = 0, timed_out: bool = False) -> AxTreeResult:
+    return {
         "app": "Mail",
         "pid": 1,
         "windows": 1,
@@ -67,11 +81,10 @@ def result(nodes: list[AxNode], **overrides: Any) -> AxTreeResult:
         "nodes": nodes,
         "visited": len(nodes),
         "truncated": False,
-        "timed_out": False,
-        "unreadable": 0,
+        "timed_out": timed_out,
+        "unreadable": unreadable,
         "elapsed_ms": 5,
     }
-    return {**base, **overrides}  # pyright: ignore[reportReturnType]
 
 
 def compose_window() -> list[AxNode]:
@@ -135,13 +148,13 @@ def test_an_unreadable_or_timed_out_empty_walk_is_unresponsive_not_no_window() -
 
 class FakeAxHelper(FakeDesktopHelper):
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.calls: list[tuple[str, dict[str, object]]] = []
         self.supported = True
         self.forbid_frontmost = False
         self.target_supported = True
         self.tree = result(compose_window())
 
-    def ping(self, **kw: Any) -> PingResult:
+    def ping(self) -> PingResult:
         self.calls.append(("ping", {}))
         return (
             {
@@ -155,16 +168,43 @@ class FakeAxHelper(FakeDesktopHelper):
             else {"pong": True, "preflight_screen": True, "ax_trusted": True}
         )
 
-    def frontmost_app(self, **kw: Any) -> FrontmostApp:
+    def frontmost_app(self) -> FrontmostApp:
         if self.forbid_frontmost:
             pytest.fail("explicit AX targets must not select the foreground app")
         return {"app": "Mail"}
 
-    def screen_size(self, **kw: Any) -> ScreenSize:
+    def screen_size(self) -> ScreenSize:
         return {"x": 0.0, "y": 0.0, "w": 1512.0, "h": 982.0, "scale": 2.0}
 
-    def ax_tree(self, app: str | None = None, **kw: Any) -> AxTreeResult:
-        self.calls.append(("ax_tree", {"app": app, **kw}))
+    def ax_tree(
+        self,
+        app: str | None = None,
+        *,
+        target: dict[str, object] | None = None,
+        scope: int | None = None,
+        scope_fp: str | None = None,
+        max_nodes: int = 600,
+        max_depth: int = 14,
+        budget_ms: int = 1500,
+        timeout_ms: int = 400,
+        enable_ax: bool = True,
+    ) -> AxTreeResult:
+        self.calls.append(
+            (
+                "ax_tree",
+                {
+                    "app": app,
+                    "target": target,
+                    "scope": scope,
+                    "scope_fp": scope_fp,
+                    "max_nodes": max_nodes,
+                    "max_depth": max_depth,
+                    "budget_ms": budget_ms,
+                    "timeout_ms": timeout_ms,
+                    "enable_ax": enable_ax,
+                },
+            )
+        )
         return self.tree
 
 
@@ -174,10 +214,10 @@ def fake_ax() -> FakeAxHelper:
 
 
 async def call_ax(
-    args: dict[str, Any] | None = None,
+    args: dict[str, object] | None = None,
     daemon: ComputerMcpDaemon | None = None,
     helper: DesktopHelper | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     daemon = daemon or ComputerMcpDaemon(
         computer_use_config(),
         sock="/nonexistent-test.sock",
@@ -193,14 +233,19 @@ async def call_ax(
         raise ComputerUseError(resp["error"])
     res = resp["result"]
     assert isinstance(res, dict)
-    return json.loads(text_block(res))
+    parsed = object_of(json.loads, text_block(res))
+    assert is_object_dict(parsed)
+    return parsed
 
 
 async def test_ax_tree_defaults_to_the_frontmost_app_and_renders(fake_ax: FakeAxHelper) -> None:
     out = await call_ax(helper=fake_ax)
     assert out["app"] == "Mail"
-    assert out["quality"]["ok"] is True
-    assert out["tree"].startswith('[e1] window "Compose" @1000,800 2000x1600')
+    quality = out["quality"]
+    tree = out["tree"]
+    assert is_object_dict(quality) and isinstance(tree, str)
+    assert quality["ok"] is True
+    assert tree.startswith('[e1] window "Compose" @1000,800 2000x1600')
     assert fake_ax.calls[-1][1]["app"] == "Mail"
     assert fake_ax.calls[-1][1]["scope"] is None
 
@@ -208,7 +253,7 @@ async def test_ax_tree_defaults_to_the_frontmost_app_and_renders(fake_ax: FakeAx
 @pytest.mark.parametrize("target", [{"pid": 4242}, {"bundle_id": "org.test.editor"}])
 async def test_explicit_app_target_is_forwarded_without_frontmost_lookup(
     fake_ax: FakeAxHelper,
-    target: dict[str, Any],
+    target: dict[str, object],
 ) -> None:
     fake_ax.forbid_frontmost = True
     out = await call_ax({"target": target}, helper=fake_ax)
@@ -222,7 +267,7 @@ async def test_explicit_app_target_is_forwarded_without_frontmost_lookup(
     "args", [{"target": {"pid": True}}, {"target": {}}, {"app": "Mail", "target": {"pid": 1}}]
 )
 async def test_ax_target_invalid_or_conflicting_selectors_fail_before_walk(
-    fake_ax: FakeAxHelper, args: dict[str, Any]
+    fake_ax: FakeAxHelper, args: dict[str, object]
 ) -> None:
     with pytest.raises(ComputerUseError):
         await call_ax(args, helper=fake_ax)
@@ -271,7 +316,9 @@ async def test_ax_tree_scope_goes_through_the_raw_id_and_widens_the_walk(
         {"scope": "12"},
     ],
 )
-async def test_ax_tree_rejects_bad_arguments(fake_ax: FakeAxHelper, args: dict[str, Any]) -> None:
+async def test_ax_tree_rejects_bad_arguments(
+    fake_ax: FakeAxHelper, args: dict[str, object]
+) -> None:
     with pytest.raises(ComputerUseError):
         await call_ax(args, helper=fake_ax)
     assert fake_ax.calls == []

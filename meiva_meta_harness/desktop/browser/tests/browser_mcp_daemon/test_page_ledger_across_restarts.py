@@ -12,10 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
+from mcp import types
+
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.host.boundary.untyped import object_mapping
+from base.log.tests.log_records import LogRecords
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import ChromeMcpDaemon, text_of
@@ -83,8 +86,8 @@ def _open_urls(rig: Rig) -> set[str]:
     return set(rig.browser.targets.values())
 
 
-def _messages(records: list[dict[str, Any]], level: str) -> list[str]:
-    return [r["message"] for r in records if r["level"].name == level]
+def _messages(records: LogRecords, level: str) -> list[str]:
+    return records.messages(level)
 
 
 # meiva:note
@@ -240,7 +243,7 @@ async def test_the_browsers_last_page_is_not_closed_even_if_it_became_the_last_a
 
 
 async def test_a_grouped_page_without_a_record_is_never_closed(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     rig = Rig()
     stray = rig.browser.add_tab("https://stray.example/", title=f"Meiva #{agent_uuid(9)}")
@@ -253,7 +256,7 @@ async def test_a_grouped_page_without_a_record_is_never_closed(
 
 
 async def test_a_corrupt_ledger_file_reads_as_empty_and_records_nothing(
-    tmp_path: Path, loguru_records: list[dict[str, Any]]
+    tmp_path: Path, loguru_records: LogRecords
 ) -> None:
     path = tmp_path / "browser-pages.json"
     rig = Rig()
@@ -315,7 +318,7 @@ async def test_a_chrome_restart_leaves_restored_tabs_unrecorded_and_open() -> No
 
 
 async def test_a_close_that_leaves_the_target_open_keeps_the_record_and_logs_sparingly(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     rig = Rig()
     d, _ = rig.start()
@@ -336,7 +339,9 @@ async def test_a_close_that_leaves_the_target_open_keeps_the_record_and_logs_spa
     failures = [m for m in _messages(loguru_records, "WARNING") if "could not close page" in m]
     assert len(failures) == 2 and "failure 1)" in failures[0] and "failure 6)" in failures[1]
     assert all(
-        r["exception"] is None for r in loguru_records if "could not close page" in r["message"]
+        object_mapping(r)["exception"] is None
+        for r in loguru_records
+        if isinstance((msg := object_mapping(r)["message"]), str) and "could not close page" in msg
     )
 
     rig.browser.stays_open.clear()
@@ -356,7 +361,7 @@ async def test_a_page_whose_last_tab_cannot_be_ungrouped_is_not_closed() -> None
 
 
 async def test_an_unreadable_chrome_closes_nothing_and_keeps_the_records(
-    loguru_records: list[dict[str, Any]],
+    loguru_records: LogRecords,
 ) -> None:
     rig = Rig()
     d, _ = rig.start()
@@ -449,7 +454,7 @@ async def test_the_ledger_file_is_written_on_create_group_renew_and_close(tmp_pa
 # meiva:note
 # An upstream whose `new_page` is raced by a tab the user opens at the same moment.
 class _RacyUpstream(FakeUpstream):
-    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+    async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         result = await super().call_tool(name, args)
         if name == "new_page" and self.browser is not None:
             self.browser.add_tab("https://user-opened.example/")

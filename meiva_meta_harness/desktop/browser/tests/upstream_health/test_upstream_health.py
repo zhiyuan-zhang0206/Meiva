@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import cast
 
 import anyio
 import pytest
@@ -51,7 +51,7 @@ class Session:
         elif outcome == "error-reply":
             raise MCPError(code=-32603, message="internal error")
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> types.CallToolResult:
+    async def call_tool(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         self.calls_made += 1
         outcome = self._calls.pop(0) if self._calls else None
         if outcome is not None:

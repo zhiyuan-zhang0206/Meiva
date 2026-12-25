@@ -132,3 +132,65 @@ def test_concurrent_stale_sync_rechecks_seq_inside_commit_gate(tmp_path: Path) -
     cache.sync(agent, (True, True), seq=fresh_seq)
     with HOST_DB.read(host_db, timeout_s=5.0) as conn:
         assert read_roster_flags(conn) == {agent: (True, True)}
+
+
+def test_concurrent_stale_clear_rechecks_seq_inside_commit_gate(tmp_path: Path) -> None:
+    host_db = _create_host_db(tmp_path)
+    agent = uuid4()
+    with HOST_DB.write(host_db, darwin=False, timeout_s=5.0) as conn:
+        write_roster_flags(conn, agent, (True, False))
+
+    gate = _PauseOneThreadGate()
+    cache = RosterFlagsCache(
+        host_db=host_db,
+        darwin=False,
+        timeout_s=5.0,
+        commit_gate=gate,
+    )
+    start = Event()
+    errors: list[BaseException] = []
+
+    def _run_stale_clear() -> None:
+        if not start.wait(timeout=5.0):
+            errors.append(TimeoutError("timed out waiting to start stale clear"))
+            return
+        try:
+            cache.clear(agent)
+        except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+            errors.append(exc)
+
+    thread = Thread(target=_run_stale_clear, daemon=True)
+    thread.start()
+    gate.paused_thread_id = thread.ident
+    start.set()
+
+    try:
+        # Wait until the stale clear has bumped seq to 1 and reached `commit_gate`.
+        assert gate.paused.wait(timeout=5.0)
+
+        # `sync` advances seq to 2, writes `(True, True)` to `host.db`, and updates `_flags`.
+        fresh_seq = cache.next_seq(agent)
+        assert fresh_seq == 2
+        cache.sync(agent, (True, True), seq=fresh_seq)
+        with HOST_DB.read(host_db, timeout_s=5.0) as conn:
+            assert read_roster_flags(conn) == {agent: (True, True)}
+    finally:
+        gate.release.set()
+        thread.join(timeout=5.0)
+    assert not thread.is_alive()
+    assert errors == []
+
+    # The inner seq check inside `commit_gate` must have dropped the stale clear.
+    with HOST_DB.read(host_db, timeout_s=5.0) as conn:
+        assert read_roster_flags(conn) == {agent: (True, True)}
+
+    # Proof that `_flags` stayed at `(True, True)`: erasing the DB row directly leaves a
+    # same-value sync deduped, while a changed value still writes through.
+    with HOST_DB.write(host_db, darwin=False, timeout_s=5.0) as conn:
+        write_roster_flags(conn, agent, (False, False))
+    cache.sync(agent, (True, True), seq=cache.next_seq(agent))
+    with HOST_DB.read(host_db, timeout_s=5.0) as conn:
+        assert read_roster_flags(conn) == {}
+    cache.sync(agent, (True, False), seq=cache.next_seq(agent))
+    with HOST_DB.read(host_db, timeout_s=5.0) as conn:
+        assert read_roster_flags(conn) == {agent: (True, False)}

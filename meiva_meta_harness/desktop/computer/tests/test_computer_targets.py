@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from ..errors import ComputerUseError
@@ -23,7 +21,7 @@ from ..targets import (
         {"x": False, "y": 0, "w": 20, "h": 20},
     ],
 )
-def test_region_rejects_invalid_raw_inputs(value: Any) -> None:
+def test_region_rejects_invalid_raw_inputs(value: object) -> None:
     with pytest.raises(ComputerUseError):
         CaptureRegion.parse(value)
 
@@ -41,13 +39,13 @@ def test_region_rejects_invalid_raw_inputs(value: Any) -> None:
         {"pid": 123, "window_id": 9, "app": "Mail"},
     ],
 )
-def test_window_identity_rejects_partial_or_invalid_selectors(value: Any) -> None:
+def test_window_identity_rejects_partial_or_invalid_selectors(value: object) -> None:
     with pytest.raises(ComputerUseError):
         WindowTarget.parse(value)
 
 
 @pytest.mark.parametrize("value", ["", "  ", False, 123])
-def test_explicit_app_selector_never_defaults_invalid_input(value: Any) -> None:
+def test_explicit_app_selector_never_defaults_invalid_input(value: object) -> None:
     with pytest.raises(ComputerUseError):
         app_selector(value)
 
@@ -60,7 +58,7 @@ def test_region_frame_can_be_passed_back_without_manual_coordinate_conversion() 
 
 @pytest.mark.parametrize("point", [(-1, 50), (400, 50), (50, 200), (True, 50), (float("nan"), 50)])
 def test_region_frame_refuses_outside_or_invalid_pointer_coordinates(
-    point: tuple[Any, Any],
+    point: tuple[object, object],
 ) -> None:
     frame = CaptureFrame(CoordinateSpace.REGION_PIXELS, 10, 20, 2, 400, 200)
     with pytest.raises(ComputerUseError):
@@ -86,7 +84,7 @@ def test_window_frame_never_falls_back_to_global_hid_input() -> None:
         {"target": {"pid": 123, "window_id": 9}},
     ],
 )
-def test_malformed_frame_never_changes_the_coordinate_contract(changes: dict[str, Any]) -> None:
+def test_malformed_frame_never_changes_the_coordinate_contract(changes: dict[str, object]) -> None:
     frame = CaptureFrame(CoordinateSpace.REGION_PIXELS, 0, 0, 2, 400, 200).as_dict()
     with pytest.raises(ComputerUseError):
         CaptureFrame.parse({**frame, **changes})
@@ -105,6 +103,6 @@ def test_malformed_frame_never_changes_the_coordinate_contract(changes: dict[str
         {"bundle_id": " "},
     ],
 )
-def test_foreground_app_target_requires_one_exact_native_selector(value: Any) -> None:
+def test_foreground_app_target_requires_one_exact_native_selector(value: object) -> None:
     with pytest.raises(ComputerUseError):
         AppTarget.parse(value)

@@ -6,13 +6,16 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.desktop.permissions_helper import onboarding
 from meiva_meta_harness.host.permissions_helper.client import (
     PermissionsHelperError,
+    PingResult,
+    RequestGrantsResult,
     SpawnResult,
 )
 from meiva_meta_harness.host.permissions_helper.grants import gate, triggers
@@ -46,7 +49,7 @@ class FakeHelper:
         self.children: list[list[str]] = []
         self.requests = 0
 
-    def ping(self) -> Any:
+    def ping(self) -> PingResult:
         return {
             "pong": True,
             "preflight_screen": self.screen,
@@ -54,7 +57,7 @@ class FakeHelper:
             "request_grants_v1": self.request_capable,
         }
 
-    def request_grants(self) -> Any:
+    def request_grants(self) -> RequestGrantsResult:
         self.requests += 1
         if self.request_fails:
             raise PermissionsHelperError("socket went away mid-call")
@@ -91,10 +94,13 @@ class FakeHelper:
             Path(argv[3]).write_text("granted")
             return {"pid": 1, "reused": False, "create_time": 123.5}
         self.spawns.append(list(argv))
-        services = json.loads(argv[2])
-        Path(argv[3]).write_text(
-            json.dumps({service: {"code": self.codes[service]} for service in services})
-        )
+        raw_services = object_of(json.loads, argv[2])
+        assert is_object_list(raw_services)
+        payload: dict[str, dict[str, int]] = {}
+        for service in raw_services:
+            assert isinstance(service, str)
+            payload[service] = {"code": self.codes[service]}
+        Path(argv[3]).write_text(json.dumps(payload))
         return {"pid": 1, "reused": False, "create_time": 123.5}
 
 
@@ -105,10 +111,10 @@ class DeadHelper:
     def signal_session(self, *, name: str, sig: int) -> bool:
         raise PermissionsHelperError("no socket")
 
-    def ping(self) -> Any:
+    def ping(self) -> PingResult:
         raise PermissionsHelperError("no socket")
 
-    def request_grants(self) -> Any:
+    def request_grants(self) -> RequestGrantsResult:
         raise PermissionsHelperError("no socket")
 
     def spawn_process(

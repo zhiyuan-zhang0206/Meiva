@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import TypedDict, Unpack
 from uuid import UUID
 
 import pytest
 
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import UserAbortError
@@ -28,6 +30,7 @@ from meiva_meta_harness.host.permissions_helper.wire import (
     FrontmostApp,
     IndicatorStopResult,
     KeyResult,
+    ScreencaptureResult,
     ScreenSize,
     ScrollResult,
     SessionInfo,
@@ -46,12 +49,19 @@ from .slices import audit_log as audit_log
 _AGENT = agent_uuid(7)
 
 
+class ConfigOverrides(TypedDict, total=False):
+    computer_use_lease_s: float
+    computer_use_queue_timeout_s: float
+    computer_use_loop_stall_s: float
+    computer_use_shutdown_drain_s: float
+
+
 def computer_daemon(
     *,
     helper: DesktopHelper | None = None,
     clock: Clock | None = None,
     home: Path | None = None,
-    **config: Any,
+    **config: Unpack[ConfigOverrides],
 ) -> ComputerMcpDaemon:
     return ComputerMcpDaemon(
         computer_use_config(**config),
@@ -67,7 +77,7 @@ def _req(
     method: str,
     *,
     tool: str | None = None,
-    args: dict[str, Any] | None = None,
+    args: dict[str, object] | None = None,
     agent_id: UUID | None = _AGENT,
 ) -> WireRequest:
     return {
@@ -86,7 +96,7 @@ class FakeHelper(FakeDesktopHelper):
     """Records calls; frontmost app + screen geometry are scriptable."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.calls: list[tuple[str, dict[str, object]]] = []
         # Errors the next clicks raise (one per call, in pop order), and the one every
         # indicator_stop raises: scripted failures need no patching of the fake.
         self.click_errors: list[Exception] = []
@@ -98,19 +108,21 @@ class FakeHelper(FakeDesktopHelper):
         # a stale-helper regression sets it to the 1x 1920x1080 shape.
         self.png_size: tuple[int, int] = (3024, 1964)
 
-    def cursor_position(self, **kw: Any) -> ClickPoint:
+    def cursor_position(self) -> ClickPoint:
         self.calls.append(("cursor_position", {}))
         return self.cursor
 
-    def screen_size(self, **kw: Any) -> ScreenSize:
+    def screen_size(self) -> ScreenSize:
         self.calls.append(("screen_size", {}))
         return self.screen
 
-    def frontmost_app(self, **kw: Any) -> FrontmostApp:
+    def frontmost_app(self) -> FrontmostApp:
         self.calls.append(("frontmost_app", {}))
         return {"app": self.frontmost}
 
-    def screencapture_region(self, x: int, y: int, w: int, h: int, path: str, **kw: Any) -> Any:
+    def screencapture_region(
+        self, x: int, y: int, w: int, h: int, path: str
+    ) -> ScreencaptureResult:
         self.calls.append(("screencapture_region", {"x": x, "y": y, "w": w, "h": h, "path": path}))
         pw, ph = self.png_size
         with Path(path).open("wb") as f:
@@ -123,41 +135,81 @@ class FakeHelper(FakeDesktopHelper):
             )
         return {"path": path, "bytes": 42}
 
-    def click(self, x: float, y: float, **kw: Any) -> ClickResult:
-        self.calls.append(("click", {"x": x, "y": y, **kw}))
+    def click(
+        self,
+        x: float,
+        y: float,
+        *,
+        double: bool = False,
+        button: str = "left",
+        click_count: int | None = None,
+        modifiers: list[str] | None = None,
+        duration_ms: float | None = None,
+    ) -> ClickResult:
+        record: dict[str, object] = {"x": x, "y": y, "double": double}
+        if button != "left":
+            record["button"] = button
+        if click_count is not None:
+            record["click_count"] = click_count
+        if modifiers is not None:
+            record["modifiers"] = modifiers
+        if duration_ms is not None:
+            record["duration_ms"] = duration_ms
+        self.calls.append(("click", record))
         if self.click_errors:
             raise self.click_errors.pop()
-        return {"clicked": {"x": x, "y": y}, "double": bool(kw.get("double"))}
+        return {"clicked": {"x": x, "y": y}, "double": double}
 
-    def type_text(self, text: str, **kw: Any) -> TypeResult:
+    def type_text(self, text: str) -> TypeResult:
         self.calls.append(("type_text", {"text": text}))
         return {"typed": len(text)}
 
-    def key(self, code: int, **kw: Any) -> KeyResult:
+    def key(
+        self,
+        code: int,
+        *,
+        cmd: bool = False,
+        modifiers: list[str] | None = None,
+        duration_ms: float | None = None,
+    ) -> KeyResult:
         # Mirrors main.swift's real echo shape {"key": code, "cmd": ...} — the
         # daemon maps it to the MCP "pressed" contract.
-        self.calls.append(("key", {"code": code, **kw}))
-        return {"key": code, "cmd": bool(kw.get("cmd"))}
+        record: dict[str, object] = {"code": code, "cmd": cmd}
+        if modifiers is not None:
+            record["modifiers"] = modifiers
+        if duration_ms is not None:
+            record["duration_ms"] = duration_ms
+        self.calls.append(("key", record))
+        return {"key": code, "cmd": cmd}
 
-    def scroll(self, x: float, y: float, dy: int, **kw: Any) -> ScrollResult:
+    def scroll(
+        self,
+        x: float,
+        y: float,
+        dy: int,
+        *,
+        dx: int | None = None,
+        modifiers: list[str] | None = None,
+    ) -> ScrollResult:
+        del dx, modifiers
         self.calls.append(("scroll", {"x": x, "y": y, "dy": dy}))
         return {"scrolled": dy}
 
-    def indicator_stop(self, **kw: Any) -> IndicatorStopResult:
+    def indicator_stop(self) -> IndicatorStopResult:
         self.calls.append(("indicator_stop", {}))
         if self.indicator_stop_error is not None:
             raise self.indicator_stop_error
         return {"stopped": False}
 
-    def ax_window_info(self, app: str, **kw: Any) -> AxWindowInfo:
+    def ax_window_info(self, app: str) -> AxWindowInfo:
         self.calls.append(("ax_window_info", {"app": app}))
         return {"app": app, "x": 0.0, "y": 0.0, "w": 800.0, "h": 600.0}
 
-    def window_info(self, owner: str, **kw: Any) -> WindowInfo:
+    def window_info(self, owner: str) -> WindowInfo:
         self.calls.append(("window_info", {"owner": owner}))
         return {"owner": owner, "x": 0.0, "y": 0.0, "w": 800.0, "h": 600.0}
 
-    def session_info(self, **kw: Any) -> SessionInfo:
+    def session_info(self) -> SessionInfo:
         self.calls.append(("session_info", {}))
         return {"locked": False, "on_console": True}
 
@@ -170,7 +222,7 @@ def fake_helper() -> FakeHelper:
 async def call(
     daemon: ComputerMcpDaemon,
     tool: str,
-    args: dict[str, Any] | None = None,
+    args: dict[str, object] | None = None,
     agent_id: UUID | None = _AGENT,
 ) -> Response:
     return await daemon._dispatch(_req("call_tool", tool=tool, args=args, agent_id=agent_id))
@@ -179,9 +231,9 @@ async def call(
 async def ok_result(
     daemon: ComputerMcpDaemon,
     tool: str,
-    args: dict[str, Any] | None = None,
+    args: dict[str, object] | None = None,
     agent_id: UUID | None = _AGENT,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """A successful call's semantic payload (the JSON text block of the
     CallToolResult dump, parsed back) — asserts ok so pyright narrows the
     union, and pins the response shape at the same time."""
@@ -190,12 +242,16 @@ async def ok_result(
     res = resp["result"]
     assert isinstance(res, dict)
     content = res.get("content")
-    assert isinstance(content, list)
-    blocks = cast("list[dict[str, str]]", content)
-    assert len(blocks) == 1
-    block = blocks[0]
+    assert is_object_list(content)
+    assert len(content) == 1
+    block = content[0]
+    assert is_object_dict(block)
     assert block["type"] == "text"
-    return json.loads(block["text"])
+    text = block["text"]
+    assert isinstance(text, str)
+    parsed = object_of(json.loads, text)
+    assert is_object_dict(parsed)
+    return parsed
 
 
 # ── list_tools / ping ───────────────────────────────────────────────────────
@@ -289,10 +345,13 @@ async def test_snapshot_measures_scale_on_2x_and_converts_ax(
     fh = fake_helper
     d = computer_daemon(helper=fake_helper)
     snap = await ok_result(d, "snapshot", {"include_ax": True})
-    assert snap["screen"]["scale"] == 2.0
+    screen = snap["screen"]
+    ax = snap["ax"]
+    assert is_object_dict(screen) and is_object_dict(ax)
+    assert screen["scale"] == 2.0
     assert snap["pixels"] == {"width": 3024, "height": 1964}
-    assert snap["ax"]["w"] == 1600.0
-    assert snap["ax"]["h"] == 1200.0
+    assert ax["w"] == 1600.0
+    assert ax["h"] == 1200.0
 
     # click AFTER the snapshot converts with the measured 2x.
     await call(d, "click", {"x": 100, "y": 200})
@@ -324,8 +383,10 @@ async def test_cold_start_region_frame_stays_local_and_find_text_seeds_global_sc
     region_snap = await ok_result(
         d, "snapshot", {"region": {"x": 100, "y": 150, "w": 200, "h": 100}}
     )
-    assert region_snap["frame"]["scale"] == 2.0
-    await call(d, "click", {"x": 40, "y": 20, "frame": region_snap["frame"]})
+    frame = region_snap["frame"]
+    assert is_object_dict(frame)
+    assert frame["scale"] == 2.0
+    await call(d, "click", {"x": 40, "y": 20, "frame": frame})
     assert ("click", {"x": 120.0, "y": 160.0, "double": False}) in fake_helper.calls
 
     fake_helper.calls.clear()
@@ -347,6 +408,7 @@ async def test_snapshot_include_ocr_failure_degrades(
     d = computer_daemon(helper=fake_helper)
     result = await ok_result(d, "snapshot", {"include_ocr": True})
     assert result["ocr"] == []
+    assert isinstance(result["ocr_error"], str)
     assert "swiftc missing" in result["ocr_error"]
 
 
@@ -417,7 +479,9 @@ async def test_find_text_returns_matching_boxes(
     assert result["match"] == "contains"
     assert result["fresh"] is True
     assert result["count"] == 2
-    assert [m["text"] for m in result["matches"]] == ["Search", "search"]
+    matches = result["matches"]
+    assert is_object_list(matches)
+    assert [m["text"] for m in matches if is_object_dict(m)] == ["Search", "search"]
     assert fake_ocr.calls == 1
     assert _capture_count(fake_helper) == 1
 
@@ -432,11 +496,15 @@ async def test_find_text_reuses_last_ocr_when_asked(
     produced — no second capture, and the result says fresh:false."""
     d = computer_daemon(helper=fake_helper)
     snap = await ok_result(d, "snapshot", {"include_ocr": True})
-    assert len(snap["ocr"]) == 5
+    ocr_items = snap["ocr"]
+    assert is_object_list(ocr_items)
+    assert len(ocr_items) == 5
     result = await ok_result(d, "find_text", {"text": "hello", "snapshot_fresh": False})
     assert result["fresh"] is False
     assert result["count"] == 1
-    assert [m["text"] for m in result["matches"]] == ["Hello"]
+    matches = result["matches"]
+    assert is_object_list(matches)
+    assert [m["text"] for m in matches if is_object_dict(m)] == ["Hello"]
     assert fake_ocr.calls == 1
     assert _capture_count(fake_helper) == 1
 
@@ -506,4 +574,4 @@ async def test_click_text_failures_are_readable_and_never_click(
 # ── Phase 2: screen session coordination ────────────────────────────────────
 
 
-SHORT_SESSION: dict[str, Any] = {"computer_use_lease_s": 1.0, "computer_use_queue_timeout_s": 0.05}
+SHORT_SESSION: ConfigOverrides = {"computer_use_lease_s": 1.0, "computer_use_queue_timeout_s": 0.05}

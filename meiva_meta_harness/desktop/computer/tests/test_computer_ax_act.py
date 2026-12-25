@@ -9,14 +9,21 @@ can be acted on, and an element that left the window or changed answers
 from __future__ import annotations
 
 import json
-from typing import Any, TypedDict
+from typing import NotRequired, TypedDict
 
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
-from meiva_meta_harness.host.permissions_helper.client import AxNode, PermissionsHelperError
+from meiva_meta_harness.host.permissions_helper.client import (
+    AxActResult,
+    AxNode,
+    AxTreeResult,
+    PermissionsHelperError,
+)
 from meiva_meta_harness.host.permissions_helper.wire import (
     ClickResult,
     FrontmostApp,
@@ -34,15 +41,37 @@ from .slices import audit_log as audit_log
 TYPED_TEXT = "hunter2-s3cret"
 
 
-def el(fp: str, role: str, parent: str | None, title: str = "", **kw: Any) -> dict[str, Any]:
-    return {
+class _Element(TypedDict):
+    fp: str
+    role: str
+    parent: str | None
+    title: str
+    frame: tuple[float, float, float, float]
+    actions: NotRequired[list[str]]
+    settable: NotRequired[bool]
+
+
+def el(
+    fp: str,
+    role: str,
+    parent: str | None,
+    title: str = "",
+    *,
+    actions: list[str] | None = None,
+    settable: bool | None = None,
+) -> _Element:
+    item: _Element = {
         "fp": fp,
         "role": role,
         "parent": parent,
         "title": title,
         "frame": (10, 20, 100, 40),
-        **kw,
     }
+    if actions is not None:
+        item["actions"] = actions
+    if settable is not None:
+        item["settable"] = settable
+    return item
 
 
 # meiva:note
@@ -59,7 +88,7 @@ class FakeAxApp(FakeDesktopHelper):
 
     def __init__(self) -> None:
         self.clicks: list[tuple[float, float]] = []
-        self.elements: list[dict[str, Any]] = [
+        self.elements: list[_Element] = [
             el("win", "AXWindow", None, "Compose"),
             el("send", "AXButton", "win", "Send", actions=["AXPress"]),
             el("to", "AXTextField", "win", "To", settable=True),
@@ -68,7 +97,7 @@ class FakeAxApp(FakeDesktopHelper):
         self.pid = 4242
         self.next_raw = 100
         self.table: dict[int, str] = {}
-        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.calls: list[tuple[str, dict[str, object]]] = []
         self.acted: list[tuple[str, str, str | None]] = []
         self.caps: _Caps = {
             "ax_tree_v1": True,
@@ -83,7 +112,7 @@ class FakeAxApp(FakeDesktopHelper):
     def remove(self, fp: str) -> None:
         self.elements = [e for e in self.elements if e["fp"] != fp]
 
-    def add(self, element: dict[str, Any]) -> None:
+    def add(self, element: _Element) -> None:
         self.elements.append(element)
 
     def forget_table(self) -> None:
@@ -91,27 +120,64 @@ class FakeAxApp(FakeDesktopHelper):
         self.table = {}
 
     # -- helper surface
-    def ping(self, **kw: Any) -> PingResult:
+    def ping(self) -> PingResult:
         return {"pong": True, "preflight_screen": True, "ax_trusted": True, **self.caps}
 
-    def frontmost_app(self, **kw: Any) -> FrontmostApp:
+    def frontmost_app(self) -> FrontmostApp:
         return {"app": "Mail"}
 
-    def click(self, x: float, y: float, **kw: Any) -> ClickResult:
+    def click(
+        self,
+        x: float,
+        y: float,
+        *,
+        double: bool = False,
+        button: str = "left",
+        click_count: int | None = None,
+        modifiers: list[str] | None = None,
+        duration_ms: float | None = None,
+    ) -> ClickResult:
+        del double, button, click_count, modifiers, duration_ms
         self.clicks.append((x, y))
         return {"clicked": {"x": x, "y": y}, "double": False}
 
-    def screen_size(self, **kw: Any) -> ScreenSize:
+    def screen_size(self) -> ScreenSize:
         return {"x": 0.0, "y": 0.0, "w": 1512.0, "h": 982.0, "scale": 2.0}
 
-    def ax_tree(self, app: str | None = None, **kw: Any) -> Any:
-        self.calls.append(("ax_tree", {"app": app, **kw}))
-        scope_raw = kw.get("scope")
-        if scope_raw is None:
+    def ax_tree(
+        self,
+        app: str | None = None,
+        *,
+        target: dict[str, object] | None = None,
+        scope: int | None = None,
+        scope_fp: str | None = None,
+        max_nodes: int = 600,
+        max_depth: int = 14,
+        budget_ms: int = 1500,
+        timeout_ms: int = 400,
+        enable_ax: bool = True,
+    ) -> AxTreeResult:
+        self.calls.append(
+            (
+                "ax_tree",
+                {
+                    "app": app,
+                    "target": target,
+                    "scope": scope,
+                    "scope_fp": scope_fp,
+                    "max_nodes": max_nodes,
+                    "max_depth": max_depth,
+                    "budget_ms": budget_ms,
+                    "timeout_ms": timeout_ms,
+                    "enable_ax": enable_ax,
+                },
+            )
+        )
+        if scope is None:
             self.table = {}
             members = list(self.elements)
         else:
-            top = self.table[scope_raw]
+            top = self.table[scope]
             members = [e for e in self.elements if e["fp"] == top or self._under(e, top)]
         raw_of: dict[str, int] = {}
         nodes: list[AxNode] = []
@@ -120,7 +186,8 @@ class FakeAxApp(FakeDesktopHelper):
             self.next_raw += 1
             raw_of[depth_first["fp"]] = raw
             self.table[raw] = depth_first["fp"]
-            node: dict[str, Any] = {
+            x, y, w, h = depth_first["frame"]
+            node: AxNode = {
                 "id": raw,
                 "fp": depth_first["fp"],
                 "depth": 0 if depth_first["parent"] is None else 1,
@@ -128,11 +195,15 @@ class FakeAxApp(FakeDesktopHelper):
                 "role": depth_first["role"],
                 "title": depth_first["title"],
                 "actions": depth_first.get("actions", []),
+                "x": x,
+                "y": y,
+                "w": w,
+                "h": h,
             }
-            node["x"], node["y"], node["w"], node["h"] = (float(v) for v in depth_first["frame"])
-            if depth_first["parent"] in raw_of:
-                node["parent"] = raw_of[depth_first["parent"]]
-            nodes.append(node)  # pyright: ignore[reportArgumentType]
+            parent_fp = depth_first["parent"]
+            if parent_fp is not None and parent_fp in raw_of:
+                node["parent"] = raw_of[parent_fp]
+            nodes.append(node)
         return {
             "app": app or "Mail",
             "pid": self.pid,
@@ -147,13 +218,42 @@ class FakeAxApp(FakeDesktopHelper):
             "elapsed_ms": 1,
         }
 
-    def _under(self, element: dict[str, Any], top: str) -> bool:
+    def _under(self, element: _Element, top: str) -> bool:
         return element["parent"] == top
 
     def ax_act(
-        self, app: str, raw_id: int, action: str, *, value: str | None = None, **kw: Any
-    ) -> Any:
-        self.calls.append(("ax_act", {"app": app, "raw_id": raw_id, "action": action, **kw}))
+        self,
+        app: str,
+        raw_id: int,
+        action: str,
+        *,
+        pid: int | None = None,
+        value: str | None = None,
+        native_action: str | None = None,
+        text: str | None = None,
+        prefix: str | None = None,
+        suffix: str | None = None,
+        selection_type: str | None = None,
+        timeout_ms: int = 2000,
+    ) -> AxActResult:
+        self.calls.append(
+            (
+                "ax_act",
+                {
+                    "app": app,
+                    "raw_id": raw_id,
+                    "action": action,
+                    "pid": pid,
+                    "value": value,
+                    "native_action": native_action,
+                    "text": text,
+                    "prefix": prefix,
+                    "suffix": suffix,
+                    "selection_type": selection_type,
+                    "timeout_ms": timeout_ms,
+                },
+            )
+        )
         fp = self.table.get(raw_id)
         found = next((e for e in self.elements if e["fp"] == fp), None)
         if found is None:
@@ -161,13 +261,17 @@ class FakeAxApp(FakeDesktopHelper):
         if self.act_error is not None:
             raise PermissionsHelperError(self.act_error)
         self.acted.append((found["fp"], action, value))
-        out: dict[str, Any] = {
+        x, y, w, h = found["frame"]
+        out: AxActResult = {
             "action": action,
             "completed": not self.unanswered,
             "role": found["role"],
             "label": found["title"],
+            "x": x,
+            "y": y,
+            "w": w,
+            "h": h,
         }
-        out["x"], out["y"], out["w"], out["h"] = (float(v) for v in found["frame"])
         if self.unanswered:
             out["unanswered"] = True
         return out
@@ -191,8 +295,8 @@ def daemon(app: FakeAxApp) -> ComputerMcpDaemon:
 
 
 async def call(
-    daemon: ComputerMcpDaemon, tool: str, args: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    daemon: ComputerMcpDaemon, tool: str, args: dict[str, object] | None = None
+) -> dict[str, object]:
     resp = await daemon._dispatch(
         {
             "id": 1,
@@ -206,7 +310,15 @@ async def call(
         raise ComputerUseError(resp["error"])
     res = resp["result"]
     assert isinstance(res, dict)
-    return json.loads(text_block(res))
+    parsed = object_of(json.loads, text_block(res))
+    assert is_object_dict(parsed)
+    return parsed
+
+
+def _tree_text(result: dict[str, object]) -> str:
+    tree = result["tree"]
+    assert isinstance(tree, str)
+    return tree
 
 
 def ids_in(tree: str) -> dict[str, str]:
@@ -223,10 +335,10 @@ def ids_in(tree: str) -> dict[str, str]:
 
 
 def raw_node(raw: int, fp: str, parent: int | None = None) -> AxNode:
-    node: dict[str, Any] = {"id": raw, "fp": fp, "depth": 0, "n": 0}
+    node: AxNode = {"id": raw, "fp": fp, "depth": 0, "n": 0}
     if parent is not None:
         node["parent"] = parent
-    return node  # pyright: ignore[reportReturnType]
+    return node
 
 
 def test_same_fingerprint_keeps_its_id_across_walks_and_new_ones_get_new_ids() -> None:
@@ -289,7 +401,7 @@ async def test_actions_pin_the_pid_of_the_observed_tree(
     tree = await call(daemon, "ax_tree", {"app": "Mail"})
     original_pid = app.pid
     app.pid = original_pid + 1
-    await call(daemon, "ax_act", {"id": ids_in(tree["tree"])["Send"], "action": "press"})
+    await call(daemon, "ax_act", {"id": ids_in(_tree_text(tree))["Send"], "action": "press"})
     assert app.calls[-1][1]["pid"] == original_pid
 
 
@@ -300,14 +412,14 @@ async def test_pid_pinning_requires_helper_support_before_any_action(
     app.caps.pop("ax_target_v1")
     app.calls.clear()
     with pytest.raises(ComputerUseError, match="predates ax_act"):
-        await call(daemon, "ax_act", {"id": ids_in(tree["tree"])["Send"], "action": "press"})
+        await call(daemon, "ax_act", {"id": ids_in(_tree_text(tree))["Send"], "action": "press"})
     assert app.calls == [] and app.acted == []
 
 
 async def test_press_acts_on_the_element_and_reports_its_center_in_physical_pixels(
     app: FakeAxApp, daemon: ComputerMcpDaemon
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     out = await call(daemon, "ax_act", {"id": ids["Send"], "action": "press"})
     assert app.acted == [("send", "press", None)]
     assert out == {
@@ -324,7 +436,7 @@ async def test_press_acts_on_the_element_and_reports_its_center_in_physical_pixe
 async def test_a_stale_raw_id_requires_observation_without_rewalking_or_acting(
     app: FakeAxApp, daemon: ComputerMcpDaemon
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     app.forget_table()  # the helper's table was replaced since
     app.calls.clear()
     with pytest.raises(ComputerUseError, match="call ax_tree again"):
@@ -336,7 +448,7 @@ async def test_a_stale_raw_id_requires_observation_without_rewalking_or_acting(
 async def test_an_element_that_is_gone_is_never_guessed_at(
     app: FakeAxApp, daemon: ComputerMcpDaemon
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     app.remove("send")
     with pytest.raises(ComputerUseError, match="gone or changed"):
         await call(daemon, "ax_act", {"id": ids["Send"], "action": "press"})
@@ -358,10 +470,12 @@ async def test_unknown_id_and_missing_walk_fail_before_any_helper_call(
 async def test_an_unanswered_action_is_reported_as_possibly_done(
     app: FakeAxApp, daemon: ComputerMcpDaemon
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     app.unanswered = True
     out = await call(daemon, "ax_act", {"id": ids["Send"], "action": "press"})
-    assert out["completed"] is False and "may still have run" in out["note"]
+    note = out["note"]
+    assert isinstance(note, str)
+    assert out["completed"] is False and "may still have run" in note
 
 
 @pytest.mark.parametrize(
@@ -372,7 +486,7 @@ async def test_an_unanswered_action_is_reported_as_possibly_done(
     ],
 )
 async def test_bad_arguments_are_rejected_before_the_helper(
-    app: FakeAxApp, daemon: ComputerMcpDaemon, args: dict[str, Any]
+    app: FakeAxApp, daemon: ComputerMcpDaemon, args: dict[str, object]
 ) -> None:
     with pytest.raises(ComputerUseError):
         await call(daemon, "ax_act", args)
@@ -385,7 +499,7 @@ async def test_bad_arguments_are_rejected_before_the_helper(
 async def test_set_value_reaches_the_field_and_is_not_echoed_or_audited(
     app: FakeAxApp, daemon: ComputerMcpDaemon, audit_log: AuditLog
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     out = await call(
         daemon, "ax_act", {"id": ids["To"], "action": "set_value", "value": TYPED_TEXT}
     )
@@ -400,7 +514,7 @@ async def test_set_value_reaches_the_field_and_is_not_echoed_or_audited(
 async def test_a_failed_set_value_leaves_the_value_out_of_the_audit_too(
     app: FakeAxApp, daemon: ComputerMcpDaemon, audit_log: AuditLog
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     app.act_error = "element value is not settable"
     with pytest.raises(ComputerUseError):
         await call(
@@ -415,7 +529,7 @@ async def test_perform_action_forwards_a_reported_platform_identifier(
     app: FakeAxApp, daemon: ComputerMcpDaemon
 ) -> None:
     app.elements[1]["actions"] = ["AXIncrement", "AXCustomApplicationAction"]
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     out = await call(
         daemon,
         "ax_act",
@@ -437,8 +551,8 @@ async def test_select_text_forwards_matching_context_without_echoing_or_auditing
     audit_log: AuditLog,
     selection: str | None,
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
-    args = {
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
+    args: dict[str, object] = {
         "id": ids["To"],
         "action": "select_text",
         "text": TYPED_TEXT,
@@ -471,7 +585,7 @@ async def test_select_text_forwards_matching_context_without_echoing_or_auditing
 async def test_extended_actions_require_new_helper_capability_before_any_action(
     app: FakeAxApp, daemon: ComputerMcpDaemon, action: str, extra: dict[str, str]
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     app.caps.pop("ax_act_v2")
     app.calls.clear()
     with pytest.raises(ComputerUseError, match="predates ax_act"):
@@ -497,7 +611,7 @@ async def test_extended_actions_require_new_helper_capability_before_any_action(
     ],
 )
 async def test_invalid_selection_arguments_fail_without_content_leak_or_helper_call(
-    app: FakeAxApp, daemon: ComputerMcpDaemon, extra: dict[str, Any]
+    app: FakeAxApp, daemon: ComputerMcpDaemon, extra: dict[str, object]
 ) -> None:
     with pytest.raises(ComputerUseError) as error:
         await call(daemon, "ax_act", {"id": "e1", "action": "select_text", **extra})
@@ -515,7 +629,7 @@ async def test_invalid_selection_arguments_fail_without_content_leak_or_helper_c
     ],
 )
 async def test_invalid_platform_action_arguments_fail_before_helper(
-    app: FakeAxApp, daemon: ComputerMcpDaemon, extra: dict[str, Any]
+    app: FakeAxApp, daemon: ComputerMcpDaemon, extra: dict[str, object]
 ) -> None:
     with pytest.raises(ComputerUseError):
         await call(daemon, "ax_act", {"id": "e1", "action": "perform_action", **extra})
@@ -525,7 +639,7 @@ async def test_invalid_platform_action_arguments_fail_before_helper(
 async def test_a_failed_selection_keeps_text_and_context_out_of_the_audit(
     app: FakeAxApp, daemon: ComputerMcpDaemon, audit_log: AuditLog
 ) -> None:
-    ids = ids_in((await call(daemon, "ax_tree", {"app": "Mail"}))["tree"])
+    ids = ids_in(_tree_text(await call(daemon, "ax_tree", {"app": "Mail"})))
     app.act_error = "text selection is ambiguous; add prefix or suffix"
     with pytest.raises(ComputerUseError, match="ambiguous"):
         await call(
@@ -550,7 +664,7 @@ async def test_a_failed_selection_keeps_text_and_context_out_of_the_audit(
     "extra", [{"text": "private"}, {"native_action": None}, {"selection_type": "text"}]
 )
 def test_visual_ids_reject_ax_only_fields_before_any_foreground_click(
-    extra: dict[str, Any],
+    extra: dict[str, object],
 ) -> None:
     helper = FakeAxApp()
     session = AxSession(visual={1: (10, 20, "Label")})
