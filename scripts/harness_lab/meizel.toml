@@ -1,12 +1,39 @@
-exports = ["agy_fixtures.py", "fake_llm.py", "record_cli.py", "sanitize.py", "scenarios.py"]
+exports = [
+    "agy_fixtures.py",
+    "collect_dataset.py",
+    "fake_llm.py",
+    "record_cli.py",
+    "sanitize.py",
+    "scenarios.py",
+    "synthetic_giants.py",
+    "transcript_dataset.py",
+    "transcript_stress.py",
+]
 
 [uses]
 "agy_fixtures.py" = ["sanitize.py"]
+"collect_dataset.py" = ["sanitize.py", "transcript_dataset.py"]
 "fake_llm.py" = ["scenarios.py"]
 "record_cli.py" = ["fake_llm.py", "sanitize.py", "scenarios.py"]
-"tests" = ["agy_fixtures.py", "fake_llm.py", "record_cli.py", "sanitize.py", "scenarios.py"]
+"synthetic_giants.py" = ["transcript_dataset.py"]
+"transcript_stress.py" = ["synthetic_giants.py", "transcript_dataset.py"]
+"tests" = [
+    "agy_fixtures.py",
+    "collect_dataset.py",
+    "fake_llm.py",
+    "record_cli.py",
+    "sanitize.py",
+    "scenarios.py",
+    "synthetic_giants.py",
+    "transcript_dataset.py",
+    "transcript_stress.py",
+]
 
 [roots]
 "agy_fixtures.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
+"collect_dataset.py" = { kinds = ["argv", "cwd", "environ", "home", "random"], why = "CLI entrypoint parses argv[1:], resolves paths against cwd/home, locates git for the outside-repo privacy guard, and stages zip archives in a temporary directory" }
 "fake_llm.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "record_cli.py" = { kinds = ["argv", "environ", "home", "platform", "clock", "random"], why = "CLI recorder entrypoint launches an isolated local CLI binary inside a temporary directory, collects machine-local terms solely to redact and leak-check them, and timestamps source.json metadata" }
+"synthetic_giants.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
+"transcript_dataset.py" = { kinds = ["environ", "random"], why = "load_dataset safely unpacks .zip archives into a temporary directory and deletes it automatically on context exit" }
+"transcript_stress.py" = { kinds = ["argv", "environ", "random"], why = "CLI runner reads argv[1:] and optional MEIVA_TRANSCRIPT_DATASET once inside main() and isolates each benchmark case in a temporary directory" }

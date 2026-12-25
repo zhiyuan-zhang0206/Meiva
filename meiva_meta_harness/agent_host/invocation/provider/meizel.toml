@@ -1,4 +1,4 @@
-exports = ["agy_background_record.py", "agy_record.py", "claude_record.py", "codex_record.py", "context_window.py", "desktop_mcps.py", "prompt_settings.py", "record_analysis.py", "recorded_calls.py", "reply_stream.py", "sdk_tools.py", "session_config.py", "session_open.py", "tests", "usage_record.py", "window_record.py", "work_steps.py"]
+exports = ["agy_background_record.py", "agy_record.py", "claude_record.py", "codex_record.py", "context_window.py", "desktop_mcps.py", "prompt_settings.py", "record_analysis.py", "record_reading.py", "recorded_calls.py", "reply_stream.py", "sdk_tools.py", "session_config.py", "session_open.py", "tests", "usage_record.py", "window_record.py", "work_steps.py"]
 
 [uses]
 "agy_record.py" = ["agy_background_record.py", "work_record.py"]

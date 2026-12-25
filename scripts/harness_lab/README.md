@@ -42,6 +42,64 @@ against a programmable Fake LLM API server.
 - `record_cli.py`: Drives local `claude` or `codex` CLIs in an isolated temporary `HOME`, config
   directory, and workspace at $0 API cost, sanitizes outputs, and verifies transcripts through
   Meiva's `EntryParser` and `Projector`.
+- `transcript_dataset.py`: Strict loader for external transcript datasets stored as either a local
+  directory (`manifest.json` + JSONL files) or a `.zip` archive. Safely extracts archives into a
+  temporary directory with zip-slip, symlink, duplicate-entry, and extraction-size guards and
+  cleans up automatically on exit. Supports `--dataset <path>` or `MEIVA_TRANSCRIPT_DATASET`.
+- `synthetic_giants.py`: Deterministic zero-PII generator that builds multi-megabyte synthetic
+  Claude Code and Antigravity transcripts (8.5–10 MiB single-line base64/tool rows, multi-compaction
+  histories with sub-agent JSONLs exceeding `CATCH_UP_BYTES`, and Antigravity transcripts crossing
+  `MAX_SCAN_BYTES` with `truncated_fields` and `CHECKPOINT` rows) plus a `TimelineStoreV4`
+  5,000+ row fixture.
+- `transcript_stress.py`: Replays synthetic or external datasets through Meiva's production readers
+  (`ClaudeRecordReader`, `CodexRecordReader`, `AntigravityRecord`, `IncrementalTranscriptReader`,
+  `DescendantTranscriptTracker`, `SubagentRecords`, `EntryParser` + `Projector`, and real SQLite
+  `agent.db` via `TimelineStoreV4`). Validates `projection_gap == 0`, O(delta) incremental tailing,
+  idempotent re-reads, and emits sanitized Markdown/JSON scorecards without printing raw transcript
+  content.
+- `collect_dataset.py`: Packages user-supplied transcripts into an external directory or `.zip`
+  archive with a generated `manifest.json` (plus optional `--sanitize` via `sanitize.py`). Fails
+  closed if `--out` resolves inside the repository working tree or any of its worktrees.
+
+## Giant-transcript stress pipeline
+
+Synthetic CI mode (zero real data, generates into a temporary directory and removes it on exit):
+
+```bash
+.venv/bin/python -m scripts.harness_lab.transcript_stress --synthetic --scale small
+.venv/bin/python -m scripts.harness_lab.transcript_stress --synthetic --scale full --format json
+```
+
+External dataset mode (directory or `.zip` archive outside the repository):
+
+```bash
+.venv/bin/python -m scripts.harness_lab.collect_dataset \
+  --case sample_claude:claude_code:/path/to/session.jsonl \
+  --case sample_agy:antigravity:/path/to/transcript_full.jsonl \
+  --sanitize \
+  --out /path/outside-repo/transcripts-v1.zip
+
+MEIVA_TRANSCRIPT_DATASET=/path/outside-repo/transcripts-v1.zip \
+  .venv/bin/python -m scripts.harness_lab.transcript_stress
+```
+
+Dataset `manifest.json` schema:
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "example_case",
+      "harness": "claude_code",
+      "path": "cases/example_case/main.jsonl",
+      "description": "Short description",
+      "subagents": ["cases/example_case/subagents/agent-a001.jsonl"],
+      "expected_min_turns": 1
+    }
+  ]
+}
+```
 
 ## Recording a new scenario
 

@@ -4,7 +4,7 @@ import hashlib
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.acp import (
@@ -77,7 +77,7 @@ def input_wire(row: Mapping[str, object]) -> str | None:
 def _reasoning_completed_at(stamp: datetime | None, duration_ms: int | None) -> str | None:
     if stamp is None:
         return None
-    return (stamp + timedelta(milliseconds=duration_ms or 0)).isoformat()
+    return (stamp + timedelta(milliseconds=duration_ms or 0)).astimezone(UTC).isoformat()
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +127,8 @@ def _match_call(
 
 def _generic_status(status: object, exit_code: object, text: str) -> ToolStatus:
     """A command that exits nonzero still has a `DONE` row, so its exit code decides."""
+    if status in ("CANCELED", "CANCELLED"):
+        return ToolStatus.ABORTED
     if status in ("ERROR", "INVALID"):
         return ToolStatus.ERROR
     if status == "RUNNING":
@@ -147,7 +149,7 @@ def _parse_generic(
 ) -> tuple[ParseState, tuple[AnyEntry, ...]]:
     status = row.get("status")
     key, order = f"agy:{offset}", Order(offset)
-    if status not in ("DONE", "RUNNING", "ERROR", "INVALID"):
+    if status not in ("DONE", "RUNNING", "ERROR", "INVALID", "CANCELED", "CANCELLED"):
         return state, (_unknown(key, order, "GENERIC.status"),)
     next_state, call = _match_call(state, row, offset)
     error = row.get("error")
@@ -156,7 +158,7 @@ def _parse_generic(
         shown = f"{shown}\n{error}".strip()
     completed = stamp_of(completed_at_stamp(text))
     result_at = (
-        completed.isoformat()
+        completed.astimezone(UTC).isoformat()
         if completed is not None and (stamp is None or completed >= stamp)
         else None
     )
@@ -208,10 +210,13 @@ def _parse_planner(
         if not is_object_dict(call):
             reset = ParseState(calls_by_step=state.calls_by_step)
             return reset, (*found, _unknown(key, Order(offset), "PLANNER_RESPONSE.tool_call"))
-        name, args = call.get("name"), call.get("args")
-        if not isinstance(name, str) or not is_object_dict(args):
+        name = call.get("name")
+        empty_args: dict[str, object] = {}
+        raw_args: object = call.get("args", empty_args)
+        if not isinstance(name, str) or not is_object_dict(raw_args):
             reset = ParseState(calls_by_step=state.calls_by_step)
             return reset, (*found, _unknown(key, Order(offset), "PLANNER_RESPONSE.tool_call"))
+        args = raw_args
         call_id = planner_block_key(offset, "tool", index)
         calls.append(Call(call_id))
         found.append(
@@ -282,7 +287,7 @@ def parse_row(
     text = content if isinstance(content, str) else ""
     if stamp is None and raw.get("created_at") is not None:
         return state, (_unknown(key, order, "created_at"),)
-    at = stamp.isoformat() if stamp is not None else None
+    at = stamp.astimezone(UTC).isoformat() if stamp is not None else None
     if kind in ("GENERIC", "USER_INPUT", "SYSTEM_MESSAGE") and not isinstance(content, str):
         return state, (_unknown(key, order, f"{kind}.content"),)
     if kind == "GENERIC":
