@@ -166,7 +166,9 @@ def _workspace_files(config: AgentProfile) -> str:
     slices = config.settings.slices
     content = error = None
     try:
-        content = read_document(config.workspace, limits=to_user_limits_from_agent(slices)).content
+        content = read_document(
+            config.workspace, home=config.user_home, limits=to_user_limits_from_agent(slices)
+        ).content
     except (OSError, ValueError) as exc:
         error = str(exc)
     guidance = workspace_files_text(soft_limit_words=slices.prompt.to_user_soft_limit_words)

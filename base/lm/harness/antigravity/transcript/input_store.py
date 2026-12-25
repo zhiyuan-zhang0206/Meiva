@@ -12,7 +12,6 @@ from pathlib import Path
 from base.api_contracts.harness.arp.events import InputLost, InputRejected
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.transcript.text import ROW_KEY as ROW_KEY
 from base.lm.harness.antigravity.transcript.text import (
     legacy_marker_digest,
@@ -68,9 +67,9 @@ def inputs_path(record: Path) -> Path:
     return record.with_name(LEDGER_NAME)
 
 
-def inputs_path_for(home: Path | None, conversation_id: str) -> Path:
+def inputs_path_for(home: Path, conversation_id: str) -> Path:
     return (
-        resolve_user_home(home)
+        home
         / ".gemini"
         / "antigravity-cli"
         / "brain"
@@ -241,7 +240,7 @@ def record_bound_inputs(path: Path, bindings: Mapping[int, str | BoundInput]) ->
 
 
 def drop_input(home: Path | None, conversation_id: str | None, event: object) -> None:
-    if conversation_id is None or not isinstance(event, (InputLost, InputRejected)):
+    if home is None or conversation_id is None or not isinstance(event, (InputLost, InputRejected)):
         return
     _append(
         inputs_path_for(home, conversation_id),
@@ -476,6 +475,8 @@ def log_prompt(
 ) -> None:
     if conversation_id is None:
         raise RuntimeError("an input is sent before the conversation has an id")
+    if home is None:
+        raise RuntimeError("an input is sent before the provider home is known")
     ledger = inputs_path_for(home, conversation_id)
     record = next(
         (ledger.with_name(name) for name in RECORD_NAMES if ledger.with_name(name).is_file()), None

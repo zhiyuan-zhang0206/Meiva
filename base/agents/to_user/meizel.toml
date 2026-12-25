@@ -3,8 +3,5 @@ exports = ["errors.py", "limits.py", "models.py", "resources.py", "steps"]
 [purity]
 "models.py" = "strict"
 
-[debt.ambient-read]
-"resources.py#home pathlib.Path.expanduser" = { count = 1, owner = "base/agents/to_user", until = "waits for `local_target` to take the user home from its caller: the agent rendering path resolves ~ against require_user_home(), but `local_target` still expands ~ against the process home itself" }
-
 [uses]
 "resources.py" = ["errors.py", "limits.py", "models.py"]

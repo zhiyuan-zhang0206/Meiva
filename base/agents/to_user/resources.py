@@ -23,7 +23,7 @@ class DocumentMarkdown(MarkdownIt):
         return urlsplit(url).scheme == "file" or super().validateLink(url)
 
 
-def local_target(document: Path, href: str) -> Path | None:
+def local_target(document: Path, href: str, *, home: Path) -> Path | None:
 
     url = urlsplit(href)
     if url.scheme not in ("", "file") or url.netloc not in ("", "localhost"):
@@ -33,7 +33,7 @@ def local_target(document: Path, href: str) -> Path | None:
     value = unquote(url.path)
     if "\x00" in value:
         raise ValueError("A document reference contains a null byte")
-    path = Path(value).expanduser()
+    path = home / value[2:] if value == "~" or value.startswith("~/") else Path(value)
     return (path if path.is_absolute() else document.parent / path).resolve()
 
 
@@ -52,7 +52,9 @@ class _RawHtmlReferences(HTMLParser):
                 return
 
 
-def referenced_files(document: Path, content: str, *, limits: ToUserLimits) -> dict[str, Path]:
+def referenced_files(
+    document: Path, content: str, *, home: Path, limits: ToUserLimits
+) -> dict[str, Path]:
 
     parser = DocumentMarkdown("commonmark", {"html": True}).enable("table").use(footnote_plugin)
     max_references = limits.references
@@ -60,7 +62,7 @@ def referenced_files(document: Path, content: str, *, limits: ToUserLimits) -> d
     references: dict[str, Path] = {}
 
     def add(href: str) -> None:
-        path = local_target(document, href)
+        path = local_target(document, href, home=home)
         if path is None:
             return
         references[href] = path
@@ -95,10 +97,10 @@ def resource_path(workspace: Path, target: Path) -> str:
 
 
 def resource_descriptions(
-    document: Path, content: str, *, workspace: Path, limits: ToUserLimits
+    document: Path, content: str, *, workspace: Path, home: Path, limits: ToUserLimits
 ) -> dict[str, ToUserResource]:
     result: dict[str, ToUserResource] = {}
-    for href, path in referenced_files(document, content, limits=limits).items():
+    for href, path in referenced_files(document, content, home=home, limits=limits).items():
         try:
             info = path.stat()
             stamp = (
@@ -180,7 +182,7 @@ def read_regular_file(path: Path, limit: int) -> tuple[bytes, os.stat_result]:
         os.close(directory)
 
 
-def resolve_file(workspace: Path, files: list[str], *, limits: ToUserLimits) -> Path:
+def resolve_file(workspace: Path, files: list[str], *, home: Path, limits: ToUserLimits) -> Path:
 
     if workspace.is_symlink():
         raise ValueError("To user workspace must not be a symlink")
@@ -192,7 +194,7 @@ def resolve_file(workspace: Path, files: list[str], *, limits: ToUserLimits) -> 
         if path.suffix.lower() not in (".md", ".markdown"):
             raise ValueError("Only Markdown documents can link further resources")
         raw, _ = read_regular_file(path, limits.document_bytes)
-        targets = referenced_files(path, raw.decode("utf-8"), limits=limits)
+        targets = referenced_files(path, raw.decode("utf-8"), home=home, limits=limits)
         matches = [
             target for target in targets.values() if resource_path(workspace, target) == name
         ]

@@ -8,7 +8,6 @@ from pathlib import Path
 
 from base.api_contracts.harness.arp.events import ArpEvent
 from base.host.boundary.untyped import object_of
-from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.background import (
     parent_background_commands,
     parent_completed_commands,
@@ -256,8 +255,10 @@ class SubagentReader:
         return None
 
     def _children(self, conversation_id: str) -> list[Child]:
+        if self.home is None:
+            return []
         directory = (
-            resolve_user_home(self.home)
+            self.home
             / ".gemini"
             / "antigravity-cli"
             / "brain"

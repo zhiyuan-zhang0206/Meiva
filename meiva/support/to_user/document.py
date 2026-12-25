@@ -18,12 +18,16 @@ from base.agents.to_user.resources import (
 
 
 def read_document(
-    workspace: Path, *, limits: ToUserLimits, files: list[str] | None = None
+    workspace: Path, *, home: Path, limits: ToUserLimits, files: list[str] | None = None
 ) -> ToUserDocument:
 
     if workspace.is_symlink():
         raise ValueError("To user workspace must not be a symlink")
-    path = resolve_file(workspace, files, limits=limits) if files else workspace / DOCUMENT_FILENAME
+    path = (
+        resolve_file(workspace, files, home=home, limits=limits)
+        if files
+        else workspace / DOCUMENT_FILENAME
+    )
     if path.suffix.lower() not in (".md", ".markdown"):
         raise ValueError("To user documents must be Markdown")
     empty = ToUserDocument(content=None, version=None, modified_at=None)
@@ -36,7 +40,7 @@ def read_document(
     content = raw.decode("utf-8")
     if not content.strip():
         return empty
-    resources = resource_descriptions(path, content, workspace=workspace, limits=limits)
+    resources = resource_descriptions(path, content, workspace=workspace, home=home, limits=limits)
     revision = hashlib.sha256(raw)
     for href, resource in sorted(resources.items()):
         revision.update(f"\n{href}:{resource.version}".encode())

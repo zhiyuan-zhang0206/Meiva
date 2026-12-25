@@ -1,7 +1,7 @@
 # meiva:note
 # Where an external harness CLI lives, and the PATH its child process runs with.
-# The pure PATH rules live in `harness_paths.py`; these wrappers supply the default user home for
-# callers that do not hold it, and add executable lookup/launch helpers.
+# The pure PATH rules live in `harness_paths.py`; callers pass the resolved account home,
+# and these helpers add executable lookup/launch behavior.
 # meiva:link base/lm/harness/docs/harness.md
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from base.host.env.harness_paths import harness_bin_dirs as _harness_bin_dirs
 from base.host.env.harness_paths import harness_child_path as _harness_child_path
 from base.host.env.harness_paths import harness_unit_path as _harness_unit_path
 from base.host.env.harness_paths import require_harness_paths as _require_harness_paths
-from base.paths.home import user_home
 
 
 def meiva_python_env(executable: str) -> dict[str, str]:
@@ -47,17 +46,33 @@ class HarnessBinaryNotFoundError(FileNotFoundError):
     pass
 
 
-def resolve_user_home(home: Path | None = None) -> Path:
-    return user_home() if home is None else home
+def _resolved_bin_dirs(home: Path | None, bin_dirs: Sequence[str] | None) -> tuple[str, ...]:
+    if home is not None:
+        return _harness_bin_dirs(home, bin_dirs)
+    entries = HARNESS_BIN_DIRS if bin_dirs is None else bin_dirs
+    if any(not Path(entry).is_absolute() for entry in entries):
+        raise ValueError("home is required when bin_dirs contains relative directories")
+    return tuple(entries)
 
 
 # meiva:note
 # `HARNESS_BIN_DIRS` (or a caller's list) with the relative entries anchored at `home`.
 # meiva:link base/lm/harness/docs/harness.md
-def harness_bin_dirs(
-    home: Path | None = None, bin_dirs: Sequence[str] | None = None
-) -> tuple[str, ...]:
-    return _harness_bin_dirs(resolve_user_home(home), bin_dirs)
+def harness_bin_dirs(home: Path, bin_dirs: Sequence[str] | None = None) -> tuple[str, ...]:
+    return _harness_bin_dirs(home, bin_dirs)
+
+
+def _locate_in_dirs(
+    program: str, *, path_env: str | None, dirs: Sequence[str]
+) -> tuple[str | None, bool]:
+    found = shutil.which(program, path=path_env) if path_env is not None else None
+    if found is not None:
+        return found, True
+    for entry in dirs:
+        candidate = Path(entry) / program
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate), False
+    return None, False
 
 
 # meiva:note
@@ -68,18 +83,11 @@ def harness_bin_dirs(
 def locate_harness_binary(
     program: str,
     *,
-    home: Path | None = None,
+    home: Path,
     path_env: str | None,
     bin_dirs: Sequence[str] | None = None,
 ) -> tuple[str | None, bool]:
-    found = shutil.which(program, path=path_env) if path_env is not None else None
-    if found is not None:
-        return found, True
-    for entry in harness_bin_dirs(home, bin_dirs):
-        candidate = Path(entry) / program
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate), False
-    return None, False
+    return _locate_in_dirs(program, path_env=path_env, dirs=harness_bin_dirs(home, bin_dirs))
 
 
 # meiva:note
@@ -98,9 +106,10 @@ def resolve_harness_binary(
         if Path(program).is_file() and os.access(program, os.X_OK):
             return program
         raise HarnessBinaryNotFoundError(f"{program} is not an executable file")
-    found, _ = locate_harness_binary(program, home=home, path_env=path_env, bin_dirs=bin_dirs)
+    dirs = _resolved_bin_dirs(home, bin_dirs)
+    found, _ = _locate_in_dirs(program, path_env=path_env, dirs=dirs)
     if found is None:
-        searched = ", ".join(harness_bin_dirs(home, bin_dirs))
+        searched = ", ".join(dirs)
         raise HarnessBinaryNotFoundError(
             f"{program} was not found on PATH ({path_env or 'unset'}) or in {searched}"
         )
@@ -111,8 +120,8 @@ def resolve_harness_binary(
 # PATH for a harness child: what the host has, then every known install dir, then the
 # system dirs, de-duplicated in that order.
 # meiva:link base/lm/harness/docs/harness.md
-def harness_child_path(*, path_env: str | None = None, home: Path | None = None) -> str:
-    return _harness_child_path(path_env=path_env, home=resolve_user_home(home))
+def harness_child_path(*, path_env: str | None = None, home: Path) -> str:
+    return _harness_child_path(path_env=path_env, home=home)
 
 
 # meiva:note
@@ -121,9 +130,9 @@ def harness_child_path(*, path_env: str | None = None, home: Path | None = None)
 # one builder and it refuses a result that omits a harness directory, so the omission
 # fails where the unit is written instead of at the first spawn.
 # meiva:link base/lm/harness/docs/harness.md
-def require_harness_paths(path_value: str, *, home: Path | None = None, what: str) -> str:
-    return _require_harness_paths(path_value, home=resolve_user_home(home), what=what)
+def require_harness_paths(path_value: str, *, home: Path, what: str) -> str:
+    return _require_harness_paths(path_value, home=home, what=what)
 
 
-def harness_unit_path(*, leading: Sequence[str], home: Path | None = None, what: str) -> str:
-    return _harness_unit_path(leading=leading, home=resolve_user_home(home), what=what)
+def harness_unit_path(*, leading: Sequence[str], home: Path, what: str) -> str:
+    return _harness_unit_path(leading=leading, home=home, what=what)

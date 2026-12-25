@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
-from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.acp import Evidence, planner_block_key
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
@@ -65,11 +64,13 @@ async def read_startup_prefix(
             cancelled.set()
 
 
-def transcript_paths(conversation_id: str, *, home: Path | None = None) -> tuple[Path, Path]:
-    return record_paths(cli_record_root(resolve_user_home(home)), conversation_id)
+def transcript_paths(conversation_id: str, *, home: Path) -> tuple[Path, Path]:
+    return record_paths(cli_record_root(home), conversation_id)
 
 
 def transcript_path(conversation_id: str, *, home: Path | None = None) -> Path | None:
+    if home is None:
+        return None
     return next(
         (path for path in transcript_paths(conversation_id, home=home) if path.is_file()), None
     )

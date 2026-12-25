@@ -156,7 +156,9 @@ def open_host_claude_session(
     bypass = config.harness_skip_permissions
     settings = BridgeConfig(
         cwd=config.workspace,
-        cli_path=resolve_harness_binary(str(config.executable), path_env=environ.get("PATH")),
+        cli_path=resolve_harness_binary(
+            str(config.executable), home=config.user_home, path_env=environ.get("PATH")
+        ),
         cron_timezone=cli_timezone(environ),
         reasoning_effort=config.reasoning_effort,
         permission_mode="bypassPermissions" if bypass else "default",
