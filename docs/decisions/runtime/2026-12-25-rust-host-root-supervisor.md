@@ -83,6 +83,7 @@ The daemon enforces the **exact 5-route contract** in `base/api_contracts/host/r
 - **Single-source staging**: in `--supervisor launchd` and `--supervisor systemd` modes,
   `SubprocessStageBuilder` invokes `<current>/.venv/bin/python -I -B -c ...` (or an explicit
   `--stage-command` override) running `meiva_meta_harness.host_root.staging.default_stage_steps()`
+  (including `stage_rust_pools` for `<host_home>/shared/rust-builds/<hash>`)
   with a bounded timeout (`--stage-timeout-s`, default 1800s matching
   `DEPLOY_UV_PNPM_TIMEOUT_S`), captures stdout/stderr without pipe deadlock, parses
   `{"staged_bridges": [...]}` from the final stdout line, and releases all Python memory when

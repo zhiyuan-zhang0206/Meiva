@@ -34,6 +34,7 @@ steps = default_stage_steps()
 src = Path(source_root)
 _ = steps.stage_harness(src, sha, config, default_run_subprocess)
 steps.stage_web_pools(src, config, default_run_subprocess)
+_ = steps.stage_rust_pools(src, config, default_run_subprocess)
 _ = steps.stage_host(src, release_id, sha, config, default_run_subprocess)
 bridges = (
     list(steps.stage_bridges(src, release_id, sha, config, default_run_subprocess))
@@ -362,6 +363,7 @@ mod tests {
             .build(&dir, "rel-1", "a".repeat(40).as_str(), true, &cfg)
             .expect("stage ok");
         assert_eq!(bridges, vec!["rel-1:true"]);
+        assert!(PYTHON_STAGE_ENTRYPOINT.contains("steps.stage_rust_pools("));
         let _ = fs::remove_dir_all(&dir);
     }
 
