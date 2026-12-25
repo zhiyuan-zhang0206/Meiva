@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
 from scripts.model_registry import update_model_pricing as pricing_updater
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,19 +43,35 @@ _ANNOTATED_TABLE = _CURRENT_TABLE.replace(
 )
 
 
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return _is_raw_dict(value) and all(isinstance(key, str) for key in value)
+
+
+def _is_object_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _object_of(function: Callable[[str], object], text: str) -> object:
+    return function(text)
+
+
 def _obj(value: object) -> dict[str, object]:
-    assert is_object_dict(value)
+    assert _is_object_dict(value)
     return value
 
 
 def _objs(value: object) -> list[dict[str, object]]:
-    assert is_object_list(value)
+    assert _is_object_list(value)
     return [_obj(item) for item in value]
 
 
 def _reviewed_catalog() -> dict[str, object]:
     return _obj(
-        object_of(
+        _object_of(
             json.loads,
             (_REPO_ROOT / "base/lm/pricing/pricing_catalog_archive.json").read_text(),
         )
@@ -71,7 +87,7 @@ def _prior_catalog_with_the_retired_band() -> dict[str, object]:
     flash_band = deepcopy(flash_periods[0])
     v4_pro = _obj(models["deepseek-v4-pro"])
     periods = v4_pro["periods"]
-    assert is_object_list(periods)
+    assert _is_object_list(periods)
     _obj(periods[-1])["effective_until"] = "2026-09-14T04:00:00Z"
     periods.append(
         {
