@@ -135,3 +135,14 @@ class AgentRuns:
 
     def recent(self, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
         return read_history(self._directory(schedule_id)).runs[:limit]
+
+    def reset_breaker(self, schedule_id: int) -> None:
+        directory = self._directory(schedule_id)
+        history = read_history(directory)
+        cutoff = max(
+            (run.nominal_fire_at for run in history.runs if run.state is not RunState.RUNNING),
+            default=None,
+        )
+        if cutoff is None or cutoff == history.breaker_reset_after:
+            return
+        write_history(directory, history.model_copy(update={"breaker_reset_after": cutoff}))

@@ -244,7 +244,7 @@ async def _read_token_params(request: Request) -> dict[str, str] | None:
         try:
             raw = await request.body()
             parsed = object_of(json.loads, raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             return None
         if not is_object_dict(parsed):
             return None
@@ -359,7 +359,11 @@ class McpAuthService:
             )
             return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
         challenge, method, scope = consumed
-        if method != "S256" or not hmac.compare_digest(_pkce_s256(code_verifier), challenge):
+        if (
+            method != "S256"
+            or not code_verifier.isascii()
+            or not hmac.compare_digest(_pkce_s256(code_verifier), challenge)
+        ):
             _log.warning(
                 "External MCP OAuth exchange rejected (pkce_mismatch) for client %s",
                 client_id or "<missing>",
@@ -599,6 +603,13 @@ class McpAuthService:
                 if state:
                     params["state"] = state
                 return RedirectResponse(_append_query(redirect_uri, params), status_code=302)
+            if len(code_challenge) < 16 or code_challenge_method != "S256":
+                _log.warning(
+                    "External MCP OAuth authorize POST rejected (unsupported pkce) for client %s method=%s",
+                    client.client_id,
+                    code_challenge_method,
+                )
+                raise HTTPException(400, "Only response_type=code with PKCE S256 is supported")
             if not hmac.compare_digest(
                 _sha256_hex(gateway_token.strip()), self.config.gateway_token_digest
             ):

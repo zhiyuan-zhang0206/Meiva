@@ -2,3 +2,4 @@ exports = ["move_hosts.py"]
 
 [uses]
 "test_move.py" = ["move_hosts.py"]
+"test_move_boundaries.py" = ["move_hosts.py"]
