@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import ast
 
-from meizel.api import allowances
-
+from scripts.rules.meizel_adapter import parse_policy
 from scripts.rules.owners import decisions
 from scripts.structure import locality
 
@@ -19,7 +18,7 @@ _POLICY = (
     '[sections.single-owner]\n"*" = "reasons"\nsqlite-connect-owners = "names"\n\n'
     '[single-owner]\nsqlite-connect-owners = ["base/db/sqlite/write.py"]\n'
 )
-_TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
+_TABLE = decisions.decision_table(parse_policy(_POLICY)[0])
 
 
 def test_test_directory_is_exempt_but_a_test_prefixed_governed_file_is_scanned() -> None:

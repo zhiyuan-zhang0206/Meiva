@@ -50,11 +50,15 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(_ROOT))
 
 # meiva:link scripts/docs/scripts.md
-from meizel.api import (  # noqa: E402
-    lint_common,
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    changed_scope,
+    is_repo_test_file,
+    python_files,
+    restrict,
     roles_at,
     select_packages,
     source_tree,
+    split_only,
 )
 
 ROLES = roles_at(_ROOT)
@@ -187,8 +191,8 @@ def stale_repo_helpers(
     tree = source_tree(root)
     pattern = re.compile(r"^\s*(?:async\s+)?def\s+(\w+)\s*[\[(]", re.MULTILINE)
     for directory in dirs:
-        for path in lint_common.python_files(tree, [root / directory]):
-            if "__pycache__" in path.parts or lint_common.is_repo_test_file(path, root):
+        for path in python_files(tree, [root / directory]):
+            if "__pycache__" in path.parts or is_repo_test_file(path, root):
                 continue
             try:
                 text = path.read_text(encoding="utf-8")
@@ -211,11 +215,11 @@ def _scanned_files(
     dirs = SCAN_DIRS if scan_dirs is None else scan_dirs
     tree = source_tree(root)
     return sorted(
-        lint_common.restrict(
+        restrict(
             (
                 p
-                for p in lint_common.python_files(tree, [root / d for d in dirs])
-                if "__pycache__" not in p.parts and not lint_common.is_repo_test_file(p, root)
+                for p in python_files(tree, [root / d for d in dirs])
+                if "__pycache__" not in p.parts and not is_repo_test_file(p, root)
             ),
             scope,
             root,
@@ -249,8 +253,8 @@ def main(
     repo_blocking_helpers: AbstractSet[str] | None = None,
 ) -> int:
     root = _ROOT if repo_root is None else repo_root
-    _, only = lint_common.split_only(argv)
-    scope = lint_common.changed_scope(source_tree(root), only)
+    _, only = split_only(argv)
+    scope = changed_scope(source_tree(root), only)
     stale = stale_repo_helpers(
         repo_root=root,
         definition_dirs=definition_dirs,

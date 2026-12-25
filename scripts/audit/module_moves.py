@@ -37,10 +37,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from meizel.api import lint_common, source_tree, tracked_files
+_REPO = Path(__file__).resolve().parent.parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
 
-from base.host.boundary.options import options
-from scripts.audit.analysis import (
+from base.host.boundary.options import options  # noqa: E402
+from scripts.audit.analysis import (  # noqa: E402
     is_text,
     module_pair,
     old_references,
@@ -48,11 +50,10 @@ from scripts.audit.analysis import (
     referenced_names,
     verdict_line,
 )
-from scripts.audit.analysis.frozen import is_frozen
+from scripts.audit.analysis.frozen import is_frozen  # noqa: E402
+from scripts.rules.meizel_adapter import read_utf8_text, source_tree, tracked_files  # noqa: E402
 
 __all__ = ["main"]
-
-_REPO = Path(__file__).resolve().parent.parent.parent
 
 
 def _is_excluded(name: str) -> bool:
@@ -71,11 +72,7 @@ def _tracked_text(repo_root: Path) -> list[tuple[str, str]]:
         if path.resolve() == Path(__file__).resolve():
             continue
         # Git tracks a symlink's target path, not the target file's content.
-        text = (
-            path.readlink().as_posix()
-            if path.is_symlink()
-            else lint_common.read_utf8_text(tree, path)
-        )
+        text = path.readlink().as_posix() if path.is_symlink() else read_utf8_text(tree, path)
         if not is_text(text):
             continue
         texts.append((name, text))

@@ -7,24 +7,50 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from meizel.api import GitRepo, MeizelError, tracked_files
-
 
 def child_environment(parent: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in parent.items() if not name.startswith("MEIVA_")}
+
+
+def _git_bytes(root: Path, *argv: str) -> bytes:
+    result = subprocess.run(  # noqa: S603 — fixed git argv, no shell
+        ["git", "-C", str(root), *argv], capture_output=True, check=False, timeout=30
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git {argv[0]} failed: {result.stderr.decode(errors='replace').strip()}"
+        )
+    return result.stdout
 
 
 def git(root: Path, *argv: str) -> str:
     return subprocess.check_output(["git", *argv], cwd=root, text=True).strip()  # noqa: S603
 
 
+def _regular_tracked_files(root: Path) -> set[str]:
+    regular: set[str] = set()
+    resolved_root = root.resolve()
+    for raw in _git_bytes(root, "ls-files", "-z").split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode()
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            path.resolve().relative_to(resolved_root)
+        except ValueError:
+            continue
+        regular.add(rel)
+    return regular
+
+
 def index_scan_problem(root: Path) -> str | None:
     try:
-        repo = GitRepo(root)
         algorithm = git(root, "rev-parse", "--show-object-format")
-        dirty = set(repo.run_bytes("diff-files", "--name-only", "-z", "--").split(b"\0"))
-        regular = set(tracked_files(root, regular=True))
-        for record in repo.run_bytes("ls-files", "--stage", "-z").split(b"\0"):
+        dirty = set(_git_bytes(root, "diff-files", "--name-only", "-z", "--").split(b"\0"))
+        regular = _regular_tracked_files(root)
+        for record in _git_bytes(root, "ls-files", "--stage", "-z").split(b"\0"):
             if not record:
                 continue
             header, name = record.split(b"\t", 1)
@@ -41,7 +67,7 @@ def index_scan_problem(root: Path) -> str | None:
                     "which git diff-files reports as clean. Update the file mtime and "
                     "stage the intended edit before retrying."
                 )
-    except (OSError, ValueError, subprocess.SubprocessError, MeizelError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         return f"meizel: could not verify scan input against the Git index: {error}"
     return None
 

@@ -4,8 +4,7 @@ import ast
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from meizel.api import allowances, lint_common
-
+from scripts.rules.contracts import POLICY, is_test_path
 from scripts.rules.state.ambient_state import bundle, scan
 from scripts.rules.state.ambient_state.allowlist import AmbientAllowlist
 from scripts.rules.state.ambient_state.tree import Tree
@@ -129,7 +128,7 @@ class Config:
 def in_scope(rel: str, config: Config) -> bool:
     return (
         rel.split("/", 1)[0] in config.scope
-        and not lint_common.is_test_path(rel)
+        and not is_test_path(rel)
         and not rel.endswith("__main__.py")
         and not any(rx.match(rel) for rx in config.allow.skill_script_patterns)
     )
@@ -194,7 +193,7 @@ def allowlist_errors(
     return errors
 
 
-_LIST_FILE = allowances.POLICY
+_LIST_FILE = POLICY
 # meiva:note
 # Why a closed list may not keep an entry nothing reports: it is the only place the reader learns
 # that a site was let through, so an entry that outlives its site teaches the opposite.

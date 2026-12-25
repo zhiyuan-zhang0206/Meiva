@@ -28,7 +28,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from meizel.api import roles_at, select_packages
+
+from scripts.rules.meizel_adapter import roles_at, select_packages
 
 _REPO = Path(__file__).resolve().parents[2]
 

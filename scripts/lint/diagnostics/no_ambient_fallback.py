@@ -13,11 +13,14 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(_REPO_ROOT))
 
-from meizel.api import (  # noqa: E402
-    lint_common,
+from scripts.rules.contracts import is_test_path  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    changed_scope,
+    python_files,
     roles_at,
     select_packages,
     source_tree,
+    split_only,
 )
 
 ROLES = roles_at(_REPO_ROOT)
@@ -260,7 +263,7 @@ def _function_violations(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[t
 # meiva:note
 # Scan tree for ambient fallback violations, returning [(lineno, message), ...].
 def violations(tree: ast.Module, rel_path: str = "") -> list[tuple[int, str]]:
-    if rel_path and lint_common.is_test_path(rel_path):
+    if rel_path and is_test_path(rel_path):
         return []
     out: list[tuple[int, str]] = []
     for node in ast.walk(tree):
@@ -276,7 +279,7 @@ def check_file(path: Path, repo_root: Path) -> list[tuple[int, str]]:
         rel = path.relative_to(repo_root).as_posix()
     except ValueError:
         rel = path.as_posix()
-    if lint_common.is_test_path(rel):
+    if is_test_path(rel):
         return []
     try:
         text = path.read_text(encoding="utf-8")
@@ -291,11 +294,11 @@ def check_file(path: Path, repo_root: Path) -> list[tuple[int, str]]:
 
 def _resolve_targets(argv: list[str], root: Path) -> list[Path] | None:
     tree = source_tree(root)
-    argv, only = lint_common.split_only(argv)
+    argv, only = split_only(argv)
     if only == []:
         return []
     if only is not None:
-        scope = lint_common.changed_scope(tree, only)
+        scope = changed_scope(tree, only)
         if scope is None:
             return [root / d for d in _SCAN_DIRS]
         return [root / rel for rel in scope if (root / rel).is_file() and rel.endswith(".py")]
@@ -309,7 +312,7 @@ def main(argv: list[str], *, repo_root: Path | None = None) -> int:
     targets = _resolve_targets(argv, root)
     if targets == []:
         return 0
-    files = lint_common.python_files(source_tree(root), targets or [])
+    files = python_files(source_tree(root), targets or [])
     all_violations: list[tuple[str, int, str]] = [
         (
             path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix(),

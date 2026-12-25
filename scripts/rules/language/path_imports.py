@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 
-from meizel.api import allowances, lint_common
+from scripts.rules.contracts import PolicyLike, is_test_path
 
 __all__ = ["SECTION", "Scopes", "Sites", "measure", "site_message"]
 
@@ -19,7 +19,7 @@ class Scopes:
     skills: tuple[str, ...]
 
     @classmethod
-    def of(cls, policy: allowances.Policy) -> Scopes:
+    def of(cls, policy: PolicyLike) -> Scopes:
         return cls(
             tuple(policy.names("path-imports", "scope")),
             tuple(policy.names("path-imports", "skills-scope")),
@@ -304,9 +304,7 @@ def _is_allowed_skill_guard(rel_path: str, call: ast.Call, skills: tuple[str, ..
 
 
 def measure(tree: ast.Module, rel_path: str, scopes: Scopes) -> Sites:
-    if not any(rel_path.startswith(prefix) for prefix in scopes.scope) or lint_common.is_test_path(
-        rel_path
-    ):
+    if not any(rel_path.startswith(prefix) for prefix in scopes.scope) or is_test_path(rel_path):
         return {}
     bindings = _Bindings(tree)
     sites: Sites = {}

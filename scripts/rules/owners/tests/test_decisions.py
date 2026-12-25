@@ -3,8 +3,8 @@ from __future__ import annotations
 import ast
 
 import pytest
-from meizel.api import allowances
 
+from scripts.rules.meizel_adapter import parse_policy
 from scripts.rules.owners import decisions
 
 
@@ -19,7 +19,7 @@ _POLICY = (
     '[sections.single-owner]\n"*" = "reasons"\nsqlite-connect-owners = "names"\n\n'
     '[single-owner]\nsqlite-connect-owners = ["base/db/sqlite/write.py"]\n'
 )
-_TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
+_TABLE = decisions.decision_table(parse_policy(_POLICY)[0])
 
 
 @pytest.mark.parametrize(
@@ -69,7 +69,7 @@ def test_allowlist_entry_is_stale_once_the_module_stops_bypassing() -> None:
 
 def test_only_the_named_modules_send_to_other_hosts() -> None:
     table = decisions.decision_table(
-        allowances.parse(
+        parse_policy(
             '[sections.single-owner]\n"*" = "reasons"\npeer-request-owners = "names"\n\n'
             '[single-owner]\npeer-request-owners = ["fleet/ask.py"]\n'
         )[0]

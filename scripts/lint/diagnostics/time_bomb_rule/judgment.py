@@ -11,8 +11,6 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
-from meizel.api import SourceTree, lint_common
-
 from scripts.lint.diagnostics.time_bomb_rule.index import Index
 from scripts.lint.diagnostics.time_bomb_rule.sources import (
     CLOCK_PARAMS,
@@ -23,6 +21,7 @@ from scripts.lint.diagnostics.time_bomb_rule.sources import (
     is_calendar_literal,
     is_real_now_call,
 )
+from scripts.rules.meizel_adapter import SourceTree, python_files
 
 _TEST_PATTERNS = (
     re.compile(r"(^|/)tests?/"),
@@ -45,7 +44,7 @@ def lint_source(
     errors: list[str] = []
     for path in paths:
         if path.is_dir():
-            for p in lint_common.python_files(tree, [path]):
+            for p in python_files(tree, [path]):
                 rel = _rel_or_abs(index.root, p)
                 if _is_test_path(rel) or (scope is not None and rel not in scope):
                     continue
@@ -108,7 +107,7 @@ def lint_tests(
     errors: list[str] = []
     for path in paths:
         if path.is_dir():
-            for p in lint_common.python_files(tree, [path]):
+            for p in python_files(tree, [path]):
                 rel = _rel_or_abs(index.root, p)
                 if _is_test_path(rel) and (scope is None or rel in scope):
                     errors.extend(lint_test_file(index, p, rel))

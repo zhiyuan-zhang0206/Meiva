@@ -27,29 +27,24 @@ from meiva_meta_harness.host.env.boot_actions import enter_scratch_home  # noqa:
 if __name__ == "__main__":
     enter_scratch_home()
 
-from meizel.api import (  # noqa: E402
-    GitRepo,
-    MeizelError,
-    Sources,
-    Universe,
-    allowances,
+from scripts.lint.diagnostics import no_ambient_fallback  # noqa: E402
+from scripts.rules.contracts import POLICY, is_test_path  # noqa: E402
+from scripts.rules.language import path_imports  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    StructureToolError,
+    TypeScanContext,
+    budget_files,
+    changed_scope,
+    check_budgets,
     framework_dirs,
-    limits,
-    lint_common,
-    load_manifests,
-    load_policy,
-    load_universe,
+    load_policy_allowances,
+    load_type_scan_context,
+    python_files,
     roles_at,
-    scan_tree,
     select_packages,
     source_tree,
-    type_checking_in_scope,
-    type_checking_lines,
-    type_checking_violations,
+    split_only,
 )
-
-from scripts.lint.diagnostics import no_ambient_fallback  # noqa: E402
-from scripts.rules.language import path_imports  # noqa: E402
 from scripts.rules.owners import decisions  # noqa: E402
 from scripts.rules.state import ambient_state  # noqa: E402
 from scripts.rules.state.ambient_state import allowlist as ambient_allowlist  # noqa: E402
@@ -81,7 +76,7 @@ def is_shallow_split_filename(filename: str) -> bool:
 # meiva:note
 # Check whether a non-test file is a mechanical shallow split.
 def check_shallow_split(rel_path: str) -> str | None:
-    if lint_common.is_test_path(rel_path):
+    if is_test_path(rel_path):
         return None
     name = PurePosixPath(rel_path).name
     if is_shallow_split_filename(name):
@@ -108,7 +103,7 @@ def existing_files(repo_root: Path, table: decisions.Table) -> set[str]:
 
 def _scan_file(tree: ast.Module, rel_path: str, table: decisions.Table) -> list[tuple[int, str]]:
     """Return AST violations as [(lineno, message), ...]."""
-    if lint_common.is_test_path(rel_path):
+    if is_test_path(rel_path):
         return []  # tests are outside the AST rules (module docstring)
     out: list[tuple[int, str]] = []
     out.extend(decisions.allowlist_errors(tree, rel_path, _SCAN_DIRS, table))
@@ -136,7 +131,7 @@ def _in_scan_scope(rel_path: str) -> bool:
 
 
 def _iter_py_files(roots: list[Path], repo_root: Path) -> list[Path]:
-    return lint_common.python_files(source_tree(repo_root), roots)
+    return python_files(source_tree(repo_root), roots)
 
 
 def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -152,7 +147,9 @@ def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def _changed_paths(repo_root: Path, base: str) -> frozenset[str]:
     listing = _git(repo_root, "diff", "--name-only", "--no-renames", base)
     if listing.returncode != 0:
-        raise MeizelError(f"cannot list changed paths against {base}: {listing.stderr.strip()}")
+        raise StructureToolError(
+            f"cannot list changed paths against {base}: {listing.stderr.strip()}"
+        )
     return frozenset(line for line in listing.stdout.splitlines() if line)
 
 
@@ -201,63 +198,22 @@ def _collect_locality(
 
 @dataclass(frozen=True)
 class _TypeContext:
-    universe: Universe
-    sources: Sources
-    policy: allowances.Policy
-    allowed: frozenset[str]
-    packages: tuple[str, ...]
-    files: set[Path]
+    context: TypeScanContext
     scopes: path_imports.Scopes
 
     def in_scope(self, path: Path, rel: str) -> bool:
-        return path in self.files and type_checking_in_scope(rel, self.packages)
+        return self.context.in_scope(path, rel)
 
     def errors(self, rel: str, tree: ast.Module) -> list[str]:
-        walrus = any(isinstance(n, ast.NamedExpr) for n in ast.walk(tree))
-        scan = scan_tree(self.universe, rel, tree, self.sources, walrus=walrus, policy=self.policy)
-        errors = [
-            f"{rel}:{line}: {message}"
-            for line, message in type_checking_violations(
-                type_checking_lines(scan), rel, self.allowed, self.packages
-            )
-        ]
-        return errors + decisions.import_errors(scan.facts) + decisions.access_errors(rel, tree)
+        tc_errors, facts = self.context.scan(rel, tree)
+        return tc_errors + decisions.import_errors(facts) + decisions.access_errors(rel, tree)
 
 
 def _load_type_context(argv: list[str], repo_root: Path) -> tuple[_TypeContext | None, list[str]]:
-    universe = load_universe(repo_root)
-    policy, policy_problems = load_policy(universe)
-    manifests, manifest_problems = load_manifests(universe, policy.state_kinds)
-    if manifest_problems or policy_problems:
-        return None, [
-            f"{d.path}:{d.line}: {d.message}" for d in [*manifest_problems, *policy_problems]
-        ]
-    root_manifest = manifests.get("")
-    type_packages = select_packages(
-        root_manifest.roles if root_manifest else {},
-        "application",
-        "standalone",
-        "tooling",
-        "templates",
-        "tests",
-    )
-    roots = (
-        [Path(arg).resolve() for arg in argv]
-        if argv
-        else [repo_root / d for d in type_packages] + [repo_root / "conftest.py"]
-    )
-    return (
-        _TypeContext(
-            universe,
-            Sources(),
-            policy,
-            frozenset(policy.reasons("type-checking", "files")),
-            type_packages,
-            set(_iter_py_files(roots, repo_root)),
-            path_imports.Scopes.of(policy),
-        ),
-        [],
-    )
+    context, problems = load_type_scan_context(argv, repo_root, iter_py_files=_iter_py_files)
+    if context is None:
+        return None, problems
+    return _TypeContext(context=context, scopes=path_imports.Scopes.of(context.policy)), []
 
 
 def _governed(
@@ -279,8 +235,8 @@ def _governed(
 # meiva:note
 # What one run admits: the tracked snapshot plus every file it reads off the working tree. A file
 # written but not yet committed is present here, as it was for the disk probe this replaced.
-def _admitted_files(universe: Universe, repo_root: Path, paths: set[Path]) -> set[str]:
-    admitted = set(universe.files)
+def _admitted_files(context: TypeScanContext, repo_root: Path, paths: set[Path]) -> set[str]:
+    admitted = set(context.universe_files)
     for path in paths:
         if path.is_relative_to(repo_root):
             admitted.add(path.relative_to(repo_root).as_posix())
@@ -300,17 +256,17 @@ def _check_ast_and_quality(
     type_ctx, type_problems = _load_type_context(argv, repo_root)
     if type_ctx is None:
         return type_problems
-    files = limits.budget_files(targets, repo_root, _STRUCTURE_DIRS)
+    files = budget_files(targets, repo_root, _STRUCTURE_DIRS)
     ast_files = _ast_rule_files(argv, repo_root)
     ambient_tree = ambient_state.Tree(
-        _admitted_files(type_ctx.universe, repo_root, files | ast_files | type_ctx.files),
-        type_ctx.universe.repo.load_text,
-        type_ctx.universe.dirs,
+        _admitted_files(type_ctx.context, repo_root, files | ast_files | type_ctx.context.files),
+        type_ctx.context.load_text,
+        type_ctx.context.universe_dirs,
     )
     measurements: dict[str, dict[str, int]] = {kind: {} for kind in quality_budget.QUALITY_SECTIONS}
     sites: dict[str, locality.Sites] = {kind: {} for kind in _MEASURED_SECTIONS}
-    errors = _shallow_split_errors(files | ast_files | type_ctx.files, repo_root)
-    for path in sorted(files | ast_files | type_ctx.files):
+    errors = _shallow_split_errors(files | ast_files | type_ctx.context.files, repo_root)
+    for path in sorted(files | ast_files | type_ctx.context.files):
         try:
             rel = path.relative_to(repo_root).as_posix()
         except ValueError:
@@ -344,12 +300,12 @@ def _check_ast_and_quality(
 
 def _changed_targets(only: list[str] | None, repo_root: Path) -> list[str]:
     """The `--only` changed files as explicit targets; none (the full scan) when the tooling changed."""
-    scope = lint_common.changed_scope(source_tree(repo_root), only)
+    scope = changed_scope(source_tree(repo_root), only)
     return [] if scope is None else [str(repo_root / rel) for rel in sorted(scope)]
 
 
 def _parse_args(argv: list[str], repo_root: Path) -> tuple[list[str], bool]:
-    argv, only = lint_common.split_only(argv)
+    argv, only = split_only(argv)
     targets = [*argv, *_changed_targets(only, repo_root)]
     return targets, only == [] and not targets
 
@@ -401,13 +357,13 @@ def main(
     # lists are a value the rule takes, so `scripts.rules.state.ambient_state` opens nothing and a
     # synthetic root is judged by its own policy.
     try:
-        policy = allowances.load(GitRepo(repo_root))
+        policy = load_policy_allowances(repo_root)
         table = decisions.decision_table(policy)
         ambient_config = ambient_state.Config(
             scope=_AST_DIRS, allow=ambient_allowlist.from_policy(policy)
         )
     except (OSError, UnicodeDecodeError, ValueError) as exc:
-        print(f"{allowances.POLICY}: invalid policy: {exc}", file=sys.stderr)
+        print(f"{POLICY}: invalid policy: {exc}", file=sys.stderr)
         return 1
     try:
         base = _comparison_base(
@@ -417,15 +373,15 @@ def main(
             use_env_base=use_env_base,
         )
         changed = _changed_paths(repo_root, base)
-    except (MeizelError, OSError, subprocess.CalledProcessError, ValueError) as exc:
+    except (StructureToolError, OSError, subprocess.CalledProcessError, ValueError) as exc:
         print(f"cannot establish the comparison commit: {exc}")
         return 1
     errors: list[str] = []
     try:
-        violations, warnings = limits.check(
+        violations, warnings = check_budgets(
             targets, directory_targets, repo_root, _STRUCTURE_DIRS, changed=changed
         )
-    except (MeizelError, OSError, subprocess.CalledProcessError, ValueError) as exc:
+    except (StructureToolError, OSError, subprocess.CalledProcessError, ValueError) as exc:
         print(f"cannot read tracked directory structure: {exc}", file=sys.stderr)
         return 1
     errors.extend(violations)

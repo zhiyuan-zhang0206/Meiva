@@ -20,12 +20,12 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from meizel.api import framework_dirs, lint_common, roles_at, source_tree
 
 from scripts.content_lint import lint_no_tailnet
 from scripts.lint.diagnostics import (
     time_bomb,
 )
+from scripts.rules.meizel_adapter import changed_scope, framework_dirs, roles_at, source_tree
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
@@ -50,24 +50,20 @@ def test_changed_scope(tmp_path: Path) -> None:
         '[lint]\ntooling = ["scripts/content_lint/", "scripts/lint/", "scripts/rules/", "scripts/structure/"]\n'
     )
     tree = source_tree(tmp_path)
-    assert lint_common.changed_scope(tree, None) is None
-    assert lint_common.changed_scope(tree, ["base/a.py"]) == {"base/a.py"}
-    assert lint_common.changed_scope(tree, []) == frozenset()
+    assert changed_scope(tree, None) is None
+    assert changed_scope(tree, ["base/a.py"]) == {"base/a.py"}
+    assert changed_scope(tree, []) == frozenset()
     # Tooling widens; the tooling's own tests do not.
-    assert lint_common.changed_scope(tree, ["base/a.py", "scripts/lint/x.py"]) is None
-    assert lint_common.changed_scope(tree, ["scripts/lint/tests/test_x.py"]) == {
-        "scripts/lint/tests/test_x.py"
-    }
+    assert changed_scope(tree, ["base/a.py", "scripts/lint/x.py"]) is None
+    assert changed_scope(tree, ["scripts/lint/tests/test_x.py"]) == {"scripts/lint/tests/test_x.py"}
     # A lint's own inputs widen too.
-    assert (
-        lint_common.changed_scope(tree, ["base/host/env/c.py"], inputs=("base/host/env/",)) is None
-    )
-    assert lint_common.changed_scope(tree, ["base/host/env/c.py"]) == {"base/host/env/c.py"}
+    assert changed_scope(tree, ["base/host/env/c.py"], inputs=("base/host/env/",)) is None
+    assert changed_scope(tree, ["base/host/env/c.py"]) == {"base/host/env/c.py"}
 
 
 def test_changed_scope_rejects_a_path_that_does_not_exist(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match=r"not found: typo\.py"):
-        lint_common.changed_scope(source_tree(tmp_path), ["typo.py"])
+        changed_scope(source_tree(tmp_path), ["typo.py"])
 
 
 # ── every lint: the same verdict for a changed file, none for an unchanged one ───

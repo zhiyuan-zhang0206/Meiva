@@ -12,10 +12,10 @@ import subprocess
 import sys
 
 import pytest
-from meizel.api import tracked_children
 
 from base.host.proc import run_bounded
 from scripts.lint import code_structure as lcs
+from scripts.rules.meizel_adapter import tracked_children
 
 
 def _git(root: pathlib.Path, *args: str) -> None:

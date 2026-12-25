@@ -11,17 +11,26 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-from meizel.api import (
-    GitRepo,
+# meiva:link scripts/docs/scripts.md
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.rules.meizel_adapter import (  # noqa: E402
     SourceTree,
-    allowances,
-    lint_common,
+    admission,
+    changed_scope,
+    load_policy_allowances,
+    python_files,
+    read_utf8_text,
+    resolve_targets,
     roles_at,
+    scan_roots,
     select_packages,
     source_tree,
+    split_only,
 )
-
-from scripts.rules.owners import clock_lattice
+from scripts.rules.owners import clock_lattice  # noqa: E402
 
 
 # meiva:note
@@ -46,7 +55,7 @@ _TEST_PATTERNS = (
 # The lattice a checkout declares: the policy's two tables, and the `CLOCKS` tables of the family
 # modules it names, read here because the rule may not read.
 def lattice_of(root: Path) -> clock_lattice.Lattice:
-    policy = allowances.load(GitRepo(root))
+    policy = load_policy_allowances(root)
     family = tuple(policy.names("clock-lattice", "family-modules"))
     return clock_lattice.Lattice.of(policy, _texts(source_tree(root), family))
 
@@ -55,7 +64,7 @@ def _texts(tree: SourceTree, relatives: Iterable[str]) -> dict[str, str]:
     return {
         rel: text
         for rel in relatives
-        if (text := lint_common.read_utf8_text(tree, tree.root / rel)) is not None
+        if (text := read_utf8_text(tree, tree.root / rel)) is not None
     }
 
 
@@ -69,7 +78,7 @@ def _rel_path(path: Path, root: Path) -> str:
 # meiva:note
 # One file judged from what is on disk: the name the rule reports, its text, and the lattice.
 def scan_file(path: Path, *, repo_root: Path, lattice: clock_lattice.Lattice) -> list[str]:
-    source = lint_common.read_utf8_text(source_tree(repo_root), path)
+    source = read_utf8_text(source_tree(repo_root), path)
     if source is None:
         return []
     return clock_lattice.scan_source(_rel_path(path, repo_root), source, lattice=lattice)
@@ -81,7 +90,7 @@ def _scan(
     tree = source_tree(root)
     errors: list[str] = []
     for path in paths:
-        for p in lint_common.python_files(tree, [path]):
+        for p in python_files(tree, [path]):
             rel = _rel_path(p, root)
             if any(pattern.search(rel) for pattern in _TEST_PATTERNS):
                 continue
@@ -102,7 +111,7 @@ def stale_entries(root: Path, lattice: clock_lattice.Lattice) -> list[str]:
     return clock_lattice.stale_allowlist_entries(existing, _texts(tree, existing), lattice=lattice)
 
 
-@lint_common.admission.scoped
+@admission.scoped
 def main(
     argv: list[str],
     *,
@@ -113,19 +122,19 @@ def main(
     root = repo_root
     tree = source_tree(root)
     lattice = lattice_of(root) if lattice is None else lattice
-    argv, only = lint_common.split_only(argv)
+    argv, only = split_only(argv)
     if argv:
-        resolved, missing = lint_common.resolve_targets(tree, argv)
+        resolved, missing = resolve_targets(tree, argv)
         if missing:
             print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
             return 1
         paths = [root / entry for entry in resolved if entry.endswith(".py")]
     else:
-        paths = lint_common.scan_roots(tree, scan_dirs)
+        paths = scan_roots(tree, scan_dirs)
     # meiva:note
     # `--only` (the commit hook) judges the changed files under the default scope; the lattice's own
     # family modules are inputs: editing one re-judges every file.
-    scope = lint_common.changed_scope(tree, only, inputs=lattice.family_modules)
+    scope = changed_scope(tree, only, inputs=lattice.family_modules)
     errors = _scan(paths, scope, root=root, lattice=lattice)
     if not argv:
         errors.extend(stale_entries(root, lattice))

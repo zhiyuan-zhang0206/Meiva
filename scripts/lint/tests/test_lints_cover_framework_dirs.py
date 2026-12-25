@@ -7,13 +7,13 @@ import sys
 from pathlib import Path
 
 import pytest
-from meizel.api import framework_dirs, lint_common, roles_at, source_tree
 
 from scripts.lint import async_no_sync_blocking
 from scripts.lint.diagnostics import (
     hermetic_transactions,
     loguru_format,
 )
+from scripts.rules.meizel_adapter import framework_dirs, roles_at, scan_roots, source_tree
 from scripts.rules.owners import clock_lattice_cli
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -40,12 +40,17 @@ _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
 )
 def test_framework_scoped_lints_cover_every_framework_dir(scan_dirs: tuple[str, ...]) -> None:
     assert set(_FRAMEWORK_DIRS) <= set(scan_dirs)
-    lint_common.scan_roots(source_tree(_REPO_ROOT), scan_dirs)
+    scan_roots(source_tree(_REPO_ROOT), scan_dirs)
 
 
 def _checker_checkout(tmp_path: Path) -> Path:
     root = tmp_path / "checkout"
     root.mkdir()
+    shutil.copytree(
+        _REPO_ROOT / "scripts/rules",
+        root / "scripts/rules",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     shutil.copytree(
         _REPO_ROOT / "scripts/structure",
         root / "scripts/structure",

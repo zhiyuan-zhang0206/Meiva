@@ -10,8 +10,7 @@ import ast
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 
-from meizel.api import allowances
-
+from scripts.rules.contracts import POLICY, PolicyLike
 from scripts.rules.owners.runtime_boundaries import access_errors as access_errors
 from scripts.rules.owners.runtime_boundaries import import_errors as import_errors
 
@@ -127,14 +126,14 @@ _DOC = "docs/conventions/python-conventions.md (Rule 5, single decision owners)"
 # The decisions one policy declares: its owners and the exemptions it grants, as values. The policy
 # comes from the caller — the CLI reads it once per run, and an entry that judges another checkout
 # reads that checkout's policy.
-def decision_table(policy: allowances.Policy) -> dict[str, Decision]:
+def decision_table(policy: PolicyLike) -> dict[str, Decision]:
     return {
         **_sqlite_owner_decision(policy),
         **_peer_request_decision(policy),
     }
 
 
-def _sqlite_owner_decision(policy: allowances.Policy) -> dict[str, Decision]:
+def _sqlite_owner_decision(policy: PolicyLike) -> dict[str, Decision]:
     owners = _state_owners(policy, "sqlite-connect-owners")
     if not owners:
         return {}
@@ -149,7 +148,7 @@ def _sqlite_owner_decision(policy: allowances.Policy) -> dict[str, Decision]:
     }
 
 
-def _peer_request_decision(policy: allowances.Policy) -> dict[str, Decision]:
+def _peer_request_decision(policy: PolicyLike) -> dict[str, Decision]:
     owners = _state_owners(policy, "peer-request-owners")
     if not owners:
         return {}
@@ -165,7 +164,7 @@ def _peer_request_decision(policy: allowances.Policy) -> dict[str, Decision]:
     }
 
 
-def _state_owners(policy: allowances.Policy, section: str) -> frozenset[str]:
+def _state_owners(policy: PolicyLike, section: str) -> frozenset[str]:
     if policy.section_shape("single-owner", section) != "names":
         return frozenset()
     return frozenset(policy.names("single-owner", section))
@@ -206,7 +205,7 @@ def allowlist_errors(
     ]
 
 
-_UNLIST = f"remove it from [single-owner.<decision>] in {allowances.POLICY}"
+_UNLIST = f"remove it from [single-owner.<decision>] in {POLICY}"
 _STALE_WHY = "an exemption that outlives its reason is a permission nobody re-checks"
 
 

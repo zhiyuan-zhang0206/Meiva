@@ -9,17 +9,24 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from meizel.api import (
-    MeizelError,
+# meiva:link scripts/docs/scripts.md
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.rules.contracts import is_test_path, object_of  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
     SourceTree,
+    StructureToolError,
+    changed_scope,
     is_mapping,
     is_object_list,
-    lint_common,
-    object_of,
+    pytest_test_hosts,
+    read_utf8_text,
     source_tree,
+    split_only,
 )
-
-from scripts.rules.owners import timing_judgement
+from scripts.rules.owners import timing_judgement  # noqa: E402
 
 BASELINE = Path("meizel.timing_baseline.json")
 
@@ -27,7 +34,7 @@ BASELINE = Path("meizel.timing_baseline.json")
 def _targets(argv: list[str], *, root: Path) -> list[Path]:
     if argv:
         return [Path(argument).resolve() for argument in argv]
-    hosts = lint_common.pytest_test_hosts((root / "pyproject.toml").read_text(encoding="utf-8"))
+    hosts = pytest_test_hosts((root / "pyproject.toml").read_text(encoding="utf-8"))
     return [root / host for host in hosts if (root / host).is_dir()]
 
 
@@ -50,8 +57,8 @@ def _test_files(tree: SourceTree, paths: list[Path], root: Path) -> list[tuple[s
             rel = path.relative_to(root).as_posix()
         except ValueError:
             continue
-        text = lint_common.read_utf8_text(tree, path)
-        if text is not None and lint_common.is_test_path(rel):
+        text = read_utf8_text(tree, path)
+        if text is not None and is_test_path(rel):
             pairs.append((rel, text))
     return pairs
 
@@ -63,7 +70,7 @@ def _test_files(tree: SourceTree, paths: list[Path], root: Path) -> list[tuple[s
 def _text_field(entry: Mapping[str, object], name: str) -> str:
     value = entry.get(name)
     if not isinstance(value, str):
-        raise MeizelError(f"timing baseline entry has no string {name!r}: {value!r}")
+        raise StructureToolError(f"timing baseline entry has no string {name!r}: {value!r}")
     return value
 
 
@@ -75,14 +82,14 @@ def _baseline_entries(path: Path) -> frozenset[tuple[str, str, str]]:
         return frozenset()
     document = object_of(json.loads, path.read_text(encoding="utf-8"))
     if not is_mapping(document):
-        raise MeizelError(f"timing baseline {path} is not an object")
+        raise StructureToolError(f"timing baseline {path} is not an object")
     sites = document.get("sites", ())
     if not is_object_list(sites):
-        raise MeizelError(f"timing baseline {path} has no list of sites")
+        raise StructureToolError(f"timing baseline {path} has no list of sites")
     keys: list[tuple[str, str, str]] = []
     for entry in sites:
         if not is_mapping(entry):
-            raise MeizelError(f"timing baseline {path} has a site that is not an object")
+            raise StructureToolError(f"timing baseline {path} has a site that is not an object")
         keys.append(
             (
                 _text_field(entry, "path"),
@@ -128,7 +135,7 @@ def _judge(
     *,
     hints: bool,
 ) -> int:
-    scope = lint_common.changed_scope(tree, only, inputs=(BASELINE.as_posix(),))
+    scope = changed_scope(tree, only, inputs=(BASELINE.as_posix(),))
     found = timing_judgement.findings(
         files, baseline=_baseline_entries(root / BASELINE), scope=scope
     )
@@ -154,7 +161,7 @@ def main(argv: list[str], *, repo_root: Path) -> int:
     root = repo_root
     tree = source_tree(root)
     arguments, write_baseline, hints = _arguments(argv)
-    arguments, only = lint_common.split_only(arguments)
+    arguments, only = split_only(arguments)
     missing = [argument for argument in arguments if not Path(argument).exists()]
     if missing:
         print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)

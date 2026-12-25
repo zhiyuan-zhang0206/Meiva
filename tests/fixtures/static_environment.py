@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
-from meizel.api import lanes_at
 
 
 class TestEnvironment(StrEnum):
@@ -56,20 +60,70 @@ def _ancestor_dirs(paths: frozenset[str]) -> frozenset[str]:
     return frozenset(dirs)
 
 
+def _object_of[**P](function: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> object:
+    return function(*args, **kwargs)
+
+
+def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_str_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return _is_raw_dict(value) and all(isinstance(k, str) for k in value)
+
+
+def _is_object_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _query_lane(root: Path, lane: TestEnvironment) -> frozenset[str]:
+    result = subprocess.run(  # noqa: S603 — own interpreter invoking installed meizel CLI
+        [
+            sys.executable,
+            "-m",
+            "meizel",
+            "--repo",
+            str(root),
+            "tests",
+            "--lane",
+            lane.value,
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise pytest.UsageError(
+            f"meizel tests --lane {lane.value} failed ({result.returncode}): {detail}"
+        )
+    payload = _object_of(json.loads, result.stdout)
+    if not _is_str_dict(payload):
+        raise pytest.UsageError(f"meizel tests --lane {lane.value} returned a non-object payload")
+    raw_tests = payload.get("tests")
+    if not _is_object_list(raw_tests) or not all(isinstance(item, str) for item in raw_tests):
+        raise pytest.UsageError(
+            f"meizel tests --lane {lane.value} payload is missing a string list 'tests'"
+        )
+    return frozenset(item for item in raw_tests if isinstance(item, str))
+
+
 def _ownership(config: pytest.Config) -> _Ownership:
     cached = config.stash.get(_OWNERSHIP_KEY, None)
     if cached is not None:
         return cached
     raw_root = config.rootpath.absolute()
     root = config.rootpath.resolve()
-    lanes = lanes_at(root)
-    dirs_static = _ancestor_dirs(lanes.static)
-    dirs_native = _ancestor_dirs(lanes.native)
+    static_files = _query_lane(root, TestEnvironment.STATIC)
+    native_files = _query_lane(root, TestEnvironment.NATIVE)
+    dirs_static = _ancestor_dirs(static_files)
+    dirs_native = _ancestor_dirs(native_files)
     built = _Ownership(
         raw_root=raw_root,
         root=root,
-        static_files=lanes.static,
-        native_files=lanes.native,
+        static_files=static_files,
+        native_files=native_files,
         dirs_with_static=dirs_static,
         pure_static_dirs=dirs_static - dirs_native,
     )

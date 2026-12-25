@@ -56,10 +56,13 @@ sys.path.insert(0, str(_REPO_ROOT))
 # What this script reads, once at its own process entry: the checkout's filesystem as a tree, the
 # tracked names it scans, and the shared scan vocabulary that decides which of them to read.
 # meiva:link scripts/docs/scripts.md
-from meizel.api import (  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
     SourceTree,
-    lint_common,
+    changed_scope,
+    read_utf8_text,
+    resolve_targets,
     source_tree,
+    split_only,
     tracked_files,
 )
 
@@ -86,7 +89,7 @@ def _scan_file(tree: SourceTree, rel_path: str) -> list[tuple[int, str, str]]:
     """Return violations [(lineno, literal, line_stripped), ...]."""
     if _is_frozen_path(rel_path):
         return []
-    text = lint_common.read_utf8_text(tree, tree.root / rel_path)
+    text = read_utf8_text(tree, tree.root / rel_path)
     if text is None:
         return []
     violations: list[tuple[int, str, str]] = []
@@ -100,10 +103,10 @@ def _scan_file(tree: SourceTree, rel_path: str) -> list[tuple[int, str, str]]:
 def main(argv: list[str], *, repo_root: Path = _REPO_ROOT) -> int:
     """Scan content under repo_root; standalone invocation uses this checkout."""
     tree = source_tree(repo_root)
-    argv, only = lint_common.split_only(argv)
-    scope = lint_common.changed_scope(tree, only)
+    argv, only = split_only(argv)
+    scope = changed_scope(tree, only)
     if argv:
-        scan, missing = lint_common.resolve_targets(tree, argv)
+        scan, missing = resolve_targets(tree, argv)
         if missing:
             print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
             return 1

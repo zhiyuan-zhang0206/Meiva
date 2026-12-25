@@ -1,1 +1,10 @@
-exports = ["language", "owners", "state"]
+exports = ["contracts.py", "language", "meizel_adapter.py", "owners", "state"]
+
+[purity]
+"contracts.py" = "strict"
+
+[uses]
+"language" = ["contracts.py", "meizel_adapter.py"]
+"meizel_adapter.py" = ["contracts.py"]
+"owners" = ["contracts.py", "meizel_adapter.py"]
+"state" = ["contracts.py", "meizel_adapter.py"]

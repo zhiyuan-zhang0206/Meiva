@@ -4,7 +4,8 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from meizel.api import framework_dirs, roles_at
+
+from scripts.rules.meizel_adapter import framework_dirs, roles_at
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))

@@ -11,8 +11,15 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO_ROOT))
 
-from meizel import is_test_path  # noqa: E402
-from meizel.api import lint_common, source_tree, tracked_files  # noqa: E402
+from scripts.rules.contracts import is_test_path  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    changed_scope,
+    read_utf8_text,
+    resolve_targets,
+    source_tree,
+    split_only,
+    tracked_files,
+)
 
 _HOST_SCHEMAS = "meiva_meta_harness/storage/schemas/"
 _HARNESS_SCHEMA = "meiva_harness/storage/schema.py"
@@ -51,10 +58,10 @@ def _violations(source: str, path: str) -> list[tuple[int, str]]:
 def main(argv: list[str], *, repo_root: Path = _REPO_ROOT) -> int:
     """Check production Python for SQL schema and version statements."""
     tree = source_tree(repo_root)
-    argv, only = lint_common.split_only(argv)
-    scope = lint_common.changed_scope(tree, only)
+    argv, only = split_only(argv)
+    scope = changed_scope(tree, only)
     if argv:
-        paths, missing = lint_common.resolve_targets(tree, argv)
+        paths, missing = resolve_targets(tree, argv)
         if missing:
             print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
             return 1
@@ -68,7 +75,7 @@ def main(argv: list[str], *, repo_root: Path = _REPO_ROOT) -> int:
             continue
         if name == "conftest.py" or name.startswith("test_") or name.endswith("_test.py"):
             continue
-        source = lint_common.read_utf8_text(tree, repo_root / path)
+        source = read_utf8_text(tree, repo_root / path)
         if source is None:
             continue
         for lineno, message in _violations(source, path):

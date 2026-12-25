@@ -74,12 +74,6 @@ _REPO = Path(__file__).resolve().parent.parent.parent
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
-from meizel.api import (  # noqa: E402
-    lint_common,
-    source_tree,
-    tracked_files,
-)
-
 from base.host.boundary.options import options  # noqa: E402
 from scripts.audit.analysis import (  # noqa: E402
     Repo,
@@ -92,6 +86,7 @@ from scripts.audit.analysis import (  # noqa: E402
     resolve,
     scan,
 )
+from scripts.rules.meizel_adapter import read_utf8_text, source_tree, tracked_files  # noqa: E402
 
 __all__ = ["main"]
 
@@ -111,7 +106,7 @@ def load_repo(root: Path) -> Repo:
         path = root / name
         if path.is_symlink():
             continue
-        text = lint_common.read_utf8_text(tree, path)
+        text = read_utf8_text(tree, path)
         if text is not None:
             texts[name] = text
     return index_repo(texts)

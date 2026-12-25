@@ -43,13 +43,9 @@ from meiva_meta_harness.host.env.boot_actions import enter_scratch_home  # noqa:
 if __name__ == "__main__":
     enter_scratch_home()
 
-from meizel.api import (  # noqa: E402
-    lint_common,
-    source_tree,
-)
-
 from base.host.boundary.options import options  # noqa: E402
 from base.host.boundary.untyped import object_of  # noqa: E402
+from scripts.rules.meizel_adapter import changed_scope, source_tree, split_only  # noqa: E402
 
 _PYPROJECT_PATH = _REPO_ROOT / "pyproject.toml"
 _PYRIGHT_PATH = _REPO_ROOT / ".venv/bin/basedpyright"
@@ -682,7 +678,7 @@ def changed_python(only: list[str] | None, *, repo_root: Path | None = None) -> 
     re-checks everything.
     """
     root = _REPO_ROOT if repo_root is None else repo_root
-    scope = lint_common.changed_scope(source_tree(root), only, inputs=("pyproject.toml",))
+    scope = changed_scope(source_tree(root), only, inputs=("pyproject.toml",))
     return None if scope is None else sorted(rel for rel in scope if rel.endswith(".py"))
 
 
@@ -703,7 +699,7 @@ def main(
     root = _REPO_ROOT if repo_root is None else repo_root
     # `--only FILE...` (the commit hook) checks just the changed files, unless the tier
     # configuration they are judged against changed too.
-    arguments, only = lint_common.split_only(list(argv))
+    arguments, only = split_only(list(argv))
     args = options(build_parser().parse_args(arguments), Options)
     if args.all_tier and args.strip is None:
         build_parser().error("--all-tier requires --strip")

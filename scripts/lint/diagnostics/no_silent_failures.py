@@ -72,11 +72,17 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(_REPO_ROOT))
 
 # meiva:link scripts/docs/scripts.md
-from meizel.api import (  # noqa: E402
-    lint_common,
+from scripts.rules.contracts import is_test_path  # noqa: E402
+from scripts.rules.meizel_adapter import (  # noqa: E402
+    changed_scope,
+    python_files,
+    read_utf8_text,
+    resolve_targets,
     roles_at,
+    scan_roots,
     select_packages,
     source_tree,
+    split_only,
 )
 
 ROLES = roles_at(_REPO_ROOT)
@@ -246,35 +252,35 @@ def violations_in_source(src: str, filename: str = "<source>") -> list[tuple[int
 
 def _default_files() -> list[str]:
     tree = source_tree(_REPO_ROOT)
-    roots = lint_common.scan_roots(tree, _SCAN_DIRS)
+    roots = scan_roots(tree, _SCAN_DIRS)
     return sorted(
         rel
-        for path in lint_common.python_files(tree, roots)
+        for path in python_files(tree, roots)
         if not is_test_file(rel := path.relative_to(_REPO_ROOT).as_posix())
     )
 
 
 def is_test_file(rel: str) -> bool:
     name = rel.rsplit("/", 1)[-1]
-    return lint_common.is_test_path(rel) or name.startswith("test_") or name == "conftest.py"
+    return is_test_path(rel) or name.startswith("test_") or name == "conftest.py"
 
 
 def main(argv: list[str]) -> int:
     tree = source_tree(_REPO_ROOT)
-    argv, only = lint_common.split_only(argv)
+    argv, only = split_only(argv)
     if argv:
-        targets, missing = lint_common.resolve_targets(tree, argv)
+        targets, missing = resolve_targets(tree, argv)
         if missing:
             print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
             return 1
         files = [f for f in targets if not is_test_file(f)]
     else:
-        scope = lint_common.changed_scope(tree, only)
+        scope = changed_scope(tree, only)
         files = _default_files() if scope is None else [f for f in _default_files() if f in scope]
 
     total = 0
     for rel in files:
-        text = lint_common.read_utf8_text(tree, _REPO_ROOT / rel) if rel.endswith(".py") else None
+        text = read_utf8_text(tree, _REPO_ROOT / rel) if rel.endswith(".py") else None
         for lineno, message in violations_in_source(text, rel) if text is not None else ():
             total += 1
             print(f"{rel}:{lineno}: {message}")
