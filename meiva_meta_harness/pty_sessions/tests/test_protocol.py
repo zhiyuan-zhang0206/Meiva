@@ -6,10 +6,12 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TypeGuard
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva.support.sessions.pty import client, protocol
 from meiva.support.sessions.pty.client import PtyClientConfig
 from meiva_meta_harness.pty_sessions.tests.client import pty_shells as support
@@ -19,7 +21,19 @@ from meiva_meta_harness.pty_sessions.tests.pty_service import pty_service as pty
 pytestmark = pytest.mark.usefixtures("pty_service")
 
 
-def _raw(payload: bytes) -> dict[str, Any]:
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _accept_socket(server: socket.socket) -> socket.socket:
+    accepted = object_of(server.accept)
+    assert (
+        _is_object_tuple(accepted) and len(accepted) >= 1 and isinstance(accepted[0], socket.socket)
+    )
+    return accepted[0]
+
+
+def _raw(payload: bytes) -> dict[str, object]:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(10)
         conn.connect(str(service_socket()))
@@ -33,7 +47,8 @@ def test_ping_echoes_the_request_id(pty_service: PtyServiceProcess) -> None:
     response = _raw(b'{"id": 4711, "method": "ping"}\n')
     assert response["id"] == 4711
     assert response["ok"] is True
-    assert response["data"]["pid"] == pty_service.pid
+    data = response["data"]
+    assert is_object_dict(data) and data["pid"] == pty_service.pid
 
 
 @pytest.mark.parametrize(
@@ -51,7 +66,8 @@ def test_a_bad_request_is_answered_and_the_service_keeps_serving(
 ) -> None:
     response = _raw(payload)
     assert response["ok"] is False
-    assert needle in response["error"]
+    error = response["error"]
+    assert isinstance(error, str) and needle in error
     assert client.request("ping", socket_path=service_socket())["pid"]
 
 
@@ -81,7 +97,7 @@ def test_the_client_rejects_an_answer_to_another_request(
         fake.listen(1)
 
         def answer_wrongly() -> None:
-            conn, _ = fake.accept()
+            conn = _accept_socket(fake)
             with conn:
                 protocol.read_line(conn)
                 conn.sendall(protocol.encode(protocol.ok("not-the-request-id")))

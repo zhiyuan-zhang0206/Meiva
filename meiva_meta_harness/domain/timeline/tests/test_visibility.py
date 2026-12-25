@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Literal, TypedDict
+
+from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
@@ -43,8 +44,11 @@ class _ParityCase(TypedDict):
     expected_user_facing: bool
 
 
+_PARITY_CASES = TypeAdapter(list[_ParityCase])
+
+
 def test_python_matches_shared_timeline_visibility_fixture() -> None:
-    cases: list[_ParityCase] = json.loads(_FIXTURE.read_text(encoding="utf-8"))
+    cases = _PARITY_CASES.validate_json(_FIXTURE.read_text(encoding="utf-8"))
     assert len(cases) >= 20
     for idx, case in enumerate(cases, start=1):
         item_v4 = TimelineItemV4(

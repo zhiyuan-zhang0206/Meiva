@@ -4,7 +4,7 @@ import os
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Unpack, overload
+from typing import Literal, Unpack, overload
 
 from base.host.proc import CommandRunner, PopenOptions, run_bounded
 from base.host.system.hostport import Host
@@ -41,7 +41,7 @@ class Reply:
 class Call:
     argv: tuple[str, ...]
     timeout: float
-    kwargs: Mapping[str, Any]
+    kwargs: Mapping[str, object]
 
 
 ReplySpec = Reply | BaseException
@@ -79,14 +79,20 @@ def _result(
     capture_output: bool,
     popen_kwargs: Mapping[str, object],
     text: bool | None,
-) -> subprocess.CompletedProcess[Any]:
-    text = bool(text or popen_kwargs.get("encoding"))
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+    text_mode = bool(text or popen_kwargs.get("encoding"))
     out = err = None
     if _is_piped(capture_output, popen_kwargs, "stdout"):
-        out = _shape(reply.stdout, text=text)
+        out = _shape(reply.stdout, text=text_mode)
     if _is_piped(capture_output, popen_kwargs, "stderr"):
-        err = _shape(reply.stderr, text=text)
-    return subprocess.CompletedProcess(list(command), reply.returncode, out, err)
+        err = _shape(reply.stderr, text=text_mode)
+    if text_mode:
+        return subprocess.CompletedProcess[str](
+            list(command), reply.returncode, _as_text(out), _as_text(err)
+        )
+    return subprocess.CompletedProcess[bytes](
+        list(command), reply.returncode, _as_bytes(out), _as_bytes(err)
+    )
 
 
 class FakeCommands:
@@ -122,6 +128,30 @@ class FakeCommands:
         keep_last = route.repeat and len(route.replies) == 1
         return route.replies[0] if keep_last else route.replies.pop(0)
 
+    @overload
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float,
+        capture_output: bool = False,
+        input: bytes | str | None = None,
+        text: Literal[True],
+        **popen_kwargs: Unpack[PopenOptions],
+    ) -> subprocess.CompletedProcess[str]: ...
+
+    @overload
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float,
+        capture_output: bool = False,
+        input: bytes | str | None = None,
+        text: Literal[False] | None = None,
+        **popen_kwargs: Unpack[PopenOptions],
+    ) -> subprocess.CompletedProcess[bytes]: ...
+
     def __call__(
         self,
         argv: Sequence[str],
@@ -131,9 +161,13 @@ class FakeCommands:
         input: bytes | str | None = None,
         text: bool | None = None,
         **popen_kwargs: Unpack[PopenOptions],
-    ) -> subprocess.CompletedProcess[Any]:
+    ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
         command = tuple(argv)
-        kwargs: dict[str, Any] = {"capture_output": capture_output, "input": input, **popen_kwargs}
+        kwargs: dict[str, object] = {
+            "capture_output": capture_output,
+            "input": input,
+            **popen_kwargs,
+        }
         if text is not None:
             kwargs["text"] = text
         self.calls.append(Call(command, timeout, kwargs))
@@ -205,10 +239,10 @@ class _AdaptedRunner:
         err: str | bytes | None = reply.stderr
         if text:
             return subprocess.CompletedProcess[str](
-                reply.args, reply.returncode, _as_text(out), _as_text(err)
+                argv, reply.returncode, _as_text(out), _as_text(err)
             )
         return subprocess.CompletedProcess[bytes](
-            reply.args, reply.returncode, _as_bytes(out), _as_bytes(err)
+            argv, reply.returncode, _as_bytes(out), _as_bytes(err)
         )
 
 

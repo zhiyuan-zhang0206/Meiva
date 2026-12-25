@@ -15,6 +15,8 @@ import sys
 import time
 from pathlib import Path
 
+from base.host.boundary.untyped import object_of
+
 
 def _report(path: Path, *fields: object) -> None:
     tmp = path.with_name(path.name + ".tmp")
@@ -49,7 +51,7 @@ def wait_stubborn_child() -> None:
         [sys.executable, __file__, "ignore_term_sleep", "ready"], stdout=subprocess.PIPE
     )
     assert child.stdout is not None
-    _ = child.stdout.readline()
+    _ = object_of(child.stdout.readline)
     _ = sys.stdout.write(f"{child.pid}\n")
     sys.stdout.flush()
     _ = child.wait()

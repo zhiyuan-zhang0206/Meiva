@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+import socket
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from typing import TypeGuard
 from uuid import UUID
 
 import httpx
@@ -11,6 +13,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.file_media import stream_file
 from meiva_meta_harness.browser_http.server import EmbeddedUvicornServer, stop_browser_server
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
@@ -39,6 +42,16 @@ def _app(error: Exception) -> FastAPI:
     return app
 
 
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _bound_port(sock: socket.socket) -> int:
+    address = object_of(sock.getsockname)
+    assert _is_object_tuple(address) and len(address) >= 2 and isinstance(address[1], int)
+    return address[1]
+
+
 async def _errors(
     error: Exception, http: str, caplog: pytest.LogCaptureFixture
 ) -> list[logging.LogRecord]:
@@ -48,7 +61,7 @@ async def _errors(
     task = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
+    port = _bound_port(server.servers[0].sockets[0])
     async with httpx.AsyncClient(trust_env=False) as client:
         with pytest.raises(httpx.RemoteProtocolError):
             _ = await client.get(f"http://127.0.0.1:{port}/media")

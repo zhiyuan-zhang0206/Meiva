@@ -1,13 +1,16 @@
 import asyncio
+import socket
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from time import monotonic
+from typing import TypeGuard
 from uuid import UUID
 
 import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.file_media import stream_file
 from meiva_meta_harness.browser_http.server import stop_browser_server
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
@@ -62,6 +65,16 @@ class _Served:
         return app
 
 
+def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _bound_port(sock: socket.socket) -> int:
+    address = object_of(sock.getsockname)
+    assert _is_object_tuple(address) and len(address) >= 2 and isinstance(address[1], int)
+    return address[1]
+
+
 @asynccontextmanager
 async def _asked(
     path: str,
@@ -70,7 +83,7 @@ async def _asked(
     task = asyncio.create_task(served.server.serve())
     while not served.server.started:
         await asyncio.sleep(0.01)
-    port = served.server.servers[0].sockets[0].getsockname()[1]
+    port = _bound_port(served.server.servers[0].sockets[0])
     reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=4096)
     writer.write(f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
     try:

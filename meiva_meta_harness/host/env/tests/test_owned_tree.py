@@ -11,6 +11,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from base.host.boundary.untyped import object_of
 from base.host.env.harness.owned_tree import (
     OwnedStop,
     OwnedTree,
@@ -47,7 +48,9 @@ def _launch(
     with leader:
         try:
             assert leader.stdout is not None
-            child = OwnedProcess.capture(psutil.Process(int(leader.stdout.readline())))
+            child_pid = object_of(leader.stdout.readline)
+            assert isinstance(child_pid, str)
+            child = OwnedProcess.capture(psutil.Process(int(child_pid)))
             tree = capture_owned_tree(leader.pid, process_control=SYSTEM_PROCESS_CONTROL)
             assert tree is not None and tree.own_session is own_session
             yield leader, tree, child

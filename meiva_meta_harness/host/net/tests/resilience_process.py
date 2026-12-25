@@ -6,6 +6,9 @@ import subprocess
 import sys
 from typing import Literal
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+
 Case = Literal["transports", "phase", "identity"]
 
 
@@ -24,4 +27,6 @@ def report(case: Case, *, agent_id: int = 0) -> dict[str, object]:
         check=True,
         timeout=20,
     )
-    return json.loads(process.stdout.strip().splitlines()[-1])
+    decoded = object_of(json.loads, process.stdout.strip().splitlines()[-1])
+    assert is_object_dict(decoded)
+    return decoded
