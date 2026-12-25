@@ -1,4 +1,4 @@
-exports = ["label_rules.py", "service.py"]
+exports = ["service.py"]
 
 [uses]
 "service.py" = ["label_rules.py"]
