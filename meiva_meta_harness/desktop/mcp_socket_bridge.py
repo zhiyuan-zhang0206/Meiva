@@ -1,4 +1,7 @@
 # meiva:link meiva_meta_harness/desktop/browser/docs/operations.md
+#
+# Kept strictly stdlib-only (no mcp, pydantic, or base.host.net imports) so every
+# per-agent stdio wrapper stays lightweight in RSS.
 
 from __future__ import annotations
 
@@ -6,22 +9,10 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
-from typing import TypedDict
+from typing import BinaryIO
 
-from pydantic import TypeAdapter
-
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.net.resilience import Policy, aretry, retry_asleep
-
-
-class _WireResponse(TypedDict, total=False):
-    id: object
-    ok: object
-    result: object
-    error: object
-
-
-_RESPONSE = TypeAdapter(_WireResponse)
 
 LINE_LIMIT = 64 * 1024 * 1024
 
@@ -29,6 +20,20 @@ LINE_LIMIT = 64 * 1024 * 1024
 # How long a desktop MCP bridge or route waits for its daemon to answer one call (seconds).
 CONNECT_TIMEOUT_S = 60.0
 _TRANSPORT_ERRNOS = frozenset({32, 54, 61})
+
+_HANDSHAKE_PROTOCOL_VERSIONS = (
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+)
+_LATEST_HANDSHAKE_VERSION = _HANDSHAKE_PROTOCOL_VERSIONS[-1]
+
+_JSONRPC_PARSE_ERROR = -32700
+_JSONRPC_INVALID_REQUEST = -32600
+_JSONRPC_METHOD_NOT_FOUND = -32601
+_JSONRPC_INVALID_PARAMS = -32602
+_JSONRPC_INTERNAL_ERROR = -32603
 
 
 class NotDeliveredError(Exception):
@@ -47,6 +52,17 @@ def is_transport_error(exc: BaseException) -> bool:
     return isinstance(exc, OSError) and getattr(exc, "errno", None) in _TRANSPORT_ERRNOS
 
 
+def _is_object_list_of_dicts(value: object) -> bool:
+    return is_object_list(value) and all(is_object_dict(item) for item in value)
+
+
+def _decode_response_object(line: bytes) -> dict[str, object]:
+    decoded = object_of(json.loads, line)
+    if not is_object_dict(decoded):
+        raise ValueError("expected a JSON object")
+    return decoded
+
+
 async def dial_unix_socket(
     sock: str,
     *,
@@ -54,27 +70,16 @@ async def dial_unix_socket(
     line_limit: int = LINE_LIMIT,
     attempts: int = 10,
     delay: float = 0.5,
-    asleep: Callable[[float], Awaitable[None]] = retry_asleep,
+    asleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    policy = Policy(
-        max_attempts=attempts,
-        backoff=lambda attempt: delay,  # noqa: ARG005 — Backoff keyword name
-        jitter="none",
-        jitter_span=1.0,
-        classify=lambda exc: isinstance(exc, (FileNotFoundError, ConnectionRefusedError)),
-        idempotent=True,
-        respect_retry_after=False,
-        on_final_failure=None,
-    )
-
-    async def once() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        return await asyncio.open_unix_connection(path=sock, limit=line_limit)
-
     last: OSError | None = None
-    try:
-        return await aretry(policy, asleep=asleep)(once)
-    except (FileNotFoundError, ConnectionRefusedError) as exc:
-        last = exc
+    for attempt in range(attempts):
+        try:
+            return await asyncio.open_unix_connection(path=sock, limit=line_limit)
+        except (FileNotFoundError, ConnectionRefusedError) as exc:
+            last = exc
+        if attempt + 1 < attempts:
+            await asleep(delay)
     raise ConnectionError(f"{service_label} not reachable at {sock}: {last}")
 
 
@@ -110,7 +115,7 @@ class SocketLink:
                 line = await self._reader.readline()
                 if not line:
                     raise ConnectionError(f"{self._service_label} closed the connection")
-                resp = _RESPONSE.validate_python(object_of(json.loads, line))
+                resp = _decode_response_object(line)
                 if resp.get("id") != self._id:
                     raise RuntimeError(
                         f"{self._service_label} response id {resp.get('id')} != request {self._id}"
@@ -136,7 +141,7 @@ class ReconnectingLink:
         base_delay: float,
         rejection_message: str | None = None,
         close_on_error: Callable[[Exception], bool],
-        asleep: Callable[[float], Awaitable[None]] = retry_asleep,
+        asleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._connect = connect
         self._link_factory = link_factory
@@ -171,36 +176,166 @@ class ReconnectingLink:
 
     async def request(self, payload: dict[str, object]) -> object:
         async with self._lock:
-            phase = "connect"
-            policy = Policy(
-                max_attempts=self._max_attempts,
-                backoff=lambda attempt: self._base_delay * (1 << attempt),
-                jitter="none",
-                jitter_span=1.0,
-                classify=lambda exc: (
-                    phase == "connect"
-                    or isinstance(exc, NotDeliveredError)
-                    or self._is_retryable_rejection(exc)
-                ),
-                idempotent=True,
-                respect_retry_after=False,
-                on_final_failure=None,
-            )
-
-            async def once() -> object:
-                nonlocal phase
+            for attempt in range(self._max_attempts):
                 if self._link is None:
-                    phase = "connect"
-                    self._link = await self._connect_once()
-                phase = "request"
+                    try:
+                        self._link = await self._connect_once()
+                    except Exception:
+                        if attempt + 1 >= self._max_attempts:
+                            raise
+                        await self._asleep(self._base_delay * (1 << attempt))
+                        continue
                 try:
                     return await self._link.request(payload)
                 except NotDeliveredError:
                     self._drop_link()
-                    raise
+                    if attempt + 1 >= self._max_attempts:
+                        raise
+                    await self._asleep(self._base_delay * (1 << attempt))
                 except Exception as exc:
-                    if self._is_retryable_rejection(exc) or self._close_on_error(exc):
+                    if self._is_retryable_rejection(exc):
+                        self._drop_link()
+                        if attempt + 1 >= self._max_attempts:
+                            raise
+                        await self._asleep(self._base_delay * (1 << attempt))
+                        continue
+                    if self._close_on_error(exc):
                         self._drop_link()
                     raise
+            raise RuntimeError("ReconnectingLink exhausted attempts without raising")
 
-            return await aretry(policy, asleep=self._asleep)(once)
+
+def _jsonrpc_result(req_id: object, result: object) -> dict[str, object]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _jsonrpc_error(req_id: object, code: int, message: str) -> dict[str, object]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _is_valid_id(value: object) -> bool:
+    return value is None or (isinstance(value, (str, int)) and not isinstance(value, bool))
+
+
+def _negotiate_protocol(params: object) -> str:
+    if is_object_dict(params):
+        requested = params.get("protocolVersion")
+        if isinstance(requested, str) and requested in _HANDSHAKE_PROTOCOL_VERSIONS:
+            return requested
+    return _LATEST_HANDSHAKE_VERSION
+
+
+async def _handle_tools_list(
+    req_id: object, *, server_name: str, link: ReconnectingLink
+) -> dict[str, object]:
+    try:
+        tools = await link.request({"method": "list_tools"})
+    except Exception as exc:
+        return _jsonrpc_error(req_id, _JSONRPC_INTERNAL_ERROR, str(exc))
+    if not _is_object_list_of_dicts(tools):
+        return _jsonrpc_error(
+            req_id,
+            _JSONRPC_INTERNAL_ERROR,
+            f"the {server_name} daemon answered list_tools with something other than a list",
+        )
+    return _jsonrpc_result(req_id, {"tools": tools})
+
+
+async def _handle_tools_call(
+    req_id: object, params: object, *, server_name: str, link: ReconnectingLink
+) -> dict[str, object]:
+    if not is_object_dict(params):
+        return _jsonrpc_error(req_id, _JSONRPC_INVALID_PARAMS, "Invalid params: expected object")
+    tool_name = params.get("name")
+    if not isinstance(tool_name, str) or not tool_name:
+        return _jsonrpc_error(req_id, _JSONRPC_INVALID_PARAMS, "Invalid params: missing tool name")
+    raw_args = params.get("arguments")
+    if raw_args is None:
+        args: dict[str, object] = {}
+    elif is_object_dict(raw_args):
+        args = raw_args
+    else:
+        return _jsonrpc_error(
+            req_id, _JSONRPC_INVALID_PARAMS, "Invalid params: arguments must be an object"
+        )
+    try:
+        result = await link.request({"method": "call_tool", "tool": tool_name, "args": args})
+    except Exception as exc:
+        return _jsonrpc_error(req_id, _JSONRPC_INTERNAL_ERROR, str(exc))
+    if not is_object_dict(result):
+        return _jsonrpc_error(
+            req_id,
+            _JSONRPC_INTERNAL_ERROR,
+            f"the {server_name} daemon answered call_tool with something other than an object",
+        )
+    return _jsonrpc_result(req_id, result)
+
+
+async def handle_jsonrpc_line(
+    raw_line: bytes,
+    *,
+    server_name: str,
+    link: ReconnectingLink,
+) -> dict[str, object] | None:
+    """Handle one newline-delimited MCP JSON-RPC message; return None for notifications."""
+    try:
+        parsed = object_of(json.loads, raw_line)
+    except (ValueError, UnicodeDecodeError) as exc:
+        return _jsonrpc_error(None, _JSONRPC_PARSE_ERROR, f"Parse error: {exc}")
+
+    if not is_object_dict(parsed):
+        return _jsonrpc_error(None, _JSONRPC_INVALID_REQUEST, "Invalid Request: expected object")
+    if "id" not in parsed:
+        return None
+    req_id = parsed["id"]
+    if not _is_valid_id(req_id):
+        return _jsonrpc_error(None, _JSONRPC_INVALID_REQUEST, "Invalid Request: bad id")
+    method = parsed.get("method")
+    if not isinstance(method, str):
+        return _jsonrpc_error(req_id, _JSONRPC_INVALID_REQUEST, "Invalid Request: missing method")
+
+    params = parsed.get("params")
+    if method == "initialize":
+        return _jsonrpc_result(
+            req_id,
+            {
+                "protocolVersion": _negotiate_protocol(params),
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": server_name, "version": "1.0.0"},
+            },
+        )
+    if method == "ping":
+        return _jsonrpc_result(req_id, {})
+    if method == "tools/list":
+        return await _handle_tools_list(req_id, server_name=server_name, link=link)
+    if method == "tools/call":
+        return await _handle_tools_call(req_id, params, server_name=server_name, link=link)
+    return _jsonrpc_error(req_id, _JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
+
+
+async def serve_stdio(
+    server_name: str,
+    link: ReconnectingLink,
+    *,
+    stdin: BinaryIO,
+    stdout: BinaryIO,
+) -> None:
+    """Run a thin newline-delimited MCP JSON-RPC stdio server backed by `link`."""
+    try:
+        while True:
+            raw_line = await asyncio.to_thread(stdin.readline)
+            if not raw_line:
+                break
+            if not raw_line.strip():
+                continue
+            reply = await handle_jsonrpc_line(raw_line, server_name=server_name, link=link)
+            if reply is None:
+                continue
+            encoded = (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
+            try:
+                _ = stdout.write(encoded)
+                stdout.flush()
+            except (BrokenPipeError, OSError):
+                break
+    finally:
+        link.close()

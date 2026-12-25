@@ -454,3 +454,163 @@ async def test_closed_before_write_retries_without_sending(side: str) -> None:
     assert connect.await_count == 2
     assert [len(closed.written), len(fresh.written)] == [0, 1]
     assert timers.sleeps == [1.0 if side == "browser" else 0.5]
+
+
+async def _run_stdio(
+    messages: list[str], replies: list[bytes]
+) -> tuple[list[dict[str, Any]], FakeWriter]:
+    import io
+
+    link = ReconnectingSocketLink(
+        socket_path=Path("/unused.sock"), max_retries=0, base_delay=0.0, timeout_reader=lambda: 1.0
+    )
+    writer = FakeWriter()
+    link._connect_once = AsyncMock(  # type: ignore[assignment]
+        return_value=Link(FakeReader(replies), writer, timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
+    )
+    stdin = io.BytesIO(("\n".join(messages) + "\n").encode("utf-8"))
+    stdout = io.BytesIO()
+    await mcp_socket_bridge.serve_stdio("chrome", link, stdin=stdin, stdout=stdout)
+    responses = [json.loads(line) for line in stdout.getvalue().decode("utf-8").splitlines()]
+    return responses, writer
+
+
+async def test_stdio_jsonrpc_handshake_and_notifications() -> None:
+    messages = [
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            }
+        ),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {"protocolVersion": "2099-01-01"},
+            }
+        ),
+        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json.dumps({"jsonrpc": "2.0", "id": 3, "method": "ping"}),
+    ]
+    responses, _ = await _run_stdio(messages, [])
+    assert [r["id"] for r in responses] == [1, 2, 3]
+    assert responses[0]["result"]["protocolVersion"] == "2025-06-18"
+    assert responses[0]["result"]["capabilities"] == {"tools": {"listChanged": False}}
+    assert responses[0]["result"]["serverInfo"] == {"name": "chrome", "version": "1.0.0"}
+    assert responses[1]["result"]["protocolVersion"] == "2025-11-25"
+    assert responses[2] == {"jsonrpc": "2.0", "id": 3, "result": {}}
+
+
+async def test_stdio_jsonrpc_tools_and_error_passthrough() -> None:
+    replies = [
+        _line(
+            {
+                "id": 1,
+                "ok": True,
+                "result": [{"name": "click", "description": "Click", "inputSchema": {}}],
+            }
+        ),
+        _line(
+            {
+                "id": 2,
+                "ok": True,
+                "result": {"content": [{"type": "text", "text": "clicked"}], "isError": False},
+            }
+        ),
+        _line(
+            {
+                "id": 3,
+                "ok": True,
+                "result": {"content": [{"type": "text", "text": "bad arg"}], "isError": True},
+            }
+        ),
+        _line({"id": 4, "ok": False, "error": "chrome daemon refused"}),
+    ]
+    messages = [
+        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "click", "arguments": {"x": 10}},
+            }
+        ),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "click", "arguments": {"x": -1}},
+            }
+        ),
+        json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "boom"}}),
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"arguments": {}}}
+        ),
+        json.dumps({"jsonrpc": "2.0", "id": 9, "method": "unknown/method"}),
+        "{not json",
+        json.dumps([1, 2, 3]),
+    ]
+    responses, writer = await _run_stdio(messages, replies)
+    assert writer.closed
+    expected_tools: list[dict[str, object]] = [
+        {"name": "click", "description": "Click", "inputSchema": {}}
+    ]
+    assert responses[0]["result"] == {"tools": expected_tools}
+    assert responses[1]["result"] == {
+        "content": [{"type": "text", "text": "clicked"}],
+        "isError": False,
+    }
+    assert responses[2]["result"] == {
+        "content": [{"type": "text", "text": "bad arg"}],
+        "isError": True,
+    }
+    assert responses[3]["error"] == {"code": -32603, "message": "chrome daemon refused"}
+    assert [r["error"]["code"] for r in responses[4:]] == [-32602, -32601, -32700, -32600]
+
+    sent = [json.loads(raw) for raw in writer.written]
+    assert (sent[1]["tool"], sent[1]["args"]) == ("click", {"x": 10})
+    assert (sent[3]["tool"], sent[3]["args"]) == ("boom", {})
+
+
+async def test_stdio_reconnects_after_not_delivered_and_handles_disconnect() -> None:
+    import io
+
+    connect_calls = 0
+
+    async def _connect():
+        nonlocal connect_calls
+        connect_calls += 1
+        if connect_calls == 1:
+            dead = FakeWriter()
+            dead.close()
+            return Link(FakeReader([]), dead, timeout_reader=lambda: 1.0)  # type: ignore[arg-type]
+        return _ok_link([{"name": "ping_tool"}])
+
+    link = ReconnectingSocketLink(
+        socket_path=Path("/unused.sock"), max_retries=2, base_delay=0.0, timeout_reader=lambda: 1.0
+    )
+    link._connect_once = _connect  # type: ignore[assignment]
+    stdin = io.BytesIO(
+        (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n").encode()
+    )
+    stdout = io.BytesIO()
+    await mcp_socket_bridge.serve_stdio("chrome", link, stdin=stdin, stdout=stdout)
+    resp = json.loads(stdout.getvalue().decode("utf-8"))
+    assert resp["result"] == {"tools": [{"name": "ping_tool"}]}
+    assert connect_calls == 2
+
+
+@pytest.mark.parametrize("target", ["browser", "computer"])
+def test_wrappers_do_not_import_heavy_third_party_packages(target: str) -> None:
+    import subprocess
+    import sys
+
+    probe = Path(__file__).with_name("wrapper_import_probe.py")
+    out = subprocess.check_output([sys.executable, str(probe), target], text=True)  # noqa: S603
+    assert json.loads(out) == [], f"{target} wrapper imported heavy packages: {out.strip()}"
