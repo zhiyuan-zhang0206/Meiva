@@ -13,9 +13,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import cast
 
 import pytest
+from langchain_core.messages import AIMessage, BaseMessage
 from pydantic import SecretStr
 
 from base.clock import SYSTEM_TIMERS, Timers
@@ -23,7 +24,8 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests import port_lease
 from base.lm.provider_keys import ProviderKeys
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
-from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, ScriptedModels
+from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, Script, ScriptedModels
+from meiva.tests.fixtures.scripted_chat_model import Reply as ScriptedReply
 from meiva.web import plans, runner, wiring
 from meiva.web.deps import ReaderProvider, SearchDeps, SearchProvider
 from meiva.web.policy import WEB_READ_POLICY
@@ -51,6 +53,7 @@ class Reply:
 
 
 type Handler = Callable[[Received], Reply]
+type HarnessReply = ScriptedReply | Callable[[list[BaseMessage]], AIMessage]
 
 
 # meiva:note
@@ -84,7 +87,7 @@ class Loopback:
             def do_POST(self) -> None:
                 self._serve()
 
-            def log_message(self, format: str, *args: Any) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
@@ -149,10 +152,13 @@ class WebHarness:
     fetch_deps: FetchDeps
     timers: Timers = SYSTEM_TIMERS
 
-    def set_brave(self, **changes: Any) -> None:
-        self.search_deps = dataclasses.replace(
-            self.search_deps, brave=dataclasses.replace(self.search_deps.brave, **changes)
-        )
+    def set_brave(self, *, api_key: SecretStr | None = None, endpoint: str | None = None) -> None:
+        brave = self.search_deps.brave
+        if api_key is not None:
+            brave = dataclasses.replace(brave, api_key=api_key)
+        if endpoint is not None:
+            brave = dataclasses.replace(brave, endpoint=endpoint)
+        self.search_deps = dataclasses.replace(self.search_deps, brave=brave)
 
     def set_provider(self, provider: SearchProvider) -> None:
         self.search_deps = dataclasses.replace(self.search_deps, provider=provider)
@@ -160,33 +166,38 @@ class WebHarness:
     def set_reader(self, reader: ReaderProvider) -> None:
         self.fetch_deps = dataclasses.replace(self.fetch_deps, reader=reader)
 
-    def set_deepseek_search(self, **changes: Any) -> None:
-        self.search_deps = dataclasses.replace(
-            self.search_deps,
-            deepseek=dataclasses.replace(self.search_deps.deepseek, **changes),
-        )
+    def set_deepseek_search(self, *, api_key: SecretStr | None = None) -> None:
+        deepseek = self.search_deps.deepseek
+        if api_key is not None:
+            deepseek = dataclasses.replace(deepseek, api_key=api_key)
+        self.search_deps = dataclasses.replace(self.search_deps, deepseek=deepseek)
 
-    def set_deepseek_fetch(self, **changes: Any) -> None:
-        self.fetch_deps = dataclasses.replace(
-            self.fetch_deps,
-            deepseek=dataclasses.replace(self.fetch_deps.deepseek, **changes),
-        )
+    def set_deepseek_fetch(self, *, api_key: SecretStr | None = None) -> None:
+        deepseek = self.fetch_deps.deepseek
+        if api_key is not None:
+            deepseek = dataclasses.replace(deepseek, api_key=api_key)
+        self.fetch_deps = dataclasses.replace(self.fetch_deps, deepseek=deepseek)
 
-    def set_jina(self, **changes: Any) -> None:
-        self.fetch_deps = dataclasses.replace(
-            self.fetch_deps, jina=dataclasses.replace(self.fetch_deps.jina, **changes)
-        )
+    def set_jina(self, *, api_key: SecretStr | None = None, reader_base: str | None = None) -> None:
+        jina = self.fetch_deps.jina
+        if api_key is not None:
+            jina = dataclasses.replace(jina, api_key=api_key)
+        if reader_base is not None:
+            jina = dataclasses.replace(jina, reader_base=reader_base)
+        self.fetch_deps = dataclasses.replace(self.fetch_deps, jina=jina)
 
-    def set_model(self, **changes: Any) -> None:
-        self.fetch_deps = dataclasses.replace(
-            self.fetch_deps,
-            fetch_model=dataclasses.replace(self.fetch_deps.fetch_model, **changes),
-        )
+    def set_model(self, *, catalog: ModelCatalog | None = None) -> None:
+        fetch_model = self.fetch_deps.fetch_model
+        if catalog is not None:
+            fetch_model = dataclasses.replace(fetch_model, catalog=catalog)
+        self.fetch_deps = dataclasses.replace(self.fetch_deps, fetch_model=fetch_model)
 
     # meiva:note
     # Script the answer model the fetch deps name.
-    def script(self, *replies: Any):
-        return self.scripted_models.script(self.fetch_deps.fetch_model.model, *replies)
+    def script(self, *replies: HarnessReply) -> Script:
+        return self.scripted_models.script(
+            self.fetch_deps.fetch_model.model, *cast("tuple[ScriptedReply, ...]", replies)
+        )
 
     def search(
         self,

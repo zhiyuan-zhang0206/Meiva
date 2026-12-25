@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
 import pytest
 from pydantic import SecretStr
@@ -20,12 +19,12 @@ from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import loopbac
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import web_harness as web_harness
 
 
-def _payload(results: list[dict[str, Any]]) -> bytes:
+def _payload(results: list[dict[str, object]]) -> bytes:
     return json.dumps({"results": results}).encode()
 
 
-def _item(**overrides: Any) -> dict[str, Any]:
-    base = {
+def _item(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
         "rerank_score": 2.3,
         "title": "deepseek title",
         "url": "https://example.com/result",
@@ -38,14 +37,14 @@ def _item(**overrides: Any) -> dict[str, Any]:
     return {**base, **overrides}
 
 
-def _use_deepseek_search(harness: WebHarness, **changes: Any) -> None:
+def _use_deepseek_search(harness: WebHarness) -> None:
     harness.set_provider(SearchProvider.DEEPSEEK)
-    harness.set_deepseek_search(api_key=SecretStr("ds-key"), **changes)
+    harness.set_deepseek_search(api_key=SecretStr("ds-key"))
 
 
-def _use_deepseek_fetch(harness: WebHarness, **changes: Any) -> None:
+def _use_deepseek_fetch(harness: WebHarness) -> None:
     harness.set_reader(ReaderProvider.DEEPSEEK)
-    harness.set_deepseek_fetch(api_key=SecretStr("ds-key"), **changes)
+    harness.set_deepseek_fetch(api_key=SecretStr("ds-key"))
 
 
 def test_search_posts_the_query_with_the_deepseek_key(web_harness: WebHarness) -> None:

@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness import FileSessionRegistry, SessionRecord
 
 HARNESS = "claude_code"
@@ -125,7 +127,8 @@ def test_a_record_still_carrying_retired_fields_is_refused(
     registry = FileSessionRegistry(root)
     registry.save(record(6201))
     path = registry.path(6201, HARNESS)
-    document = json.loads(path.read_text())
+    document = object_of(json.loads, path.read_text())
+    assert is_object_dict(document)
     document["background"] = [{"kind": "cron", "description": "ping", "until": None}]
     document["context_digests"] = {"meiva_memory.shared": "abc"}
     path.write_text(json.dumps(document))

@@ -21,7 +21,12 @@ def _tree(entry: BuiltinSchedule) -> ast.Module:
     return ast.parse((_SCHEDULES / entry.script).read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("entry", _BUILTINS, ids=lambda entry: entry.name)
+def _entry_name(entry: object) -> str:
+    assert isinstance(entry, BuiltinSchedule)
+    return entry.name
+
+
+@pytest.mark.parametrize("entry", _BUILTINS, ids=_entry_name)
 def test_no_template_hardcodes_an_iana_timezone(entry: BuiltinSchedule) -> None:
     literals = [
         node.value

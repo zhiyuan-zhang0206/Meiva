@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any, cast
+from typing import Literal, cast
 from uuid import UUID
 
 import pytest
@@ -45,13 +45,11 @@ class TestAgentsEntries:
     def test_spawn_requires_non_empty_valid_label(
         self, host_requests: list[HostSDKRequest]
     ) -> None:
-        kwargs = {"label": "   "}
-        exc = ValueError
-        with pytest.raises(exc):
-            cast("Any", agents.spawn)(
+        with pytest.raises(ValueError):
+            _ = agents.spawn(
                 prompt="goal",
                 config_overlay={"llm_model": "deepseek-flash"},
-                **kwargs,
+                label="   ",
             )
         assert host_requests == []
 
@@ -75,5 +73,10 @@ class TestAgentsEntries:
         self, host_requests: list[HostSDKRequest]
     ) -> None:
         with pytest.raises(ValueError, match="delivery must be steer or queue"):
-            agents.send_message(7, "hi", operation_key="op-bad", delivery=cast(Any, "later"))
+            agents.send_message(
+                7,
+                "hi",
+                operation_key="op-bad",
+                delivery=cast("Literal['steer', 'queue']", "later"),
+            )
         assert host_requests == []

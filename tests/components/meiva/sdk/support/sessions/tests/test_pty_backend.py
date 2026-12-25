@@ -64,7 +64,8 @@ def _wedged_service() -> Generator[None]:
     def accept_and_drop() -> None:
         while True:
             try:
-                conn, _ = listener.accept()
+                accepted: tuple[socket.socket, object] = listener.accept()
+                conn = accepted[0]
             except OSError:
                 return
             conn.close()

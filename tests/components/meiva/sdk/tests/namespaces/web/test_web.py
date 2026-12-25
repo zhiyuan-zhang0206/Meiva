@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage
@@ -42,9 +42,9 @@ def test_fetch_effort_invalid_raises_before_any_request(web_harness: WebHarness)
     with pytest.raises(ValueError, match="effort"):
         web_harness.fetch([("https://example.com", "summarize")], effort="ultra")
     with pytest.raises(TypeError, match="effort"):
-        web_harness.fetch([("https://example.com", "summarize")], effort=cast(Any, 3))
+        web_harness.fetch([("https://example.com", "summarize")], effort=cast("str", 3))
     with pytest.raises(TypeError, match="effort"):
-        web_harness.fetch([("https://example.com", "summarize")], effort=cast(Any, None))
+        web_harness.fetch([("https://example.com", "summarize")], effort=cast("str", None))
     assert web_harness.loopback.received == []
 
 
@@ -108,8 +108,15 @@ def test_fetch_unknown_model_error_preserves_identity_without_retry(
 
 
 def _echo(messages: list[BaseMessage]) -> str:
-    blocks: list[Any] = [block for message in messages for block in message.content]
-    return " | ".join(block["text"] for block in blocks)
+    texts: list[str] = []
+    for message in messages:
+        assert isinstance(message.content, list)
+        for block in message.content:
+            assert isinstance(block, dict)
+            text = block.get("text")
+            assert isinstance(text, str)
+            texts.append(text)
+    return " | ".join(texts)
 
 
 def test_fetch_batch_returns_results_in_input_order(web_harness: WebHarness) -> None:

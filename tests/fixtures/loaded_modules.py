@@ -12,17 +12,17 @@
 from __future__ import annotations
 
 import sys
-from typing import Any
+from types import ModuleType
 
 from base.log import logger
 
 
-def loaded_module(module_name: str) -> Any | None:
+def loaded_module(module_name: str) -> ModuleType | None:
     module = sys.modules.get(module_name)
     if module is None:
         return None
-    spec = getattr(module, "__spec__", None)
-    if spec is not None and getattr(spec, "_initializing", False):
+    spec: object = getattr(module, "__spec__", None)
+    if spec is not None and bool(getattr(spec, "_initializing", False)):
         logger.debug("{} is still importing; skipping read", module_name)
         return None
     return module

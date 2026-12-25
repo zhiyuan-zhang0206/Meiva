@@ -11,6 +11,8 @@ from uuid import UUID
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.native_process.tests.host_pipe import live_host_control
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -36,7 +38,9 @@ def run_probe(scenario: str, home: Path, *extra: str) -> dict[str, object]:
             check=False,
         )
     assert child.returncode == 0, child.stderr
-    return json.loads(child.stdout.splitlines()[-1])
+    parsed = object_of(json.loads, child.stdout.splitlines()[-1])
+    assert is_object_dict(parsed)
+    return parsed
 
 
 def test_import_and_embedded_dispatch_preserve_caller_logging(tmp_path: Path) -> None:

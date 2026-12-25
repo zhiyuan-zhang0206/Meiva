@@ -8,13 +8,19 @@ import pytest
 
 def plugin_registrations_present() -> bool:
     installation = sys.modules.get("meiva.sdk_surface.installation")
-    return installation is not None and installation.installed() is not None
+    if installation is None:
+        return False
+    installed: object = getattr(installation, "installed", None)
+    return callable(installed) and installed() is not None
 
 
 def drop_plugin_registrations() -> None:
     install = sys.modules.get("meiva.sdk_surface.install")
-    if install is not None:
-        install.uninstall()
+    if install is None:
+        return
+    uninstall: object = getattr(install, "uninstall", None)
+    if callable(uninstall):
+        _ = uninstall()
 
 
 @pytest.fixture(autouse=True)

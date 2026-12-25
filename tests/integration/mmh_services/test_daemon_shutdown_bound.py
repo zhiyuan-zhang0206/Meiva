@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import os
 import signal
 import subprocess
@@ -39,8 +40,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
-from typing import IO, Any, cast
+from typing import IO, Protocol, cast
 
 import pytest
 
@@ -99,23 +99,29 @@ def _mark(name: str) -> None:
         fh.write(f"{name}\n")
 
 
-def _daemon_module(slug: str) -> ModuleType:
+class _DaemonModule(Protocol):
+    __name__: str
+    run: Callable[..., object]
+    main: Callable[[], object]
+
+
+def _daemon_module(slug: str) -> _DaemonModule:
     """The daemon module of one case; every branch is a static import."""
     if slug == "memory_indexer":
         from meiva_meta_harness.derived.memory_indexer import daemon as memory_indexer
 
-        return memory_indexer
+        return cast("_DaemonModule", memory_indexer)
     if slug == "memory_search":
         from meiva_meta_harness.derived.memory_search import daemon as memory_search
 
-        return memory_search
+        return cast("_DaemonModule", memory_search)
     raise ValueError(f"unknown daemon case {slug!r}")
 
 
 def _run_child() -> None:
     """Child entry: production ``main()`` with a wedge-shaped ``run()``."""
     case = _CASES[os.environ[_CASE_ENV]]
-    module: Any = _daemon_module(os.environ[_CASE_ENV])
+    module = _daemon_module(os.environ[_CASE_ENV])
     assert module.__name__ == case.module
 
     async def wedge_run(*_args: object, **_kwargs: object) -> None:
@@ -148,7 +154,7 @@ def _run_child() -> None:
             _mark("cleanup-ran")
 
     module.run = wedge_run  # the signal path must still reach this task's cleanup
-    module.main()
+    _ = module.main()
 
 
 @dataclass
@@ -279,7 +285,10 @@ def test_sigterm_during_health_detach_reaches_cleanup(tmp_path: Path, slug: str)
             if line.startswith("health-port:")
         )
         child.terminated_at = time.monotonic()
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as health:
+        with cast(
+            "http.client.HTTPResponse",
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5),
+        ) as health:
             assert health.status == 200
         child.wait_bounded_exit(what=f"{slug} closing a health connection")
         assert child.proc.returncode == 0, child.log_tail()

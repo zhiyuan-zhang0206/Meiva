@@ -1,11 +1,11 @@
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TypedDict
+from typing import TypedDict, cast
 
 import httpx
 import pytest
@@ -14,6 +14,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.messages.reply_intent import REPLY_INVISIBLE_RESEND, REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.host.status import LiveHostUsage
+from base.host.boundary.untyped import object_sequence
 from meiva.support.host_sdk import HostSDKClient, HostSDKError
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -403,6 +404,17 @@ def _assert_usage_after_restart(one: LiveHostUsage, two: LiveHostUsage) -> None:
     assert two.recording_since == one.recording_since
 
 
+def _parse_receipts(rows: Sequence[object]) -> dict[int, dict[str, object]]:
+    parsed: dict[int, dict[str, object]] = {}
+    for raw_row in rows:
+        assert isinstance(raw_row, tuple)
+        row = cast("tuple[object, ...]", raw_row)
+        inbox_id, result_json = row[0], row[1]
+        assert isinstance(inbox_id, int) and isinstance(result_json, (str, bytes, bytearray))
+        parsed[inbox_id] = _RECEIPT.validate_json(result_json)
+    return parsed
+
+
 async def test_node_gateway_cold_boot_resume_and_replay(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -468,9 +480,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
             "ORDER BY i.inbox_id"
         ).fetchall()
     assert first_turn["inbox_id"] is not None and second_turn["inbox_id"] is not None
-    parsed: dict[int, dict[str, object]] = {
-        int(inbox_id): _RECEIPT.validate_json(result_json) for inbox_id, result_json in rows
-    }
+    parsed = _parse_receipts(object_sequence(rows))
     first_result = parsed[first_turn["inbox_id"]]
     second_result = parsed[second_turn["inbox_id"]]
     session = str(first_result["session_id"])

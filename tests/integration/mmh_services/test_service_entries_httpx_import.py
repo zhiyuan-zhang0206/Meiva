@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # Process profile and whether the entry loads HTTPX during import.
@@ -41,6 +44,7 @@ def test_service_entry_httpx_import_policy(entry: str, tmp_path: Path) -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    report = json.loads(proc.stdout.strip().splitlines()[-1])
+    report = object_of(json.loads, proc.stdout.strip().splitlines()[-1])
+    assert is_object_dict(report)
 
     assert report["httpx_loaded"] is loads_httpx, f"Unexpected HTTPX import for {entry}"

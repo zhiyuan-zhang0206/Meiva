@@ -51,8 +51,8 @@ def test_intercept_restores_uvicorn_propagation_after_default_config(
     install_stdlib_intercept()
     logging.getLogger("uvicorn.error").error("Uvicorn error after default config")
     assert any(
-        r["level"].name == "ERROR" and "Uvicorn error after default config" in r["message"]
-        for r in loguru_records
+        "Uvicorn error after default config" in message
+        for message in loguru_records.messages("ERROR")
     )
 
 
@@ -74,8 +74,8 @@ def test_intercept_resets_uvicorn_error_level_after_default_config(
     assert logging.getLogger("uvicorn.error").getEffectiveLevel() <= logging.INFO
     logging.getLogger("uvicorn.error").error("Uvicorn error after critical config")
     assert any(
-        r["level"].name == "ERROR" and "Uvicorn error after critical config" in r["message"]
-        for r in loguru_records
+        "Uvicorn error after critical config" in message
+        for message in loguru_records.messages("ERROR")
     )
 
 

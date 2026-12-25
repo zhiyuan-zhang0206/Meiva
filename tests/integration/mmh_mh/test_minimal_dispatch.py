@@ -1,14 +1,16 @@
 import hashlib
 import importlib.util
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 from uuid import UUID
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import setting_values as setting_values
 from base.paths.tests.homes import unit_home as unit_home
 from meiva.support.host_sdk import (
@@ -34,15 +36,43 @@ TASKS = [{"id": "one", "prompt": "Analyze input one"}, {"id": "two", "prompt": "
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
 
-def _load() -> Any:
+class _Prepared(Protocol):
+    task_id: str
+    path: Path
+
+
+class _Plan(Protocol):
+    results: dict[str, dict[str, object]]
+    pending: dict[str, object]
+    prepared: list[_Prepared]
+
+
+class _DispatchModule(Protocol):
+    def fingerprint(self, prompt: str) -> str: ...
+    def plan_dispatch(
+        self,
+        handoff: Path,
+        tasks: list[dict[str, str]],
+        state: Mapping[str, object],
+        texts: dict[str, str | None],
+    ) -> _Plan: ...
+    def run(self, handoff: Path, tasks: list[dict[str, str]]) -> dict[str, object]: ...
+
+
+def _load() -> _DispatchModule:
     spec = importlib.util.spec_from_file_location("minimal_dispatch_example", REFERENCE)
     assert spec is not None and spec.loader is not None
-    module: Any = importlib.util.module_from_spec(spec)
+    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    return cast("_DispatchModule", module)
 
 
 dispatch = _load()
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    assert is_object_dict(value), f"expected JSON object, got {value!r}"
+    return value
 
 
 def _child(number: int) -> UUID:
@@ -81,8 +111,8 @@ def _spawned(host: _Host) -> list[str]:
     return [spawn.prompt or "" for spawn in host.spawns]
 
 
-def write_result(root: Path, task: dict[str, str], **overrides: Any) -> None:
-    value = {
+def write_result(root: Path, task: dict[str, str], **overrides: object) -> None:
+    value: dict[str, object] = {
         "task_id": task["id"],
         "input_hash": hashlib.sha256(task["prompt"].encode()).hexdigest(),
         "result": {"evidence": "verified"},
@@ -100,6 +130,7 @@ def test_reentry_preserves_known_peers_and_completed_results(host: _Host, tmp_pa
         write_result(tmp_path, task)
     before = (tmp_path / "one.json").read_bytes()
     done = dispatch.run(tmp_path, TASKS)
+    assert is_object_dict(done["results"])
     assert set(done["results"]) == {"one", "two"}
     assert done["pending"] == {}
     assert len(_spawned(host)) == 2
@@ -107,26 +138,26 @@ def test_reentry_preserves_known_peers_and_completed_results(host: _Host, tmp_pa
 
 
 def test_each_peer_is_told_where_and_how_to_deliver(host: _Host, tmp_path: Path) -> None:
-    dispatch.run(tmp_path, TASKS)
+    _ = dispatch.run(tmp_path, TASKS)
 
     prompts = _spawned(host)
     assert [prompt.split("\n")[0] for prompt in prompts] == [t["prompt"] for t in TASKS]
     assert f"Write your result atomically to {tmp_path / 'one.json'}" in prompts[0]
-    state = json.loads((tmp_path / "dispatch.json").read_text())
-    assert [state[t["id"]]["phase"] for t in TASKS] == ["assigned", "assigned"]
+    state = _as_dict(object_of(json.loads, (tmp_path / "dispatch.json").read_text()))
+    assert [_as_dict(state[t["id"]])["phase"] for t in TASKS] == ["assigned", "assigned"]
 
 
 def test_spawn_failure_persists_ambiguity_and_stops_batch(host: _Host, tmp_path: Path) -> None:
     host.refuse_from = 1
 
     with pytest.raises(HostSDKError):
-        dispatch.run(tmp_path, TASKS)
-    state = json.loads((tmp_path / "dispatch.json").read_text())
-    assert state["one"]["agent_id"] == str(_child(101))
-    assert state["two"]["phase"] == "dispatching"
+        _ = dispatch.run(tmp_path, TASKS)
+    state = _as_dict(object_of(json.loads, (tmp_path / "dispatch.json").read_text()))
+    assert _as_dict(state["one"])["agent_id"] == str(_child(101))
+    assert _as_dict(state["two"])["phase"] == "dispatching"
     reached = len(host.spawns)
     with pytest.raises(RuntimeError, match="ambiguous dispatch"):
-        dispatch.run(tmp_path, TASKS)
+        _ = dispatch.run(tmp_path, TASKS)
     assert len(host.spawns) == reached
 
 
@@ -136,10 +167,10 @@ def test_crash_after_acceptance_does_not_spawn_again(host: _Host, tmp_path: Path
     host.before_answer = (tmp_path / "dispatch.tmp").mkdir
 
     with pytest.raises(OSError):
-        dispatch.run(tmp_path, TASKS)
+        _ = dispatch.run(tmp_path, TASKS)
     host.before_answer = None
     with pytest.raises(RuntimeError, match="ambiguous dispatch"):
-        dispatch.run(tmp_path, TASKS)
+        _ = dispatch.run(tmp_path, TASKS)
     assert len(_spawned(host)) == 1
 
 
@@ -147,19 +178,19 @@ def test_crash_after_acceptance_does_not_spawn_again(host: _Host, tmp_path: Path
     "overrides", [{"input_hash": "old-input"}, {"task_id": "other"}, {"result": "partial"}]
 )
 def test_invalid_result_stops_before_any_spawn(
-    host: _Host, tmp_path: Path, overrides: dict[str, Any]
+    host: _Host, tmp_path: Path, overrides: dict[str, object]
 ) -> None:
     write_result(tmp_path, TASKS[1], **overrides)
     with pytest.raises(ValueError, match="invalid or stale"):
-        dispatch.run(tmp_path, TASKS)
+        _ = dispatch.run(tmp_path, TASKS)
     assert host.spawns == []
 
 
 def test_changed_task_cannot_adopt_old_receipt(host: _Host, tmp_path: Path) -> None:
-    dispatch.run(tmp_path, TASKS)
+    _ = dispatch.run(tmp_path, TASKS)
     changed = [{"id": "one", "prompt": "Different source input"}, TASKS[1]]
     with pytest.raises(ValueError, match="changed"):
-        dispatch.run(tmp_path, changed)
+        _ = dispatch.run(tmp_path, changed)
     assert len(_spawned(host)) == 2
 
 
@@ -172,7 +203,7 @@ def test_unknown_phase_fails_before_dispatch(host: _Host, tmp_path: Path) -> Non
     }
     (tmp_path / "dispatch.json").write_text(json.dumps(state))
     with pytest.raises(ValueError, match="unknown dispatch phase"):
-        dispatch.run(tmp_path, TASKS)
+        _ = dispatch.run(tmp_path, TASKS)
     assert host.spawns == []
 
 
@@ -187,20 +218,20 @@ def test_a_malformed_batch_is_refused_before_anything_is_read_or_created(
         [{"id": "blank", "prompt": "  "}],
     ):
         with pytest.raises(ValueError):
-            dispatch.run(handoff, tasks)
+            _ = dispatch.run(handoff, tasks)
     assert not handoff.exists()
     assert host.spawns == []
 
 
-def _plan(state: dict[str, Any], texts: dict[str, str | None]) -> Any:
+def _plan(state: Mapping[str, object], texts: dict[str, str | None]) -> _Plan:
     return dispatch.plan_dispatch(Path("run"), TASKS, state, texts)
 
 
-def _receipt(task: dict[str, str], phase: str, **fields: Any) -> dict[str, Any]:
+def _receipt(task: dict[str, str], phase: str, **fields: object) -> dict[str, object]:
     return {"input_hash": dispatch.fingerprint(task["prompt"]), "phase": phase, **fields}
 
 
-def _envelope(task: dict[str, str], result: Any = None) -> str:
+def _envelope(task: dict[str, str], result: object = None) -> str:
     return json.dumps(
         {
             "task_id": task["id"],

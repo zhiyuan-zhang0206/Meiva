@@ -13,6 +13,7 @@ import psutil
 import pytest
 
 from base.clock import SYSTEM_TIMERS
+from base.host.boundary.untyped import object_of
 from base.host.env.processes import PtyStop, pty_stop_plan
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
@@ -180,7 +181,7 @@ def test_known_group_force_kill_covers_inheriting_child(
     import sys
     from pathlib import Path
 
-    process = subprocess.Popen(
+    process: subprocess.Popen[bytes] = subprocess.Popen(
         [
             sys.executable,
             "tests/components/meiva/sdk/support/sessions/pty/tests/closure_group_child.py",
@@ -192,7 +193,9 @@ def test_known_group_force_kill_covers_inheriting_child(
     leaders.append(process)
     assert process.stdout is not None
     assert select.select([process.stdout], [], [], 10)[0], "job did not become ready"
-    child_pid = int(process.stdout.readline())
+    child_line = object_of(process.stdout.readline)
+    assert isinstance(child_line, bytes)
+    child_pid = int(child_line)
     child = OwnedProcess.capture(psutil.Process(child_pid))
     shell = OwnedProcess.capture(psutil.Process(process.pid))
     control = FakeProcessControl(forward_to=SYSTEM_PROCESS_CONTROL)

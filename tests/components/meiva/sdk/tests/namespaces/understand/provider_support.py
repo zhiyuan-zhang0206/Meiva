@@ -8,10 +8,9 @@ from __future__ import annotations
 
 import base64
 import dataclasses
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 from langchain_core.messages import BaseMessage
@@ -29,7 +28,8 @@ from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 from meiva_harness.sdk.targets import TargetFailure
 from meiva_harness.sdk.understand import answer, wiring
-from meiva_harness.sdk.understand.answer import OutputSite, UnderstandDeps
+from meiva_harness.sdk.understand.answer import OutputSite, RetryPolicy, UnderstandDeps
+from meiva_harness.sdk.understand.routing import UnderstandModels
 
 __all__ = [
     "UnderstandHarness",
@@ -44,14 +44,14 @@ ANSWER = "fake answer"
 
 # meiva:note
 # The block an image reaches a model in: a standard `image_url` data URI, whatever the provider.
-def image_block(data: bytes, mime: str = "image/png") -> dict[str, Any]:
+def image_block(data: bytes, mime: str = "image/png") -> dict[str, object]:
     encoded = base64.b64encode(data).decode("ascii")
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}}
 
 
 def run_understand(
     deps: UnderstandDeps,
-    targets: list[dict[str, Any]],
+    targets: Sequence[Mapping[str, object]],
     effort: str | ReasoningEffort | None = None,
     max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
 ) -> list[str | TargetFailure]:
@@ -71,7 +71,10 @@ class UnderstandHarness:
         self._bind_models()
 
     def _bind_models(self) -> None:
-        for model in dict.fromkeys(dataclasses.astuple(self.deps.models)):
+        models = self.deps.models
+        for model in dict.fromkeys(
+            (models.text, models.image, models.pdf, models.audio, models.video)
+        ):
             if model not in self._scripts:
                 self._scripts[model] = self.scripted_models.script(model, ANSWER)
             self.scripted_models.bind(model, self._scripts[model])
@@ -98,8 +101,24 @@ class UnderstandHarness:
 
     # meiva:note
     # Change fields of the deps; a model named for the first time gets its own script.
-    def configure(self, **changes: Any) -> None:
-        self.deps = dataclasses.replace(self.deps, **changes)
+    def configure(
+        self,
+        *,
+        base_dir: Path | None = None,
+        retry: RetryPolicy | None = None,
+        models: UnderstandModels | None = None,
+        output: OutputSite | None = None,
+    ) -> None:
+        deps = self.deps
+        if base_dir is not None:
+            deps = dataclasses.replace(deps, base_dir=base_dir)
+        if retry is not None:
+            deps = dataclasses.replace(deps, retry=retry)
+        if models is not None:
+            deps = dataclasses.replace(deps, models=models)
+        if output is not None:
+            deps = dataclasses.replace(deps, output=output)
+        self.deps = deps
         self._bind_models()
 
     # meiva:note
@@ -118,7 +137,7 @@ class UnderstandHarness:
 
     def understand(
         self,
-        targets: list[dict[str, Any]],
+        targets: Sequence[Mapping[str, object]],
         effort: str | ReasoningEffort | None = None,
         max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
     ) -> list[str | TargetFailure]:
@@ -127,7 +146,7 @@ class UnderstandHarness:
     # meiva:note
     # The content blocks of the single HumanMessage of the script's latest request.
     @staticmethod
-    def content_of(script: Script) -> list[Any]:
+    def content_of(script: Script) -> Sequence[object]:
         [message] = script.requests[-1]
         assert isinstance(message, BaseMessage)
         content = message.content
