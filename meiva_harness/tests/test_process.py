@@ -903,7 +903,7 @@ async def test_a_journal_that_cannot_be_opened_does_not_cost_the_turn(
 
     batch = _read_records(spec, key)
     assert [turn.input_keys for turn in batch.turns] == [(key,)]
-    errors = [record["message"] for record in loguru_records if record["level"].name == "ERROR"]
+    errors = loguru_records.messages("ERROR")
     assert any("call journal cannot be opened" in message for message in errors)
 
 

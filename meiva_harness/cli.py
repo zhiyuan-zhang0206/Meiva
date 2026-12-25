@@ -90,14 +90,26 @@ def _one_shot(command: str) -> int:
     return 0
 
 
+class _SessionArgs(argparse.Namespace):
+    spec: Path
+
+
+class _CommandArgs(argparse.Namespace):
+    records: bool
+    fork: bool
+    models: bool
+    sdk_model: bool
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     parser = _parser()
     if arguments[:1] == ["session"]:
         session = argparse.ArgumentParser(prog="meiva-harness session")
         _ = session.add_argument("--spec", type=Path, required=True)
-        return _run_session(session, session.parse_args(arguments[1:]).spec)
-    args = parser.parse_args(arguments)
+        session_args = session.parse_args(arguments[1:], namespace=_SessionArgs())
+        return _run_session(session, session_args.spec)
+    args = parser.parse_args(arguments, namespace=_CommandArgs())
     commands = (
         ("records", args.records),
         ("fork", args.fork),
