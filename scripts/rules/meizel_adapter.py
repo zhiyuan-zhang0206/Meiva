@@ -2,8 +2,8 @@
 
 Dispatches policy, budget, and Python facts commands directly to the prebuilt `meizel-rs` binary
 when available (falling back cleanly to `python -m meizel`), and re-exports the cohesive helpers
-from `meizel_payloads.py`, `source_tree.py`, and `untracked_scan.py` so external callers keep one
-import door — see `scripts/docs/meizel-adapter.md`.
+from `meizel_payloads.py` and `source_tree.py` so external callers keep one import door — see
+`scripts/docs/meizel-adapter.md`.
 """
 
 from __future__ import annotations
@@ -55,11 +55,6 @@ from scripts.rules.source_tree import (
     source_tree,
     split_only,
     tracked_files,
-)
-from scripts.rules.untracked_scan import (
-    type_checking_in_scope,
-    untracked_import_facts,
-    untracked_tc_errors,
 )
 
 __all__ = [
@@ -223,19 +218,26 @@ def check_budgets(
     return report.violations, report.warnings
 
 
+def _type_checking_in_scope(rel_path: str, packages: tuple[str, ...]) -> bool:
+    """Whether `rel_path` is governed by the `if TYPE_CHECKING:` ban."""
+    return rel_path == "conftest.py" or (
+        rel_path.endswith(".py")
+        and not rel_path.rsplit("/", 1)[-1].startswith("test_")
+        and rel_path.split("/", 1)[0] in packages
+    )
+
+
 @dataclass(frozen=True)
 class TypeScanContext:
-    """Adapter around `meizel facts --lang python --json` for `TYPE_CHECKING` and import facts."""
+    """Adapter around `meizel facts --lang python --include-untracked --json`."""
 
     _repo_root: Path
     policy: PolicyLike
     universe_files: frozenset[str]
     universe_dirs: frozenset[str]
-    _admitted_files: frozenset[str]
     _scanned_files: frozenset[str]
     _facts_by_src: Mapping[str, tuple[ImportFact, ...]]
     _tc_errors_by_path: Mapping[str, tuple[str, ...]]
-    _allowed: frozenset[str]
     _packages: tuple[str, ...]
     files: set[Path]
 
@@ -243,16 +245,13 @@ class TypeScanContext:
         return read_utf8_text(source_tree(self._repo_root), self._repo_root / rel)
 
     def in_scope(self, path: Path, rel: str) -> bool:
-        return path in self.files and type_checking_in_scope(rel, self._packages)
+        return path in self.files and _type_checking_in_scope(rel, self._packages)
 
     def scan(self, rel: str, tree: ast.Module) -> tuple[list[str], list[ImportFact]]:
-        if rel in self._scanned_files:
-            return list(self._tc_errors_by_path.get(rel, ())), list(self._facts_by_src.get(rel, ()))
-        # Untracked working-tree `.py` fallback: `meizel facts` indexes git-tracked paths only.
-        return (
-            untracked_tc_errors(rel, tree, self._allowed, self._packages),
-            untracked_import_facts(rel, tree, self._admitted_files),
-        )
+        del tree
+        if rel not in self._scanned_files:
+            raise StructureToolError(f"meizel facts did not scan {rel}")
+        return list(self._tc_errors_by_path.get(rel, ())), list(self._facts_by_src.get(rel, ()))
 
 
 def _facts_targets(
@@ -288,16 +287,18 @@ def load_type_scan_context(
     iter_py_files: Callable[[list[Path], Path], list[Path]],
     policy: PolicyLike | None = None,
 ) -> tuple[TypeScanContext | None, list[str]]:
-    """Load `meizel facts --lang python --json` and tracked universe metadata for one checkout."""
-    universe_files = frozenset(tracked_files(repo_root, regular=True))
+    """Load `meizel facts --lang python --include-untracked --json` and checkout metadata."""
+    universe_files = frozenset(tracked_files(repo_root, include_untracked=True, regular=True))
     universe_dirs = _ancestor_dirs(universe_files)
     targets = _facts_targets(argv, repo_root, universe_files, universe_dirs) if argv else []
-    result = run_meizel(repo_root, "facts", "--lang", "python", "--json", *targets)
+    result = run_meizel(
+        repo_root, "facts", "--lang", "python", "--include-untracked", "--json", *targets
+    )
     if result.returncode == 2:
         return None, [line for line in _cli_error(result, "meizel facts").splitlines() if line]
     if result.returncode != 0:
         raise StructureToolError(_cli_error(result, "meizel facts"))
-    scanned, type_packages, allowed, facts_by_src, tc_by_path = parse_facts(
+    scanned, type_packages, _allowed, facts_by_src, tc_by_path = parse_facts(
         decode_json_object(result.stdout, "meizel facts")
     )
     roots = (
@@ -306,20 +307,15 @@ def load_type_scan_context(
         else [repo_root / d for d in type_packages] + [repo_root / "conftest.py"]
     )
     files = set(iter_py_files(roots, repo_root))
-    admitted = universe_files | {
-        p.relative_to(repo_root).as_posix() for p in files if p.is_relative_to(repo_root)
-    }
     return (
         TypeScanContext(
             _repo_root=repo_root,
             policy=policy if policy is not None else load_policy_allowances(repo_root),
             universe_files=universe_files,
             universe_dirs=universe_dirs,
-            _admitted_files=admitted,
             _scanned_files=scanned,
             _facts_by_src=facts_by_src,
             _tc_errors_by_path=tc_by_path,
-            _allowed=allowed,
             _packages=type_packages,
             files=files,
         ),
