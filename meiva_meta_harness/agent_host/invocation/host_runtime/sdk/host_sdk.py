@@ -63,6 +63,7 @@ from ..interactions.sdk_contracts import (
     ScheduleProcess,
     UnverifiedCallerError,
 )
+from ..provider_settings import CatalogueUnreadError
 
 _REQUEST_TIMEOUT = 3.0
 _log = logging.getLogger(__name__)
@@ -76,7 +77,7 @@ _UNAUTHORIZED_ERRORS = (
 _UNAVAILABLE_ERRORS = (NotCurrentHostError, Error, LookupError, OSError, RuntimeError)
 
 
-def _refusal(exc: Exception) -> HostSDKRefusal | None:
+def sdk_refusal(exc: Exception) -> HostSDKRefusal | None:
     """The refusal a failed request answers with; None for a defect of the host itself."""
     match exc:
         case ShellNotFoundError():
@@ -95,6 +96,8 @@ def _refusal(exc: Exception) -> HostSDKRefusal | None:
             return HostSDKRefusal(reason="unavailable")
         case EmptyMessageError():
             return HostSDKRefusal(reason="invalid_request", detail=str(exc))
+        case CatalogueUnreadError():
+            return HostSDKRefusal(reason="unavailable")
         case ValueError():
             return HostSDKRefusal(reason="invalid_request")
         case _:
@@ -301,7 +304,7 @@ class HostSDKServer:
         try:
             result = await self._serve(peer, request)
         except Exception as exc:
-            refusal = _refusal(exc)
+            refusal = sdk_refusal(exc)
             if refusal is None:
                 raise
             result = refusal.model_copy(update={"detail": str(exc) or type(exc).__name__})
@@ -347,6 +350,6 @@ class HostSDKServer:
                 return HostSDKRefusal(reason="invalid_request")
             return await self._route_request(peer, line)
         except Exception as exc:
-            if (refusal := _refusal(exc)) is None:
+            if (refusal := sdk_refusal(exc)) is None:
                 raise
             return refusal

@@ -17,7 +17,7 @@ from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 from ..birth import ManagedBirthService
 from ..capabilities.user.contracts import JSONAnswer, user_json
-from ..provider_settings import CREATION_DISABLED, HarnessRestartCatalogue
+from ..provider_settings import CREATION_DISABLED, CatalogueUnreadError, HarnessRestartCatalogue
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +110,8 @@ class HostCreateAgentService:
         except PeerHTTPStatusError as exc:
             status = exc.status if exc.status in {400, 409, 422, 503} else 503
             return user_json(status, {"error": exc.reason or str(exc)})
+        except CatalogueUnreadError as exc:
+            return user_json(503, {"error": str(exc)})
         except ValueError as exc:
             return user_json(400, {"error": str(exc)})
         except (OSError, RuntimeError) as exc:
