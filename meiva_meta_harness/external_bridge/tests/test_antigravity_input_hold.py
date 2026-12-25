@@ -1,4 +1,5 @@
 import json
+import tracemalloc
 from pathlib import Path
 
 import httpx
@@ -7,8 +8,16 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.external_bridge.wire import BridgePayload, BridgeProjection
 from base.lm.harness.antigravity.rpc import AntigravityServer
-from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
+from meiva_meta_harness.external_bridge.core.antigravity_record import (
+    AntigravityRecord,
+    DescendantTranscriptTracker,
+    KnownInputs,
+)
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
+from meiva_meta_harness.external_bridge.core.inline_media import (
+    MAX_SOURCE_IMAGE_BYTES,
+    read_media_file,
+)
 from meiva_meta_harness.external_bridge.tests.antigravity_fixture import (
     INPUT_ROW_KEYS,
     input_row,
@@ -175,3 +184,73 @@ async def test_session_observe_tracks_started_planner_step_index_with_offset() -
         fail_summaries = True
         assert await session.observe() == ("unavailable", None)
         assert session.last_planner_step_index is None
+
+
+def test_read_media_file_streams_without_16mib_buffer_and_enforces_limit(tmp_path: Path) -> None:
+    image = tmp_path / "multi_chunk.bin"
+    payload = b"x" * (200 * 1024)
+    _ = image.write_bytes(payload)
+
+    tracemalloc.start()
+    loaded = read_media_file(image, media_root=tmp_path)
+    _cur, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert loaded == payload
+    assert peak < 1024 * 1024
+
+    oversized = tmp_path / "oversized.bin"
+    with oversized.open("wb") as handle:
+        _ = handle.truncate(MAX_SOURCE_IMAGE_BYTES + 1)
+    assert read_media_file(oversized, media_root=tmp_path) is None
+
+    empty = tmp_path / "empty.bin"
+    _ = empty.write_bytes(b"")
+    assert read_media_file(empty, media_root=tmp_path) is None
+
+
+def test_antigravity_record_and_descendant_tracker_stream_giant_line_bounded(
+    tmp_path: Path,
+) -> None:
+    record_path = tmp_path / "transcript_full.jsonl"
+    giant = "G" * (5 * 1024 * 1024)
+    rows: list[dict[str, object]] = [
+        input_row(0, "start", created_at="2026-12-21T18:00:00Z"),
+        planner_row(1, "ok", created_at="2026-12-21T18:00:01Z"),
+        {
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T18:00:02Z",
+            "content": giant,
+            "tool_calls": [],
+        },
+        *[
+            planner_row(3 + idx, "m" * 2048, created_at="2026-12-21T18:00:03Z")
+            for idx in range(2500)
+        ],
+    ]
+    write_rows(record_path, *rows)
+    bound = record_path.stat().st_size
+    assert bound > 10 * 1024 * 1024
+
+    tracemalloc.start()
+    rec = AntigravityRecord(record_path, "cascade-giant")
+    seen_payloads = 0
+    while not rec.at_end:
+        seen_payloads += len(rec.read(inputs=KnownInputs(through=bound)))
+    rec_cur, rec_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert seen_payloads == 2503
+    assert rec_cur < 2 * 1024 * 1024
+    assert rec_peak < 24 * 1024 * 1024
+
+    tracemalloc.start()
+    tracker = DescendantTranscriptTracker()
+    assert tracker.probe("child-giant", record_path, now=1.0) == (False, False, ())
+    tr_cur, tr_peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert tr_cur < 512 * 1024
+    assert tr_peak < 24 * 1024 * 1024

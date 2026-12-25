@@ -1,20 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import threading
 from bisect import bisect_left
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from io import BufferedReader
-from os import fstat
 from pathlib import Path
 from threading import Event
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.acp import (
     Evidence,
     PlannerRowCodec,
@@ -43,13 +38,9 @@ from base.lm.harness.antigravity.transcript.input_store import (
 from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
 from base.lm.harness.antigravity.transcript.text import legacy_marker_digest
 from base.lm.harness.session import home_in
-from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix, scrub
+from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
 
 PrefixReader = Callable[[str, Path | None, Event], RecordPrefix | None]
-
-_SCAN_CHUNK_BYTES = 64 * 1024
-_STREAM_CHUNK_BYTES = 256 * 1024
-_LARGE_LINE_RESET_BYTES = 1024 * 1024
 
 _GENERIC_KEYS = ("type", "status", "source", "step_index")
 _USER_INPUT_KEYS = ("type", "status", "source", "step_index")
@@ -143,77 +134,6 @@ def agy_home(home: Path | None, environ: Mapping[str, str] | None) -> Path:
     return home if home is not None else home_in(environ or {})
 
 
-def _complete_end(handle: BufferedReader, size: int) -> int:
-    position = size
-    while position > 0:
-        low = max(0, position - _SCAN_CHUNK_BYTES)
-        _ = handle.seek(low)
-        data = handle.read(position - low)
-        cut = data.rfind(b"\n")
-        if cut >= 0:
-            return low + cut + 1
-        position = low
-    return 0
-
-
-def _decode_row(line: bytes | bytearray) -> dict[str, object] | None:
-    if not line.strip():
-        return None
-    try:
-        text = line.decode("utf-8")
-        raw = object_of(json.loads, text)
-    except (UnicodeDecodeError, RecursionError, ValueError):
-        return None
-    if not is_object_dict(raw):
-        return None
-    _ = scrub(raw)
-    return raw
-
-
-def _iter_file_lines(
-    handle: BufferedReader,
-    start: int,
-    end: int,
-    prefix: RecordPrefix | None,
-    prefix_state: list[tuple[bytes, int]],
-) -> Iterator[tuple[int, int, bytes | bytearray]]:
-    _ = handle.seek(start)
-    pending = bytearray()
-    chunk_base = start
-    line_start = start
-    prefix_hasher = hashlib.sha256() if prefix is not None and start == 0 else None
-    prefix_fed = 0
-    remaining = end - start
-    while remaining > 0:
-        chunk = handle.read(min(_STREAM_CHUNK_BYTES, remaining))
-        if not chunk:
-            break
-        remaining -= len(chunk)
-        if prefix_hasher is not None and prefix is not None and prefix_fed < prefix.end:
-            take = min(len(chunk), prefix.end - prefix_fed)
-            prefix_hasher.update(memoryview(chunk)[:take])
-            prefix_fed += take
-        cursor = 0
-        while (newline := chunk.find(b"\n", cursor)) >= 0:
-            piece = chunk[cursor : newline + 1]
-            line_end = chunk_base + newline + 1
-            if pending:
-                pending.extend(piece)
-                yield line_start, line_end, pending
-                if len(pending) >= _LARGE_LINE_RESET_BYTES:
-                    pending = bytearray()
-                else:
-                    pending.clear()
-            else:
-                yield line_start, line_end, piece
-            cursor = newline + 1
-            line_start = line_end
-        if cursor < len(chunk):
-            pending.extend(chunk[cursor:])
-        chunk_base += len(chunk)
-    prefix_state.append((prefix_hasher.digest() if prefix_hasher is not None else b"", prefix_fed))
-
-
 def _generic_body_prefix(content: str) -> str:
     pos = 0
     while True:
@@ -226,14 +146,18 @@ def _generic_body_prefix(content: str) -> str:
         pos = end + 1
 
 
-def _keep_generic_content(row: dict[str, object]) -> bool:
+def _keep_generic_content(row: Mapping[str, object]) -> bool:
     content = row.get("content")
     if not isinstance(content, str):
         return False
     status = row.get("status")
     source = row.get("source")
     if status == "RUNNING":
-        return source == "MODEL" and PlannerRowCodec.launched_command(row) is not None
+        return (
+            source == "MODEL"
+            and PlannerRowCodec.launched_command(row if is_object_dict(row) else dict(row))
+            is not None
+        )
     head = _generic_body_prefix(content)
     if (
         status == "DONE"
@@ -244,7 +168,7 @@ def _keep_generic_content(row: dict[str, object]) -> bool:
     return head.lower().startswith(_BACKGROUND_TASK_PREFIX)
 
 
-def _keep_system_content(row: dict[str, object]) -> bool:
+def _keep_system_content(row: Mapping[str, object]) -> bool:
     if row.get("status") not in ("DONE", None):
         return False
     content = row.get("content")
@@ -256,18 +180,18 @@ def _keep_system_content(row: dict[str, object]) -> bool:
         return True
 
 
-def _project_keys(row: dict[str, object], keys: tuple[str, ...]) -> dict[str, object]:
+def _project_keys(row: Mapping[str, object], keys: tuple[str, ...]) -> dict[str, object]:
     return {key: row[key] for key in keys if key in row}
 
 
-def _compact_generic(row: dict[str, object]) -> dict[str, object]:
+def _compact_generic(row: Mapping[str, object]) -> dict[str, object]:
     out = _project_keys(row, _GENERIC_KEYS)
     if _keep_generic_content(row):
         out["content"] = row["content"]
     return out
 
 
-def _compact_user_input(row: dict[str, object]) -> dict[str, object]:
+def _compact_user_input(row: Mapping[str, object]) -> dict[str, object]:
     out = _project_keys(row, _USER_INPUT_KEYS)
     media = row.get("media")
     if is_object_list(media) and media:
@@ -278,14 +202,14 @@ def _compact_user_input(row: dict[str, object]) -> dict[str, object]:
     return out
 
 
-def _compact_system_message(row: dict[str, object]) -> dict[str, object]:
+def _compact_system_message(row: Mapping[str, object]) -> dict[str, object]:
     out = _project_keys(row, _SYSTEM_KEYS)
     if _keep_system_content(row):
         out["content"] = row["content"]
     return out
 
 
-def _compact_row(row: dict[str, object]) -> dict[str, object]:
+def _compact_row(row: Mapping[str, object]) -> dict[str, object]:
     """Keep only fields read by TranscriptSnapshot consumers; strip any spoofed ROW_KEY."""
     row_type = row.get("type")
     if row_type == "GENERIC":
@@ -300,7 +224,7 @@ def _compact_row(row: dict[str, object]) -> dict[str, object]:
         return _project_keys(row, _ERROR_KEYS)
     if ROW_KEY in row:
         return {k: v for k, v in row.items() if k != ROW_KEY}
-    return row
+    return row if is_object_dict(row) else dict(row)
 
 
 def _prune_user_entries(
@@ -325,105 +249,57 @@ def _stream_rows_after(
     proofs: dict[int, RowProof] = {}
     tail: _TailSentinel | None = None
 
-    prefix_state: list[tuple[bytes, int]] = []
-    with path.open("rb") as handle:
-        stat = fstat(handle.fileno())
-        file_id = (stat.st_dev, stat.st_ino)
-        end = max(start, _complete_end(handle, stat.st_size))
-        for offset, line_end, line in _iter_file_lines(handle, start, end, prefix, prefix_state):
-            raw = _decode_row(line)
-            if raw is None:
-                continue
-            digest = hashlib.sha256(line).digest()
-            tail = _TailSentinel(offset, line_end, digest)
-            sig = answer_signature(raw)
-            if sig is not None:
-                user_entries.append((offset, sig))
-            if (bound_offsets is not None and offset in bound_offsets) or (
-                sig is not None and sig[0] in unbound_digests
-            ):
-                proofs[offset] = RowProof(input_row_digest(raw), sig)
-            rows.append(_compact_row(raw))
-            offsets.append(offset)
-    prefix_digest, prefix_fed = prefix_state[0] if prefix_state else (b"", 0)
+    def on_row(record: FileRow) -> None:
+        offset = record.offset
+        raw = record.row
+        sig = answer_signature(raw)
+        if sig is not None:
+            user_entries.append((offset, sig))
+        if (bound_offsets is not None and offset in bound_offsets) or (
+            sig is not None and sig[0] in unbound_digests
+        ):
+            proofs[offset] = RowProof(input_row_digest(raw), sig)
+        rows.append(_compact_row(raw))
+        offsets.append(offset)
 
+    meta = RecordFile(path).stream_rows_after(
+        start, on_row=on_row, prefix=prefix, hash_last_row=True
+    )
+    tail = (
+        _TailSentinel(meta.last_row_span[0], meta.last_row_span[1], meta.last_row_sha256)
+        if meta.last_row_span is not None
+        else None
+    )
     if offsets:
         _prune_user_entries(user_entries, offsets[-1])
-    matches_prefix = (
-        prefix is not None
-        and start == 0
-        and prefix.end <= end
-        and prefix_fed == prefix.end
-        and prefix_digest == prefix.sha256
-    )
     return _StreamResult(
-        rows, offsets, tail, user_entries, proofs, _StreamMeta(file_id, end, matches_prefix)
+        rows,
+        offsets,
+        tail,
+        user_entries,
+        proofs,
+        _StreamMeta(meta.file_id, meta.end, meta.matches_prefix),
     )
 
 
 def _tail_matches(path: Path, sentinel: _TailSentinel) -> bool:
     try:
-        with path.open("rb") as handle:
-            stat = fstat(handle.fileno())
-            if (
-                sentinel.end > stat.st_size
-                or sentinel.offset < 0
-                or sentinel.end <= sentinel.offset
-            ):
-                return False
-            if sentinel.offset > 0:
-                _ = handle.seek(sentinel.offset - 1)
-                if handle.read(1) != b"\n":
-                    return False
-            _ = handle.seek(sentinel.offset)
-            hasher = hashlib.sha256()
-            remaining = sentinel.end - sentinel.offset
-            while remaining > 0:
-                chunk = handle.read(min(_SCAN_CHUNK_BYTES, remaining))
-                if not chunk:
-                    return False
-                hasher.update(chunk)
-                remaining -= len(chunk)
-            return hasher.digest() == sentinel.sha256
+        return RecordFile(path).span_matches_sha256(sentinel.offset, sentinel.end, sentinel.sha256)
     except OSError:
         return False
-
-
-def _read_row_at(path: Path, offset: int) -> dict[str, object] | None:
-    if offset < 0:
-        return None
-    try:
-        with path.open("rb") as handle:
-            size = fstat(handle.fileno()).st_size
-            if offset >= size:
-                return None
-            if offset > 0:
-                _ = handle.seek(offset - 1)
-                if handle.read(1) != b"\n":
-                    return None
-            _ = handle.seek(offset)
-            buf = bytearray()
-            while True:
-                chunk = handle.read(_SCAN_CHUNK_BYTES)
-                if not chunk:
-                    return None
-                newline = chunk.find(b"\n")
-                if newline >= 0:
-                    buf.extend(chunk[: newline + 1])
-                    return _decode_row(buf)
-                buf.extend(chunk)
-    except OSError:
-        return None
 
 
 def _ensure_proof(path: Path, proofs: dict[int, RowProof], offset: int) -> RowProof | None:
     proof = proofs.get(offset)
     if proof is not None:
         return proof
-    raw = _read_row_at(path, offset)
-    if raw is None:
+    try:
+        record = RecordFile(path).row_at(offset)
+    except OSError:
         return None
-    proof = row_proof(raw)
+    if record is None:
+        return None
+    proof = row_proof(record.row)
     proofs[offset] = proof
     return proof
 
