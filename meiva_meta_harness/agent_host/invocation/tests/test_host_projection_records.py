@@ -29,12 +29,12 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     mask_keys,
 )
-from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
+from meiva_meta_harness.agent_host.invocation.provider.records.agy_record import (
     AgyTerminalReason,
     read_agy_turn_reply_with_work,
     scan_agy_record,
 )
-from meiva_meta_harness.agent_host.invocation.provider.claude_record import cli_turn_id
+from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import cli_turn_id
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
     read_projected_turn_for_inbox,

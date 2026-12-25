@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from sqlite3 import Connection, Cursor, IntegrityError
 
 from base.log import logger
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import HostUsageRow
+from meiva_meta_harness.agent_host.invocation.provider.records.usage_record import HostUsageRow
 
 # The agent's LLM usage ledger: one row per model call (`call_id`), so writing a call twice writes
 # it once. A CLI can record a call before its reply is complete; the fuller count then replaces it.

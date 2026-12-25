@@ -92,7 +92,7 @@ what it holds or on whether it can be written
   `follows` in the record, and a new row goes there, whatever its time and whenever it arrives.
   There is one rule for this: before the first row that follows in the record, where the note about
   a missing item counts as its row. The item itself takes the place of its own note.
-- **Live steps.** [`LiveTimeline`](../host_runtime/serve/live_timeline.py) shows a running turn. None
+- **Live steps.** [`LiveTimeline`](../host_runtime/serve/delivery_loop/live_timeline.py) shows a running turn. None
   of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
   itself records the open turn.
 - **Reading back.** A handoff and the start of a session quote the recent conversation. A row that

@@ -21,7 +21,7 @@ from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextWindow,
     RefreshPoint,
 )
-from meiva_meta_harness.agent_host.invocation.provider.window_record import WindowRecord
+from meiva_meta_harness.agent_host.invocation.provider.records.window_record import WindowRecord
 
 
 def _write(path: Path, *rows: dict[str, object]) -> None:

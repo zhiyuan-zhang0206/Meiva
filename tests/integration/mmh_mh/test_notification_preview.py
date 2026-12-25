@@ -50,7 +50,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, H
 from meiva_meta_harness.agent_host.invocation.host_runtime.notifications.snapshot import (
     HostNotifications,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.startup import (
+    record_observations,
+)
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import observe_meiva_turn
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (

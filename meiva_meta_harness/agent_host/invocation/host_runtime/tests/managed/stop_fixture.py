@@ -20,11 +20,13 @@ from meiva_meta_harness.agent_host.invocation.external.host_harness import HostH
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
     RecordDrain,
     Terminal,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
+    LaneRecords,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,

@@ -42,8 +42,8 @@ from meiva_meta_harness.agent_host.invocation.settlement.stop_note import (
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 
-from .delivery_events import SessionEvents
-from .delivery_session import (
+from .delivery_loop.delivery_events import SessionEvents
+from .delivery_loop.delivery_session import (
     AgentLane,
     Compact,
     LiveTurn,
@@ -755,7 +755,7 @@ class DeliveryService(SessionEvents):
     async def _end_turn_first(self, agent: UUID, state: AgentLane, cause: StopCause) -> None:
         # Before the interrupt: the turn reports its end while the session still closes.
         try:
-            await self._mark_stopped(agent, state, cause)
+            _ = await self._mark_stopped(agent, state, cause)
         except Exception:
             logger.opt(exception=True).warning("Could not record a stop for agent {}", agent)
             return

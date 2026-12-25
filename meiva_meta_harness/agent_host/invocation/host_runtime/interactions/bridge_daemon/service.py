@@ -21,7 +21,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgePull,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, SenderLookup
-from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import RecordHome
+from meiva_meta_harness.agent_host.invocation.provider.records.recorded_calls import RecordHome
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError

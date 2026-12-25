@@ -45,7 +45,7 @@ from ...projected_turn import ProjectedTurn
 from ...settlement.projection_store import latest_projected_turn
 from ..birth import fresh_agent
 from .delivery import DeliveryService
-from .delivery_driver import HostDrivers
+from .delivery_loop.delivery_driver import HostDrivers
 from .host_process import HostProcess
 
 

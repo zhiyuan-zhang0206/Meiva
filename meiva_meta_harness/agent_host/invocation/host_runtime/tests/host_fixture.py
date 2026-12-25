@@ -27,7 +27,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_driver import (
+    HostDrivers,
+)
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
@@ -208,7 +210,7 @@ def external_driver(
         RuntimeHarnesses,
         RuntimeStore,
     )
-    from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import (
+    from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_driver import (
         HostDrivers,
     )
 

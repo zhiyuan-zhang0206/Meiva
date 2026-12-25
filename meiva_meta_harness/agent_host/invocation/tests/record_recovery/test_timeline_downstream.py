@@ -41,12 +41,16 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
     RecordDrain,
     Terminal,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import record_observations
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
+    LaneRecords,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.startup import (
+    record_observations,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.stop_fixture import (
     killed_during_a_turn,
     killed_record,
@@ -62,7 +66,9 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     observe_meiva_turn,
     projection_gap,
 )
-from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
+from meiva_meta_harness.agent_host.invocation.provider.records.record_analysis import (
+    RecordAnalysisBatch,
+)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (

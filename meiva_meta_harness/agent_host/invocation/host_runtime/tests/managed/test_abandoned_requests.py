@@ -24,7 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     RuntimeHarnesses,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
     LaneRecords,
     StoppedTurn,
 )

@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.lane_records import LaneRecords
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
+    LaneRecords,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     ProjectedTurnStatus,

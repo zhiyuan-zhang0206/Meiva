@@ -14,7 +14,7 @@ from base.lm.harness import (
     TurnOrigin,
     TurnStarted,
 )
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from meiva_meta_harness.agent_host.invocation.provider.records.work_steps import ProviderWorkSteps
 from meiva_meta_harness.domain.timeline.visibility import evaluate_item_visibility
 
 

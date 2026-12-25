@@ -34,8 +34,10 @@ from base.lm.harness.claude.transcript.parse import ParseState as ClaudeParseSta
 from base.lm.harness.claude.transcript.parse import parse_row as parse_claude_row
 from base.lm.harness.session.transcript.entries import Anomaly, ToolCall, ToolResult, ToolStatus
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
-from meiva_meta_harness.agent_host.invocation.provider.claude_record import ClaudeRecordReader
-from meiva_meta_harness.agent_host.invocation.provider.record_reading import (
+from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
+    ClaudeRecordReader,
+)
+from meiva_meta_harness.agent_host.invocation.provider.records.record_reading import (
     SpanRows,
     follow_record,
 )

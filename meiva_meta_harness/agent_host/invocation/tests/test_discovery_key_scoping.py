@@ -28,7 +28,7 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     read_discovery_key_scope,
     startup_external_scan,
 )
-from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+from meiva_meta_harness.agent_host.invocation.provider.records.record_analysis import (
     RecordAnalysisBatch,
     load_record_analysis,
 )

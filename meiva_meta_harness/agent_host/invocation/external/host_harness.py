@@ -41,7 +41,10 @@ from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextWindow,
     RefreshPoint,
 )
-from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
+from meiva_meta_harness.agent_host.invocation.provider.records.record_analysis import (
+    RecordAnalysisBatch,
+)
+from meiva_meta_harness.agent_host.invocation.provider.records.window_record import WindowRecord
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import (
     HostToolLaunch,
     ProcessSDKRegistration,
@@ -59,7 +62,6 @@ from meiva_meta_harness.agent_host.invocation.provider.session_open import (
     open_host_codex_session,
     opened_identity,
 )
-from meiva_meta_harness.agent_host.invocation.provider.window_record import WindowRecord
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
     record_input_keys,

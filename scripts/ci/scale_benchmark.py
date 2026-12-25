@@ -64,7 +64,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import user_worker_identities
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
     RecordDrain,
     Terminal,
 )

@@ -21,12 +21,12 @@ from base.lm.usage.reading import UsageReading
 from base.lm.usage.unpriced import warn_unpriced
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.provider.recorded_calls import (
+from meiva_meta_harness.agent_host.invocation.provider.records.recorded_calls import (
     CallReader,
     RecordedCall,
     RecordHome,
 )
-from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
+from meiva_meta_harness.agent_host.invocation.provider.records.usage_record import (
     HostUsageRow,
     price_recorded_call,
 )

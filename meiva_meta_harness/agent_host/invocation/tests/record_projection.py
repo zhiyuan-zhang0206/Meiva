@@ -12,7 +12,7 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     scan_external_record,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurn, ProjectionGap
-from meiva_meta_harness.agent_host.invocation.provider.agy_record import AgyTerminalReason
+from meiva_meta_harness.agent_host.invocation.provider.records.agy_record import AgyTerminalReason
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     read_delivery_batches,
