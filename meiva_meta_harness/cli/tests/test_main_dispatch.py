@@ -13,14 +13,24 @@ import argparse
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from base.host.boundary.options import attribute, options
 from base.paths.tests.homes import point_home
 from meiva_meta_harness.cli import main as _main
 from meiva_meta_harness.cli import parsers as _parsers
+from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
+
+
+@dataclass(frozen=True)
+class _RetentionOptions:
+    family_days: dict[str, int]
+    dry_run: bool
+
 
 _CHILD = Path(__file__).with_name("bootstrap") / "child_main_dispatch.py"
 
@@ -45,8 +55,9 @@ def test_logs_retention_parser_accepts_the_public_flags() -> None:
         ["logs", "retention", "--family-days", "gateway=31,ops=30", "--dry-run"]
     )
 
-    assert args.family_days == {"gateway": 31, "ops": 30}
-    assert args.dry_run is True
+    parsed = options(args, _RetentionOptions)
+    assert parsed.family_days == {"gateway": 31, "ops": 30}
+    assert parsed.dry_run is True
 
 
 def test_logs_retention_parser_rejects_unknown_family() -> None:
@@ -73,7 +84,7 @@ def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime(
     homes: list[Path] = []
 
     def _fake(args: argparse.Namespace) -> int:
-        homes.append(args.runtime.home)
+        homes.append(attribute(args, "runtime", CommandRuntime).home)
         return 0
 
     args = _main.parse_command_args(["logs", "rotate"])

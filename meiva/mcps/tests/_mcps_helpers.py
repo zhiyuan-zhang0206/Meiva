@@ -2,13 +2,13 @@
 # Shared fixtures and builders for the meiva.mcps test files. Tool sources run over a real stub daemon socket (`stub_daemon.py`); the wire builders below shape what that daemon answers.
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from base.clock import SYSTEM_TIMERS, Timers
+from base.host.boundary.json_values import is_object_dict
 from meiva.mcps._tools import DiskCache, ToolSource
 from meiva.mcps.clients import McpClients
 from meiva.mcps.config import ToolInfo
@@ -60,28 +60,40 @@ def machine_config(unit_home: Path) -> Path:
 
 # meiva:note
 # One tool as the daemon lists it.
-def tool_wire(name: str, description: str = "", schema: dict[str, Any] | None = None) -> ToolInfo:
-    return {"name": name, "description": description, "input_schema": schema or {}}
+def tool_wire(
+    name: str, description: str = "", schema: Mapping[str, object] | None = None
+) -> ToolInfo:
+    return {
+        "name": name,
+        "description": description,
+        "input_schema": dict(schema) if schema is not None else {},
+    }
 
 
 # meiva:note
 # A tool result of text blocks, as the daemon sends it.
 def text_result(
-    *texts: str, is_error: bool = False, structured: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    *texts: str, is_error: bool = False, structured: Mapping[str, object] | None = None
+) -> dict[str, object]:
     return {
         "content": [{"type": "text", "text": text} for text in texts],
         "isError": is_error,
-        "structuredContent": structured,
+        "structuredContent": dict(structured) if structured is not None else None,
     }
 
 
 # meiva:note
 # A tool result with an image block after any text blocks.
-def image_result(b64: str, *texts: str, structured: dict[str, Any] | None = None) -> dict[str, Any]:
-    result = text_result(*texts, structured=structured)
-    result["content"].append({"type": "image", "data": b64, "mimeType": "image/png"})
-    return result
+def image_result(
+    b64: str, *texts: str, structured: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    content: list[dict[str, object]] = [{"type": "text", "text": text} for text in texts]
+    content.append({"type": "image", "data": b64, "mimeType": "image/png"})
+    return {
+        "content": content,
+        "isError": False,
+        "structuredContent": dict(structured) if structured is not None else None,
+    }
 
 
 # meiva:note
@@ -90,15 +102,19 @@ def canned_daemon(
     start: Callable[[Respond], StubDaemon],
     *,
     tools: list[ToolInfo] | None = None,
-    results: dict[str, dict[str, Any]] | None = None,
+    results: Mapping[str, Mapping[str, object]] | None = None,
 ) -> tuple[StubDaemon, McpClients]:
     listed = tools or []
-    answers = results or {}
+    answers = dict(results) if results is not None else {}
 
-    def respond(request: dict[str, Any]) -> list[bytes]:
+    def respond(request: dict[str, object]) -> list[bytes]:
         if request["method"] == "list_tools":
             return [ok_line(request, listed)]
-        return [ok_line(request, answers[request["params"]["tool"]])]
+        params = request["params"]
+        assert is_object_dict(params)
+        tool = params["tool"]
+        assert isinstance(tool, str)
+        return [ok_line(request, answers[tool])]
 
     daemon = start(respond)
     return daemon, local_mcp_clients(Path(daemon.path))

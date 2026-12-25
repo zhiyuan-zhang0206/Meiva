@@ -29,7 +29,7 @@ def test_configure_sends_authenticated_host_request(
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers["Content-Length"]))
             received.append(
-                (self.path, self.headers.get("Authorization"), object_of(lambda: json.loads(body)))
+                (self.path, self.headers.get("Authorization"), object_of(json.loads, body))
             )
             self.send_response(200)
             self.end_headers()

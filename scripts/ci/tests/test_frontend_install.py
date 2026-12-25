@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,12 +50,32 @@ def test_install_executes_bounded_attempts(
         "esac\n"
     )
     pnpm.chmod(0o755)
+    # Become our own process group so action.yml's `pgrep -g "$pid"` sees children leaked by pnpm.
+    # Ignore SIGTERM only after Popen so the child keeps default SIGTERM disposition for `hang`.
+    # Use a 1.0s timeout (0.5s grace) so a loaded host does not spuriously time out `retry`'s
+    # subshell/`wc`, while still bounding `hang`'s 30s sleep well inside the 10s test timeout.
+    timeout_helper = (
+        "import os, signal, subprocess, sys\n"
+        "os.setpgrp()\n"
+        "proc = subprocess.Popen(sys.argv[1:])\n"
+        "try:\n"
+        "    sys.exit(proc.wait(timeout=1.0))\n"
+        "except subprocess.TimeoutExpired:\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "    os.killpg(os.getpgrp(), signal.SIGTERM)\n"
+        "    try:\n"
+        "        proc.wait(timeout=0.5)\n"
+        "    except subprocess.TimeoutExpired:\n"
+        "        os.killpg(os.getpgrp(), signal.SIGKILL)\n"
+        "        proc.wait()\n"
+        "    sys.exit(124)\n"
+    )
     timeout = tmp_path / "timeout"
     timeout.write_text(
         "#!/bin/bash\n"
         '[[ "$1 $2 $3" == "--verbose --kill-after=10s 120s" ]] || exit 99\n'
         "shift 3\n"
-        'exec /usr/bin/timeout --kill-after=0.1s 0.2s "$@"\n'
+        f'exec {shlex.quote(sys.executable)} -c {shlex.quote(timeout_helper)} "$@"\n'
     )
     timeout.chmod(0o755)
     calls = tmp_path / "calls"

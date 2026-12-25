@@ -8,7 +8,5 @@
 # its own, once its tests are clean: .gitattributes merges this file with merge=union, which keeps a
 # line that either side of a local merge still holds.
 base/lm/harness
-meiva/mcps/tests
 meiva_meta_harness
-meiva_meta_harness/cli
 meiva_meta_harness/desktop

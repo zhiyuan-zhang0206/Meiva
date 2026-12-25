@@ -1,12 +1,29 @@
 from __future__ import annotations
 
+import argparse
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from base.host.boundary.options import options
 from meiva_meta_harness.cli.parsers import node_connection, parse_args
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
+
+
+@dataclass(frozen=True)
+class _NodeArgs:
+    node_connection: LocalHostConnection | None
+    func: Callable[[argparse.Namespace], int]
+
+
+@dataclass(frozen=True)
+class _VisibilityArgs:
+    agents_cmd: str
+    as_json: bool
+    agent_ids: list[object]
 
 
 def test_a_configured_node_home_uses_local_node(
@@ -22,8 +39,9 @@ def test_a_configured_node_home_uses_local_node(
     assert connection == (command, LocalHostConnection(token, 8280))
     assert connection is not None
     args = parse_args(command, node_connection=connection[1])
-    assert args.node_connection == connection[1]
-    assert args.func.__name__ == "_h_node"
+    parsed = options(args, _NodeArgs)
+    assert parsed.node_connection == connection[1]
+    assert parsed.func.__name__ == "_h_node"
 
 
 # meiva:note
@@ -119,9 +137,10 @@ def test_agents_visibility_verbs_parse_multiple_targets_and_json(verb: str, tmp_
     assert connection == (argv, LocalHostConnection(token, 8280))
     assert connection is not None
     args = parse_args(argv, node_connection=connection[1])
-    assert args.agents_cmd == verb
-    assert args.as_json is True
-    assert [str(item) for item in args.agent_ids] == ["9126", target_uuid]
+    parsed = options(args, _VisibilityArgs)
+    assert parsed.agents_cmd == verb
+    assert parsed.as_json is True
+    assert [str(item) for item in parsed.agent_ids] == ["9126", target_uuid]
 
     with pytest.raises(SystemExit, match="2"):
         _ = parse_args(["agents", verb], node_connection=connection[1])

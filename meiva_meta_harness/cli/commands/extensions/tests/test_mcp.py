@@ -7,6 +7,8 @@ from typing import cast
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cli.commands.extensions.mcp import (
     cmd_mcp_add,
     cmd_mcp_list,
@@ -15,7 +17,9 @@ from meiva_meta_harness.cli.commands.extensions.mcp import (
 
 
 def _config(home: Path) -> dict[str, object]:
-    return json.loads((home / "mcp.json").read_text())
+    loaded = object_of(json.loads, (home / "mcp.json").read_text())
+    assert is_object_dict(loaded)
+    return loaded
 
 
 def _servers(home: Path) -> dict[str, dict[str, object]]:

@@ -11,11 +11,12 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from meiva.mcps.computer import connect_computer_direct
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from meiva.mcps.computer import ComputerLineSession, connect_computer_direct
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.support.context.tests.agents import agent_uuid
 
@@ -24,8 +25,8 @@ class FakeServer:
     """Echoes a canned list_tools/call_tool response; records requests."""
 
     def __init__(self) -> None:
-        self.requests: list[dict[str, Any]] = []
-        self.tools: list[dict[str, Any]] = [
+        self.requests: list[dict[str, object]] = []
+        self.tools: list[dict[str, object]] = [
             {"name": "click", "description": "", "input_schema": {}}
         ]
         self.result = {"content": [{"type": "text", "text": "pong"}]}
@@ -37,16 +38,19 @@ class FakeServer:
             line = await reader.readline()
             if not line:
                 break
-            req = json.loads(line)
+            req = object_of(json.loads, line)
+            assert is_object_dict(req)
             self.requests.append(req)
             if req["method"] == "list_tools":
-                resp = {"id": req["id"], "ok": True, "result": self.tools}
+                resp: dict[str, object] = {"id": req["id"], "ok": True, "result": self.tools}
             elif self.error is not None:
                 resp = {"id": req["id"], "ok": False, "error": self.error}
             else:
                 resp = {"id": req["id"], "ok": True, "result": self.result}
             if self.desync:
-                resp["id"] = req["id"] + 100
+                req_id = req["id"]
+                assert isinstance(req_id, int)
+                resp["id"] = req_id + 100
                 self.desync = False
             writer.write((json.dumps(resp) + "\n").encode())
             await writer.drain()
@@ -56,7 +60,7 @@ class FakeServer:
 @pytest.fixture
 async def session_and_server(
     tmp_path: Path,
-) -> AsyncIterator[tuple[Any, FakeServer]]:
+) -> AsyncIterator[tuple[ComputerLineSession, FakeServer]]:
     server = FakeServer()
     # tmp_path can exceed the AF_UNIX path bound (104 chars); bind a short
     # path under /tmp instead.
@@ -75,7 +79,9 @@ async def session_and_server(
             Path(sock).unlink()
 
 
-async def test_list_tools_round_trip(session_and_server: tuple[Any, FakeServer]) -> None:
+async def test_list_tools_round_trip(
+    session_and_server: tuple[ComputerLineSession, FakeServer],
+) -> None:
     session, server = session_and_server
     result = await session.list_tools()
     names = [t.name for t in result.tools]
@@ -84,7 +90,9 @@ async def test_list_tools_round_trip(session_and_server: tuple[Any, FakeServer])
     assert server.requests[0].get("agent_id") is None
 
 
-async def test_call_tool_carries_agent_id(session_and_server: tuple[Any, FakeServer]) -> None:
+async def test_call_tool_carries_agent_id(
+    session_and_server: tuple[ComputerLineSession, FakeServer],
+) -> None:
     session, server = session_and_server
     session.client_agent_id = agent_uuid(42)
     await session.call_tool("click", {"x": 1, "y": 2})
@@ -95,7 +103,9 @@ async def test_call_tool_carries_agent_id(session_and_server: tuple[Any, FakeSer
     assert req["agent_id"] == str(agent_uuid(42))
 
 
-async def test_desync_rebuilds_and_fails_loud(session_and_server: tuple[Any, FakeServer]) -> None:
+async def test_desync_rebuilds_and_fails_loud(
+    session_and_server: tuple[ComputerLineSession, FakeServer],
+) -> None:
     session, server = session_and_server
     server.desync = True
     with pytest.raises(RuntimeError, match="connection rebuilt"):
@@ -106,7 +116,9 @@ async def test_desync_rebuilds_and_fails_loud(session_and_server: tuple[Any, Fak
     assert server.requests[1]["args"] == {"x": 2}
 
 
-async def test_daemon_error_surfaces(session_and_server: tuple[Any, FakeServer]) -> None:
+async def test_daemon_error_surfaces(
+    session_and_server: tuple[ComputerLineSession, FakeServer],
+) -> None:
     session, server = session_and_server
     server.error = "quota exceeded"
     with pytest.raises(RuntimeError, match="quota exceeded"):

@@ -19,6 +19,9 @@ from typing import TypedDict
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+
 ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -75,7 +78,19 @@ class PythonMirror:
             check=True,
             timeout=20,
         )
-        return json.loads(result.stdout)
+        decoded = object_of(json.loads, result.stdout)
+        assert is_object_dict(decoded)
+        file_path = decoded["file"]
+        raw_packages = decoded["packages"]
+        direct = decoded["direct"]
+        assert isinstance(file_path, str)
+        assert is_object_dict(raw_packages)
+        assert is_object_dict(direct)
+        packages: dict[str, str] = {}
+        for name, version in raw_packages.items():
+            assert isinstance(version, str)
+            packages[name] = version
+        return {"file": file_path, "packages": packages, "direct": direct}
 
 
 def _wheel(root: Path, name: str, requires: str = "") -> Path:
