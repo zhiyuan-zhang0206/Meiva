@@ -9,7 +9,7 @@ Browser route paths, the operation-key prefix, usage windows and the live
 cursor pattern are imported from
 `lib/contracts/constants-generated.ts`, generated from their backend owners
 (`meiva_meta_harness/browser_http/contracts/routes.py` and siblings). Response and request shapes
-are validated with the generated AJV validators in
+are validated with the generated runtime validators in
 `lib/transport/host/wire-validators-generated.cjs`, compiled from the same
 OpenAPI components as `types-generated.ts`; the transport keeps only semantic
 reducers on top. See

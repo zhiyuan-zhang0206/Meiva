@@ -33,14 +33,16 @@ backend docstrings or Pydantic field descriptions that feed OpenAPI.
 
 ## Runtime validators
 
-`web-validators.mjs` compiles the schemas named in its `VALIDATORS` table with
-ajv's standalone code generation ([why](../../../docs/decisions/engineering/design/contracts/2026-12-18-generated-web-validators-ajv-standalone.md)).
+`web-validators.mjs` validates the schemas named in its `VALIDATORS` table with
+`Ajv2020` in strict mode at codegen time and emits compact compiled validation
+functions ([why](../../../docs/decisions/engineering/design/contracts/2026-12-18-generated-web-validators-ajv-standalone.md)).
 The browser runs plain functions: no compiler and no `eval`. Fields the schema
 does not name are allowed, so a newer host can add one. A list named as rows is
 not checked as part of its parent; the reader checks each row with that row's
 own validator, then skips and reports a row that fails instead of failing the
 page. Date and date-time use the full Ajv format validators, including calendar
-bounds. A schema `format` the generator does not define fails generation.
+bounds, and string lengths use `ajv/dist/runtime/ucs2length`. A schema `format`
+or keyword the generator does not support fails generation.
 
 The generated validators cover the live roster (`AgentRoster` plus
 `LiveRosterAgent` rows), timeline pages and rows, conversation stream events
