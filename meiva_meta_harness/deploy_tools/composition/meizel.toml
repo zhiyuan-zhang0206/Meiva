@@ -1,7 +1,8 @@
 exports = ["births.py", "create_agent.py", "fork.py", "host_process.py", "host_runtime.py", "inherited.py", "nesting.py", "tests"]
 
 [uses]
-"host_process.py" = ["births.py", "create_agent.py", "fork.py", "host_side_services.py", "inherited.py", "moves.py", "nesting.py", "roster_streams.py"]
+"agent_calls.py" = ["fork.py"]
+"host_process.py" = ["agent_calls.py", "births.py", "create_agent.py", "fork.py", "host_side_services.py", "inherited.py", "moves.py", "nesting.py", "roster_streams.py", "user_surface.py"]
 "host_runtime.py" = ["host_process.py"]
 "tests" = ["host_runtime.py", "nesting.py", "roster_streams.py"]
 
