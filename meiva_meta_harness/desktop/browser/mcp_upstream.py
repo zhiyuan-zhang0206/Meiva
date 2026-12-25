@@ -308,7 +308,9 @@ def upstream_server_params(
 ) -> StdioServerParameters:
     launch_env = _upstream_env() if env is None else dict(env)
     flags = _upstream_args(browser_url, explicit_pages=explicit_pages, interop=interop)
-    roots = _npm_cache_roots(launch_env) if cache_roots is None else cache_roots
+    roots = (
+        _npm_cache_roots(os.environ if env is None else env) if cache_roots is None else cache_roots
+    )
     resolved_entry = entry if entry is not None else find_cached_upstream_entry(roots)
     node_bin = node if node is not None else shutil.which("node", path=launch_env.get("PATH"))
     if resolved_entry is not None and node_bin is not None:
@@ -370,7 +372,11 @@ async def create_upstream(
     the connect immediately instead of waiting out the full connect timeout.
     """
     launch_env = _upstream_env() if env is None else dict(env)
-    roots = _npm_cache_roots(launch_env) if cache_roots is None else list(cache_roots)
+    roots = (
+        _npm_cache_roots(os.environ if env is None else env)
+        if cache_roots is None
+        else list(cache_roots)
+    )
     entry = find_cached_upstream_entry(roots)
     if (
         entry is None
