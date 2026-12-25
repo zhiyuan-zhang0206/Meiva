@@ -2,8 +2,9 @@ exports = ["fake_model.py", "prefix_checking_api.py", "spec_fixture.py", "test_b
 
 [uses]
 "test_builtin_features.py" = ["fake_model.py", "spec_fixture.py"]
-"test_process.py" = ["consumed_inputs.py", "fake_model.py", "host_death_parent.py", "spec_fixture.py"]
+"test_process.py" = ["fake_model.py", "spec_fixture.py"]
 "test_protocol.py" = ["spec_fixture.py"]
+"test_real_process.py" = ["consumed_inputs.py", "host_death_parent.py", "spec_fixture.py"]
 "test_records.py" = ["consumed_inputs.py", "spec_fixture.py"]
 "test_sent_prefix.py" = ["prefix_checking_api.py", "spec_fixture.py"]
 "test_standing_context.py" = ["fake_model.py", "spec_fixture.py"]
