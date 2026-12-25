@@ -16,6 +16,7 @@ from base.host.env.processes import ProcessHomes
 from base.native_process.loaded_commit import RELEASE_RECORD, read_release_record
 from base.paths import harness_root
 from meiva_meta_harness.host_deploy import (
+    RUST_BUILD_MARKER,
     Clock,
     DiskFreeLookup,
     GitSha,
@@ -27,8 +28,10 @@ from meiva_meta_harness.host_deploy import (
     effective_web_label,
     elapsed_seconds,
     ensure_disk_headroom,
+    ensure_rust_builds,
     ensure_shared_node_modules,
     ensure_web_build,
+    install_rust_output,
     install_unit_venv,
     install_web_output,
     merge_deploy_status_fields,
@@ -59,6 +62,7 @@ _SHA_ADAPTER: TypeAdapter[str] = TypeAdapter(GitSha)
 
 HarnessStageFn = Callable[[Path, str, RootConfig, SubprocessRunner], Path | None]
 WebPoolStageFn = Callable[[Path, RootConfig, SubprocessRunner], None]
+RustPoolStageFn = Callable[[Path, RootConfig, SubprocessRunner], bool]
 HostStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], Path]
 BridgeStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], tuple[str, ...]]
 StagePruneFn = Callable[[RootConfig, HostLayout, str, str, Collection[str]], dict[str, list[str]]]
@@ -97,6 +101,7 @@ class StageSteps:
     stage_web_pools: WebPoolStageFn
     stage_host: HostStageFn
     stage_bridges: BridgeStageFn
+    stage_rust_pools: RustPoolStageFn
 
 
 def _is_source_root(path: Path) -> bool:
@@ -253,6 +258,8 @@ def _default_stage_host(
         _ = write_release_entry(release_dir)
         if _web_enabled(config):
             install_web_output(source_root, release_dir)
+        if (source_root / RUST_BUILD_MARKER).is_file():
+            install_rust_output(source_root, release_dir)
         venv_python = release_dir / ".venv" / "bin" / "python"
         run_backend_preflight(
             venv_python=venv_python,
@@ -294,6 +301,22 @@ def _default_stage_bridges(
     return tuple(unit.label for unit in bridges)
 
 
+def _default_stage_rust_pools(
+    source_root: Path,
+    config: RootConfig,
+    run: SubprocessRunner,
+) -> bool:
+    result = ensure_rust_builds(
+        config.host_home,
+        source_root,
+        user_home=config.user_home,
+        extra_path=config.deploy.extra_path,
+        meiva_home=config.meiva_home,
+        run=run,
+    )
+    return result.built
+
+
 def default_stage_steps() -> StageSteps:
     """Production staging step wiring reusing `host_deploy` builders."""
     return StageSteps(
@@ -301,6 +324,7 @@ def default_stage_steps() -> StageSteps:
         stage_web_pools=_default_stage_web_pools,
         stage_host=_default_stage_host,
         stage_bridges=_default_stage_bridges,
+        stage_rust_pools=_default_stage_rust_pools,
     )
 
 
@@ -343,6 +367,11 @@ def _run_stage_steps(
     active_steps.stage_web_pools(source_root, config, run_subprocess)
     if _web_enabled(config):
         _mark_elapsed(stage_timings, "web_pools_s", t_web, monotonic)
+
+    t_rust = monotonic() if monotonic is not None else None
+    built_rust = active_steps.stage_rust_pools(source_root, config, run_subprocess)
+    if built_rust:
+        _mark_elapsed(stage_timings, "rust_build_s", t_rust, monotonic)
 
     t_host = monotonic() if monotonic is not None else None
     _ = active_steps.stage_host(source_root, validated_id, validated_sha, config, run_subprocess)
@@ -579,6 +608,7 @@ __all__ = [
     "BridgeStageFn",
     "HarnessStageFn",
     "HostStageFn",
+    "RustPoolStageFn",
     "StageOutcome",
     "StagePruneFn",
     "StageSteps",

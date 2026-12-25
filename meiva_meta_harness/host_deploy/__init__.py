@@ -94,8 +94,11 @@ from .plist import (
 )
 from .release_build import ImmutableOciRelease
 from .shared_pools import (
+    RUST_BUILD_MARKER,
+    ensure_rust_builds,
     ensure_shared_node_modules,
     ensure_web_build,
+    install_rust_output,
     install_unit_venv,
     install_web_output,
 )
@@ -110,6 +113,7 @@ __all__ = [
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXTRA_PATH",
     "DEFAULT_WEB_PORT",
+    "RUST_BUILD_MARKER",
     "SIDECAR_MODULES",
     "UNIT_SPECS",
     "ActivateSpec",
@@ -152,10 +156,12 @@ __all__ = [
     "effective_web_label",
     "elapsed_seconds",
     "ensure_disk_headroom",
+    "ensure_rust_builds",
     "ensure_shared_node_modules",
     "ensure_web_build",
     "find_installed",
     "format_utc_iso",
+    "install_rust_output",
     "install_unit_venv",
     "install_web_output",
     "make_unit_context",

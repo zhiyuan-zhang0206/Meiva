@@ -185,7 +185,15 @@ def _archive(path: Path, sha: str) -> Path:
     return path
 
 
-def _seed_host_release(layout: HostLayout, rel: str, sha: str, *, pool: str, mtime: int) -> Path:
+def _seed_host_release(
+    layout: HostLayout,
+    rel: str,
+    sha: str,
+    *,
+    pool: str,
+    rust_pool: str | None = None,
+    mtime: int,
+) -> Path:
     rel_dir = layout.releases_dir / rel
     rel_dir.mkdir(parents=True, exist_ok=True)
     _ = (rel_dir / RELEASE_RECORD).write_text(
@@ -196,6 +204,10 @@ def _seed_host_release(layout: HostLayout, rel: str, sha: str, *, pool: str, mti
     web = rel_dir / "ui" / "web"
     web.mkdir(parents=True, exist_ok=True)
     (web / "node_modules").symlink_to(modules)
+    if rust_pool is not None:
+        rust_bin = layout.host_home / "shared" / "rust-builds" / rust_pool / "bin"
+        rust_bin.mkdir(parents=True, exist_ok=True)
+        _ = (rel_dir / ".meiva-rust-build").write_text(rust_pool, encoding="utf-8")
     os.utime(rel_dir, (mtime, mtime))
     return rel_dir
 
@@ -224,10 +236,17 @@ def _seed_online_prune_world(
     sha_cur: str,
     sha_new: str,
 ) -> tuple[Path, Path, Path, Path]:
-    _ = _seed_host_release(layout, "rel-old", sha_old, pool="pool-old", mtime=1)
-    prev_dir = _seed_host_release(layout, "rel-prev", sha_prev, pool="pool-prev", mtime=2)
-    cur_dir = _seed_host_release(layout, "rel-cur", sha_cur, pool="pool-cur", mtime=3)
+    _ = _seed_host_release(
+        layout, "rel-old", sha_old, pool="pool-old", rust_pool="rust-old", mtime=1
+    )
+    prev_dir = _seed_host_release(
+        layout, "rel-prev", sha_prev, pool="pool-prev", rust_pool="rust-prev", mtime=2
+    )
+    cur_dir = _seed_host_release(
+        layout, "rel-cur", sha_cur, pool="pool-cur", rust_pool="rust-cur", mtime=3
+    )
     (layout.host_home / "shared" / "node_modules" / "pool-orphan").mkdir(parents=True)
+    (layout.host_home / "shared" / "rust-builds" / "rust-orphan").mkdir(parents=True)
     atomic_symlink(layout.previous_link, prev_dir)
     atomic_symlink(layout.current_link, cur_dir)
 
@@ -281,6 +300,8 @@ def _assert_online_prune_status(
     assert set(TypeAdapter(list[str]).validate_python(removed["shared_pools"])) == {
         "node_modules/pool-old",
         "node_modules/pool-orphan",
+        "rust-builds/rust-old",
+        "rust-builds/rust-orphan",
     }
     assert removed["bridges"] == ["rel-old"]
     assert set(TypeAdapter(list[str]).validate_python(removed["harness"])) == {sha_unused, sha_old}
@@ -290,7 +311,15 @@ def _assert_online_prune_status(
     }
     stage_timings = _OBJ.validate_python(doc["stage_timings"])
     assert "prune_s" in stage_timings
+    assert "rust_build_s" in stage_timings
     assert "total_s" in stage_timings
+
+
+def _assert_pool_dirs(host_home: Path) -> None:
+    pools = {p.name for p in (host_home / "shared" / "node_modules").iterdir()}
+    assert pools == {"pool-prev", "pool-cur"}
+    rust_pools = {p.name for p in (host_home / "shared" / "rust-builds").iterdir()}
+    assert rust_pools == {"rust-prev", "rust-cur", "rust-new"}
 
 
 def _assert_online_prune_fs(
@@ -308,8 +337,7 @@ def _assert_online_prune_fs(
 ) -> None:
     assert not (layout.releases_dir / "rel-old").exists()
     assert all((layout.releases_dir / kept).is_dir() for kept in ("rel-prev", "rel-cur", "rel-new"))
-    pools = {p.name for p in (layout.host_home / "shared" / "node_modules").iterdir()}
-    assert pools == {"pool-prev", "pool-cur"}
+    _assert_pool_dirs(layout.host_home)
     assert not (bridges_dir / "rel-old").exists()
     assert all(
         (bridges_dir / kept).is_dir() for kept in ("rel-prev", "rel-pinned", "rel-cur", "rel-new")
@@ -350,7 +378,9 @@ def test_stage_release_prunes_online_with_strict_protection_sets(tmp_path: Path)
         return rel
 
     def fake_host(_src: Path, rel_id: str, sha: str, cfg: RootConfig, _run: object) -> Path:
-        return _seed_host_release(HostLayout(cfg.host_home), rel_id, sha, pool="pool-cur", mtime=5)
+        return _seed_host_release(
+            HostLayout(cfg.host_home), rel_id, sha, pool="pool-cur", rust_pool="rust-new", mtime=5
+        )
 
     def fake_bridges(
         _src: Path, rel_id: str, _sha: str, cfg: RootConfig, _run: object
@@ -373,6 +403,7 @@ def test_stage_release_prunes_online_with_strict_protection_sets(tmp_path: Path)
             stage_web_pools=lambda _s, _c, _r: None,
             stage_host=fake_host,
             stage_bridges=fake_bridges,
+            stage_rust_pools=lambda _s, _c, _r: True,
         ),
         disk_free_bytes=lambda _p: 10**12,
         monotonic=timer.monotonic,
@@ -423,6 +454,7 @@ def test_stage_release_prune_oserror_does_not_fail_stage(tmp_path: Path) -> None
                 HostLayout(cfg.host_home), rel_id, sha, pool="pool", mtime=1
             ),
             stage_bridges=lambda _s, _rel, _sha, _c, _r: (),
+            stage_rust_pools=lambda _s, _c, _r: False,
         ),
         disk_free_bytes=lambda _p: 10**12,
         prune=explode,
@@ -438,3 +470,4 @@ def test_stage_release_prune_oserror_does_not_fail_stage(tmp_path: Path) -> None
     assert "disk read-only" in str(prune["errors"])
     stage_timings = _OBJ.validate_python(doc["stage_timings"])
     assert "prune_s" in stage_timings
+    assert "rust_build_s" not in stage_timings

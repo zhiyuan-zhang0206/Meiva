@@ -12,7 +12,7 @@ import os
 import shutil
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, Literal
 
@@ -29,7 +29,35 @@ from .contracts import SubprocessRunner
 from .deploy_inputs import tree_digest
 
 _WEB_MARKER: Final[str] = ".meiva-web-build"
-_POOLS: Final[tuple[str, ...]] = ("node_modules", "web-builds")
+RUST_BUILD_MARKER: Final[str] = ".meiva-rust-build"
+RUST_BIN_DIR: Final[str] = "rust-bin"
+_POOLS: Final[tuple[str, ...]] = ("node_modules", "web-builds", "rust-builds")
+
+
+@dataclass(frozen=True, slots=True)
+class RustCrateSpec:
+    """Known workspace-independent Rust runtime crate and its compiled binary name."""
+
+    rel_dir: str
+    binary_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class RustBuildResult:
+    """Outcome of ensuring `<host_home>/shared/rust-builds/<hash>` for a source tree."""
+
+    key: str | None
+    hit: bool
+    built: bool
+    pool_dir: Path | None
+    binaries: tuple[str, ...]
+
+
+RUST_CRATES: Final[tuple[RustCrateSpec, ...]] = (
+    RustCrateSpec("meiva_meta_harness/desktop/rust_bridge", "meiva-mcp-bridge"),
+    RustCrateSpec("meiva_meta_harness/cli/rust_client", "meiva"),
+    RustCrateSpec("meiva_meta_harness/host_root/rust_supervisor", "meiva-host-root"),
+)
 
 
 def _digest(paths: Sequence[Path]) -> str:
@@ -347,6 +375,215 @@ def install_web_output(source: Path, release: Path) -> None:
     (target / "node_modules").symlink_to((web / "node_modules").resolve(strict=True))
 
 
+def discover_rust_crates(source_root: Path) -> tuple[RustCrateSpec, ...]:
+    """Return known Rust crates present in `source_root` (each holding a `Cargo.toml`)."""
+    return tuple(
+        spec for spec in RUST_CRATES if (source_root / spec.rel_dir / "Cargo.toml").is_file()
+    )
+
+
+def locate_cargo_binary(*, user_home: Path, path_env: str) -> Path | None:
+    """Locate `cargo` across `path_env`, `<user_home>/.cargo/bin`, and `/opt/homebrew/bin`."""
+    candidates = [
+        *(entry for entry in path_env.split(os.pathsep) if entry),
+        str(user_home / ".cargo" / "bin"),
+        "/opt/homebrew/bin",
+    ]
+    for directory in dict.fromkeys(candidates):
+        candidate = Path(directory) / "cargo"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _rust_crate_inputs(crate_dir: Path) -> list[Path]:
+    found = [crate_dir / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
+    inputs = [path for path in found if path.is_file()]
+    src_dir = crate_dir / "src"
+    if src_dir.is_dir():
+        inputs.extend(sorted(path for path in src_dir.rglob("*.rs") if path.is_file()))
+    return inputs
+
+
+def rust_build_digest(
+    source_root: Path,
+    crates: Sequence[RustCrateSpec],
+    *,
+    rustc_version: str,
+) -> str:
+    """Deterministic SHA-256 over crate manifests, lockfiles, build scripts, sources, and rustc."""
+    sha = hashlib.sha256()
+    sha.update(f"R {rustc_version.strip()}\n".encode())
+    for spec in crates:
+        crate_dir = source_root / spec.rel_dir
+        sha.update(f"C {spec.rel_dir} {spec.binary_name}\n".encode())
+        for path in _rust_crate_inputs(crate_dir):
+            rel = path.relative_to(crate_dir).as_posix()
+            sha.update(f"F {rel}\0".encode() + path.read_bytes() + b"\0")
+    return sha.hexdigest()
+
+
+def _link_rust_binaries(
+    source_root: Path, pooled_bin: Path, crates: Sequence[RustCrateSpec]
+) -> None:
+    out_dir = source_root / RUST_BIN_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for spec in crates:
+        _link(out_dir / spec.binary_name, pooled_bin / spec.binary_name)
+
+
+def _build_rust_crates(
+    *,
+    source_root: Path,
+    crates: Sequence[RustCrateSpec],
+    cargo_bin: Path,
+    env: dict[str, str],
+    staging: Path,
+    pooled: Path,
+    run: SubprocessRunner,
+) -> None:
+    staged_bin = staging / "bin"
+    staged_bin.mkdir(parents=True)
+    for spec in crates:
+        crate_dir = source_root / spec.rel_dir
+        target_dir = staging / f"target-{spec.binary_name}"
+        cmd = [
+            str(cargo_bin),
+            "build",
+            "--release",
+            "--manifest-path",
+            str(crate_dir / "Cargo.toml"),
+            "--target-dir",
+            str(target_dir),
+            "--config",
+            'profile.release.strip="symbols"',
+        ]
+        if (crate_dir / "Cargo.lock").is_file():
+            cmd.append("--locked")
+        rc, output = run(cmd, env, cwd=crate_dir, operation=DeployOperation.UV_PNPM)
+        built = target_dir / "release" / spec.binary_name
+        if rc != 0 or not built.is_file():
+            raise RuntimeError(
+                f"cargo build failed for {spec.binary_name} (rc={rc}): {output.strip()[-400:]}"
+            )
+        dest = staged_bin / spec.binary_name
+        _ = shutil.copy2(built, dest)
+        dest.chmod(0o755)
+        shutil.rmtree(target_dir, ignore_errors=True)
+    shutil.rmtree(pooled, ignore_errors=True)
+    pooled.parent.mkdir(parents=True, exist_ok=True)
+    _ = staging.replace(pooled)
+
+
+def _prepare_rust_toolchain(
+    *,
+    host_home: Path,
+    source_root: Path,
+    user_home: Path,
+    extra_path: str | None,
+    path_env: str | None,
+    meiva_home: Path | None,
+    run: SubprocessRunner,
+) -> tuple[Path, dict[str, str], str]:
+    raw_path = path_env if path_env is not None else os.environ.get("PATH", "")
+    search_path = os.pathsep.join(entry for entry in (raw_path, extra_path) if entry)
+    cargo_bin = locate_cargo_binary(user_home=user_home, path_env=search_path)
+    if cargo_bin is None:
+        searched = (
+            search_path or "<empty>",
+            str(user_home / ".cargo" / "bin"),
+            "/opt/homebrew/bin",
+        )
+        raise FileNotFoundError(
+            "cargo is required to build staged Rust crates; searched: " + ", ".join(searched)
+        )
+    env = _build_environment(
+        user_home=user_home,
+        host_home=host_home,
+        meiva_home=meiva_home,
+        extra_path=search_path or None,
+        bin_dirs=(cargo_bin.parent, user_home / ".cargo" / "bin"),
+        facts={},
+    )
+    rustc_candidate = cargo_bin.parent / "rustc"
+    rustc_bin = str(rustc_candidate) if rustc_candidate.is_file() else "rustc"
+    rc, rustc_out = run([rustc_bin, "-vV"], env, cwd=source_root, operation=DeployOperation.UV_PNPM)
+    if rc != 0:
+        raise RuntimeError(f"rustc -vV failed (exit={rc}): {rustc_out.strip()[-400:]}")
+    return cargo_bin, env, rustc_out
+
+
+def ensure_rust_builds(
+    host_home: Path,
+    source_root: Path,
+    *,
+    user_home: Path,
+    run: SubprocessRunner,
+    extra_path: str | None = None,
+    path_env: str | None = None,
+    meiva_home: Path | None = None,
+) -> RustBuildResult:
+    """Ensure content-hashed stripped release binaries for any Rust crates in `source_root`."""
+    crates = discover_rust_crates(source_root)
+    if not crates:
+        return RustBuildResult(key=None, hit=False, built=False, pool_dir=None, binaries=())
+    cargo_bin, env, rustc_out = _prepare_rust_toolchain(
+        host_home=host_home,
+        source_root=source_root,
+        user_home=user_home,
+        extra_path=extra_path,
+        path_env=path_env,
+        meiva_home=meiva_home,
+        run=run,
+    )
+    key = rust_build_digest(source_root, crates, rustc_version=rustc_out)[:16]
+    pooled = _pool(host_home, "rust-builds") / key
+    pooled_bin = pooled / "bin"
+    binaries = tuple(spec.binary_name for spec in crates)
+    hit = all(
+        (pooled_bin / name).is_file() and os.access(pooled_bin / name, os.X_OK) for name in binaries
+    )
+    if not hit:
+        staging = host_home / "shared" / f".tmp-rust-{key}-{os.getpid()}"
+        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            _build_rust_crates(
+                source_root=source_root,
+                crates=crates,
+                cargo_bin=cargo_bin,
+                env=env,
+                staging=staging,
+                pooled=pooled,
+                run=run,
+            )
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    _link_rust_binaries(source_root, pooled_bin, crates)
+    _ = (source_root / RUST_BUILD_MARKER).write_text(key, encoding="utf-8")
+    return RustBuildResult(
+        key=key,
+        hit=hit,
+        built=not hit,
+        pool_dir=pooled,
+        binaries=binaries,
+    )
+
+
+def install_rust_output(source: Path, release: Path) -> None:
+    """Link pooled Rust binaries and copy the pool marker into a staged release."""
+    marker = source / RUST_BUILD_MARKER
+    if not marker.is_file():
+        return
+    _ = shutil.copy2(marker, release / RUST_BUILD_MARKER)
+    src_bin = source / RUST_BIN_DIR
+    if not src_bin.is_dir():
+        return
+    for entry in sorted(src_bin.iterdir()):
+        if entry.is_file() or entry.is_symlink():
+            _link(release / RUST_BIN_DIR / entry.name, entry.resolve(strict=True))
+
+
 def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> tuple[str, ...]:
     """Delete pool entries no protected release uses; returns the removed `kind/name` entries."""
     used: dict[str, set[str]] = {kind: set() for kind in _POOLS}
@@ -357,6 +594,9 @@ def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> t
         marker = release / "ui" / "web" / _WEB_MARKER
         if marker.is_file():
             used["web-builds"].add(marker.read_text(encoding="utf-8").strip())
+        rust_marker = release / RUST_BUILD_MARKER
+        if rust_marker.is_file():
+            used["rust-builds"].add(rust_marker.read_text(encoding="utf-8").strip())
     removed: list[str] = []
     for kind in _POOLS:
         root = host_home / "shared" / kind
