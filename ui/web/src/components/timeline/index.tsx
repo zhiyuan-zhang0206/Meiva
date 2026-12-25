@@ -10,7 +10,7 @@ import { BAR_CLEAR_TOP_PADDING_CLASS, BAR_HEIGHT_PX, FLEX_1, MIN_H_0, OVERFLOW_H
 import { cn } from "@/lib/format/utils";
 
 import { mayBeMarkdownMetadata, useMarkdownMetadataClassifier } from "@/components/content/chat-markdown/markdown-source";
-import { QuoteNavigation, QuoteSelection, QuoteTarget } from "./view/quote/quote";
+import { QuoteNavigation, QuoteSelection, QuoteTarget } from "./quote/quote";
 import { TimelineGroupList, useTimelineGroupWindow } from "./view/group-list";
 import { ServerClockOffset } from "./model/reasoning-clock";
 import type { ReloadRestoreConfig } from "./model/reading-position";

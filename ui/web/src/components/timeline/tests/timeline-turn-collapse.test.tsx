@@ -1,0 +1,365 @@
+import { fireEvent, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { cleanupTimelineTest, makeItem, renderTimeline as render, revealCollapsedCards } from "../view/timeline-test-mock";
+
+import { TimelineView } from "..";
+import type { BackendTimelineItem } from "@/lib/contracts/types";
+
+afterEach(() => {
+  cleanupTimelineTest();
+});
+describe("work block expansion", () => {
+  const runToggle = () => screen.getByTestId("turn-toggle");
+
+  it("keeps parent work and reply visible through a background wait and opens a new live block after the return", () => {
+    const now = Date.now();
+    const startIso = new Date(now - 2_000).toISOString();
+    const prompt = makeItem({ item_id: "h1.0", kind: "user_message", source: "user", payload: "Check the build" });
+    const tools = [
+      makeItem({ item_id: "h2.0", kind: "tool_call", source: "invoke_subagent", payload: '{"task":"Verify build"}', started_at: startIso, ended_at: startIso }),
+      makeItem({ item_id: "h2.1", kind: "tool_call", source: "run_command", payload: '{"command":"pnpm build"}', started_at: startIso, ended_at: null }),
+    ];
+    const answer = makeItem({ item_id: "h3.0", kind: "assistant_message", payload: "I'll report when the build finishes." });
+    const receipt = makeItem({ item_id: "h5.0", kind: "system_note", source: "background_task", payload: "The build passed.", started_at: startIso, ended_at: startIso });
+    const reasoning = makeItem({ item_id: "h6.0", kind: "reasoning", payload: "Check the returned build summary", started_at: startIso, ended_at: null });
+    const { rerender, unmount } = render(<TimelineView turnActive items={[prompt, ...tools]} threadKey="parent" />);
+    expect(runToggle().textContent).toContain("Working for");
+    fireEvent.click(runToggle());
+    revealCollapsedCards();
+    expect(screen.getByText(/Verify build/)).toBeTruthy();
+    expect(screen.getByText(/pnpm build/)).toBeTruthy();
+
+    const answered = [prompt, ...tools, answer];
+    const thinking = [...answered, makeItem({ item_id: "4.0", kind: "reasoning", payload: "", partial: true })];
+    for (const items of [answered, thinking]) {
+      rerender(<TimelineView turnActive items={items} threadKey="parent" />);
+      expect(screen.getByText(answer.payload)).toBeTruthy();
+      expect(screen.getByText(/Verify build/)).toBeTruthy();
+      expect(screen.queryByText(/Working for/)).toBeNull();
+      expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+    }
+
+    const resumed = [...answered, receipt, reasoning];
+    rerender(<TimelineView turnActive items={resumed} threadKey="parent" />);
+    const active = screen.getByRole("button", { name: /Working for/ });
+    expect(active.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(active);
+    revealCollapsedCards();
+    expect(screen.getByText(receipt.payload)).toBeTruthy();
+    expect(screen.getByText(reasoning.payload)).toBeTruthy();
+
+    rerender(<TimelineView items={[]} threadKey="another-agent" />);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    rerender(<TimelineView items={resumed} threadKey="parent" />);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    unmount();
+    render(<TimelineView items={resumed} threadKey="parent" />);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    expect(screen.getAllByTestId("turn-toggle").map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+  });
+
+  it("retains a committed empty output with no duration after loading history", () => {
+    const command = makeItem({ item_id: "s1.9.1.0", kind: "tool_call", source: "run_command", payload: '{"command":"true"}' });
+    const output = makeItem({ item_id: "s1.9.2.0", kind: "tool_call_output", payload: "" });
+    const history = [command, output];
+
+    const { container } = render(<TimelineView items={history} />);
+    fireEvent.click(runToggle());
+    expect(container.querySelector('.timeline-item[data-item-id="s1.9.2.0"]')).toBeTruthy();
+    expect(screen.getByText("Output")).toBeTruthy();
+  });
+
+  it.each([
+    {
+      source: "background_task",
+      payload: 'status:Task id "conversation/task-6775" finished with result:\nCommand exited with code 0.\nLog: file:///tmp/task-6775.log',
+      title: "Background task",
+    },
+    { source: null, payload: "error:isolated failure", title: "Error" },
+  ])("keeps $source $payload collapsed in a categorized card through live updates, settling and reload", ({ source, payload, title }) => {
+    const marker = makeItem({ item_id: "h18417887.0", kind: "system_note", source, payload });
+    const { rerender, unmount } = render(<TimelineView turnActive items={[marker]} />);
+    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+    expect(screen.queryByText(/isolated failure|Retrying attempt|finished with result|unexpected marker body/)).toBeNull();
+    const reply = makeItem({ item_id: "h18417888.0", kind: "assistant_message", payload: "Visible human reply", reply_mode: "naive" });
+    const updated = [marker, makeItem({ item_id: "h18417887.1", kind: "reasoning", payload: "internal thought" }), reply];
+    rerender(<TimelineView turnActive items={updated} />);
+    rerender(<TimelineView items={updated} />);
+    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+    expect(screen.getByText("Visible human reply")).toBeTruthy();
+    expect(screen.queryByText(/isolated failure|Retrying attempt|finished with result|unexpected marker body/)).toBeNull();
+    fireEvent.click(runToggle());
+    const cardToggle = screen.getByRole("button", { name: title });
+    expect(cardToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/isolated failure|Retrying attempt|finished with result|unexpected marker body/)).toBeNull();
+    fireEvent.click(cardToggle);
+    expect(screen.getByText(/isolated failure|Retrying attempt|finished with result|unexpected marker body/)).toBeTruthy();
+    if (payload.startsWith("status:")) {
+      expect(screen.queryByText(/^status:/)).toBeNull();
+    }
+    unmount();
+    render(<TimelineView items={JSON.parse(JSON.stringify(updated)) as BackendTimelineItem[]} />);
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Visible human reply")).toBeTruthy();
+    expect(screen.queryByText(/isolated failure|Retrying attempt|finished with result|unexpected marker body/)).toBeNull();
+  });
+
+  it("starts live work collapsed and reveals its summary and details on click", () => {
+    const now = Date.now();
+    render(
+      <TimelineView
+        turnActive
+        items={[
+          makeItem({ item_id: "1.0", kind: "system_note", note_type: "peer_message", source: "agent:7", payload: "incoming update", started_at: new Date(now - 5_000).toISOString(), ended_at: new Date(now - 5_000).toISOString() }),
+          makeItem({ item_id: "1.1", kind: "reasoning", payload: "live thought", started_at: new Date(now - 5_000).toISOString(), ended_at: null }),
+        ]}
+      />,
+    );
+
+    const toggle = runToggle();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Working for 5s");
+    expect(screen.queryByText("incoming update")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Working for 5s")).toBeTruthy();
+    expect(screen.getByText("1 turn · 1 agent message")).toBeTruthy();
+    const message = screen.getByRole("button", { name: "Peer message · Agent 7" });
+    expect(message.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("incoming update")).toBeNull();
+    expect(screen.queryByText("live thought")).toBeNull();
+    fireEvent.click(message);
+    expect(screen.getByText("incoming update")).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Working for 5s");
+  });
+
+  it("drops a pinned turn expansion when the timeline thread changes", () => {
+    const threadAItems = [
+      makeItem({ item_id: "1.0", kind: "reasoning", payload: "thread A thinking" }),
+      makeItem({ item_id: "1.1", kind: "tool_call", payload: "thread A code" }),
+    ];
+    const { rerender } = render(
+      <TimelineView threadKey="1" items={threadAItems} />,
+    );
+
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(runToggle());
+    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByTestId("card-toggle")).toHaveLength(2);
+    fireEvent.click(screen.getAllByTestId("card-toggle")[1]);
+    expect(screen.getByTestId("python-code").textContent).toBe("thread A code");
+
+    rerender(
+      <TimelineView
+        threadKey="1"
+        items={[
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "thread A update" }),
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "thread A updated code" }),
+        ]}
+      />,
+    );
+    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("python-code").textContent).toBe("thread A updated code");
+
+    rerender(
+      <TimelineView
+        threadKey="2"
+        items={[
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "thread B thinking" }),
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "thread B code" }),
+        ]}
+      />,
+    );
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("python-code")).toBeNull();
+  });
+
+  it("folds a run of ≥2 secondary items into one turn block between primary messages", () => {
+    render(
+      <TimelineView
+        items={[
+          makeItem({ item_id: "0.0", kind: "assistant_message", payload: "hi" }),
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "thinking" }),
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "x=1" }),
+          makeItem({ item_id: "1.2", kind: "tool_call_output", payload: "out" }),
+          makeItem({ item_id: "2.0", kind: "assistant_message", payload: "done" }),
+        ]}
+      />,
+    );
+    const runHeader = runToggle();
+    expect(runHeader.textContent).not.toContain("1 turn");
+    expect(runHeader.getAttribute("aria-expanded")).toBe("false");
+    expect(runHeader.getAttribute("title")).toBeNull();
+    revealCollapsedCards();
+    expect(runHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByTestId("chat-markdown").map((m) => m.textContent)).toEqual([
+      "hi",
+      "thinking",
+      "done",
+    ]);
+    expect(screen.getByTestId("python-code").textContent).toBe("x=1");
+  });
+
+  it("keeps a manually opened child open when its live turn settles", () => {
+    const items = [makeItem({ item_id: "1.0", kind: "reasoning", payload: "live thought" })];
+    const { rerender } = render(<TimelineView turnActive items={items} />);
+    fireEvent.click(runToggle());
+    const card = () => screen.getByTestId("card-toggle");
+    expect(card().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(card());
+    expect(card().getAttribute("aria-expanded")).toBe("true");
+
+    rerender(<TimelineView items={items} />);
+    expect(card().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("live thought")).toBeTruthy();
+  });
+
+  it("turnActive → the live trailing turn opens its items like a finished turn: only agent_chat", () => {
+    render(
+      <TimelineView
+        turnActive
+        items={[
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "finished-thought" }),
+          makeItem({ item_id: "1.1", kind: "assistant_message", payload: "finished-internal-note", reply_mode: "prefix" }),
+          makeItem({ item_id: "2.0", kind: "user_message", source: "user", payload: "go" }),
+          makeItem({ item_id: "2.1", kind: "assistant_message", payload: "opening-reply", reply_mode: "naive" }),
+          makeItem({ item_id: "3.0", kind: "reasoning", payload: "live-thought" }),
+          makeItem({ item_id: "3.1", kind: "tool_call", payload: "live_code = 1" }),
+          makeItem({ item_id: "3.2", kind: "tool_call_output", payload: "live-output" }),
+        ]}
+      />,
+    );
+    const turns = screen.getAllByTestId("turn-toggle");
+    expect(turns).toHaveLength(2);
+    expect(turns[0].getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(turns[1]);
+    expect(turns[1].getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByText("live-thought")).toBeNull();
+    expect(screen.queryByTestId("python-code")).toBeNull();
+    expect(screen.queryByText("live-output")).toBeNull();
+
+    fireEvent.click(turns[0]);
+    expect(screen.queryByText("finished-thought")).toBeNull();
+    expect(screen.getByText("finished-internal-note")).toBeTruthy();
+  });
+
+  it("interrupted items stay in the work block — not peeled out", () => {
+    render(
+      <TimelineView
+        items={[
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "t1" }),
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "c1" }),
+          makeItem({
+            item_id: "1.2",
+            kind: "reasoning",
+            payload: "t2-cut",
+            partial: true,
+            interrupted: true,
+          }),
+        ]}
+      />,
+    );
+    revealCollapsedCards();
+    const runHeader = runToggle();
+    expect(runHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/t2-cut/)).toBeTruthy();
+    expect(screen.queryByText(/reconnects resume receiving/)).toBeNull();
+  });
+
+  it("collapse pinned mid-stream survives the turn going idle, then a click expands", () => {
+    const items = [
+      makeItem({ item_id: "1.0", kind: "reasoning", payload: "think" }),
+      makeItem({ item_id: "1.1", kind: "tool_call", payload: "x=1" }),
+    ];
+    const { rerender } = render(<TimelineView turnActive items={items} />);
+    const runHeader = runToggle();
+    fireEvent.click(runHeader);
+    expect(runHeader.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(runToggle());
+    expect(runHeader.getAttribute("aria-expanded")).toBe("false");
+
+    rerender(<TimelineView items={items} />);
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(runToggle());
+    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("preserves the mounted TurnBlock DOM instance and manual override across front trimming and older-page prepends", () => {
+    const { container, rerender } = render(
+      <TimelineView
+        turnActive
+        threadKey="1"
+        items={[
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "step-1" }),
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "x = 1" }),
+          makeItem({ item_id: "1.2", kind: "tool_call_output", payload: "out-1" }),
+        ]}
+      />,
+    );
+
+    fireEvent.click(runToggle());
+    const initialTurn = container.querySelector('[data-live-activity-window="true"]');
+    const rowFor = (id: string) =>
+      container.querySelector<HTMLElement>(`.timeline-item[data-item-id="${id}"]`)?.parentElement ?? null;
+    const initialRow = rowFor("1.1");
+    expect(initialTurn).not.toBeNull();
+    expect(initialTurn?.getAttribute("data-item-id")).toBe("1.0");
+    expect(initialRow).not.toBeNull();
+
+    rerender(
+      <TimelineView
+        turnActive
+        threadKey="1"
+        items={[
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "x = 1" }),
+          makeItem({ item_id: "1.2", kind: "tool_call_output", payload: "out-1" }),
+          makeItem({ item_id: "1.3", kind: "reasoning", payload: "step-2" }),
+        ]}
+      />,
+    );
+    expect(container.querySelector('[data-live-activity-window="true"]')).toBe(initialTurn);
+    expect(rowFor("1.1")).toBe(initialRow);
+    expect(initialTurn?.getAttribute("data-item-id")).toBe("1.1");
+    expect(initialTurn?.getAttribute("data-turn-id")).toBe("1.1");
+
+    fireEvent.click(runToggle());
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+
+    rerender(
+      <TimelineView
+        turnActive
+        threadKey="1"
+        items={[
+          makeItem({ item_id: "1.2", kind: "tool_call_output", payload: "out-1" }),
+          makeItem({ item_id: "1.3", kind: "reasoning", payload: "step-2" }),
+          makeItem({ item_id: "1.4", kind: "tool_call", payload: "x = 2" }),
+        ]}
+      />,
+    );
+    expect(container.querySelector('[data-live-activity-window="true"]')).toBe(initialTurn);
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+
+    rerender(
+      <TimelineView
+        turnActive
+        threadKey="1"
+        items={[
+          makeItem({ item_id: "0.5", kind: "reasoning", payload: "older-step" }),
+          makeItem({ item_id: "1.2", kind: "tool_call_output", payload: "out-1" }),
+          makeItem({ item_id: "1.3", kind: "reasoning", payload: "step-2" }),
+          makeItem({ item_id: "1.4", kind: "tool_call", payload: "x = 2" }),
+        ]}
+      />,
+    );
+    expect(container.querySelector('[data-live-activity-window="true"]')).toBe(initialTurn);
+    expect(initialTurn?.getAttribute("data-item-id")).toBe("0.5");
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+  });
+});

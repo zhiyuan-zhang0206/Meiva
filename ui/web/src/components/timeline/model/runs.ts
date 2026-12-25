@@ -186,10 +186,16 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
 
 export function turnSummaryEqual(a: TurnSummary, b: TurnSummary): boolean {
   if (a === b) return true;
-  for (const key of Object.keys(a) as (keyof TurnSummary)[]) {
-    if (key !== "sdkCalls" && a[key] !== b[key]) return false;
-  }
   return (
+    a.thinking === b.thinking &&
+    a.code === b.code &&
+    a.output === b.output &&
+    a.turns === b.turns &&
+    a.systemPrompts === b.systemPrompts &&
+    a.compactSummaries === b.compactSummaries &&
+    a.memories === b.memories &&
+    a.agentMessages === b.agentMessages &&
+    a.systemNotes === b.systemNotes &&
     a.sdkCalls.length === b.sdkCalls.length &&
     a.sdkCalls.every((call, index) =>
       call.method === b.sdkCalls[index].method && call.count === b.sdkCalls[index].count)

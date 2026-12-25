@@ -2,12 +2,14 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 
 import { renderWithBrowser, type BrowserRenderOptions } from "@/test-support/render";
-import { useState, type ReactElement, type ReactNode } from "react";
-import { onTestFinished, vi } from "vitest";
+import { memo, useState, type ReactElement, type ReactNode } from "react";
+import { onTestFinished } from "vitest";
 
-import { RIDE_MAX_MS, rideClock } from "../anchor/ride";
+import { DEFAULT_RIDE_CLOCK, RIDE_MAX_MS, RideClockProvider, type RideClock } from "../anchor/ride";
 
-import { createLazyChunk } from "@/components/content/lazy-chunk";
+import { createLazyChunk, type LazyChunk } from "@/components/content/lazy-chunk";
+import { ChatMarkdownRendererProvider } from "@/components/content/markdown";
+import type { ChatMarkdownRenderer } from "@/components/content/chat-markdown/markdown-renderer";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { TIMELINE_WINDOW_LIMITS, TimelineWindowLimitsProvider, type TimelineWindowLimits } from "../model/use-timeline-window";
@@ -37,26 +39,59 @@ function realWallNow(): number {
   return Date.now();
 }
 
+let activeRideClock: RideClock = DEFAULT_RIDE_CLOCK;
+const proxyRideClock: RideClock = {
+  frame: (callback) => activeRideClock.frame(callback),
+  cancel: (id) => activeRideClock.cancel(id),
+  now: () => activeRideClock.now(),
+};
+
+const MockChatMarkdownRenderer = memo(function MockChatMarkdownRenderer({ content }: { content: string }) {
+  return <div data-testid="chat-markdown">{content}</div>;
+});
+
+const mockMarkdownChunk: LazyChunk<typeof ChatMarkdownRenderer> = {
+  peek: () => MockChatMarkdownRenderer,
+  load: () => Promise.resolve(MockChatMarkdownRenderer),
+  preload: () => Promise.resolve(),
+};
+
 function TimelineQueryWrapper({ children }: { children: ReactNode }) {
   // One limits value per mount, so a re-render with identical props stays a no-op for the view.
   const [limits] = useState(windowLimitsView);
   return (
     <WallClockProvider wallNow={realWallNow}>
-      <QueryClientProvider client={timelineQueryClient}>
-        <ApiProvider api={transport}>
-          <TimelineWindowLimitsProvider value={limits}>
-            <PythonCodeHighlighterProvider value={pendingHighlighter}>
-              {children}
-            </PythonCodeHighlighterProvider>
-          </TimelineWindowLimitsProvider>
-        </ApiProvider>
-      </QueryClientProvider>
+      <RideClockProvider value={proxyRideClock}>
+        <QueryClientProvider client={timelineQueryClient}>
+          <ApiProvider api={transport}>
+            <TimelineWindowLimitsProvider value={limits}>
+              <PythonCodeHighlighterProvider value={pendingHighlighter}>
+                {children}
+              </PythonCodeHighlighterProvider>
+            </TimelineWindowLimitsProvider>
+          </ApiProvider>
+        </QueryClientProvider>
+      </RideClockProvider>
     </WallClockProvider>
+  );
+}
+
+function TimelineMockMarkdownWrapper({ children }: { children: ReactNode }) {
+  return (
+    <TimelineQueryWrapper>
+      <ChatMarkdownRendererProvider value={mockMarkdownChunk}>
+        {children}
+      </ChatMarkdownRendererProvider>
+    </TimelineQueryWrapper>
   );
 }
 
 export function render(ui: ReactElement, options?: BrowserRenderOptions) {
   return renderWithBrowser(ui, { wrapper: TimelineQueryWrapper, ...options });
+}
+
+export function renderTimeline(ui: ReactElement, options?: BrowserRenderOptions) {
+  return renderWithBrowser(ui, { wrapper: TimelineMockMarkdownWrapper, ...options });
 }
 
 // meiva:note
@@ -140,7 +175,7 @@ export function ScrollAreaMock({
 export function cleanupTimelineTest() {
   cleanup();
   windowLimits.clear();
-  vi.unstubAllGlobals();
+  activeRideClock = DEFAULT_RIDE_CLOCK;
 }
 
 export function makeItem(
@@ -216,19 +251,27 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
   const rideFrames = new Map<number, () => void>();
   let rideFrameId = 0;
   let rideNow = 0;
-  const realRideClock = { ...rideClock };
-  rideClock.frame = (callback) => { rideFrameId += 1; rideFrames.set(rideFrameId, callback); return rideFrameId; };
-  rideClock.cancel = (id) => { rideFrames.delete(id); };
-  rideClock.now = () => rideNow;
-  onTestFinished(() => { Object.assign(rideClock, realRideClock); });
+  const previousRideClock = activeRideClock;
+  activeRideClock = {
+    frame: (callback) => { rideFrameId += 1; rideFrames.set(rideFrameId, callback); return rideFrameId; },
+    cancel: (id) => { rideFrames.delete(id); },
+    now: () => rideNow,
+  };
+  onTestFinished(() => { activeRideClock = previousRideClock; });
   const writes: number[] = [];
   const observers: { callback: ResizeObserverCallback; targets: Set<Element>; instance: ResizeObserver }[] = [];
 
-  const isViewport = (el: Element) => el.getAttribute("data-testid") === "scroll-viewport";
-  const viewportOf = (el: HTMLElement) => el.closest<HTMLElement>('[data-testid="scroll-viewport"]');
+  const isViewport = (el: Element) => el.getAttribute("data-slot") === "scroll-area-viewport";
+  const viewportOf = (el: HTMLElement) => el.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
   const inFlow = (el: Element): el is HTMLElement =>
-    el instanceof HTMLElement && !el.classList.contains("sr-only") && !el.hidden && el.style.display !== "none";
-  const gapOf = (el: HTMLElement) => /\bspace-y-3\b/.test(el.className) ? 12 : /\bspace-y-1\b/.test(el.className) ? 4 : 0;
+    el instanceof HTMLElement &&
+    !el.hidden &&
+    !(el.className && /\bsr-only\b/.test(el.className)) &&
+    !(el.hasAttribute("style") && el.style.display === "none");
+  const gapOf = (el: HTMLElement) => {
+    const cls = el.className;
+    return !cls ? 0 : /\bspace-y-3\b/.test(cls) ? 12 : /\bspace-y-1\b/.test(cls) ? 4 : 0;
+  };
   const isLog = (el: HTMLElement) => el.getAttribute("role") === "log";
 
   const leafHeight = (el: HTMLElement): number | undefined => {
@@ -298,9 +341,11 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
     return y;
   };
 
-  const scrollHeightOf = (vp: HTMLElement) => Math.max(viewportHeight, columnHeight(vp, new Map()));
-  const maxTop = (vp: HTMLElement) => Math.max(0, scrollHeightOf(vp) - viewportHeight);
-  const clamp = (vp: HTMLElement, value: number) => Math.min(Math.max(0, value), maxTop(vp));
+  const scrollHeightOf = (vp: HTMLElement, memo = new Map<Element, number>()) =>
+    Math.max(viewportHeight, columnHeight(vp, memo));
+  const maxTop = (vp: HTMLElement, memo?: Map<Element, number>) => Math.max(0, scrollHeightOf(vp, memo) - viewportHeight);
+  const clamp = (vp: HTMLElement, value: number, memo?: Map<Element, number>) =>
+    Math.min(Math.max(0, value), maxTop(vp, memo));
 
   const descriptor = (key: string) => {
     for (let proto: object | null = HTMLElement.prototype; proto; proto = Object.getPrototypeOf(proto) as object | null) {
@@ -382,8 +427,8 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
       if (isViewport(this)) return box(0, viewportHeight);
       const vp = viewportOf(this);
       if (!vp) return original.rect.call(this);
-      top = clamp(vp, top);
       const memo = new Map<Element, number>();
+      top = clamp(vp, top, memo);
       return box(docTop(this, vp, memo) - top, heightOf(this, memo));
     },
   });
@@ -401,7 +446,9 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
     },
   });
 
-  vi.stubGlobal("ResizeObserver", class {
+  const previousResizeObserver = globalThis.ResizeObserver;
+  onTestFinished(() => { globalThis.ResizeObserver = previousResizeObserver; });
+  globalThis.ResizeObserver = class {
     private readonly record: (typeof observers)[number];
     constructor(callback: ResizeObserverCallback) {
       this.record = { callback, targets: new Set(), instance: this };
@@ -411,9 +458,13 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
     unobserve(target: Element) { this.record.targets.delete(target); }
     disconnect() { this.record.targets.clear(); }
     takeRecords() { return []; }
-  });
+  };
 
-  const viewport = () => screen.getByTestId("scroll-viewport");
+  const viewport = () => {
+    const node = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!node) throw new Error("timeline viewport is not mounted");
+    return node;
+  };
   const fire = (vp: HTMLElement) => vp.dispatchEvent(new Event("scroll"));
   const rowNode = (itemId: string) => viewport().querySelector<HTMLElement>(
     `.timeline-item[data-item-id="${CSS.escape(itemId)}"], [data-turn-id][data-item-id="${CSS.escape(itemId)}"]`,

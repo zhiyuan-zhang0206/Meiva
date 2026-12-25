@@ -332,10 +332,15 @@ export function useTimelineWindow({
     const content = contentRef.current;
     if (!content) return;
     const observer = new ResizeObserver((entries) => {
-      recordHeights(entries.map((entry) => ({
-        node: entry.target as HTMLElement,
-        height: entry.borderBoxSize[0]?.blockSize ?? (entry.target as HTMLElement).getBoundingClientRect().height,
-      })));
+      const measured: { node: HTMLElement; height: number }[] = [];
+      for (const entry of entries) {
+        if (!(entry.target instanceof HTMLElement)) continue;
+        measured.push({
+          node: entry.target,
+          height: entry.borderBoxSize[0]?.blockSize ?? entry.target.getBoundingClientRect().height,
+        });
+      }
+      recordHeights(measured);
     });
     rowObserverRef.current = { observer, nodes: new Set() };
     return () => {
