@@ -109,7 +109,8 @@ def record_open_turn(conn: Connection, turn: OpenTurn) -> None:
     """Open `turn`, or widen the time span of the same turn that is already open.
 
     Times are normalized UTC ISO-8601 strings, which order as text. A stopped turn keeps the row.
-    The same stop cuts short a turn that the harness starts meanwhile, so the row takes its inputs.
+    The same stop cuts short a turn that the harness starts meanwhile, so the row takes its inputs,
+    or is marked from the start when no turn was open.
     """
     if not conn.in_transaction:
         raise ValueError("An open turn requires the current transaction")
@@ -125,12 +126,14 @@ def record_open_turn(conn: Connection, turn: OpenTurn) -> None:
     _ = conn.execute(
         """
         INSERT INTO host_open_turn
-            (singleton, harness, session_id, provider_turn_id, started_at, active_at, inbox_ids)
-        VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT (singleton) DO UPDATE SET
+            (singleton, harness, session_id, provider_turn_id, started_at, active_at, inbox_ids,
+             stop_cause, stopped_at)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (singleton) DO UPDATE SET
             harness = excluded.harness, session_id = excluded.session_id,
             provider_turn_id = excluded.provider_turn_id,
             started_at = excluded.started_at, active_at = excluded.active_at,
-            inbox_ids = excluded.inbox_ids
+            inbox_ids = excluded.inbox_ids,
+            stop_cause = excluded.stop_cause, stopped_at = excluded.stopped_at
         """,
         (
             turn.harness,
@@ -139,6 +142,8 @@ def record_open_turn(conn: Connection, turn: OpenTurn) -> None:
             started,
             active,
             json.dumps(turn.inbox_ids),
+            None if turn.stop is None else turn.stop.cause.value,
+            None if turn.stop is None else turn.stop.at,
         ),
     )
 

@@ -135,7 +135,7 @@ class LiveTurn:
     def provider_turn(self) -> ProviderTurn:
         return ProviderTurn(self.session_id, self.provider_turn_id)
 
-    def open_turn(self, session: HarnessSession | None, at: str) -> OpenTurn:
+    def open_turn(self, session: HarnessSession | None, at: str, stop: TurnStop | None) -> OpenTurn:
         return OpenTurn(
             "meiva" if session is None else Harness(session.harness).value,
             self.session_id,
@@ -144,6 +144,7 @@ class LiveTurn:
             at,
             # A turn the user stopped is not resumed.
             () if self.cancelled else tuple(sorted(self.members)),
+            stop,
         )
 
 
@@ -278,6 +279,12 @@ class AgentLane:
         record is not projected yet. An open row without this was left over."""
         projecting = self.projection is not None and not self.projection.done()
         return self.active is not None or bool(self.terminals) or projecting
+
+    @property
+    def record_read_due(self) -> bool:
+        """Whether a live read of the record has something to look for. Once the session is being
+        closed, only the end of a turn does: the close reads the whole record itself."""
+        return bool(self.terminals) or (self.tail_dirty and self.close is None)
 
     def turn_to_stop(self, selection: str | None) -> StoppedTurn | None:
         """What a stop of `selection` stops; None when that turn is over."""

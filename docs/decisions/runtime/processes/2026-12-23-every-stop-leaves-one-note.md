@@ -14,7 +14,8 @@ work, and the user sees no reason.
    The rule is the same for all four harnesses, and for a restart, a deploy, a crash and a kill.
    This overturns rule 6 of the earlier decision.
 2. **The turn in progress is the fact both paths read.** `host_open_turn` names its inputs. A clean
-   stop marks the row with the cause and the time before it interrupts; a start that finds an
+   stop marks the row with the cause and the time before it interrupts, and a turn whose start is
+   read only after that gets a row that is marked already; a start that finds an
    unmarked row marks it as an end without a clean stop. The first cause stands, so a Host killed
    while it stops for a deploy still says deploy.
 3. **The input is never replayed.** Its tools may have taken effect. The note names the last recorded

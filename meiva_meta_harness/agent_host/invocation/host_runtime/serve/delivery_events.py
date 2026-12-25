@@ -108,7 +108,9 @@ class SessionEvents:
         return None if active is None else active.selection
 
     def _open_turn(self, state: AgentLane, active: LiveTurn) -> OpenTurn:
-        return active.open_turn(state.session, self.now().astimezone(UTC).isoformat())
+        at = self.now().astimezone(UTC).isoformat()
+        stop = None if state.stop is None else state.stop.stop
+        return active.open_turn(state.session, at, stop)
 
     async def _started(self, agent: UUID, state: AgentLane, event: TurnStarted) -> None:
         session = state.session
@@ -218,7 +220,7 @@ class SessionEvents:
         if await self._driver.observe_event(agent, session, event):
             state.exited = True
         await self._observe_boundary(agent, state, event, active)
-        if state.terminals or state.tail_dirty:
+        if state.record_read_due:
             self._schedule_projection(agent, state, session)
         if active is not None and active.view is not None:
             await self._timeline.observe(agent, active.view, event, active.keys)
@@ -244,7 +246,7 @@ class SessionEvents:
 
     async def _project_live(self, agent: UUID, state: AgentLane, session: HarnessSession) -> None:
         try:
-            while state.terminals or state.tail_dirty:
+            while state.record_read_due:
                 terminal = state.terminals.popleft() if state.terminals else None
                 state.tail_dirty = False
                 lost, state.lost = state.lost, set()

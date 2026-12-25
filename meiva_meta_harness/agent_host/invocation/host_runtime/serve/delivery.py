@@ -452,6 +452,10 @@ class DeliveryService(SessionEvents):
             close.lost = tuple(
                 item.description for item in self.schedule_work(agent) if item.parent_id is None
             )
+        if state.projection is not None:
+            # It could read the error of a turn that the close cuts off, before `state.reader` knows
+            # of the turn. The Host would take that for a failure of the turn's own.
+            await state.projection
         await self._driver.close_session(agent, session, reason=close.reason)
         if state.reader is not None:
             await state.reader
