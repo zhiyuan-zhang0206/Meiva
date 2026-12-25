@@ -21,7 +21,7 @@
 
 import { Fragment, memo, useMemo, useRef } from "react";
 
-import { MessageAttachment, Thumbnail } from "@/components/content/attachments";
+import { MessageAttachments, Thumbnail } from "@/components/content/attachments";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { PythonCode } from "@/components/content/python-code";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
@@ -159,7 +159,6 @@ function EnvelopeContent({
   codeSurface = false,
   markdown = false,
   imageCaptions = null,
-  imagesFirst = false,
 }: {
   payload: string;
   images?: string[] | null;
@@ -173,7 +172,6 @@ function EnvelopeContent({
   markdown?: boolean;
   /** Backend caption line per image (1:1 with `images`) — attach items only. */
   imageCaptions?: string[] | null;
-  imagesFirst?: boolean;
 }) {
   const body = payload;
   const attachmentHost = useLiveChatView()?.continuation;
@@ -195,26 +193,18 @@ function EnvelopeContent({
       />
     );
   }
-  const imageRow = images?.length ? (
-    <div className={cn(!imagesFirst && showBody && "mt-2", "items-start flex-wrap gap-2", FLEX)}>
-      {images.map((src, idx) => (
-        <Thumbnail
-          key={src}
-          src={src}
-          alt={"attached image"}
-          dimensions={imageDimensions?.[idx] ?? null}
-        />
-      ))}
-    </div>
-  ) : null;
   return (
     <>
-      {imagesFirst ? imageRow : null}
+      <MessageAttachments
+        images={images}
+        imageDimensions={imageDimensions}
+        files={files}
+        host={attachmentHost}
+        className={showBody && "mb-2"}
+      />
       {showBody ? (
         markdown ? (
-          <div className={cn(imagesFirst && images?.length && "mt-2")}>
-            <ChatMarkdown content={body} />
-          </div>
+          <ChatMarkdown content={body} />
         ) : (
           <pre
             className={cn(
@@ -226,15 +216,6 @@ function EnvelopeContent({
           </pre>
         )
       ) : null}
-      {files?.length ? (
-        <div className={cn("items-start flex-wrap gap-2", showBody && "mt-2", FLEX)}>
-          {files.map((file, idx) => (
-            // A sent file keeps its element when its URL changes from this page's name to the host's.
-            <MessageAttachment key={`file-${idx}`} file={file} host={attachmentHost} />
-          ))}
-        </div>
-      ) : null}
-      {!imagesFirst ? imageRow : null}
     </>
   );
 }
@@ -283,7 +264,6 @@ export const ItemView = memo(function ItemView({
             imageDimensions={item.image_dimensions}
             files={item.files}
             source={item.source}
-            imagesFirst
             markdown
           />
         </TimelineItemImageBatch>
@@ -291,6 +271,7 @@ export const ItemView = memo(function ItemView({
     case "assistant_message":
       return (
         <TimelineItemImageBatch>
+          <MessageAttachments files={item.files} host={current} className={markdownPayload !== "" && "mb-2"} />
           <div ref={bodyRef} data-quote-body className={cn("text-[14px] leading-[1.65]", OVERFLOW_HIDDEN)}>
             <ChatMarkdown
               content={markdownPayload}
@@ -306,9 +287,6 @@ export const ItemView = memo(function ItemView({
               } : undefined}
             />
           </div>
-          {item.files && item.files.length > 0 ? (
-            <EnvelopeContent payload="" files={item.files} />
-          ) : null}
         </TimelineItemImageBatch>
       );
     case "tool_call":

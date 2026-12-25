@@ -2,7 +2,8 @@
 
 // meiva:note
 // How a message's attachments are drawn. The timeline and the pending queue share these, so
-// an attachment looks the same before and after it reaches the agent.
+// an attachment looks the same before and after it reaches the agent. Every message reads in
+// one order: its quote, its images, its other files, then its text.
 
 import { FileText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -226,6 +227,37 @@ export function Thumbnail({
 export interface AttachmentReader {
   readonly agent: string;
   readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
+}
+
+// meiva:note
+// A message's attachments in one row, drawn above its text: images first, then other files.
+export function MessageAttachments({ images, imageDimensions, files, host, compact = false, className, testId }: {
+  images?: readonly string[] | null;
+  imageDimensions?: readonly (ImageDimensions | null)[] | null;
+  files?: readonly DrawnFile[] | null;
+  host?: AttachmentReader;
+  compact?: boolean;
+  className?: string | false;
+  testId?: string;
+}) {
+  if (!images?.length && !files?.length) return null;
+  const isImage = (file: DrawnFile) => Number(isRasterImageType(file.content_type));
+  return (
+    <div
+      data-testid={testId}
+      className={cn("flex-wrap", compact ? "items-center gap-1.5" : "items-start gap-2", MIN_W_0, FLEX, className)}
+    >
+      {images?.map((src, idx) => (
+        <Thumbnail key={src} src={src} alt={"attached image"} dimensions={imageDimensions?.[idx] ?? null} />
+      ))}
+      {[...(files ?? []).entries()]
+        .sort(([, a], [, b]) => isImage(b) - isImage(a))
+        // The key is the file's own position: it keeps its element when its URL changes.
+        .map(([idx, file]) => (
+          <MessageAttachment key={`file-${idx}`} file={file} host={host} compact={compact} />
+        ))}
+    </div>
+  );
 }
 
 // meiva:note
