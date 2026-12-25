@@ -8,12 +8,12 @@
 //!    `<release>/bin/meiva -> ../rust-bin/meiva -> ../../shared/rust-builds/<hash>/bin/meiva`
 //!    resolves `<release>/.venv/bin/python` instead of the shared build pool directory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 pub const PYTHON_CLI_ENV: &str = "MEIVA_PYTHON_CLI";
@@ -55,7 +55,9 @@ fn resolve_argv0(argv0: &Path, env: &BTreeMap<String, String>) -> Option<PathBuf
 fn venv_python_near(link_or_file: &Path) -> Option<PathBuf> {
     let dir = link_or_file.parent()?;
     let mut candidates = Vec::with_capacity(2);
-    if let Some(release_dir) = dir.parent() {
+    if dir.components().next_back() == Some(Component::ParentDir) {
+        candidates.push(dir.join("..").join(".venv").join("bin").join("python"));
+    } else if let Some(release_dir) = dir.parent() {
         candidates.push(release_dir.join(".venv").join("bin").join("python"));
     }
     candidates.push(dir.join(".venv").join("bin").join("python"));
@@ -64,7 +66,11 @@ fn venv_python_near(link_or_file: &Path) -> Option<PathBuf> {
 
 fn walk_symlinks_for_venv(start: &Path) -> Option<PathBuf> {
     let mut current = start.to_path_buf();
+    let mut visited = HashSet::new();
     for _ in 0..=MAX_SYMLINK_HOPS {
+        if !visited.insert(current.clone()) {
+            return None;
+        }
         if let Some(python) = venv_python_near(&current) {
             return Some(python);
         }
@@ -145,7 +151,7 @@ pub fn resolve_passthrough_target(
 pub fn exec_passthrough(
     exe_path: &Path,
     argv0: Option<&Path>,
-    orig_args: &[String],
+    orig_args: &[OsString],
     env: &BTreeMap<String, String>,
 ) -> String {
     let target = match resolve_passthrough_target(exe_path, argv0, env) {
@@ -267,6 +273,58 @@ mod tests {
         assert_eq!(
             fs::canonicalize(&direct.program).unwrap(),
             fs::canonicalize(&release_venv).unwrap()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn symlink_loops_deep_chains_and_dangling_links_terminate_boundedly() {
+        let dir = temp_dir("symlink-edges");
+        // Cycle: a -> b -> a
+        let a = dir.join("a");
+        let b = dir.join("b");
+        std::os::unix::fs::symlink(&b, &a).unwrap();
+        std::os::unix::fs::symlink(&a, &b).unwrap();
+        assert!(walk_symlinks_for_venv(&a).is_none());
+
+        // Self-loop: self -> self
+        let self_link = dir.join("self");
+        std::os::unix::fs::symlink(&self_link, &self_link).unwrap();
+        assert!(walk_symlinks_for_venv(&self_link).is_none());
+
+        // Dangling symlink
+        let dangling = dir.join("dangling");
+        std::os::unix::fs::symlink(dir.join("missing/target"), &dangling).unwrap();
+        assert!(walk_symlinks_for_venv(&dangling).is_none());
+
+        // Deep chain (> MAX_SYMLINK_HOPS) leading to a valid venv at the end.
+        let end_dir = dir.join("end");
+        let end_bin = end_dir.join("bin/meiva");
+        let end_venv = end_dir.join(".venv/bin/python");
+        touch_exec(&end_bin);
+        touch_exec(&end_venv);
+        let mut prev = end_bin;
+        for i in 0..(MAX_SYMLINK_HOPS + 4) {
+            let link = dir.join(format!("hop-{i}"));
+            std::os::unix::fs::symlink(&prev, &link).unwrap();
+            prev = link;
+        }
+        assert!(walk_symlinks_for_venv(&prev).is_none());
+
+        // Relative symlink containing `..` where final file sits directly inside release dir.
+        let rel = dir.join("rel");
+        let sub = rel.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let py = dir.join(".venv/bin/python");
+        touch_exec(&py);
+        let real_bin = rel.join("meiva");
+        touch_exec(&real_bin);
+        let sub_link = sub.join("meiva");
+        std::os::unix::fs::symlink("../meiva", &sub_link).unwrap();
+        assert_eq!(
+            fs::canonicalize(walk_symlinks_for_venv(&sub_link).unwrap()).unwrap(),
+            fs::canonicalize(&py).unwrap()
         );
 
         let _ = fs::remove_dir_all(&dir);

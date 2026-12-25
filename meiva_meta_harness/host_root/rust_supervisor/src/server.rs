@@ -130,6 +130,48 @@ fn header_value<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
         .map(|h| h.value.as_str())
 }
 
+fn header_count(request: &Request, name: &str) -> usize {
+    request
+        .headers()
+        .iter()
+        .filter(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .count()
+}
+
+fn validate_framing_headers(request: &Request) -> Result<Option<u64>, (u16, String)> {
+    let mut content_length: Option<u64> = None;
+    let mut has_transfer_encoding = false;
+    for h in request.headers() {
+        let name = h.field.as_str().as_str();
+        if name.eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() {
+                return Err((400, "duplicate Content-Length header".to_owned()));
+            }
+            let val = h.value.as_str().trim_matches(|c| c == ' ' || c == '\t');
+            if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+                return Err((400, "invalid Content-Length header".to_owned()));
+            }
+            let parsed = val
+                .parse::<u64>()
+                .map_err(|_| (400, "Content-Length header overflow".to_owned()))?;
+            content_length = Some(parsed);
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            let val = h.value.as_str().trim_matches(|c| c == ' ' || c == '\t');
+            if has_transfer_encoding || !val.eq_ignore_ascii_case("chunked") {
+                return Err((400, "unsupported Transfer-Encoding header".to_owned()));
+            }
+            has_transfer_encoding = true;
+        }
+    }
+    if has_transfer_encoding && content_length.is_some() {
+        return Err((
+            400,
+            "conflicting Content-Length and Transfer-Encoding headers".to_owned(),
+        ));
+    }
+    Ok(content_length)
+}
+
 fn split_path_and_query(url: &str) -> (&str, Option<&str>) {
     match url.split_once('?') {
         Some((p, q)) => (p, Some(q)),
@@ -141,21 +183,26 @@ fn parse_include_bridges(query: Option<&str>) -> Result<bool, String> {
     let Some(q) = query else {
         return Ok(true);
     };
+    let mut found: Option<bool> = None;
     for pair in q.split('&') {
         if pair.is_empty() {
             continue;
         }
         if let Some((k, v)) = pair.split_once('=') {
             if k == "include_bridges" {
-                return match v.to_ascii_lowercase().as_str() {
-                    "true" | "1" | "yes" | "on" => Ok(true),
-                    "false" | "0" | "no" | "off" => Ok(false),
-                    _ => Err(format!("invalid include_bridges query value: {v:?}")),
+                if found.is_some() {
+                    return Err("duplicate include_bridges query parameter".to_owned());
+                }
+                let parsed = match v.to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" | "on" => true,
+                    "false" | "0" | "no" | "off" => false,
+                    _ => return Err(format!("invalid include_bridges query value: {v:?}")),
                 };
+                found = Some(parsed);
             }
         }
     }
-    Ok(true)
+    Ok(found.unwrap_or(true))
 }
 
 fn parse_json_body<T: DeserializeOwned + Default>(
@@ -244,11 +291,17 @@ fn handle_request(
     busy: &Arc<AtomicBool>,
     max_archive_bytes: u64,
 ) {
+    let content_length = match validate_framing_headers(&request) {
+        Ok(cl) => cl,
+        Err((status, msg)) => return respond_error(request, status, msg),
+    };
     let Some(expected) = read_bearer_token(&rt.config.host_home) else {
         respond_error(request, 503, "meiva.token unavailable");
         return;
     };
-    if !verify_bearer(header_value(&request, "Authorization"), &expected) {
+    if header_count(&request, "Authorization") != 1
+        || !verify_bearer(header_value(&request, "Authorization"), &expected)
+    {
         respond_error(request, 401, "unauthorized");
         return;
     }
@@ -292,6 +345,18 @@ fn handle_request(
             let _ = request.respond(json_response(status, &reply));
         }
         (Method::Post, ROOT_STAGE_PATH) => {
+            if header_count(&request, ROOT_RELEASE_ID_HEADER) > 1
+                || header_count(&request, ROOT_RELEASE_SHA_HEADER) > 1
+            {
+                return respond_error(request, 400, "duplicate release metadata header");
+            }
+            if content_length.is_some_and(|len| len > max_archive_bytes) {
+                return respond_error(
+                    request,
+                    413,
+                    format!("release archive exceeds {max_archive_bytes} bytes"),
+                );
+            }
             let raw_id = header_value(&request, ROOT_RELEASE_ID_HEADER)
                 .unwrap_or("")
                 .trim()

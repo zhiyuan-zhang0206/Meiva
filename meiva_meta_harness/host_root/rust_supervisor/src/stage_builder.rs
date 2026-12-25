@@ -1,7 +1,9 @@
 //! Pluggable stage builders delegating Python/Node artifact builds to single-source Python code.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -116,21 +118,26 @@ impl SubprocessStageBuilder {
 }
 
 fn read_bounded_stream<R: Read>(mut reader: R) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out: VecDeque<u8> = VecDeque::with_capacity(MAX_OUTPUT_BYTES.min(8192));
     let mut buf = [0u8; 4096];
     loop {
         match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                out.extend_from_slice(&buf[..n]);
-                if out.len() > MAX_OUTPUT_BYTES {
-                    let drop_count = out.len() - MAX_OUTPUT_BYTES;
-                    let _ = out.drain(..drop_count);
+                if n >= MAX_OUTPUT_BYTES {
+                    out.clear();
+                    out.extend(&buf[n - MAX_OUTPUT_BYTES..n]);
+                    continue;
                 }
+                let overflow = out.len().saturating_add(n).saturating_sub(MAX_OUTPUT_BYTES);
+                if overflow > 0 {
+                    let _ = out.drain(..overflow);
+                }
+                out.extend(&buf[..n]);
             }
         }
     }
-    out
+    out.into_iter().collect()
 }
 
 fn format_tail(label: &str, bytes: &[u8]) -> String {
@@ -162,6 +169,16 @@ fn format_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
     }
 }
 
+fn kill_process_group(child: &mut Child) {
+    let pid = child.id() as libc::pid_t;
+    if pid > 0 {
+        // Spawned with `process_group(0)`, so `-pid` targets the entire child tree.
+        let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<Option<i32>, String> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -169,8 +186,7 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<Option<i32>
             Ok(Some(status)) => return Ok(status.code()),
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_process_group(child);
                     return Ok(None);
                 }
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -216,7 +232,8 @@ impl StageBuilder for SubprocessStageBuilder {
             .arg(if include_bridges { "true" } else { "false" })
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .process_group(0);
 
         let mut child = cmd.spawn().map_err(|err| {
             format!(

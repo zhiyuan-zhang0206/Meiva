@@ -350,7 +350,11 @@ pub fn read_bearer_token(host_home: &Path) -> Option<String> {
         return None;
     }
     let text = std::str::from_utf8(&buf).ok()?.trim();
-    if text.is_empty() || text.chars().any(char::is_whitespace) {
+    if !(32..=256).contains(&text.len())
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
+    {
         return None;
     }
     Some(text.to_owned())

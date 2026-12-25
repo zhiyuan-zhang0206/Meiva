@@ -405,4 +405,170 @@ mod tests {
         assert_eq!(daemon_err["error"]["code"], JSONRPC_INTERNAL_ERROR);
         assert_eq!(daemon_err["error"]["message"], "daemon refused");
     }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        struct StaticCaller(Value);
+        impl DaemonCaller for StaticCaller {
+            fn call(&mut self, _payload: Map<String, Value>) -> Result<Value, String> {
+                Ok(self.0.clone())
+            }
+        }
+
+        fn arb_json_leaf() -> impl Strategy<Value = Value> {
+            prop_oneof![
+                Just(Value::Null),
+                any::<bool>().prop_map(Value::Bool),
+                any::<i64>().prop_map(Value::from),
+                prop::collection::vec(
+                    prop_oneof![
+                        any::<char>(),
+                        Just('\0'),
+                        Just('\t'),
+                        Just('\r'),
+                        Just('\n'),
+                    ],
+                    0..24
+                )
+                .prop_map(|cs| Value::String(cs.into_iter().collect())),
+            ]
+        }
+
+        fn arb_json_value() -> impl Strategy<Value = Value> {
+            arb_json_leaf().prop_recursive(3, 24, 6, |inner| {
+                prop_oneof![
+                    prop::collection::vec(inner.clone(), 0..5).prop_map(Value::Array),
+                    prop::collection::btree_map("[a-zA-Z_]{0,12}", inner, 0..5)
+                        .prop_map(|m| Value::Object(m.into_iter().collect())),
+                ]
+            })
+        }
+
+        fn arb_opt_value() -> impl Strategy<Value = Option<Value>> {
+            prop_oneof![Just(None), arb_json_value().prop_map(Some)]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+
+            #[test]
+            fn arbitrary_bytes_never_panic_and_return_bounded_error(raw in prop::collection::vec(any::<u8>(), 0..512)) {
+                let mut caller = StaticCaller(json!([]));
+                let out = handle_jsonrpc_line(&raw, "chrome", &mut caller);
+                if let Some(val) = out {
+                    prop_assert_eq!(&val["jsonrpc"], "2.0");
+                    let is_err = val.get("error").is_some();
+                    let is_res = val.get("result").is_some();
+                    prop_assert!(is_err ^ is_res);
+                }
+            }
+
+            #[test]
+            fn deeply_nested_json_never_panics(depth in 1usize..2048, use_array in any::<bool>()) {
+                let mut payload = Vec::with_capacity(depth * 2 + 8);
+                if use_array {
+                    payload.resize(depth, b'[');
+                    payload.extend_from_slice(&vec![b']'; depth]);
+                } else {
+                    for _ in 0..depth {
+                        payload.extend_from_slice(br#"{"a":"#);
+                    }
+                    payload.push(b'0');
+                    payload.extend_from_slice(&vec![b'}'; depth]);
+                }
+                let mut caller = StaticCaller(json!([]));
+                let reply = handle_jsonrpc_line(&payload, "chrome", &mut caller);
+                if let Some(reply) = reply {
+                    let code = reply["error"]["code"].as_i64().unwrap();
+                    prop_assert!(code == JSONRPC_PARSE_ERROR || code == JSONRPC_INVALID_REQUEST);
+                } else {
+                    // Valid JSON object without an `id` field is treated as a notification (depth <= 128).
+                    prop_assert!(!use_array && depth <= 128);
+                }
+            }
+
+            #[test]
+            fn tool_normalization_never_leaks_snake_case_and_preserves_camel(
+                in_snake in arb_opt_value(),
+                in_camel in arb_opt_value(),
+                out_snake in arb_opt_value(),
+                out_camel in arb_opt_value(),
+                extra_name in "[a-z_]{1,16}",
+            ) {
+                let mut tool = Map::new();
+                tool.insert("name".to_string(), Value::String(extra_name));
+                if let Some(ref v) = in_snake {
+                    tool.insert("input_schema".to_string(), v.clone());
+                }
+                if let Some(ref v) = in_camel {
+                    tool.insert("inputSchema".to_string(), v.clone());
+                }
+                if let Some(ref v) = out_snake {
+                    tool.insert("output_schema".to_string(), v.clone());
+                }
+                if let Some(ref v) = out_camel {
+                    tool.insert("outputSchema".to_string(), v.clone());
+                }
+                let norm = normalize_tool(tool);
+                let obj = norm.as_object().unwrap();
+                prop_assert!(!obj.contains_key("input_schema"));
+                prop_assert!(!obj.contains_key("output_schema"));
+                prop_assert!(obj.get("inputSchema").is_some_and(Value::is_object));
+                match (&in_camel, &in_snake) {
+                    (Some(Value::Object(c)), _) => prop_assert_eq!(obj.get("inputSchema"), Some(&Value::Object(c.clone()))),
+                    (Some(_), _) => prop_assert_eq!(obj.get("inputSchema"), Some(&json!({"type": "object"}))),
+                    (None, Some(Value::Object(s))) => prop_assert_eq!(obj.get("inputSchema"), Some(&Value::Object(s.clone()))),
+                    _ => prop_assert_eq!(obj.get("inputSchema"), Some(&json!({"type": "object"}))),
+                }
+                match (&out_camel, &out_snake) {
+                    (Some(c), _) => prop_assert_eq!(obj.get("outputSchema"), Some(c)),
+                    (None, Some(s)) => prop_assert_eq!(obj.get("outputSchema"), Some(s)),
+                    (None, None) => prop_assert!(!obj.contains_key("outputSchema")),
+                }
+            }
+
+            #[test]
+            fn result_normalization_never_leaks_snake_case_and_preserves_camel(
+                err_snake in arb_opt_value(),
+                err_camel in arb_opt_value(),
+                sc_snake in arb_opt_value(),
+                sc_camel in arb_opt_value(),
+                mime_snake in arb_opt_value(),
+                mime_camel in arb_opt_value(),
+                res_mime_snake in arb_opt_value(),
+                res_mime_camel in arb_opt_value(),
+            ) {
+                let mut res = Map::new();
+                if let Some(ref v) = err_snake { res.insert("is_error".to_string(), v.clone()); }
+                if let Some(ref v) = err_camel { res.insert("isError".to_string(), v.clone()); }
+                if let Some(ref v) = sc_snake { res.insert("structured_content".to_string(), v.clone()); }
+                if let Some(ref v) = sc_camel { res.insert("structuredContent".to_string(), v.clone()); }
+                let mut blk = Map::new();
+                blk.insert("type".to_string(), Value::String("resource".to_string()));
+                if let Some(ref v) = mime_snake { blk.insert("mime_type".to_string(), v.clone()); }
+                if let Some(ref v) = mime_camel { blk.insert("mimeType".to_string(), v.clone()); }
+                let mut rsrc = Map::new();
+                if let Some(ref v) = res_mime_snake { rsrc.insert("mime_type".to_string(), v.clone()); }
+                if let Some(ref v) = res_mime_camel { rsrc.insert("mimeType".to_string(), v.clone()); }
+                blk.insert("resource".to_string(), Value::Object(rsrc));
+                res.insert("content".to_string(), Value::Array(vec![Value::Object(blk), json!("raw")]));
+
+                let norm = normalize_tool_result(res);
+                let obj = norm.as_object().unwrap();
+                prop_assert!(!obj.contains_key("is_error"));
+                prop_assert!(!obj.contains_key("structured_content"));
+                if let Some(ref c) = err_camel { prop_assert_eq!(obj.get("isError"), Some(c)); }
+                if let Some(ref c) = sc_camel { prop_assert_eq!(obj.get("structuredContent"), Some(c)); }
+                let b0 = obj["content"][0].as_object().unwrap();
+                prop_assert!(!b0.contains_key("mime_type"));
+                if let Some(ref c) = mime_camel { prop_assert_eq!(b0.get("mimeType"), Some(c)); }
+                let r0 = b0["resource"].as_object().unwrap();
+                prop_assert!(!r0.contains_key("mime_type"));
+                if let Some(ref c) = res_mime_camel { prop_assert_eq!(r0.get("mimeType"), Some(c)); }
+                prop_assert_eq!(&obj["content"][1], &json!("raw"));
+            }
+        }
+    }
 }
