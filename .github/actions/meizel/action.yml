@@ -1,24 +1,31 @@
 name: "Make the pinned meizel importable to the runner's python3"
 description: >
-  The locality checker is a dependency pinned in pyproject.toml's dev group. Jobs that run the
-  repository's stdlib-only scripts with the runner's own python3, before or without the project
-  environment, install exactly that pinned requirement (pure Python, no dependencies) into a
-  directory of their own and put it on PYTHONPATH.
+  The locality checker is a dependency pinned in pyproject.toml's dev group (one or more
+  platform-marker requirements). Jobs that run the repository's stdlib-only scripts with the
+  runner's own python3, before or without the project environment, install the matching pinned
+  requirement (no runtime dependencies) into a directory of their own, put it on PYTHONPATH, and
+  put its bin/ directory (bundling meizel-rs) on PATH.
 runs:
   using: composite
   steps:
     - name: Install the pinned meizel
       shell: bash
       run: |
-        requirement="$(python3 - <<'PY'
+        reqs="$RUNNER_TEMP/meizel-requirements.txt"
+        python3 - <<'PY' > "$reqs"
         import tomllib
 
         with open("pyproject.toml", "rb") as handle:
             group = tomllib.load(handle)["dependency-groups"]["dev"]
-        [pin] = [item for item in group if isinstance(item, str) and item.startswith("meizel @ ")]
-        print(pin)
+        pins = [item for item in group if isinstance(item, str) and item.startswith("meizel @ ")]
+        if not pins:
+            raise SystemExit("no 'meizel @ ' pin found in dependency-groups.dev")
+        for pin in pins:
+            print(pin)
         PY
-        )"
         target="$RUNNER_TEMP/meizel-site"
-        python3 -m pip install --quiet --disable-pip-version-check --no-deps --target "$target" "$requirement"
+        python3 -m pip install --quiet --disable-pip-version-check --no-deps --target "$target" -r "$reqs"
         echo "PYTHONPATH=$target${PYTHONPATH:+:$PYTHONPATH}" >> "$GITHUB_ENV"
+        if [[ -d "$target/bin" ]]; then
+          echo "$target/bin" >> "$GITHUB_PATH"
+        fi

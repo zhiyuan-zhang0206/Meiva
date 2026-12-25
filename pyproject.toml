@@ -31,9 +31,12 @@ dev = [
     "pytest-split",
     "beautifulsoup4>=4.12.3",  # HTML parsing for scripts/model_registry/update_model_pricing.py
     "lxml>=6.0",  # the "lxml" tree builder that update_model_pricing.py asks BeautifulSoup for by name
-    # The locality checker, pinned to a release of its own repository; its rule data (`meizel.toml`,
-    # `meizel.policy.toml`, `meizel.timing_baseline.json`) stays here.
-    "meizel @ git+https://github.com/zhiyuan-zhang0206/meizel@dff67a8b3253258eccb0707b83e4b3d5c7597d4b",
+    # The locality checker (prebuilt wheels bundling `meizel-rs`), pinned to a release of its own
+    # repository; its rule data (`meizel.toml`, `meizel.policy.toml`, `meizel.timing_baseline.json`)
+    # stays here.
+    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-macosx_11_0_arm64.whl ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.14.0/meizel-0.14.0-py3-none-manylinux_2_28_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
 [tool.ruff]
