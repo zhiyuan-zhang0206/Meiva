@@ -72,6 +72,7 @@ class RosterRead:
     records: Mapping[UUID, AgentRecord]
     shells: Mapping[UUID, int]
     children: Mapping[UUID, Mapping[UUID, WorkerIdentity]]
+    bridge_bindings: Mapping[UUID, bool]
 
 
 @dataclass(frozen=True, slots=True)

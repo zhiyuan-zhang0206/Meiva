@@ -5,14 +5,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Lock
+from sqlite3 import Connection
+from threading import Lock, get_ident
 from uuid import UUID
 
 import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import SetChatVisibility
+from base.api_contracts.conversation.live_chat import LiveOperations, SetChatVisibility
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import AllocateShellSession
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -85,11 +87,12 @@ def _agent_cfg(
     display_to_user: bool,
     parent: UUID | None = None,
     nested_under: UUID | None = None,
+    runner: Runner = Runner.HOST,
 ) -> AgentConfig:
     return AgentConfig(
         agent=agent,
         harness=Harness.CLAUDE_CODE,
-        runner=Runner.HOST,
+        runner=runner,
         workspace=home / "ws",
         label=label,
         display_to_user=display_to_user,
@@ -554,3 +557,165 @@ async def test_skipped_hidden_worker_with_batched_schedule_work_hydrates_ancesto
     assert _HIDDEN_IDLE_2 in recs
     assert _HIDDEN_IDLE_LEAF not in recs
     _assert_unfocused_tree(roster_rows(None, (snap,)))
+
+
+def _setup_bridge_host(
+    tmp_path: Path,
+    configs: tuple[AgentConfig, ...],
+    *,
+    attached: set[UUID],
+    bindings: dict[UUID, bool],
+    aliases: dict[UUID, int],
+    calls: list[UUID],
+    loop_thread: int,
+) -> tuple[HostLocalWrites, UserActivity, HostLocalAPI]:
+    registry, writes, shells, _clock, _, _, _, agents = _setup_host(tmp_path, configs)
+
+    def read_attached(agent: UUID, _conn: Connection, _runner: Runner) -> AttachedRunStatus | None:
+        return "running" if agent in attached else None
+
+    def has_bridge_binding(agent: UUID) -> bool:
+        assert get_ident() != loop_thread, "has_bridge_binding ran on the event loop thread"
+        calls.append(agent)
+        return bindings[agent]
+
+    activity = UserActivity(
+        writes=writes,
+        agents=agents,
+        alias_for=aliases.get,
+        schedule_work=_no_schedule,
+        models={},
+        workers=user_worker_identities(registry, agents, lambda _entry: "model-x"),
+        shell_counts=shells.active_counts,
+        shell_rows=shells.active_rows,
+        birth_labels=birth_labels(registry.agents),
+        birth_displays=birth_displays(registry.agents),
+        read_attached_in_conn=read_attached,
+        has_bridge_binding=has_bridge_binding,
+        running_turn_id=lambda _agent: None,
+    )
+    api = HostLocalAPI(
+        writes=writes,
+        apply=_unused_apply,
+        local_agents=lambda: tuple(agents),
+        activity=activity.read,
+        activities=activity.read_many,
+        records=activity.records_of,
+        local_children=activity.children,
+        workers=activity.workers,
+        alias_for=activity.alias_for,
+        read_roster_pass=activity.read_roster_pass,
+    )
+    return writes, activity, api
+
+
+async def _assert_direct_reads_off_loop(activity: UserActivity, calls: list[UUID]) -> None:
+    calls.clear()
+    rows = await activity.read_many(
+        (_ROOT,), LiveOperations(stop=True), include_schedules=True, include_workers=True
+    )
+    assert len(rows) == 1
+    assert calls
+    calls.clear()
+    observed = await activity.children(_ROOT, _REMOTE_PARENT)
+    assert {item.worker.agent for item in observed} == {
+        _HIDDEN_ACTIVE,
+        _HIDDEN_IDLE_LEAF,
+        _REMOTE_HIDDEN_ACTIVE,
+    }
+    assert calls
+
+
+async def test_attached_bridge_binding_checks_always_run_off_event_loop(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    configs = (
+        _agent_cfg(home, _ROOT, label="root", display_to_user=True, runner=Runner.BRIDGE),
+        _agent_cfg(
+            home,
+            _HIDDEN_ACTIVE,
+            label="worker",
+            display_to_user=False,
+            parent=_ROOT,
+            runner=Runner.BRIDGE,
+        ),
+        _agent_cfg(
+            home,
+            _REMOTE_HIDDEN_ACTIVE,
+            label="remote-worker",
+            display_to_user=False,
+            parent=_REMOTE_PARENT,
+            runner=Runner.BRIDGE,
+        ),
+        _agent_cfg(home, _HIDDEN_IDLE_LEAF, label="idle", display_to_user=False, parent=_ROOT),
+    )
+    attached = {_ROOT, _HIDDEN_ACTIVE, _REMOTE_HIDDEN_ACTIVE}
+    bindings = dict.fromkeys(attached, True)
+    calls: list[UUID] = []
+    writes, activity, api = _setup_bridge_host(
+        tmp_path,
+        configs,
+        attached=attached,
+        bindings=bindings,
+        aliases={_ROOT: 1, _HIDDEN_ACTIVE: 11, _REMOTE_HIDDEN_ACTIVE: 21},
+        calls=calls,
+        loop_thread=get_ident(),
+    )
+    with writes.changes.hear_commits(writes.node.host_db.parent):
+        # Cold pass: each attached Agent is checked exactly once, off-loop.
+        cold_snap, _ = await api.read_roster()
+        assert sorted(calls) == sorted(attached)
+        cold_root = cold_snap.agents[0]
+        assert cold_root.working is True and cold_root.liveness is None
+        assert {item.worker.agent for item in cold_root.worker_observations or ()} == {
+            _HIDDEN_ACTIVE
+        }
+        assert {item.worker.agent for item in cold_snap.workers} == {_REMOTE_HIDDEN_ACTIVE}
+
+        # Warm hit: still checks binding state off-loop without mutating the cached snapshot.
+        calls.clear()
+        warm_snap, _ = await api.read_roster()
+        assert sorted(calls) == sorted(attached)
+        assert warm_snap == cold_snap
+
+        # Flipping a visible Agent's binding invalidates the warm pass immediately.
+        calls.clear()
+        bindings[_ROOT] = False
+        unavail_snap, _ = await api.read_roster()
+        assert calls
+        assert unavail_snap.agents[0].liveness == "unavailable"
+        assert unavail_snap.agents[0].working is False
+
+        # Re-prime warm cache, then flip a hidden active worker's binding.
+        bindings[_ROOT] = True
+        _, _ = await api.read_roster()
+        calls.clear()
+        bindings[_HIDDEN_ACTIVE] = False
+        worker_down_snap, _ = await api.read_roster()
+        assert calls
+        assert worker_down_snap.agents[0].worker_observations is None
+
+        await _assert_direct_reads_off_loop(activity, calls)
+
+
+async def test_warm_roster_skips_bridge_binding_checks_without_attached_agents(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    configs = (_agent_cfg(home, _ROOT, label="root", display_to_user=True),)
+    calls: list[UUID] = []
+    writes, _, api = _setup_bridge_host(
+        tmp_path,
+        configs,
+        attached=set(),
+        bindings={},
+        aliases={_ROOT: 1},
+        calls=calls,
+        loop_thread=get_ident(),
+    )
+    with writes.changes.hear_commits(writes.node.host_db.parent):
+        first, _ = await api.read_roster()
+        second, _ = await api.read_roster()
+    assert first == second
+    assert calls == []

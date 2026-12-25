@@ -8,9 +8,6 @@ from uuid import UUID
 from base.api_contracts.conversation.live_chat import LiveHostModel, LiveOperations, LiveUserAgent
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
-    AgentRecord,
-)
 
 from .models import (
     PreparedRoster,
@@ -33,24 +30,29 @@ def live_running_turns(
     return running
 
 
+def warm_attached_ids(warm: WarmRosterPass) -> tuple[UUID, ...]:
+    """Return attached Agent IDs referenced by `warm` whose bridge binding must be re-checked."""
+    records = warm.result.records
+    ids: set[UUID] = {
+        row.agent for row in warm.result.agents if records[row.agent].attached is not None
+    }
+    ids.update(agent for agent, _, _ in warm.worker_dynamic if records[agent].attached is not None)
+    return tuple(ids)
+
+
 def visible_dynamic_snapshot(
     rows: Sequence[LiveUserAgent],
-    records: Mapping[UUID, AgentRecord],
     *,
     context_usage: Callable[[UUID], ContextUsage | None] | None,
     models: Mapping[UUID, LiveHostModel],
-    has_bridge_binding: Callable[[UUID], bool] | None,
+    bridge_bindings: Mapping[UUID, bool],
 ) -> VisibleDynamicSnapshot:
     return tuple(
         (
             row.agent,
             None if context_usage is None else context_usage(row.agent),
             models.get(row.agent),
-            (
-                None
-                if has_bridge_binding is None or records[row.agent].attached is None
-                else has_bridge_binding(row.agent)
-            ),
+            bridge_bindings.get(row.agent),
         )
         for row in rows
     )
@@ -60,7 +62,6 @@ def active_worker_dynamic_snapshot(
     prepared: PreparedRoster,
     *,
     workers: Mapping[UUID, WorkerIdentity],
-    has_bridge_binding: Callable[[UUID], bool] | None,
 ) -> WorkerDynamicSnapshot:
     ids: set[UUID] = set()
     for found in prepared.workers_by_listed.values():
@@ -68,16 +69,12 @@ def active_worker_dynamic_snapshot(
     ids.update(agent for agent in prepared.remote_identities if agent in prepared.records)
     if not ids:
         return ()
-    records = prepared.records
+    bridge_bindings = prepared.read.bridge_bindings
     return tuple(
         (
             agent,
             None if (ident := workers.get(agent)) is None else ident.model,
-            (
-                None
-                if has_bridge_binding is None or records[agent].attached is None
-                else has_bridge_binding(agent)
-            ),
+            bridge_bindings.get(agent),
         )
         for agent in sorted(ids)
     )
@@ -95,7 +92,7 @@ def warm_pass_matches(
     context_usage: Callable[[UUID], ContextUsage | None] | None,
     models: Mapping[UUID, LiveHostModel],
     workers: Mapping[UUID, WorkerIdentity],
-    has_bridge_binding: Callable[[UUID], bool] | None,
+    bridge_bindings: Mapping[UUID, bool],
 ) -> bool:
     if (
         seq != warm.seq
@@ -108,24 +105,18 @@ def warm_pass_matches(
         return False
     current_visible = visible_dynamic_snapshot(
         warm.result.agents,
-        warm.result.records,
         context_usage=context_usage,
         models=models,
-        has_bridge_binding=has_bridge_binding,
+        bridge_bindings=bridge_bindings,
     )
     if current_visible != warm.visible_dynamic:
         return False
     if warm.worker_dynamic:
-        records = warm.result.records
         current_workers = tuple(
             (
                 agent,
                 None if (ident := workers.get(agent)) is None else ident.model,
-                (
-                    None
-                    if has_bridge_binding is None or records[agent].attached is None
-                    else has_bridge_binding(agent)
-                ),
+                bridge_bindings.get(agent),
             )
             for agent, _, _ in warm.worker_dynamic
         )
@@ -148,7 +139,6 @@ def build_warm_pass(
     context_usage: Callable[[UUID], ContextUsage | None] | None,
     models: Mapping[UUID, LiveHostModel],
     workers: Mapping[UUID, WorkerIdentity],
-    has_bridge_binding: Callable[[UUID], bool] | None,
     result: RosterPassData,
 ) -> WarmRosterPass:
     return WarmRosterPass(
@@ -161,13 +151,10 @@ def build_warm_pass(
         items=items,
         visible_dynamic=visible_dynamic_snapshot(
             agents,
-            prepared.records,
             context_usage=context_usage,
             models=models,
-            has_bridge_binding=has_bridge_binding,
+            bridge_bindings=prepared.read.bridge_bindings,
         ),
-        worker_dynamic=active_worker_dynamic_snapshot(
-            prepared, workers=workers, has_bridge_binding=has_bridge_binding
-        ),
+        worker_dynamic=active_worker_dynamic_snapshot(prepared, workers=workers),
         result=result,
     )

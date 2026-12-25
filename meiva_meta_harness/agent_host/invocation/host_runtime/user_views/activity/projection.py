@@ -36,15 +36,11 @@ def foreground_state(
     agent: UUID,
     attached: AttachedRunStatus | None,
     *,
-    has_bridge_binding: Callable[[UUID], bool] | None,
+    bridge_binding: bool | None,
     running_turn_id: Callable[[UUID], str | None],
 ) -> tuple[bool, bool]:
     if attached is not None:
-        effective = (
-            "unavailable"
-            if has_bridge_binding is not None and not has_bridge_binding(agent)
-            else attached
-        )
+        effective = "unavailable" if bridge_binding is False else attached
         return effective != "unavailable", effective == "running"
     return True, running_turn_id(agent) is not None
 
@@ -161,7 +157,6 @@ def build_live_user_agent(
     birth_displays: Callable[[UUID], bool] | None,
     birth_fork_sources: Callable[[UUID], UUID | None] | None,
     context_usage: Callable[[UUID], ContextUsage | None] | None,
-    has_bridge_binding: Callable[[UUID], bool] | None,
     running_turn_id: Callable[[UUID], str | None],
     has_workspace: Callable[[UUID], bool] | None,
     last_contact: Callable[[UUID], datetime | None] | None,
@@ -174,7 +169,7 @@ def build_live_user_agent(
     reachable, working = foreground_state(
         agent,
         record.attached,
-        has_bridge_binding=has_bridge_binding,
+        bridge_binding=read.bridge_bindings.get(agent),
         running_turn_id=running_turn_id,
     )
     platform_shells, shell_count = project_shells(

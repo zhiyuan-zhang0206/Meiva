@@ -264,6 +264,13 @@ async def _walk_the_bridge(walk: _Walk, home: Path) -> None:
     _ = await walk("POST", entry.BRIDGE_EVENTS, 204, json=events, headers=local)
     names = {key: str(value) for key, value in scope.items()}
     _ = await walk("GET", entry.BRIDGE_HINTS, params=names, headers=local)
+    # Exercise both cold and warm roster passes while an attached Bridge Agent is active.
+    first = _OBJECT.validate_json((await walk("GET", entry.AGENTS)).content)
+    second = _OBJECT.validate_json((await walk("GET", entry.AGENTS)).content)
+    assert any(
+        row["agent"] == scope["agent_uuid"] for row in _ROWS.validate_python(first["agents"])
+    )
+    assert second == first
     _ = await walk("POST", entry.BRIDGE_ADMIN_REVOKE, 204, json={"binding_id": scope["binding_id"]})
 
 
