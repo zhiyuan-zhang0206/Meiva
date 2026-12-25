@@ -1,0 +1,9 @@
+exports = ["decisions.py", "operations.py", "schedule_rows.py"]
+
+[uses]
+"operations.py" = ["decisions.py", "schedule_rows.py"]
+"schedule_rows.py" = ["decisions.py"]
+
+[purity]
+"__init__.py" = "strict"
+"decisions.py" = "strict"

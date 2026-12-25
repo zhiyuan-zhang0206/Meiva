@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
@@ -35,11 +36,72 @@ from base.api_contracts.memory_search import (
     memory_content_hash,
 )
 from base.packages.docs.notes import parse_note
+from meiva_meta_harness.agent_host.invocation.composer.inherited_blocks import extract_inherit_body
 
 _log = logging.getLogger(__name__)
 
 _PASSAGE_CHARS = 1200
 DEFAULT_SEARCH_TIMEOUT_S = 10.0
+
+
+# meiva:note
+# Where shared memory lives and how to reach the memory-search sidecar: the pool root, the
+# sidecar's text-search address, and the embedding-space target of semantic search.
+@dataclass(frozen=True, slots=True)
+class MemoryAccess:
+    root: Path | None
+    search_uri: str | None = None
+    semantic: SemanticMemory | None = None
+    http_client: httpx.AsyncClient | None = None
+    cluster_token: str | None = field(default=None, repr=False)
+    timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S
+
+
+# meiva:note
+# The body of one ancestor's `memory/INHERIT.md`: frontmatter stripped, at most one character
+# over `max_body_chars` so the reader can see it was clipped; None when there is no file.
+def inherit_body(path: Path, *, max_body_chars: int) -> str | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        _log.warning("[standing-context] unreadable memory file %s: %s", path, exc)
+        return None
+    body = extract_inherit_body(text)
+    return body[: max_body_chars + 1] if body else None
+
+
+async def search_memory_with_deadline(
+    memory: MemoryAccess,
+    query: str,
+    *,
+    k: int,
+    purpose: MemorySearchPurpose = "search",
+    exclude: Collection[str] = (),
+    context_blocks: Sequence[MemoryContextBlock] = (),
+    deadline_s: float | None = None,
+) -> list[dict[str, object]]:
+    search = search_memory(
+        memory.root,
+        memory.search_uri,
+        query,
+        k=k,
+        purpose=purpose,
+        exclude=exclude,
+        context_blocks=context_blocks,
+        http_client=memory.http_client,
+        semantic=memory.semantic,
+        cluster_token=memory.cluster_token,
+        timeout_s=memory.timeout_s,
+    )
+    try:
+        async with asyncio.timeout(deadline_s):
+            rows = await search
+    except TimeoutError:
+        _skip_warning("deadline_timeout")
+        return []
+    return [row for row in rows if row.get("path") not in exclude][:k]
 
 
 @dataclass(frozen=True)

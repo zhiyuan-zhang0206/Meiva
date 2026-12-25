@@ -119,9 +119,9 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import ScheduleNotF
 from meiva_meta_harness.domain.inbox.host_write import MessageNotDeliveredError
 
 from .callers import AgentCaller, DetachedShellCaller, ExternalCaller, ScheduleProcessCaller
-from .decisions import ScheduleSpec, schedule_spec, sdk_schedule_row
 from .peer import HostSnapshot
 from .reads import memory_hits
+from .schedules.decisions import ScheduleSpec, schedule_spec, sdk_schedule_row
 from .service import HostCapabilityService, UnknownAgentError
 
 

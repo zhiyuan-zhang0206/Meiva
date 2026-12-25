@@ -7,13 +7,13 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.host.ancestor_wire import ANCESTOR_LEVELS_MAX
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
-    ScheduleSpec,
-    schedule_target,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.reads import (
     LocalChain,
     local_ancestor_chain,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedules.decisions import (
+    ScheduleSpec,
+    schedule_target,
 )
 
 _A = UUID("0190a000-0000-7000-8000-00000000000a")

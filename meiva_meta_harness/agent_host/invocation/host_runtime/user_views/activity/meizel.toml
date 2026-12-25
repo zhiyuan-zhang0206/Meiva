@@ -1,0 +1,9 @@
+exports = ["harness_projection.py", "models.py", "projection.py", "roster_filter.py", "roster_pass.py", "warm_pass.py"]
+
+[uses]
+"projection.py" = ["harness_projection.py", "models.py"]
+"roster_pass.py" = ["harness_projection.py", "models.py", "roster_filter.py", "warm_pass.py"]
+"warm_pass.py" = ["models.py"]
+
+[purity]
+"__init__.py" = "strict"
