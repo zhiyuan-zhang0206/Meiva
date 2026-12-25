@@ -5,7 +5,6 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -44,7 +43,7 @@ def answering(result: object) -> Respond:
 # A stream of foreign-id lines never extends the budget: the matching line never arrives, and the
 # request ends with the timeout rather than with the stream's end.
 def test_foreign_responses_do_not_reset_the_request_deadline(stub_daemon: Start) -> None:
-    def foreign_stream(request: dict[str, Any]) -> list[bytes | float]:
+    def foreign_stream(request: dict[str, object]) -> list[bytes | float]:
         steps: list[bytes | float] = []
         for i in range(60):
             steps += [line({"id": 9000 + i, "ok": True, "result": []}), 0.05]
@@ -74,7 +73,7 @@ def test_list_tools_roundtrip(stub_daemon: Start) -> None:
 
 
 def test_call_tool_roundtrip(stub_daemon: Start) -> None:
-    result: dict[str, Any] = {"content": [], "isError": False, "structuredContent": None}
+    result: dict[str, object] = {"content": [], "isError": False, "structuredContent": None}
     daemon = stub_daemon(answering(result))
     client = remote_mod.RemoteMCPClient(daemon.path, timers=SYSTEM_TIMERS)
 
@@ -93,7 +92,7 @@ def test_call_tool_roundtrip(stub_daemon: Start) -> None:
 def test_error_response_raises_and_keeps_the_connection(stub_daemon: Start) -> None:
     replies = iter([False, True])
 
-    def respond(request: dict[str, Any]) -> list[bytes]:
+    def respond(request: dict[str, object]) -> list[bytes]:
         if next(replies):
             return [ok_line(request, [])]
         return [error_line(request, "permission denied")]
@@ -112,7 +111,7 @@ def test_error_response_raises_and_keeps_the_connection(stub_daemon: Start) -> N
 def test_connection_closed_raises_and_the_next_request_reconnects(stub_daemon: Start) -> None:
     closes = iter([True, False])
 
-    def respond(request: dict[str, Any]) -> list[object]:
+    def respond(request: dict[str, object]) -> list[object]:
         return [CLOSE] if next(closes) else [ok_line(request, [])]
 
     daemon = stub_daemon(respond)
@@ -132,7 +131,7 @@ def test_timeout_drops_the_socket_so_a_late_reply_cannot_reach_the_next_request(
 ) -> None:
     delays = iter([0.4, 0.0])
 
-    def respond(request: dict[str, Any]) -> list[bytes | float]:
+    def respond(request: dict[str, object]) -> list[bytes | float]:
         return [next(delays), ok_line(request, [{"name": f"late-{request['id']}"}])]
 
     daemon = stub_daemon(respond)
@@ -177,7 +176,7 @@ def test_malformed_response_line_raises_and_the_next_request_reconnects(
 ) -> None:
     garbage = iter([True, False])
 
-    def respond(request: dict[str, Any]) -> list[bytes]:
+    def respond(request: dict[str, object]) -> list[bytes]:
         return [b"not json at all\n"] if next(garbage) else [ok_line(request, [])]
 
     daemon = stub_daemon(respond)

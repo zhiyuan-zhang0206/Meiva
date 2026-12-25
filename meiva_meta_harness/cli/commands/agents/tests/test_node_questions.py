@@ -6,6 +6,8 @@ from uuid import UUID
 import httpx
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cli.commands.agents.node_questions import (
     AnswerOptions,
     answer_questions,
@@ -44,7 +46,9 @@ def _client(posted: list[dict[str, object]], *, post_status: int = 200) -> httpx
             assert request.url.path == "/api/agents/42/questions"
             return httpx.Response(200, json=_OPEN)
         assert request.url.path == "/api/agents/42/questions/answers"
-        posted.append(json.loads(request.content))
+        body = object_of(json.loads, request.content)
+        assert is_object_dict(body)
+        posted.append(body)
         if post_status == 409:
             return httpx.Response(409, json={"code": "questions_changed", "open": _OPEN["open"]})
         return httpx.Response(

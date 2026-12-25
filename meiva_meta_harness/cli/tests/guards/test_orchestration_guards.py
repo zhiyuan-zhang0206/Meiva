@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 from inspect import unwrap
+from types import FunctionType
 
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.desktop import permissions_helper
 
 
 def test_a_cli_test_keeps_the_native_helper_door_wrapped() -> None:
-    real = unwrap(permissions_helper.converge)
+    real = object_of(unwrap, permissions_helper.converge)
+    assert isinstance(real, FunctionType)
     assert permissions_helper.converge is not real
     assert real.__module__ == permissions_helper.__name__

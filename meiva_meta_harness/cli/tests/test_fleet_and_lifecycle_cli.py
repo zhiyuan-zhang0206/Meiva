@@ -26,6 +26,8 @@ from base.api_contracts.host.root import (
     RootStageReply,
     RootStatusReply,
 )
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cli.commands.fleet import cmd_fleet_status
 from meiva_meta_harness.cli.commands.host_lifecycle import (
     cmd_host_start,
@@ -457,5 +459,9 @@ def test_root_install_defaults_to_the_selected_release_interpreter(
 
     assert cmd_root_install(rt, allow_non_aqua=True) == 0
     unit = rt.session.user_home / "Library/LaunchAgents/meiva.root.mini.plist"
-    program = plistlib.loads(unit.read_bytes())["ProgramArguments"][0]
+    plist = object_of(plistlib.loads, unit.read_bytes())
+    assert is_object_dict(plist)
+    program_args = plist["ProgramArguments"]
+    assert is_object_list(program_args)
+    program = program_args[0]
     assert program == str(host_home / "current" / ".venv" / "bin" / "python")

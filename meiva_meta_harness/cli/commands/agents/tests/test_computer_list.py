@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from base.paths import computer_mcp_socket
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.cli.commands.agents.computer import cmd_computer_list
@@ -23,7 +24,7 @@ def test_computer_list_reads_the_daemon_status_contract(
     listener.listen(1)
 
     def serve() -> None:
-        conn, _ = listener.accept()
+        conn = listener.accept()[0]
         with conn:
             _ = conn.makefile("rb").readline()
             result = {"local_available": True, "holder": str(agent_uuid(101))}
@@ -44,7 +45,7 @@ def test_computer_list_reads_the_daemon_status_contract(
         listener.close()
 
     assert rc == 0
-    rows = json.loads(capsys.readouterr().out)
+    rows = object_of(json.loads, capsys.readouterr().out)
     assert rows == [
         {
             "target": "local",

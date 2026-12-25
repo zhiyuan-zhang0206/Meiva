@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cli import _python_index
 from meiva_meta_harness.cli.tests.bootstrap._python_install_fixture import (
     PythonMirror,
@@ -73,8 +75,11 @@ def test_fresh_mirror_install_preserves_graph_hashes_markers_and_editable(
     assert actual["direct"] == {"url": python_mirror.repo.as_uri(), "dir_info": {"editable": True}}
     assert any("probe_runtime-1.0.0" in p for p in python_mirror.requests)
     assert not any("probe-dev" in p or "probe-platform" in p for p in python_mirror.requests)
-    build = json.loads((python_mirror.repo / "build-proof.json").read_text())
-    assert Path(build["prefix"]) != python_mirror.repo / ".venv"
+    build = object_of(json.loads, (python_mirror.repo / "build-proof.json").read_text())
+    assert is_object_dict(build)
+    prefix = build["prefix"]
+    assert isinstance(prefix, str)
+    assert Path(prefix) != python_mirror.repo / ".venv"
     assert (python_mirror.repo / "uv.lock").read_bytes() == python_mirror.lock
 
 

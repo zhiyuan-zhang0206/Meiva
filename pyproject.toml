@@ -430,9 +430,6 @@ root = "base/lm/harness/session/transcript/tests"
 root = "base/lm/harness/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva/mcps/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/daemon/schedules/tests"
 
 [[tool.pyright.executionEnvironments]]

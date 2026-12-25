@@ -6,13 +6,15 @@ import asyncio
 import json
 import socket
 import tempfile
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Iterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 
 LINE_LIMIT = 64 * 1024 * 1024
 
@@ -22,15 +24,18 @@ class LinePeer:
     reader: asyncio.StreamReader
     writer: asyncio.StreamWriter
 
-    def send(self, payload: dict[str, Any]) -> None:
+    def send(self, payload: Mapping[str, object]) -> None:
         self.writer.write((json.dumps(payload) + "\n").encode())
 
     def send_raw(self, data: bytes) -> None:
         self.writer.write(data)
 
-    async def receive(self, timeout: float = 5.0) -> dict[str, Any]:
+    async def receive(self, timeout: float = 5.0) -> dict[str, object]:
         line = await asyncio.wait_for(self.reader.readline(), timeout)
-        return json.loads(line)
+        decoded = object_of(json.loads, line)
+        if not is_object_dict(decoded):
+            raise TypeError(f"expected JSON object line, got {type(decoded).__name__}")
+        return decoded
 
     async def receive_eof(self, timeout: float = 5.0) -> bool:
         return await asyncio.wait_for(self.reader.readline(), timeout) == b""

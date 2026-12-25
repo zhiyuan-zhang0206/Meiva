@@ -6,14 +6,15 @@ import asyncio
 import contextlib
 import json
 import tempfile
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 import meiva.mcps.browser as browser_mod
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.paths import chrome_mcp_socket
 from meiva.mcps.tests.line_streams import LinePeer, line_pair
 from meiva.support.context.tests.agents import agent_uuid
@@ -39,9 +40,9 @@ def service_socket(home: Path, port: int = CDP_PORT) -> Path:
 # A session over a real socket pair whose far end answers each request line with the next of `responses` and records the request, so a test asserts on the wire. `requests` fills as the session speaks.
 @asynccontextmanager
 async def scripted_session(
-    responses: list[dict[str, Any]],
-) -> AsyncGenerator[tuple[browser_mod.BrowserLineSession, list[dict[str, Any]]]]:
-    requests: list[dict[str, Any]] = []
+    responses: Sequence[Mapping[str, object]],
+) -> AsyncGenerator[tuple[browser_mod.BrowserLineSession, list[dict[str, object]]]]:
+    requests: list[dict[str, object]] = []
 
     async def serve(peer: LinePeer) -> None:
         for response in responses:
@@ -66,7 +67,7 @@ async def test_list_tools_wraps_bare_tool_list() -> None:
     """The service answers list_tools with a bare tool-dict list (the wrapper
     validated each entry the same way); the session wraps it in the SDK
     ListToolsResult shape the daemon's request loop consumes."""
-    answer: dict[str, Any] = {
+    answer: dict[str, object] = {
         "id": 1,
         "ok": True,
         "result": [
@@ -95,7 +96,7 @@ async def test_call_tool_maps_result_dump() -> None:
         result = await session.call_tool("navigate", {"url": "https://x"})
     assert result.is_error is False
     assert result.content[0].text == "hello"  # type: ignore[union-attr]
-    assert result.structured_content == {"k": 1}
+    assert object_of(getattr, result, "structured_content") == {"k": 1}
     # the wire request carries the tool name + args
     assert requests == [
         {"id": 1, "method": "call_tool", "tool": "navigate", "args": {"url": "https://x"}}
@@ -120,10 +121,11 @@ async def test_request_id_mismatch_reconnects_then_next_call_succeeds(
         desynced = tally["connections"] == 1
         try:
             while line := await r.readline():
-                req = json.loads(line)
+                req = object_of(json.loads, line)
+                assert is_object_dict(req)
                 # The desynced connection answers with a stale id (a response
                 # to an earlier request) — never the request's own id.
-                resp: dict[str, Any] = {
+                resp: dict[str, object] = {
                     "id": 99 if desynced else req["id"],
                     "ok": True,
                     "result": [],

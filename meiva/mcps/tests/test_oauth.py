@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
 
 import pytest
 from mcp.client.auth import OAuthFlowError
+from mcp.client.auth.oauth2 import OAuthContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 
 import meiva.mcps.oauth as oauth_mod
+from base.host.boundary.untyped import object_mapping
 
 # ─── FileTokenStorage ─────────────────────────────────────────────────────
 
@@ -111,7 +112,7 @@ def test_issuer_normalization_installs_on_both_bound_copies_without_stacking() -
     import mcp.client.auth.utils as sdk_utils
 
     sdk_original = sdk_utils.validate_metadata_issuer
-    flow_copy = vars(sdk_oauth2)["validate_metadata_issuer"]
+    flow_copy = object_mapping(vars(sdk_oauth2))["validate_metadata_issuer"]
     assert flow_copy is sdk_original
     with pytest.raises(OAuthFlowError, match="issuer mismatch"):
         sdk_original(_google_metadata(), "https://accounts.google.com")
@@ -156,9 +157,8 @@ def test_issuer_paths_and_multiple_slashes_are_not_normalized(
 _CLIENT_SECRET = "sec"  # noqa: S105 — test fixture, never a real secret
 
 
-def _make_oauth_context(home: Path) -> Any:
+def _make_oauth_context(home: Path) -> OAuthContext:
     """A minimal live OAuthContext (dataclass: server_url, metadata, storage)."""
-    from mcp.client.auth.oauth2 import OAuthContext
     from mcp.shared.auth import OAuthClientMetadata
     from pydantic import AnyUrl
 
@@ -174,9 +174,7 @@ def _make_oauth_context(home: Path) -> Any:
     )
 
 
-def _client_info(method: str, secret: str | None) -> Any:
-    from mcp.shared.auth import OAuthClientInformationFull
-
+def _client_info(method: str, secret: str | None) -> OAuthClientInformationFull:
     return OAuthClientInformationFull(
         client_id="cid",
         client_secret=secret,

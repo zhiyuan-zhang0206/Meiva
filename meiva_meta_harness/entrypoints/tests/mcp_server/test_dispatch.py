@@ -110,7 +110,12 @@ async def test_bad_json_gets_a_parse_error_and_the_next_line_still_works(
         first = await peer.receive()
         peer.send({"id": 99, "method": "ping"})
         second = await peer.receive()
-    assert first["id"] is None and first["ok"] is False and "JSON parse error" in first["error"]
+    assert (
+        first["id"] is None
+        and first["ok"] is False
+        and isinstance(first["error"], str)
+        and "JSON parse error" in first["error"]
+    )
     assert second == {"id": 99, "ok": True, "result": "pong"}
 
 

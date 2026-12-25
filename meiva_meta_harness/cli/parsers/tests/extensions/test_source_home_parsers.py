@@ -5,13 +5,21 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 
+from base.host.boundary.options import options
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
+
+
+@dataclass(frozen=True)
+class _HandlerOptions:
+    func: Callable[[argparse.Namespace], int]
 
 
 # meiva:note
@@ -28,5 +36,5 @@ def test_another_users_home_in_the_source_is_refused(
         command_runtime, session=replace(command_runtime.session, user_home=Path("/home/user"))
     )
 
-    assert args.func(args) == 1
+    assert options(args, _HandlerOptions).func(args) == 1
     assert "names another user's home" in capsys.readouterr().err

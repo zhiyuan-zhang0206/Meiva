@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -15,6 +15,8 @@ from base.clock.ids import new_uuid
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cli.commands import permissions as cmd
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -37,8 +39,8 @@ NOW = datetime(2026, 10, 17, 9, 0, tzinfo=UTC)
 RUN = "run-7731"
 
 
-def _args(**kwargs: Any) -> argparse.Namespace:
-    base = {"permissions_cmd": "status", "json": False, "timeout": 90.0}
+def _args(**kwargs: object) -> argparse.Namespace:
+    base: dict[str, object] = {"permissions_cmd": "status", "json": False, "timeout": 90.0}
     base.update(kwargs)
     return argparse.Namespace(**base)
 
@@ -94,7 +96,12 @@ class FakeHelper:
             self.folders.append(argv[2])
             Path(argv[3]).write_text("granted")
             return {"pid": 1, "reused": False}
-        services = json.loads(argv[2])
+        raw_services = object_of(json.loads, argv[2])
+        assert is_object_list(raw_services)
+        services: list[str] = []
+        for service in raw_services:
+            assert isinstance(service, str)
+            services.append(service)
         Path(argv[3]).write_text(
             json.dumps({service: {"code": self._codes[service]} for service in services})
         )

@@ -43,14 +43,15 @@ def _row(
     )
 
 
-_ROSTER = AgentRoster(
+_ROSTER_MODEL = AgentRoster(
     unavailable_hosts=(),
     agents=(
         _row(_NATIVE, "meiva", True, 7, "Reviewer"),
         _row(_CODEX_WORKER, "codex", False, 9126, None),
         _row(_UNNUMBERED, "claude_code", True, None, None),
     ),
-).model_dump(mode="json")
+)
+_ROSTER = _ROSTER_MODEL.model_dump(mode="json")
 
 
 def test_timeline_forwards_an_after_seq_cursor(
@@ -126,10 +127,14 @@ def test_ls_names_a_host_that_did_not_answer(capsys: pytest.CaptureFixture[str])
 def test_ls_reports_and_skips_a_bad_row_between_valid_rows(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    first, broken, last = _ROSTER["agents"]
+    first, broken, last = _ROSTER_MODEL.agents
     roster = {
         "unavailable_hosts": [],
-        "agents": [first, {**broken, "display_to_user": "yes"}, last],
+        "agents": [
+            first.model_dump(mode="json"),
+            {**broken.model_dump(mode="json"), "display_to_user": "yes"},
+            last.model_dump(mode="json"),
+        ],
     }
 
     def handle(_request: httpx.Request) -> httpx.Response:

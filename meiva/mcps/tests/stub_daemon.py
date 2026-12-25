@@ -8,27 +8,29 @@ import socketserver
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
 
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+
 CLOSE = object()
 type Step = bytes | float | object
-type Respond = Callable[[dict[str, Any]], Iterable[Step]]
+type Respond = Callable[[dict[str, object]], Iterable[Step]]
 
 
-def line(payload: dict[str, Any]) -> bytes:
+def line(payload: Mapping[str, object]) -> bytes:
     return json.dumps(payload).encode() + b"\n"
 
 
-def ok_line(request: dict[str, Any], result: object) -> bytes:
+def ok_line(request: Mapping[str, object], result: object) -> bytes:
     return line({"id": request["id"], "ok": True, "result": result})
 
 
-def error_line(request: dict[str, Any], error: str) -> bytes:
+def error_line(request: Mapping[str, object], error: str) -> bytes:
     return line({"id": request["id"], "ok": False, "error": error})
 
 
@@ -36,7 +38,7 @@ class StubDaemon:
     def __init__(self, respond: Respond) -> None:
         self._dir = Path(tempfile.mkdtemp(prefix="mcpd", dir="/tmp"))
         self.path = str(self._dir / "d.sock")
-        self.requests: list[dict[str, Any]] = []
+        self.requests: list[dict[str, object]] = []
         self.connections = 0
         stub = self
 
@@ -47,7 +49,11 @@ class StubDaemon:
                 # the client dropped the connection mid-script
                 with suppress(OSError):
                     while raw := self.rfile.readline():
-                        request = json.loads(raw)
+                        request = object_of(json.loads, raw)
+                        if not is_object_dict(request):
+                            raise TypeError(
+                                f"expected JSON object request, got {type(request).__name__}"
+                            )
                         stub.requests.append(request)
                         for step in respond(request):
                             if step is CLOSE:
