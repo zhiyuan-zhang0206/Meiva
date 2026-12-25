@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 from fastapi import FastAPI
 
-from base.host.boundary.untyped import object_of
 from meiva_meta_harness.derived.memory_indexer.backends.numpy import NumPyBackend
 from meiva_meta_harness.derived.memory_search.tests.search_service import (
     free_port,
@@ -124,10 +123,12 @@ def test_search_topk_returns_kind_chunk_and_score(backend: NumPyBackend) -> None
 
 
 def test_search_topk_chunks_per_path_roundtrips(backend: NumPyBackend) -> None:
-    axis = np.eye(_DIM, dtype=np.float32)
-    row0: np.ndarray = np.asarray(object_of(axis.__getitem__, 0), dtype=np.float32)
-    row1: np.ndarray = np.asarray(object_of(axis.__getitem__, 1), dtype=np.float32)
-    row2: np.ndarray = np.asarray(object_of(axis.__getitem__, 2), dtype=np.float32)
+    row0 = np.zeros(_DIM, dtype=np.float32)
+    row0[0] = 1.0
+    row1 = np.zeros(_DIM, dtype=np.float32)
+    row1[1] = 1.0
+    row2 = np.zeros(_DIM, dtype=np.float32)
+    row2[2] = 1.0
     backend.upsert("multi.md", 1.0, "hm", row0, kind="body", chunk_idx=0)
     backend.upsert("multi.md", 1.0, "hm", row1, kind="body", chunk_idx=1)
     backend.upsert("multi.md", 1.0, "hm", row2, kind="body", chunk_idx=2)

@@ -8,12 +8,12 @@ import subprocess
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import psutil
 import pytest
 
 import meiva
-from base.host.boundary.untyped import object_of
 from meiva.sdk_surface import process_context
 from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent
@@ -33,7 +33,7 @@ def test_run_returns_plain_tuple_on_nonzero_exit() -> None:
 def test_run_timeout_stops_the_background_child() -> None:
     with pytest.raises(subprocess.TimeoutExpired) as caught:
         meiva.shell.run("sleep 30 & echo $!; wait", timeout=1.0)
-    output = object_of(getattr, caught.value, "output")
+    output = cast("object", caught.value.output)
     assert isinstance(output, (bytes, str))
     child_pid = int(output)
     with suppress(psutil.NoSuchProcess):
@@ -47,7 +47,7 @@ def test_run_timeout_stops_the_background_child() -> None:
 def test_run_stops_a_slow_command_it_cannot_move() -> None:
     with pytest.raises(subprocess.TimeoutExpired) as caught:
         meiva.shell.run("sleep 300 & echo $!; wait", wait=0.5)
-    output = object_of(getattr, caught.value, "output")
+    output = cast("object", caught.value.output)
     assert isinstance(output, (bytes, str))
     child = int(output)
     with suppress(psutil.NoSuchProcess):

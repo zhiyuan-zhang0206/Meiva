@@ -17,9 +17,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-
-from base.host.boundary.json_values import is_object_list
-from base.host.boundary.untyped import object_of
+from typing import cast
 
 _REPO_ROOT = Path(__file__).resolve().parents[6]
 
@@ -53,10 +51,11 @@ _FORBIDDEN_PREFIXES = (
 
 def _probe() -> None:
     root = sys.argv[1]
-    raw_prefixes = object_of(json.loads, sys.argv[2])
-    assert is_object_list(raw_prefixes)
-    prefixes = tuple(item for item in raw_prefixes if isinstance(item, str))
-    assert len(prefixes) == len(raw_prefixes)
+    raw_prefixes = cast("object", json.loads(sys.argv[2]))
+    assert isinstance(raw_prefixes, list)
+    items = cast("list[object]", raw_prefixes)
+    prefixes = tuple(item for item in items if isinstance(item, str))
+    assert len(prefixes) == len(items)
     sys.path.insert(0, root)
     import meiva
 
@@ -87,7 +86,7 @@ def test_import_meiva_clean_does_not_load_the_lm_stack() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    loaded = object_of(json.loads, proc.stdout.strip().splitlines()[-1])
+    loaded = cast("object", json.loads(proc.stdout.strip().splitlines()[-1]))
     assert loaded == [], f"`import meiva` must not load the LM stack, found: {loaded}"
 
 
