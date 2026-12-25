@@ -35,13 +35,6 @@ cap-domain exits use `exitType`, `expires`, and `approver`); readers ignore unkn
 
 ## Open
 
-### deps:playwright-1.62to1.66
-- **class**: deps
-- **status**: open
-- **evidence**: `uv.lock` pins playwright 1.62.0, and PyPI's latest is 1.66.1 on 2026-12-24. Chromium follows the wheel: `.github/workflows/ci.yml` and `cache-warm.yml` install it with `uv run playwright install chromium` and key the browser cache on the `uv.lock` hash. No other pin exists, so the bump is the wheel alone.
-- **first-seen**: 2026-09-21
-- **last-verified**: 2026-12-24
-
 ### boundary:lm-tests-private-dependency-api
 - **class**: boundary
 - **status**: open
