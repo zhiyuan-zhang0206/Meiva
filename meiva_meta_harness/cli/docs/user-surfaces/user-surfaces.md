@@ -143,6 +143,8 @@ meiva agents send 42 "Check in" --source user --client-message-id check-in-01
   ([MCP](../../../../meiva/mcps/docs/mcps.md)).
 - `meiva skill scan`
 - `meiva schedules ls/get/start/stop/run-now/delete/runs/logs`: a client of the Node's
-  `/api/schedules`, connected the same way as `meiva agents`. Every verb but `ls` takes the
-  `host:scope:scope_agent:id` key that `ls` prints; `delete` removes the schedule. `ls` reports
-  on stderr each unreachable host and each scope it could not list, with the reason.
+  `/api/schedules`, connected the same way as `meiva agents`. `ls` hides `completed` and
+  `cancelled` rows unless `--all` is passed; `ls`, `get`, `runs`, and `logs` accept `--json`.
+  Every verb but `ls` takes the `host:scope:scope_agent:id` key that `ls` prints; `delete`
+  removes the schedule. `ls` reports on stderr each unreachable host and each scope it could not
+  list, with the reason.

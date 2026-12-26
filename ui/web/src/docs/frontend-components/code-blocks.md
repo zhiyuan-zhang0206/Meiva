@@ -3,16 +3,16 @@
 `PythonCode` keeps its highlighter (`prism-react-renderer`, ~85KB) out of
 the `/` route's initial bundle via a plain dynamic `import()`, but warms
 that chunk proactively: `CodeHighlighterPreloader` mounts on every page
-with code blocks (home timeline, Settings > Schedules) and fetches it once
-idle; a code block's own collapsed toggle (`CardHeader`, the schedules row
-expand button) also fetches it on pointer-enter/focus, ahead of the click
+with code blocks (home timeline) and fetches it once
+idle; a code block's own collapsed toggle (`CardHeader`) also fetches it on
+pointer-enter/focus, ahead of the click
 that expands it. Not yet resolved → plain unhighlighted text (the surface's
 copy control, when it offers one, stays present — no
 blank body); already prefetched → the first render is already highlighted, no
 flash. Tokenization still only runs when a code block renders or its source
 changes. `copy` is a caller decision: a code surface that shows the agent's
 machinery rather than text to reuse turns the corner control off — the
-timeline's tool-call block passes `copy={false}`, the schedules page keeps it
+timeline's tool-call block passes `copy={false}`
 ([card chrome](timeline-view/card-chrome.md)).
 
 The chunk itself is a value, not module state: `components/content/lazy-chunk.ts`

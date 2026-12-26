@@ -6,7 +6,6 @@ import {
   AUTH_LOGIN,
   AUTH_LOGOUT,
   NOTIFICATIONS,
-  SCHEDULES as SCHEDULES_API,
   STATUS_BALANCES,
   STATUS_BALANCES_REFRESH,
   STATUS_USAGE,
@@ -25,7 +24,6 @@ import type { DeployState } from "../deploy-state";
 import type { HttpTransport } from "../transport";
 
 import { readNodeBalances, readNodeUsage } from "./status";
-import { createNodeSchedulesClient, type NodeSchedulesClient } from "./schedules";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import type { AgentList } from "./live-wire";
@@ -158,7 +156,6 @@ async function readSigned(
       const details = validateBrowserError(issue) ? issue : undefined;
       const code = details?.code ?? undefined;
       const files = /\/files\/(?:list|content)\?/.test(path);
-      const schedules = path.startsWith(SCHEDULES_API);
       const createAgent = path === AGENTS && body !== undefined;
       const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
         code === "file_unreadable" ? "This file is not readable." :
@@ -171,10 +168,10 @@ async function readSigned(
         createAgent && details?.error ? details.error :
         response.status === 401 ? "Sign in to view these conversations." :
         response.status === 403 ? (files ? "This file is not readable." : "This Chat request is not permitted.") :
-        response.status === 404 ? (files ? "File not found." : schedules ? "Schedule not found." : "The requested Chat resource is unavailable.") :
-        response.status === 409 ? (schedules ? "This schedule cannot be modified in its current state." : "The agent's placement changed. Refresh the conversation and try again.") :
-        response.status === 503 ? (schedules ? "The schedule's host is temporarily unreachable." : "The agent's host is temporarily unreachable.") :
-        response.status === 400 || response.status === 422 ? (schedules ? "The schedule request contains invalid data." : "The Chat request contains invalid data.") :
+        response.status === 404 ? (files ? "File not found." : "The requested Chat resource is unavailable.") :
+        response.status === 409 ? "The agent's placement changed. Refresh the conversation and try again." :
+        response.status === 503 ? "The agent's host is temporarily unreachable." :
+        response.status === 400 || response.status === 422 ? "The Chat request contains invalid data." :
         "The node could not complete the Chat request.";
       const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
       throw new ApiError(response.status, message, {
@@ -201,12 +198,11 @@ export interface NodeStatusClient {
 
 // meiva:note
 // Everything the web UI reads or changes goes through the host's same-origin Chat API: the
-// session, the live conversations, Status and Schedules. The type holds only what the host serves.
+// session, the live conversations and Status. The type holds only what the host serves.
 // meiva:link ui/web/src/docs/frontend-state/api-requests.md
 export interface Api {
   readonly agentCreation: AgentCreationClient;
   readonly liveChat: LiveChatClient;
-  readonly nodeSchedules: NodeSchedulesClient;
   readonly nodeStatus: NodeStatusClient;
   readonly notificationSnapshot: (signal: AbortSignal) => Promise<NotificationSnapshotWire>;
   recordAttentionFocus(body: AttentionFocusIn, options?: { keepalive?: boolean }): Promise<void>;
@@ -261,7 +257,6 @@ export function createHostApi(
   }
 
   const liveChat = createLiveChatClient(authorized, requestLive, watchLive, openStream);
-  const nodeSchedules = createNodeSchedulesClient(requestLive);
 
   async function changeSession(path: typeof AUTH_LOGIN | typeof AUTH_LOGOUT, origin: string, token?: string) {
     const reply = await readSigned(transport, path, origin, undefined, {}, token);
@@ -310,7 +305,6 @@ export function createHostApi(
       }
       return snapshot;
     },
-    nodeSchedules,
     nodeStatus: {
       async usage(hours, signal) {
         const query = new URLSearchParams({ hours: String(hours) });

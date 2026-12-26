@@ -8,10 +8,9 @@ import { createLiveChatClient, isChatQuote, readLiveCommands } from "../live";
 import { readLiveQuestions, readQuestionsChanged } from "../wire/live-question-wire";
 import { readLiveChatStream } from "../live-stream";
 import { applyListFrame, checkLiveSubmission, readListEvent, readLiveCancellation, readTimelinePageV4, readLiveWorkspaceDocument } from "../live-wire";
-import { readNodeSchedulesSnapshot } from "../schedules";
 import { readNodeBalances, readNodeUsage } from "../status";
 import { checkChatViewReceipt } from "../wire/view-wire";
-import { validateForkResult, validateForkSubmission } from "../wire-validators-generated.cjs";
+import { validateForkResult, validateForkSubmission, validateHostSchedulesSnapshot } from "../wire-validators-generated.cjs";
 
 interface Example { valid: unknown; invalid: unknown }
 const examples = JSON.parse(readFileSync(
@@ -42,7 +41,10 @@ const reads = {
   chat_view_receipt: (value: unknown) => checkChatViewReceipt(value, agent),
   usage: (value: unknown) => readNodeUsage(value, 0),
   balances: readNodeBalances,
-  schedules: readNodeSchedulesSnapshot,
+  schedules: (value: unknown) => {
+    if (!validateHostSchedulesSnapshot(value)) throw new Error("Invalid HostSchedulesSnapshot.");
+    return value;
+  },
   workspace_document: readLiveWorkspaceDocument,
   workspace_listing: readWorkspaceList,
   workspace_file: readWorkspaceFile,

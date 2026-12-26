@@ -8,7 +8,7 @@ listed below.
 
 | Mechanism | Responsibility | File |
 |---|---|---|
-| TanStack Query | All **server data** (live roster, conversation timeline and head, work steps, questions, Inspector, Status, schedules), read through the host transport | `app/live-conversation/`, `lib/agents/` |
+| TanStack Query | All **server data** (live roster, conversation timeline and head, work steps, questions, Inspector, Status), read through the host transport | `app/live-conversation/`, `lib/agents/` |
 | Zustand `store.ts` | **Volatile UI state** (`activeId`, composer focus token, mobile sidebar drawer, `inspectorHours`, toast, search, Settings modal, question drafts); **not persisted** | `lib/state/store.ts` |
 | Zustand `staged-uploads.ts` | **Staged attachments** per conversation and their in-flight uploads; **not persisted**, cleared when the session ends | `lib/state/staged-uploads.ts` |
 | Zustand `local-sends.ts` | **Messages this page sent** until their timeline rows arrive, and failed sends on their way back to a composer; **not persisted** (see [sending a message](../frontend-data-flow/optimistic-send.md)) | `lib/state/local-sends.ts` |

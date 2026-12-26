@@ -14,8 +14,7 @@ view:
 - Steps checklist (`steps` query in `app/live-conversation/view.tsx`)
 - Background activity counts and sidebar refreshes
 - Background refetches where cached data is already on screen (for example,
-  `SchedulesPanel` once `snapshot` exists, and `CurrentCostActivitySection`
-  once `inspect` exists)
+  `CurrentCostActivitySection` once `inspect` exists)
 - Transient network blips while automatic retry is still running
 
 Rules:
@@ -36,7 +35,6 @@ on screen (cold failure or isolated render crash):
   automatic retries (`app/home-view.tsx`)
 - Workspace file / media read failure (`components/context/workspace-file-view.tsx`)
 - `to_user.md` initial load failure (`components/context/to-user-document.tsx`)
-- Schedules panel cold failure (`app/control/schedules/schedules-panel.tsx`)
 - New Agent creation options cold failure (`components/new-agent/index.tsx`)
 - Inspector Activity cold failure (`components/inspector/inspector-cost-section.tsx`)
 - Single timeline item render crash boundary (`components/timeline/item-error-boundary.tsx`)
@@ -61,7 +59,7 @@ Strictly limited to three situations that require human intervention:
    submit (`components/agent-sidebar/fork-dialog.tsx`), failed New Agent submit
    (`components/new-agent/index.tsx`), failed login
    (`components/auth/login-form.tsx`), and failed mutations reported through
-   `ToastHost` (`showToast`, e.g. schedule actions, rename, nest, unread mark,
+   `ToastHost` (`showToast`, e.g. rename, nest, unread mark,
    visibility toggle).
 2. **Terminal agent turn failure or required user action:** surfaced as part
    of the conversation itself when the user must intervene.

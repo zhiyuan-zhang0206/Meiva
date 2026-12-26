@@ -110,25 +110,15 @@ export type AttachmentDiscardedWire = Schemas["AttachmentDiscarded"];
 
 export type TimelineUploadFile = Schemas["TimelineUploadFile"];
 
-// --- Schedules ---
+// --- Schedules (wire schemas retained for generated validators) ---
 
-export type NodeScheduleTarget = Schemas["HostScheduleTarget"];
-
-export type ScheduleSummary = Schemas["HostScheduleEntry"];
 export type HostScheduleEntryWire = Schemas["HostScheduleEntry"];
-
-export type NodeScheduleScopeIssue = Schemas["HostScheduleScopeIssue"];
 export type HostScheduleScopeIssueWire = Schemas["HostScheduleScopeIssue"];
-
-export type NodeSchedulesSnapshot = Schemas["HostSchedulesSnapshot"];
 type HostSchedulesSnapshotSchema = Schemas["HostSchedulesSnapshot"];
 export type HostSchedulesSnapshotWire = Omit<HostSchedulesSnapshotSchema, "unavailable_scopes"> & {
   readonly unavailable_scopes?: HostSchedulesSnapshotSchema["unavailable_scopes"];
 };
-
-export type ScheduleRunView = Schemas["ScheduleRunView"];
 export type ScheduleRunViewWire = Schemas["ScheduleRunView"];
-export type ScheduleLogsView = Schemas["ScheduleLogsView"];
 export type ScheduleLogsViewWire = Schemas["ScheduleLogsView"];
 export type ScheduleDeleteReplyWire = Schemas["ScheduleDeleteReply"];
 

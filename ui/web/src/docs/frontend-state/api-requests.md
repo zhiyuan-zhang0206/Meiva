@@ -3,7 +3,7 @@
 ## Layout (`ui/web/src/lib/transport`)
 
 `host/` is the host's Chat API client: `api.ts` (`createHostApi`,
-the `Api` object with its nested `liveChat`, `nodeSchedules` and `nodeStatus`
+the `Api` object with its nested `liveChat` and `nodeStatus`
 clients), `live.ts` and the `*-wire.ts` decoders, `live-stream.ts` (the
 conversation event stream) and `host-files.ts` (workspace files and uploads).
 `api-error.ts` is the one refusal type. The files at the top are what the rest of

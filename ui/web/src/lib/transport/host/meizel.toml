@@ -1,15 +1,14 @@
-exports = ["api.ts", "host-files.ts", "live-list.ts", "live-wire.ts", "live.ts", "node-session-test-mock.ts", "schedules.ts", "tests"]
+exports = ["api.ts", "host-files.ts", "live-list.ts", "live-wire.ts", "live.ts", "node-session-test-mock.ts", "tests"]
 
 [uses]
-"api.ts" = ["live-stream.ts", "live.ts", "live-wire.ts", "schedules.ts", "status.ts", "wire-validators-generated.d.cts"]
+"api.ts" = ["live-stream.ts", "live.ts", "live-wire.ts", "status.ts", "wire-validators-generated.d.cts"]
 "live.ts" = ["host-files.ts", "live-list.ts", "live-stream.ts", "live-wire.ts", "wire", "wire-validators-generated.d.cts", "wire-values.ts"]
 "live-list.ts" = ["live-stream.ts", "live-wire.ts"]
 "live-stream.ts" = ["wire-validators-generated.d.cts"]
 "live-wire.ts" = ["wire-validators-generated.d.cts", "wire-values.ts"]
 "host-files.ts" = ["wire", "wire-validators-generated.d.cts"]
 "status.ts" = ["wire-validators-generated.d.cts"]
-"schedules.ts" = ["wire-validators-generated.d.cts"]
-"tests" = ["api.ts", "host-files.ts", "live.ts", "live-stream.ts", "live-wire.ts", "node-session-test-mock.ts", "schedules.ts", "status.ts", "wire", "wire-validators-generated.d.cts"]
+"tests" = ["api.ts", "host-files.ts", "live.ts", "live-stream.ts", "live-wire.ts", "node-session-test-mock.ts", "status.ts", "wire", "wire-validators-generated.d.cts"]
 "wire" = ["wire-validators-generated.d.cts"]
 
 [purity]

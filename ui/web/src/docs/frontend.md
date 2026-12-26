@@ -22,7 +22,7 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 /login                        Login page
 ```
 
-Settings is a floating modal (`SettingsModalHost`), not a route: Schedules, plus App inside the desktop app. Only the selected category mounts.
+Settings is a floating modal (`SettingsModalHost`), not a route, shown only inside the desktop app for its `App` settings entry.
 
 The web UI has one transport: the host's same-origin Chat API
 (`lib/transport/host/`), reached through the `MEIVA_NODE_GATEWAY_URL`

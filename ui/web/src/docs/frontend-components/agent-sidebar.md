@@ -26,9 +26,11 @@ icon row — 37px). Its rule is independent of the composer's and never aligned 
 it by design; it neither shares the composer's band nor follows the composer's
 height ([Bottom rules](home-shell-chrome/bottom-rules.md)).
 
-Below the list, one row of shortcuts in a fixed order: the Status chart and the
-Settings modal trigger. Clicking Settings opens the floating Settings modal over
-the active conversation without route navigation.
+Below the list, one row of shortcuts: the Status chart on the left, and the
+Settings modal trigger on the right only inside the native desktop app shell.
+In a plain web browser the footer shows Status alone. Clicking Settings inside
+the desktop app opens the floating Settings modal over the active conversation
+without route navigation.
 
 ## Status popover
 
@@ -201,7 +203,7 @@ A machine schedule delivering work to an Agent does not give it a Clock.
 Each schedule occupies one line in the dock. Its name appears on the left,
 with cadence, next launch and labeled expiry on the right when known. Only
 `paused` and `error` add status text. Hovering the row reveals the full name,
-trigger, time zone and any pause or error reason. Settings shows run state.
+trigger, time zone and any pause or error reason.
 
 On the sidebar row itself, a pending visual in Sunset Orange
 (`--meiva-sunset-orange`, `#ED8755`) says why the row asks for the user: an open

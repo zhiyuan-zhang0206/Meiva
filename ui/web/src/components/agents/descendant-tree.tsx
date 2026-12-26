@@ -10,7 +10,7 @@ import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
-import { STATUS_WORKING, harnessSessionScope } from "@/lib/shared-copy";
+import { STATUS_WORKING } from "@/lib/shared-copy";
 import type { ActivitySection } from "@/lib/state/store";
 
 import { AgentHoverContent, AgentHoverGroup, AgentModelDetails, LIVE_LIVENESS_LABELS, useAgentRowHover } from "./agent-hover-card";
@@ -106,11 +106,9 @@ function StartedNames({ title, names }: { title: string; names: readonly string[
 function DescendantHoverCard({ node }: { node: DescendantNode }) {
   const now = useWallDate();
   const harness = node.harness ? harnessDisplayName(node.harness) : null;
-  // A harness's own sub-agent is named by its harness: it has no conversation here.
-  const scope = node.agent || !harness ? harness : harnessSessionScope(harness);
   const facts = [
     node.liveness ? LIVE_LIVENESS_LABELS[node.liveness] : null,
-    scope,
+    harness,
     node.node,
   ].filter((fact) => Boolean(fact));
   return (

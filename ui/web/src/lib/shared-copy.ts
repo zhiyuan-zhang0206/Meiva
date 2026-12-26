@@ -23,10 +23,6 @@ export function filesTruncated(count: number): string {
   return `Showing the first ${count}`;
 }
 
-export function harnessSessionScope(harness: string): string {
-  return `${harness} session`;
-}
-
 // Why an Agent's row asks for the user, or null. An open question outranks unread.
 export function attentionStatus(view: {
   readonly unread: boolean;

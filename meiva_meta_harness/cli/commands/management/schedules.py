@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
 _ERROR_CELL = 160
 _SCHEDULES = "/api/schedules"
+_TERMINAL_STATUSES = frozenset({"completed", "cancelled"})
 _RUNS = TypeAdapter(tuple[ScheduleRunView, ...])
 _ERROR = TypeAdapter(dict[str, object])
 
@@ -102,13 +104,39 @@ def _error_line(error: str | None) -> str:
     return line if len(line) <= _ERROR_CELL else line[: _ERROR_CELL - 1] + "…"
 
 
-def _ls(client: httpx.Client) -> None:
+def _owner(entry: HostScheduleEntry) -> str:
+    if entry.scope == "machine" or entry.scope_agent is None:
+        return "system"
+    if entry.scope_alias is not None:
+        return f"#{entry.scope_alias}"
+    return entry.scope_agent[-8:]
+
+
+def _ls(client: httpx.Client, *, show_all: bool, as_json: bool) -> None:
     snapshot = HostSchedulesSnapshot.model_validate_json(_checked(client.get(_SCHEDULES)).content)
-    print("key\tname\tenabled\tstatus\tnext\tlast_error")
-    for entry in snapshot.schedules:
-        nxt = "-" if entry.next_launch_at is None else entry.next_launch_at.isoformat()
-        error = _error_line(entry.last_error)
-        print(entry.schedule_key, entry.name, entry.enabled, entry.status, nxt, error, sep="\t")
+    schedules = (
+        snapshot.schedules
+        if show_all
+        else tuple(s for s in snapshot.schedules if s.status not in _TERMINAL_STATUSES)
+    )
+    if as_json:
+        print(snapshot.model_copy(update={"schedules": schedules}).model_dump_json(indent=2))
+    else:
+        print("key\towner\tname\ttrigger\tenabled\tstatus\tnext\tlast_error")
+        for entry in schedules:
+            nxt = "-" if entry.next_launch_at is None else entry.next_launch_at.isoformat()
+            error = _error_line(entry.last_error)
+            print(
+                entry.schedule_key,
+                _owner(entry),
+                entry.name,
+                _trigger(entry),
+                entry.enabled,
+                entry.status,
+                nxt,
+                error,
+                sep="\t",
+            )
     if snapshot.unavailable_hosts:
         unreachable = ", ".join(snapshot.unavailable_hosts)
         print(f"meiva schedules: not listed, unreachable: {unreachable}", file=sys.stderr)
@@ -121,9 +149,13 @@ def _ls(client: httpx.Client) -> None:
         print(f"meiva schedules: {issue.host} {scope} not listed: {issue.reason}", file=sys.stderr)
 
 
-def _get(client: httpx.Client, target: HostScheduleTarget) -> None:
+def _get(client: httpx.Client, target: HostScheduleTarget, *, as_json: bool) -> None:
     resp = _checked(client.get(f"{_SCHEDULES}/item", params=_params(target)))
-    print_schedule(HostScheduleEntry.model_validate_json(resp.content))
+    entry = HostScheduleEntry.model_validate_json(resp.content)
+    if as_json:
+        print(entry.model_dump_json(indent=2))
+        return
+    print_schedule(entry)
 
 
 def _control(client: httpx.Client, target: HostScheduleTarget, verb: _Control) -> None:
@@ -134,17 +166,24 @@ def _control(client: httpx.Client, target: HostScheduleTarget, verb: _Control) -
     print_schedule(HostScheduleEntry.model_validate_json(resp.content))
 
 
-def _runs(client: httpx.Client, target: HostScheduleTarget, limit: int) -> None:
+def _runs(client: httpx.Client, target: HostScheduleTarget, limit: int, *, as_json: bool) -> None:
     resp = _checked(client.get(f"{_SCHEDULES}/runs", params=_params(target, limit=limit)))
+    runs = _RUNS.validate_json(resp.content)
+    if as_json:
+        print(json.dumps([run.model_dump(mode="json") for run in runs], indent=2))
+        return
     print("ran_at\tok\tnote")
-    for run in _RUNS.validate_json(resp.content):
+    for run in runs:
         ok = "-" if run.ok is None else str(run.ok)
         print(run.ran_at.isoformat(), ok, run.note or "", sep="\t")
 
 
-def _logs(client: httpx.Client, target: HostScheduleTarget, lines: int) -> None:
+def _logs(client: httpx.Client, target: HostScheduleTarget, lines: int, *, as_json: bool) -> None:
     resp = _checked(client.get(f"{_SCHEDULES}/logs", params=_params(target, lines=lines)))
     view = ScheduleLogsView.model_validate_json(resp.content)
+    if as_json:
+        print(view.model_dump_json(indent=2))
+        return
     print(f"source: {view.source}")
     for line in view.lines:
         print(line)
@@ -157,40 +196,56 @@ class _Connection:
 
 
 @dataclass(frozen=True)
+class _LsOptions:
+    all: bool
+    json: bool
+
+
+@dataclass(frozen=True)
 class _Keyed:
     key: str
+
+
+@dataclass(frozen=True)
+class _KeyedJson:
+    key: str
+    json: bool
 
 
 @dataclass(frozen=True)
 class _RunsOptions:
     key: str
     limit: int
+    json: bool
 
 
 @dataclass(frozen=True)
 class _LogsOptions:
     key: str
     lines: int
+    json: bool
 
 
 def _command(args: argparse.Namespace, verb: _Verb) -> Callable[[httpx.Client], None]:
     match verb:
         case "ls":
-            return _ls
+            ls_opts = options(args, _LsOptions)
+            return lambda client: _ls(client, show_all=ls_opts.all, as_json=ls_opts.json)
         case "get":
-            target = HostScheduleTarget.from_key(options(args, _Keyed).key)
-            return lambda client: _get(client, target)
+            get_opts = options(args, _KeyedJson)
+            target = HostScheduleTarget.from_key(get_opts.key)
+            return lambda client: _get(client, target, as_json=get_opts.json)
         case "start" | "stop" | "run-now" | "delete":
             target = HostScheduleTarget.from_key(options(args, _Keyed).key)
             return lambda client: _control(client, target, verb)
         case "runs":
             runs = options(args, _RunsOptions)
             target = HostScheduleTarget.from_key(runs.key)
-            return lambda client: _runs(client, target, runs.limit)
+            return lambda client: _runs(client, target, runs.limit, as_json=runs.json)
         case "logs":
             logs = options(args, _LogsOptions)
             target = HostScheduleTarget.from_key(logs.key)
-            return lambda client: _logs(client, target, logs.lines)
+            return lambda client: _logs(client, target, logs.lines, as_json=logs.json)
 
 
 type NodeGateway = Callable[[LocalHostConnection], httpx.Client]

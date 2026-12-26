@@ -1,12 +1,23 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HostShellPayload } from "@/components/app/bridge";
 import type { LiveHostUsage, LiveSubscriptionBalances } from "@/lib/contracts/types";
+import { useStore } from "@/lib/state/store";
 import { transport } from "@/lib/transport/tests/fake-api";
 import { handlers, resetSidebarTestState, SCENARIO_NOW, wrap } from "./sidebar-test-mock";
 import { ApiProvider, LiveChatViewProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { AgentSidebar } from "../index";
-afterEach(() => { cleanup(); vi.useRealTimers(); });
-beforeEach(resetSidebarTestState);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  delete (window as unknown as { __MEIVA_APP__?: HostShellPayload }).__MEIVA_APP__;
+  useStore.setState({ settingsModalOpen: false });
+});
+beforeEach(() => {
+  resetSidebarTestState();
+  delete (window as unknown as { __MEIVA_APP__?: HostShellPayload }).__MEIVA_APP__;
+  useStore.setState({ settingsModalOpen: false });
+});
 
 function openStatus() {
   fireEvent.click(screen.getByLabelText("Status"));
@@ -296,5 +307,22 @@ describe("release differences", () => {
     openStatus();
     await screen.findByText("Usage");
     expect(screen.queryByText(/Releases differ/)).toBeNull();
+  });
+});
+
+describe("sidebar footer settings button", () => {
+  it("hides Settings in a plain web browser and shows it only inside the native app shell", () => {
+    wrap(<AgentSidebar {...handlers} />);
+    expect(screen.getByLabelText("Status")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-settings")).toBeNull();
+    cleanup();
+
+    (window as unknown as { __MEIVA_APP__?: HostShellPayload }).__MEIVA_APP__ = {
+      invoke: vi.fn().mockResolvedValue(undefined),
+    };
+    wrap(<AgentSidebar {...handlers} />);
+    const settingsButton = screen.getByTestId("sidebar-settings");
+    fireEvent.click(settingsButton);
+    expect(useStore.getState().settingsModalOpen).toBe(true);
   });
 });

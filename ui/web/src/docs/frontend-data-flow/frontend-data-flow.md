@@ -27,7 +27,7 @@ asks the others while a page holds the stream
   release. `changed` frames say that notifications, schedules or stored
   subscription balances differ; their readers read them again.
 - The stream is held while some reader wants it: the live view while the page is
-  visible, the schedules section and the balances while they are on screen in a
+  visible, the balances while they are on screen in a
   visible page, and the native notification bridge for as long as it runs, hidden or not.
 - A stream that ends or fails is reopened, backing off from 1 to 30 seconds; 25
   seconds of silence count as a failure. The rows stay until the new whole list
