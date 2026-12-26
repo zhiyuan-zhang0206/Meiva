@@ -97,6 +97,14 @@ class BackgroundState:
         commands = self.commands.observe_launched(task_id, params, content, now=now)
         return self if commands is self.commands else replace(self, commands=commands)
 
+    def observe_launched_schedule(
+        self, task_id: str, params: Mapping[str, object]
+    ) -> tuple[BackgroundState, bool]:
+        schedules, matched = self.schedules.bind_task_id(task_id, params)
+        return (
+            self if schedules is self.schedules else replace(self, schedules=schedules)
+        ), matched
+
     def observe_completed_command(self, task_id: str) -> BackgroundState:
         commands = self.commands.close_task(task_id)
         return self if commands is self.commands else replace(self, commands=commands)

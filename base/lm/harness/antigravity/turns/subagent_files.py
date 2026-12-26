@@ -11,6 +11,7 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.background import (
     parent_background_commands,
     parent_completed_commands,
+    parent_schedule_tasks,
 )
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
@@ -168,10 +169,16 @@ class SubagentReader:
         limit: int,
         on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
         on_command_done: Callable[[str], None] | None = None,
+        on_schedule: Callable[[str, Mapping[str, object]], bool] | None = None,
     ) -> tuple[tuple[int, BackgroundNotice], ...]:
         if rows is not None:
             self._observe_parent_rows(
-                turn, rows[turn.transcript_offset :], emit, on_command, on_command_done
+                turn,
+                rows[turn.transcript_offset :],
+                emit,
+                on_command,
+                on_command_done,
+                on_schedule,
             )
         pending = turn.pending_parent_notices
         if session_id is None or not pending:
@@ -201,6 +208,7 @@ class SubagentReader:
         emit: Callable[[ArpEvent], None],
         on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
         on_command_done: Callable[[str], None] | None = None,
+        on_schedule: Callable[[str, Mapping[str, object]], bool] | None = None,
     ) -> None:
         start = turn.parent_rows_seen
         turn.parent_rows_seen = max(start, len(parent_rows))
@@ -210,6 +218,10 @@ class SubagentReader:
                 emit(call)
                 emit(result)
         self._observe_parent_commands(turn, parent_rows, on_command, on_command_done)
+        if on_schedule is not None:
+            for task_id, _, args, _ in parent_schedule_tasks(parent_rows):
+                if task_id not in turn.announced_schedules and on_schedule(task_id, args):
+                    turn.announced_schedules.add(task_id)
         unfinished = turn.unfinished_parent_notices
         for index in (*sorted(unfinished), *range(start, len(parent_rows))):
             if index >= len(parent_rows):

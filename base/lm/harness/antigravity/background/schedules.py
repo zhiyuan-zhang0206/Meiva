@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from base.api_contracts.harness.arp.events import ToolResult, ToolUse
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.wire.acp import PlannerRowCodec
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
@@ -132,9 +135,11 @@ class Schedules:
             return self._finish_kill(kill, is_error=is_error)
         calls = dict(self.calls)
         params = calls.pop(tool_use_id, None)
-        if params is None:
-            return self
         task_id = _extract_task_id(content)
+        if params is None:
+            return self._return_untracked_call(
+                tool_use_id, now=now, is_error=is_error, task_id=task_id
+            )
         remaining = self._finish_detached(tool_use_id, now=now, is_error=is_error, task_id=task_id)
         remaining = replace(remaining, calls=tuple(calls.items()))
         if is_error:
@@ -162,6 +167,13 @@ class Schedules:
             item_id=task_id or tool_use_id,
         )
         return replace(remaining, items=(*self.items, item))
+
+    def _return_untracked_call(
+        self, tool_use_id: str, *, now: float, is_error: bool, task_id: str | None
+    ) -> Schedules:
+        if any(timer.tool_id == tool_use_id for timer in self.background_timers):
+            return self._finish_detached(tool_use_id, now=now, is_error=is_error, task_id=task_id)
+        return self
 
     def _finish_detached(
         self, tool_id: str, *, now: float, is_error: bool, task_id: str | None
@@ -203,6 +215,53 @@ class Schedules:
     def timer_ids(self) -> frozenset[str]:
         return frozenset(timer.tool_use_id for timer in self.timers)
 
+    @property
+    def has_open_timer(self) -> bool:
+        return bool(self.timers or self.background_timers)
+
+    @property
+    def has_unbound_timer(self) -> bool:
+        return any(timer.task_id is None for timer in self.timers)
+
+    @property
+    def open_timer_tool_ids(self) -> frozenset[str]:
+        return frozenset(timer.tool_use_id for timer in self.timers) | frozenset(
+            timer.tool_id for timer in self.background_timers
+        )
+
+    @property
+    def open_timer_task_ids(self) -> frozenset[str]:
+        return frozenset(
+            timer.task_id for timer in self.timers if timer.task_id is not None
+        ) | frozenset(
+            timer.task_id for timer in self.background_timers if timer.task_id is not None
+        )
+
+    def bind_task_id(self, task_id: str, params: Mapping[str, object]) -> tuple[Schedules, bool]:
+        if not task_id:
+            return self, False
+        if any(
+            timer.task_id == task_id
+            for timer in (*self.timers, *self.background_timers, *self.replies)
+        ) or any(expired_task_id == task_id for _, expired_task_id in self.expired_replies):
+            return self, True
+        target = _timer_key(params)
+        if target is None:
+            return self, False
+        calls = dict(self.calls)
+        for index, timer in enumerate(self.timers):
+            if timer.task_id is not None:
+                continue
+            call_params = calls.get(timer.tool_use_id)
+            if call_params is not None and _timer_key(call_params) == target:
+                updated = (
+                    *self.timers[:index],
+                    replace(timer, task_id=task_id),
+                    *self.timers[index + 1 :],
+                )
+                return replace(self, timers=updated), True
+        return self, False
+
     def on_input(
         self, turn_id: str, *, monotonic_now: float, prior_timers: frozenset[str] | None = None
     ) -> Schedules:
@@ -231,10 +290,10 @@ class Schedules:
                 if timer.tool_use_id in calls
             )
         )
-        returned_ids = {timer.tool_id for timer in detached if timer.task_id is not None}
+        detached_ids = {timer.tool_id for timer in detached}
         return replace(
             self,
-            calls=_drop_calls(self.calls, returned_ids),
+            calls=_drop_calls(self.calls, detached_ids),
             timers=tuple(t for t in self.timers if t.turn_id != turn_id),
             background_timers=(*self.background_timers, *detached),
             pending_kills=tuple(k for k in self.pending_kills if k.turn_id != turn_id),
@@ -250,12 +309,11 @@ class Schedules:
             scheduled_at=due,
             item_id=timer.task_id or timer.tool_use_id,
         )
-        prompt = next((value for key, value in params.items() if key.lower() == "prompt"), None)
         return _DetachedTimer(
             timer.tool_use_id,
             due,
             work,
-            prompt.strip() if isinstance(prompt, str) else "",
+            _param_prompt(params),
             timer.task_id,
         )
 
@@ -517,3 +575,73 @@ def _without_task_id(
 def _extract_task_id(content: str) -> str | None:
     match = _TASK_ID_RE.search(content)
     return match.group(1) if match else None
+
+
+def _param_prompt(params: Mapping[str, object]) -> str:
+    for key, value in params.items():
+        if key.lower() != "prompt" or not isinstance(value, str):
+            continue
+        stripped = value.strip()
+        if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
+            try:
+                decoded = object_of(json.loads, stripped)
+            except ValueError:
+                return stripped
+            if isinstance(decoded, str):
+                return decoded.strip()
+        return stripped
+    return ""
+
+
+def _timer_key(params: Mapping[str, object]) -> tuple[float, str, bool] | None:
+    duration = _duration(params)
+    if duration is None:
+        return None
+    return duration, _param_prompt(params), _is_conditional(params)
+
+
+def _parent_call(
+    planner: Mapping[str, object], result: Mapping[str, object]
+) -> Mapping[str, object] | None:
+    calls = planner.get("tool_calls")
+    start, end = planner.get("step_index"), result.get("step_index")
+    if type(start) is not int or type(end) is not int or not is_object_list(calls):
+        return None
+    offset = end - start - 1
+    if not 0 <= offset < len(calls):
+        return None
+    call = calls[offset]
+    return call if is_object_dict(call) else None
+
+
+def parent_schedule_tasks(
+    rows: Sequence[Mapping[str, object]],
+) -> list[tuple[str, int, Mapping[str, object], str]]:
+    """Return `(task_id, step_index, args, content)` for each running `schedule` launch row."""
+    found: list[tuple[str, int, Mapping[str, object], str]] = []
+    planner: Mapping[str, object] | None = None
+    for row in rows:
+        kind = row.get("type")
+        if kind == "PLANNER_RESPONSE":
+            planner = row
+            continue
+        if kind != "GENERIC" or planner is None:
+            continue
+        task = PlannerRowCodec.launched_command(dict(row))
+        step = row.get("step_index")
+        if task is None or type(step) is not int:
+            continue
+        call = _parent_call(planner, row)
+        if call is None or call.get("name") != SCHEDULE_TOOL:
+            continue
+        args = call.get("args")
+        content = row.get("content")
+        found.append(
+            (
+                task,
+                step,
+                dict(args) if is_object_dict(args) else {},
+                content if isinstance(content, str) else "",
+            )
+        )
+    return found
