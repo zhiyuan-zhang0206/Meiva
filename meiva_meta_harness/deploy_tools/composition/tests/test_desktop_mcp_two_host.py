@@ -246,6 +246,20 @@ class _Cluster:
     comp_a: ComputerMcpDaemon
     comp_b: ComputerMcpDaemon
 
+    async def computer(
+        self, tool: str, args: dict[str, object], *, on_b: bool = False, other: bool = False
+    ) -> dict[str, object]:
+        return await _socket_roundtrip(
+            self.comp_sock_b if on_b else self.comp_sock_a,
+            {
+                "id": 8,
+                "method": "call_tool",
+                "tool": tool,
+                "args": args,
+                "agent_id": str(agent_uuid(502) if other else _AGENT),
+            },
+        )
+
 
 async def _socket_roundtrip(sock_path: Path, payload: dict[str, object]) -> dict[str, object]:
     reader, writer = await asyncio.open_unix_connection(path=str(sock_path), limit=64 * 1024 * 1024)
@@ -390,6 +404,7 @@ async def _two_host_cluster(
                 user_home_dir=user_home_a,
                 chrome_socket=chrome_sock_a,
                 computer_socket=comp_sock_a,
+                caller_lookup=lambda _uid: ("Coordinator", 18),
             )
             peer_b = DesktopMcpPeer(
                 local_host="host-b",
@@ -519,7 +534,7 @@ async def _verify_remote_computer_dual_save(c: _Cluster, audit_log: AuditLog) ->
     )
     assert snap_resp["ok"] is True, snap_resp
     assert c.helper_a.calls == [] and c.comp_a._state.screen.holder is None
-    assert c.comp_b._state.screen.holder == _AGENT
+    assert c.comp_b._state.screen.holder is None
     payload = object_of(json.loads, _first_text(snap_resp))
     assert is_object_dict(payload)
     local_snap, remote_snap = Path(str(payload["path"])), Path(str(payload["remote_path"]))
@@ -560,6 +575,52 @@ async def _verify_remote_computer_click_and_release(c: _Cluster, audit_log: Audi
         if ev["event_type"] == "computer_action" and ev["payload"].get("source_host") == "host-a"
     ]
     assert len(remote_audits) >= 3
+
+
+async def test_control_stays_on_one_host_until_release_or_confirmed_kick(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    async with _two_host_cluster(*(unused_tcp_port_factory() for _ in range(4))) as c:
+        lookup = UnixDesktopPeerForwarder(c.peer_sock_a)
+        assert await lookup.lookup_caller(_AGENT) == (18, "Coordinator")
+        missing = UnixDesktopPeerForwarder(c.root / "missing.sock")
+        assert await missing.lookup_caller(_AGENT) == (None, None)
+        local: dict[str, object] = {"x": 10, "y": 15}
+        remote = {**local, "host": "host-b"}
+        assert (await c.computer("click", local))["ok"]
+        conflict = await c.computer("click", local, other=True)
+        assert not conflict["ok"] and f"#18 (Coordinator, {_AGENT})" in str(conflict["error"])
+        blocked = await c.computer("click", remote)
+        assert not blocked["ok"] and 'release_control(host="host-a")' in str(blocked["error"])
+        assert not c.helper_b.calls
+        assert (await c.computer("snapshot", {"host": "host-b"}))["ok"]
+        assert c.comp_b._state.screen.holder is None
+        assert not (await c.computer("click", remote))["ok"]
+        assert (await c.computer("release_control", {}))["ok"]
+
+
+async def test_stale_remote_control_clears_after_confirming_a_user_kick(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    async with _two_host_cluster(*(unused_tcp_port_factory() for _ in range(4))) as c:
+        local: dict[str, object] = {"x": 10, "y": 15}
+        remote = {**local, "host": "host-b"}
+        assert (await c.computer("click", remote))["ok"]
+        assert c.comp_b._state.screen.holder == _AGENT
+        assert not c.comp_b._agent_hosts
+        conflict = await c.computer("click", local, on_b=True, other=True)
+        assert not conflict["ok"] and f"#18 (Coordinator, {_AGENT}, from host-a)" in str(
+            conflict["error"]
+        )
+        assert (await c.computer("cursor_position", {}))["ok"]
+        assert not (await c.computer("release_control", {}))["ok"]
+        blocked = await c.computer("click", local)
+        assert not blocked["ok"] and 'release_control(host="host-b")' in str(blocked["error"])
+        assert not c.helper_a.calls
+        assert (await c.computer("release_control", {"force": True}, on_b=True, other=True))["ok"]
+        stale = await c.computer("release_control", {"host": "host-b"})
+        assert not stale["ok"] and "not the holder" in str(stale["error"])
+        assert (await c.computer("click", local))["ok"]
 
 
 async def _verify_chrome_pages_and_uploads(c: _Cluster) -> None:
@@ -835,7 +896,7 @@ async def test_two_host_chrome_and_computer_round_trip(
 ) -> None:
     ports = [unused_tcp_port_factory() for _ in range(4)]
     async with _two_host_cluster(*ports) as cluster:
-        assert len(COMPUTER_TOOLS) == 24
+        assert len(COMPUTER_TOOLS) == 23
         for decl in COMPUTER_TOOLS:
             schema = decl["input_schema"]
             assert is_object_dict(schema) and is_object_dict(schema["properties"])

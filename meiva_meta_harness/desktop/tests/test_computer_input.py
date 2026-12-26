@@ -36,7 +36,7 @@ class Desktop:
         self.refusals: dict[str, str] = {}
         self.denied: str | None = None
         self.daemon = ComputerMcpDaemon(
-            ComputerUseConfig(30, 0.01, 60, 1),
+            ComputerUseConfig(30, 60, 1),
             sock="/unused",
             helper=helper,
             clock=system_clock(),

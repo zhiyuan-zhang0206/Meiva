@@ -8,12 +8,12 @@ exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.
 "ax_tools.py" = ["ax_gap.py", "ax_ids.py", "errors.py", "screen.py", "targets.py"]
 "execute.py" = ["ax_act.py", "ax_ids.py", "ax_tools.py", "errors.py", "input.py", "ocr", "ocr_text.py", "screen.py", "targets.py"]
 "input.py" = ["errors.py", "targets.py"]
-"mcp_daemon.py" = ["action_telemetry.py", "config.py", "execute.py", "protocol.py", "screen.py", "session.py"]
+"mcp_daemon.py" = ["action_telemetry.py", "config.py", "errors.py", "execute.py", "protocol.py", "screen.py", "session.py"]
 "ocr_text.py" = ["errors.py", "ocr", "screen.py"]
 "screen.py" = ["errors.py", "targets.py"]
-"session.py" = ["ax_ids.py", "config.py", "errors.py", "execute.py", "ocr", "screen.py"]
+"session.py" = ["ax_ids.py", "ax_tools.py", "config.py", "errors.py", "execute.py", "ocr", "screen.py"]
 "targets.py" = ["errors.py"]
-"tests" = ["ax_act.py", "ax_gap.py", "ax_ids.py", "ax_tools.py", "config.py", "errors.py", "mcp_daemon.py", "mcp_wrapper.py", "ocr", "ocr_text.py", "protocol.py", "screen.py", "session.py", "targets.py"]
+"tests" = ["ax_act.py", "ax_gap.py", "ax_ids.py", "ax_tools.py", "config.py", "errors.py", "execute.py", "mcp_daemon.py", "mcp_wrapper.py", "ocr", "ocr_text.py", "protocol.py", "screen.py", "session.py", "targets.py"]
 
 [purity]
 "__init__.py" = "strict"

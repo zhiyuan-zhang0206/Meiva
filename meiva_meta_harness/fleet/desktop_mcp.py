@@ -18,12 +18,16 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.host.desktop_mcp import (
+    DESKTOP_MCP_CALLER_LOOKUP_LINE_LIMIT,
+    DESKTOP_MCP_CALLER_LOOKUP_TIMEOUT_S,
     DESKTOP_MCP_MAX_TRANSFER_BYTES,
     DESKTOP_MCP_PEER_BODY_LIMIT,
     DESKTOP_MCP_PEER_PATH,
     DESKTOP_MCP_PEER_TIMEOUT_S,
     DESKTOP_MCP_SIDECAR_TIMEOUT_S,
     DESKTOP_MCP_STAGE_DIR_NAME,
+    DesktopCallerLookupReply,
+    DesktopCallerLookupRequest,
     DesktopFilePayload,
     DesktopForwardRequest,
     DesktopMcpService,
@@ -407,6 +411,23 @@ class DesktopMcpPeer:
             return self._computer_socket
         return computer_mcp_socket(self._home)
 
+    async def lookup_caller(
+        self, agent_id: UUID, *, caller_lookup: CallerLookup | None = None
+    ) -> DesktopCallerLookupReply:
+        """Resolve local caller display metadata on `desktop-peer.sock` (soft-degrades to nulls)."""
+        try:
+            alias, label = await asyncio.wait_for(
+                _resolve_caller_metadata(
+                    agent_id,
+                    caller_lookup if caller_lookup is not None else self._caller_lookup,
+                ),
+                timeout=DESKTOP_MCP_CALLER_LOOKUP_TIMEOUT_S,
+            )
+        except TimeoutError:
+            _log.warning("Caller display metadata lookup timed out for %s", agent_id)
+            return DesktopCallerLookupReply()
+        return DesktopCallerLookupReply(caller_alias=alias, caller_label=label)
+
     async def forward_local(
         self, raw: bytes, *, caller_lookup: CallerLookup | None = None
     ) -> DesktopPeerReply:
@@ -562,6 +583,27 @@ class DesktopMcpPeer:
         return PeerRoute(DESKTOP_MCP_PEER_PATH, receive, DESKTOP_MCP_PEER_BODY_LIMIT)
 
 
+async def _dispatch_local_line(
+    peer: DesktopMcpPeer,
+    line: bytes,
+    caller_lookup: CallerLookup | None,
+) -> bytes:
+    parsed: object = None
+    if len(line) <= DESKTOP_MCP_CALLER_LOOKUP_LINE_LIMIT:
+        with suppress(ValueError):
+            parsed = object_of(json.loads, line)
+    if is_object_dict(parsed) and parsed.get("op") == "lookup_caller":
+        try:
+            lookup_req = DesktopCallerLookupRequest.model_validate_json(line)
+        except ValueError as exc:
+            _log.warning("Invalid local caller lookup request: %s", exc)
+            return DesktopCallerLookupReply().model_dump_json().encode("utf-8")
+        lookup_reply = await peer.lookup_caller(lookup_req.agent_id, caller_lookup=caller_lookup)
+        return lookup_reply.model_dump_json().encode("utf-8")
+    reply = await peer.forward_local(line, caller_lookup=caller_lookup)
+    return reply.model_dump_json().encode("utf-8")
+
+
 async def _handle_local_client(
     peer: DesktopMcpPeer,
     reader: asyncio.StreamReader,
@@ -573,8 +615,8 @@ async def _handle_local_client(
             line = await reader.readline()
             if not line:
                 return
-            reply = await peer.forward_local(line, caller_lookup=caller_lookup)
-            writer.write((reply.model_dump_json() + "\n").encode("utf-8"))
+            payload = await _dispatch_local_line(peer, line, caller_lookup)
+            writer.write(payload + b"\n")
             await writer.drain()
     finally:
         writer.close()

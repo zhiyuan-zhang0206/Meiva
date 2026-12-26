@@ -6,6 +6,7 @@ import pytest
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from meiva.support.context.tests.agents import agent_uuid
 
 from ..computer.protocol import Response
 from ..computer.tests.slices import FakeOcr, text_block
@@ -26,9 +27,9 @@ async def test_region_snapshot_preserves_global_scale_and_ocr_cache(
     desktop: Desktop,
 ) -> None:
     desktop.daemon._state.scale = 1
-    desktop.daemon._state.ocr_cache["items"] = [
-        {"text": "previous whole-screen text", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
-    ]
+    desktop.daemon._state.ocr_cache[agent_uuid(7)] = {
+        "items": [{"text": "previous whole-screen text", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}]
+    }
     FakeOcr([{"text": "region text", "x": 10.0, "y": 20.0}])
     result = payload(
         await desktop.call(
@@ -43,7 +44,7 @@ async def test_region_snapshot_preserves_global_scale_and_ocr_cache(
         "pixels": {"width": 400, "height": 200},
     }
     assert desktop.daemon._state.scale == 1
-    assert desktop.daemon._state.ocr_cache["items"] == [
+    assert desktop.daemon._state.ocr_cache[agent_uuid(7)].get("items") == [
         {"text": "previous whole-screen text", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
     ]
     ocr = result["ocr"]

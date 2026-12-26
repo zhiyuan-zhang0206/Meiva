@@ -6,18 +6,16 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class ComputerUseConfig:
     computer_use_lease_s: float
-    computer_use_queue_timeout_s: float
     computer_use_loop_stall_s: float
     computer_use_shutdown_drain_s: float
 
 
 # meiva:note
-# The computer-use daemon's windows (seconds): the screen-ownership lease, how long a request
-# queues for the screen, the run-loop stall window and the shutdown
-# drain.
+# The computer-use daemon's windows (seconds): the sliding control lease, the run-loop
+# stall window and the shutdown drain.
+DEFAULT_LEASE_S = 180.0
 COMPUTER_USE_CONFIG = ComputerUseConfig(
-    computer_use_lease_s=600.0,
-    computer_use_queue_timeout_s=30.0,
+    computer_use_lease_s=DEFAULT_LEASE_S,
     computer_use_loop_stall_s=180.0,
     computer_use_shutdown_drain_s=5.0,
 )
@@ -47,16 +45,4 @@ def loop_is_silent(*, now: float, last_beat: float, stall_s: float) -> bool:
     return now - last_beat > stall_s
 
 
-DEFAULT_LEASE_S = 600.0
-MIN_LEASE_SECONDS = 30
-MAX_LEASE_SECONDS = 3600
-LEASE_REMINDER_LEAD_SECONDS = 180.0
 NO_LOCAL_DESKTOP_ERR = "no local desktop available on this host"
-
-
-def clamp_lease_ttl_seconds(raw: object, *, default_s: float) -> int | None:
-    if raw is None:
-        return max(MIN_LEASE_SECONDS, min(MAX_LEASE_SECONDS, round(default_s)))
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
-        return None
-    return max(MIN_LEASE_SECONDS, min(MAX_LEASE_SECONDS, round(raw)))

@@ -1,6 +1,6 @@
 """Per-machine shared computer-use MCP service.
 
-Serializes desktop actions through `PermissionsHelper.app` (`helper_client`) with
+Coordinates desktop actions through `PermissionsHelper.app` (`helper_client`) with
 physical-pixel Retina scaling, Vision OCR (`find_text`, `click_text`, `snapshot`),
 screen ownership leases (`session.py`) and structured action telemetry.
 
@@ -20,12 +20,18 @@ import threading
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from math import ceil
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.desktop_mcp import DesktopForwardRequest, validate_host_arg
+from base.api_contracts.host.desktop_mcp import (
+    DesktopCallerLookupReply,
+    DesktopForwardRequest,
+    validate_host_arg,
+)
 from base.api_contracts.host.status import ComputerDaemonStatus
 from base.api_contracts.identity import InvalidAgentIdentityError, parse_agent_uuid
 from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
@@ -64,7 +70,8 @@ from .config import (
     effective_stall_s,
     loop_is_silent,
 )
-from .execute import TOOLS, DesktopHelper, mcp_result, priority
+from .errors import ComputerUseError
+from .execute import TOOLS, DesktopHelper, mcp_result
 from .protocol import Response, WireRequest, ping_response
 from .screen import snapshot_path, snapshot_stamp
 
@@ -194,6 +201,31 @@ async def bounded_cleanup(
 _WIRE_REQUEST = TypeAdapter(WireRequest)
 
 
+# Refresh labels during long sessions without a fleet lookup on every action.
+_CALLER_CACHE_S = 60.0
+
+
+@runtime_checkable
+class _CallerLookup(Protocol):
+    async def lookup_caller(self, agent_id: UUID) -> tuple[int | None, str | None]: ...
+
+
+@dataclass(frozen=True)
+class _ActiveHostLease:
+    host: str
+    expires_at: float
+
+
+@dataclass(frozen=True)
+class _Call:
+    req_id: int
+    caller: session.Caller
+    tool: str
+    args: dict[str, object]
+    target: str | None
+    access: session.Access
+
+
 class ComputerMcpDaemon:
     """Unix-socket server for the computer-mcp line protocol."""
 
@@ -216,7 +248,10 @@ class ComputerMcpDaemon:
         self._local_host = local_host
         self._forwarder = forwarder
         self._default_lease_s = config.computer_use_lease_s
-        self._state = session.DesktopState.create(config, timers=clock)
+        self._state = session.DesktopState.create(config, timers=clock, host=local_host)
+        self._agent_hosts: dict[UUID, _ActiveHostLease] = {}
+        self._in_flight: dict[UUID, _ActiveHostLease] = {}
+        self._caller_cache: dict[UUID, tuple[float, session.Caller]] = {}
         # Active client handler tasks, so shutdown can close them instead of
         # hanging in server.wait_closed() behind a client that never disconnects.
         self._clients: set[asyncio.Task[None]] = set()
@@ -249,7 +284,7 @@ class ComputerMcpDaemon:
 
     def _parse_call_tool(
         self, req: WireRequest, req_id: int
-    ) -> tuple[str, dict[str, object], UUID | None, str | None] | Response:
+    ) -> tuple[str, dict[str, object], session.Caller] | Response:
         tool = req.get("tool") or ""
         raw_obj: object = req.get("args") or dict[str, object]()
         raw_agent = req.get("agent_id")
@@ -266,9 +301,16 @@ class ComputerMcpDaemon:
         raw_source = req.get("source_host")
         try:
             source_host = None if raw_source is None else validate_host_arg(raw_source)
+            meta = DesktopCallerLookupReply.model_validate(
+                {"caller_alias": req.get("caller_alias"), "caller_label": req.get("caller_label")}
+            )
         except (TypeError, ValueError) as exc:
             return {"id": req_id, "ok": False, "error": str(exc)}
-        return tool, raw_obj, agent_id, source_host
+        return (
+            tool,
+            raw_obj,
+            session.Caller(agent_id, meta.caller_alias, meta.caller_label, source_host),
+        )
 
     async def _dispatch(self, req: WireRequest) -> Response:
         req_id = req.get("id")
@@ -293,8 +335,8 @@ class ComputerMcpDaemon:
         parsed = self._parse_call_tool(req, req_id)
         if isinstance(parsed, dict):
             return parsed
-        tool, raw_obj, agent_id, source_host = parsed
-        return await self._call_tool(tool, raw_obj, agent_id, req_id, source_host=source_host)
+        tool, raw_obj, caller = parsed
+        return await self._call_tool(tool, raw_obj, caller, req_id)
 
     async def _forward_remote(
         self,
@@ -336,158 +378,201 @@ class ComputerMcpDaemon:
         return {"id": req_id, "ok": True, "result": result}
 
     async def _call_tool(
-        self,
-        tool: str,
-        args: dict[str, object],
-        agent_id: UUID | None,
-        req_id: int,
-        *,
-        source_host: str | None = None,
+        self, tool: str, args: dict[str, object], caller: session.Caller, req_id: int
     ) -> Response:
         try:
-            require_no_nested_host(args, source_host=source_host)
-            target_host, clean_args = split_host_arg(args, local_host=self._local_host)
+            require_no_nested_host(args, source_host=caller.source_host)
+            target, clean = split_host_arg(args, local_host=self._local_host)
+            _validate_arguments(tool, clean)
         except (TypeError, ValueError) as exc:
+            return self._audit_reply(req_id, caller, tool, args, ("error", str(exc), None))
+        access = session.access_for(tool, clean)
+        call = _Call(req_id, caller, tool, clean, target, access)
+        if access is session.Access.READ and target is not None:
+            return await self._forward_remote(req_id, target, tool, clean, caller.agent_id)
+        if (
+            access is not session.Access.READ
+            and caller.agent_id is None
+            and clean.get("force") is not True
+        ):
             return self._audit_reply(
-                req_id,
-                agent_id,
+                req_id, caller, tool, clean, ("error", f"{tool} requires an agent_id", None)
+            )
+        return await self._coordinate(call, target or self._local_host or "local")
+
+    async def _coordinate(self, call: _Call, host: str) -> Response:
+        caller = call.caller
+        origin = caller.agent_id if caller.source_host is None else None
+        writes = call.access in (session.Access.APP, session.Access.SCREEN)
+        if writes and origin is not None and (error := self._other_host(origin, host)):
+            return self._audit_reply(
+                call.req_id, caller, call.tool, call.args, ("error", error, None)
+            )
+        if call.access is session.Access.RELEASE and call.args.get("force") is True:
+            return await self._route(call, host)
+        async with self._state.caller_lock(caller.agent_id):
+            if origin is None or not writes:
+                return await self._route(call, host)
+            # Recheck after any preceding call by this agent. Reserve before the
+            # first socket await so two simultaneous hosts cannot both win.
+            if error := self._other_host(origin, host):
+                return self._audit_reply(
+                    call.req_id, caller, call.tool, call.args, ("error", error, None)
+                )
+            self._in_flight[origin] = _ActiveHostLease(
+                host, self._clock.monotonic() + self._default_lease_s
+            )
+            try:
+                reply = await self._route(call, host)
+                # A local force release can run while the overlay RPC finishes.
+                if reply["ok"] and (
+                    call.target is not None
+                    or any(h.caller.agent_id == origin for h in self._state.screen.held().values())
+                ):
+                    self._agent_hosts[origin] = _ActiveHostLease(
+                        host, self._clock.monotonic() + self._default_lease_s
+                    )
+                return reply
+            finally:
+                del self._in_flight[origin]
+
+    def _other_host(self, agent_id: UUID, host: str) -> str | None:
+        now = self._clock.monotonic()
+        self._agent_hosts = {
+            uid: hold for uid, hold in self._agent_hosts.items() if hold.expires_at > now
+        }
+        hold = self._in_flight.get(agent_id) or self._agent_hosts.get(agent_id)
+        if hold is None or hold.host == host:
+            return None
+        cached = self._caller_cache.get(agent_id)
+        display = cached[1].display() if cached else str(agent_id)
+        remaining = max(0, ceil(hold.expires_at - now))
+        return (
+            f"agent {display} already holds computer_use control on host {hold.host} "
+            f"(idle TTL {remaining}s remaining); call release_control(host={json.dumps(hold.host)}) "
+            f"before controlling host {host}"
+        )
+
+    def _forget_host(self, host: str, agent_id: UUID | None, *, force: bool) -> None:
+        self._agent_hosts = {
+            uid: hold
+            for uid, hold in self._agent_hosts.items()
+            if hold.host != host or (not force and uid != agent_id)
+        }
+
+    async def _route(self, call: _Call, host: str) -> Response:
+        agent_id = call.caller.agent_id
+        if call.target is not None:
+            reply = await self._forward_remote(
+                call.req_id, call.target, call.tool, call.args, agent_id
+            )
+        else:
+            reply = await self._local(call)
+        if call.access is session.Access.RELEASE:
+            if reply["ok"] is True or reply["error"].startswith(session.NOT_HOLDER):
+                self._forget_host(host, agent_id, force=call.args.get("force") is True)
+        elif reply["ok"] is False and reply["error"].startswith("UserAbortError:"):
+            self._forget_host(host, agent_id, force=True)
+        return reply
+
+    async def _local_caller(self, agent_id: UUID) -> session.Caller:
+        now = self._clock.monotonic()
+        self._caller_cache = {
+            uid: entry for uid, entry in self._caller_cache.items() if entry[0] > now
+        }
+        cached = self._caller_cache.get(agent_id)
+        if cached is not None:
+            return cached[1]
+        if not isinstance(self._forwarder, _CallerLookup):
+            return session.Caller(agent_id)
+        alias, label = await self._forwarder.lookup_caller(agent_id)
+        caller = session.Caller(agent_id, alias, label)
+        self._caller_cache[agent_id] = (now + _CALLER_CACHE_S, caller)
+        return caller
+
+    async def _local(self, call: _Call) -> Response:
+        caller, args, tool, access = call.caller, call.args, call.tool, call.access
+        helper = self._helper
+        if access is session.Access.RELEASE:
+            verdict = await self._state.release_control(
+                caller.agent_id, force=args.get("force") is True, helper=helper
+            )
+        elif helper is None:
+            verdict = ("error", NO_LOCAL_DESKTOP_ERR, None)
+        else:
+            if (
+                access is not session.Access.READ
+                and caller.source_host is None
+                and caller.agent_id is not None
+            ):
+                # A conflict needs only the existing holders' metadata. Do not wait
+                # for a local identity lookup to reject an incompatible request.
+                try:
+                    _ = self._state.screen.candidate(
+                        caller, access, self._state.ax_session.for_agent(caller.agent_id)
+                    )
+                except ComputerUseError as exc:
+                    return self._audit_reply(
+                        call.req_id, caller, tool, args, ("error", str(exc), None)
+                    )
+                caller = await self._local_caller(caller.agent_id)
+            result, error = await self._state.run_tool(
+                helper,
                 tool,
                 args,
-                ("error", str(exc), None),
-                source_host=source_host,
+                caller,
+                access,
+                stamp=snapshot_stamp(self._clock.now()),
+                home=self._home,
+                swiftc=self._swiftc,
             )
-        if target_host is not None:
-            return await self._forward_remote(req_id, target_host, tool, clean_args, agent_id)
-        if unknown := _unknown_arguments(tool, clean_args):
-            error = f"computer tool {tool!r} got unknown argument(s): {', '.join(unknown)}"
-            return self._audit_reply(
-                req_id,
-                agent_id,
-                tool,
-                clean_args,
-                ("error", error, None),
-                source_host=source_host,
-            )
-        state = self._state
-        if tool == "acquire_control":
-            verdict = await state.acquire_control(
-                agent_id,
-                clean_args,
-                local_available=self._helper is not None,
-                default_lease_s=self._default_lease_s,
-                now_fn=self._clock.now,
-            )
-            return self._audit_reply(
-                req_id, agent_id, tool, clean_args, verdict, source_host=source_host
-            )
-        if tool == "release_control":
-            outcome, error, body, resp_err = await state.release_control(
-                agent_id, clean_args, helper=self._helper
-            )
-            return self._audit_reply(
-                req_id,
-                agent_id,
-                tool,
-                clean_args,
-                (outcome, error, body),
-                helper=self._helper,
-                resp_error=resp_err,
-                source_host=source_host,
-            )
-        if self._helper is None:
-            return self._audit_reply(
-                req_id,
-                agent_id,
-                tool,
-                clean_args,
-                ("error", NO_LOCAL_DESKTOP_ERR, None),
-                source_host=source_host,
-            )
-        busy_err = await state.acquire_implicit(agent_id, priority_name=priority(clean_args))
-        if busy_err is not None:
-            return {"id": req_id, "ok": False, "error": busy_err}
-        async with state.action_lock:
-            return await self._execute_locked(
-                self._helper, tool, clean_args, agent_id, req_id, source_host=source_host
-            )
+            verdict = ("error" if error is not None else "ok", error, result)
+        if verdict[2] is None:
+            return self._audit_reply(call.req_id, caller, tool, args, verdict)
+        # Successful audit records include a synchronous frontmost-app RPC.
+        return await asyncio.to_thread(
+            self._audit_reply, call.req_id, caller, tool, args, verdict, helper=helper
+        )
 
     def _audit_reply(
         self,
         req_id: int,
-        agent_id: UUID | None,
+        caller: session.Caller,
         tool: str,
         args: dict[str, object],
         verdict: tuple[str, str | None, dict[str, object] | None],
         *,
         helper: DesktopHelper | None = None,
-        resp_error: str | None = None,
-        source_host: str | None = None,
     ) -> Response:
         outcome, error, body = verdict
         emit_computer_action(
-            agent_id,
+            caller.agent_id,
             tool,
             args,
             outcome,
             error,
             result=body,
             helper=helper,
-            source_host=source_host,
+            source_host=caller.source_host,
         )
         if body is None:
-            return {"id": req_id, "ok": False, "error": resp_error or error or f"{tool} failed"}
+            return {"id": req_id, "ok": False, "error": error or f"{tool} failed"}
         return {"id": req_id, "ok": True, "result": mcp_result(body)}
 
-    async def _execute_locked(
-        self,
-        helper: DesktopHelper,
-        tool: str,
-        args: dict[str, object],
-        agent_id: UUID | None,
-        req_id: int,
-        *,
-        source_host: str | None = None,
-    ) -> Response:
-        state = self._state
-        result, error, aborted = state.run_tool(
-            helper,
-            tool,
-            args,
-            agent_id,
-            stamp=snapshot_stamp(self._clock.now()),
-            home=self._home,
-            swiftc=self._swiftc,
-        )
-        if aborted:
-            session.hide_badge(helper)
-            _ = await state.screen.release(None)
-            state.mouse_holder = None
-        if error is None and result is not None:
-            state.attach_in_band_lease_reminder(result, agent_id, now=self._clock.now())
-        return self._audit_reply(
-            req_id,
-            agent_id,
-            tool,
-            args,
-            ("error" if error is not None else "ok", error, result),
-            helper=helper,
-            source_host=source_host,
-        )
 
-
-# meiva:note
-# Argument names the tool does not declare. Ignoring one would act on this desktop for a caller
-# that asked for something else. An unknown tool name is left to the dispatch to report.
-def _unknown_arguments(tool: str, args: dict[str, object]) -> list[str]:
+def _validate_arguments(tool: str, args: dict[str, object]) -> None:
     schema = next(
         (declared["input_schema"] for declared in TOOLS if declared["name"] == tool), None
     )
     if not is_object_dict(schema):
-        return []
+        raise ValueError(f"unknown tool {tool!r}")
     properties = schema.get("properties")
     if not is_object_dict(properties):
         raise TypeError(f"computer tool {tool!r} declares no properties")
-    return sorted(args.keys() - properties.keys())
+    if unknown := sorted(args.keys() - properties.keys()):
+        raise ValueError(f"computer tool {tool!r} got unknown argument(s): {', '.join(unknown)}")
+    if tool == "release_control" and not isinstance(args.get("force", False), bool):
+        raise ValueError("force must be a boolean")
 
 
 async def socket_in_use(path: Path) -> bool:
@@ -594,6 +679,7 @@ async def run(
             await bounded_cleanup(
                 server, daemon._clients, drain_s=config.computer_use_shutdown_drain_s
             )
+            await daemon._state.stop_refresh()
             with suppress(OSError):
                 path.unlink()
             logger.info("[computer-mcp] shutting down")

@@ -4,8 +4,7 @@ The element-level alternative to screenshot + OCR (`meiva_meta_harness/desktop/c
 The helper walks the target app's focused window through the macOS accessibility
 API (`ax_tree`, gated on the Accessibility grant like click/type) — breadth-first,
 bounded by a node cap, a depth cap, a time budget and a per-element messaging
-timeout — and returns raw nodes in logical points. The daemon side is pure
-formatting: `mode` filters (`interactive` controls plus their labels, `text`, or
+timeout — and returns raw nodes in logical points. The daemon formats the result: `mode` filters (`interactive` controls plus their labels, `text`, or
 `full`), unlabeled wrappers collapse, offscreen / zero-size / label-only-repeats
 nodes drop, `max_nodes` caps the lines with a `... +N more under eK` marker that
 `scope=eK` expands, and geometry becomes the element center in physical pixels
@@ -30,16 +29,26 @@ path fingerprint: parent fingerprint + role + identifier/title/description +
 the ordinal among same-keyed siblings (values are excluded; a window keeps its
 title). `meiva_meta_harness/desktop/computer/ax_ids.py` gives the same fingerprint the same
 agent-visible id (`eN`) across walks, so a UI that shifted a little keeps its
-ids; an element whose title changes is a new element. One table is live at a
-time, for one app process: a different app or a restarted process starts a
-fresh one, and an unscoped walk makes the elements it did not see unactionable
-(their ids stay reserved so a scrolled-away row regains its id).
+ids; an element whose title changes is a new element. The daemon retains up to 16 PID
+tables per agent and 64 recent agent sessions. The last observed PID selects
+the table for `ax_act`. Scoped reads can select an earlier PID explicitly.
+An unscoped walk retires missing elements, reserving their IDs for a later
+reappearance. After eviction or a helper restart, read the tree again.
+
+The helper shares one native table per PID across agents. A peer's app lease
+blocks any walk targeting that PID, including by name, bundle ID or frontmost
+app. The daemon pins the checked PID for the native call. Other PIDs stay
+readable. A screen lease allows peer walks, so a new unscoped walk can still
+make an earlier raw ID stale. Refresh the tree if the helper rejects an ID.
 
 ## Element actions (`ax_act`)
 `ax_act(id, action, ...)` with `action` = `press` | `set_value` | `focus` |
 `show_menu` | `perform_action` | `select_text` acts through the accessibility API:
-no pointer movement, the target app need not be frontmost (it does still take the screen lease and the action
-lock). The helper acts by the raw id of its latest walk and answers `stale`
+the target app can be in the background. For `eN`, a successful `press`,
+`set_value`, `select_text` or `perform_action` takes app control unless the
+native action is `AXRaise`. Raising, focusing, showing a menu and clicking
+a `px:N` box require [screen control](computer-mcp.md#desktop-control).
+The helper acts by the raw id of its latest walk and answers `stale`
 when the element is gone or its role / identifier / title / description changed
 since it was read, or its original window identity cannot be confirmed. The
 daemon fails with "call ax_tree again" and never re-walks another focused
@@ -53,7 +62,7 @@ Actions and name-only scoped reads carry the observed table's PID to the helper,
 so a same-named process or changed application order cannot redirect them.
 Explicit scoped selectors must resolve to the scope element's original process.
 The process's disappearance fails; another process does not inherit its ids.
-These process-selection guarantees require `ax_target_v1`; older running helpers
+These guarantees require `ax_target_v1` and `ax_pid_tables_v1`. Older helpers
 fail with a rebuild instruction before a walk or action is sent. Element/window
 staleness and an unanswered action retain their existing behavior.
 
@@ -98,7 +107,7 @@ reason for a thin tree: `electron_ax_disabled`, `electron_enable_failed`,
 `include_ocr_gap=true` (whole-window reads only) also OCRs the screen
 (`meiva_meta_harness/desktop/computer/ax_gap.py`) and appends the text whose center falls in no
 control or text element of the tree as `[px:N]` lines, the same fusion as UFO2's
-UIA + vision merge. `px:` ids belong to that one call; the only action is
+UIA + vision merge. Each agent keeps only its latest walk's `px:` boxes and measured scale; the only action is
 `ax_act(id="px:N", action="press")`, a foreground desktop click at the text
 center. These visual IDs do not carry an app/window target. An OCR failure is
 reported beside the tree (`ocr_gap_error`), never failing the read.

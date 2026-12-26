@@ -14,11 +14,16 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Protocol
+from uuid import UUID
 
 from base.api_contracts.host.desktop_mcp import (
+    DESKTOP_MCP_CALLER_LOOKUP_LINE_LIMIT,
+    DESKTOP_MCP_CALLER_LOOKUP_TIMEOUT_S,
     DESKTOP_MCP_LOCAL_TIMEOUT_S,
     DESKTOP_MCP_MAX_TRANSFER_BYTES,
     HOST_PARAM_NAME,
+    DesktopCallerLookupReply,
+    DesktopCallerLookupRequest,
     DesktopFilePayload,
     DesktopForwardRequest,
     DesktopPeerReply,
@@ -94,6 +99,37 @@ class UnixDesktopPeerForwarder:
         if not reply.ok:
             raise DesktopForwardError(reply.error or "remote desktop tool call failed")
         return reply
+
+    async def lookup_caller(self, agent_id: UUID) -> tuple[int | None, str | None]:
+        """Best-effort local `desktop-peer.sock` metadata lookup; returns `(alias, label)` or `(None, None)`."""
+        timeout_s = min(self._timeout_s, DESKTOP_MCP_CALLER_LOOKUP_TIMEOUT_S)
+        line_out = (
+            DesktopCallerLookupRequest(op="lookup_caller", agent_id=agent_id).model_dump_json()
+            + "\n"
+        ).encode("utf-8")
+        writer: asyncio.StreamWriter | None = None
+        try:
+            async with asyncio.timeout(timeout_s):
+                reader, writer = await asyncio.open_unix_connection(
+                    path=str(self._socket_path), limit=DESKTOP_MCP_CALLER_LOOKUP_LINE_LIMIT
+                )
+                writer.write(line_out)
+                await writer.drain()
+                raw_reply = await reader.readline()
+        except (OSError, TimeoutError, ValueError):
+            return None, None
+        finally:
+            if writer is not None:
+                writer.close()
+                with suppress(OSError):
+                    await writer.wait_closed()
+        if not raw_reply:
+            return None, None
+        try:
+            reply = DesktopCallerLookupReply.model_validate_json(raw_reply)
+        except ValueError:
+            return None, None
+        return reply.caller_alias, reply.caller_label
 
 
 def split_host_arg(

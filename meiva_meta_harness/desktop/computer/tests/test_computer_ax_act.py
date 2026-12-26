@@ -32,7 +32,8 @@ from meiva_meta_harness.host.permissions_helper.wire import (
 )
 
 from .. import ax_act as ax_action_tools
-from ..ax_ids import AxIdTable, AxSession
+from .. import ax_tools
+from ..ax_ids import AgentAxSession, AxIdTable, AxSession
 from ..errors import ComputerUseError
 from ..mcp_daemon import ComputerMcpDaemon
 from .slices import AuditLog, FakeDesktopHelper, computer_use_config, text_block
@@ -81,10 +82,11 @@ class _Caps(TypedDict, total=False):
     ax_act_v1: bool
     ax_act_v2: bool
     ax_target_v1: bool
+    ax_pid_tables_v1: bool
 
 
 class FakeAxApp(FakeDesktopHelper):
-    """The helper's element table and walk numbering for one app."""
+    """The helper's per-PID element tables and globally monotonic raw ids."""
 
     def __init__(self) -> None:
         self.clicks: list[tuple[float, float]] = []
@@ -95,8 +97,9 @@ class FakeAxApp(FakeDesktopHelper):
             el("note", "AXStaticText", "win", "Footer"),
         ]
         self.pid = 4242
+        self.helper_pid: int | None = None
         self.next_raw = 100
-        self.table: dict[int, str] = {}
+        self.tables: dict[int, dict[int, str]] = {}
         self.calls: list[tuple[str, dict[str, object]]] = []
         self.acted: list[tuple[str, str, str | None]] = []
         self.caps: _Caps = {
@@ -104,9 +107,18 @@ class FakeAxApp(FakeDesktopHelper):
             "ax_act_v1": True,
             "ax_act_v2": True,
             "ax_target_v1": True,
+            "ax_pid_tables_v1": True,
         }
         self.unanswered = False
         self.act_error: str | None = None
+
+    @property
+    def table(self) -> dict[int, str]:
+        return self.tables.get(self.pid, {})
+
+    @table.setter
+    def table(self, value: dict[int, str]) -> None:
+        self.tables[self.pid] = value
 
     # -- scripting
     def remove(self, fp: str) -> None:
@@ -116,12 +128,15 @@ class FakeAxApp(FakeDesktopHelper):
         self.elements.append(element)
 
     def forget_table(self) -> None:
-        """Another walk (e.g. of another app) replaced the helper's table."""
-        self.table = {}
+        """Another walk replaced the helper's table for the current PID."""
+        self.tables[self.pid] = {}
 
     # -- helper surface
     def ping(self) -> PingResult:
-        return {"pong": True, "preflight_screen": True, "ax_trusted": True, **self.caps}
+        out: PingResult = {"pong": True, "preflight_screen": True, "ax_trusted": True, **self.caps}
+        if self.helper_pid is not None:
+            out["pid"] = self.helper_pid
+        return out
 
     def frontmost_app(self) -> FrontmostApp:
         return {"app": "Mail"}
@@ -143,6 +158,17 @@ class FakeAxApp(FakeDesktopHelper):
 
     def screen_size(self) -> ScreenSize:
         return {"x": 0.0, "y": 0.0, "w": 1512.0, "h": 982.0, "scale": 2.0}
+
+    def _walk_members(
+        self, target_pid: int, scope: int | None
+    ) -> tuple[dict[int, str], list[_Element]]:
+        pid_table = self.tables.setdefault(target_pid, {})
+        if scope is None:
+            fresh: dict[int, str] = {}
+            self.tables[target_pid] = fresh
+            return fresh, list(self.elements)
+        top = pid_table[scope]
+        return pid_table, [e for e in self.elements if e["fp"] == top or self._under(e, top)]
 
     def ax_tree(
         self,
@@ -173,19 +199,16 @@ class FakeAxApp(FakeDesktopHelper):
                 },
             )
         )
-        if scope is None:
-            self.table = {}
-            members = list(self.elements)
-        else:
-            top = self.table[scope]
-            members = [e for e in self.elements if e["fp"] == top or self._under(e, top)]
+        raw_target_pid = target["pid"] if target is not None and "pid" in target else self.pid
+        assert isinstance(raw_target_pid, int) and not isinstance(raw_target_pid, bool)
+        pid_table, members = self._walk_members(raw_target_pid, scope)
         raw_of: dict[str, int] = {}
         nodes: list[AxNode] = []
         for depth_first in members:
             raw = self.next_raw
             self.next_raw += 1
             raw_of[depth_first["fp"]] = raw
-            self.table[raw] = depth_first["fp"]
+            pid_table[raw] = depth_first["fp"]
             x, y, w, h = depth_first["frame"]
             node: AxNode = {
                 "id": raw,
@@ -206,7 +229,7 @@ class FakeAxApp(FakeDesktopHelper):
             nodes.append(node)
         return {
             "app": app or "Mail",
-            "pid": self.pid,
+            "pid": raw_target_pid,
             "windows": 1,
             "framework": "",
             "ax_enable": "n/a",
@@ -254,7 +277,8 @@ class FakeAxApp(FakeDesktopHelper):
                 },
             )
         )
-        fp = self.table.get(raw_id)
+        target_pid = self.pid if pid is None else pid
+        fp = self.tables.get(target_pid, {}).get(raw_id)
         found = next((e for e in self.elements if e["fp"] == fp), None)
         if found is None:
             return {"completed": False, "stale": True}
@@ -382,14 +406,166 @@ def test_unknown_ids_fail_with_the_instruction() -> None:
         AxIdTable(app="Mail", pid=1).entry(5)
 
 
-def test_a_new_pid_or_app_starts_a_fresh_table() -> None:
-    session = AxSession()
-    first = session.table_for("Mail", 1)
+def test_per_agent_and_per_pid_tables_are_isolated_and_bounded() -> None:
+    container = AxSession(max_agents=2, max_pids=2)
+    a1 = container.for_agent(agent_uuid(1))
+    a2 = container.for_agent(agent_uuid(2))
+    assert container.for_agent(agent_uuid(1)) is a1
+    assert a1 is not a2
+
+    first = a1.table_for("Mail", 1)
     first.align([raw_node(1, "a")], scoped=False)
-    assert session.table_for("Mail", 1) is first
-    assert session.table_for("Mail", 2) is not first
+    a1.visual = {1: (10, 20, "A1")}
+    a1.visual_scale = 2.0
+    assert a1.table_for("Mail", 1) is first
+    assert a1.table_for("Notes", 1) is not first
+    second = a1.table_for("Mail", 2)
+    assert a1.last_pid == 2
+    assert a1.current("Notes") is a1.current(pid=1)
+    assert a1.current() is second
+    assert a2.last_pid is None and a2.visual == {} and a2.visual_scale == 1.0
     with pytest.raises(ComputerUseError, match="call ax_tree first"):
-        session.current("Notes")
+        a2.current()
+
+    # max_pids=2 evicts the LRU PID (pid=1); pid=2 stays live.
+    a1.table_for("Safari", 3)
+    with pytest.raises(ComputerUseError, match="call ax_tree first"):
+        a1.current(pid=1)
+    assert a1.current(pid=2) is second
+
+    # max_agents=2 evicts the LRU agent (a1); touching a2 first protects it.
+    assert container.for_agent(agent_uuid(2)) is a2
+    a3 = container.for_agent(agent_uuid(3))
+    assert a3 is not a1
+    assert container.for_agent(agent_uuid(2)) is a2
+    assert container.for_agent(agent_uuid(1)) is not a1
+
+
+def test_cross_agent_unscoped_walk_makes_same_pid_stale_without_misclick() -> None:
+    helper = FakeAxApp()
+    container = AxSession()
+    a1 = container.for_agent(agent_uuid(1))
+    a2 = container.for_agent(agent_uuid(2))
+
+    # Agent 1 reads Mail (pid=4242) and Notes (pid=9000).
+    helper.pid = 4242
+    mail_tree = ax_tools.ax_tree_tool(
+        helper,
+        {"target": {"pid": 4242}},
+        agent_uuid(1),
+        2.0,
+        a1,
+        "s1",
+        home=meiva_home(),
+        swiftc=None,
+    )
+    send_id = ids_in(_tree_text(mail_tree))["Send"]
+
+    # Agent 2 reads Mail (pid=4242) unscoped, wiping pid 4242's raw ids in the helper
+    # and assigning strictly higher raw ids.
+    ax_tools.ax_tree_tool(
+        helper,
+        {"target": {"pid": 4242}},
+        agent_uuid(2),
+        2.0,
+        a2,
+        "s2",
+        home=meiva_home(),
+        swiftc=None,
+    )
+
+    # Agent 1's old raw id is rejected as stale by the helper — never mis-clicks.
+    with pytest.raises(ComputerUseError, match="gone or changed"):
+        ax_action_tools.ax_act_tool(
+            helper, {"id": send_id, "action": "press"}, agent_uuid(1), 2.0, a1
+        )
+    assert helper.acted == []
+
+    # Meanwhile Agent 2's fresh walk of pid 4242 still works, and a walk of another
+    # PID (9000) does not invalidate Agent 2's pid 4242 table.
+    a2_tree = ax_tools.ax_tree_tool(
+        helper,
+        {"target": {"pid": 4242}},
+        agent_uuid(2),
+        2.0,
+        a2,
+        "s3",
+        home=meiva_home(),
+        swiftc=None,
+    )
+    a2_send = ids_in(_tree_text(a2_tree))["Send"]
+    ax_tools.ax_tree_tool(
+        helper,
+        {"target": {"pid": 9000}},
+        agent_uuid(1),
+        2.0,
+        a1,
+        "s4",
+        home=meiva_home(),
+        swiftc=None,
+    )
+    out = ax_action_tools.ax_act_tool(
+        helper, {"id": a2_send, "action": "press"}, agent_uuid(2), 2.0, a2
+    )
+    assert out["completed"] is True and helper.acted == [("send", "press", None)]
+
+
+def test_helper_restart_rejects_cached_raw_ids_before_acting() -> None:
+    helper = FakeAxApp()
+    helper.helper_pid = 500
+    session = AxSession().for_agent(agent_uuid(1))
+    tree = ax_tools.ax_tree_tool(
+        helper,
+        {"target": {"pid": 4242}},
+        agent_uuid(1),
+        2.0,
+        session,
+        "s1",
+        home=meiva_home(),
+        swiftc=None,
+    )
+    send_id = ids_in(_tree_text(tree))["Send"]
+
+    # Simulate helper restart: PID changes and raw id counter resets to 100.
+    helper.helper_pid = 501
+    helper.next_raw = 100
+    helper.calls.clear()
+    with pytest.raises(ComputerUseError, match="helper restarted"):
+        ax_action_tools.ax_act_tool(
+            helper, {"id": send_id, "action": "press"}, agent_uuid(1), 2.0, session
+        )
+    assert helper.calls == [] and helper.acted == []
+
+
+def test_ax_act_requires_ax_pid_tables_v1_capability() -> None:
+    helper = FakeAxApp()
+    session = AxSession().for_agent(agent_uuid(1))
+    tree = ax_tools.ax_tree_tool(
+        helper,
+        {"target": {"pid": 4242}},
+        agent_uuid(1),
+        2.0,
+        session,
+        "s1",
+        home=meiva_home(),
+        swiftc=None,
+    )
+    send_id = ids_in(_tree_text(tree))["Send"]
+    helper.caps.pop("ax_pid_tables_v1")
+    helper.calls.clear()
+    with pytest.raises(ComputerUseError, match="predates ax_act"):
+        ax_action_tools.ax_act_tool(
+            helper, {"id": send_id, "action": "press"}, agent_uuid(1), 2.0, session
+        )
+    assert helper.calls == [] and helper.acted == []
+
+
+def test_ax_act_declaration_omits_priority() -> None:
+    schema = ax_action_tools.TOOL_DECLARATIONS[0]["input_schema"]
+    assert is_object_dict(schema)
+    props = schema["properties"]
+    assert is_object_dict(props)
+    assert "priority" not in props
 
 
 # ── ax_act ──────────────────────────────────────────────────────────────────
@@ -667,7 +843,8 @@ def test_visual_ids_reject_ax_only_fields_before_any_foreground_click(
     extra: dict[str, object],
 ) -> None:
     helper = FakeAxApp()
-    session = AxSession(visual={1: (10, 20, "Label")})
+    session = AgentAxSession()
+    session.visual = {1: (10, 20, "Label")}
     with pytest.raises(ComputerUseError, match="only support action=press"):
         ax_action_tools.ax_act_tool(
             helper, {"id": "px:1", "action": "press", **extra}, agent_uuid(1), 1.0, session

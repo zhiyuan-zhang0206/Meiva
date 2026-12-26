@@ -70,19 +70,26 @@ stops it loading. A built-in or feature-bundled server is not editable here; `di
 
 ## Computer Use
 
-`meiva.mcps.computer_use` and `meiva.mcps.chrome` drive this machine's desktop and
-Chrome only. The Chrome is one, shared by every Agent; read
-[what to use it for](../../../../mcps/docs/chrome/chrome.md#one-shared-chrome) before
-reaching for any other browser.
+`meiva.mcps.computer_use` and `meiva.mcps.chrome` run locally by default.
+Pass `host` to target another fleet machine. Agents on each machine share
+Chrome. Read [what to use it for](../../../../mcps/docs/chrome/chrome.md#one-shared-chrome)
+before reaching for any other browser.
 
 ```bash
 meiva computer list       # desktop and browser readiness, and who holds the screen
-meiva computer release    # user kick: free the screen for the next waiter
+meiva computer release    # user override to release all local desktop control
 ```
 
-Desktop leases default to `600s` and remind you when `<= 180s` remain. Call
-`meiva.mcps.computer_use.acquire_control(ttl_seconds=1200)` to reserve or renew a
-longer window (30..3600s), and `meiva.mcps.computer_use.release_control()` when done.
+Observe any host without reserving it. Desktop writes take control automatically
+and renew it for 180 seconds of inactivity. Background accessibility actions
+can run on different app processes at once. A peer controlling an app also
+protects its element IDs against `ax_tree` on that process. Pointer, keyboard,
+clipboard writes, visual clicks, focus, menus and raising windows require the
+whole screen. On conflict, coordinate with the named holders or wait for release.
+
+Control one host at a time. Call `meiva.mcps.computer_use.release_control()`
+when done locally, or `meiva.mcps.computer_use.release_control(host="peer")`
+for the remote host you controlled. Release before switching hosts.
 
 ## When to Fix Behavior in a Wrapper Instead
 

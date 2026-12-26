@@ -209,9 +209,9 @@ async def test_a_refused_release_control_still_releases_the_holders_button(
     desktop: Desktop,
 ) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
-    await desktop.daemon._state.screen.release(None)
+    _ = desktop.daemon._state.screen.release(None, force=True)
     response = await desktop.call("release_control", {})
-    assert response["ok"] is False and "not the screen holder" in response["error"]
+    assert response["ok"] is False and "not the holder" in response["error"]
     assert "mouse button you held was released" in response["error"]
     assert desktop.held is None and desktop.daemon._state.mouse_holder is None
 
@@ -220,6 +220,17 @@ async def test_release_control_of_another_agent_does_not_touch_the_button(
     desktop: Desktop,
 ) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
+    observed = await desktop.daemon._dispatch(
+        {
+            "id": 4,
+            "method": "call_tool",
+            "tool": "snapshot",
+            "args": {},
+            "agent_id": str(agent_uuid(8)),
+        }
+    )
+    assert observed["ok"] is True
+    assert desktop.held == "left" and "mouse_release_all" not in _methods(desktop)
     other = await desktop.daemon._dispatch(
         {
             "id": 5,
@@ -235,7 +246,7 @@ async def test_release_control_of_another_agent_does_not_touch_the_button(
 
 async def test_a_new_screen_holder_never_inherits_a_pressed_button(desktop: Desktop) -> None:
     await desktop.call("mouse_down", {"x": 2, "y": 2})
-    desktop.daemon._state.screen._lease_until = 0.0
+    _ = desktop.daemon._state.screen.release(None, force=True)
     response = await desktop.daemon._dispatch(
         {
             "id": 6,

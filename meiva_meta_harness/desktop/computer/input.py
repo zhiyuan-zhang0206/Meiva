@@ -140,7 +140,6 @@ class MouseUpInput(BaseModel):
 # The screen coordination arguments every tool accepts beside its own.
 COORDINATION_PROPERTIES: dict[str, object] = {
     "task_id": {"type": "integer"},
-    "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
     HOST_PARAM_NAME: dict(HOST_PARAM_SCHEMA),
 }
 
@@ -149,11 +148,7 @@ def validate_input[InputModel: BaseModel](
     model: type[InputModel], args: dict[str, object]
 ) -> InputModel:
     """Validate action parameters while preserving the daemon's coordination envelope."""
-    action = {
-        key: value
-        for key, value in args.items()
-        if key not in {"task_id", "priority", HOST_PARAM_NAME}
-    }
+    action = {key: value for key, value in args.items() if key not in COORDINATION_PROPERTIES}
     try:
         return model.model_validate(action)
     except ValidationError as exc:

@@ -12,7 +12,7 @@ from base.host.boundary.json_values import is_object_dict
 
 from . import ax_act, ax_tools
 from . import ocr as ocr_mod
-from .ax_ids import AxSession
+from .ax_ids import AgentAxSession
 from .errors import ComputerUseError
 from .input import (
     COORDINATION_PROPERTIES,
@@ -67,13 +67,6 @@ _REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "find_text": ("text",),
     "click_text": ("text",),
 }
-
-
-def priority(args: dict[str, object]) -> str:
-    """The caller's queue priority — only "high" is special, anything else
-    (absent, garbage) is normal. Resource coordination, not governance: this
-    shifts order in the queue, it never grants or denies."""
-    return "high" if args.get("priority") == "high" else "normal"
 
 
 def _require(tool: str, args: dict[str, object]) -> None:
@@ -427,7 +420,8 @@ def execute_tool(
     scale: float | None = None,
     ocr_cache: OcrCache | None = None,
     *,
-    ax_session: AxSession,
+    ax_session: AgentAxSession,
+    tree_pid: int | None = None,
     stamp: str,
     home: Path,
     swiftc: str | None,
@@ -435,7 +429,15 @@ def execute_tool(
     """The daemon's entry: the accessibility tools, else `_execute`."""
     if tool == "ax_tree":
         return ax_tools.ax_tree_tool(
-            helper, args, agent_id, scale, ax_session, stamp, home=home, swiftc=swiftc
+            helper,
+            args,
+            agent_id,
+            scale,
+            ax_session,
+            stamp,
+            home=home,
+            swiftc=swiftc,
+            tree_pid=tree_pid,
         )
     if tool == "ax_act":
         return ax_act.ax_act_tool(helper, args, agent_id, scale, ax_session)
@@ -466,47 +468,20 @@ def _with_host_schema(declaration: dict[str, object]) -> dict[str, object]:
 # MCP tool declarations (list_tools shape: name / description / input_schema).
 _BASE_TOOLS: list[dict[str, object]] = [
     {
-        "name": "acquire_control",
-        "description": (
-            "Explicitly acquire or renew the screen-ownership lease "
-            "with ttl_seconds (default 600s, range 30..3600s). Calling acquire_control while you "
-            "already hold the screen refreshes the lease from now with the new "
-            "ttl_seconds. Regular tools still implicitly acquire the default 600s lease when idle; "
-            "use acquire_control to pre-reserve a longer window or renew when <=180s remain."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "ttl_seconds": {
-                    "type": "integer",
-                    "minimum": 30,
-                    "maximum": 3600,
-                    "default": 600,
-                    "description": "Lease duration in seconds (30..3600, default 600).",
-                },
-                "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
-            },
-        },
-    },
-    {
         "name": "release_control",
         "description": (
-            "Release the screen so the next FIFO waiter can act — call it when a "
-            "multi-step desktop flow is done (peers queue behind a held screen). A mouse "
-            "button still held from mouse_down is released with it. "
-            "No-op with an error when you are not the current holder; the holder's "
-            "lease also expires on its own after the lease timeout without actions."
+            "Release all your app and screen controls on this host, including a held mouse "
+            "button. Calls that change the desktop take control automatically for 180 seconds "
+            "of inactivity. Release when done or before controlling a different host."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "force": {
                     "type": "boolean",
-                    "description": "Release the screen whoever holds it (`meiva computer release`).",
+                    "description": "Release all screen and app leases (`meiva computer release`).",
                 },
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
         },
     },
@@ -553,7 +528,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
                 "include_ax": {"type": "boolean", "default": False},
                 "include_ocr": {"type": "boolean", "default": False},
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
         },
     },
@@ -576,7 +550,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
                 "match": {"type": "string", "enum": ["contains", "exact"], "default": "contains"},
                 "snapshot_fresh": {"type": "boolean", "default": True},
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
             "required": ["text"],
         },
@@ -652,7 +625,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
                 "match": {"type": "string", "enum": ["contains", "exact"], "default": "contains"},
                 "index": {"type": "integer", "default": 0},
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
             "required": ["text"],
         },
@@ -665,7 +637,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "properties": {
                 "text": {"type": "string"},
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
             "required": ["text"],
         },
@@ -710,7 +681,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
             "additionalProperties": False,
         },
@@ -769,7 +739,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "properties": {
                 "owner": {"type": "string"},
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
         },
     },
@@ -780,7 +749,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
         },
     },
@@ -791,7 +759,6 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
         },
     },

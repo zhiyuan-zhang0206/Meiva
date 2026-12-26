@@ -36,6 +36,12 @@ class RequestLog(list[dict[str, object]]):
                 "start": {"x": request["start_x"], "y": request["start_y"]},
                 "end": {"x": request["end_x"], "y": request["end_y"]},
             }
+        elif method == "ping":
+            result = {"pong": True, "control_overlay_v1": True}
+        elif method == "overlay_show":
+            result = {"shown": True, "window_id": 1, "expires_in": request["ttl_seconds"]}
+        elif method == "overlay_hide":
+            result = {"hidden": True}
         elif method == "cursor_position":
             result = {"x": -12, "y": 34}
         elif method == "scroll":
@@ -63,7 +69,7 @@ def desktop(audit_log: AuditLog) -> Iterator[Desktop]:
     with tempfile.TemporaryDirectory(prefix="meiva-drag-", dir="/tmp") as directory:
         path = Path(directory) / "helper.sock"
         daemon = ComputerMcpDaemon(
-            ComputerUseConfig(30, 0.01, 60, 1),
+            ComputerUseConfig(30, 60, 1),
             sock="/unused.sock",
             helper=PermissionsHelperClient(path),
             clock=system_clock(),
@@ -210,6 +216,18 @@ async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(
     assert "Accessibility grant missing" in response["error"]
     assert daemon._state.pointer is None
     assert events[-1]["payload"]["outcome"] == "error"
+    assert daemon._state.screen.holder is None
+    requests.error = None
+    acquired = await daemon._dispatch(
+        {
+            "id": 3,
+            "method": "call_tool",
+            "tool": "drag",
+            "args": ARGS,
+            "agent_id": str(agent_uuid(7)),
+        }
+    )
+    assert acquired["ok"] is True
     requests.clear()
     response = await daemon._dispatch(
         {

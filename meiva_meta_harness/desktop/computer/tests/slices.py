@@ -8,7 +8,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 from uuid import UUID
 
 import pytest
@@ -36,6 +36,8 @@ from meiva_meta_harness.host.permissions_helper.wire import (
     MouseReleaseAllResult,
     MouseUpResult,
     MoveResult,
+    OverlayHideResult,
+    OverlayShowResult,
     PingResult,
     ScreencaptureResult,
     ScreenSize,
@@ -63,13 +65,11 @@ def text_block(result: dict[str, object]) -> str:
 def computer_use_config(
     *,
     computer_use_lease_s: float = COMPUTER_USE_CONFIG.computer_use_lease_s,
-    computer_use_queue_timeout_s: float = COMPUTER_USE_CONFIG.computer_use_queue_timeout_s,
     computer_use_loop_stall_s: float = COMPUTER_USE_CONFIG.computer_use_loop_stall_s,
     computer_use_shutdown_drain_s: float = COMPUTER_USE_CONFIG.computer_use_shutdown_drain_s,
 ) -> ComputerUseConfig:
     return ComputerUseConfig(
         computer_use_lease_s=computer_use_lease_s,
-        computer_use_queue_timeout_s=computer_use_queue_timeout_s,
         computer_use_loop_stall_s=computer_use_loop_stall_s,
         computer_use_shutdown_drain_s=computer_use_shutdown_drain_s,
     )
@@ -126,11 +126,6 @@ class AuditLog:
 
     def __getitem__(self, index: int) -> AuditRow:
         return self._rows()[index]
-
-    def __eq__(self, other: object) -> bool:
-        return self._rows() == other
-
-    __hash__ = None  # type: ignore[assignment]
 
 
 class FakeOcr:
@@ -209,6 +204,8 @@ class FakeDesktopHelper:
             "preflight_screen": True,
             "ax_trusted": True,
             "ax_tree_v1": True,
+            "ax_pid_tables_v1": True,
+            "control_overlay_v1": True,
             "ax_act_v1": True,
             "ax_act_v2": True,
             "ax_target_v1": True,
@@ -322,6 +319,14 @@ class FakeDesktopHelper:
 
     def clipboard_write(self, text: str) -> ClipboardWriteResult:
         return {"length": len(text)}
+
+    def overlay_show(
+        self, label: str, *, ttl_seconds: float, scope: Literal["screen", "app"] = "screen"
+    ) -> OverlayShowResult:
+        return {"shown": True, "window_id": 1, "expires_in": ttl_seconds}
+
+    def overlay_hide(self) -> OverlayHideResult:
+        return {"hidden": True}
 
     def indicator_stop(self) -> IndicatorStopResult:
         return {"stopped": False}

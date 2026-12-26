@@ -29,6 +29,12 @@ the daemon's whole-screen scale or whole-screen OCR cache; cold-start
 `current_scale` fallback in `computer-mcp` reconciles `screen_size` reports
 against the active CoreGraphics display mode.
 
+Observations can run across hosts while another agent controls the screen.
+Each host keeps whole-screen OCR results separately for up to 64 recent
+callers. `find_text(snapshot_fresh=false)` can reuse only the caller's own
+results. Reads leave the control deadline unchanged. Activating an app with
+`focus_app` takes [screen control](computer-mcp.md#desktop-control).
+
 ## Public operations
 
 `snapshot(region={x,y,w,h})` returns `source="region"` and a frame. Its OCR boxes
@@ -65,12 +71,26 @@ AX window root through ax_act perform_action/native_action="AXRaise" only when
 that element reports the action, then activate its app and capture again.
 Neither operation implies background input support.
 
+## Control overlay
+
+The signed helper's `control_overlay_v1` displays a dashed orange
+(`#ED8755`) border and an owner label. Each successful write refreshes
+`overlay_show` and the helper watchdog. Screen control shows one owner.
+App control lists owners with their apps and uses the longest remaining
+lease for the watchdog. Earlier expiries update the list. Remote owners
+include their source host. ScreenCaptureKit excludes the overlay window
+from screen captures so the border and label stay out of OCR.
+
+Releasing the last lease or stopping control hides the overlay with
+`overlay_hide` and stops the capture badge. An unavailable overlay logs
+a warning and leaves the desktop action's result intact.
+
 ## Capture badge on the operated window
 
 While an agent operates a window, macOS can show its own "this window is being
 captured" badge on it. The system draws it only for a live ScreenCaptureKit
 stream, not for a single screenshot, so the permissions helper keeps a minimal
-stream on the window an input lands on; Meiva draws nothing itself. The helper
+stream on the window an input lands on. The helper
 decides the window from facts it can read at the moment of the input, and shows
 nothing when it cannot establish one.
 
@@ -102,8 +122,8 @@ nothing when it cannot establish one.
   start that finishes after its lease was replaced, stopped or expired is discarded
   and its stream stopped at once. A stream the system ends clears the lease.
 - Stop: the corner fail-safe stops the stream before it reports the refusal. The
-  daemon calls `indicator_stop` (served only with `ping.capture_indicator_v1`) after
-  every successful `release_control`; it is a no-op without a stream. The client
+  daemon calls `indicator_stop` (served only with `ping.capture_indicator_v1`) when
+  the last holder releases control. It is a no-op without a stream. The client
   refuses it on a helper without the capability, and the daemon logs a warning.
   There is no wire method that asks the helper to show a badge.
 - Failure semantics, an explicit exception to fail-fast because the badge is
