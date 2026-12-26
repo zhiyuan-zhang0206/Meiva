@@ -152,7 +152,7 @@ impl SubprocessStageBuilder {
     }
 }
 
-fn read_bounded_stream<R: Read>(mut reader: R) -> Vec<u8> {
+pub(crate) fn read_bounded_stream<R: Read>(mut reader: R) -> Vec<u8> {
     let mut out: VecDeque<u8> = VecDeque::with_capacity(MAX_OUTPUT_BYTES.min(8192));
     let mut buf = [0u8; 4096];
     loop {
@@ -192,7 +192,7 @@ fn format_tail(label: &str, bytes: &[u8]) -> String {
     }
 }
 
-fn format_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
+pub(crate) fn format_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
     let parts: Vec<String> = [format_tail("stderr", stderr), format_tail("stdout", stdout)]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -214,7 +214,10 @@ fn kill_process_group(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<Option<i32>, String> {
+pub(crate) fn wait_with_timeout(
+    child: &mut Child,
+    timeout: Duration,
+) -> Result<Option<i32>, String> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -255,7 +258,7 @@ fn parse_stage_output(stdout: &[u8]) -> Result<StageBuildResult, String> {
     })
 }
 
-fn spawn_with_etxtbsy_retry(cmd: &mut Command, program: &Path) -> Result<Child, String> {
+pub(crate) fn spawn_with_etxtbsy_retry(cmd: &mut Command, program: &Path) -> Result<Child, String> {
     // On Linux, concurrent fork+exec from sibling threads can briefly retain an O_CLOEXEC
     // writable fd to a newly written script and return ETXTBSY before the sibling exec closes it.
     let mut last_err = None;
@@ -437,6 +440,8 @@ mod tests {
             keep_releases: 2,
             min_free_mb: 128,
             python_bin: PathBuf::from("/opt/toolchain/bin/interpreter"),
+            extra_path: None,
+            env: BTreeMap::new(),
             meiva_harness_executable: None,
         }
     }

@@ -60,12 +60,20 @@ pub fn bridge_release_python(meiva_home: &Path, release_id: &str) -> Result<Path
         .join("python"))
 }
 
-fn parse_plist_dict(raw: &[u8]) -> Result<Dictionary, String> {
+pub fn parse_plist_dict(raw: &[u8]) -> Result<Dictionary, String> {
     let value: Value =
         plist::from_bytes(raw).map_err(|_| "it is not a property list of a service".to_owned())?;
     value
         .into_dictionary()
         .ok_or_else(|| "property list root is not a dictionary".to_owned())
+}
+
+/// Compare two plist blobs by parsed value so XML formatting differences are ignored.
+pub fn unit_plist_eq(a: &[u8], b: &[u8]) -> bool {
+    match (plist::from_bytes::<Value>(a), plist::from_bytes::<Value>(b)) {
+        (Ok(va), Ok(vb)) => va == vb,
+        _ => false,
+    }
 }
 
 fn program_arguments(dict: &Dictionary) -> Option<Vec<String>> {

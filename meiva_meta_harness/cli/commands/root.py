@@ -17,6 +17,7 @@ from meiva_meta_harness.host_root.config import RootConfig, load_root_config, re
 from meiva_meta_harness.host_root.install import (
     install_root,
     root_unit_status,
+    staged_rust_root_binary,
     uninstall_root,
 )
 
@@ -66,7 +67,12 @@ def cmd_root_install(
             sleep=runtime.timers.sleep,
             monotonic=runtime.timers.monotonic,
         )
-        chosen_python = _current_release_python(config) if python_bin is None else python_bin
+        chosen_root = None if python_bin is not None else staged_rust_root_binary(config.host_home)
+        chosen_python = (
+            None
+            if chosen_root is not None
+            else (_current_release_python(config) if python_bin is None else python_bin)
+        )
         unit_path = install_root(
             config,
             platform=runtime.host.platform.system,
@@ -74,6 +80,7 @@ def cmd_root_install(
             run_subprocess=run,
             supervisor=supervisor,
             python_bin=chosen_python,
+            root_bin=chosen_root,
             uid=runtime.host.uid,
             allow_non_aqua=allow_non_aqua,
         )

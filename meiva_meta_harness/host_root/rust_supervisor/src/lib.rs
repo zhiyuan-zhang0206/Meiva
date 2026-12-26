@@ -5,6 +5,7 @@ pub mod archive;
 pub mod auth;
 pub mod config;
 pub mod fs_ops;
+pub mod host_units;
 pub mod http_client;
 pub mod lifecycle;
 pub mod metrics;

@@ -1,5 +1,6 @@
 //! Bootstrap configuration loading, bearer-token reading, and release record parsing.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::fs_ops::resolve_path;
+use crate::fs_ops::{read_symlink_target, resolve_path, HostLayout};
 use crate::wire::{
     validate_node_name, ReleaseRecord, DEFAULT_BROWSER_PORT, DEFAULT_KEEP_RELEASES,
     DEFAULT_MIN_FREE_MB, DEFAULT_ROOT_PORT, DEFAULT_WEB_PORT, RELEASE_RECORD,
@@ -35,6 +36,8 @@ pub struct RootConfig {
     pub keep_releases: usize,
     pub min_free_mb: u64,
     pub python_bin: PathBuf,
+    pub extra_path: Option<String>,
+    pub env: BTreeMap<String, String>,
     pub meiva_harness_executable: Option<PathBuf>,
 }
 
@@ -77,6 +80,10 @@ struct RawDeployConfig {
     min_free_mb: u64,
     #[serde(default)]
     meiva_home: Option<PathBuf>,
+    #[serde(default)]
+    extra_path: Option<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 fn default_loopback() -> String {
@@ -321,8 +328,26 @@ pub fn load_root_config(
         keep_releases: deploy.keep_releases,
         min_free_mb: deploy.min_free_mb,
         python_bin: deploy.python_bin,
+        extra_path: deploy.extra_path,
+        env: deploy.env,
         meiva_harness_executable: parsed.meiva_harness_executable,
     })
+}
+
+/// Reload `<host_home>/host.json` and refuse changes that rename this running node.
+pub fn reload_root_config(startup: &RootConfig) -> Result<RootConfig, String> {
+    let fresh = load_root_config(
+        &startup.host_home,
+        &startup.user_home,
+        Some(startup.agents_dir.clone()),
+    )?;
+    if fresh.node != startup.node {
+        return Err(format!(
+            "host.json names this host {}, but its services and meiva-root were installed as {}",
+            fresh.node, startup.node
+        ));
+    }
+    Ok(fresh)
 }
 
 /// Strictly read `<host_home>/meiva.token` without following symlinks.
@@ -371,4 +396,42 @@ pub fn read_release_record(release_dir: &Path) -> Result<Option<ReleaseRecord>, 
         Err(err) => return Err(format!("{}: {err}", path.display())),
     };
     ReleaseRecord::parse_strict(&raw, &path.display().to_string()).map(Some)
+}
+
+/// Capture the commit SHA loaded by this process once at startup.
+///
+/// Mirrors Python `LoadedCommit.capture()`: prefers a non-empty compile-time
+/// `MEIVA_ROOT_SHA`, then reads `.meiva-release.json` from `<release>` when the
+/// un-canonicalized `argv[0]` sits inside `<release>/rust-bin/`, and finally
+/// falls back to `<host_home>/current/.meiva-release.json`.
+pub fn capture_root_sha(
+    compiled_sha: Option<&str>,
+    argv0: Option<&Path>,
+    host_home: &Path,
+) -> Option<String> {
+    if let Some(raw) = compiled_sha.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(raw.to_owned());
+    }
+    if let Some(exe) = argv0 {
+        if let Some(bin_dir) = exe.parent() {
+            if bin_dir.file_name().and_then(|n| n.to_str()) == Some("rust-bin") {
+                if let Some(raw_release) = bin_dir.parent() {
+                    let release_dir = if raw_release.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        raw_release
+                    };
+                    if let Ok(Some(record)) = read_release_record(release_dir) {
+                        return Some(record.commit);
+                    }
+                }
+            }
+        }
+    }
+    let current = HostLayout::new(host_home.to_path_buf()).current_link();
+    let target = read_symlink_target(&current)?;
+    read_release_record(&target)
+        .ok()
+        .flatten()
+        .map(|record| record.commit)
 }

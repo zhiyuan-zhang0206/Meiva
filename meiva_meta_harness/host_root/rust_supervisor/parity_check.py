@@ -217,7 +217,7 @@ def _run_daemon(
     port: int,
     supervisor: str = "fake",
     stage_command: Path | None = None,
-) -> Generator[str]:
+) -> Generator[tuple[str, subprocess.Popen[str]]]:
     cmd = [
         str(binary),
         "--host-home",
@@ -264,14 +264,15 @@ def _run_daemon(
             raise RuntimeError(
                 f"meiva-host-root failed to become ready (rc={proc.poll()}): {stderr}"
             )
-        yield base_url
+        yield base_url, proc
     finally:
-        proc.terminate()
-        try:
-            _ = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            _ = proc.wait(timeout=5)
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                _ = proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _ = proc.wait(timeout=5)
 
 
 def _check_auth_and_schema(http: httpx.Client, base_url: str, auth: dict[str, str]) -> None:
@@ -319,6 +320,7 @@ def _check_status_and_lifecycle(
     _require("empty degraded must be omitted", ok="degraded" not in raw_status.json())
     parsed_status = RootStatusReply.model_validate_json(raw_status.content)
     _require("unexpected current_release", ok=parsed_status.current_release == _REL_A)
+    _require("unexpected root_sha", ok=parsed_status.root_sha == _SHA_A)
     _require("unexpected previous_release", ok=parsed_status.previous_release is None)
     _require("expected healthy status", ok=parsed_status.host_healthy and parsed_status.web_healthy)
     _require("RootControlClient status mismatch", ok=client.status(target) == parsed_status)
@@ -360,15 +362,19 @@ def _check_start(
 
 
 def _check_stage_activate_rollback(
+    binary: Path,
     tmp_path: Path,
     http: httpx.Client,
     client: RootControlClient,
     target: RootTarget,
     base_url: str,
     auth: dict[str, str],
+    user_home: Path,
+    host_home: Path,
     meiva_home: Path,
     agents_dir: Path,
     layout: HostLayout,
+    proc: subprocess.Popen[str],
 ) -> None:
     evil_archive = _write_archive(tmp_path / "evil.tar.gz", _SHA_B, traversal=True)
     evil_resp = http.post(
@@ -394,15 +400,29 @@ def _check_stage_activate_rollback(
     _require("missing release activate should return 500", ok=miss.status_code == 500)
     _require("missing must fail", ok=not RootActivateReply.model_validate_json(miss.content).ok)
 
-    _check_activate_and_rollback(client, target, meiva_home, agents_dir, layout)
+    _check_activate_and_rollback(
+        binary,
+        client,
+        target,
+        user_home,
+        host_home,
+        meiva_home,
+        agents_dir,
+        layout,
+        proc,
+    )
 
 
 def _check_activate_and_rollback(
+    binary: Path,
     client: RootControlClient,
     target: RootTarget,
+    user_home: Path,
+    host_home: Path,
     meiva_home: Path,
     agents_dir: Path,
     layout: HostLayout,
+    proc: subprocess.Popen[str],
 ) -> None:
     bridge_py = meiva_home / "bridge" / "releases" / _REL_B / ".venv" / "bin" / "python"
     bridge_py.parent.mkdir(parents=True, exist_ok=True)
@@ -420,15 +440,36 @@ def _check_activate_and_rollback(
     run_doc = read_deploy_status(layout.deploy_runs_dir / f"{_REL_B}.json")
     _require("deploy run not active", ok=run_doc is not None and run_doc.get("status") == "active")
 
-    rb_reply = client.activate(
-        target, RootActivateRequest(release_id=_REL_A, include_bridges=False, force=True)
-    )
-    _require(
-        "explicit activate revert symlink swap mismatch",
-        ok=rb_reply.ok
-        and rb_reply.current_release == _REL_A
-        and rb_reply.previous_release == _REL_B,
-    )
+    # Activating a different commit must trigger graceful self-exit (rc=0) after replying.
+    _require("daemon did not exit 0 after new-commit activate", ok=proc.wait(timeout=5) == 0)
+
+    # Simulate launchd/systemd restarting the supervisor under the newly activated `current`.
+    port_b = _free_port()
+    with (
+        _run_daemon(
+            binary,
+            user_home=user_home,
+            host_home=host_home,
+            agents_dir=agents_dir,
+            port=port_b,
+        ) as (base_url_b, proc_b),
+        httpx.Client(trust_env=False, timeout=10.0) as http_b,
+        RootControlClient(client=http_b) as client_b,
+    ):
+        target_b = RootTarget(
+            node=_NODE, base_url=base_url_b, token=_TOKEN, root_port=port_b, is_local=True
+        )
+        _require("restarted root_sha mismatch", ok=client_b.status(target_b).root_sha == _SHA_B)
+        rb_reply = client_b.activate(
+            target_b, RootActivateRequest(release_id=_REL_A, include_bridges=False, force=True)
+        )
+        _require(
+            "explicit activate revert symlink swap mismatch",
+            ok=rb_reply.ok
+            and rb_reply.current_release == _REL_A
+            and rb_reply.previous_release == _REL_B,
+        )
+        _require("daemon did not exit 0 after revert activate", ok=proc_b.wait(timeout=5) == 0)
 
 
 def _extract_python_stage_entrypoint() -> str:
@@ -554,7 +595,7 @@ def _check_subprocess_online_prune(binary: Path) -> None:
                 port=port,
                 supervisor=supervisor,
                 stage_command=wrapper,
-            ) as base_url,
+            ) as (base_url, _proc),
             httpx.Client(trust_env=False, timeout=15.0) as http,
             RootControlClient(client=http) as client,
         ):
@@ -613,7 +654,7 @@ def main() -> int:
                 host_home=host_home,
                 agents_dir=agents_dir,
                 port=port,
-            ) as base_url,
+            ) as (base_url, proc),
             httpx.Client(trust_env=False, timeout=10.0) as http,
             RootControlClient(client=http) as client,
         ):
@@ -622,13 +663,26 @@ def main() -> int:
             )
             _check_auth_and_schema(http, base_url, auth)
             _check_status_and_lifecycle(http, client, target, base_url, auth, layout)
-            _check_stage_activate_rollback(
-                tmp_path, http, client, target, base_url, auth, meiva_home, agents_dir, layout
-            )
             (host_home / "meiva.token").chmod(0o644)
             refused = http.get(f"{base_url}{ROOT_STATUS_PATH}", headers=auth)
             _require("unsafe token mode should return 503", ok=refused.status_code == 503)
             _ = RootErrorReply.model_validate_json(refused.content)
+            (host_home / "meiva.token").chmod(0o600)
+            _check_stage_activate_rollback(
+                binary,
+                tmp_path,
+                http,
+                client,
+                target,
+                base_url,
+                auth,
+                user_home,
+                host_home,
+                meiva_home,
+                agents_dir,
+                layout,
+                proc,
+            )
     _check_subprocess_online_prune(binary)
     _ = sys.stdout.write(
         "parity_check: all /root/v1/* Pydantic and RootControlClient checks passed\n"

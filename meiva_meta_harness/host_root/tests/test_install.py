@@ -16,10 +16,13 @@ from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployCon
 from meiva_meta_harness.host_deploy.launchd import LaunchdSupervisor
 from meiva_meta_harness.host_root.config import RootConfig, root_plist_label
 from meiva_meta_harness.host_root.install import (
+    RUST_ROOT_BINARY,
     check_aqua_gui_session,
     install_root,
     render_root_plist,
+    render_root_systemd_unit,
     root_unit_status,
+    staged_rust_root_binary,
     uninstall_root,
 )
 
@@ -244,3 +247,40 @@ def test_render_root_plist_preserves_symlinked_parent_and_rejects_relative(tmp_p
 
     with pytest.raises(ValueError, match="absolute path"):
         _ = render_root_plist(cfg, python_bin=Path("relative/python"))
+
+
+def test_render_root_units_support_rust_binary_and_validate_args(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    rel_rust = cfg.host_home / "releases" / "rel-1" / "rust-bin"
+    rel_rust.mkdir(parents=True)
+    real_bin = rel_rust / RUST_ROOT_BINARY
+    _ = real_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    real_bin.chmod(0o755)
+    current = cfg.host_home / "current"
+    current.symlink_to(cfg.host_home / "releases" / "rel-1")
+
+    expected = current / "rust-bin" / RUST_ROOT_BINARY
+    assert staged_rust_root_binary(cfg.host_home) == expected
+
+    plist_raw = render_root_plist(cfg, root_bin=expected)
+    parsed = _PLIST_DICT.validate_python(plistlib.loads(plist_raw))
+    assert parsed["LimitLoadToSessionType"] == "Aqua"
+    assert parsed["ProgramArguments"] == [str(expected), "--host-home", str(cfg.host_home)]
+    assert parsed["WorkingDirectory"] == str(cfg.host_home)
+    assert not (
+        set(_ENV_DICT.validate_python(parsed["EnvironmentVariables"])) & FORBIDDEN_ENV_NAMES
+    )
+
+    systemd_unit = render_root_systemd_unit(cfg, root_bin=expected)
+    assert f"ExecStart={expected} --host-home {cfg.host_home}" in systemd_unit
+    assert "-m meiva_meta_harness.host_root" not in systemd_unit
+
+    real_bin.chmod(0o644)
+    assert staged_rust_root_binary(cfg.host_home) is None
+
+    with pytest.raises(ValueError, match="not both"):
+        _ = render_root_plist(cfg, python_bin=Path("/opt/py"), root_bin=expected)
+    with pytest.raises(ValueError, match="must be provided"):
+        _ = render_root_plist(cfg)
+    with pytest.raises(ValueError, match="absolute path"):
+        _ = render_root_plist(cfg, root_bin=Path("rust-bin/meiva-host-root"))

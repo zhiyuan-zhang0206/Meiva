@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -11,8 +12,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use meiva_host_root::auth::verify_bearer;
-use meiva_host_root::config::{load_root_config, read_bearer_token, validate_peer_bind};
+use meiva_host_root::config::{
+    capture_root_sha, load_root_config, read_bearer_token, validate_peer_bind,
+};
 use meiva_host_root::fs_ops::{atomic_symlink, read_symlink_target, HostLayout};
+use meiva_host_root::host_units::{
+    FakeUnitRenderer, HostUnits, ReleaseUnitRenderer, RenderedUnit, SubprocessUnitRenderer,
+};
 use meiva_host_root::lifecycle::{Clock, FakeHostProber, RootRuntime};
 use meiva_host_root::server::RootServer;
 use meiva_host_root::stage_builder::{FakeStageBuilder, StageBuilder, SubprocessStageBuilder};
@@ -372,6 +378,7 @@ impl TestEnv {
             prober: Arc::new(FakeHostProber::new(config.host_home.clone())),
             clock: Arc::new(FakeClock::new()),
             stage_builder: Arc::new(FakeStageBuilder),
+            unit_renderer: Arc::new(FakeUnitRenderer),
             uid: 501,
             root_pid: std::process::id(),
             root_sha: Some(SHA_A.to_owned()),
@@ -733,6 +740,19 @@ fn stage_activate_rollback_and_bridge_retarget() {
         format!(r#"{{"release_id":"{REL_B}","drain_timeout_s":0.0}}"#).as_bytes(),
     );
     assert_eq!(code, 200, "{body}");
+    // `exit_flag` is set right after `request.respond(...)` returns so the reply flushes first.
+    let mut signaled = false;
+    for _ in 0..100 {
+        if env.server.should_exit() {
+            signaled = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        signaled,
+        "activating another commit must trigger graceful self-exit after replying"
+    );
     let act: Value = serde_json::from_str(&body).expect("json");
     assert_eq!(act["ok"], true);
     assert_eq!(act["current_release"], REL_B);
@@ -818,6 +838,7 @@ fn concurrent_mutations_return_409_while_status_stays_readable() {
         prober: Arc::new(FakeHostProber::new(config.host_home)),
         clock,
         stage_builder: Arc::new(FakeStageBuilder),
+        unit_renderer: Arc::new(FakeUnitRenderer),
         uid: 501,
         root_pid: std::process::id(),
         root_sha: Some(SHA_A.to_owned()),
@@ -994,6 +1015,7 @@ fn subprocess_stage_records_prune_summary_and_stays_fail_soft_on_prune_error() {
                 Some(script),
                 Duration::from_secs(5),
             )),
+            unit_renderer: Arc::new(FakeUnitRenderer),
             uid: 501,
             root_pid: std::process::id(),
             root_sha: Some(SHA_A.to_owned()),
@@ -1114,4 +1136,562 @@ fn back_to_back_mutations_never_return_spurious_409() {
     }
 
     env.server.shutdown();
+}
+
+struct StaticUnitRenderer {
+    units: Mutex<HostUnits>,
+    edit_host_json_on_render: Option<PathBuf>,
+}
+
+impl ReleaseUnitRenderer for StaticUnitRenderer {
+    fn render(
+        &self,
+        _release_dir: &Path,
+        _config: &meiva_host_root::config::RootConfig,
+    ) -> Result<HostUnits, String> {
+        if let Some(path) = &self.edit_host_json_on_render {
+            let mut text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            text.push('\n');
+            fs::write(path, text).map_err(|e| e.to_string())?;
+        }
+        Ok(self.units.lock().expect("units lock").clone())
+    }
+}
+
+fn plist_xml(label: &str, args: &[&str]) -> String {
+    let args_xml: String = args
+        .iter()
+        .map(|a| format!("<string>{a}</string>"))
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key><array>{args_xml}</array>
+</dict>
+</plist>
+"#
+    )
+}
+
+#[test]
+fn activate_and_start_render_units_install_launchers_remove_replaced_and_guard_edits() {
+    let tmp = TempDir::new("host-units-parity");
+    let user_home = tmp.path.join("user");
+    let host_home = tmp.path.join("host");
+    let agents_dir = user_home.join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents_dir).expect("agents dir");
+    fs::create_dir_all(&host_home).expect("host dir");
+    write_file(
+        &host_home.join("meiva.token"),
+        format!("{TEST_TOKEN}\n").as_bytes(),
+        0o600,
+    );
+    let host_json_path = host_home.join("host.json");
+    let host_json = json!({
+        "node": "demo",
+        "cluster": "test",
+        "port": 18281,
+        "deploy": {
+            "python_bin": "/opt/toolchain/bin/python3.12",
+            "uv_bin": "/opt/toolchain/bin/uv",
+            "host_label": "meiva.host.demo",
+            "min_free_mb": 128,
+            "host": {"browser_session_db": host_home.join("state/sessions.sqlite3").display().to_string()}
+        }
+    });
+    write_file(
+        &host_json_path,
+        serde_json::to_string_pretty(&host_json)
+            .expect("json")
+            .as_bytes(),
+        0o600,
+    );
+    let layout = HostLayout::new(host_home.clone());
+    let rel_a = layout.releases_dir().join(REL_A);
+    let rel_b = layout.releases_dir().join(REL_B);
+    write_file(
+        &rel_a.join(RELEASE_RECORD),
+        release_record_json(SHA_A).as_bytes(),
+        0o644,
+    );
+    write_file(
+        &rel_b.join(RELEASE_RECORD),
+        release_record_json(SHA_B).as_bytes(),
+        0o644,
+    );
+    atomic_symlink(&layout.current_link(), &rel_a).expect("current");
+
+    let resolved_host = fs::canonicalize(&host_home).expect("canon host");
+    let host_str = resolved_host.display().to_string();
+    let node_entry = resolved_host
+        .join("bin")
+        .join("node_entry.py")
+        .display()
+        .to_string();
+    write_plist(
+        &agents_dir.join("meiva.host.demo.plist"),
+        "meiva.host.demo",
+        &[
+            "/opt/toolchain/bin/python3.12",
+            &node_entry,
+            "--home",
+            &host_str,
+        ],
+    );
+    write_plist(
+        &agents_dir.join("meiva.host.demo.sidecar.old.plist"),
+        "meiva.host.demo.sidecar.old",
+        &[
+            "/opt/toolchain/bin/python3.12",
+            &node_entry,
+            "--home",
+            &host_str,
+            "--module",
+            "old_mod",
+        ],
+    );
+    // Stranger plist with a conflicting label must be refused before stopping anything.
+    write_plist(
+        &agents_dir.join("meiva.host.demo.sidecar.taken.plist"),
+        "meiva.host.demo.sidecar.taken",
+        &[
+            "/other/python",
+            "/other/bin/node_entry.py",
+            "--home",
+            "/other",
+        ],
+    );
+
+    let mut launchers = BTreeMap::new();
+    launchers.insert("node_entry.py".to_owned(), "#!/bin/sh\n# v2\n".to_owned());
+    let mut problems = BTreeMap::new();
+    problems.insert("broken".to_owned(), "bad config".to_owned());
+
+    let new_host_plist = plist_xml(
+        "meiva.host.demo",
+        &["/new/python", &node_entry, "--home", &host_str],
+    );
+    let new_sidecar_plist = plist_xml(
+        "meiva.host.demo.sidecar.keep",
+        &[
+            "/new/python",
+            &node_entry,
+            "--home",
+            &host_str,
+            "--module",
+            "keep_mod",
+        ],
+    );
+    let renderer = Arc::new(StaticUnitRenderer {
+        units: Mutex::new(HostUnits {
+            units: vec![
+                RenderedUnit {
+                    kind: "host".to_owned(),
+                    label: "meiva.host.demo".to_owned(),
+                    plist: new_host_plist,
+                },
+                RenderedUnit {
+                    kind: "keep".to_owned(),
+                    label: "meiva.host.demo.sidecar.keep".to_owned(),
+                    plist: new_sidecar_plist,
+                },
+            ],
+            launchers,
+            problems,
+        }),
+        edit_host_json_on_render: None,
+    });
+    let config = load_root_config(&host_home, &user_home, Some(agents_dir.clone())).expect("cfg");
+    let supervisor = Arc::new(FakeSupervisor::new(config.host_home.clone()));
+    let _ = supervisor.seed_running("meiva.host.demo", Some(REL_A), vec![18281]);
+    let _ = supervisor.seed_running("meiva.host.demo.sidecar.old", Some(REL_A), Vec::new());
+
+    let runtime = Arc::new(RootRuntime {
+        config: config.clone(),
+        supervisor,
+        prober: Arc::new(FakeHostProber::new(config.host_home.clone())),
+        clock: Arc::new(FakeClock::new()),
+        stage_builder: Arc::new(FakeStageBuilder),
+        unit_renderer: renderer.clone(),
+        uid: 501,
+        root_pid: std::process::id(),
+        root_sha: Some(SHA_A.to_owned()),
+        op_delay: Duration::ZERO,
+    });
+    let server = RootServer::bind("127.0.0.1:0", runtime, 256 * 1024).expect("bind");
+    let port = server.port();
+    let auth = format!("Bearer {TEST_TOKEN}");
+
+    // `start` refuses a running host whose settings differ from freshly rendered units.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_START_PATH,
+        &[("Authorization", &auth)],
+        b"{}",
+    );
+    assert_eq!(code, 500, "{body}");
+    assert!(body.contains("other settings"), "{body}");
+
+    // `activate` installs launchers, removes replaced sidecar, reloads new units, updates PATH link,
+    // and surfaces unit `problems` in `degraded`.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_B}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    let act: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(act["ok"], true);
+    assert_eq!(
+        act["restarted_services"],
+        json!(["host", "keep"]),
+        "restarted mismatch: {act}"
+    );
+    assert!(
+        act["degraded"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == "broken: bad config")),
+        "{act}"
+    );
+    assert!(fs::read_to_string(layout.bin_dir().join("node_entry.py"))
+        .expect("launcher")
+        .contains("# v2"));
+    assert!(!agents_dir
+        .join("meiva.host.demo.sidecar.old.plist")
+        .exists());
+    assert!(agents_dir
+        .join("meiva.host.demo.sidecar.keep.plist")
+        .is_file());
+    assert!(fs::read_to_string(agents_dir.join("meiva.host.demo.plist"))
+        .expect("host plist")
+        .contains("/new/python"));
+    let meiva_link = config.user_home.join(".local").join("bin").join("meiva");
+    assert_eq!(
+        fs::read_link(&meiva_link).expect("meiva link"),
+        HostLayout::new(config.host_home.clone())
+            .current_link()
+            .join("bin")
+            .join("meiva")
+    );
+    let status_doc: Value = serde_json::from_str(
+        &fs::read_to_string(layout.deploy_runs_dir().join(format!("{REL_B}.json"))).expect("read"),
+    )
+    .expect("json");
+    assert_eq!(status_doc["removed_services"], json!(["old"]));
+
+    // Label owned by another home is refused by `require_free_labels`.
+    renderer
+        .units
+        .lock()
+        .expect("lock")
+        .units
+        .push(RenderedUnit {
+            kind: "taken".to_owned(),
+            label: "meiva.host.demo.sidecar.taken".to_owned(),
+            plist: plist_xml(
+                "meiva.host.demo.sidecar.taken",
+                &[
+                    "/new/python",
+                    &node_entry,
+                    "--home",
+                    &host_str,
+                    "--module",
+                    "taken_mod",
+                ],
+            ),
+        });
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_A}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 500, "{body}");
+    assert!(body.contains("not of this Host home"), "{body}");
+
+    // `SubprocessUnitRenderer` fails closed when `<release>/.venv/bin/python` is missing.
+    let err = SubprocessUnitRenderer::new(Duration::from_secs(5))
+        .render(&rel_a, &config)
+        .expect_err("missing python must fail");
+    assert!(err.contains("failed spawning"), "{err}");
+
+    server.shutdown();
+}
+
+#[test]
+fn prepare_release_rejects_concurrent_host_json_edit() {
+    let tmp = TempDir::new("concurrent-host-json");
+    let user_home = tmp.path.join("user");
+    let host_home = tmp.path.join("host");
+    let agents_dir = user_home.join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents_dir).expect("agents dir");
+    fs::create_dir_all(&host_home).expect("host dir");
+    let host_json_path = host_home.join("host.json");
+    write_file(
+        &host_json_path,
+        serde_json::to_string(&json!({
+            "node": "demo",
+            "port": 18281,
+            "deploy": {
+                "python_bin": "/opt/toolchain/bin/python3.12",
+                "uv_bin": "/opt/toolchain/bin/uv",
+                "host_label": "meiva.host.demo",
+                "host": {"browser_session_db": "/tmp/sessions.sqlite3"}
+            }
+        }))
+        .expect("json")
+        .as_bytes(),
+        0o600,
+    );
+    let config = load_root_config(&host_home, &user_home, Some(agents_dir)).expect("cfg");
+    let resolved_host = fs::canonicalize(&host_home).expect("canon");
+    let node_entry = resolved_host
+        .join("bin/node_entry.py")
+        .display()
+        .to_string();
+    let host_str = resolved_host.display().to_string();
+    let renderer = StaticUnitRenderer {
+        units: Mutex::new(HostUnits {
+            units: vec![RenderedUnit {
+                kind: "host".to_owned(),
+                label: "meiva.host.demo".to_owned(),
+                plist: plist_xml(
+                    "meiva.host.demo",
+                    &[
+                        "/opt/toolchain/bin/python3.12",
+                        &node_entry,
+                        "--home",
+                        &host_str,
+                    ],
+                ),
+            }],
+            launchers: BTreeMap::new(),
+            problems: BTreeMap::new(),
+        }),
+        edit_host_json_on_render: Some(config.config_path.clone()),
+    };
+    let supervisor = FakeSupervisor::new(config.host_home.clone());
+    let err = meiva_host_root::host_units::prepare_release(
+        tmp.path.as_path(),
+        &config,
+        &renderer,
+        &supervisor,
+        501,
+    )
+    .err()
+    .expect("concurrent edit must fail");
+    assert!(err.contains("edited while it was read"), "{err}");
+}
+
+#[test]
+fn capture_root_sha_prefers_compiled_then_argv0_then_current_and_stays_immutable() {
+    let tmp = TempDir::new("capture-root-sha");
+    let host_home = tmp.path.join("host");
+    let layout = HostLayout::new(host_home.clone());
+    let rel_a = layout.releases_dir().join(REL_A);
+    let rel_b = layout.releases_dir().join(REL_B);
+    let pool_bin = host_home.join("shared/rust-builds/deadbeef/bin/meiva-host-root");
+    write_file(&pool_bin, b"#!/bin/sh\n", 0o755);
+    write_file(
+        &rel_a.join(RELEASE_RECORD),
+        release_record_json(SHA_A).as_bytes(),
+        0o644,
+    );
+    write_file(
+        &rel_b.join(RELEASE_RECORD),
+        release_record_json(SHA_B).as_bytes(),
+        0o644,
+    );
+    let rel_a_rust_bin = rel_a.join("rust-bin/meiva-host-root");
+    fs::create_dir_all(rel_a_rust_bin.parent().expect("parent")).expect("mkdir");
+    symlink(&pool_bin, &rel_a_rust_bin).expect("symlink pool");
+    atomic_symlink(&layout.current_link(), &rel_a).expect("current -> A");
+
+    // 1. Explicit compile-time SHA wins when non-empty.
+    assert_eq!(
+        capture_root_sha(Some(SHA_B), Some(&rel_a_rust_bin), &host_home).as_deref(),
+        Some(SHA_B)
+    );
+    // 2. Un-canonicalized argv[0] inside `<release>/rust-bin/` resolves release record,
+    //    never following into `shared/rust-builds/<hash>/bin/`.
+    let via_current = layout.current_link().join("rust-bin/meiva-host-root");
+    assert_eq!(
+        capture_root_sha(None, Some(&via_current), &host_home).as_deref(),
+        Some(SHA_A)
+    );
+    let via_rel_a = capture_root_sha(Some(""), Some(&rel_a_rust_bin), &host_home);
+    assert_eq!(via_rel_a.as_deref(), Some(SHA_A));
+
+    // Flip `current` to REL_B; the captured value stays SHA_A and a non-rust-bin argv[0]
+    // falls back to the active `<host_home>/current` record.
+    atomic_symlink(&layout.current_link(), &rel_b).expect("current -> B");
+    assert_eq!(via_rel_a.as_deref(), Some(SHA_A));
+    let standalone_bin = tmp.path.join("target/release/meiva-host-root");
+    assert_eq!(
+        capture_root_sha(None, Some(&standalone_bin), &host_home).as_deref(),
+        Some(SHA_B)
+    );
+    assert_eq!(
+        capture_root_sha(None, Some(&rel_a_rust_bin), &host_home).as_deref(),
+        Some(SHA_A)
+    );
+}
+
+#[test]
+fn activate_same_commit_or_failure_does_not_exit_but_new_commit_exits_zero() {
+    let tmp = TempDir::new("self-exit-daemon");
+    let user_home = tmp.path.join("user");
+    let host_home = tmp.path.join("host");
+    let agents_dir = user_home.join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents_dir).expect("agents dir");
+    fs::create_dir_all(&host_home).expect("host dir");
+    write_file(
+        &host_home.join("meiva.token"),
+        format!("{TEST_TOKEN}\n").as_bytes(),
+        0o600,
+    );
+    write_file(
+        &host_home.join("host.json"),
+        serde_json::to_string_pretty(&json!({
+            "node": "demo",
+            "cluster": "test",
+            "port": 18281,
+            "deploy": {
+                "python_bin": "/opt/toolchain/bin/python3.12",
+                "uv_bin": "/opt/toolchain/bin/uv",
+                "host_label": "meiva.host.demo",
+                "min_free_mb": 128,
+                "host": {"browser_session_db": host_home.join("state/sessions.sqlite3").display().to_string()}
+            }
+        }))
+        .expect("json")
+        .as_bytes(),
+        0o600,
+    );
+    let layout = HostLayout::new(host_home.clone());
+    let rel_a = layout.releases_dir().join(REL_A);
+    let rel_b = layout.releases_dir().join(REL_B);
+    write_file(
+        &rel_a.join(RELEASE_RECORD),
+        release_record_json(SHA_A).as_bytes(),
+        0o644,
+    );
+    write_file(
+        &rel_b.join(RELEASE_RECORD),
+        release_record_json(SHA_B).as_bytes(),
+        0o644,
+    );
+    atomic_symlink(&layout.current_link(), &rel_a).expect("current -> A");
+    let resolved_host = fs::canonicalize(&host_home).expect("canon host");
+    let node_entry = resolved_host
+        .join("bin/node_entry.py")
+        .display()
+        .to_string();
+    write_plist(
+        &agents_dir.join("meiva.host.demo.plist"),
+        "meiva.host.demo",
+        &[
+            "/opt/toolchain/bin/python3.12",
+            &node_entry,
+            "--home",
+            &resolved_host.display().to_string(),
+        ],
+    );
+
+    let bin = env!("CARGO_BIN_EXE_meiva-host-root");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+
+    let mut child = std::process::Command::new(bin)
+        .args([
+            "--host-home",
+            &host_home.display().to_string(),
+            "--user-home",
+            &user_home.display().to_string(),
+            "--agents-dir",
+            &agents_dir.display().to_string(),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--supervisor",
+            "fake",
+        ])
+        .spawn()
+        .expect("spawn daemon");
+    let auth = format!("Bearer {TEST_TOKEN}");
+
+    let mut ready = false;
+    for _ in 0..100 {
+        if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
+            drop(s.set_read_timeout(Some(Duration::from_millis(200))));
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(ready, "daemon did not bind");
+
+    // Startup captured root_sha from `<host_home>/current/.meiva-release.json`.
+    let (code, body) = http_call(
+        port,
+        "GET",
+        ROOT_STATUS_PATH,
+        &[("Authorization", &auth)],
+        &[],
+    );
+    assert_eq!(code, 200, "{body}");
+    let status: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(status["root_sha"], SHA_A);
+
+    // Failed activate does not exit.
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        br#"{"release_id":"rel-missing"}"#,
+    );
+    assert_eq!(code, 500);
+    thread::sleep(Duration::from_millis(120));
+    assert!(child.try_wait().expect("try_wait").is_none());
+
+    // Same-commit activate does not exit.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_A}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    thread::sleep(Duration::from_millis(120));
+    assert!(child.try_wait().expect("try_wait").is_none());
+
+    // Different-commit activate returns 200 OK first, then exits cleanly with status 0.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_B}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    let mut exited = None;
+    for _ in 0..100 {
+        if let Some(st) = child.try_wait().expect("try_wait") {
+            exited = Some(st);
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(exited.and_then(|s| s.code()), Some(0));
 }

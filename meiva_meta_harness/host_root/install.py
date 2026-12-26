@@ -6,6 +6,7 @@ import os
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Final
 
 from base.host.env.process_lifecycle import INTERACTIVE_UNIT_KEYS, DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -17,9 +18,11 @@ from meiva_meta_harness.host.system.process_supervisor import (
     ServiceRef,
     UnitSpec,
 )
-from meiva_meta_harness.host_deploy import SubprocessRunner
+from meiva_meta_harness.host_deploy import RUST_BIN_DIR, HostLayout, SubprocessRunner
 
 from .config import RootConfig, root_plist_label, root_systemd_unit_name
+
+RUST_ROOT_BINARY: Final[str] = "meiva-host-root"
 
 ROOT_UNIT_LIFECYCLE: Mapping[str, object] = {
     "LimitLoadToSessionType": "Aqua",
@@ -31,10 +34,18 @@ ROOT_UNIT_LIFECYCLE: Mapping[str, object] = {
 }
 
 
-def _normalize_python_path(python_bin: Path) -> Path:
-    if not python_bin.is_absolute():
-        raise ValueError(f"python_bin must be an absolute path: {python_bin}")
-    return Path(os.path.normpath(str(python_bin)))
+def _normalize_binary_path(binary: Path, *, name: str) -> Path:
+    if not binary.is_absolute():
+        raise ValueError(f"{name} must be an absolute path: {binary}")
+    return Path(os.path.normpath(str(binary)))
+
+
+def staged_rust_root_binary(host_home: Path) -> Path | None:
+    """Return `<host_home>/current/rust-bin/meiva-host-root` when staged and executable."""
+    candidate = HostLayout(host_home).current_link / RUST_BIN_DIR / RUST_ROOT_BINARY
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return candidate
+    return None
 
 
 def root_unit_path(config: RootConfig, *, platform: str) -> Path:
@@ -76,16 +87,31 @@ def check_aqua_gui_session(
         )
 
 
-def _program_arguments(config: RootConfig, *, python_bin: Path) -> tuple[str, ...]:
-    return (
-        str(_normalize_python_path(python_bin)),
-        "-I",
-        "-B",
-        "-m",
-        "meiva_meta_harness.host_root",
-        "--host-home",
-        str(config.host_home),
-    )
+def _program_arguments(
+    config: RootConfig,
+    *,
+    python_bin: Path | None = None,
+    root_bin: Path | None = None,
+) -> tuple[str, ...]:
+    if root_bin is not None and python_bin is not None:
+        raise ValueError("pass either root_bin or python_bin, not both")
+    if root_bin is not None:
+        return (
+            str(_normalize_binary_path(root_bin, name="root_bin")),
+            "--host-home",
+            str(config.host_home),
+        )
+    if python_bin is not None:
+        return (
+            str(_normalize_binary_path(python_bin, name="python_bin")),
+            "-I",
+            "-B",
+            "-m",
+            "meiva_meta_harness.host_root",
+            "--host-home",
+            str(config.host_home),
+        )
+    raise ValueError("either root_bin or python_bin must be provided")
 
 
 def _root_environment(config: RootConfig) -> dict[str, str]:
@@ -97,13 +123,18 @@ def _root_environment(config: RootConfig) -> dict[str, str]:
     )
 
 
-def render_root_plist(config: RootConfig, *, python_bin: Path) -> bytes:
+def render_root_plist(
+    config: RootConfig,
+    *,
+    python_bin: Path | None = None,
+    root_bin: Path | None = None,
+) -> bytes:
     """Render `meiva.root.<node>.plist` pinned to `LimitLoadToSessionType = Aqua`."""
     label = root_plist_label(config.node)
     logs_dir = config.host_home / "logs"
     return render_unit_plist(
         label=label,
-        program_arguments=_program_arguments(config, python_bin=python_bin),
+        program_arguments=_program_arguments(config, python_bin=python_bin, root_bin=root_bin),
         working_directory=config.host_home,
         stdout_path=logs_dir / "meiva-root.out.log",
         stderr_path=logs_dir / "meiva-root.err.log",
@@ -112,9 +143,14 @@ def render_root_plist(config: RootConfig, *, python_bin: Path) -> bytes:
     )
 
 
-def render_root_systemd_unit(config: RootConfig, *, python_bin: Path) -> str:
+def render_root_systemd_unit(
+    config: RootConfig,
+    *,
+    python_bin: Path | None = None,
+    root_bin: Path | None = None,
+) -> str:
     """Render the `systemd --user` unit file for a Linux node's `meiva-root` daemon."""
-    exec_start = shlex.join(_program_arguments(config, python_bin=python_bin))
+    exec_start = shlex.join(_program_arguments(config, python_bin=python_bin, root_bin=root_bin))
     env_lines = "\n".join(
         f'Environment="{key}={value}"' for key, value in sorted(_root_environment(config).items())
     )
@@ -141,7 +177,8 @@ def install_root(
     environ: Mapping[str, str],
     run_subprocess: SubprocessRunner,
     supervisor: ProcessSupervisor,
-    python_bin: Path,
+    python_bin: Path | None = None,
+    root_bin: Path | None = None,
     uid: int,
     allow_non_aqua: bool = False,
 ) -> Path:
@@ -152,11 +189,13 @@ def install_root(
     path.parent.mkdir(parents=True, exist_ok=True)
     (config.host_home / "logs").mkdir(parents=True, exist_ok=True)
     if platform == "darwin":
-        content = render_root_plist(config, python_bin=python_bin)
+        content = render_root_plist(config, python_bin=python_bin, root_bin=root_bin)
         label = root_plist_label(config.node)
         mode = 0o600
     else:
-        content = render_root_systemd_unit(config, python_bin=python_bin).encode("utf-8")
+        content = render_root_systemd_unit(config, python_bin=python_bin, root_bin=root_bin).encode(
+            "utf-8"
+        )
         label = root_systemd_unit_name(config.node)
         mode = 0o644
     unit = UnitSpec(ServiceRef(label, uid), path, content, mode=mode)
@@ -200,11 +239,13 @@ def root_unit_status(
 
 __all__ = [
     "ROOT_UNIT_LIFECYCLE",
+    "RUST_ROOT_BINARY",
     "check_aqua_gui_session",
     "install_root",
     "render_root_plist",
     "render_root_systemd_unit",
     "root_unit_path",
     "root_unit_status",
+    "staged_rust_root_binary",
     "uninstall_root",
 ]

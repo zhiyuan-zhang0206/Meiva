@@ -12,12 +12,15 @@ use crate::config::{read_bearer_token, read_release_record, RootConfig};
 use crate::fs_ops::{
     atomic_symlink, disk_free_bytes, elapsed_seconds, read_symlink_target, resolve_path, HostLayout,
 };
+use crate::host_units::{
+    default_unit_mode, prepare_release, remove_replaced, PreparedRelease, ReleaseUnitRenderer,
+};
 use crate::http_client::{loopback_get, loopback_post_json};
 use crate::metrics::{
     read_last_stop, record_stage_timings, record_start_metrics, record_stop_metrics, DrainOutcome,
 };
 use crate::plist::{
-    discover_bridges, find_installed, BridgeUnit, InstalledService, InstalledServices,
+    discover_bridges, find_installed, unit_plist_eq, BridgeUnit, InstalledServices,
 };
 use crate::stage_builder::StageBuilder;
 use crate::supervisor::{ServiceRef, ServiceState, ServiceSupervisor};
@@ -29,6 +32,7 @@ use crate::wire::{
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const LAUNCH_TIMEOUT_S: f64 = 5.0;
 
 /// Clock and sleep boundary for deterministic testing.
 pub trait Clock: Send + Sync {
@@ -167,6 +171,7 @@ pub struct RootRuntime {
     pub prober: Arc<dyn HostProber>,
     pub clock: Arc<dyn Clock>,
     pub stage_builder: Arc<dyn StageBuilder>,
+    pub unit_renderer: Arc<dyn ReleaseUnitRenderer>,
     pub uid: u32,
     pub root_pid: u32,
     pub root_sha: Option<String>,
@@ -551,9 +556,87 @@ pub(crate) fn maybe_switch_harness_current(
     Ok(())
 }
 
+fn running_release(
+    rt: &RootRuntime,
+    service: &ServiceRef,
+    releases_dir: &Path,
+) -> (Option<u32>, Option<String>) {
+    let mut pid = None;
+    let mut release = None;
+    let _ = wait_until(rt.clock.as_ref(), LAUNCH_TIMEOUT_S, || {
+        pid = rt.supervisor.status(service).pid;
+        release = pid.and_then(|p| rt.supervisor.process_release(p, releases_dir));
+        pid.is_none() || release.is_some()
+    });
+    (pid, release)
+}
+
+fn require_nothing_at_odds(
+    rt: &RootRuntime,
+    prepared: &PreparedRelease,
+    release: &Path,
+    release_name: &str,
+) -> Result<(), String> {
+    let unit_mode = default_unit_mode();
+    let releases_dir = release.parent().unwrap_or(release);
+    let mut found = Vec::new();
+    for one in &prepared.installed.services {
+        if prepared.units.problems.contains_key(&one.kind) {
+            continue;
+        }
+        let (pid, runs) = running_release(rt, &one.service, releases_dir);
+        if pid.is_none() {
+            continue;
+        }
+        let unit = prepared
+            .units
+            .spec_for(&one.kind, &rt.config.agents_dir, rt.uid, unit_mode);
+        let answering = if one.kind == "host" {
+            answering_host(rt, &one.service)
+        } else {
+            None
+        };
+        let disk_bytes = fs::read(&one.path).ok();
+        let settings_differ = match (&unit, &disk_bytes) {
+            (Some(u), Some(disk)) => {
+                u.service != one.service
+                    || !unit_plist_eq(&u.content, disk)
+                    || answering
+                        .as_ref()
+                        .is_some_and(|(port, _)| *port != prepared.config.local_port)
+            }
+            _ => true,
+        };
+        if settings_differ {
+            found.push(format!(
+                "{}: it runs with other settings than host.json has now",
+                one.kind
+            ));
+        } else if runs.as_deref() != Some(release_name) {
+            found.push(format!(
+                "{}: it runs {}, not {release_name}",
+                one.kind,
+                runs.as_deref().unwrap_or("an unknown release")
+            ));
+        } else if answering.as_ref().is_some_and(|(_, h)| h.quiescing) {
+            found.push(format!(
+                "{}: it starts no new turns, because it was asked to stop",
+                one.kind
+            ));
+        }
+    }
+    if !found.is_empty() {
+        return Err(format!(
+            "{}. Run `meiva stop`, then `meiva start`",
+            found.join("; ")
+        ));
+    }
+    Ok(())
+}
+
 fn start_beside_and_bridges(
     rt: &RootRuntime,
-    installed: &InstalledServices,
+    prepared: &PreparedRelease,
     release: &Path,
     req: &RootLifecycleRequest,
     started: &mut Vec<String>,
@@ -563,21 +646,24 @@ fn start_beside_and_bridges(
     let release_name = release
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let t_beside = rt.clock.monotonic_s();
-    let mut beside_services: Vec<&InstalledService> = installed
-        .services
+    let unit_mode = default_unit_mode();
+    let specs = prepared
+        .units
+        .specs(&rt.config.agents_dir, rt.uid, unit_mode);
+    let mut beside_units: Vec<&(String, crate::supervisor::UnitSpec)> = specs
         .iter()
-        .filter(|s| s.kind != "host" && s.kind != "web")
+        .filter(|(k, _)| k != "host" && k != "web")
         .collect();
-    beside_services.extend(installed.services.iter().filter(|s| s.kind == "web"));
-    for one in beside_services {
-        if rt.supervisor.status(&one.service).state != ServiceState::Running {
-            if let Err(err) = rt.supervisor.start(&one.service, Some(&one.path)) {
-                degraded.push(format!("{}: {err}", one.kind));
+    beside_units.extend(specs.iter().filter(|(k, _)| k == "web"));
+    let t_beside = rt.clock.monotonic_s();
+    for (kind, unit) in &beside_units {
+        if rt.supervisor.status(&unit.service).state != ServiceState::Running {
+            if let Err(err) = rt.supervisor.reload(unit) {
+                degraded.push(format!("{kind}: {err}"));
                 continue;
             }
         }
-        started.push(one.service.label.clone());
+        started.push(unit.service.label.clone());
     }
 
     let found_bridges = if req.include_bridges {
@@ -604,20 +690,15 @@ fn start_beside_and_bridges(
         );
     }
 
+    let web_port = prepared.config.web_port;
     let settled = wait_until(rt.clock.as_ref(), req.web_health_timeout_s, || {
-        let web_ok = installed
-            .services
-            .iter()
-            .filter(|s| s.kind == "web")
-            .all(|s| {
-                let port = s.web_port.unwrap_or(rt.config.web_port);
-                web_serves_release(rt, &s.service, port, release)
-            });
-        let beside_ok = installed
-            .services
-            .iter()
-            .filter(|s| s.kind != "host" && s.kind != "web")
-            .all(|s| rt.supervisor.status(&s.service).state == ServiceState::Running);
+        let units_ok = beside_units.iter().all(|(kind, unit)| {
+            if kind == "web" {
+                web_serves_release(rt, &unit.service, web_port, release)
+            } else {
+                rt.supervisor.status(&unit.service).state == ServiceState::Running
+            }
+        });
         let bridges_ok = found_bridges.units.iter().all(|b| {
             rt.supervisor
                 .status(&ServiceRef {
@@ -627,24 +708,22 @@ fn start_beside_and_bridges(
                 .state
                 == ServiceState::Running
         });
-        web_ok && beside_ok && bridges_ok
+        units_ok && bridges_ok
     });
     if !settled {
-        for one in &installed.services {
-            if one.kind == "web" {
-                let port = one.web_port.unwrap_or(rt.config.web_port);
-                if !web_serves_release(rt, &one.service, port, release) {
+        for (kind, unit) in &beside_units {
+            if kind == "web" {
+                if !web_serves_release(rt, &unit.service, web_port, release) {
                     degraded.push(format!(
-                        "web: it does not serve /login from {release_name} on port {port}"
+                        "web: it does not serve /login from {release_name} on port {web_port}"
                     ));
                 }
-            } else if one.kind != "host"
-                && rt.supervisor.status(&one.service).state != ServiceState::Running
-            {
-                degraded.push(format!("{}: it is not running", one.kind));
+            } else if rt.supervisor.status(&unit.service).state != ServiceState::Running {
+                degraded.push(format!("{kind}: it is not running"));
             }
         }
     }
+    degraded.extend(prepared.units.problem_lines());
     degraded.extend(found_bridges.unreadable);
     timings.insert(
         "start_beside_s".to_owned(),
@@ -671,18 +750,30 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| "active release symlink has no name".to_owned())?;
         let commit_sha = release_commit(&release)?;
-        maybe_switch_harness_current(&rt.config, &commit_sha)?;
-
-        let installed = find_installed(&rt.config.agents_dir, &rt.config.host_home, rt.uid);
-        let host_unit = installed
-            .hosts()
-            .next()
-            .ok_or_else(|| "no host service unit installed".to_owned())?;
+        let prepared = prepare_release(
+            &release,
+            &rt.config,
+            rt.unit_renderer.as_ref(),
+            rt.supervisor.as_ref(),
+            rt.uid,
+        )?;
+        require_nothing_at_odds(rt, &prepared, &release, &release_name)?;
+        maybe_switch_harness_current(&prepared.config, &commit_sha)?;
+        prepared.units.install_launchers(&layout)?;
+        let _ = remove_replaced(
+            &prepared.installed,
+            &prepared.units,
+            rt.supervisor.as_ref(),
+            &mut degraded,
+        )?;
+        let host_unit = prepared
+            .units
+            .spec_for("host", &rt.config.agents_dir, rt.uid, default_unit_mode())
+            .ok_or_else(|| "no host service unit rendered".to_owned())?;
 
         let t_host = rt.clock.monotonic_s();
         if rt.supervisor.status(&host_unit.service).state != ServiceState::Running {
-            rt.supervisor
-                .start(&host_unit.service, Some(&host_unit.path))?;
+            let _ = rt.supervisor.reload(&host_unit)?;
         }
         let ok = wait_until(rt.clock.as_ref(), req.health_timeout_s, || {
             answering_host(rt, &host_unit.service).is_some()
@@ -690,7 +781,15 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
         if !ok {
             return Err("host health probe failed after start".to_owned());
         }
+        let ans = answering_host(rt, &host_unit.service);
+        prepared.require_used_by(ans.as_ref().map(|(p, h)| (*p, h)))?;
         let serving = require_release_serving(rt, &host_unit.service, &commit_sha)?;
+        if serving.no_agent_database_opens {
+            return Err(format!(
+                "this release opens the database of no Agent here: {}",
+                serving.agents_left_out().join("; ")
+            ));
+        }
         let wall_host_ready = rt.clock.now_utc();
         timings.insert(
             "start_host_s".to_owned(),
@@ -700,7 +799,7 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
 
         let wall_services_ready = start_beside_and_bridges(
             rt,
-            &installed,
+            &prepared,
             &release,
             req,
             &mut started,

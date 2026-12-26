@@ -463,5 +463,39 @@ def test_root_install_defaults_to_the_selected_release_interpreter(
     assert is_object_dict(plist)
     program_args = plist["ProgramArguments"]
     assert is_object_list(program_args)
-    program = program_args[0]
-    assert program == str(host_home / "current" / ".venv" / "bin" / "python")
+    assert program_args == [
+        str(host_home / "current" / ".venv" / "bin" / "python"),
+        "-I",
+        "-B",
+        "-m",
+        "meiva_meta_harness.host_root",
+        "--host-home",
+        str(host_home),
+    ]
+
+    rust_bin = host_home / "releases" / "rel-a" / "rust-bin" / "meiva-host-root"
+    rust_bin.parent.mkdir(parents=True)
+    _ = rust_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    rust_bin.chmod(0o755)
+    assert cmd_root_install(rt, allow_non_aqua=True) == 0
+    plist = object_of(plistlib.loads, unit.read_bytes())
+    assert is_object_dict(plist)
+    assert plist["ProgramArguments"] == [
+        str(host_home / "current" / "rust-bin" / "meiva-host-root"),
+        "--host-home",
+        str(host_home),
+    ]
+
+    override_py = tmp_path / "custom-python"
+    assert cmd_root_install(rt, python_bin=override_py, allow_non_aqua=True) == 0
+    plist = object_of(plistlib.loads, unit.read_bytes())
+    assert is_object_dict(plist)
+    assert plist["ProgramArguments"] == [
+        str(override_py),
+        "-I",
+        "-B",
+        "-m",
+        "meiva_meta_harness.host_root",
+        "--host-home",
+        str(host_home),
+    ]

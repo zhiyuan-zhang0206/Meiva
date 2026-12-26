@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use meiva_host_root::config::{load_root_config, resolve_host_home, RootConfig};
+use meiva_host_root::config::{capture_root_sha, load_root_config, resolve_host_home, RootConfig};
 use meiva_host_root::fs_ops::{read_symlink_target, resolve_path};
+use meiva_host_root::host_units::{FakeUnitRenderer, ReleaseUnitRenderer, SubprocessUnitRenderer};
 use meiva_host_root::lifecycle::{
     FakeHostProber, HostProber, HttpHostProber, RootRuntime, SystemClock,
 };
@@ -155,28 +156,33 @@ fn non_empty_env(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+struct Backends {
+    supervisor: Arc<dyn ServiceSupervisor>,
+    prober: Arc<dyn HostProber>,
+    stage_builder: Arc<dyn StageBuilder>,
+    unit_renderer: Arc<dyn ReleaseUnitRenderer>,
+}
+
 fn build_backends(
     kind: SupervisorKind,
     config: &RootConfig,
     uid: u32,
     stage_command: Option<PathBuf>,
     stage_timeout: Duration,
-) -> (
-    Arc<dyn ServiceSupervisor>,
-    Arc<dyn HostProber>,
-    Arc<dyn StageBuilder>,
-) {
+) -> Backends {
     match kind {
-        SupervisorKind::Launchd => (
-            Arc::new(LaunchdSupervisor),
-            Arc::new(HttpHostProber),
-            Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
-        ),
-        SupervisorKind::Systemd => (
-            Arc::new(SystemdSupervisor),
-            Arc::new(HttpHostProber),
-            Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
-        ),
+        SupervisorKind::Launchd => Backends {
+            supervisor: Arc::new(LaunchdSupervisor),
+            prober: Arc::new(HttpHostProber),
+            stage_builder: Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
+            unit_renderer: Arc::new(SubprocessUnitRenderer::default()),
+        },
+        SupervisorKind::Systemd => Backends {
+            supervisor: Arc::new(SystemdSupervisor),
+            prober: Arc::new(HttpHostProber),
+            stage_builder: Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
+            unit_renderer: Arc::new(SubprocessUnitRenderer::default()),
+        },
         SupervisorKind::Fake => {
             let fake = Arc::new(FakeSupervisor::new(config.host_home.clone()));
             let cur_name = read_symlink_target(&config.host_home.join("current"))
@@ -193,11 +199,12 @@ fn build_backends(
             for bridge in discover_bridges(&config.agents_dir).units {
                 let _ = fake.seed_running(&bridge.label, None, Vec::new());
             }
-            (
-                fake,
-                Arc::new(FakeHostProber::new(config.host_home.clone())),
-                Arc::new(FakeStageBuilder),
-            )
+            Backends {
+                supervisor: fake,
+                prober: Arc::new(FakeHostProber::new(config.host_home.clone())),
+                stage_builder: Arc::new(FakeStageBuilder),
+                unit_renderer: Arc::new(FakeUnitRenderer),
+            }
         }
     }
 }
@@ -224,22 +231,36 @@ fn run() -> Result<(), String> {
     let bind_host = args.host.unwrap_or_else(|| config.bind_host.clone());
     let bind_port = args.port.unwrap_or(config.root_port);
     let uid = unsafe { libc::geteuid() };
-    let (supervisor, prober, stage_builder) = build_backends(
+    let backends = build_backends(
         args.supervisor,
         &config,
         uid,
         args.stage_command,
         Duration::from_secs(args.stage_timeout_s),
     );
+    let argv0 = env::args_os().next().map(|raw| {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            p
+        } else {
+            env::current_dir().map_or_else(|_| p.clone(), |cwd| cwd.join(&p))
+        }
+    });
+    let root_sha = capture_root_sha(
+        option_env!("MEIVA_ROOT_SHA"),
+        argv0.as_deref(),
+        &config.host_home,
+    );
     let runtime = Arc::new(RootRuntime {
         config,
-        supervisor,
-        prober,
+        supervisor: backends.supervisor,
+        prober: backends.prober,
         clock: Arc::new(SystemClock::default()),
-        stage_builder,
+        stage_builder: backends.stage_builder,
+        unit_renderer: backends.unit_renderer,
         uid,
         root_pid: std::process::id(),
-        root_sha: option_env!("MEIVA_ROOT_SHA").map(str::to_owned),
+        root_sha,
         op_delay: Duration::from_millis(args.fake_delay_ms),
     });
     let bind_addr = if bind_host.contains(':') && !bind_host.starts_with('[') {
@@ -259,7 +280,7 @@ fn run() -> Result<(), String> {
             handle_signal as *const () as libc::sighandler_t,
         );
     }
-    while !SHUTDOWN.load(Ordering::SeqCst) {
+    while !SHUTDOWN.load(Ordering::SeqCst) && !server.should_exit() {
         std::thread::sleep(Duration::from_millis(50));
     }
     server.shutdown();

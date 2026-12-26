@@ -1,14 +1,16 @@
 //! Release activation workflow with atomic symlink flips, quiesce, bridges, and deploy metrics.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde_json::{Map, Value};
 
-use crate::config::read_release_record;
+use crate::config::{read_release_record, RootConfig};
 use crate::fs_ops::{
     atomic_symlink, elapsed_seconds, read_symlink_target, resolve_path, FileLock, HostLayout,
+};
+use crate::host_units::{
+    default_unit_mode, point_path_entry, prepare_release, remove_replaced, PreparedRelease,
 };
 use crate::lifecycle::{
     answering_host, drain_host_if_running, link_name, maybe_delay, maybe_switch_harness_current,
@@ -19,8 +21,7 @@ use crate::metrics::{
     record_bridge_activation_metrics, write_deploy_status, DeployStatusRecord, LastStopRecord,
 };
 use crate::plist::{
-    bridge_release_python, discover_bridges, find_installed, retarget_bridge_plist,
-    InstalledService, InstalledServices,
+    bridge_release_python, discover_bridges, retarget_bridge_plist, InstalledService,
 };
 use crate::supervisor::{ServiceRef, ServiceState, UnitSpec};
 use crate::wire::{validate_release_id, RootActivateReply, RootActivateRequest};
@@ -29,6 +30,7 @@ struct ActivationState {
     release_id: String,
     restarted_services: Vec<String>,
     restarted_bridges: Vec<String>,
+    removed_services: Vec<String>,
     degraded: Vec<String>,
     failed_service: Option<&'static str>,
     host_state: &'static str,
@@ -51,6 +53,7 @@ impl ActivationState {
             release_id,
             restarted_services: Vec::new(),
             restarted_bridges: Vec::new(),
+            removed_services: Vec::new(),
             degraded: Vec::new(),
             failed_service: None,
             host_state: "untouched",
@@ -148,6 +151,7 @@ fn preflight_release(layout: &HostLayout, release_id: &str) -> Result<(PathBuf, 
 fn stop_and_quiesce_hosts(
     rt: &RootRuntime,
     req: &RootActivateRequest,
+    prepared: &PreparedRelease,
     hosts: &[&InstalledService],
     state: &mut ActivationState,
 ) -> Result<(), String> {
@@ -192,6 +196,7 @@ fn stop_and_quiesce_hosts(
         state.quiesce_info = Some(q);
     }
 
+    prepared.require_unedited()?;
     let t_stop = rt.clock.monotonic_s();
     state.t_stop_start = Some(t_stop);
     for h in hosts {
@@ -209,6 +214,7 @@ fn stop_and_quiesce_hosts(
 fn swap_release_symlinks(
     rt: &RootRuntime,
     layout: &HostLayout,
+    config: &RootConfig,
     release_dir: &Path,
     commit_sha: &str,
     state: &mut ActivationState,
@@ -222,9 +228,12 @@ fn swap_release_symlinks(
                 .map_err(|err| format!("failed swapping previous symlink: {err}"))?;
         }
     }
-    maybe_switch_harness_current(&rt.config, commit_sha)?;
+    maybe_switch_harness_current(config, commit_sha)?;
     atomic_symlink(&layout.current_link(), release_dir)
         .map_err(|err| format!("failed swapping current symlink: {err}"))?;
+    if let Err(err) = point_path_entry(&rt.config.user_home, &layout.current_link()) {
+        state.degraded.push(format!("the meiva command: {err}"));
+    }
     state.timings.insert(
         "switch_release_s".to_owned(),
         Value::from(elapsed_seconds(t_switch, rt.clock.monotonic_s())),
@@ -234,30 +243,20 @@ fn swap_release_symlinks(
 
 fn reload_and_verify_host(
     rt: &RootRuntime,
+    layout: &HostLayout,
     req: &RootActivateRequest,
-    hosts: &[&InstalledService],
+    prepared: &PreparedRelease,
     commit_sha: &str,
     state: &mut ActivationState,
 ) -> Result<ServiceRef, String> {
     let t_start_host = rt.clock.monotonic_s();
-    let host_svc = hosts.first().map_or_else(
-        || ServiceRef {
-            label: rt.config.host_label.clone(),
-            uid: rt.uid,
-        },
-        |one| one.service.clone(),
-    );
-    if let Some(host_unit) = hosts.first() {
-        let content = fs::read(&host_unit.path).map_err(|err| err.to_string())?;
-        let _ = rt.supervisor.reload(&UnitSpec {
-            service: host_svc.clone(),
-            path: host_unit.path.clone(),
-            content,
-            mode: 0o600,
-        })?;
-    } else {
-        rt.supervisor.start(&host_svc, None)?;
-    }
+    prepared.units.install_launchers(layout)?;
+    let host_unit = prepared
+        .units
+        .spec_for("host", &rt.config.agents_dir, rt.uid, default_unit_mode())
+        .ok_or_else(|| "no host service unit rendered".to_owned())?;
+    let host_svc = host_unit.service.clone();
+    let _ = rt.supervisor.reload(&host_unit)?;
     state.restarted_services.push("host".to_owned());
     state.host_state = "started";
 
@@ -268,6 +267,8 @@ fn reload_and_verify_host(
         state.failed_service = Some("host");
         return Err("host health probe failed".to_owned());
     }
+    let ans = answering_host(rt, &host_svc);
+    prepared.require_used_by(ans.as_ref().map(|(p, h)| (*p, h)))?;
     let serving = require_release_serving(rt, &host_svc, commit_sha)?;
     if serving.no_agent_database_opens {
         state.failed_service = Some("host");
@@ -291,63 +292,55 @@ fn reload_and_verify_host(
 fn reload_beside_services(
     rt: &RootRuntime,
     req: &RootActivateRequest,
-    installed: &InstalledServices,
+    prepared: &PreparedRelease,
     release_dir: &Path,
     state: &mut ActivationState,
 ) {
     let t_beside = rt.clock.monotonic_s();
-    for one in &installed.services {
-        if one.kind == "host" {
+    let specs = prepared
+        .units
+        .specs(&rt.config.agents_dir, rt.uid, default_unit_mode());
+    let web_port = prepared.config.web_port;
+    for (kind, unit) in &specs {
+        if kind == "host" {
             continue;
         }
-        let Ok(content) = fs::read(&one.path) else {
-            state
-                .degraded
-                .push(format!("{}: could not read unit file", one.kind));
-            continue;
-        };
-        if let Err(err) = rt.supervisor.reload(&UnitSpec {
-            service: one.service.clone(),
-            path: one.path.clone(),
-            content,
-            mode: 0o600,
-        }) {
-            state.degraded.push(format!("{}: {err}", one.kind));
+        if let Err(err) = rt.supervisor.reload(unit) {
+            state.degraded.push(format!("{kind}: {err}"));
             continue;
         }
-        state.restarted_services.push(one.kind.clone());
+        state.restarted_services.push(kind.clone());
     }
     let settled = wait_until(rt.clock.as_ref(), req.web_health_timeout_s, || {
-        installed.services.iter().all(|one| {
-            if one.kind == "host" {
+        specs.iter().all(|(kind, unit)| {
+            if kind == "host" {
                 true
-            } else if one.kind == "web" {
-                let port = one.web_port.unwrap_or(rt.config.web_port);
-                web_serves_release(rt, &one.service, port, release_dir)
+            } else if kind == "web" {
+                web_serves_release(rt, &unit.service, web_port, release_dir)
             } else {
-                rt.supervisor.status(&one.service).state == ServiceState::Running
+                rt.supervisor.status(&unit.service).state == ServiceState::Running
             }
         })
     });
     if !settled {
-        for one in &installed.services {
-            if one.kind == "web" {
-                let port = one.web_port.unwrap_or(rt.config.web_port);
-                if !web_serves_release(rt, &one.service, port, release_dir) {
+        for (kind, unit) in &specs {
+            if kind == "web" {
+                if !web_serves_release(rt, &unit.service, web_port, release_dir) {
                     state.degraded.push(format!(
                         "web: it does not serve /login from {} with HTTP 200",
                         state.release_id
                     ));
                 }
-            } else if one.kind != "host"
-                && rt.supervisor.status(&one.service).state != ServiceState::Running
+            } else if kind != "host"
+                && rt.supervisor.status(&unit.service).state != ServiceState::Running
             {
                 state
                     .degraded
-                    .push(format!("{}: it is not running after its restart", one.kind));
+                    .push(format!("{kind}: it is not running after its restart"));
             }
         }
     }
+    state.degraded.extend(prepared.units.problem_lines());
     let services_ready_m = rt.clock.monotonic_s();
     state.t_services_ready = Some(services_ready_m);
     state.wall_services_ready = Some(rt.clock.now_utc());
@@ -359,13 +352,14 @@ fn reload_beside_services(
 
 fn reload_bridges(
     rt: &RootRuntime,
-    layout: &HostLayout,
     req: &RootActivateRequest,
+    config: &RootConfig,
     host_svc: &ServiceRef,
     commit_sha: &str,
     last_stop: Option<&LastStopRecord>,
     state: &mut ActivationState,
 ) -> Result<(), String> {
+    let layout = HostLayout::new(rt.config.host_home.clone());
     if !req.include_bridges {
         return Ok(());
     }
@@ -375,7 +369,7 @@ fn reload_bridges(
         return Ok(());
     }
     let t_bridges = rt.clock.monotonic_s();
-    let py_bin = bridge_release_python(&rt.config.meiva_home, &state.release_id)?;
+    let py_bin = bridge_release_python(&config.meiva_home, &state.release_id)?;
     for bridge in &found_bridges.units {
         if !py_bin.is_file() {
             state.degraded.push(format!(
@@ -418,7 +412,7 @@ fn reload_bridges(
         .timings
         .insert("total_s".to_owned(), Value::from(total_s));
     record_bridge_activation_metrics(
-        layout,
+        &layout,
         &state.release_id,
         bridges_s,
         total_s,
@@ -453,6 +447,16 @@ fn finalize_activation(
         Value::Array(
             state
                 .restarted_services
+                .iter()
+                .map(|s| Value::from(s.as_str()))
+                .collect(),
+        ),
+    );
+    extra.insert(
+        "removed_services".to_owned(),
+        Value::Array(
+            state
+                .removed_services
                 .iter()
                 .map(|s| Value::from(s.as_str()))
                 .collect(),
@@ -583,16 +587,36 @@ pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActi
 
     let mut state = ActivationState::new(release_id, t_act_start, wall_act_start);
     let act_result = (|| -> Result<(), String> {
-        let installed = find_installed(&rt.config.agents_dir, &rt.config.host_home, rt.uid);
-        let hosts: Vec<&InstalledService> = installed.hosts().collect();
-        stop_and_quiesce_hosts(rt, req, &hosts, &mut state)?;
-        swap_release_symlinks(rt, &layout, &release_dir, &commit_sha, &mut state)?;
-        let host_svc = reload_and_verify_host(rt, req, &hosts, &commit_sha, &mut state)?;
-        reload_beside_services(rt, req, &installed, &release_dir, &mut state);
-        reload_bridges(
+        let prepared = prepare_release(
+            &release_dir,
+            &rt.config,
+            rt.unit_renderer.as_ref(),
+            rt.supervisor.as_ref(),
+            rt.uid,
+        )?;
+        let hosts: Vec<&InstalledService> = prepared.installed.hosts().collect();
+        stop_and_quiesce_hosts(rt, req, &prepared, &hosts, &mut state)?;
+        swap_release_symlinks(
             rt,
             &layout,
+            &prepared.config,
+            &release_dir,
+            &commit_sha,
+            &mut state,
+        )?;
+        state.removed_services = remove_replaced(
+            &prepared.installed,
+            &prepared.units,
+            rt.supervisor.as_ref(),
+            &mut state.degraded,
+        )?;
+        let host_svc =
+            reload_and_verify_host(rt, &layout, req, &prepared, &commit_sha, &mut state)?;
+        reload_beside_services(rt, req, &prepared, &release_dir, &mut state);
+        reload_bridges(
+            rt,
             req,
+            &prepared.config,
             &host_svc,
             &commit_sha,
             last_stop.as_ref(),

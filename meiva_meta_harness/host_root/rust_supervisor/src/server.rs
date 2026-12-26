@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -13,7 +13,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::activate::activate_release;
 use crate::auth::verify_bearer;
-use crate::config::read_bearer_token;
+use crate::config::{read_bearer_token, read_release_record};
 use crate::fs_ops::{create_unique_temp_file, HostLayout};
 use crate::lifecycle::{
     get_status, stage_release, start_services, stop_services, RootRuntime, StageError,
@@ -60,6 +60,7 @@ pub struct RootServer {
     server: Arc<Server>,
     workers: Vec<thread::JoinHandle<()>>,
     listen_port: u16,
+    shutdown: Arc<AtomicBool>,
 }
 
 impl RootServer {
@@ -76,16 +77,18 @@ impl RootServer {
             .to_ip()
             .map_or(runtime.config.root_port, |addr| addr.port());
         let busy = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicBool::new(false));
         let mut workers = Vec::with_capacity(WORKER_COUNT);
         for idx in 0..WORKER_COUNT {
             let srv = Arc::clone(&server);
             let rt = Arc::clone(&runtime);
             let op_busy = Arc::clone(&busy);
+            let exit_flag = Arc::clone(&shutdown);
             let handle = thread::Builder::new()
                 .name(format!("root-http-{idx}"))
                 .spawn(move || {
                     for request in srv.incoming_requests() {
-                        handle_request(request, &rt, &op_busy, max_archive_bytes);
+                        handle_request(request, &rt, &op_busy, &exit_flag, max_archive_bytes);
                     }
                 })
                 .map_err(|err| format!("failed spawning worker thread: {err}"))?;
@@ -95,11 +98,16 @@ impl RootServer {
             server,
             workers,
             listen_port,
+            shutdown,
         })
     }
 
     pub fn port(&self) -> u16 {
         self.listen_port
+    }
+
+    pub fn should_exit(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst)
     }
 
     pub fn shutdown(self) {
@@ -294,10 +302,24 @@ fn stream_archive_to_temp(
     Ok(archive_path)
 }
 
+fn runs_another_commit(host_home: &Path, release_id: &str, root_sha: Option<&str>) -> bool {
+    let Some(expected) = root_sha else {
+        return false;
+    };
+    let release_dir = HostLayout::new(host_home.to_path_buf())
+        .releases_dir()
+        .join(release_id);
+    read_release_record(&release_dir)
+        .ok()
+        .flatten()
+        .is_some_and(|record| record.commit != expected)
+}
+
 fn handle_request(
     mut request: Request,
     rt: &Arc<RootRuntime>,
     busy: &Arc<AtomicBool>,
+    exit_flag: &Arc<AtomicBool>,
     max_archive_bytes: u64,
 ) {
     let content_length = match validate_framing_headers(&request) {
@@ -453,7 +475,18 @@ fn handle_request(
                 return respond_error(request, 409, "another root operation is already in flight");
             };
             let status = if reply.ok { 200 } else { 500 };
+            let should_exit = reply.ok
+                && runs_another_commit(
+                    &rt.config.host_home,
+                    &reply.release_id,
+                    rt.root_sha.as_deref(),
+                );
             let _ = request.respond(json_response(status, &reply));
+            if should_exit {
+                // Triggered only after the HTTP reply is sent so launchd/systemd restarts
+                // the supervisor from the newly activated `current` release.
+                exit_flag.store(true, Ordering::SeqCst);
+            }
         }
         (
             _,

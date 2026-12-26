@@ -48,7 +48,10 @@ def add_root_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--python",
         type=Path,
         default=None,
-        help="Python interpreter for meiva-root (default: <host_home>/current/.venv/bin/python)",
+        help=(
+            "Python interpreter for meiva-root "
+            "(overrides staged <host_home>/current/rust-bin/meiva-host-root)"
+        ),
     )
     _ = install_p.add_argument(
         "--allow-non-aqua",
