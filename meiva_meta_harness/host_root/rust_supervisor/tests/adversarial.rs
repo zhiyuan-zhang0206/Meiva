@@ -15,7 +15,7 @@ use flate2::Compression;
 use meiva_host_root::archive::safe_extract_tar_gz;
 use meiva_host_root::config::load_root_config;
 use meiva_host_root::fs_ops::{atomic_symlink, HostLayout};
-use meiva_host_root::host_units::FakeUnitRenderer;
+use meiva_host_root::host_units::{FakeUnitRenderer, NoopPermissionsHelperConverger};
 use meiva_host_root::lifecycle::{Clock, FakeHostProber, RootRuntime};
 use meiva_host_root::server::RootServer;
 use meiva_host_root::stage_builder::{FakeStageBuilder, StageBuilder, SubprocessStageBuilder};
@@ -234,6 +234,7 @@ fn start_server(label: &str) -> (TempDir, PathBuf, RootServer) {
         clock: Arc::new(StaticClock),
         stage_builder: Arc::new(FakeStageBuilder),
         unit_renderer: Arc::new(FakeUnitRenderer),
+        helper_converger: Arc::new(NoopPermissionsHelperConverger),
         uid: 501,
         root_pid: std::process::id(),
         root_sha: Some(SHA_A.to_owned()),

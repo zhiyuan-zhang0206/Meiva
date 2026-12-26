@@ -17,7 +17,8 @@ use meiva_host_root::config::{
 };
 use meiva_host_root::fs_ops::{atomic_symlink, read_symlink_target, HostLayout};
 use meiva_host_root::host_units::{
-    FakeUnitRenderer, HostUnits, ReleaseUnitRenderer, RenderedUnit, SubprocessUnitRenderer,
+    FakeUnitRenderer, HostUnits, NoopPermissionsHelperConverger, PermissionsHelperConverger,
+    ReleaseUnitRenderer, RenderedUnit, SubprocessUnitRenderer,
 };
 use meiva_host_root::lifecycle::{Clock, FakeHostProber, RootRuntime};
 use meiva_host_root::server::RootServer;
@@ -379,6 +380,7 @@ impl TestEnv {
             clock: Arc::new(FakeClock::new()),
             stage_builder: Arc::new(FakeStageBuilder),
             unit_renderer: Arc::new(FakeUnitRenderer),
+            helper_converger: Arc::new(NoopPermissionsHelperConverger),
             uid: 501,
             root_pid: std::process::id(),
             root_sha: Some(SHA_A.to_owned()),
@@ -839,6 +841,7 @@ fn concurrent_mutations_return_409_while_status_stays_readable() {
         clock,
         stage_builder: Arc::new(FakeStageBuilder),
         unit_renderer: Arc::new(FakeUnitRenderer),
+        helper_converger: Arc::new(NoopPermissionsHelperConverger),
         uid: 501,
         root_pid: std::process::id(),
         root_sha: Some(SHA_A.to_owned()),
@@ -1016,6 +1019,7 @@ fn subprocess_stage_records_prune_summary_and_stays_fail_soft_on_prune_error() {
                 Duration::from_secs(5),
             )),
             unit_renderer: Arc::new(FakeUnitRenderer),
+            helper_converger: Arc::new(NoopPermissionsHelperConverger),
             uid: 501,
             root_pid: std::process::id(),
             root_sha: Some(SHA_A.to_owned()),
@@ -1316,6 +1320,7 @@ fn activate_and_start_render_units_install_launchers_remove_replaced_and_guard_e
         clock: Arc::new(FakeClock::new()),
         stage_builder: Arc::new(FakeStageBuilder),
         unit_renderer: renderer.clone(),
+        helper_converger: Arc::new(NoopPermissionsHelperConverger),
         uid: 501,
         root_pid: std::process::id(),
         root_sha: Some(SHA_A.to_owned()),
@@ -1694,4 +1699,239 @@ fn activate_same_commit_or_failure_does_not_exit_but_new_commit_exits_zero() {
         thread::sleep(Duration::from_millis(25));
     }
     assert_eq!(exited.and_then(|s| s.code()), Some(0));
+}
+
+struct RecordingHelperConverger {
+    supervisor: Arc<FakeSupervisor>,
+    events: Arc<Mutex<Vec<String>>>,
+    error: Mutex<Option<String>>,
+}
+
+impl PermissionsHelperConverger for RecordingHelperConverger {
+    fn converge(
+        &self,
+        _release_dir: &Path,
+        _config: &meiva_host_root::config::RootConfig,
+    ) -> Result<(), String> {
+        let mut ev = self.events.lock().expect("events lock");
+        ev.extend(self.supervisor.calls());
+        ev.push("permissions-helper".to_owned());
+        match self.error.lock().expect("error lock").clone() {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+}
+
+#[test]
+fn activate_and_start_converge_helper_after_host_before_sidecars_and_degrade_on_error() {
+    let tmp = TempDir::new("helper-order");
+    let user_home = tmp.path.join("user");
+    let host_home = tmp.path.join("host");
+    let agents_dir = user_home.join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents_dir).expect("agents dir");
+    fs::create_dir_all(&host_home).expect("host dir");
+    write_file(
+        &host_home.join("meiva.token"),
+        format!("{TEST_TOKEN}\n").as_bytes(),
+        0o600,
+    );
+    write_file(
+        &host_home.join("host.json"),
+        serde_json::to_string_pretty(&json!({
+            "node": "demo",
+            "cluster": "test",
+            "port": 18281,
+            "deploy": {
+                "python_bin": "/opt/toolchain/bin/python3.12",
+                "uv_bin": "/opt/toolchain/bin/uv",
+                "host_label": "meiva.host.demo",
+                "web_label": "meiva.web.demo",
+                "browser_port": 8280,
+                "web_port": 8290,
+                "root_port": 18283,
+                "min_free_mb": 128,
+                "host": {"browser_session_db": host_home.join("state/sessions.sqlite3").display().to_string()}
+            }
+        }))
+        .expect("json")
+        .as_bytes(),
+        0o600,
+    );
+    let layout = HostLayout::new(host_home.clone());
+    let rel_a = layout.releases_dir().join(REL_A);
+    let rel_b = layout.releases_dir().join(REL_B);
+    write_file(
+        &rel_a.join(RELEASE_RECORD),
+        release_record_json(SHA_A).as_bytes(),
+        0o644,
+    );
+    write_file(
+        &rel_b.join(RELEASE_RECORD),
+        release_record_json(SHA_B).as_bytes(),
+        0o644,
+    );
+    atomic_symlink(&layout.current_link(), &rel_a).expect("current -> A");
+
+    let resolved_host = fs::canonicalize(&host_home).expect("canon host");
+    let host_str = resolved_host.display().to_string();
+    let node_entry = resolved_host
+        .join("bin/node_entry.py")
+        .display()
+        .to_string();
+    let web_entry = resolved_host.join("bin/web_entry.py").display().to_string();
+    write_plist(
+        &agents_dir.join("meiva.host.demo.plist"),
+        "meiva.host.demo",
+        &[
+            "/opt/toolchain/bin/python3.12",
+            &node_entry,
+            "--home",
+            &host_str,
+        ],
+    );
+    write_plist(
+        &agents_dir.join("meiva.host.demo.sidecar.computer-mcp.plist"),
+        "meiva.host.demo.sidecar.computer-mcp",
+        &[
+            "/opt/toolchain/bin/python3.12",
+            &node_entry,
+            "--home",
+            &host_str,
+            "--module",
+            "computer_mcp",
+        ],
+    );
+    write_plist(
+        &agents_dir.join("meiva.web.demo.plist"),
+        "meiva.web.demo",
+        &[
+            "/opt/toolchain/bin/python3.12",
+            &web_entry,
+            "--home",
+            &host_str,
+            "--port",
+            "8290",
+        ],
+    );
+
+    let config = load_root_config(&host_home, &user_home, Some(agents_dir)).expect("cfg");
+    let supervisor = Arc::new(FakeSupervisor::new(config.host_home.clone()));
+    let _ = supervisor.seed_running("meiva.host.demo", Some(REL_A), vec![18281]);
+    let _ = supervisor.seed_running("meiva.web.demo", Some(REL_A), vec![8290]);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let converger = Arc::new(RecordingHelperConverger {
+        supervisor: supervisor.clone(),
+        events: events.clone(),
+        error: Mutex::new(Some("codesign denied".to_owned())),
+    });
+    let runtime = Arc::new(RootRuntime {
+        config: config.clone(),
+        supervisor: supervisor.clone(),
+        prober: Arc::new(FakeHostProber::new(config.host_home.clone())),
+        clock: Arc::new(FakeClock::new()),
+        stage_builder: Arc::new(FakeStageBuilder),
+        unit_renderer: Arc::new(FakeUnitRenderer),
+        helper_converger: converger.clone(),
+        uid: 501,
+        root_pid: std::process::id(),
+        root_sha: Some(SHA_A.to_owned()),
+        op_delay: Duration::ZERO,
+    });
+    let server = RootServer::bind("127.0.0.1:0", runtime, 256 * 1024).expect("bind");
+    let port = server.port();
+    let auth = format!("Bearer {TEST_TOKEN}");
+
+    // Activate with failing helper: non-fatal, recorded in `degraded`, runs after host and before sidecars.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_B}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    let act: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(act["ok"], true);
+    assert_eq!(
+        act["degraded"],
+        json!(["permissions-helper: codesign denied"])
+    );
+    assert_eq!(
+        act["restarted_services"],
+        json!(["host", "web", "computer-mcp"])
+    );
+    let snapshot = events.lock().expect("events").clone();
+    assert!(snapshot.iter().any(|c| c == "reload:meiva.host.demo"));
+    assert!(!snapshot
+        .iter()
+        .any(|c| c == "reload:meiva.host.demo.sidecar.computer-mcp"));
+    assert!(!snapshot.iter().any(|c| c == "reload:meiva.web.demo"));
+    assert_eq!(
+        snapshot.last().map(String::as_str),
+        Some("permissions-helper")
+    );
+
+    // Stop then start with failing helper: still non-fatal and ordered between host and computer-mcp.
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_STOP_PATH,
+        &[("Authorization", &auth)],
+        br#"{"drain_timeout_s":0.0}"#,
+    );
+    assert_eq!(code, 200);
+    events.lock().expect("events").clear();
+    let prior_calls = supervisor.calls().len();
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_START_PATH,
+        &[("Authorization", &auth)],
+        b"{}",
+    );
+    assert_eq!(code, 200, "{body}");
+    let start_reply: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(start_reply["ok"], true);
+    assert_eq!(
+        start_reply["degraded"],
+        json!(["permissions-helper: codesign denied"])
+    );
+    let delta: Vec<String> = events
+        .lock()
+        .expect("events")
+        .iter()
+        .skip(prior_calls)
+        .cloned()
+        .collect();
+    assert!(delta.iter().any(|c| c == "reload:meiva.host.demo"));
+    assert!(!delta
+        .iter()
+        .any(|c| c == "reload:meiva.host.demo.sidecar.computer-mcp"));
+    assert!(!delta.iter().any(|c| c == "reload:meiva.web.demo"));
+    assert_eq!(delta.last().map(String::as_str), Some("permissions-helper"));
+
+    // Stop then start with succeeding helper: no degraded entry.
+    *converger.error.lock().expect("error") = None;
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_STOP_PATH,
+        &[("Authorization", &auth)],
+        br#"{"drain_timeout_s":0.0}"#,
+    );
+    assert_eq!(code, 200);
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_START_PATH,
+        &[("Authorization", &auth)],
+        b"{}",
+    );
+    assert_eq!(code, 200, "{body}");
+    let ok_reply: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(ok_reply["ok"], true);
+    assert!(ok_reply.get("degraded").is_none());
+
+    server.shutdown();
 }
