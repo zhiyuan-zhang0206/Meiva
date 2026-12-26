@@ -20,9 +20,12 @@ __all__ = [
     "HELPER_PING_ATTEMPTS",
     "HELPER_PING_SETTLE_S",
     "Activation",
+    "HelperBuildDrift",
     "activation_plan",
+    "evaluate_build_drift",
     "helper_plist",
     "is_foreign_label_job",
+    "should_converge_helper_on_deploy",
     "socket_path_too_long",
 ]
 
@@ -37,6 +40,30 @@ HELPER_PING_SETTLE_S = 0.5
 _MAX_SOCKET_PATH_BYTES = 103
 
 
+@dataclass(frozen=True, slots=True)
+class HelperBuildDrift:
+    installed_source_hash: str | None
+    expected_source_hash: str
+
+    @property
+    def helper_outdated(self) -> bool:
+        return self.installed_source_hash != self.expected_source_hash
+
+
+def evaluate_build_drift(
+    state: Mapping[str, object] | None, expected_hash: str
+) -> HelperBuildDrift:
+    installed = state.get("source_hash") if state is not None else None
+    return HelperBuildDrift(installed if isinstance(installed, str) else None, expected_hash)
+
+
+def should_converge_helper_on_deploy(
+    *, platform: str, default_home: bool, installed: bool, has_keychain: bool
+) -> bool:
+    """Automatic starts may provision the default home only."""
+    return platform == "darwin" and (default_home or installed or has_keychain)
+
+
 # meiva:note
 # What an activation does: refuse with `refusal`, or (no refusal) bootstrap the job when
 # `bootstrap` is set and otherwise only observe the loaded one.
@@ -47,8 +74,8 @@ class Activation:
 
 
 # meiva:note
-# A loaded helper is only observed: replacing it needs an external stop and exact-home
-# unregister first, so a descendant cannot unload its parent. An unloaded one is bootstrapped.
+# The low-level installer only observes loaded jobs. Reconciliation owns the
+# separate decision to retire and replace a job after the staged build verifies.
 def activation_plan(*, loaded: bool, plist_changed: bool, rebuilt: bool) -> Activation:
     if loaded and (plist_changed or rebuilt):
         return Activation(

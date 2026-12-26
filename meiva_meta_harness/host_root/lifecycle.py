@@ -15,6 +15,7 @@ from base.api_contracts.host.root import (
     RootLifecycleRequest,
     RootStatusReply,
 )
+from base.host.env.processes import ProcessHomes
 from base.native_process.loaded_commit import read_release_record
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
@@ -308,6 +309,19 @@ def _start_units_and_bridges(
     beside.expect("host", partial(host_services_down, host, core, effects))
     started.append(core.label)
     t_beside = effects.monotonic()
+    with beside.step("permissions-helper"):
+        result = effects.converge_helper(
+            release,
+            homes=ProcessHomes(config.user_home, config.host_home, config.meiva_home),
+            agents_dir=host.agents_dir,
+            supervisor=effects.supervisor,
+            path_env=config.deploy.extra_path,
+            network=config.deploy.env,
+            run_subprocess=effects.run_subprocess,
+        )
+        if isinstance(result, str):
+            failure = RuntimeError(result)
+            raise failure
     for kind in _start_order(units)[1:]:
         unit = units[kind]
         with beside.step(kind):
@@ -449,7 +463,7 @@ def _build_activate_spec(
         host_home=str(config.host_home),
         user_home=str(config.user_home),
         uid=uid,
-        web_port=config.deploy.web_port,
+        deploy=config.deploy,
         units=made.units,
         installed=made.installed,
         settings=made.settings,
@@ -458,7 +472,6 @@ def _build_activate_spec(
         drain_timeout_s=req.drain_timeout_s,
         health_timeout_s=req.health_timeout_s,
         web_health_timeout_s=req.web_health_timeout_s,
-        keep_releases=config.deploy.keep_releases,
         force=req.force,
     )
 

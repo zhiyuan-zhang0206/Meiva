@@ -25,6 +25,12 @@ user; see the authorization model.
 `request_grants` covers Screen Recording and Accessibility, the two grants a system
 dialog can still raise for this helper.
 
-## A restart is custody, not a button
+## Build freshness and grants
 
-The helper is the ancestor of this home's host tree, so nothing inside that tree may replace it: `install_and_load` refuses a loaded helper that differs from the requested artifact ('stop and unregister ... from outside its process tree'), and the restart verb prints the custody path instead of running `launchctl kickstart -k`. A kickstart that replaces the helper under a running host tree makes every agent host exit, and the agents stay offline until the old tree is shut down and the host recovers. A grant macOS holds but the running helper has not read is fixed by the stop and start sequence the verb names (`meiva stop`, then `meiva start`).
+`meiva permissions status` reports build freshness separately from the grant
+check. A complete checklist can still show an outdated helper. Run
+`meiva permissions update-helper` to rebuild the independent LaunchAgent with
+the same certificate. A healthy, current helper stays running.
+
+`meiva permissions restart-helper` prints guidance for a grant already recorded
+by macOS that the running process has yet to pick up. It does not change jobs.

@@ -119,6 +119,7 @@ def _spec(tmp_path: Path, *, force: bool = True) -> tuple[ActivateSpec, RunningS
         web_label="meiva.web.mini",
         browser_port=8280,
         web_port=8290,
+        keep_releases=1,
         host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
     )
     spec = ActivateSpec(
@@ -128,11 +129,10 @@ def _spec(tmp_path: Path, *, force: bool = True) -> tuple[ActivateSpec, RunningS
         user_home=str(tmp_path / "user"),
         launch_agents_dir=str(agents),
         uid=501,
-        web_port=8290,
+        deploy=deploy,
         units=units_of(deploy, home=home, user_home=tmp_path / "user", agents=agents),
         installed=find_installed(agents, home, uid=501),
         settings=SettingsRead(home / "host.json", (home / "host.json").read_bytes(), DEFAULT_PORT),
-        keep_releases=1,
         force=force,
         health_timeout_s=0.5,
         web_health_timeout_s=0.5,
@@ -451,3 +451,37 @@ def test_missing_quiesce_endpoint_aborts_activation(
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert supervisor.hosts() != [] and doc["host_state"] == "asked to stop"
     assert res.message.endswith("run `meiva stop`, then `meiva start`")
+
+
+def test_helper_failure_after_host_health_preserves_activation(tmp_path: Path) -> None:
+    layout = _activate_env(tmp_path)
+    spec, supervisor = _spec(tmp_path)
+    observed: list[tuple[Path, Path, list[str], bool]] = []
+
+    def fail(release: Path, **_kwargs: object) -> str:
+        observed.append(
+            (
+                release,
+                layout.current_link.resolve(),
+                _reloaded_labels(supervisor),
+                any(f":{DEFAULT_PORT}/" in url for url in supervisor.probed),
+            )
+        )
+        return "cannot launch helper"
+
+    result = run_transient_update(
+        spec,
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _: None,
+        supervisor=supervisor,
+        run_subprocess=supervisor.run,
+        probe_health=supervisor.health,
+        probe_url=supervisor.page,
+        converge_helper=fail,
+    )
+    release = (layout.releases_dir / "rel-new").resolve()
+    assert observed == [(release, release, [spec.deploy.host_label], True)]
+    assert result.status == "active" and layout.current_link.resolve() == release
+    assert result.degraded == ("permissions-helper: cannot launch helper",)
+    assert spec.deploy.web_label in _reloaded_labels(supervisor)

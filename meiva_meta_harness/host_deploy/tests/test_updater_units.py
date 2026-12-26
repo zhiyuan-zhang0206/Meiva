@@ -99,7 +99,7 @@ def _activate(
         user_home=str(user_home),
         launch_agents_dir=str(agents),
         uid=501,
-        web_port=8290,
+        deploy=deploy,
         units=units_of(deploy, home=home, user_home=user_home, agents=agents),
         installed=find_installed(agents, home, uid=501),
         settings=SettingsRead(home / "host.json", (home / "host.json").read_bytes(), DEFAULT_PORT),

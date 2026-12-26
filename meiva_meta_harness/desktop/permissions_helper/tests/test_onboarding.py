@@ -4,6 +4,7 @@ import json
 import signal
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from base.clock.tests.fakes import clock_at
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.desktop.permissions_helper import onboarding
+from meiva_meta_harness.desktop.permissions_helper import lifecycle, onboarding
 from meiva_meta_harness.host.permissions_helper.client import (
     PermissionsHelperError,
     PingResult,
@@ -259,3 +260,29 @@ def test_trigger_timeout_signals_the_named_child(tmp_path: Path) -> None:
     )
     assert verdict == "unresolved (timed out)"
     assert signalled == [(f"meiva-permissions-{RUN}-{item.id}", signal.SIGKILL)]
+
+
+def test_check_compares_installed_build_to_injected_sources_without_updating(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "main.swift"
+    _ = source.write_text("original")
+    sources = lifecycle.HelperSources(source=source)
+    installed = lifecycle.source_content_hash(sources)
+    app_dir = tmp_path / "helper"
+    app_dir.mkdir()
+    record = app_dir / "build-state.json"
+    original = json.dumps({"source_hash": installed, "dr": "test", "signed_at": NOW.isoformat()})
+    _ = record.write_text(original)
+    seat = replace(host(tmp_path), app_dir=app_dir, sources=sources)
+
+    current = onboarding.check(host=seat, now=NOW, run_id=RUN)
+    assert current.installed_source_hash == current.expected_source_hash == installed
+    assert not current.helper_outdated
+
+    _ = source.write_text("changed")
+    changed = onboarding.check(host=seat, now=NOW, run_id="changed")
+    assert changed.complete and changed.helper_outdated
+    assert changed.installed_source_hash == installed
+    assert changed.expected_source_hash == lifecycle.source_content_hash(sources) != installed
+    assert record.read_text() == original

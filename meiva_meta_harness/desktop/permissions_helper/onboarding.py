@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TextIO
@@ -9,8 +9,10 @@ from typing import TextIO
 from base.clock import Clock, Timers
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
+from base.paths import permissions_helper_app_dir
+from meiva_meta_harness.desktop.permissions_helper import activation_plan, lifecycle
 from meiva_meta_harness.host.permissions_helper.client import HelperFactory
-from meiva_meta_harness.host.permissions_helper.grants import gate, probe, triggers
+from meiva_meta_harness.host.permissions_helper.grants import checklist, gate, probe, triggers
 from meiva_meta_harness.host.permissions_helper.grants.catalog import PermissionItem
 from meiva_meta_harness.host.permissions_helper.grants.gate import GateReport, GateState
 from meiva_meta_harness.host.permissions_helper.grants.probe import (
@@ -36,6 +38,8 @@ class GateHost:
     record_path: Path
     timers: Timers
     python: str
+    app_dir: Path | None = None
+    sources: lifecycle.HelperSources = field(default_factory=lifecycle.HelperSources)
 
 
 # meiva:note
@@ -63,6 +67,7 @@ def gate_host(
         record_path=gate.record_path(home),
         timers=timers,
         python=python,
+        app_dir=permissions_helper_app_dir(home=home),
     )
 
 
@@ -83,6 +88,17 @@ def check(*, host: GateHost, now: datetime, run_id: str) -> GateReport:
         python=host.python,
     )
     report = gate.evaluate(result, deferred=deferred, now=now)
+    if host.app_dir is not None:
+        drift = activation_plan.evaluate_build_drift(
+            lifecycle.installed_build_state(host.app_dir),
+            lifecycle.source_content_hash(host.sources),
+        )
+        report = replace(
+            report,
+            helper_outdated=drift.helper_outdated,
+            installed_source_hash=drift.installed_source_hash,
+            expected_source_hash=drift.expected_source_hash,
+        )
     gate.remember(report, deferred=deferred, path=host.record_path)
     return report
 
@@ -185,9 +201,4 @@ def defer(*, host: GateHost, now: datetime) -> None:
 
 # meiva:link meiva_meta_harness/desktop/permissions_helper/docs/onboarding.md
 def restart_helper() -> str:
-    return (
-        "The permissions helper re-reads a grant only at process start, and it is the"
-        " ancestor of this home's root -- replacing it from inside the tree takes the"
-        " agent plane down with it. Retire and recreate it under custody instead:"
-        " `meiva stop`, then `meiva start` (each with its explicit choices; see their `--help`). Never `launchctl kickstart -k`."
-    )
+    return checklist.RESTART_NOTE

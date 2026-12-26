@@ -15,11 +15,13 @@ from base.clock.ids import new_uuid
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
-from base.host.boundary.json_values import is_object_list
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.paths import permissions_helper_app_dir
 from meiva_meta_harness.cli.commands import permissions as cmd
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
+from meiva_meta_harness.desktop.permissions_helper import lifecycle
 from meiva_meta_harness.desktop.permissions_helper.onboarding import GateHost
 from meiva_meta_harness.desktop.permissions_helper.tests.scripted_helper import serve
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
@@ -189,3 +191,50 @@ def test_defer_records_the_instant_of_the_invocation_clock(
     assert stored is not None
     assert stored.state is gate.GateState.DEFERRED
     assert stored.checked_at == runtime.clock.now()
+
+
+def test_complete_status_still_reports_an_outdated_build(
+    command_runtime: CommandRuntime, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    helper = FakeHelper()
+    runtime = replace(
+        command_runtime,
+        home=tmp_path / "meiva-home",
+        helper=serve(cast("PermissionsHelperClient", helper)),
+    )
+    app_dir = permissions_helper_app_dir(home=runtime.home)
+    app_dir.mkdir(parents=True)
+    installed = "a" * 64
+    expected = lifecycle.source_content_hash()
+    _ = (app_dir / "build-state.json").write_text(
+        json.dumps({"source_hash": installed, "dr": "test", "signed_at": NOW.isoformat()})
+    )
+    assert cmd.run(_args(runtime=runtime)) == 0
+    text = capsys.readouterr().out
+    assert "outdated" in text
+    assert installed[:12] in text and expected[:12] in text
+    assert "meiva permissions update-helper" in text and "meiva start" in text
+
+    assert cmd.run(_args(runtime=runtime, json=True)) == 0
+    payload = object_of(json.loads, capsys.readouterr().out)
+    assert is_object_dict(payload)
+    assert payload["state"] == "complete"
+    assert payload["helper_outdated"] is True
+    assert payload["installed_source_hash"] == installed
+    assert payload["expected_source_hash"] == expected
+    assert helper.requests == 0
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_update_helper_forwards_runtime_and_exit_code(
+    command_runtime: CommandRuntime, as_json: bool
+) -> None:
+    calls: list[tuple[Path, Path, bool, bool]] = []
+
+    def update(*, home: Path, host_home: Path, allow_provision: bool, as_json: bool) -> int:
+        calls.append((home, host_home, allow_provision, as_json))
+        return 7
+
+    args = _args(permissions_cmd="update-helper", runtime=command_runtime, json=as_json)
+    assert cmd.run(args, update=update) == 7
+    assert calls == [(command_runtime.home, command_runtime.host_home, True, as_json)]

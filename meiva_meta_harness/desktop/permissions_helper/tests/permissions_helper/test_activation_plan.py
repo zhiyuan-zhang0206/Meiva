@@ -68,3 +68,30 @@ def test_only_another_label_on_our_socket_is_foreign(
 @pytest.mark.parametrize(("length", "too_long"), [(103, False), (104, True), (200, True)])
 def test_a_socket_path_must_fit_sun_path(length: int, too_long: bool) -> None:
     assert plan.socket_path_too_long(b"x" * length) is too_long
+
+
+@pytest.mark.parametrize(
+    ("platform", "default", "installed", "keychain", "eligible"),
+    [
+        ("linux", True, True, True, False),
+        ("darwin", True, False, False, True),
+        ("darwin", False, False, False, False),
+        ("darwin", False, True, False, True),
+        ("darwin", False, False, True, True),
+    ],
+)
+def test_automatic_provisioning_is_limited_to_the_standard_home(
+    platform: str, default: bool, installed: bool, keychain: bool, eligible: bool
+) -> None:
+    assert (
+        plan.should_converge_helper_on_deploy(
+            platform=platform, default_home=default, installed=installed, has_keychain=keychain
+        )
+        is eligible
+    )
+
+
+def test_missing_record_exposes_unknown_installed_hash() -> None:
+    drift = plan.evaluate_build_drift(None, "expected")
+    assert drift.helper_outdated and drift.installed_source_hash is None
+    assert drift.expected_source_hash == "expected"

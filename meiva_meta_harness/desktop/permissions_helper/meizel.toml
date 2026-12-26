@@ -1,7 +1,9 @@
-exports = ["launchd_job.py", "lifecycle.py", "onboarding.py", "signing_identity.py", "tests"]
+exports = ["__init__.py", "launchd_job.py", "lifecycle.py", "onboarding.py", "signing_identity.py", "tests"]
 
 [uses]
-"__init__.py" = ["lifecycle.py"]
+"__init__.py" = ["launchd_job.py", "lifecycle.py"]
+"__main__.py" = ["__init__.py"]
+"onboarding.py" = ["activation_plan.py", "lifecycle.py"]
 "lifecycle.py" = ["activation_plan.py", "build_state.py", "hardened_runtime.py", "launchd_job.py", "signing_identity.py"]
 "signing_identity.py" = ["hardened_runtime.py"]
 "tests" = ["__init__.py", "activation_plan.py", "launchd_job.py", "lifecycle.py", "onboarding.py", "signing_identity.py"]
@@ -11,4 +13,6 @@ exports = ["launchd_job.py", "lifecycle.py", "onboarding.py", "signing_identity.
 "hardened_runtime.py" = "strict"
 
 [roots]
+"__init__.py" = { kinds = ["clock", "environ", "home", "platform", "random"], why = "The guarded helper command binds the native toolchain, login session, clock and signing randomness for CLI and deployment." }
+"__main__.py" = { kinds = ["argv"], why = "The target release parses the homes and provisioning policy passed by the deployer." }
 "signing_identity.py" = { kinds = ["random"], why = "names the operating system's generator as the type of the keychain password's source (SigningRandom); the entry that provisions the identity builds the generator and hands it down" }

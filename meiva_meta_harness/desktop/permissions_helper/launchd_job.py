@@ -14,15 +14,18 @@ only once that retirement is complete.
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 import psutil
 
+from base.clock import Timers
 from base.host.boundary.fields import optional_str_field
 from base.host.system.hostport import Host
 from base.host.system.launchd import LAUNCHD_PLIST_MODE
@@ -122,13 +125,25 @@ def repair_job_plist_mode(path: Path, *, uid: int) -> str | None:
 
 def helper_job_loaded(home: Path, *, facts: LaunchdFacts, run: BoundedRunner) -> bool:
     """Whether launchd holds this home's helper job; an unknown answer raises."""
+    return inspect_helper_job(home, facts=facts, run=run) is not None
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedHelper:
+    pid: int | None
+
+
+def inspect_helper_job(
+    home: Path, *, facts: LaunchdFacts, run: BoundedRunner
+) -> LoadedHelper | None:
     target = f"{facts.domain}/{helper_job_label(home)}"
     result = run(["launchctl", "print", target], timeout=_READ_TIMEOUT_S, capture_output=True)
     if result.returncode == 113 and b"Could not find service" in result.stderr:
-        return False
+        return None
     if result.returncode:
         raise RuntimeError(f"cannot inspect helper job {target}: {result.stderr!r}")
-    return True
+    match = re.search(rb"^\s*pid\s*=\s*([1-9]\d*)\s*$", result.stdout, re.MULTILINE)
+    return LoadedHelper(int(match[1]) if match else None)
 
 
 def require_retired_helper(
@@ -136,8 +151,7 @@ def require_retired_helper(
 ) -> None:
     """Refuse replacing this home's installed helper executable while it may still run.
 
-    The helper is the ancestor of this home's host tree, so its artifact is
-    replaced only after retirement: launchd holds no job under this home's label,
+    The installed artifact is replaced only after retirement: launchd holds no job under this home's label,
     the job's plist is gone, and no live process runs ``executable``. An unknown
     launchd answer raises from ``helper_job_loaded``; it never reads as absence.
     """
@@ -169,3 +183,41 @@ def executable_pids(executable: Path) -> list[int]:
         for process in psutil.process_iter(["exe"])
         if (exe := optional_str_field(process.info, "exe")) and Path(exe).resolve() == target
     )
+
+
+# launchd normally reaps its child on bootout. Allow one second for that exit before
+# asking only a remaining, exact helper image to terminate, and four more to drain.
+_TERMINATE_AFTER_S = 1.0
+_EXIT_TIMEOUT_S = 5.0
+_EXIT_POLL_S = 0.1
+
+
+def _terminate_helper(pid: int, executable: Path, app_dir: Path) -> None:
+    # Recheck the path on a PID-reuse-aware handle. Never follow a bundle symlink
+    # to another executable, even if the scan found a process via that symlink.
+    expected = app_dir.parent.resolve() / executable.relative_to(app_dir.parent)
+    with suppress(psutil.NoSuchProcess):
+        process = psutil.Process(pid)
+        if executable.resolve() == expected and Path(process.exe()).resolve() == expected:
+            process.terminate()
+
+
+def wait_for_helper_exit(
+    executable: Path,
+    *,
+    app_dir: Path,
+    timers: Timers,
+    job: LoadedHelper | None,
+    pids_for: Callable[[Path], list[int]] = executable_pids,
+    terminate: Callable[[int, Path, Path], None] = _terminate_helper,
+) -> None:
+    started = timers.monotonic()
+    pid = job.pid if job else None
+    while pids := pids_for(executable):
+        elapsed = timers.monotonic() - started
+        if elapsed >= _EXIT_TIMEOUT_S:
+            raise RuntimeError(f"helper still running at {executable}: {pids}")
+        if elapsed >= _TERMINATE_AFTER_S and pid is not None and pid in pids:
+            terminate(pid, executable, app_dir)
+            pid = None
+        timers.sleep(_EXIT_POLL_S)

@@ -18,7 +18,7 @@ def add_permissions_parser(sub: argparse._SubParsersAction[argparse.ArgumentPars
 
     status_p = permissions_sub.add_parser(
         "status",
-        help="read the real grant matrix and print the checklist (exit 0 = complete)",
+        help="check grants and helper build freshness (exit 0 = complete or not applicable)",
     )
     status_p.add_argument("--json", action="store_true", help="machine-readable payload")
     status_p.set_defaults(func=_h_permissions)
@@ -39,11 +39,15 @@ def add_permissions_parser(sub: argparse._SubParsersAction[argparse.ArgumentPars
     )
     defer_p.set_defaults(func=_h_permissions)
 
+    update_p = permissions_sub.add_parser(
+        "update-helper",
+        help="install or update the macOS permissions helper, leaving a current build running",
+    )
+    _ = update_p.add_argument("--json", action="store_true", help="machine-readable result")
+    update_p.set_defaults(func=_h_permissions)
+
     restart_p = permissions_sub.add_parser(
         "restart-helper",
-        help=(
-            "print how to recreate the helper so a freshly granted screen/accessibility"
-            " sticks; it runs no process control of its own"
-        ),
+        help="print restart guidance for new grants. For an outdated build, use update-helper",
     )
     restart_p.set_defaults(func=_h_permissions)

@@ -85,7 +85,9 @@ from .launchd import (
 )
 from .meiva_entry import write_release_entry
 from .node_deploy import (
+    ConvergeHelper,
     HttpPost,
+    converge_permissions_helper,
     default_http_post,
     read_local_token,
     render_host_units,
@@ -124,6 +126,7 @@ __all__ = [
     "ActivateSpec",
     "BesideCore",
     "Clock",
+    "ConvergeHelper",
     "DeployResult",
     "DeploymentMode",
     "DiskFreeLookup",
@@ -153,6 +156,7 @@ __all__ = [
     "atomic_symlink",
     "build_cross_step_downtime",
     "clear_last_stop",
+    "converge_permissions_helper",
     "default_disk_free_bytes",
     "default_health_probe",
     "default_http_post",

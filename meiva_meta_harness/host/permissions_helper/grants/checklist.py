@@ -5,7 +5,6 @@ from typing import TypedDict
 
 from meiva_meta_harness.host.permissions_helper.grants.catalog import (
     Grant,
-    PermissionItem,
     RequestMode,
     settings_url,
 )
@@ -58,6 +57,9 @@ class ChecklistPayload(TypedDict):
     checked_at: str
     diagnostic: str
     helper_reachable: bool
+    helper_outdated: bool
+    installed_source_hash: str | None
+    expected_source_hash: str | None
     required_total: int
     required_missing: int
     items: list[ChecklistItemPayload]
@@ -97,14 +99,11 @@ class ChecklistRow:
         )
 
 
-def _restart_note(item: PermissionItem) -> str:
-    if not item.helper_restart:
-        return ""
-    return (
-        "macOS re-reads this grant only at process start. Recreate the helper under"
-        " custody -- `meiva stop` with its explicit choices (see `meiva stop --help`), then `meiva start` with this unit's explicit service selection (see `meiva start --help`); never `launchctl kickstart -k`,"
-        " which replaces it under the running root and takes every agent down."
-    )
+RESTART_NOTE = (
+    "If the helper build is outdated, run"
+    " `meiva permissions update-helper`. A healthy current build stays running. If a new grant still requires a restart,"
+    " save your work, log out of macOS and log back in, then run `meiva permissions status`."
+)
 
 
 def rows(report: GateReport) -> tuple[ChecklistRow, ...]:
@@ -123,7 +122,7 @@ def rows(report: GateReport) -> tuple[ChecklistRow, ...]:
             why=status.item.why,
             jump=settings_url(status.item),
             verify=status.item.verify,
-            restart=_restart_note(status.item),
+            restart=RESTART_NOTE if status.item.helper_restart else "",
             required=status.item.required,
             blocking=status.blocks,
             detail=status.detail,
@@ -171,6 +170,13 @@ def _recheck_lines() -> list[str]:
 
 def render_text(report: GateReport) -> str:
     lines = [headline(report), f"checked at {report.checked_at.isoformat(timespec='seconds')}"]
+    if report.helper_outdated:
+        installed = (report.installed_source_hash or "unknown")[:12]
+        expected = (report.expected_source_hash or "unknown")[:12]
+        lines.append(
+            f"Permissions helper outdated (installed {installed}, expected {expected})."
+            " Run `meiva permissions update-helper` or `meiva start` to update with the same signing certificate."
+        )
     if report.diagnostic:
         lines.append(report.diagnostic)
     checked = rows(report)
@@ -192,6 +198,9 @@ def payload(report: GateReport) -> ChecklistPayload:
         checked_at=report.checked_at.isoformat(),
         diagnostic=report.diagnostic,
         helper_reachable=report.helper_reachable,
+        helper_outdated=report.helper_outdated,
+        installed_source_hash=report.installed_source_hash,
+        expected_source_hash=report.expected_source_hash,
         required_total=sum(1 for row in checked if row.required),
         required_missing=sum(1 for row in checked if row.blocking),
         items=[row.to_payload() for row in checked],
