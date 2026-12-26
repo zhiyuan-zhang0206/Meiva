@@ -7,6 +7,9 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID
 
+from base.api_contracts.host.desktop_mcp import with_host_property
+from base.host.boundary.json_values import is_object_dict
+
 from . import ax_act, ax_tools
 from . import ocr as ocr_mod
 from .ax_ids import AxSession
@@ -450,8 +453,18 @@ def execute_tool(
     )
 
 
+def _with_host_schema(declaration: dict[str, object]) -> dict[str, object]:
+    raw_schema = declaration.get("input_schema")
+    schema = (
+        with_host_property(raw_schema)
+        if is_object_dict(raw_schema)
+        else with_host_property({"type": "object"})
+    )
+    return {**declaration, "input_schema": schema}
+
+
 # MCP tool declarations (list_tools shape: name / description / input_schema).
-TOOLS: list[dict[str, object]] = [
+_BASE_TOOLS: list[dict[str, object]] = [
     {
         "name": "acquire_control",
         "description": (
@@ -785,3 +798,5 @@ TOOLS: list[dict[str, object]] = [
     *ax_tools.TOOL_DECLARATIONS,
     *ax_act.TOOL_DECLARATIONS,
 ]
+
+TOOLS: list[dict[str, object]] = [_with_host_schema(declaration) for declaration in _BASE_TOOLS]

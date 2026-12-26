@@ -98,6 +98,7 @@ def emit_computer_action(
     *,
     helper: DesktopHelper | None = None,
     app_name: str | None = None,
+    source_host: str | None = None,
 ) -> None:
     if agent_id is None:
         return
@@ -105,21 +106,24 @@ def emit_computer_action(
     if app is None and helper is not None:
         with suppress(PermissionsHelperError, OSError):
             app = helper.frontmost_app()["app"] or None
+    attributes: dict[str, object] = {
+        "action": tool,
+        "app": app,
+        "outcome": outcome,
+        "error": error,
+        "coords": audit_coords(tool, args, result),
+        "path": result.get("path") if tool == "snapshot" and result else None,
+        "task_id": args.get("task_id"),
+    }
+    if source_host is not None:
+        attributes["source_host"] = source_host
     try:
         telemetry.emit(
             "audit",
             "computer_action",
             agent_id=agent_id,
             source=f"agent:{agent_id}",
-            attributes={
-                "action": tool,
-                "app": app,
-                "outcome": outcome,
-                "error": error,
-                "coords": audit_coords(tool, args, result),
-                "path": result.get("path") if tool == "snapshot" and result else None,
-                "task_id": args.get("task_id"),
-            },
+            attributes=attributes,
         )
     except Exception as exc:
         logger.warning("[computer-mcp] non-blocking telemetry emit failed: {}", exc)

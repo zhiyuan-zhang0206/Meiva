@@ -9,14 +9,22 @@ import argparse
 import asyncio
 import os
 import re
+import shutil
+import tempfile
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
 from mcp import ClientSession, types
 
+from base.api_contracts.host.desktop_mcp import (
+    DesktopFilePayload,
+    DesktopForwardRequest,
+    with_host_property,
+)
 from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
@@ -27,7 +35,12 @@ from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent
+from base.paths import (
+    chrome_mcp_socket,
+    desktop_peer_socket,
+    ensure_mcp_socket_parent,
+    logs_path,
+)
 from base.paths.home import user_home
 from base.telemetry.process_logging import init_gateway_process
 from meiva_meta_harness.desktop.browser import page_lifecycle
@@ -66,6 +79,16 @@ from meiva_meta_harness.desktop.browser.tab_groups.page_store import (
 )
 from meiva_meta_harness.desktop.browser.wire_server import serve_line
 from meiva_meta_harness.desktop.mcp_socket_bridge import CONNECT_TIMEOUT_S
+from meiva_meta_harness.desktop.peer_forward import (
+    DesktopPeerForwarder,
+    UnixDesktopPeerForwarder,
+    finish_chrome_screenshot_result,
+    finish_chrome_upload_result,
+    prepare_chrome_screenshot_capture,
+    prepare_chrome_upload,
+    rewrite_text_blocks,
+    split_host_arg,
+)
 from meiva_meta_harness.desktop.sidecar_launch import (
     SidecarLaunch,
     add_launch_arguments,
@@ -144,6 +167,109 @@ def _renew_requires_agent_result() -> types.CallToolResult:
     )
 
 
+_SAVED_SCREENSHOT_RE = re.compile(r"^Saved screenshot to (.+)\.$", re.MULTILINE)
+_SAFE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
+
+
+def _with_host_schema(tool: dict[str, object]) -> dict[str, object]:
+    raw_schema = tool.get("inputSchema")
+    schema = (
+        with_host_property(raw_schema)
+        if is_object_dict(raw_schema)
+        else with_host_property({"type": "object"})
+    )
+    return {**tool, "inputSchema": schema}
+
+
+def _shot_stamp(pages: PageRegistry) -> str:
+    return datetime.fromtimestamp(pages.now(), tz=UTC).strftime("%Y%m%dT%H%M%S%f")
+
+
+def _unique_shot_path(directory: Path, prefix: str, suffix: str, *, stamp: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    index = 1
+    while True:
+        candidate = directory / f"{prefix}-{stamp}-{index}{suffix}"
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def _persistent_screenshots_dir(home: Path) -> Path:
+    return logs_path(home) / "browser" / "screenshots"
+
+
+def _can_write_screenshot_path(desired: Path) -> bool:
+    if desired.exists() and (desired.is_dir() or not os.access(desired, os.W_OK)):
+        return False
+    try:
+        desired.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    return desired.parent.is_dir() and os.access(desired.parent, os.W_OK | os.X_OK)
+
+
+def _resolve_peer_screenshot_dest(
+    *,
+    home: Path,
+    target_home: Path | None,
+    capture_target_path: str | None,
+    capture_file_ext: str | None,
+    stamp: str,
+) -> Path:
+    ext = (
+        capture_file_ext
+        if capture_file_ext is not None and _SAFE_EXT_RE.fullmatch(capture_file_ext) is not None
+        else ".png"
+    )
+    desired: Path | None = None
+    if capture_target_path is not None:
+        if capture_target_path.startswith("~/") and target_home is not None:
+            desired = target_home / capture_target_path[2:]
+        elif capture_target_path.startswith("/"):
+            desired = Path(capture_target_path)
+    if desired is not None:
+        if not desired.suffix:
+            desired = desired.with_suffix(ext)
+        if _can_write_screenshot_path(desired):
+            return desired
+    return _unique_shot_path(_persistent_screenshots_dir(home), "screenshot", ext, stamp=stamp)
+
+
+def _stage_auto_screenshot(
+    result: types.CallToolResult, *, home: Path, stamp: str
+) -> types.CallToolResult:
+    """Persist chrome-devtools-mcp's >=2 MB temp screenshot under `<home>/logs/browser/screenshots`."""
+    if result.is_error:
+        return result
+    dumped = result.model_dump(mode="json", by_alias=True)
+    text = text_of(result)
+    match = _SAVED_SCREENSHOT_RE.search(text)
+    if match is None:
+        return result
+    raw_path = match.group(1)
+    candidate = Path(raw_path)
+    try:
+        resolved = candidate.resolve(strict=True)
+        resolved_tmp = Path(tempfile.gettempdir()).resolve(strict=True)
+    except OSError:
+        return result
+    parent = resolved.parent
+    if parent.parent != resolved_tmp or not parent.name.startswith("chrome-devtools-mcp-"):
+        return result
+    shots_dir = _persistent_screenshots_dir(home)
+    saved = _unique_shot_path(shots_dir, "screenshot", resolved.suffix or ".png", stamp=stamp)
+    _ = shutil.move(str(resolved), str(saved))
+    saved.chmod(0o600)
+    with suppress(OSError):
+        parent.rmdir()
+    rewritten = rewrite_text_blocks(
+        dumped,
+        lambda body: body.replace(raw_path, str(saved)).replace(str(resolved), str(saved)),
+    )
+    return types.CallToolResult.model_validate(rewritten)
+
+
 # meiva:note
 # Owns the single upstream session, the serial lock, and the cached tool list.
 class ChromeMcpDaemon:
@@ -153,11 +279,20 @@ class ChromeMcpDaemon:
         pages: PageRegistry,
         tab_groups: AgentTabGroups,
         guard: UpstreamGuard,
+        *,
+        home: Path | None = None,
+        user_home_dir: Path | None = None,
+        local_host: str | None = None,
+        forwarder: DesktopPeerForwarder | None = None,
     ) -> None:
         self._upstream = upstream
         self.pages = pages
         self.tab_groups = tab_groups
         self.guard = guard
+        self._home = home
+        self._user_home_dir = user_home_dir
+        self._local_host = local_host
+        self._forwarder = forwarder
         self._lock = asyncio.Lock()
         self._tools: dict[str, types.Tool] | None = None
         # meiva:note
@@ -182,10 +317,11 @@ class ChromeMcpDaemon:
         # Daemon-owned tool appended after adapting the upstream tool schema:
         # `chrome-devtools-mcp` has no TTL concept, so `renew_page` is
         # implemented entirely on this side (see `page_lifecycle`).
-        return [
+        catalog = [
             public_page_schema(tool).model_dump(mode="json", by_alias=True)
             for tool in shared_catalog(list(tools.values()))
         ] + [renew_page_tool_dump()]
+        return [_with_host_schema(entry) for entry in catalog]
 
     async def _tool_catalog(self) -> dict[str, types.Tool]:
         if self._tools is None:
@@ -208,28 +344,139 @@ class ChromeMcpDaemon:
         if unknown := sorted(args.keys() - properties.keys()):
             raise ValueError(f"browser tool {name!r} got unknown argument(s): {', '.join(unknown)}")
 
+    async def _forward_remote(
+        self,
+        target_host: str,
+        name: str,
+        args: dict[str, object],
+        *,
+        agent_id: UUID | None,
+    ) -> types.CallToolResult:
+        require_allowed(name, args)
+        if self._forwarder is None:
+            raise RuntimeError("fleet peer forwarding is unavailable on this host")
+        send_args = dict(args)
+        upload_file: DesktopFilePayload | None = None
+        local_upload_path: str | None = None
+        capture_ext: str | None = None
+        capture_target_path: str | None = None
+        requested_shot_path: Path | None = None
+        if name == "upload_file":
+            send_args, upload_file, local_upload_path = prepare_chrome_upload(send_args)
+        elif name == "take_screenshot":
+            send_args, capture_ext, capture_target_path, requested_shot_path = (
+                prepare_chrome_screenshot_capture(send_args, caller_home=self._user_home_dir)
+            )
+        reply = await self._forwarder.forward(
+            DesktopForwardRequest(
+                target_host=target_host,
+                service="chrome",
+                tool=name,
+                args=send_args,
+                agent_id=agent_id,
+                upload_file=upload_file,
+                capture_file_ext=capture_ext,
+                capture_target_path=capture_target_path,
+            )
+        )
+        result_dict = dict(reply.result or {})
+        if name == "upload_file" and upload_file is not None and local_upload_path is not None:
+            result_dict = finish_chrome_upload_result(
+                result_dict, upload_name=upload_file.name, local_path=local_upload_path
+            )
+        elif name == "take_screenshot":
+            fallback_path: Path | None = None
+            if requested_shot_path is None and self._home is not None:
+                fallback_path = _unique_shot_path(
+                    _persistent_screenshots_dir(self._home),
+                    "screenshot",
+                    ".png",
+                    stamp=_shot_stamp(self.pages),
+                )
+            result_dict = finish_chrome_screenshot_result(
+                result_dict,
+                reply.artifact_file,
+                requested_path=requested_shot_path,
+                remote_path=reply.artifact_remote_path,
+                fallback_path=fallback_path,
+            )
+        return types.CallToolResult.model_validate(result_dict)
+
     # meiva:note
     # Forward one call under the serial lock, pinned to `current_page`.
     async def call_tool(
         self, name: str, args: dict[str, object], current_page: int | None
     ) -> tuple[types.CallToolResult, int | None]:
-        await self._require_published_arguments(name, args)
+        target_host, clean_args = split_host_arg(args, local_host=self._local_host)
+        if target_host is not None:
+            return (
+                await self._forward_remote(target_host, name, clean_args, agent_id=None),
+                current_page,
+            )
+        await self._require_published_arguments(name, clean_args)
         if name == RENEW_PAGE_TOOL:
             return _renew_requires_agent_result(), current_page
         async with self._lock:
-            return await self._affinity_call(name, args, current_page)
+            return await self._affinity_call(name, clean_args, current_page)
 
     # meiva:note
     # Forward one call pinned to the agent's page (per-agent affinity).
     async def call_tool_for_agent(
         self, name: str, args: dict[str, object], agent_id: UUID
     ) -> types.CallToolResult:
-        await self._require_published_arguments(name, args)
+        target_host, clean_args = split_host_arg(args, local_host=self._local_host)
+        if target_host is not None:
+            return await self._forward_remote(target_host, name, clean_args, agent_id=agent_id)
+        await self._require_published_arguments(name, clean_args)
         if name == RENEW_PAGE_TOOL:
-            return await renew_agent_page(self, agent_id, args)
+            return await renew_agent_page(self, agent_id, clean_args)
         async with self._lock:
             page = await page_lifecycle.restored_page(self, agent_id)
-            return await self._remember_call(name, args, page, agent_id)
+            return await self._remember_call(name, clean_args, page, agent_id)
+
+    async def call_tool_from_peer(
+        self,
+        name: str,
+        args: dict[str, object],
+        agent_id: UUID | None,
+        source_host: str,
+        *,
+        capture_target_path: str | None = None,
+        capture_file_ext: str | None = None,
+    ) -> types.CallToolResult:
+        if "host" in args:
+            raise ValueError("nested 'host' forwarding is forbidden on a remote call")
+        logger.info(
+            "[browser-mcp] remote call {} from {} (agent={})",
+            name,
+            source_host,
+            agent_id,
+        )
+        effective_args = dict(args)
+        if (
+            name == "take_screenshot"
+            and (capture_target_path is not None or capture_file_ext is not None)
+            and self._home is not None
+        ):
+            dest = _resolve_peer_screenshot_dest(
+                home=self._home,
+                target_home=self._user_home_dir,
+                capture_target_path=capture_target_path,
+                capture_file_ext=capture_file_ext,
+                stamp=_shot_stamp(self.pages),
+            )
+            effective_args["filePath"] = str(dest)
+        if agent_id is not None:
+            result = await self.call_tool_for_agent(name, effective_args, agent_id)
+        else:
+            result, _ = await self.call_tool(name, effective_args, None)
+        if (
+            name == "take_screenshot"
+            and "filePath" not in effective_args
+            and self._home is not None
+        ):
+            return _stage_auto_screenshot(result, home=self._home, stamp=_shot_stamp(self.pages))
+        return result
 
     async def _remember_call(
         self, name: str, args: dict[str, object], page: int | None, agent_id: UUID
@@ -448,6 +695,9 @@ async def serve_daemon_loop(
     default_ttl_seconds: float,
     open_upstream: Callable[[], Awaitable[tuple[ClientSession, AsyncExitStack | None]]],
     socket_path: Path | None = None,
+    user_home_dir: Path | None = None,
+    local_host: str | None = None,
+    forwarder: DesktopPeerForwarder | None = None,
 ) -> None:
     daemon_ref: list[ChromeMcpDaemon | None] = [None]
     clients: set[asyncio.Task[None]] = set()
@@ -475,7 +725,16 @@ async def serve_daemon_loop(
                 report_daemon_exit(DeathReason.STOPPED)
                 return
             guard = UpstreamGuard(session, clock.timers)
-            daemon = ChromeMcpDaemon(session, pages, tab_groups, guard)
+            daemon = ChromeMcpDaemon(
+                session,
+                pages,
+                tab_groups,
+                guard,
+                home=home,
+                user_home_dir=user_home_dir,
+                local_host=local_host,
+                forwarder=forwarder,
+            )
             daemon_ref[0] = daemon
             await _serve_generation(daemon, stop, cdp_port=browser_cdp_port, timers=clock)
             report_daemon_exit(guard.reason or DeathReason.STOPPED)
@@ -501,6 +760,9 @@ async def run(
     clock: Clock,
     default_ttl_seconds: float = page_lifecycle.DEFAULT_PAGE_TTL_SECONDS,
     socket_path: Path | None = None,
+    user_home_dir: Path | None = None,
+    local_host: str | None = None,
+    forwarder: DesktopPeerForwarder | None = None,
 ) -> None:
     browser_url = f"http://127.0.0.1:{browser_cdp_port}"
     async with shutdown_event() as stop:
@@ -517,6 +779,9 @@ async def run(
                 explicit_pages=True,
             ),
             socket_path=socket_path,
+            user_home_dir=user_home_dir,
+            local_host=local_host,
+            forwarder=forwarder,
         )
 
 
@@ -657,6 +922,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             connect_timeout_reader=lambda: CONNECT_TIMEOUT_S,
             clock=wiring.clock,
             socket_path=args.socket,
+            user_home_dir=user_home(),
+            local_host=wiring.launch.name,
+            forwarder=UnixDesktopPeerForwarder(desktop_peer_socket(wiring.process_home)),
         )
     )
 

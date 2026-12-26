@@ -153,3 +153,31 @@ connection setup fails, when its writer was closed before the first write,
 or when the daemon explicitly rejects it before forwarding. A failure
 after write starts leaves the outcome unknown and surfaces to the caller.
 No desktop sidecar presents a credential to the host.
+
+## Cross-machine forwarding (`host` parameter)
+
+Both `browser-mcp` and `computer-mcp` advertise an optional `host` string
+argument on every tool (`base.api_contracts.host.desktop_mcp`). Omitting
+`host`, or passing the local unit's `--machine-name`, strips `host` and
+executes locally with zero extra hops. Passing a remote machine name forwards
+the request through the local Host's owner-only (`0600`) `desktop-peer.sock`
+listener (`base.paths.desktop_peer_socket`) over the authenticated `:18282`
+`POST /peer/desktop-mcp` peer RPC route.
+
+- Unknown or unreachable hosts fail explicitly and never fall back to local
+  execution.
+- Remote calls carry `source_host` (recorded in `computer_action` audit
+  attributes and logged by `browser-mcp`) and forbid nested `host` arguments.
+- `computer.snapshot` and `chrome.take_screenshot` with `filePath` persist
+  on **both** hosts (up to 20 MiB):
+  - `computer.snapshot` keeps the target host's `snapshot_path(agent_id, stamp, home)`
+    file and writes the same `stamp` under the caller's `snapshot_path(...)`,
+    returning `"path"` (local) and `"remote_path"` (target copy).
+  - `chrome.take_screenshot(filePath=P)` maps caller `$HOME` / `~/` paths to
+    the target host's `$HOME` (preserving shared absolute paths such as
+    `/tmp/...`), falls back to `<target_home>/logs/browser/screenshots/` when
+    unwritable, keeps the target copy, and writes the caller copy to `P`.
+    Without `filePath`, screenshots below Chrome's 2 MB threshold stay inline.
+- `chrome.upload_file` stages regular files (up to 20 MiB) inside a private
+  `0700` directory on the target host and removes the staging directory
+  immediately after the call.

@@ -108,3 +108,16 @@ Repeating a tool with at-least-once delivery requires a protocol-level
 idempotency key and server deduplication.
 
 SDK v2 (pinned `>=2.0.0,<3`, 2026-07-28 protocol revision): SDK field names are snake_case (`input_schema` / `is_error` / `structured_content`); the daemon serializes content `by_alias=True`, so the camelCase wire contract agents parse is unchanged.
+
+### Cross-machine desktop MCP calls
+
+Every `chrome` and `computer_use` tool advertises an optional keyword-only
+`host: str` parameter. Omitting `host` (or passing the local machine name)
+runs locally; passing another Fleet Host forwards over the authenticated
+`:18282` `/peer/desktop-mcp` route (via the local `desktop-peer.sock`), with
+up to 20 MiB file transfer: `computer.snapshot` and `chrome.take_screenshot`
+with `filePath` persist on both hosts (mapping `$HOME`/`~/` prefixes across
+machines and keeping the same snapshot stamp), while `chrome.upload_file`
+stages in a private `0700` temp directory on the target host and cleans up
+immediately. Unknown or unreachable hosts fail loudly and never fall back to
+the local machine.

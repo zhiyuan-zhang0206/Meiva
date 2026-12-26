@@ -27,6 +27,7 @@ class Request(TypedDict):
     tool: NotRequired[str | None]  # call_tool only
     args: NotRequired[dict[str, object] | None]  # call_tool only
     agent_id: NotRequired[int | None]  # the calling agent's identity, stamped by the bridge
+    source_host: NotRequired[str | None]  # peer RPC only — originating fleet host name
 
 
 # meiva:note
@@ -39,6 +40,7 @@ class WireRequest(TypedDict, total=False):
     tool: object
     args: object
     agent_id: object
+    source_host: object
 
 
 class OkResponse(TypedDict):

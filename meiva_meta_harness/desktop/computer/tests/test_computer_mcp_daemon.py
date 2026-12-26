@@ -264,9 +264,13 @@ async def test_unknown_argument_is_rejected_before_anything_happens(
     fake_helper: FakeHelper,
 ) -> None:
     d = computer_daemon(helper=fake_helper)
-    resp = await call(d, "click", {"x": 100, "y": 200, "host": "other-machine"})
+    resp = await call(d, "click", {"x": 100, "y": 200, "bogus": "value"})
     assert resp["ok"] is False
-    assert resp["error"] == "computer tool 'click' got unknown argument(s): host"
+    assert resp["error"] == "computer tool 'click' got unknown argument(s): bogus"
+    for bad_host in ("", "   ", "bad\nhost", 123):
+        bad_resp = await call(d, "click", {"x": 100, "y": 200, "host": bad_host})
+        assert bad_resp["ok"] is False
+        assert "host" in bad_resp["error"]
     assert fake_helper.calls == []
     assert d._state.screen.holder is None
 
