@@ -35,16 +35,16 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.con
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import host_json_document
 from meiva_meta_harness.agent_host.moving.contracts import MOVE_PATH, MoveLine
+from meiva_meta_harness.browser_http.contracts.fleet_activity import (
+    FleetActivityQuery,
+    FleetActivitySnapshot,
+)
 from meiva_meta_harness.browser_http.contracts.receipts import (
     ChatViewReceipt,
     CompactQueuedReceipt,
     SendReceipt,
 )
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
-from meiva_meta_harness.browser_http.contracts.user_messages import (
-    UserMessagesQuery,
-    UserMessagesSnapshot,
-)
 from meiva_meta_harness.host.host_bootstrap import (
     DEFAULT_HOST_PORT,
     LocalHostConnection,
@@ -62,7 +62,7 @@ from .node_questions import (
 )
 
 _AGENTS = "/api/agents"
-_USER_MESSAGES = "/api/user-messages"
+_FLEET_ACTIVITY = "/api/fleet/activity"
 # How long a Node gateway call may take before the CLI reports a timeout (not unreachable).
 GATEWAY_TIMEOUT_S = 10.0
 # Longer than a configure waits for another machine to check the model against its catalogue.
@@ -87,7 +87,7 @@ class _Connection:
         "nest",
         "questions",
         "answer",
-        "user-messages",
+        "fleet-activity",
     ]
 
 
@@ -117,10 +117,14 @@ class VisibilityOptions:
 
 
 @dataclass(frozen=True)
-class UserMessagesOptions:
+class FleetActivityOptions:
     since: str | None = None
     since_host: list[str] | None = None
+    exclude_agent: list[str] | None = None
+    no_messages: bool = False
     limit_per_host: int = 5000
+    top_agents: int = 20
+    failed_turns: int = 20
     as_json: bool = False
 
 
@@ -355,32 +359,53 @@ def _parse_since_hosts(items: list[str] | None) -> dict[str, str]:
     return parsed
 
 
-def print_user_messages(client: httpx.Client, opts: UserMessagesOptions) -> None:
+def print_fleet_activity(client: httpx.Client, opts: FleetActivityOptions) -> None:
     payload: dict[str, object] = {
         "since": opts.since,
         "since_by_host": _parse_since_hosts(opts.since_host),
+        "exclude_agents": list(opts.exclude_agent or ()),
+        "include_messages": not opts.no_messages,
         "limit_per_host": opts.limit_per_host,
+        "top_agents_limit": opts.top_agents,
+        "failed_turns_limit": opts.failed_turns,
     }
-    query = UserMessagesQuery.model_validate(payload)
-    response = client.post(_USER_MESSAGES, json=query.model_dump(mode="json")).raise_for_status()
-    snapshot = UserMessagesSnapshot.model_validate_json(response.content)
+    query = FleetActivityQuery.model_validate(payload)
+    response = client.post(_FLEET_ACTIVITY, json=query.model_dump(mode="json")).raise_for_status()
+    snapshot = FleetActivitySnapshot.model_validate_json(response.content)
     if opts.as_json:
         print(snapshot.model_dump_json())
         return
-    print("received_at\thost\talias\tagent\tlabel\tkind\tinbox_id\ttext")
-    for item in snapshot.messages:
-        single_line = " ".join(item.text.splitlines()).replace("\t", " ")
+    totals = snapshot.totals
+    print(
+        f"totals\tmessages={totals.user_messages}\tspawns={totals.spawned_agents}\t"
+        f"turns={totals.turns}\tfailed={totals.failed_turns}\t"
+        f"work_s={totals.active_work_seconds}\tcalls={totals.model_calls}\t"
+        f"in={totals.tokens_in}\tout={totals.tokens_out}\treasoning={totals.tokens_reasoning}\t"
+        f"cache_read={totals.cache_read}\tcost_usd={totals.cost_usd}"
+    )
+    for host, metrics in snapshot.metrics_by_host.items():
+        wm = snapshot.host_watermarks[host].isoformat()
+        trunc = "\ttruncated=yes" if metrics.messages_truncated else ""
         print(
-            item.received_at.isoformat(),
-            item.host,
-            "-" if item.alias is None else str(item.alias),
-            str(item.agent),
-            item.label or "-",
-            item.kind,
-            str(item.inbox_id),
-            single_line,
-            sep="\t",
+            f"host\t{host}\twatermark={wm}\tmessages={metrics.user_messages}\t"
+            f"spawns={metrics.spawned_agents}\tturns={metrics.turns}\t"
+            f"failed={metrics.failed_turns}\tcost_usd={metrics.cost_usd}{trunc}"
         )
+    if snapshot.messages:
+        print("received_at\thost\talias\tagent\tlabel\tkind\tinbox_id\ttext")
+        for item in snapshot.messages:
+            single_line = " ".join(item.text.splitlines()).replace("\t", " ")
+            print(
+                item.received_at.isoformat(),
+                item.host,
+                "-" if item.alias is None else str(item.alias),
+                str(item.agent),
+                item.label or "-",
+                item.kind,
+                str(item.inbox_id),
+                single_line,
+                sep="\t",
+            )
     for host in snapshot.unavailable_hosts:
         print(f"incomplete: {host}", file=sys.stderr)
 
@@ -591,8 +616,8 @@ def _dispatch_node_command(
             print_questions(client, options(args, QuestionsOptions))
         case "answer":
             return answer_questions(client, options(args, AnswerOptions))
-        case "user-messages":
-            print_user_messages(client, options(args, UserMessagesOptions))
+        case "fleet-activity":
+            print_fleet_activity(client, options(args, FleetActivityOptions))
     return 0
 
 

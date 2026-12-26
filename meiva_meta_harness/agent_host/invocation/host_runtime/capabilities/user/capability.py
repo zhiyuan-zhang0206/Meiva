@@ -36,12 +36,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attac
     AttachmentSend,
 )
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
+from meiva_meta_harness.browser_http.contracts.fleet_activity import FleetActivityQuery
 from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleLogsQuery,
     HostScheduleRunsQuery,
     HostScheduleTarget,
 )
-from meiva_meta_harness.browser_http.contracts.user_messages import UserMessagesQuery
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentPart,
@@ -134,7 +134,7 @@ class UserAccess:
     local_send: Callable[[AgentSend], Awaitable[JSONAnswer]] | None = None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     host_schedules: UserHostSchedules | None = None
-    user_messages: Callable[[UserMessagesQuery], Awaitable[JSONAnswer]] | None = None
+    fleet_activity: Callable[[FleetActivityQuery], Awaitable[JSONAnswer]] | None = None
     balances: Callable[[], Awaitable[JSONAnswer]] | None = None
     balances_refresh: Callable[[], Awaitable[JSONAnswer]] | None = None
     usage: Callable[[HostUsageRequest], Awaitable[JSONAnswer]] | None = None
@@ -403,15 +403,15 @@ class UserCapability:
             raise _missing("host-schedules")
         return await schedules.read_logs(request)
 
-    async def user_messages(
+    async def fleet_activity(
         self,
         caller: UserCaller,
-        request: UserMessagesQuery,
+        request: FleetActivityQuery,
     ) -> JSONAnswer:
         del caller
-        reader = self._access.user_messages
+        reader = self._access.fleet_activity
         if reader is None:
-            raise _missing("user-messages")
+            raise _missing("fleet-activity")
         return await reader(request)
 
     async def balances(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
@@ -538,12 +538,12 @@ class UserOperations:
     ) -> JSONAnswer:
         return await self._user.host_schedule_logs(caller, request)
 
-    async def user_messages(
+    async def user_fleet_activity(
         self,
         caller: UserCaller,
-        request: UserMessagesQuery,
+        request: FleetActivityQuery,
     ) -> JSONAnswer:
-        return await self._user.user_messages(caller, request)
+        return await self._user.fleet_activity(caller, request)
 
     async def user_balances(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
         return await self._user.balances(caller, request)

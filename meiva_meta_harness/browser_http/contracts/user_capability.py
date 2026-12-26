@@ -50,7 +50,7 @@ type HostLocalAction = Literal[
     "host-schedules/delete",
     "host-schedules/runs",
     "host-schedules/logs",
-    "user-messages",
+    "fleet-activity",
     "usage",
     "balances",
     "balances/refresh",

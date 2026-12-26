@@ -1,8 +1,8 @@
-exports = ["attention", "awaited_reply.py", "host_write.py", "quiet_notice.py", "sqlite_store.py", "tests", "user_messages.py"]
+exports = ["attention", "awaited_reply.py", "fleet_activity.py", "host_write.py", "quiet_notice.py", "sqlite_store.py", "tests"]
 
 [uses]
 "sqlite_store.py" = ["host_write.py", "quiet_notice.py"]
-"tests" = ["host_write.py", "user_messages.py"]
+"tests" = ["fleet_activity.py", "host_write.py"]
 
 [purity]
 "__init__.py" = "strict"

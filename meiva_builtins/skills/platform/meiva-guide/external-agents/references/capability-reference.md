@@ -56,11 +56,11 @@ the calling session's Agent and binds it to that session.
 | `user_clear_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `clear_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Clear one Agent's manual unread mark. |
 | `user_create_agent` | user | user | user HTTP `POST /host-local/create-agent` | local | user HTTP: `CreateAgentSubmission` -> `JSONAnswer` | Create a new top-level user Agent on the chosen host. |
 | `user_create_agent_options` | user | user | user HTTP `POST /host-local/create-agent-options` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List enrolled hosts with launchable harnesses, models, and effort options. |
+| `user_fleet_activity` | user | user | user HTTP `POST /host-local/fleet-activity` | local | user HTTP: `FleetActivityQuery` -> `JSONAnswer` | Read user messages, spawns, turns, usage, and failure samples across the cluster. |
 | `user_fork` | user | user | user HTTP `POST /host-local/fork` | routed | user HTTP: `UserFork` -> `JSONAnswer` | Fork an Agent immediately when idle, or schedule the fork for turn end when running. |
 | `user_label` | user | user | user HTTP `POST /host-local/label` | routed | user HTTP: `UserLabel` -> `JSONAnswer` | Set or clear one Agent's user label at its current placement. |
 | `user_local_send` | user | user | user HTTP `POST /host-local/send` | local | user HTTP: `AgentSend` -> `JSONAnswer` | Enqueue a local agent-to-agent chat message from one Agent to another. |
 | `user_mark_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `mark_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Mark one Agent's Chat as manually unread. |
-| `user_messages` | user | user | user HTTP `POST /host-local/user-messages` | local | user HTTP: `UserMessagesQuery` -> `JSONAnswer` | Read user messages and question answers across the cluster. |
 | `user_nest` | user | user | user HTTP `POST /host-local/nest` | routed | user HTTP: `UserNest` -> `JSONAnswer` | Nest one Agent under another, or put it back where it was born. |
 | `user_questions` | user | user | user HTTP `POST /host-local/questions` | routed | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read an Agent's open user questions at its current placement. |
 | `user_roster` | user | user | user HTTP `POST /host-local/roster` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List the cluster's user roster rows, including archived and incomplete nodes. |

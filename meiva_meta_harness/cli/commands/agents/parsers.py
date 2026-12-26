@@ -3,7 +3,7 @@
 # Host's runtime verbs.
 #
 # `ls`, `timeline`, `send`, `label`, `hide`, `unhide`, `nest`, `questions`, `answer` and
-# `user-messages` are clients of this machine's Host gateway /api/agents and /api/user-messages
+# `fleet-activity` are clients of this machine's Host gateway /api/agents and /api/fleet/activity
 # surfaces, found from the local Node home's token (`node_connection`). `configure` talks to the
 # local Agent Host (`host_parsers`). Handlers lazy-import their implementation so parser building
 # never loads Settings (see ``meiva_meta_harness.cli.main`` module docstring).
@@ -43,7 +43,7 @@ _NODE_COMMANDS = {
     "timeline",
     "questions",
     "answer",
-    "user-messages",
+    "fleet-activity",
 }
 # The `meiva agents` verbs that speak to the local Agent Host through its `--host-config`.
 _HOST_COMMANDS = {"configure", "transfer"}
@@ -210,30 +210,55 @@ def _add_visibility_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPar
         parser.set_defaults(func=_h_node)
 
 
-def _add_user_messages_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def _add_fleet_activity_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = sub.add_parser(
-        "user-messages",
-        help="read user messages and question answers across the cluster",
+        "fleet-activity",
+        help="read user messages, spawns, turns, usage, and failure samples across the cluster",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--since",
         default=None,
         help="ISO-8601 timestamp lower bound (exclusive) for every host without --since-host",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--since-host",
         action="append",
         default=None,
         metavar="HOST=ISO",
         help="per-host ISO-8601 lower bound (exclusive), overriding --since (repeatable)",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
+        "--exclude-agent",
+        action="append",
+        default=None,
+        metavar="UUID",
+        help="agent UUIDv7 excluded from counts, messages, and samples (repeatable)",
+    )
+    _ = parser.add_argument(
+        "--no-messages",
+        action="store_true",
+        default=False,
+        help="aggregate metrics without returning message text bodies",
+    )
+    _ = parser.add_argument(
         "--limit-per-host",
         type=int,
         default=5000,
-        help="maximum rows returned per host (default: 5000)",
+        help="maximum user messages returned per host (default: 5000)",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
+        "--top-agents",
+        type=int,
+        default=20,
+        help="maximum top agent summaries returned (default: 20)",
+    )
+    _ = parser.add_argument(
+        "--failed-turns",
+        type=int,
+        default=20,
+        help="maximum failed or interrupted turn samples returned (default: 20)",
+    )
+    _ = parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
@@ -281,7 +306,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     agents_p = sub.add_parser(
         "agents",
         help="read and message agents: ls / timeline / send / label / hide / unhide / nest / "
-        "questions / answer / user-messages / configure",
+        "questions / answer / fleet-activity / configure",
         allow_abbrev=False,
     )
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
@@ -293,7 +318,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_visibility_parsers(agents_sub)
     _add_nest_parser(agents_sub)
     _add_questions_parsers(agents_sub)
-    _add_user_messages_parser(agents_sub)
+    _add_fleet_activity_parser(agents_sub)
 
     from meiva_meta_harness.cli.commands.agents.host_parsers import add_host_parsers
 

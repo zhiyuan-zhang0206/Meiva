@@ -1,4 +1,4 @@
-exports = ["activity.py", "agents", "ancestors.py", "config.py", "create_agent.py", "endpoint.py", "host_status.py", "listener.py", "ask.py", "aliases.py", "moving.py", "runtime.py", "schedules.py", "tests", "user", "user_messages.py"]
+exports = ["activity.py", "agents", "ancestors.py", "config.py", "create_agent.py", "endpoint.py", "fleet_activity.py", "host_status.py", "listener.py", "ask.py", "aliases.py", "moving.py", "runtime.py", "schedules.py", "tests", "user"]
 
 [uses]
 "activity.py" = ["agents", "listener.py", "ask.py"]
@@ -13,5 +13,5 @@ exports = ["activity.py", "agents", "ancestors.py", "config.py", "create_agent.p
 "runtime.py" = ["agents", "config.py", "endpoint.py", "host_status.py", "listener.py", "user"]
 "schedules.py" = ["agents", "ask.py"]
 "user" = ["agents", "listener.py", "ask.py"]
-"user_messages.py" = ["agents", "ask.py"]
-"tests" = ["agents", "ancestors.py", "ask.py", "user", "user_messages.py"]
+"fleet_activity.py" = ["agents", "ask.py"]
+"tests" = ["agents", "ancestors.py", "ask.py", "fleet_activity.py", "user"]
