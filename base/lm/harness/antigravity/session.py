@@ -382,6 +382,7 @@ class AgySession(SessionOperations):
             pid = transport.pid
             self._baseline = self._probe.tool_processes(pid) if pid is not None else {}
             transcript = await asyncio.to_thread(self.transcript)
+            self._observe_idle_activity(transcript)
             turn = PromptTurn(
                 ticket,
                 len(transcript.rows),
@@ -546,7 +547,11 @@ class AgySession(SessionOperations):
     ) -> None:
         turn = self._prompt_turn
         if turn is None:
-            if latest_transcript is not None:
+            if latest_transcript is not None and not (
+                self._idle_replies.activity_offset is not None
+                and latest_transcript.file_id == self._idle_replies._activity_file_id
+                and len(latest_transcript.rows) < self._idle_replies.activity_offset
+            ):
                 self._observe_idle_activity(latest_transcript)
             return
         unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)

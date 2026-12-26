@@ -17,6 +17,9 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT, addressed_child
+from base.lm.harness.antigravity.transcript import (
+    AGY_FAILED_STATUSES,
+)
 from base.lm.harness.antigravity.transcript import snapshot as transcript_snapshot
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY, row_input_key
 from base.lm.harness.antigravity.wire.acp import (
@@ -87,6 +90,7 @@ class _AttributionCursor:
     _planner_step: object = _MISSING_STEP
     notice_carried: bool = False
     _cli_turn_open: bool = False
+    _cli_pending_failure: bool = False
     _extra_notices: list[BackgroundNotice] = field(default_factory=list)
 
     def on_user_input(self, index: int, row: Frame) -> BackgroundNotice | None:
@@ -128,6 +132,7 @@ class _AttributionCursor:
         elif prev_foreground is None:
             self.notice_carried = True
         self._cli_turn_open = False
+        self._cli_pending_failure = False
         self._extra_notices.clear()
         return self.background
 
@@ -143,7 +148,7 @@ class _AttributionCursor:
     def on_notice(self, notice: BackgroundNotice) -> BackgroundNotice | None:
         if notice.belongs_to_open_foreground(self.foreground_senders, self.boundary):
             return None
-        if self._cli_turn_open and self.background is not None:
+        if self._cli_turn_open and self.background is not None and not self._cli_pending_failure:
             # Stay anchored to the opening notice so NativeReply.record_start matches agy_ledger's
             # `agy-background:<offset>` span while still delivering later notices to background state.
             self._extra_notices.append(notice)
@@ -152,10 +157,15 @@ class _AttributionCursor:
         self.notice_boundary = self.boundary
         self.notice_carried = False
         self._extra_notices.clear()
+        self._cli_pending_failure = False
         self._cli_turn_open = self.foreground is None or (
             self.boundary is not None and notice.index >= self.boundary.next_row
         )
         return notice
+
+    def on_failure(self) -> None:
+        if self._cli_turn_open:
+            self._cli_pending_failure = True
 
     def on_result(self, row: Frame) -> None:
         if self.foreground_senders is None or row.get("source") != "MODEL":
@@ -181,6 +191,7 @@ class _AttributionCursor:
 
     def on_planner(self, index: int, row: Frame) -> PlannerRow:
         self._calls.clear()
+        self._cli_pending_failure = False
         self._planner_step = row.get("step_index", _MISSING_STEP)
         calls = row.get("tool_calls")
         if (
@@ -242,14 +253,20 @@ def _attribution_events(
             yield cursor.on_user_input(index, row)
         elif kind == "GENERIC":
             cursor.on_result(row)
+        elif kind == "ERROR_MESSAGE":
+            cursor.on_failure()
         elif (
             kind == "SYSTEM_MESSAGE"
             and (notice := BackgroundNotice.from_record(row, index)) is not None
         ):
             if (emitted := cursor.on_notice(notice)) is not None:
                 yield emitted
-        elif kind == "PLANNER_RESPONSE" and row.get("status") == "DONE":
-            yield cursor.on_planner(index, row)
+        elif kind == "PLANNER_RESPONSE":
+            status = row.get("status")
+            if status == "DONE":
+                yield cursor.on_planner(index, row)
+            elif status in AGY_FAILED_STATUSES:
+                cursor.on_failure()
 
 
 def _carry_notice(
@@ -416,28 +433,28 @@ class OutputProjection:
             notice = step.notice
             if notice is None or notice.index in self._answered_at:
                 continue
-            owned = notice.belongs_to(session_id, subagents)
-            if owned == deferring:
-                continue
             owner = self._route(step)
             if owner is None:
                 unresolved.add(notice.index)
             if owner != notice:
                 continue
-            span = pending.setdefault(notice, [])
-            span.append(step)
+            pending.setdefault(notice, []).append(step)
             if step.extra_notices:
                 extras = extra_by_notice.setdefault(notice, {})
                 for extra in step.extra_notices:
                     _ = extras.setdefault(extra.index, extra)
             if step.final:
-                self._answered_at[notice.index] = step.index
+                span = tuple(pending.pop(notice))
                 extras = extra_by_notice.pop(notice, {})
+                owned = any(n.belongs_to(session_id, subagents) for n in (notice, *extras.values()))
+                if owned == deferring:
+                    continue
+                self._answered_at[notice.index] = step.index
                 reply = NativeReply(
                     notice,
                     transcript.offsets[self.offset + notice.index],
                     transcript.offsets[self.offset + step.index],
-                    tuple(pending.pop(notice)),
+                    span,
                     incomplete_span=notice.index in unresolved,
                     notice_row=self.offset + notice.index,
                     extra_notices=tuple(extras.values()),
@@ -488,6 +505,7 @@ class OutputProjection:
                 latest = event
             elif event.final and isinstance(owner := self._route(event), BackgroundNotice):
                 notices.add(owner)
+                notices.update(event.extra_notices)
         if latest is not None:
             notices.add(latest)
         return {notice for notice in notices if notice.index not in self._answered_at}

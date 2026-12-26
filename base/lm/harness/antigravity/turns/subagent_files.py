@@ -44,6 +44,8 @@ from base.lm.harness.antigravity.wire.acp import PlannerRowCodec
 from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 from base.log import logger
 
+_TERMINAL_GENERIC_STATUSES = frozenset({"DONE", "ERROR", "INVALID", "CANCELED", "CANCELLED"})
+
 
 class _IdleToolSink(Protocol):
     def __call__(self, event: ToolUse | ToolResult, *, include_schedules: bool) -> None: ...
@@ -83,13 +85,12 @@ class IdleReplies:
     _unregistered: tuple[BackgroundNotice, ...] = ()
     activity_offset: int | None = None
     _activity_file_id: tuple[int, int] | None = None
-    _activity_planner: Mapping[str, object] | None = None
-    _running_command_rows: dict[int, tuple[Mapping[str, object], str]] = field(
-        default_factory=dict[int, tuple[Mapping[str, object], str]]
+    _activity_planner_index: int | None = None
+    _running_command_rows: dict[int, tuple[int, str]] = field(
+        default_factory=dict[int, tuple[int, str]]
     )
-    _running_tool_rows: dict[int, Mapping[str, object]] = field(
-        default_factory=dict[int, Mapping[str, object]]
-    )
+    _running_tool_rows: dict[int, int] = field(default_factory=dict[int, int])
+    _pending_launch_rows: dict[int, int] = field(default_factory=dict[int, int])
     _running_notice_rows: dict[int, None] = field(default_factory=dict[int, None])
 
     def __post_init__(self) -> None:
@@ -196,7 +197,7 @@ class SubagentReader:
         return tuple(
             self._deferred.pop(index)
             for index, reply in tuple(self._deferred.items())
-            if reply.notice.sender in children
+            if any(n.sender in children for n in (reply.notice, *reply.extra_notices))
         )
 
     def replay_idle(
@@ -239,19 +240,14 @@ class SubagentReader:
             return
         rows = transcript.rows
         file_id = transcript.file_id
-        if (
-            file_id is not None
-            and idle._activity_file_id is not None
-            and file_id != idle._activity_file_id
-        ):
+        if len(rows) < idle.activity_offset:
             idle._running_command_rows.clear()
             idle._running_tool_rows.clear()
+            idle._pending_launch_rows.clear()
             idle._running_notice_rows.clear()
-            idle._activity_planner = None
+            idle._activity_planner_index = None
             idle.activity_offset = len(rows)
             idle._activity_file_id = file_id
-            return
-        if len(rows) < idle.activity_offset:
             return
         if file_id is not None:
             idle._activity_file_id = file_id
@@ -272,19 +268,19 @@ class SubagentReader:
             row = rows[index]
             kind = row.get("type")
             if kind == "PLANNER_RESPONSE":
-                idle._activity_planner = row
+                idle._activity_planner_index = index
             elif kind == "SYSTEM_MESSAGE":
                 if row.get("status") == "RUNNING":
                     idle._running_notice_rows[index] = None
                     _trim_dict(idle._running_notice_rows, limit)
                 else:
                     self._handle_idle_notice(index, row, session_id, on_command_notice)
-            elif kind == "GENERIC" and idle._activity_planner is not None:
+            elif kind == "GENERIC" and idle._activity_planner_index is not None:
                 self._handle_idle_generic(
                     idle,
                     index,
-                    idle._activity_planner,
-                    row,
+                    idle._activity_planner_index,
+                    rows,
                     limit=limit,
                     on_tool=on_tool,
                     on_command=on_command,
@@ -304,27 +300,35 @@ class SubagentReader:
         on_command_notice: Callable[[str, str], None],
         on_schedule: Callable[[str, Mapping[str, object]], bool],
     ) -> None:
-        for index, (planner, task_id) in tuple(idle._running_command_rows.items()):
-            if index >= len(rows):
+        self._revisit_pending_launches(
+            idle,
+            rows,
+            limit=limit,
+            on_tool=on_tool,
+            on_command=on_command,
+            on_schedule=on_schedule,
+        )
+        for index, (planner_index, task_id) in tuple(idle._running_command_rows.items()):
+            if index >= len(rows) or planner_index >= len(rows):
                 continue
             row = rows[index]
-            if row.get("status") == "RUNNING":
+            if row.get("status") not in _TERMINAL_GENERIC_STATUSES:
                 continue
             del idle._running_command_rows[index]
-            for completed in parent_completed_commands((planner, row), {task_id}):
+            for completed in parent_completed_commands((rows[planner_index], row), {task_id}):
                 on_command_done(completed)
-        for index, planner in tuple(idle._running_tool_rows.items()):
-            if index >= len(rows):
+        for index, planner_index in tuple(idle._running_tool_rows.items()):
+            if index >= len(rows) or planner_index >= len(rows):
                 continue
             row = rows[index]
-            if row.get("status") == "RUNNING":
+            if row.get("status") not in _TERMINAL_GENERIC_STATUSES:
                 continue
             del idle._running_tool_rows[index]
             self._handle_idle_generic(
                 idle,
                 index,
-                planner,
-                row,
+                planner_index,
+                rows,
                 limit=limit,
                 on_tool=on_tool,
                 on_command=on_command,
@@ -338,6 +342,35 @@ class SubagentReader:
                 continue
             del idle._running_notice_rows[index]
             self._handle_idle_notice(index, row, session_id, on_command_notice)
+
+    def _revisit_pending_launches(
+        self,
+        idle: IdleReplies,
+        rows: Sequence[dict[str, object]],
+        *,
+        limit: int,
+        on_tool: _IdleToolSink,
+        on_command: Callable[[str, Mapping[str, object], str], None],
+        on_schedule: Callable[[str, Mapping[str, object]], bool],
+    ) -> None:
+        for index, planner_index in tuple(idle._pending_launch_rows.items()):
+            if index >= len(rows) or planner_index >= len(rows):
+                continue
+            row = rows[index]
+            if PlannerRowCodec.launched_command(row) is not None:
+                del idle._pending_launch_rows[index]
+                self._handle_idle_generic(
+                    idle,
+                    index,
+                    planner_index,
+                    rows,
+                    limit=limit,
+                    on_tool=on_tool,
+                    on_command=on_command,
+                    on_schedule=on_schedule,
+                )
+            elif row.get("status") in _TERMINAL_GENERIC_STATUSES:
+                del idle._pending_launch_rows[index]
 
     def _handle_idle_notice(
         self,
@@ -360,14 +393,16 @@ class SubagentReader:
         self,
         idle: IdleReplies,
         index: int,
-        planner: Mapping[str, object],
-        row: dict[str, object],
+        planner_index: int,
+        rows: Sequence[dict[str, object]],
         *,
         limit: int,
         on_tool: _IdleToolSink,
         on_command: Callable[[str, Mapping[str, object], str], None],
         on_schedule: Callable[[str, Mapping[str, object]], bool],
     ) -> None:
+        planner = rows[planner_index]
+        row = rows[index]
         call = _paired_call(planner, row)
         if call is None:
             return
@@ -377,22 +412,49 @@ class SubagentReader:
         raw_content = row.get("content")
         content = raw_content if isinstance(raw_content, str) else ""
         status = row.get("status")
-        if name == SCHEDULE_TOOL:
-            if (task_id := PlannerRowCodec.launched_command(row)) is not None:
+        if name in (SCHEDULE_TOOL, RUN_COMMAND_TOOL):
+            task_id = PlannerRowCodec.launched_command(row)
+            if task_id is None:
+                if status not in _TERMINAL_GENERIC_STATUSES:
+                    idle._pending_launch_rows[index] = planner_index
+                    _trim_dict(idle._pending_launch_rows, limit)
+                return
+            if name == SCHEDULE_TOOL:
                 _ = on_schedule(task_id, args)
-            return
-        if name == RUN_COMMAND_TOOL:
-            if (task_id := PlannerRowCodec.launched_command(row)) is not None:
+            else:
                 on_command(task_id, args, content)
-                idle._running_command_rows[index] = (planner, task_id)
+                idle._running_command_rows[index] = (planner_index, task_id)
                 _trim_dict(idle._running_command_rows, limit)
             return
         if name not in (INVOKE_SUBAGENT, MANAGE_TASK_TOOL, MANAGE_SUBAGENTS, SEND_MESSAGE):
             return
-        if status == "RUNNING":
-            idle._running_tool_rows[index] = planner
+        if status not in _TERMINAL_GENERIC_STATUSES:
+            idle._running_tool_rows[index] = planner_index
             _trim_dict(idle._running_tool_rows, limit)
             return
+        self._dispatch_idle_terminal_tool(
+            index=index,
+            name=name,
+            args=args,
+            row=row,
+            call=call,
+            content=content,
+            status=status,
+            on_tool=on_tool,
+        )
+
+    @staticmethod
+    def _dispatch_idle_terminal_tool(
+        *,
+        index: int,
+        name: object,
+        args: dict[str, object],
+        row: dict[str, object],
+        call: Mapping[str, object],
+        content: str,
+        status: object,
+        on_tool: _IdleToolSink,
+    ) -> None:
         turn_id = f"idle:{index}"
         if name == INVOKE_SUBAGENT:
             if status == "DONE" and (child_id := addressed_child(row, call)) is not None:
@@ -406,7 +468,7 @@ class SubagentReader:
         tool_id = f"transcript:{index}"
         is_error = status in ("ERROR", "INVALID", "CANCELED", "CANCELLED")
         include_schedules = name == MANAGE_TASK_TOOL
-        on_tool(ToolUse(turn_id, tool_id, name, args), include_schedules=include_schedules)
+        on_tool(ToolUse(turn_id, tool_id, str(name), args), include_schedules=include_schedules)
         on_tool(
             ToolResult(turn_id, tool_id, is_error=is_error, content=_strip_stamps(content)),
             include_schedules=include_schedules,

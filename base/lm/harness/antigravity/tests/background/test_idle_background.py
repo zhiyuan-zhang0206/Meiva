@@ -365,3 +365,201 @@ async def test_idle_running_command_sync_completion_and_status_list_reconcile(
         assert not session._idle_replies._running_command_rows
     finally:
         await harness.stop()
+
+
+async def test_begin_observes_idle_activity_written_before_foreground_turn(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        session = harness.session
+        await session.deliver([HarnessInput.of("init", "next")])
+        _ = await harness.wait_for_type(TurnCompleted)
+        sid = session.session_id
+        assert sid is not None
+        record = transcript_path(sid, home=harness.home)
+        assert record is not None
+
+        # Append idle schedule directly before deliver() without calling _watch() or _replay_idle().
+        base = len(session.transcript().rows)
+        _append_jsonl(
+            record,
+            _planner_call(base, ("schedule", {"DurationSeconds": "1500", "Prompt": '"gap"'})),
+            _timer_launch_row(base + 1, f"{sid}/task-{base + 1}", "gap"),
+        )
+        await session.deliver([HarnessInput.of("fg", "next")])
+        _ = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "OK")
+        [item] = session.background_work().items
+        assert (item.kind, item.item_id) == (BackgroundKind.SCHEDULE, f"{sid}/task-{base + 1}")
+    finally:
+        await harness.stop()
+
+
+async def test_fail_prompt_turn_resets_idle_replies_past_failed_foreground_rows(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        session = harness.session
+        await session.deliver([HarnessInput.of("init", "next")])
+        _ = await harness.wait_for_type(TurnCompleted)
+        sid = session.session_id
+        assert sid is not None
+        record = transcript_path(sid, home=harness.home)
+        assert record is not None
+
+        await session.deliver([HarnessInput.of("hold", "hold")])
+        _ = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
+        base = len(session.transcript().rows)
+        _append_jsonl(
+            record,
+            _planner_call(base, ("schedule", {"DurationSeconds": "600", "Prompt": '"old-fg"'})),
+            _timer_launch_row(base + 1, f"{sid}/task-{base + 1}", "old-fg"),
+        )
+        session._fail_prompt_turn(RuntimeError("boom"))
+        assert session._idle_replies.activity_offset == len(session.transcript().rows)
+        session._observe_idle_activity(session.transcript())
+        assert session.background_work().items == ()
+    finally:
+        await harness.stop()
+
+
+async def test_idle_cursor_handles_generating_planner_and_pending_tool_status(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        session = harness.session
+        await session.deliver([HarnessInput.of("init", "next")])
+        _ = await harness.wait_for_type(TurnCompleted)
+        sid = session.session_id
+        assert sid is not None
+        record = transcript_path(sid, home=harness.home)
+        assert record is not None
+        base = len(session.transcript().rows)
+
+        planner_gen: dict[str, object] = {
+            "step_index": base,
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "GENERATING",
+            "tool_calls": [],
+        }
+        cmd_wait: dict[str, object] = {
+            "step_index": base + 1,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "RUNNING",
+            "content": "Created At: 2026-12-27T01:33:00+08:00\nRunning...",
+        }
+        pending_spawn: dict[str, object] = {
+            "step_index": base + 2,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "PENDING",
+            "content": "",
+        }
+        _append_jsonl(record, planner_gen)
+        session._observe_idle_activity(session.transcript())
+        assert session._idle_replies._activity_planner_index == base
+
+        # Planner updates in-place to DONE with tool_calls while cmd has no banner and spawn is PENDING.
+        planner_done = _planner_call(
+            base,
+            ("run_command", {"CommandLine": '"late.sh"'}),
+            ("invoke_subagent", {"Role": '"Late Child"', "TypeName": '"self"'}),
+        )
+        _ = record.write_text(
+            record.read_text(encoding="utf-8").replace(
+                json.dumps(planner_gen), json.dumps(planner_done)
+            ),
+            encoding="utf-8",
+        )
+        _append_jsonl(record, cmd_wait, pending_spawn)
+        session._observe_idle_activity(session.transcript())
+        assert session.background_work().items == ()
+        assert base + 1 in session._idle_replies._pending_launch_rows
+        assert base + 2 in session._idle_replies._running_tool_rows
+
+        # cmd gains launch banner while still RUNNING; spawn reaches DONE.
+        cmd_launched: dict[str, object] = {
+            **cmd_wait,
+            "content": _bg_cmd_result(f"{sid}/task-{base + 1}", "late.sh"),
+        }
+        spawn_done: dict[str, object] = {
+            **pending_spawn,
+            "status": "DONE",
+            "content": _spawn_result("late-child", role="Late Child"),
+        }
+        text = record.read_text(encoding="utf-8")
+        text = text.replace(json.dumps(cmd_wait), json.dumps(cmd_launched))
+        text = text.replace(json.dumps(pending_spawn), json.dumps(spawn_done))
+        _ = record.write_text(text, encoding="utf-8")
+        session._observe_idle_activity(session.transcript())
+        assert sorted(i.item_id or "" for i in session.background_work().items) == [
+            f"{sid}/task-{base + 1}",
+            "late-child",
+        ]
+        assert not session._idle_replies._pending_launch_rows
+        assert not session._idle_replies._running_tool_rows
+    finally:
+        await harness.stop()
+
+
+async def test_idle_cursor_handles_late_schedule_banner_file_swap_and_truncation(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        session = harness.session
+        await session.deliver([HarnessInput.of("init", "next")])
+        _ = await harness.wait_for_type(TurnCompleted)
+        sid = session.session_id
+        assert sid is not None
+        record = transcript_path(sid, home=harness.home)
+        assert record is not None
+        sched_base = len(session.transcript().rows)
+        sched_wait: dict[str, object] = {
+            "step_index": sched_base + 1,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "RUNNING",
+            "content": "Created At: 2026-12-27T01:34:00+08:00\nScheduling...",
+        }
+        _append_jsonl(
+            record,
+            _planner_call(
+                sched_base, ("schedule", {"DurationSeconds": "1500", "Prompt": '"late-t"'})
+            ),
+            sched_wait,
+        )
+        session._observe_idle_activity(session.transcript())
+        assert session.background_work().items == ()
+        assert sched_base + 1 in session._idle_replies._pending_launch_rows
+
+        # Atomic rename changes inode/file_id with >= rows: preserves pending launch and catches banner.
+        swapped = record.with_suffix(".tmp")
+        _ = swapped.write_text(
+            record.read_text(encoding="utf-8").replace(
+                json.dumps(sched_wait),
+                json.dumps(
+                    _timer_launch_row(sched_base + 1, f"{sid}/task-{sched_base + 1}", "late-t")
+                ),
+            ),
+            encoding="utf-8",
+        )
+        _ = swapped.replace(record)
+        session._observe_idle_activity(session.transcript())
+        assert [i.item_id for i in session.background_work().items] == [
+            f"{sid}/task-{sched_base + 1}"
+        ]
+
+        # Truncation (< activity_offset) clears in-flight state and resets cursor to len(rows).
+        session._idle_replies._running_tool_rows[99] = sched_base
+        _ = record.write_text(
+            json.dumps(_wake_row(0, f"{sid}/task-0", "fresh")) + "\n", encoding="utf-8"
+        )
+        session._observe_idle_activity(session.transcript())
+        assert session._idle_replies.activity_offset == 1
+        assert not session._idle_replies._running_tool_rows
+        assert session._idle_replies._activity_planner_index is None
+    finally:
+        await harness.stop()

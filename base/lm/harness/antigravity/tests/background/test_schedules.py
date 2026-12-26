@@ -431,3 +431,36 @@ def test_manage_task_kill_content_fallback_and_empty_turn_guard() -> None:
     )
     assert killed.pending_at(NOW + 1.0) == ()
     assert killed.timer_ids == frozenset({"fg"})
+
+
+def test_reply_finished_records_closed_task_ids_for_expired_and_anonymous_timers() -> None:
+    work = Schedules().tool_used(
+        "old", "schedule", {"DurationSeconds": 5, "Prompt": "ping"}, turn_id="a", monotonic_now=0
+    )
+    work, _ = work.bind_task_id("conv-1/task-5", {"DurationSeconds": 5, "Prompt": "ping"})
+    work = work.finish_turn("a", now=NOW, monotonic_now=0)
+    expired, count = work.expire_replies(NOW + 35)
+    assert count == 1
+    consumed = expired.reply_finished("conv-1/task-5", "ping", now=NOW + 40)
+    assert "conv-1/task-5" in consumed.closed_task_ids
+    same, guarded = consumed.register_detached_schedule(
+        "conv-1/task-5", {"DurationSeconds": 5, "Prompt": "ping"}, now=NOW + 41
+    )
+    assert guarded and same is consumed
+
+    # Unbound anonymous expired timer also closes the resolved sender.
+    anon = Schedules().tool_used(
+        "old2", "schedule", {"DurationSeconds": 5, "Prompt": "pong"}, turn_id="b", monotonic_now=0
+    )
+    anon = anon.finish_turn("b", now=NOW, monotonic_now=0)
+    anon_exp, _ = anon.expire_replies(NOW + 35)
+    anon_done = anon_exp.reply_finished("conv-1/task-6", "pong", now=NOW + 40)
+    assert "conv-1/task-6" in anon_done.closed_task_ids
+
+    # Live anonymous candidate also closes sender when resolved by unique prompt match.
+    live = Schedules().tool_used(
+        "live", "schedule", {"DurationSeconds": 5, "Prompt": "solo"}, turn_id="c", monotonic_now=0
+    )
+    live = live.finish_turn("c", now=NOW, monotonic_now=0)
+    live_done = live.reply_finished("conv-1/task-7", "solo", now=NOW + 6)
+    assert "conv-1/task-7" in live_done.closed_task_ids

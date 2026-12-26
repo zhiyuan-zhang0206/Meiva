@@ -335,9 +335,11 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
         turn, self._prompt_turn = self._prompt_turn, None
         if turn is not None:
             turn.finished.set()
+            rows = self.transcript().rows
+            self._idle_replies = IdleReplies(len(rows), self.config.max_buffered_events)
             if self._projection is not None:
                 # agy also streams an error as reply text; the next turn must not take it.
-                turn.close_projection(self._projection, self.transcript().rows)
+                turn.close_projection(self._projection, rows)
         self._fail_active(exc)
         self._recycle_idle_peer()
 

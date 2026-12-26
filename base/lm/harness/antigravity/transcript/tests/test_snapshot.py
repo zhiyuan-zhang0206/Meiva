@@ -470,6 +470,13 @@ def test_snapshot_keeps_bounded_manage_control_outputs_and_drops_oversized(tmp_p
             "step_index": 7,
             "content": "You have 1 active subagent(s):\n" + ("Y" * (70 * 1024)),
         },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 8,
+            "content": 'Task "conv/task-big" cancelled.\n' + ("Z" * (20 * 1024)),
+        },
     ]
     _ = _write_rows(path, rows)
     snap = TranscriptSnapshot.read(path)
@@ -477,3 +484,4 @@ def test_snapshot_keeps_bounded_manage_control_outputs_and_drops_oversized(tmp_p
         assert snap.rows[idx]["content"] == rows[idx]["content"]
     assert "content" not in snap.rows[5]
     assert "content" not in snap.rows[6]
+    assert "content" not in snap.rows[7]

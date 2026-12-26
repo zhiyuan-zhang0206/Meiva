@@ -901,3 +901,70 @@ def test_multi_notice_open_cli_turn_anchors_to_opening_notice_and_preserves_extr
     assert [extra.sender for extra in reply.extra_notices] == ["conv/task-2"]
     assert reply.extra_notice_rows == (5,)
     assert not reply.incomplete_span
+
+
+def test_foreign_opening_notice_keeps_owned_extra_notice_and_deferring_semantics(
+    tmp_path: Path,
+) -> None:
+    foreign: dict[str, object] = {
+        "type": "SYSTEM_MESSAGE",
+        "status": "DONE",
+        "source": "SYSTEM",
+        "content": (
+            "[Message] timestamp=2026-11-22T19:38:44Z sender=other-conv "
+            "priority=MESSAGE_PRIORITY_HIGH content=external"
+        ),
+    }
+    rows: list[dict[str, object]] = [
+        foreign,
+        _tool_planner("schedule", {"DurationSeconds": 60, "Prompt": "tick"}, inputs=12),
+        _native_notice(2),
+        _planner("Handled real task", 30),
+    ]
+    offsets = tuple(index * 100 for index in range(len(rows)))
+    transcript = TranscriptSnapshot(rows, offsets)
+    reader = SubagentReader(tmp_path)
+
+    # Not deferred because extra_notices contains an owned task sender.
+    assert list(OutputProjection(0).background_replies(transcript, "conv", None)) == []
+
+    # Live delivery keeps record_start at the opening notice and preserves intermediate planner usage.
+    [reply] = list(OutputProjection(0).background_replies(transcript, "conv", reader))
+    assert reply.record_start == offsets[0]
+    assert reply.notice.sender == "other-conv"
+    assert [extra.sender for extra in reply.extra_notices] == ["conv/task-2"]
+    assert [step.index for step in reply.steps] == [1, 3]
+
+
+def test_pending_notices_includes_unregistered_extra_child_and_registered_replies_checks_extras(
+    tmp_path: Path,
+) -> None:
+    foreign: dict[str, object] = {
+        "type": "SYSTEM_MESSAGE",
+        "status": "DONE",
+        "source": "SYSTEM",
+        "content": (
+            "[Message] timestamp=2026-11-22T19:38:44Z sender=other-conv "
+            "priority=MESSAGE_PRIORITY_HIGH content=external"
+        ),
+    }
+    rows: list[dict[str, object]] = [
+        foreign,
+        _child_notice("child-late"),
+        _planner("Callback reply", 20),
+    ]
+    offsets = tuple(index * 100 for index in range(len(rows)))
+    transcript = TranscriptSnapshot(rows, offsets)
+    projection = OutputProjection(0)
+    pending = projection.pending_notices(rows)
+    assert {n.sender for n in pending} == {"other-conv", "child-late"}
+
+    reader = SubagentReader(tmp_path)
+    [deferred] = list(projection.background_replies(transcript, "conv", None))
+    reader._deferred[deferred.record_start] = deferred
+    assert reader._registered_replies("conv") == ()
+    descriptors = tmp_path / ".gemini/antigravity-cli/brain/conv/.system_generated/subagents"
+    descriptors.mkdir(parents=True)
+    _ = (descriptors / "child-late.json").write_text('{"conversationId":"child-late"}')
+    [released] = reader._registered_replies("conv")
+    assert released.record_start == offsets[0]

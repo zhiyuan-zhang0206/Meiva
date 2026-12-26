@@ -179,7 +179,7 @@ def _keep_generic_content(row: Mapping[str, object]) -> bool:
 def _keep_done_model_generic(head: str, content: str) -> bool:
     if head.startswith((_SUBAGENT_CREATE_PREFIX, _MESSAGE_SENT_PREFIX)):
         return True
-    if _TASK_CANCELLED_RE.match(head) is not None:
+    if len(content) <= _MAX_STATUS_GENERIC_CHARS and _TASK_CANCELLED_RE.match(head) is not None:
         return True
     if (
         len(content) <= _MAX_STATUS_GENERIC_CHARS

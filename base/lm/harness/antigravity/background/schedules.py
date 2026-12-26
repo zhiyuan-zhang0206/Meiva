@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.wire.acp import PlannerRowCodec
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
@@ -403,7 +403,13 @@ class Schedules:
             and timer.prompt == prompt
             and (timer in self.replies or timer.due <= now)
         )
-        return self._remove_detached({candidates[0].tool_id}) if len(candidates) == 1 else self
+        if len(candidates) != 1:
+            return self
+        matched = candidates[0]
+        return replace(
+            self._remove_detached({matched.tool_id}),
+            closed_task_ids=self._remember_closed(matched.task_id or sender),
+        )
 
     def _clear_armed_timer(self, sender: str) -> Schedules | None:
         cleared_ids = {timer.tool_use_id for timer in self.timers if timer.task_id == sender}
@@ -421,7 +427,10 @@ class Schedules:
     ) -> Schedules | None:
         for index, (_, task_id) in enumerate(self.expired_replies):
             if task_id == sender:
-                return self._forget_expiration(index)
+                return replace(
+                    self._forget_expiration(index),
+                    closed_task_ids=self._remember_closed(sender),
+                )
         key = (prompt, None)
         if key not in self.expired_replies:
             return None
@@ -432,7 +441,10 @@ class Schedules:
             for timer in pending
         ):
             return self
-        return self._forget_expiration(self.expired_replies.index(key))
+        return replace(
+            self._forget_expiration(self.expired_replies.index(key)),
+            closed_task_ids=self._remember_closed(sender),
+        )
 
     def _forget_expiration(self, index: int) -> Schedules:
         return replace(
@@ -613,7 +625,7 @@ def _param_str(params: Mapping[str, object], lower_name: str) -> str:
         stripped = value.strip()
         if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
             try:
-                decoded = object_sequence([json.loads(stripped)])[0]
+                decoded = object_of(json.loads, stripped)
             except ValueError:
                 return stripped
             if isinstance(decoded, str):
@@ -651,19 +663,7 @@ def _extract_task_id(content: str) -> str | None:
 
 
 def _param_prompt(params: Mapping[str, object]) -> str:
-    for key, value in params.items():
-        if key.lower() != "prompt" or not isinstance(value, str):
-            continue
-        stripped = value.strip()
-        if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
-            try:
-                decoded = object_of(json.loads, stripped)
-            except ValueError:
-                return stripped
-            if isinstance(decoded, str):
-                return decoded.strip()
-        return stripped
-    return ""
+    return _param_str(params, "prompt")
 
 
 def _timer_key(params: Mapping[str, object]) -> tuple[float, str, bool] | None:
