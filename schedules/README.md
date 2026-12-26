@@ -80,8 +80,11 @@ built-in it was not told to run.
   files and keeps the local version, and the checkout stays behind `main` until someone resolves
   it, in the checkout or on the pull request. Merge `sync/*` pull requests with a merge commit:
   after a squash, a note edited again can conflict with itself.
-- `self-evolution` runs the multi-metric OR-triggered real-usage learning loop (enable on one
-  coordinator host only). Every six hours it reads `$MEIVA_HOME/self_evolution/config.json`
+- `self-evolution` is a **metered schedule** carrying a **metered wake** policy (see
+  [Cluster and liveness vocabulary](../docs/conventions/architecture/vocabulary.md#the-words)):
+  a `cron` cadence polls deterministic signals every six hours at zero LLM cost, while the
+  metered wake policy decides whether enough real activity has accumulated to wake `owner_agent`
+  (enable on one coordinator host only). Every six hours it reads `$MEIVA_HOME/self_evolution/config.json`
   (`owner_agent` plus optional `thresholds` where `null` disables a dimension); when that file is
   absent it prints a setup hint and exits 0 so fresh deployments stay safe. It polls
   `POST /api/fleet/activity` with per-host incremental cursors from `state.json`, automatically
