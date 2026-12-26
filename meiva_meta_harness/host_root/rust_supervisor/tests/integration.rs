@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use meiva_host_root::auth::verify_bearer;
-use meiva_host_root::config::{load_root_config, read_bearer_token, validate_peer_bind};
+use meiva_host_root::config::{
+    capture_root_sha, load_root_config, read_bearer_token, validate_peer_bind,
+};
 use meiva_host_root::fs_ops::{atomic_symlink, read_symlink_target, HostLayout};
 use meiva_host_root::host_units::{
     FakeUnitRenderer, HostUnits, ReleaseUnitRenderer, RenderedUnit, SubprocessUnitRenderer,
@@ -738,6 +740,10 @@ fn stage_activate_rollback_and_bridge_retarget() {
         format!(r#"{{"release_id":"{REL_B}","drain_timeout_s":0.0}}"#).as_bytes(),
     );
     assert_eq!(code, 200, "{body}");
+    assert!(
+        env.server.should_exit(),
+        "activating another commit must trigger graceful self-exit after replying"
+    );
     let act: Value = serde_json::from_str(&body).expect("json");
     assert_eq!(act["ok"], true);
     assert_eq!(act["current_release"], REL_B);
@@ -1473,4 +1479,210 @@ fn prepare_release_rejects_concurrent_host_json_edit() {
     .err()
     .expect("concurrent edit must fail");
     assert!(err.contains("edited while it was read"), "{err}");
+}
+
+#[test]
+fn capture_root_sha_prefers_compiled_then_argv0_then_current_and_stays_immutable() {
+    let tmp = TempDir::new("capture-root-sha");
+    let host_home = tmp.path.join("host");
+    let layout = HostLayout::new(host_home.clone());
+    let rel_a = layout.releases_dir().join(REL_A);
+    let rel_b = layout.releases_dir().join(REL_B);
+    let pool_bin = host_home.join("shared/rust-builds/deadbeef/bin/meiva-host-root");
+    write_file(&pool_bin, b"#!/bin/sh\n", 0o755);
+    write_file(
+        &rel_a.join(RELEASE_RECORD),
+        release_record_json(SHA_A).as_bytes(),
+        0o644,
+    );
+    write_file(
+        &rel_b.join(RELEASE_RECORD),
+        release_record_json(SHA_B).as_bytes(),
+        0o644,
+    );
+    let rel_a_rust_bin = rel_a.join("rust-bin/meiva-host-root");
+    fs::create_dir_all(rel_a_rust_bin.parent().expect("parent")).expect("mkdir");
+    symlink(&pool_bin, &rel_a_rust_bin).expect("symlink pool");
+    atomic_symlink(&layout.current_link(), &rel_a).expect("current -> A");
+
+    // 1. Explicit compile-time SHA wins when non-empty.
+    assert_eq!(
+        capture_root_sha(Some(SHA_B), Some(&rel_a_rust_bin), &host_home).as_deref(),
+        Some(SHA_B)
+    );
+    // 2. Un-canonicalized argv[0] inside `<release>/rust-bin/` resolves release record,
+    //    never following into `shared/rust-builds/<hash>/bin/`.
+    let via_current = layout.current_link().join("rust-bin/meiva-host-root");
+    assert_eq!(
+        capture_root_sha(None, Some(&via_current), &host_home).as_deref(),
+        Some(SHA_A)
+    );
+    let via_rel_a = capture_root_sha(Some(""), Some(&rel_a_rust_bin), &host_home);
+    assert_eq!(via_rel_a.as_deref(), Some(SHA_A));
+
+    // Flip `current` to REL_B; the captured value stays SHA_A and a non-rust-bin argv[0]
+    // falls back to the active `<host_home>/current` record.
+    atomic_symlink(&layout.current_link(), &rel_b).expect("current -> B");
+    assert_eq!(via_rel_a.as_deref(), Some(SHA_A));
+    let standalone_bin = tmp.path.join("target/release/meiva-host-root");
+    assert_eq!(
+        capture_root_sha(None, Some(&standalone_bin), &host_home).as_deref(),
+        Some(SHA_B)
+    );
+    assert_eq!(
+        capture_root_sha(None, Some(&rel_a_rust_bin), &host_home).as_deref(),
+        Some(SHA_A)
+    );
+}
+
+#[test]
+fn activate_same_commit_or_failure_does_not_exit_but_new_commit_exits_zero() {
+    let tmp = TempDir::new("self-exit-daemon");
+    let user_home = tmp.path.join("user");
+    let host_home = tmp.path.join("host");
+    let agents_dir = user_home.join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents_dir).expect("agents dir");
+    fs::create_dir_all(&host_home).expect("host dir");
+    write_file(
+        &host_home.join("meiva.token"),
+        format!("{TEST_TOKEN}\n").as_bytes(),
+        0o600,
+    );
+    write_file(
+        &host_home.join("host.json"),
+        serde_json::to_string_pretty(&json!({
+            "node": "demo",
+            "cluster": "test",
+            "port": 18281,
+            "deploy": {
+                "python_bin": "/opt/toolchain/bin/python3.12",
+                "uv_bin": "/opt/toolchain/bin/uv",
+                "host_label": "meiva.host.demo",
+                "min_free_mb": 128,
+                "host": {"browser_session_db": host_home.join("state/sessions.sqlite3").display().to_string()}
+            }
+        }))
+        .expect("json")
+        .as_bytes(),
+        0o600,
+    );
+    let layout = HostLayout::new(host_home.clone());
+    let rel_a = layout.releases_dir().join(REL_A);
+    let rel_b = layout.releases_dir().join(REL_B);
+    write_file(
+        &rel_a.join(RELEASE_RECORD),
+        release_record_json(SHA_A).as_bytes(),
+        0o644,
+    );
+    write_file(
+        &rel_b.join(RELEASE_RECORD),
+        release_record_json(SHA_B).as_bytes(),
+        0o644,
+    );
+    atomic_symlink(&layout.current_link(), &rel_a).expect("current -> A");
+    let resolved_host = fs::canonicalize(&host_home).expect("canon host");
+    let node_entry = resolved_host
+        .join("bin/node_entry.py")
+        .display()
+        .to_string();
+    write_plist(
+        &agents_dir.join("meiva.host.demo.plist"),
+        "meiva.host.demo",
+        &[
+            "/opt/toolchain/bin/python3.12",
+            &node_entry,
+            "--home",
+            &resolved_host.display().to_string(),
+        ],
+    );
+
+    let bin = env!("CARGO_BIN_EXE_meiva-host-root");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+
+    let mut child = std::process::Command::new(bin)
+        .args([
+            "--host-home",
+            &host_home.display().to_string(),
+            "--user-home",
+            &user_home.display().to_string(),
+            "--agents-dir",
+            &agents_dir.display().to_string(),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--supervisor",
+            "fake",
+        ])
+        .spawn()
+        .expect("spawn daemon");
+    let auth = format!("Bearer {TEST_TOKEN}");
+
+    let mut ready = false;
+    for _ in 0..100 {
+        if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
+            drop(s.set_read_timeout(Some(Duration::from_millis(200))));
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(ready, "daemon did not bind");
+
+    // Startup captured root_sha from `<host_home>/current/.meiva-release.json`.
+    let (code, body) = http_call(
+        port,
+        "GET",
+        ROOT_STATUS_PATH,
+        &[("Authorization", &auth)],
+        &[],
+    );
+    assert_eq!(code, 200, "{body}");
+    let status: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(status["root_sha"], SHA_A);
+
+    // Failed activate does not exit.
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        br#"{"release_id":"rel-missing"}"#,
+    );
+    assert_eq!(code, 500);
+    thread::sleep(Duration::from_millis(120));
+    assert!(child.try_wait().expect("try_wait").is_none());
+
+    // Same-commit activate does not exit.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_A}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    thread::sleep(Duration::from_millis(120));
+    assert!(child.try_wait().expect("try_wait").is_none());
+
+    // Different-commit activate returns 200 OK first, then exits cleanly with status 0.
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &[("Authorization", &auth)],
+        format!(r#"{{"release_id":"{REL_B}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    let mut exited = None;
+    for _ in 0..100 {
+        if let Some(st) = child.try_wait().expect("try_wait") {
+            exited = Some(st);
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(exited.and_then(|s| s.code()), Some(0));
 }

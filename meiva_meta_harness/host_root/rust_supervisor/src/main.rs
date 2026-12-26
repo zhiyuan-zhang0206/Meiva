@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use meiva_host_root::config::{load_root_config, resolve_host_home, RootConfig};
+use meiva_host_root::config::{capture_root_sha, load_root_config, resolve_host_home, RootConfig};
 use meiva_host_root::fs_ops::{read_symlink_target, resolve_path};
 use meiva_host_root::host_units::{FakeUnitRenderer, ReleaseUnitRenderer, SubprocessUnitRenderer};
 use meiva_host_root::lifecycle::{
@@ -238,6 +238,19 @@ fn run() -> Result<(), String> {
         args.stage_command,
         Duration::from_secs(args.stage_timeout_s),
     );
+    let argv0 = env::args_os().next().map(|raw| {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            p
+        } else {
+            env::current_dir().map_or_else(|_| p.clone(), |cwd| cwd.join(&p))
+        }
+    });
+    let root_sha = capture_root_sha(
+        option_env!("MEIVA_ROOT_SHA"),
+        argv0.as_deref(),
+        &config.host_home,
+    );
     let runtime = Arc::new(RootRuntime {
         config,
         supervisor: backends.supervisor,
@@ -247,7 +260,7 @@ fn run() -> Result<(), String> {
         unit_renderer: backends.unit_renderer,
         uid,
         root_pid: std::process::id(),
-        root_sha: option_env!("MEIVA_ROOT_SHA").map(str::to_owned),
+        root_sha,
         op_delay: Duration::from_millis(args.fake_delay_ms),
     });
     let bind_addr = if bind_host.contains(':') && !bind_host.starts_with('[') {
@@ -267,7 +280,7 @@ fn run() -> Result<(), String> {
             handle_signal as *const () as libc::sighandler_t,
         );
     }
-    while !SHUTDOWN.load(Ordering::SeqCst) {
+    while !SHUTDOWN.load(Ordering::SeqCst) && !server.should_exit() {
         std::thread::sleep(Duration::from_millis(50));
     }
     server.shutdown();
