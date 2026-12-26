@@ -45,7 +45,7 @@ _PRELUDE = r"""
 func clean() {
     _ = try? mouseReleaseAll([:])
     _ = takeHeldNotices()
-    reset(); monitorStarts = 0; monitorStops = 0; abortStops = 0; holdCalls = []
+    reset(); monitorStarts = 0; monitorStops = 0; abortStops = 0; overlayStops = 0; holdCalls = []
     cursorDefault = CGPoint(x: 300, y: 300); trusted = true
 }
 func kinds() -> [CGEventType] { posted.map { $0.type } }
@@ -260,7 +260,7 @@ cursorDefault = CGPoint(x: 300, y: 300)
 clean(); try press(); cursorScript = [corner]
 heldMouseTick()
 precondition(kinds() == [.leftMouseUp, .flagsChanged] && posted[0].location == corner)
-precondition(abortStops == 1 && monitorStops == 1)
+precondition(abortStops == 1 && monitorStops == 1 && overlayStops == 1)
 let parked = takeHeldNotices()
 precondition(parked.count == 1 && parked[0]["reason"] as? String == "failsafe")
 // A tick with nothing held, or a pointer elsewhere, or an unreadable one, changes nothing.

@@ -66,6 +66,12 @@ from .wire import (
     MoveResult as MoveResult,
 )
 from .wire import (
+    OverlayHideResult as OverlayHideResult,
+)
+from .wire import (
+    OverlayShowResult as OverlayShowResult,
+)
+from .wire import (
     PingResult as PingResult,
 )
 from .wire import (
@@ -397,6 +403,21 @@ class PermissionsHelperClient(StatefulCalls):
         if args:
             self._require_native_input()
         return self.call("scroll", x=x, y=y, dy=dy, **args)
+
+    def _require_control_overlay(self) -> None:
+        self.require_capability("control_overlay_v1", "the control overlay")
+
+    def overlay_show(
+        self, label: str, *, ttl_seconds: float, scope: str = "screen"
+    ) -> OverlayShowResult:
+        """Show the controller on the main display or renew its expiry (1 to 3600 seconds)."""
+        self._require_control_overlay()
+        return self.call("overlay_show", label=label, ttl_seconds=ttl_seconds, scope=scope)
+
+    def overlay_hide(self) -> OverlayHideResult:
+        """Hide the controller and report whether the overlay was visible."""
+        self._require_control_overlay()
+        return self.call("overlay_hide")
 
     def _require_capture_indicator(self) -> None:
         if self.ping().get("capture_indicator_v1") is not True:

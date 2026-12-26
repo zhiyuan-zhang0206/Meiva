@@ -38,6 +38,8 @@ import Foundation
 import CoreGraphics
 import CoreFoundation
 enum OpError: Error { case bad(String) }
+func activeOverlayID() -> Int? { nil }
+func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage { fatalError("unexpected capture") }
 var processCreated = 0
 class Process {
     var executableURL: URL?
@@ -63,6 +65,8 @@ class NSWorkspace {
     var runningApplications = [NSRunningApplication(77, nil, "org.test.target")]
 }
 var windowRows: [[String: Any]] = [
+    [kCGWindowLayer as String: 0, kCGWindowOwnerPID as String: Int(getpid()), kCGWindowNumber as String: 99,
+     kCGWindowBounds as String: ["X": 0, "Y": 0, "Width": 200, "Height": 120]],
     [kCGWindowLayer as String: 0, kCGWindowOwnerPID as String: 77, kCGWindowNumber as String: 42,
      kCGWindowBounds as String: ["X": 30, "Y": 40, "Width": 80, "Height": 40],
      kCGWindowIsOnscreen as String: false],
@@ -138,6 +142,8 @@ class NSBitmapImageRep {
     checks = r"""
 let apps = listApps()["apps"] as! [[String: Any]]
 precondition(apps[0]["name"] is NSNull && apps[0]["bundle_id"] as? String == "org.test.target")
+let unfiltered = try listWindows([:])["windows"] as! [[String: Any]]
+precondition(unfiltered.count == 1)
 let windows = try listWindows(["app": "org.test.target"])["windows"] as! [[String: Any]]
 precondition(windows.count == 1 && windows[0]["w"] as? CGFloat == 80)
 precondition(windows[0]["title"] is NSNull && windows[0]["on_screen"] as? Bool == false)

@@ -144,7 +144,9 @@ cursorReadFails = false
 reset(); cursorDefault = CGPoint(x: 0, y: 0); abortStops = 0; holdCalls = []
 for method in ["click", "move", "scroll", "key", "type", "drag", "focus_app", "ax_act", "clipboard_write"] {
     let stopsBefore = abortStops
+    let hiddenBefore = overlayStops
     let response = dispatch(["id": 1, "method": method, "x": 1, "y": 2, "dy": 3, "code": 0])
+    precondition(overlayStops == hiddenBefore + 1)
     precondition(abortStops == stopsBefore + 1, "\(method) abort left the capture indicator running")
     precondition(response["ok"] as? Bool == false)
     precondition(response["error_code"] as? String == "user_abort")
