@@ -115,13 +115,16 @@ class ActiveSchedule(_Wire):
     external_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None
     source: Literal["platform", "harness"]
     name: Annotated[str, Field(min_length=1, max_length=1024)]
-    status: Literal["scheduled", "running", "stopped", "error"]
-    trigger_kind: Literal["at", "cron", "every"]
+    status: Literal["scheduled", "running", "paused", "error"]
+    last_error: str | None = None
+    # Some harnesses report a live timer without revealing its trigger.
+    trigger_kind: Literal["at", "cron", "every"] | None
     cron_expr: Annotated[str, Field(max_length=1024)] | None
     interval_seconds: Annotated[int, Field(gt=0)] | None
     run_at: AwareDatetime | None
     timezone: Annotated[str, Field(max_length=128)] | None
-    next_launch_at: AwareDatetime | None
+    next_launch_at: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def validate_identity(self) -> Self:
@@ -267,6 +270,7 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
     active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
     active_schedules_count: int = Field(default=0, ge=0, exclude_if=_zero)
+    has_live_background: bool | None = Field(default=None, exclude_if=_unset)
     working: bool | None = Field(default=None, exclude_if=_unset)
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
@@ -307,7 +311,6 @@ class LiveUserAgent(_LiveRosterAgent[Harness, Literal["running", "idling"]]):
     """Hosted activity including the observations used to build the visible roster."""
 
     alias: ConfirmedSeq | None = None
-    has_live_background: bool | None = Field(default=None, exclude_if=_unset)
     worker: LiveDescendant | None = Field(default=None, exclude_if=_unset)
     worker_observations: tuple[WorkerObservation, ...] | None = Field(
         default=None, exclude_if=_unset

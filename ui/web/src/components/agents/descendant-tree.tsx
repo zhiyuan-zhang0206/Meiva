@@ -56,7 +56,10 @@ function DescendantRow({ node, depth, onSelect, onInspect }: RowHandlers & {
                   active_descendants_count: node.descendantsCount,
                   has_live_background: node.hasLiveBackground,
                 }}
+                harness={node.harness}
+                shells={node.shells}
                 schedules={node.schedules}
+                getDescendants={() => node.children}
                 onInspect={agent && onInspect ? (section) => onInspect(agent, section) : undefined}
               />
             }

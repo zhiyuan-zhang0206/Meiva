@@ -53,20 +53,38 @@
             "enum": [
               "scheduled",
               "running",
-              "stopped",
+              "paused",
               "error"
             ],
             "title": "Status",
             "type": "string"
           },
-          "trigger_kind": {
-            "enum": [
-              "at",
-              "cron",
-              "every"
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Trigger Kind",
-            "type": "string"
+            "title": "Last Error"
+          },
+          "trigger_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "at",
+                  "cron",
+                  "every"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Kind"
           },
           "cron_expr": {
             "anyOf": [
@@ -127,6 +145,18 @@
               }
             ],
             "title": "Next Launch At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           }
         },
         "required": [
@@ -139,8 +169,7 @@
           "cron_expr",
           "interval_seconds",
           "run_at",
-          "timezone",
-          "next_launch_at"
+          "timezone"
         ],
         "title": "ActiveSchedule",
         "type": "object"
@@ -2890,6 +2919,17 @@
             "minimum": 0,
             "title": "Active Schedules Count",
             "type": "integer"
+          },
+          "has_live_background": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Live Background"
           },
           "working": {
             "anyOf": [

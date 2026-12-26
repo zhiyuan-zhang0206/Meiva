@@ -4,6 +4,9 @@ import asyncio
 from pathlib import Path
 
 from base.api_contracts.harness.arp.events import UnsolicitedOutput
+from base.clock.tests.fakes import clock_over
+from base.clock.tests.manual_timers import ManualTimers
+from base.lm.harness.codex.app_server.commands import OpenCommands, started_at_seconds
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import Harness, start
 from base.lm.harness.delivery.tests.sent import send
@@ -163,5 +166,51 @@ async def test_a_turn_the_server_starts_itself_is_observed_and_not_reported_as_u
 
         assert delivered == []
         assert not harness.session.background_work()
+    finally:
+        await stop(harness)
+
+
+def test_open_commands_preserves_real_started_at() -> None:
+    assert started_at_seconds({"startedAtMs": True}) is None
+    assert started_at_seconds({"startedAtMs": -1}, {"startedAtMs": 2500}) == 2.5
+    assert started_at_seconds({"startedAtMs": 1200}, {"startedAtMs": 2500}) == 1.2
+
+    cmds = OpenCommands().seen("started", "t1", command_item(), now=100.0)
+    assert cmds.items[0].started_at == 100.0
+    cmds = cmds.seen("started", "t1", command_item(), now=150.0)
+    assert cmds.items[0].started_at == 100.0
+    cmds = cmds.seen("started", "t1", command_item(), started_at=42.0, now=160.0)
+    assert cmds.items[0].started_at == 42.0
+
+
+async def test_session_records_command_started_at_from_params_and_clock(tmp_path: Path) -> None:
+    timers = ManualTimers()
+    harness = await start(tmp_path, clock=clock_over(timers))
+    try:
+        turn = await send(harness, "run")
+        await harness.turn_started(1)
+        harness.server.emit(
+            "item/started",
+            {
+                "threadId": harness.server.thread_id,
+                "turnId": harness.server.current_turn,
+                "startedAtMs": 12_500,
+                "item": command_item("call-ts"),
+            },
+        )
+        harness.server.emit(
+            "item/started",
+            {
+                "threadId": harness.server.thread_id,
+                "turnId": harness.server.current_turn,
+                "item": command_item("call-clock"),
+            },
+        )
+        harness.probe.spawn(5001, "sleep 3917")
+        harness.server.complete()
+        _ = await asyncio.wait_for(turn.outcome(), 2)
+        by_id = {item.item_id: item for item in harness.session.background_work().items}
+        assert by_id["call-ts"].started_at == 12.5
+        assert by_id["call-clock"].started_at == timers.now().timestamp()
     finally:
         await stop(harness)

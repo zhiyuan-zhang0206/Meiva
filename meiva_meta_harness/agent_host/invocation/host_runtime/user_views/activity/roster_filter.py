@@ -54,6 +54,7 @@ def needs_cold_record(
     version: int | None,
     heard_from: int | None,
     keep_hidden: Collection[UUID] = (),
+    has_running_schedule: Callable[[UUID], bool] | None = None,
 ) -> bool:
     """Whether `agent.db` must be opened on this roster pass instead of skipping it lazily."""
     if not is_born_hidden or is_focused(agent) or agent in roster_flags or agent in keep_hidden:
@@ -61,7 +62,11 @@ def needs_cold_record(
     found = hosted.get(agent)
     if found is not None and found.runner is not Runner.HOST:
         return True
-    if running_turn_id(agent) is not None or shells.get(agent, 0) > 0:
+    if (
+        running_turn_id(agent) is not None
+        or shells.get(agent, 0) > 0
+        or (has_running_schedule is not None and has_running_schedule(agent))
+    ):
         return True
     return version is not None and heard_from is not None and version != heard_from
 
@@ -79,6 +84,7 @@ def select_cold_candidates(
     versions: Sequence[int | None],
     heard_from: int | None,
     keep_hidden: Collection[UUID] = (),
+    has_running_schedule: Callable[[UUID], bool] | None = None,
 ) -> tuple[list[UUID], list[UUID]]:
     """Split `agents_seq` into `(must_open, skipped_host)` for cold `read_roster_pass`."""
     wanted = {
@@ -95,6 +101,7 @@ def select_cold_candidates(
             version=version,
             heard_from=heard_from,
             keep_hidden=keep_hidden,
+            has_running_schedule=has_running_schedule,
         )
     }
     add_hidden_ancestors(wanted, workers, hosted)

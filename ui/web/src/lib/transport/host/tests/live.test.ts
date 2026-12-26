@@ -195,7 +195,7 @@ describe("live Chat transport", () => {
       status: "running", trigger_kind: "cron", interval_seconds: null,
       cron_expr: null, run_at: null, timezone: null, next_launch_at: null,
     };
-    const row = { ...live, active_schedules: [platform, harness] };
+    const row = { ...live, has_live_background: true, active_schedules: [platform, harness] };
     expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
     expect(readLiveRoster({ agents: [live], unavailable_hosts: [] })).toEqual([live]);
     for (const invalid of [
@@ -203,6 +203,7 @@ describe("live Chat transport", () => {
       { ...platform, external_id: harness.external_id },
       { ...harness, id: platform.id },
       { ...harness, next_launch_at: "2026-12-13" },
+      { ...harness, expires_at: "2026-12-13" },
     ]) {
       expect(() => readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }], unavailable_hosts: [] })).toThrow("Invalid live Chat");
     }

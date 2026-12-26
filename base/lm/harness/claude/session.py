@@ -66,6 +66,7 @@ from base.lm.harness.claude.inbound import (
     ScheduledWork,
     assistant_texts,
     counts_as_step,
+    cron_zone_name,
     is_tool_result,
     message_kind,
     started_identity,
@@ -624,6 +625,10 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             return None
         return cron_fire_after(cron, self._clock.now().timestamp(), zone)
 
+    def _next_fire(self, cron: str, after: float) -> float | None:
+        zone = self.config.cron_timezone
+        return None if zone is None else cron_fire_after(cron, after, zone)
+
     def background_work(self) -> BackgroundWork:
         if self._closed:
             return BackgroundWork()
@@ -631,7 +636,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         return BackgroundWork(
             (
                 *self._background.items,
-                *self._scheduled.pending_at(now),
+                *self._scheduled.reported_at(
+                    now, self._next_fire, timezone=cron_zone_name(self.config.cron_timezone)
+                ),
                 *(a.item for a in self._answering if now < a.deadline),
                 *self._observed_turn_items(),
             )

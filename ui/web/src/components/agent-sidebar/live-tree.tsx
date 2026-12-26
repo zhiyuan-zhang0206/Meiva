@@ -12,6 +12,7 @@ import { RowActivity } from "@/components/agents/row-activity";
 import { ForkDialog } from "@/components/agent-sidebar/fork-dialog";
 import { NestDialog } from "@/components/agent-sidebar/nest-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { descendantTree } from "@/lib/agents/descendants";
 import { type LiveNode } from "@/lib/agents/live-tree";
 import {
   isAgentUuid,
@@ -262,20 +263,19 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, onFork, ag
                 attentionBar={attention !== null ? (
                   <AttentionMark question={view?.has_open_question === true} label={attention} />
                 ) : null}
-                activity={onInspectActivity && (
+                activity={
                   <RowActivity
-                    agent={{
-                      active_shells_count: link.active_shells_count ?? link.shells?.length,
-                      active_schedules_count: link.active_schedules_count ?? link.active_schedules?.length,
-                      active_descendants_count: link.active_descendants_count,
-                    }}
+                    agent={link}
+                    harness={link.harness}
+                    shells={link.shells}
                     schedules={link.active_schedules}
-                    onInspect={(section) => {
+                    getDescendants={() => descendantTree(link.agent, agents ?? [], link.descendants)}
+                    onInspect={onInspectActivity && ((section) => {
                       dismissHover();
                       onInspectActivity(address, link.agent, section);
-                    }}
+                    })}
                   />
-                )}
+                }
               >
                 {editing ? (
                   <div

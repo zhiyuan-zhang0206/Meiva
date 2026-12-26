@@ -195,9 +195,17 @@ Domain truth and UI visibility projection are strictly separate layers ([canonic
 They select the agent and open the composer dock on the matching tab, once
 the live snapshot has it. The row renders the clock only when the
 Agent's Host reports active schedules in the live roster. On fine pointers,
-hovering the clock opens a read-only schedule card (`schedule-hover-card`) that
-reuses the compact divided Descendants row styling without repeating leading
-clock icons on each row. Clicking the clock
+the activity icons share the row's 400 ms hover delay and 300 ms warm window.
+SquareTerminal represents actual background shells only. A row with unlisted
+background work and no shells uses a static Hourglass in the same slot. It
+opens a read-only explanation on hover and has no associated dock action.
+The Bot previews the active children. The Clock marks paused or failing
+schedules with a small red dot. Its preview and the dock use the same rows,
+identifying Host or the responsible harness alongside the name. A schedule's
+own ring marks a running script. Its agent's working slot remains independent.
+A launch time comes only from `next_launch_at`. An observation with no known
+trigger reads `observed`, with its `expires_at` explicitly labeled as expiry.
+Clicking the clock
 selects that Agent, closes the mobile drawer when present and opens the dock on
 Schedules. Receiving a machine schedule's work does not add a clock.
 On the sidebar row itself, a pending visual in Sunset Orange

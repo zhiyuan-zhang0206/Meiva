@@ -30,14 +30,14 @@ indicators or warning/accent colors in the dock bar):
 2. **Steps** (`ListChecks`) — always shows `Steps <done>/<total>` in both
    collapsed and expanded states. The multi-line objective renders above the
    steps list with no `"Goal"` prefix, full wrapping, and compact padding.
-3. **Background Shells** (`SquareTerminal`) — a shell row shows the command, its
-   shell session or harness, and the elapsed time, with the same in full on a
-   hover card.
+3. **Background Shells** (`SquareTerminal`) — each shell shows its command,
+   source (Host or harness), and elapsed time when known. Other background work
+   has a static hourglass in the sidebar and the descendants tree.
 4. **Descendants** (`Bot`) — the tree of active descendants
    (`components/agents/descendant-tree.tsx`), with the sidebar's rows.
-5. **Schedules** (`Clock`) — a schedule row shows the name, the harness that set
-   it, the frequency and the next launch; its tooltip adds the trigger and the
-   machine.
+5. **Schedules** (`Clock`) — each row shows its name, source, status and any
+   pause or error reason. A known trigger and next launch are distinct from the
+   observation expiry. An observation alone has no implied launch time.
 
 The three activity tabs take their icon, name and order from the sidebar row's
 icons (`AGENT_ACTIVITIES`), show an icon and a count, and are there only while

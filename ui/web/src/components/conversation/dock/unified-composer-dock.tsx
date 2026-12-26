@@ -360,6 +360,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-questions"
+                  title="Questions"
                   aria-selected={isSelected("questions")}
                   onClick={() => handleSelectTab("questions")}
                   className={tabClass(isSelected("questions"), crowded)}
@@ -374,6 +375,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-steps"
+                  title="Steps"
                   aria-selected={isSelected("steps")}
                   onClick={() => handleSelectTab("steps")}
                   className={tabClass(isSelected("steps"), crowded)}
@@ -383,13 +385,14 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   <span className="tabular-nums">{`${doneCount}/${stepCount}`}</span>
                 </button>
               )}
-              {activities.map(({ section, label, Icon }) => (
+              {activities.map(({ section, label, Icon, title }) => (
                 <button
                   key={section}
                   type="button"
                   role="tab"
                   data-testid={`dock-tab-${section}`}
                   aria-selected={isSelected(section)}
+                  title={title}
                   aria-label={label(activityCounts[section])}
                   onClick={() => handleSelectTab(section)}
                   className={tabClass(isSelected(section), crowded)}
@@ -403,6 +406,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-pending"
+                  title="Pending"
                   aria-selected={isSelected("pending")}
                   onClick={() => handleSelectTab("pending")}
                   className={tabClass(isSelected("pending"), crowded)}

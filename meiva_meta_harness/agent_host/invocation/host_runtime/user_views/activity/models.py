@@ -17,13 +17,16 @@ from base.lm.harness.session import BackgroundItem
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
     AgentRecord,
+    ScheduleRuntimeState,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, Runner
 
 type LiveScheduleWork = Callable[
     [Sequence[UUID]], Awaitable[Mapping[UUID, tuple[BackgroundItem, ...]]]
 ]
-type WorkerKey = tuple[AgentRecord, WorkerIdentity, Runner, int | None, int, bool, bool]
+type WorkerKey = tuple[
+    AgentRecord, WorkerIdentity, Runner, int | None, int, bool, bool, ScheduleRuntimeState
+]
 type VisibleDynamicSnapshot = tuple[
     tuple[UUID, ContextUsage | None, LiveHostModel | None, bool | None], ...
 ]

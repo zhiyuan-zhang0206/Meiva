@@ -77,6 +77,8 @@ def _to_background_item(entry: BridgeBackgroundItem) -> BackgroundItem:
         item_id=entry.item_id,
         started_at=entry.started_at,
         scheduled_at=entry.scheduled_at,
+        cron_expr=entry.cron_expr,
+        timezone=entry.timezone,
         working=entry.working,
         parent_id=entry.parent_id,
     )

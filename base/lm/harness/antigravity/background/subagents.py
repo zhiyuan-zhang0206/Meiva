@@ -36,6 +36,7 @@ class TrackedSubagent:
     has_live_schedule: bool = False
     has_live_background: bool = False
     below: tuple[BackgroundItem, ...] = ()
+    started_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +189,7 @@ class BackgroundSubagents:
                 working=signals.is_working,
                 has_live_schedule=signals.has_schedule,
                 has_live_background=signals.has_background,
+                started_at=entry.started_at if entry.started_at is not None else now,
             )
         if entry.awaiting_descendants:
             return replace(
@@ -264,6 +266,7 @@ class BackgroundSubagents:
                     working=signals.is_working,
                     has_live_schedule=signals.has_schedule,
                     has_live_background=signals.has_background,
+                    started_at=now,
                 )
             )
         ordered = tuple(updated)
@@ -304,6 +307,7 @@ class BackgroundSubagents:
                     entry.label,
                     until=entry.until,
                     item_id=cid,
+                    started_at=entry.started_at,
                     working=entry.working,
                 )
             )
@@ -333,8 +337,12 @@ class BackgroundSubagents:
         label = _format_subagent_label(role)
         existing = self._by_id(cid)
         if existing is not None:
-            if role and existing.label == _format_subagent_label(None):
-                return self._upsert(replace(existing, label=label))
+            started_at = existing.started_at if existing.started_at is not None else now
+            new_label = (
+                label if role and existing.label == _format_subagent_label(None) else existing.label
+            )
+            if new_label != existing.label or started_at != existing.started_at:
+                return self._upsert(replace(existing, label=new_label, started_at=started_at))
             return self
         return self._upsert(
             TrackedSubagent(
@@ -343,6 +351,7 @@ class BackgroundSubagents:
                 active=True,
                 until=now + self.silence_seconds,
                 working=True,
+                started_at=now,
             )
         )
 
@@ -365,6 +374,7 @@ class BackgroundSubagents:
                     until=now + self.silence_seconds,
                     awaiting_descendants=False,
                     working=True,
+                    started_at=existing.started_at if existing.started_at is not None else now,
                 )
             )
         role = child_label(recipient) if child_label is not None else None
@@ -375,6 +385,7 @@ class BackgroundSubagents:
                 active=True,
                 until=now + self.silence_seconds,
                 working=True,
+                started_at=now,
             )
         )
 
@@ -462,6 +473,14 @@ class BackgroundSubagents:
         return replace(self, entries=kept, killed_ids=killed)
 
 
+def _keep_started_at(
+    existing: TrackedSubagent | None, now: float, *, active: bool = True
+) -> float | None:
+    if existing is not None and existing.started_at is not None:
+        return existing.started_at
+    return now if active else None
+
+
 def _build_list_entry(
     cid: str,
     label: str,
@@ -489,6 +508,7 @@ def _build_list_entry(
         working=state_norm == "running",
         has_live_schedule=has_schedule,
         has_live_background=has_background,
+        started_at=_keep_started_at(existing, now, active=effective_active),
     )
 
 

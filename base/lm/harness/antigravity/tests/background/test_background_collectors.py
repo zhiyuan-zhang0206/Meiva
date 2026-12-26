@@ -698,3 +698,74 @@ def test_was_canceled_notice_and_manage_task_kill_close_daemon_and_schedule() ->
     )
     assert sched_changed
     assert state.pending_at(NOW + 20) == ()
+
+
+def test_background_commands_and_subagents_preserve_started_at() -> None:
+    cmds = BackgroundCommands(command_ttl_seconds=600.0)
+    cmds = cmds.observe_launched("conv/task-1", {"CommandLine": "sleep 60"}, "", now=NOW)
+    assert cmds.pending_at(NOW)[0].started_at == NOW
+
+    cmds = cmds.observe_tool(
+        ToolUse("t1", "c1", "run_command", {"CommandLine": "sleep 60"}), now=NOW + 10
+    )
+    cmds = cmds.observe_tool(
+        ToolResult("t1", "c1", is_error=False, content=_bg_cmd_result("conv/task-1")),
+        now=NOW + 10,
+    )
+    assert cmds.pending_at(NOW + 10)[0].started_at == NOW
+
+    cmds = cmds.observe_notice(
+        "conv/task-1", "Background command is still running after 20s: ok", now=NOW + 20
+    )
+    assert cmds.pending_at(NOW + 20)[0].started_at == NOW
+
+    subs = BackgroundSubagents(silence_seconds=300.0)
+    subs = subs.observe_tool(
+        ToolUse("t1", "s1", "invoke_subagent", {"Role": "Helper", "TypeName": "self"}),
+        now=NOW,
+    )
+    subs = subs.observe_tool(
+        ToolResult("t1", "s1", is_error=False, content=_spawn_result(CHILD_A)),
+        now=NOW,
+    )
+    assert subs.pending_at(NOW)[0].started_at == NOW
+    subs = subs.observe_notice(CHILD_A, now=NOW + 10)
+    subs = subs.observe_tool(
+        ToolUse("t2", "m1", "send_message", {"Recipient": CHILD_A, "Message": "continue"}),
+        now=NOW + 20,
+    )
+    subs = subs.observe_tool(
+        ToolResult("t2", "m1", is_error=False, content=f'Message sent to "{CHILD_A}".'),
+        now=NOW + 20,
+    )
+    assert subs.pending_at(NOW + 20)[0].started_at == NOW
+
+    listed = BackgroundSubagents(silence_seconds=300.0)
+    listed = listed.observe_tool(
+        ToolUse("t3", "l1", "manage_subagents", {"Action": "list"}),
+        now=NOW + 30,
+    )
+    listed = listed.observe_tool(
+        ToolResult(
+            "t3",
+            "l1",
+            is_error=False,
+            content=json.dumps([{"conversationId": CHILD_B, "role": "Worker", "state": "running"}]),
+        ),
+        now=NOW + 30,
+    )
+    assert listed.pending_at(NOW + 30)[0].started_at == NOW + 30
+    listed = listed.observe_tool(
+        ToolUse("t4", "l2", "manage_subagents", {"Action": "list"}),
+        now=NOW + 60,
+    )
+    listed = listed.observe_tool(
+        ToolResult(
+            "t4",
+            "l2",
+            is_error=False,
+            content=json.dumps([{"conversationId": CHILD_B, "role": "Worker", "state": "running"}]),
+        ),
+        now=NOW + 60,
+    )
+    assert listed.pending_at(NOW + 60)[0].started_at == NOW + 30

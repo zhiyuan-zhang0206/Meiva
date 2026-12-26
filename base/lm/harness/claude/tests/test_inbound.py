@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import UTC, timedelta, timezone
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from base.api_contracts.harness.arp.events import (
@@ -13,6 +16,7 @@ from base.lm.harness.claude.inbound import (
     MessageKind,
     ScheduledWork,
     SessionIdentity,
+    cron_zone_name,
     is_tool_result,
     message_kind,
     started_identity,
@@ -176,6 +180,86 @@ def test_cron_list_and_explicit_lifetime_overrides() -> None:
     )
     assert len(explicit_ms.pending_at(start + 5 * 86400.0 - 1.0)) == 1
     assert explicit_ms.pending_at(start + 5 * 86400.0) == ()
+
+
+def test_cron_zone_name() -> None:
+    assert cron_zone_name(None) is None
+    assert cron_zone_name(ZoneInfo("Asia/Shanghai")) == "Asia/Shanghai"
+    assert cron_zone_name(UTC) == "UTC"
+    assert cron_zone_name(timezone(timedelta(hours=8))) == "UTC+08:00"
+
+
+def test_recurring_cron_metadata_and_list_delete() -> None:
+    start = 1_700_000_000.0
+    scheduled = (
+        ScheduledWork()
+        .tool_used("c1", "CronCreate", {"cron": " 0 * * * * ", "prompt": "check"})
+        .tool_returned(
+            "c1",
+            content="Scheduled recurring job job1.",
+            is_error=False,
+            structured={"id": "job1", "recurring": True},
+            now=start,
+        )
+        .tool_used(
+            "c2",
+            "CronCreate",
+            {"cron": "30 20 21 12 *", "prompt": "once", "recurring": False},
+        )
+        .tool_returned(
+            "c2",
+            content="Scheduled one-shot task job2.",
+            is_error=False,
+            structured={"id": "job2", "recurring": False},
+            now=start,
+        )
+    )
+    items = {
+        item.item_id: item
+        for item in scheduled.reported_at(
+            start, lambda expr, after: after + 60.0 if expr else None, timezone="Asia/Shanghai"
+        )
+    }
+    assert (items["job1"].cron_expr, items["job1"].timezone, items["job1"].scheduled_at) == (
+        "0 * * * *",
+        "Asia/Shanghai",
+        start + 60.0,
+    )
+    assert (items["job2"].cron_expr, items["job2"].timezone) == (None, None)
+
+    deleted = scheduled.tool_used("d1", "CronDelete", {"id": "job1"}).tool_returned(
+        "d1", content="Deleted", is_error=False, structured={}, now=start + 1
+    )
+    assert [item.item_id for item in deleted.reported_at(start + 1, lambda _expr, _after: 1.0)] == [
+        "job2"
+    ]
+
+    listed = (
+        ScheduledWork()
+        .tool_used("l1", "CronList", {})
+        .tool_returned(
+            "l1",
+            content="",
+            is_error=False,
+            structured={
+                "jobs": [
+                    {
+                        "id": "job3",
+                        "cron": "*/15 * * * *",
+                        "prompt": "tick",
+                        "recurring": True,
+                    }
+                ]
+            },
+            now=start,
+        )
+    )
+    [listed_item] = listed.reported_at(start, lambda _expr, after: after + 900.0, timezone="UTC")
+    assert (listed_item.cron_expr, listed_item.timezone, listed_item.scheduled_at) == (
+        "*/15 * * * *",
+        "UTC",
+        start + 900.0,
+    )
 
 
 @pytest.mark.parametrize(

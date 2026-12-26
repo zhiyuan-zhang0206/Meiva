@@ -26,6 +26,7 @@ class Changes:
 
     def __init__(self) -> None:
         self._seq = 0
+        self._schedule_runtime_seq = 0
         self._lock = Lock()
         self._listeners: set[Callable[[], None]] = set()
         # The count at the last change of each database since `_heard_from`, by its path.
@@ -55,8 +56,21 @@ class Changes:
 
     def mark(self, database: Path | None = None) -> None:
         """`database` names the file that changed, for a change that is one of a file."""
+        self._mark(database, schedule_runtime=False)
+
+    @property
+    def schedule_runtime_seq(self) -> int:
+        """The last running or paused transition, including those with no database commit."""
+        return self._schedule_runtime_seq
+
+    def mark_schedule_runtime(self) -> None:
+        self._mark(None, schedule_runtime=True)
+
+    def _mark(self, database: Path | None, *, schedule_runtime: bool) -> None:
         with self._lock:
             self._seq += 1
+            if schedule_runtime:
+                self._schedule_runtime_seq = self._seq
             if database is not None:
                 self._databases[str(database)] = self._seq
             listeners = tuple(self._listeners)

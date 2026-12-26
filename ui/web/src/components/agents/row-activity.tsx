@@ -1,46 +1,42 @@
 "use client";
 
 import * as Popover from "@radix-ui/react-popover";
-import { Bot, Clock, SquareTerminal } from "lucide-react";
-import { useId } from "react";
+import { Bot, Clock, Hourglass, SquareTerminal } from "lucide-react";
+import { useId, type ReactNode } from "react";
 
-import type { LiveSchedule } from "@/lib/contracts/types";
-import { useWallDate } from "@/lib/format/now/use-wall-date";
-import { formatScheduleFrequency } from "@/lib/format/schedule";
-import { formatRelative } from "@/lib/format/time";
+import { descendantName, type DescendantNode } from "@/lib/agents/descendants";
+import type { LiveSchedule, LiveShell } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import type { ActivitySection } from "@/lib/state/store";
 
-import { AgentHoverContent, useAgentRowHover } from "./agent-hover-card";
+import { activitySource, ScheduleList, ShellList } from "./activity-lists";
+import { AgentHoverContent, LIVE_LIVENESS_LABELS, useAgentRowHover } from "./agent-hover-card";
 
 const BACKGROUND_SHELLS_TITLE = "Background Shells";
 
 export const AGENT_ACTIVITIES = {
   shells: {
     section: "shells",
-    field: "active_shells_count",
     label: (count: number) => count === 1 ? "1 running shell" : `${count} running shells`,
-    flagLabel: "Active background work",
     title: BACKGROUND_SHELLS_TITLE,
+    previewId: "shell-hover-card",
     Icon: SquareTerminal,
     showCount: false,
   },
   descendants: {
     section: "descendants",
-    field: "active_descendants_count",
     label: (count: number) => count === 1 ? "1 active descendant" : `${count} active descendants`,
-    flagLabel: null,
     title: "Descendants",
+    previewId: "descendants-hover-card",
     Icon: Bot,
     showCount: true,
   },
   schedules: {
     section: "schedules",
-    field: "active_schedules_count",
     label: (count: number) => count === 1 ? "1 active schedule" : `${count} active schedules`,
-    flagLabel: "Active schedule",
     title: "Schedules",
+    previewId: "schedule-hover-card",
     Icon: Clock,
     showCount: false,
   },
@@ -80,131 +76,133 @@ function ActivityIcon({ Icon, count, showCount }: { Icon: typeof Clock; count: n
   );
 }
 
-function activityFlag(agent: Partial<ActivityCounts>, section: ActivitySection): boolean {
-  if (section === "shells") return Boolean(agent.has_live_background);
-  return false;
+interface RowActivityProps {
+  agent: ActivityCounts;
+  harness?: string;
+  schedules?: readonly LiveSchedule[];
+  shells?: readonly LiveShell[];
+  getDescendants?: () => readonly DescendantNode[];
+  onInspect?: (section: ActivitySection) => void;
 }
 
-function ScheduleHoverCard({ schedules }: { schedules: readonly LiveSchedule[] }) {
-  const now = useWallDate();
+const WAITING = "Waiting for background activity";
+// A pointer cannot scroll a hover card. Leave longer lists to the dock.
+const PREVIEW_ROWS = 5;
+
+function DescendantPreview({ nodes }: { nodes: readonly DescendantNode[] }) {
   return (
-    <AgentHoverContent testId="schedule-hover-card" className="w-64">
-      <div className={cn("items-center justify-between gap-2 pb-1 text-[11px] font-medium text-muted-foreground", FLEX)}>
-        <span>{AGENT_ACTIVITIES.schedules.title}</span>
-        <span className="tabular-nums">{schedules.length}</span>
+    <ul className="divide-y divide-border/40">
+      {nodes.slice(0, PREVIEW_ROWS).map((node) => (
+        <li key={node.key} className={cn("items-center gap-2 py-1 text-[11px] text-muted-foreground", FLEX)}>
+          <span className={cn("truncate text-xs text-foreground", FLEX_1, MIN_W_0)}>{descendantName(node)}</span>
+          {node.liveness && <span>{LIVE_LIVENESS_LABELS[node.liveness]}</span>}
+          <span>{activitySource(node.agent ? "platform" : "harness", node.harness)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ActivityPreview({ section, count, shells, schedules, getDescendants, harness }: {
+  section: ActivitySection;
+  count: number;
+} & Omit<RowActivityProps, "agent" | "onInspect">) {
+  const descendants = section === "descendants" ? getDescendants?.() : undefined;
+  const activity = AGENT_ACTIVITIES[section];
+  const listed = section === "shells" ? shells : section === "schedules" ? schedules : descendants;
+  const remaining = count - Math.min(listed?.length ?? 0, PREVIEW_ROWS);
+  return (
+    <AgentHoverContent testId={activity.previewId} className="w-80 max-w-[calc(100vw-1rem)]">
+      <div className={cn("items-center justify-between pb-1 text-[11px] font-medium text-muted-foreground", FLEX)}>
+        <span>{activity.title}</span>
+        <span className="tabular-nums">{count}</span>
       </div>
-      <ul className="divide-y divide-border/40">
-        {schedules.map((schedule, index) => (
-          <li
-            key={schedule.source === "harness" ? `harness:${schedule.external_id ?? index}` : `platform:${schedule.id ?? index}`}
-            className={cn("min-h-6 items-center gap-2 py-1 text-xs leading-4", FLEX)}
-          >
-            <span className={cn("truncate text-popover-foreground", FLEX_1, MIN_W_0)}>
-              {schedule.name}
-            </span>
-            <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
-              {schedule.status === "error" ? "error" : formatScheduleFrequency(schedule)}
-              {schedule.next_launch_at ? (
-                <>
-                  {" · "}
-                  <time dateTime={schedule.next_launch_at}>
-                    {formatRelative(schedule.next_launch_at, now)}
-                  </time>
-                </>
-              ) : null}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {section === "shells" && shells && <ShellList shells={shells.slice(0, PREVIEW_ROWS)} />}
+      {section === "schedules" && schedules && <ScheduleList schedules={schedules.slice(0, PREVIEW_ROWS)} harness={harness} />}
+      {descendants && <DescendantPreview nodes={descendants} />}
+      {remaining > 0 && (
+        <p className="text-[11px] text-muted-foreground">{listed?.length ? `${remaining} more` : "Details unavailable"}</p>
+      )}
     </AgentHoverContent>
   );
 }
 
-function ScheduleActivityButton({
-  description,
-  count,
-  schedules,
-  onInspect,
-}: {
+function ActivityCell({ description, icon, onClick, children }: {
   description: string;
-  count: number;
-  schedules: readonly LiveSchedule[];
-  onInspect: () => void;
+  icon: ReactNode;
+  onClick?: () => void;
+  children: ReactNode;
 }) {
-  const hoverKey = useId();
-  const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(hoverKey, false);
-  const { Icon, showCount } = AGENT_ACTIVITIES.schedules;
+  const key = useId();
+  const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(key, false);
+  const hover = { onMouseEnter, onMouseLeave };
   return (
     <Popover.Root open={hoverOpen}>
       <Popover.Anchor asChild>
-        <button
-          type="button"
-          aria-label={description}
-          onMouseEnter={onMouseEnter}
-          onMouseLeave={onMouseLeave}
-          onClick={() => {
-            dismissHover();
-            onInspect();
-          }}
-          className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring`}
-        >
-          <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
-        </button>
+        {onClick ? (
+          <button
+            type="button"
+            aria-label={description}
+            {...hover}
+            onClick={() => {
+              dismissHover();
+              onClick();
+            }}
+            className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring`}
+          >
+            {icon}
+          </button>
+        ) : (
+          <span {...hover} title={description} className={`${CELL_CLASS} text-muted-foreground`}>
+            {icon}
+            <span className="sr-only">{description}</span>
+          </span>
+        )}
       </Popover.Anchor>
-      {hoverOpen && <ScheduleHoverCard schedules={schedules} />}
+      {hoverOpen && children}
     </Popover.Root>
   );
 }
 
-export function RowActivity({ agent, schedules, onInspect }: {
-  agent: Partial<ActivityCounts>;
-  schedules?: readonly LiveSchedule[];
-  onInspect?: (section: ActivitySection) => void;
-}) {
-  const shown = Object.values(AGENT_ACTIVITIES)
-    .map((activity) => {
-      const count = agent[activity.field] ?? 0;
-      const hasUncounted = count <= 0 && activity.flagLabel !== null && activityFlag(agent, activity.section);
-      return { activity, count, visible: count > 0 || hasUncounted };
-    })
-    .filter((entry) => entry.visible);
-  if (shown.length === 0) return null;
-  return shown.map(({ activity: { section, label, flagLabel, Icon, showCount }, count }) => {
-    const description = count > 0 ? label(count) : flagLabel ?? label(count);
-    if (!onInspect) {
+export function RowActivity({ agent, onInspect, ...preview }: RowActivityProps) {
+  const counts = {
+    shells: Math.max(agent.active_shells_count ?? 0, preview.shells?.length ?? 0),
+    descendants: agent.active_descendants_count ?? 0,
+    schedules: Math.max(agent.active_schedules_count ?? 0, preview.schedules?.length ?? 0),
+  };
+  return Object.values(AGENT_ACTIVITIES).map(({ section, label, Icon, showCount }) => {
+    const count = counts[section];
+    if (count === 0) {
+      if (section !== "shells" || !agent.has_live_background) return null;
       return (
-        <span
-          key={section}
-          title={description}
-          className={`${CELL_CLASS} text-muted-foreground`}
-        >
-          <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
-          <span className="sr-only">{description}</span>
-        </span>
+        <ActivityCell key="waiting" description={WAITING} icon={<Hourglass aria-hidden className="size-3" />}>
+          <AgentHoverContent testId="waiting-hover-card">
+            <p className="text-xs">{WAITING}</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">{activitySource("harness", preview.harness)}</p>
+          </AgentHoverContent>
+        </ActivityCell>
       );
     }
-    if (section === "schedules" && schedules && schedules.length > 0) {
-      return (
-        <ScheduleActivityButton
-          key={section}
-          description={description}
-          count={count}
-          schedules={schedules}
-          onInspect={() => onInspect(section)}
-        />
-      );
-    }
+    const problem = section === "schedules" && preview.schedules?.some(
+      (schedule) => schedule.status === "paused" || schedule.status === "error",
+    );
     return (
-      <button
+      <ActivityCell
         key={section}
-        type="button"
-        aria-label={description}
-        title={description}
-        onClick={() => onInspect(section)}
-        className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring`}
+        description={label(count)}
+        onClick={onInspect && (() => onInspect(section))}
+        icon={
+          <>
+            <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
+            {problem && (
+              <span aria-hidden data-testid="schedule-status-dot"
+                className="absolute top-0.5 right-0.5 size-1 rounded-full bg-destructive ring-1 ring-background" />
+            )}
+          </>
+        }
       >
-        <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
-      </button>
+        <ActivityPreview section={section} count={count} {...preview} />
+      </ActivityCell>
     );
   });
 }

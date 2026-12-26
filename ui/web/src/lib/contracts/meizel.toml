@@ -1,6 +1,7 @@
 exports = ["constants-generated.ts", "errors.ts", "models.ts", "types.ts"]
 
 [uses]
+"liveness.test.ts" = ["liveness.ts"]
 "chat-address.ts" = ["types-generated.ts"]
 "errors.test.ts" = ["errors.ts"]
 "liveness.ts" = ["chat-address.ts", "types-generated.ts"]

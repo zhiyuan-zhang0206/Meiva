@@ -23,12 +23,40 @@ _COUNTED_SOURCES = frozenset({"agent", "unifiedExecStartup"})
 _COMMAND_LIMIT = 100
 
 
+def started_at_seconds(
+    item: Mapping[str, object], params: Mapping[str, object] | None = None
+) -> float | None:
+    raw = item.get("startedAtMs")
+    if type(raw) is not int or raw < 0:
+        raw = None if params is None else params.get("startedAtMs")
+    return raw / 1000.0 if type(raw) is int and raw >= 0 else None
+
+
+def _resolve_command_started_at(
+    existing: BackgroundItem | None,
+    *,
+    started_at: float | None,
+    now: float | None,
+) -> float | None:
+    if started_at is not None:
+        return started_at
+    if existing is not None and existing.started_at is not None:
+        return existing.started_at
+    return now
+
+
 @dataclass(frozen=True, slots=True)
 class OpenCommands:
     entries: tuple[tuple[str, str | None, BackgroundItem], ...] = ()
 
     def seen(
-        self, phase: str, turn_name: str | None, payload: Mapping[str, object]
+        self,
+        phase: str,
+        turn_name: str | None,
+        payload: Mapping[str, object],
+        *,
+        started_at: float | None = None,
+        now: float | None = None,
     ) -> OpenCommands:
         item = as_object(payload)
         if as_text(item.get("type")) != "commandExecution":
@@ -36,6 +64,7 @@ class OpenCommands:
         item_id = as_text(item.get("id"))
         if not item_id:
             return self
+        existing = next((entry[2] for entry in self.entries if entry[0] == item_id), None)
         rest = tuple(entry for entry in self.entries if entry[0] != item_id)
         if phase == "completed":
             return OpenCommands(rest)
@@ -45,7 +74,13 @@ class OpenCommands:
         ):
             return OpenCommands(rest)
         command = describe(as_text(item.get("command")) or "", limit=_COMMAND_LIMIT)
-        label = BackgroundItem(BackgroundKind.COMMAND, command or "command", item_id=item_id)
+        resolved_started_at = _resolve_command_started_at(existing, started_at=started_at, now=now)
+        label = BackgroundItem(
+            BackgroundKind.COMMAND,
+            command or "command",
+            item_id=item_id,
+            started_at=resolved_started_at,
+        )
         return OpenCommands((*rest, (item_id, turn_name, label)))
 
     def turn_ended(self, turn_name: str | None, *, survived: bool) -> OpenCommands:

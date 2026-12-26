@@ -1,8 +1,8 @@
 export interface ScheduleTriggerLike {
-  readonly trigger_kind: "at" | "cron" | "every";
-  readonly cron_expr: string | null;
-  readonly interval_seconds: number | null;
-  readonly run_at: string | null;
+  readonly trigger_kind: "at" | "cron" | "every" | null;
+  readonly cron_expr?: string | null;
+  readonly interval_seconds?: number | null;
+  readonly run_at?: string | null;
 }
 
 export function formatInterval(seconds: number): string {
@@ -46,6 +46,7 @@ export function formatCronFrequency(expr: string | null | undefined): string {
 }
 
 export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string {
+  if (schedule.trigger_kind === null) return "observed";
   if (schedule.trigger_kind === "at") return "once";
   if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
     return `every ${formatInterval(schedule.interval_seconds)}`;
@@ -53,10 +54,11 @@ export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string {
   if (schedule.trigger_kind === "cron") {
     return formatCronFrequency(schedule.cron_expr);
   }
-  return schedule.trigger_kind;
+  return "unknown";
 }
 
 export function scheduleTriggerLabel(schedule: ScheduleTriggerLike): string {
+  if (schedule.trigger_kind === null) return "Trigger unknown";
   if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
     return `cron ${schedule.cron_expr}`;
   }
@@ -66,5 +68,5 @@ export function scheduleTriggerLabel(schedule: ScheduleTriggerLike): string {
   if (schedule.trigger_kind === "at" && schedule.run_at) {
     return `at ${schedule.run_at}`;
   }
-  return schedule.trigger_kind;
+  return formatScheduleFrequency(schedule);
 }

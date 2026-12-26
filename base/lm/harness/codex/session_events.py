@@ -14,7 +14,7 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.lm.harness.base_session import ActiveTurn, BaseHarnessSession
 from base.lm.harness.codex.app_server.admission import observed_turn_name
-from base.lm.harness.codex.app_server.commands import OpenCommands
+from base.lm.harness.codex.app_server.commands import OpenCommands, started_at_seconds
 from base.lm.harness.codex.app_server.config import CodexConfig
 from base.lm.harness.codex.app_server.operations import PendingCompact
 from base.lm.harness.codex.app_server.transport import (
@@ -169,7 +169,14 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
             pending.settle()
             return
         phase = "completed" if message.kind is NotificationKind.ITEM_COMPLETED else "started"
-        self._commands = self._commands.seen(phase, message.turn_id, as_object(params.get("item")))
+        item_payload = as_object(params.get("item"))
+        self._commands = self._commands.seen(
+            phase,
+            message.turn_id,
+            item_payload,
+            started_at=started_at_seconds(item_payload, params),
+            now=self._clock.now().timestamp(),
+        )
         local = self._attribute(message.turn_id)
         if local is None:
             return
