@@ -41,6 +41,10 @@ from meiva_meta_harness.browser_http.contracts.receipts import (
     SendReceipt,
 )
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
+from meiva_meta_harness.browser_http.contracts.user_messages import (
+    UserMessagesQuery,
+    UserMessagesSnapshot,
+)
 from meiva_meta_harness.host.host_bootstrap import (
     DEFAULT_HOST_PORT,
     LocalHostConnection,
@@ -58,6 +62,7 @@ from .node_questions import (
 )
 
 _AGENTS = "/api/agents"
+_USER_MESSAGES = "/api/user-messages"
 # How long a Node gateway call may take before the CLI reports a timeout (not unreachable).
 GATEWAY_TIMEOUT_S = 10.0
 # Longer than a configure waits for another machine to check the model against its catalogue.
@@ -73,7 +78,16 @@ _SEND_RECEIPT: TypeAdapter[SendReceipt | CompactQueuedReceipt] = TypeAdapter(
 class _Connection:
     node_connection: LocalHostConnection
     agents_cmd: Literal[
-        "ls", "timeline", "send", "label", "hide", "unhide", "nest", "questions", "answer"
+        "ls",
+        "timeline",
+        "send",
+        "label",
+        "hide",
+        "unhide",
+        "nest",
+        "questions",
+        "answer",
+        "user-messages",
     ]
 
 
@@ -99,6 +113,14 @@ class LabelOptions:
 @dataclass(frozen=True)
 class VisibilityOptions:
     agent_ids: list[int | UUID]
+    as_json: bool = False
+
+
+@dataclass(frozen=True)
+class UserMessagesOptions:
+    since: str | None = None
+    since_host: list[str] | None = None
+    limit_per_host: int = 5000
     as_json: bool = False
 
 
@@ -323,6 +345,46 @@ def set_nest(client: httpx.Client, opts: NestOptions) -> None:
     print(f"{reply.agent}\t{reply.nested_under or '-'}")
 
 
+def _parse_since_hosts(items: list[str] | None) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for item in items or ():
+        host, sep, value = item.partition("=")
+        if not sep or not host or not value:
+            raise ValueError(f"invalid --since-host entry {item!r}: expected HOST=ISO")
+        parsed[host] = value
+    return parsed
+
+
+def print_user_messages(client: httpx.Client, opts: UserMessagesOptions) -> None:
+    payload: dict[str, object] = {
+        "since": opts.since,
+        "since_by_host": _parse_since_hosts(opts.since_host),
+        "limit_per_host": opts.limit_per_host,
+    }
+    query = UserMessagesQuery.model_validate(payload)
+    response = client.post(_USER_MESSAGES, json=query.model_dump(mode="json")).raise_for_status()
+    snapshot = UserMessagesSnapshot.model_validate_json(response.content)
+    if opts.as_json:
+        print(snapshot.model_dump_json())
+        return
+    print("received_at\thost\talias\tagent\tlabel\tkind\tinbox_id\ttext")
+    for item in snapshot.messages:
+        single_line = " ".join(item.text.splitlines()).replace("\t", " ")
+        print(
+            item.received_at.isoformat(),
+            item.host,
+            "-" if item.alias is None else str(item.alias),
+            str(item.agent),
+            item.label or "-",
+            item.kind,
+            str(item.inbox_id),
+            single_line,
+            sep="\t",
+        )
+    for host in snapshot.unavailable_hosts:
+        print(f"incomplete: {host}", file=sys.stderr)
+
+
 def _send(client: httpx.Client, opts: _SendOptions) -> None:
     if opts.source != "user":
         raise ValueError("Node sends support --source user for user chat")
@@ -529,6 +591,8 @@ def _dispatch_node_command(
             print_questions(client, options(args, QuestionsOptions))
         case "answer":
             return answer_questions(client, options(args, AnswerOptions))
+        case "user-messages":
+            print_user_messages(client, options(args, UserMessagesOptions))
     return 0
 
 

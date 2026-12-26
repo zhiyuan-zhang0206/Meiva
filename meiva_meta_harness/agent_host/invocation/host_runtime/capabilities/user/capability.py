@@ -41,6 +41,7 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleRunsQuery,
     HostScheduleTarget,
 )
+from meiva_meta_harness.browser_http.contracts.user_messages import UserMessagesQuery
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentPart,
@@ -133,6 +134,7 @@ class UserAccess:
     local_send: Callable[[AgentSend], Awaitable[JSONAnswer]] | None = None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     host_schedules: UserHostSchedules | None = None
+    user_messages: Callable[[UserMessagesQuery], Awaitable[JSONAnswer]] | None = None
     balances: Callable[[], Awaitable[JSONAnswer]] | None = None
     balances_refresh: Callable[[], Awaitable[JSONAnswer]] | None = None
     usage: Callable[[HostUsageRequest], Awaitable[JSONAnswer]] | None = None
@@ -401,6 +403,17 @@ class UserCapability:
             raise _missing("host-schedules")
         return await schedules.read_logs(request)
 
+    async def user_messages(
+        self,
+        caller: UserCaller,
+        request: UserMessagesQuery,
+    ) -> JSONAnswer:
+        del caller
+        reader = self._access.user_messages
+        if reader is None:
+            raise _missing("user-messages")
+        return await reader(request)
+
     async def balances(self, caller: UserCaller, _request: UserEmpty) -> JSONAnswer:
         del caller
         balances = self._access.balances
@@ -524,6 +537,13 @@ class UserOperations:
         request: HostScheduleLogsQuery,
     ) -> JSONAnswer:
         return await self._user.host_schedule_logs(caller, request)
+
+    async def user_messages(
+        self,
+        caller: UserCaller,
+        request: UserMessagesQuery,
+    ) -> JSONAnswer:
+        return await self._user.user_messages(caller, request)
 
     async def user_balances(self, caller: UserCaller, request: UserEmpty) -> JSONAnswer:
         return await self._user.balances(caller, request)

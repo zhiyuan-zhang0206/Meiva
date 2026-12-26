@@ -133,6 +133,7 @@ async def _walk_the_pages(walk: _Walk) -> None:
         json={"operation_key": "answer", "answers": _ANSWERS},
     )
     _ = await walk("POST", entry.ATTENTION_FOCUS, 202, json=_FOCUS)
+    _ = await walk("POST", entry.USER_MESSAGES, json={})
     _ = await walk(
         "POST",
         entry.AGENT_ATTACHMENT_PARTS,
@@ -298,6 +299,7 @@ async def _walk_the_control_socket(walk: _Walk) -> None:
         "/notifications",
         "/balances",
         "/balances/refresh",
+        "/user-messages",
     ):
         _ = await ask(path, {})
     for path in ("/timeline", "/activity", "/questions", "/steps", "/commands"):

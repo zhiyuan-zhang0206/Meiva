@@ -36,6 +36,11 @@
   prints `uuid / hidden` or `uuid / visible` per succeeded target; `--json` prints a JSON array of
   `ChatViewReceipt` payloads on stdout. Failures are reported per target on stderr, remaining
   targets are still processed, and the command exits 1 if any target fails.
+- `meiva agents user-messages [--since ISO] [--since-host HOST=ISO ...] [--limit-per-host N] [--json]`
+  reads `host_inbox` rows whose kind is `user` or `question_answer` across reachable hosts through
+  `POST /api/user-messages` (read-only; offline peers are listed in `unavailable_hosts` and printed
+  on stderr as `incomplete: <host>` in text mode). `--since-host` overrides `--since` for the named
+  host. `--json` prints the `UserMessagesSnapshot` payload, including per-host `host_watermarks`.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   agent's runtime for subsequent turns (`--clear` restores the birth configuration). During a turn
   the change is saved, stderr says so, and it applies when the turn ends. It posts to

@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -120,6 +121,10 @@ from meiva_meta_harness.fleet.host_status import HostStatusPeer
 from meiva_meta_harness.fleet.listener import PeerRoute
 from meiva_meta_harness.fleet.runtime import PeerWorker, start_peer_worker
 from meiva_meta_harness.fleet.schedules import bind_schedule_peers
+from meiva_meta_harness.fleet.user_messages import (
+    UserMessagesPeer,
+    build_local_user_messages_reader,
+)
 
 from .agent_calls import register_agent_calls
 from .births import start_births
@@ -470,6 +475,15 @@ async def _run_live_services(
             agent_alias=fleet.alias,
         )
         sched_service, sched_peer = _schedule_routes(sched_service, peer)
+        user_messages_peer = _user_messages_peer(
+            config.node,
+            writes,
+            fleet,
+            mcp_bridge.labels.birth,
+            process.clock.now,
+            peer,
+        )
+        mcp_bridge.user.user_messages = user_messages_peer.query_json
         surface = compose_user_surface(
             listeners=listeners,
             writes=writes,
@@ -552,6 +566,7 @@ async def _run_live_services(
                 surface.relay,
                 (
                     *sched_peer,
+                    PeerRoute(*user_messages_peer.route_spec()),
                     ancestor_peer,
                     _activity_route(writes, usage, delivery_service),
                     alias_sync.route(),
@@ -632,6 +647,32 @@ def _schedule_routes(
         path, handler, limit = peer_schedules.route_spec()
         sched_peer = (PeerRoute(path, handler, limit),)
     return sched_service, sched_peer
+
+
+def _user_messages_peer(
+    host: str,
+    writes: HostLocalWrites,
+    fleet: FleetAliasStore,
+    birth_label: Callable[[UUID], str | None],
+    clock: Callable[[], datetime],
+    peer: PeerWorker | None,
+) -> UserMessagesPeer:
+    endpoints: frozenset[str] = frozenset() if peer is None else frozenset(peer.endpoints or {})
+    local_reader = build_local_user_messages_reader(
+        host,
+        writes.node.agent_state_dir,
+        clock=clock,
+        alias_for=fleet.alias,
+        birth_label=birth_label,
+        timeout_s=writes.node.timeout_s,
+    )
+    return UserMessagesPeer(
+        node=host,
+        endpoints=endpoints,
+        exchange=None if peer is None else peer.exchange,
+        read_local=local_reader,
+        clock=clock,
+    )
 
 
 def _timezone_name(process: HostProcess) -> str | None:

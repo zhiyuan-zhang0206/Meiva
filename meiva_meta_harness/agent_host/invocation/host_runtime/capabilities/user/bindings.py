@@ -19,6 +19,7 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleRunsQuery,
     HostScheduleTarget,
 )
+from meiva_meta_harness.browser_http.contracts.user_messages import UserMessagesQuery
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 
 from ..callers import UserCaller
@@ -427,6 +428,17 @@ USER_SCHEDULE_LOGS = OperationBinding(
         local_path="/host-schedules/logs",
     ),
 )
+USER_MESSAGES = OperationBinding(
+    key="user_messages",
+    family="user",
+    description="Read user messages and question answers across the cluster.",
+    user=user_binding(
+        UserMessagesQuery,
+        call=UserOperations.user_messages,
+        placement="local",
+        local_path="/user-messages",
+    ),
+)
 USER_BALANCES = OperationBinding(
     key="user_balances",
     family="user",
@@ -492,6 +504,7 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_SCHEDULE_DELETE,
     USER_SCHEDULE_RUNS,
     USER_SCHEDULE_LOGS,
+    USER_MESSAGES,
     USER_BALANCES,
     USER_BALANCES_REFRESH,
     USER_USAGE,

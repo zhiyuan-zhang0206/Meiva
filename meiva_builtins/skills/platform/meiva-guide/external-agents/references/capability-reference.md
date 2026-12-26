@@ -60,6 +60,7 @@ the calling session's Agent and binds it to that session.
 | `user_label` | user | user | user HTTP `POST /host-local/label` | routed | user HTTP: `UserLabel` -> `JSONAnswer` | Set or clear one Agent's user label at its current placement. |
 | `user_local_send` | user | user | user HTTP `POST /host-local/send` | local | user HTTP: `AgentSend` -> `JSONAnswer` | Enqueue a local agent-to-agent chat message from one Agent to another. |
 | `user_mark_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `mark_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Mark one Agent's Chat as manually unread. |
+| `user_messages` | user | user | user HTTP `POST /host-local/user-messages` | local | user HTTP: `UserMessagesQuery` -> `JSONAnswer` | Read user messages and question answers across the cluster. |
 | `user_nest` | user | user | user HTTP `POST /host-local/nest` | routed | user HTTP: `UserNest` -> `JSONAnswer` | Nest one Agent under another, or put it back where it was born. |
 | `user_questions` | user | user | user HTTP `POST /host-local/questions` | routed | user HTTP: `UserAgentTarget` -> `JSONAnswer` | Read an Agent's open user questions at its current placement. |
 | `user_roster` | user | user | user HTTP `POST /host-local/roster` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List the cluster's user roster rows, including archived and incomplete nodes. |

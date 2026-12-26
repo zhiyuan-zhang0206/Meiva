@@ -77,6 +77,7 @@ from .notifications import node_notifications_router
 from .schedules import node_schedules_router
 from .session import NodeSessions
 from .status import live_node_status_router
+from .user_messages import node_user_messages_router
 
 type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
 # An agent by UUID or by its alias: the host resolves the alias (`interactions/user_routing/agent_ref.py`).
@@ -493,6 +494,7 @@ def build_browser_fastapi_app(
     doors.mount(node_notifications_router(sessions.authenticate, call_host), web)
     doors.mount(live_node_status_router(sessions.authenticate, call_host), web)
     doors.mount(node_schedules_router(sessions.authenticate, call_host), web)
+    doors.mount(node_user_messages_router(sessions.authenticate, call_host), web)
     doors.mount(
         _host_routes(sessions.authenticate, sessions.authorized, call_host, updating, open_roster),
         web,
