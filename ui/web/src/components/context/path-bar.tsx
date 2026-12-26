@@ -26,6 +26,7 @@ import {
   workspaceDirQueryOptions,
   workspaceDirScopeKey,
 } from "./workspace-dir";
+import { HTML_PREVIEW_STALE_TIME_MS, htmlPreviewQueryKey } from "./workspace-file-view";
 
 // meiva:note
 // One height whether the bar shows the path or edits it, so clicking it does not move the file
@@ -141,6 +142,12 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
       : undefined),
     [scope, file, isDir],
   );
+  const previewQueryKey = useMemo(
+    () => (file && !isDir
+      ? htmlPreviewQueryKey(scope, file.path, file.sourceItemId, file.via)
+      : undefined),
+    [scope, file, isDir],
+  );
   const content = useQuery({
     queryKey: fileQueryKey ?? (["workspace-file", scope, undefined] as const),
     queryFn: ({ signal }) => {
@@ -215,8 +222,20 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
       const tasks: Promise<unknown>[] = [
         queryClient.invalidateQueries({ queryKey: workspaceDirScopeKey(scope) }),
       ];
-      if (file && fileQueryKey) {
+      if (file && fileQueryKey && previewQueryKey) {
         tasks.push(queryClient.invalidateQueries({ queryKey: fileQueryKey }));
+        tasks.push(
+          queryClient.refetchQueries(
+            {
+              queryKey: previewQueryKey,
+              exact: true,
+              type: "active",
+              predicate: (query) =>
+                query.isStaleByTime(HTML_PREVIEW_STALE_TIME_MS) || query.state.status === "error",
+            },
+            { cancelRefetch: false },
+          ),
+        );
       } else if (!browsingRoot && onRefreshDocument) {
         tasks.push(onRefreshDocument());
       }

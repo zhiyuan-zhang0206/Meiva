@@ -12,7 +12,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from playwright.sync_api import Browser, FrameLocator, Page, ViewportSize, expect, sync_playwright
+from playwright.sync_api import (
+    Browser,
+    FrameLocator,
+    Page,
+    Request,
+    ViewportSize,
+    expect,
+    sync_playwright,
+)
 from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
@@ -331,6 +339,32 @@ def test_html_preview_postmessage_quote_and_security_isolation(
     expect(frame.locator("#counter-val")).to_have_text("0", timeout=10_000)
     frame.locator("#counter-btn").click()
     frame.locator("#counter-btn").click()
+    expect(frame.locator("#counter-val")).to_have_text("2")
+
+    # Refresh on an unchanged HTML file keeps the live grant, src, and iframe JS state.
+    src_before = iframe.get_attribute("src")
+    assert src_before is not None
+    preview_token_requests: list[str] = []
+
+    def _record_preview_token(req: Request) -> None:
+        if "/files/preview-token" in req.url:
+            preview_token_requests.append(req.url)
+
+    page.on("request", _record_preview_token)
+    try:
+        with page.expect_response(
+            lambda resp: (
+                "/files/content" in resp.url
+                and parse_qs(urlsplit(resp.url).query).get("path") == [DASHBOARD_HTML_PATH]
+            )
+        ) as refresh_resp:
+            page.get_by_test_id("file-refresh-button").click()
+        assert refresh_resp.value.status == 200
+        page.wait_for_timeout(150)
+    finally:
+        page.remove_listener("request", _record_preview_token)
+    assert preview_token_requests == [], preview_token_requests
+    assert iframe.get_attribute("src") == src_before
     expect(frame.locator("#counter-val")).to_have_text("2")
 
     # Select text inside the opaque-origin iframe -> bridge posts meiva:html-selection to parent.
