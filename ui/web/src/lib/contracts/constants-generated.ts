@@ -98,6 +98,7 @@ export const SCHEDULES_RUN_NOW = "/api/schedules/run-now";
 export const SCHEDULES_DELETE = "/api/schedules/delete";
 export const SCHEDULES_RUNS = "/api/schedules/runs";
 export const SCHEDULES_LOGS = "/api/schedules/logs";
+export const FLEET_ACTIVITY = "/api/fleet/activity";
 export const HEALTHZ = "/healthz";
 export const OAUTH_RESOURCE = "/.well-known/oauth-protected-resource";
 export const OAUTH_SERVER = "/.well-known/oauth-authorization-server";

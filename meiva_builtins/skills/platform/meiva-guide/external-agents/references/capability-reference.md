@@ -56,6 +56,7 @@ the calling session's Agent and binds it to that session.
 | `user_clear_chat_unread` | user | user | user HTTP `POST /host-local/user-scoped` (action `clear_chat_unread`) | scoped | user HTTP: `ChatViewSubmission` -> `JSONAnswer` | Clear one Agent's manual unread mark. |
 | `user_create_agent` | user | user | user HTTP `POST /host-local/create-agent` | local | user HTTP: `CreateAgentSubmission` -> `JSONAnswer` | Create a new top-level user Agent on the chosen host. |
 | `user_create_agent_options` | user | user | user HTTP `POST /host-local/create-agent-options` | local | user HTTP: `UserEmpty` -> `JSONAnswer` | List enrolled hosts with launchable harnesses, models, and effort options. |
+| `user_fleet_activity` | user | user | user HTTP `POST /host-local/fleet-activity` | local | user HTTP: `FleetActivityQuery` -> `JSONAnswer` | Read user messages, spawns, turns, usage, and failure samples across the cluster. |
 | `user_fork` | user | user | user HTTP `POST /host-local/fork` | routed | user HTTP: `UserFork` -> `JSONAnswer` | Fork an Agent immediately when idle, or schedule the fork for turn end when running. |
 | `user_label` | user | user | user HTTP `POST /host-local/label` | routed | user HTTP: `UserLabel` -> `JSONAnswer` | Set or clear one Agent's user label at its current placement. |
 | `user_local_send` | user | user | user HTTP `POST /host-local/send` | local | user HTTP: `AgentSend` -> `JSONAnswer` | Enqueue a local agent-to-agent chat message from one Agent to another. |

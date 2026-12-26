@@ -1,0 +1,633 @@
+# meiva:note
+# Single-pass read-only scanner for local `state/agents/*/agent.db` and `host.db` activity over
+# one half-open UTC window `(since, effective_until]` (`<= effective_until` when `since is None`).
+# Opens databases exclusively through `AGENT_DB.read_if_installed` / `HOST_DB.read_if_installed`
+# and never mutates schema or rows.
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
+from typing import Literal
+from uuid import UUID
+
+from pydantic import TypeAdapter
+
+from base.host.boundary.untyped import object_of
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from meiva_meta_harness.storage.schemas.host import HOST_DB
+
+_log = logging.getLogger(__name__)
+
+# Slack subtracted from `since` before skipping an untouched agent.db by mtime.
+_MTIME_SLACK_S = 60.0
+# Per-turn duration clamp to keep zombie turns or clock jumps from skewing work totals.
+MAX_TURN_WORK_SECONDS = 7200.0
+
+type LocalUserMessageKind = Literal["user", "question_answer"]
+type LocalFailedTurnStatus = Literal["failed", "interrupted"]
+
+_INBOX_ROWS: TypeAdapter[list[tuple[int, str, str, LocalUserMessageKind, str, str | None]]] = (
+    TypeAdapter(list[tuple[int, str, str, LocalUserMessageKind, str, str | None]])
+)
+_TURN_ROWS: TypeAdapter[list[tuple[str, str, str | None, str | None]]] = TypeAdapter(
+    list[tuple[str, str, str | None, str | None]]
+)
+_USAGE_ROWS: TypeAdapter[list[tuple[str, int, int, int, int, int | None, float | None]]] = (
+    TypeAdapter(list[tuple[str, int, int, int, int, int | None, float | None]])
+)
+_LABEL_ROW: TypeAdapter[tuple[str | None]] = TypeAdapter(tuple[str | None])
+_REGISTRY_ROWS: TypeAdapter[list[tuple[str]]] = TypeAdapter(list[tuple[str]])
+
+
+@dataclass(frozen=True, slots=True)
+class LocalUserMessage:
+    agent: UUID
+    inbox_id: int
+    kind: LocalUserMessageKind
+    principal: str
+    operation_key: str
+    received_at: datetime
+    text: str
+    label: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _TurnRow:
+    agent: UUID
+    label: str | None
+    turn_key: str
+    status: str
+    started_at: datetime | None
+    ended_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class _UsageRow:
+    agent: UUID
+    label: str | None
+    occurred_at: datetime
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    tokens_reasoning: int
+    cache_read: int
+    cost_usd: float
+
+
+@dataclass(frozen=True, slots=True)
+class LocalHostMetrics:
+    user_messages: int
+    spawned_agents: int
+    turns: int
+    failed_turns: int
+    active_work_seconds: float
+    model_calls: int
+    tokens_in: int
+    tokens_out: int
+    tokens_reasoning: int
+    cache_read: int
+    cost_usd: float
+    messages_truncated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LocalAgentActivity:
+    agent: UUID
+    label: str | None
+    user_messages: int
+    turns: int
+    failed_turns: int
+    active_work_seconds: float
+    model_calls: int
+    tokens_in: int
+    tokens_out: int
+    cache_read: int
+    cost_usd: float
+
+
+@dataclass(frozen=True, slots=True)
+class LocalFailedTurn:
+    agent: UUID
+    label: str | None
+    turn_key: str
+    status: LocalFailedTurnStatus
+    started_at: datetime | None
+    ended_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class LocalFleetActivityRead:
+    effective_until: datetime
+    messages: tuple[LocalUserMessage, ...]
+    metrics: LocalHostMetrics
+    top_agents: tuple[LocalAgentActivity, ...]
+    failed_turns: tuple[LocalFailedTurn, ...]
+
+
+@dataclass(slots=True)
+class _AgentTotals:
+    label: str | None
+    user_messages: int = 0
+    turns: int = 0
+    failed_turns: int = 0
+    active_work_seconds: float = 0.0
+    model_calls: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    cost_usd: float = 0.0
+
+
+@dataclass(slots=True)
+class _ScannedDb:
+    messages: list[LocalUserMessage]
+    turns: list[_TurnRow]
+    usage: list[_UsageRow]
+
+
+def _no_label(_agent: UUID) -> str | None:
+    return None
+
+
+def _parse_agent_dir(name: str) -> UUID | None:
+    try:
+        return UUID(name)
+    except ValueError:
+        return None
+
+
+def _parse_utc(raw: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _uuid7_timestamp(agent: UUID) -> datetime | None:
+    if agent.version != 7:
+        return None
+    return datetime.fromtimestamp((agent.int >> 80) / 1000.0, tz=UTC)
+
+
+def _in_window(ts: datetime, since_utc: datetime | None, until_utc: datetime) -> bool:
+    if ts > until_utc:
+        return False
+    return since_utc is None or ts > since_utc
+
+
+def _latest_mtime(db: Path) -> float | None:
+    try:
+        mtime = db.stat().st_mtime
+    except OSError:
+        return None
+    try:
+        wal_mtime = db.with_name("agent.db-wal").stat().st_mtime
+    except OSError:
+        return mtime
+    return max(mtime, wal_mtime)
+
+
+def _read_effective_label(conn: Connection, birth: str | None) -> str | None:
+    row = object_of(conn.execute("SELECT label FROM user_agent_label").fetchone)
+    if row is None:
+        return birth
+    (override,) = _LABEL_ROW.validate_python(row, strict=True)
+    return override
+
+
+def _parse_inbox_rows(
+    agent: UUID,
+    label: str | None,
+    inbox_rows: list[tuple[int, str, str, LocalUserMessageKind, str, str | None]],
+    *,
+    since_utc: datetime | None,
+    upper_utc: datetime,
+) -> list[LocalUserMessage]:
+    messages: list[LocalUserMessage] = []
+    for inbox_id, principal, operation_key, kind, content, raw_received_at in inbox_rows:
+        if raw_received_at is None:
+            continue
+        received_at = _parse_utc(raw_received_at)
+        if received_at is None:
+            _log.warning(
+                "Skipping host_inbox row %s of agent %s with invalid received_at",
+                inbox_id,
+                agent,
+            )
+            continue
+        if not _in_window(received_at, since_utc, upper_utc):
+            continue
+        messages.append(
+            LocalUserMessage(
+                agent=agent,
+                inbox_id=inbox_id,
+                kind=kind,
+                principal=principal,
+                operation_key=operation_key,
+                received_at=received_at,
+                text=content,
+                label=label,
+            )
+        )
+    return messages
+
+
+def _parse_turn_rows(
+    agent: UUID,
+    label: str | None,
+    turn_rows: list[tuple[str, str, str | None, str | None]],
+    *,
+    since_utc: datetime | None,
+    upper_utc: datetime,
+) -> list[_TurnRow]:
+    turns: list[_TurnRow] = []
+    for turn_key, status, raw_started, raw_ended in turn_rows:
+        if raw_ended is None:
+            continue
+        ended_at = _parse_utc(raw_ended)
+        if ended_at is None or not _in_window(ended_at, since_utc, upper_utc):
+            continue
+        started_at = None if raw_started is None else _parse_utc(raw_started)
+        turns.append(_TurnRow(agent, label, turn_key, status, started_at, ended_at))
+    return turns
+
+
+def _parse_usage_rows(
+    agent: UUID,
+    label: str | None,
+    usage_rows: list[tuple[str, int, int, int, int, int | None, float | None]],
+    *,
+    since_utc: datetime | None,
+    upper_utc: datetime,
+) -> list[_UsageRow]:
+    usage: list[_UsageRow] = []
+    for (
+        raw_occurred,
+        calls,
+        tokens_in,
+        tokens_out,
+        tokens_reasoning,
+        cache_read,
+        cost_usd,
+    ) in usage_rows:
+        occurred_at = _parse_utc(raw_occurred)
+        if occurred_at is None or not _in_window(occurred_at, since_utc, upper_utc):
+            continue
+        usage.append(
+            _UsageRow(
+                agent=agent,
+                label=label,
+                occurred_at=occurred_at,
+                calls=calls,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                tokens_reasoning=tokens_reasoning,
+                cache_read=0 if cache_read is None else cache_read,
+                cost_usd=0.0 if cost_usd is None else float(cost_usd),
+            )
+        )
+    return usage
+
+
+def _read_agent_db(
+    db: Path,
+    agent: UUID,
+    *,
+    since_utc: datetime | None,
+    upper_utc: datetime,
+    timeout_s: float,
+    birth_label: Callable[[UUID], str | None],
+) -> _ScannedDb:
+    with AGENT_DB.read_if_installed(db, timeout_s=timeout_s) as conn:
+        if conn is None:
+            return _ScannedDb([], [], [])
+        label = _read_effective_label(conn, birth_label(agent))
+        raw_inbox = conn.execute(
+            """
+            SELECT id, principal, operation_key, kind, content, received_at
+            FROM host_inbox
+            WHERE kind IN ('user', 'question_answer')
+            ORDER BY id ASC
+            """
+        ).fetchall
+        inbox_rows = _INBOX_ROWS.validate_python(object_of(raw_inbox), strict=True)
+        raw_turns = conn.execute(
+            "SELECT turn_key, status, started_at, ended_at FROM host_projected_turns"
+        ).fetchall
+        turn_rows = _TURN_ROWS.validate_python(object_of(raw_turns), strict=True)
+        raw_usage = conn.execute(
+            """
+            SELECT occurred_at, calls, tokens_in, tokens_out, tokens_reasoning,
+                   cache_read, cost_usd
+            FROM host_llm_usage_ledger
+            """
+        ).fetchall
+        usage_rows = _USAGE_ROWS.validate_python(object_of(raw_usage), strict=True)
+
+    return _ScannedDb(
+        _parse_inbox_rows(agent, label, inbox_rows, since_utc=since_utc, upper_utc=upper_utc),
+        _parse_turn_rows(agent, label, turn_rows, since_utc=since_utc, upper_utc=upper_utc),
+        _parse_usage_rows(agent, label, usage_rows, since_utc=since_utc, upper_utc=upper_utc),
+    )
+
+
+def _count_spawned_agents(
+    host_db_path: Path | None,
+    *,
+    since_utc: datetime | None,
+    until_utc: datetime,
+    exclude: frozenset[UUID],
+    timeout_s: float,
+) -> int:
+    if host_db_path is None:
+        return 0
+    try:
+        with HOST_DB.read_if_installed(host_db_path, timeout_s=timeout_s) as conn:
+            if conn is None:
+                return 0
+            raw = conn.execute("SELECT agent_uuid FROM host_agent_registry").fetchall
+            rows = _REGISTRY_ROWS.validate_python(object_of(raw), strict=True)
+    except (OSError, SQLiteError, ValueError, RuntimeError) as exc:
+        _log.warning("Skipping unreadable host.db %s: %s", host_db_path, type(exc).__name__)
+        return 0
+    count = 0
+    for (raw_uuid,) in rows:
+        agent = _parse_agent_dir(raw_uuid)
+        if agent is None or agent in exclude:
+            continue
+        born_at = _uuid7_timestamp(agent)
+        if born_at is not None and _in_window(born_at, since_utc, until_utc):
+            count += 1
+    return count
+
+
+def _empty_read(effective_until: datetime) -> LocalFleetActivityRead:
+    return LocalFleetActivityRead(
+        effective_until=effective_until,
+        messages=(),
+        metrics=LocalHostMetrics(
+            user_messages=0,
+            spawned_agents=0,
+            turns=0,
+            failed_turns=0,
+            active_work_seconds=0.0,
+            model_calls=0,
+            tokens_in=0,
+            tokens_out=0,
+            tokens_reasoning=0,
+            cache_read=0,
+            cost_usd=0.0,
+            messages_truncated=False,
+        ),
+        top_agents=(),
+        failed_turns=(),
+    )
+
+
+def _turn_work_seconds(turn: _TurnRow) -> float:
+    if turn.started_at is None:
+        return 0.0
+    return min(max((turn.ended_at - turn.started_at).total_seconds(), 0.0), MAX_TURN_WORK_SECONDS)
+
+
+def _agent_bucket(
+    buckets: dict[UUID, _AgentTotals], agent: UUID, label: str | None
+) -> _AgentTotals:
+    bucket = buckets.get(agent)
+    if bucket is None:
+        bucket = _AgentTotals(label=label)
+        buckets[agent] = bucket
+    return bucket
+
+
+def _scan_agent_dbs(
+    agent_state_dir: Path,
+    *,
+    since_utc: datetime | None,
+    upper_utc: datetime,
+    exclude_agents: frozenset[UUID],
+    timeout_s: float,
+    birth_label: Callable[[UUID], str | None],
+) -> _ScannedDb:
+    cutoff_mtime = None if since_utc is None else since_utc.timestamp() - _MTIME_SLACK_S
+    all_messages: list[LocalUserMessage] = []
+    all_turns: list[_TurnRow] = []
+    all_usage: list[_UsageRow] = []
+    if not agent_state_dir.is_dir():
+        return _ScannedDb(all_messages, all_turns, all_usage)
+    try:
+        entries = sorted(agent_state_dir.iterdir(), key=lambda path: path.name)
+    except OSError as exc:
+        _log.warning(
+            "Could not scan agent state directory %s: %s",
+            agent_state_dir,
+            type(exc).__name__,
+        )
+        return _ScannedDb(all_messages, all_turns, all_usage)
+    for entry in entries:
+        agent = _parse_agent_dir(entry.name)
+        if agent is None or agent in exclude_agents:
+            continue
+        db = entry / "agent.db"
+        mtime = _latest_mtime(db)
+        if mtime is None or (cutoff_mtime is not None and mtime < cutoff_mtime):
+            continue
+        try:
+            scanned = _read_agent_db(
+                db,
+                agent,
+                since_utc=since_utc,
+                upper_utc=upper_utc,
+                timeout_s=timeout_s,
+                birth_label=birth_label,
+            )
+        except (OSError, SQLiteError, ValueError, RuntimeError) as exc:
+            _log.warning("Skipping unreadable agent.db for %s: %s", agent, type(exc).__name__)
+            continue
+        all_messages.extend(scanned.messages)
+        all_turns.extend(scanned.turns)
+        all_usage.extend(scanned.usage)
+    return _ScannedDb(all_messages, all_turns, all_usage)
+
+
+def _aggregate_turns(
+    all_turns: list[_TurnRow],
+    effective_until: datetime,
+    buckets: dict[UUID, _AgentTotals],
+) -> tuple[int, int, float, list[LocalFailedTurn]]:
+    turns_count = 0
+    failed_count = 0
+    work_seconds = 0.0
+    failed_samples: list[LocalFailedTurn] = []
+    for turn in all_turns:
+        if turn.ended_at > effective_until:
+            continue
+        seconds = _turn_work_seconds(turn)
+        turns_count += 1
+        work_seconds += seconds
+        bucket = _agent_bucket(buckets, turn.agent, turn.label)
+        bucket.turns += 1
+        bucket.active_work_seconds += seconds
+        if turn.status in ("failed", "interrupted"):
+            failed_count += 1
+            bucket.failed_turns += 1
+            status: LocalFailedTurnStatus = "failed" if turn.status == "failed" else "interrupted"
+            failed_samples.append(
+                LocalFailedTurn(
+                    agent=turn.agent,
+                    label=turn.label,
+                    turn_key=turn.turn_key,
+                    status=status,
+                    started_at=turn.started_at,
+                    ended_at=turn.ended_at,
+                )
+            )
+    failed_samples.sort(
+        key=lambda item: (item.ended_at, str(item.agent), item.turn_key), reverse=True
+    )
+    return turns_count, failed_count, work_seconds, failed_samples
+
+
+def _aggregate_usage(
+    all_usage: list[_UsageRow],
+    effective_until: datetime,
+    buckets: dict[UUID, _AgentTotals],
+) -> tuple[int, int, int, int, int, float]:
+    model_calls = 0
+    tokens_in = 0
+    tokens_out = 0
+    tokens_reasoning = 0
+    cache_read = 0
+    cost_usd = 0.0
+    for use in all_usage:
+        if use.occurred_at > effective_until:
+            continue
+        model_calls += use.calls
+        tokens_in += use.tokens_in
+        tokens_out += use.tokens_out
+        tokens_reasoning += use.tokens_reasoning
+        cache_read += use.cache_read
+        cost_usd += use.cost_usd
+        bucket = _agent_bucket(buckets, use.agent, use.label)
+        bucket.model_calls += use.calls
+        bucket.tokens_in += use.tokens_in
+        bucket.tokens_out += use.tokens_out
+        bucket.cache_read += use.cache_read
+        bucket.cost_usd += use.cost_usd
+    return model_calls, tokens_in, tokens_out, tokens_reasoning, cache_read, cost_usd
+
+
+def _rank_agents(buckets: dict[UUID, _AgentTotals]) -> list[LocalAgentActivity]:
+    agents = [
+        LocalAgentActivity(
+            agent=agent,
+            label=bucket.label,
+            user_messages=bucket.user_messages,
+            turns=bucket.turns,
+            failed_turns=bucket.failed_turns,
+            active_work_seconds=round(bucket.active_work_seconds, 3),
+            model_calls=bucket.model_calls,
+            tokens_in=bucket.tokens_in,
+            tokens_out=bucket.tokens_out,
+            cache_read=bucket.cache_read,
+            cost_usd=round(bucket.cost_usd, 6),
+        )
+        for agent, bucket in buckets.items()
+    ]
+    agents.sort(
+        key=lambda item: (
+            -item.cost_usd,
+            -item.failed_turns,
+            -item.turns,
+            -item.active_work_seconds,
+            str(item.agent),
+        )
+    )
+    return agents
+
+
+def read_local_fleet_activity(
+    agent_state_dir: Path,
+    *,
+    host_db_path: Path | None = None,
+    since: datetime | None = None,
+    observed_at: datetime,
+    exclude_agents: frozenset[UUID] = frozenset(),
+    include_messages: bool = True,
+    limit_per_host: int = 5_000,
+    top_agents_limit: int = 20,
+    failed_turns_limit: int = 20,
+    timeout_s: float = 2.0,
+    birth_label: Callable[[UUID], str | None] = _no_label,
+) -> LocalFleetActivityRead:
+    """Read local user messages, spawns, turns, and usage in `(since, effective_until]`."""
+    if limit_per_host < 1:
+        raise ValueError("limit_per_host must be at least 1")
+    upper_utc = observed_at.astimezone(UTC).replace(microsecond=0)
+    since_utc = (
+        None
+        if since is None
+        else (since.replace(tzinfo=UTC) if since.tzinfo is None else since.astimezone(UTC))
+    )
+    if since_utc is not None and since_utc > upper_utc:
+        return _empty_read(since_utc)
+
+    scanned = _scan_agent_dbs(
+        agent_state_dir,
+        since_utc=since_utc,
+        upper_utc=upper_utc,
+        exclude_agents=exclude_agents,
+        timeout_s=timeout_s,
+        birth_label=birth_label,
+    )
+    scanned.messages.sort(key=lambda item: (item.received_at, str(item.agent), item.inbox_id))
+    truncated = len(scanned.messages) > limit_per_host
+    selected_messages = scanned.messages[:limit_per_host]
+    effective_until = selected_messages[-1].received_at if truncated else upper_utc
+
+    buckets: dict[UUID, _AgentTotals] = {}
+    for msg in selected_messages:
+        _agent_bucket(buckets, msg.agent, msg.label).user_messages += 1
+
+    turns_count, failed_count, work_seconds, failed_samples = _aggregate_turns(
+        scanned.turns, effective_until, buckets
+    )
+    model_calls, tokens_in, tokens_out, tokens_reasoning, cache_read, cost_usd = _aggregate_usage(
+        scanned.usage, effective_until, buckets
+    )
+    spawned_agents = _count_spawned_agents(
+        host_db_path,
+        since_utc=since_utc,
+        until_utc=effective_until,
+        exclude=exclude_agents,
+        timeout_s=timeout_s,
+    )
+    return LocalFleetActivityRead(
+        effective_until=effective_until,
+        messages=tuple(selected_messages) if include_messages else (),
+        metrics=LocalHostMetrics(
+            user_messages=len(selected_messages),
+            spawned_agents=spawned_agents,
+            turns=turns_count,
+            failed_turns=failed_count,
+            active_work_seconds=round(work_seconds, 3),
+            model_calls=model_calls,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            tokens_reasoning=tokens_reasoning,
+            cache_read=cache_read,
+            cost_usd=round(cost_usd, 6),
+            messages_truncated=truncated,
+        ),
+        top_agents=tuple(_rank_agents(buckets)[:top_agents_limit]),
+        failed_turns=tuple(failed_samples[:failed_turns_limit]),
+    )

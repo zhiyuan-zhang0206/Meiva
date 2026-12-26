@@ -67,6 +67,7 @@ from meiva_meta_harness.host.net.browser_origins import Door
 from .chat_view import node_chat_view_router
 from .doors import Admit, Doors
 from .file_media import OpenFileStream, stream_file
+from .fleet_activity import node_fleet_activity_router
 from .live_chat import (
     OpenConversationStream,
     OpenRosterStream,
@@ -493,6 +494,7 @@ def build_browser_fastapi_app(
     doors.mount(node_notifications_router(sessions.authenticate, call_host), web)
     doors.mount(live_node_status_router(sessions.authenticate, call_host), web)
     doors.mount(node_schedules_router(sessions.authenticate, call_host), web)
+    doors.mount(node_fleet_activity_router(sessions.authenticate, call_host), web)
     doors.mount(
         _host_routes(sessions.authenticate, sessions.authorized, call_host, updating, open_roster),
         web,

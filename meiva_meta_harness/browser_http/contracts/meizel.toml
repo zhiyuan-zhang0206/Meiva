@@ -1,4 +1,4 @@
-exports = ["attention.py", "commands.py", "receipts.py", "routes.py", "schedules.py", "session.py", "user_capability.py"]
+exports = ["attention.py", "commands.py", "fleet_activity.py", "receipts.py", "routes.py", "schedules.py", "session.py", "user_capability.py"]
 
 [purity]
 "user_capability.py" = "strict"

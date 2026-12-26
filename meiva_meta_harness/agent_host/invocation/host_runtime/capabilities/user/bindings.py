@@ -14,6 +14,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
     ChatViewSubmission,
 )
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
+from meiva_meta_harness.browser_http.contracts.fleet_activity import FleetActivityQuery
 from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleLogsQuery,
     HostScheduleRunsQuery,
@@ -427,6 +428,17 @@ USER_SCHEDULE_LOGS = OperationBinding(
         local_path="/host-schedules/logs",
     ),
 )
+USER_FLEET_ACTIVITY = OperationBinding(
+    key="user_fleet_activity",
+    family="user",
+    description="Read user messages, spawns, turns, usage, and failure samples across the cluster.",
+    user=user_binding(
+        FleetActivityQuery,
+        call=UserOperations.user_fleet_activity,
+        placement="local",
+        local_path="/fleet-activity",
+    ),
+)
 USER_BALANCES = OperationBinding(
     key="user_balances",
     family="user",
@@ -492,6 +504,7 @@ USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_SCHEDULE_DELETE,
     USER_SCHEDULE_RUNS,
     USER_SCHEDULE_LOGS,
+    USER_FLEET_ACTIVITY,
     USER_BALANCES,
     USER_BALANCES_REFRESH,
     USER_USAGE,

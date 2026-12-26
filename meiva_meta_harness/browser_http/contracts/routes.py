@@ -63,6 +63,8 @@ SCHEDULES_DELETE = f"{SCHEDULES}/delete"
 SCHEDULES_RUNS = f"{SCHEDULES}/runs"
 SCHEDULES_LOGS = f"{SCHEDULES}/logs"
 
+FLEET_ACTIVITY = f"{API}/fleet/activity"
+
 HEALTHZ = "/healthz"
 
 OAUTH_RESOURCE = "/.well-known/oauth-protected-resource"
@@ -117,6 +119,7 @@ BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", SCHEDULES_DELETE),
     ("GET", SCHEDULES_RUNS),
     ("GET", SCHEDULES_LOGS),
+    ("POST", FLEET_ACTIVITY),
     ("GET", HEALTHZ),
 )
 

@@ -36,6 +36,13 @@
   prints `uuid / hidden` or `uuid / visible` per succeeded target; `--json` prints a JSON array of
   `ChatViewReceipt` payloads on stdout. Failures are reported per target on stderr, remaining
   targets are still processed, and the command exits 1 if any target fails.
+- `meiva agents fleet-activity [--since ISO] [--since-host HOST=ISO ...] [--exclude-agent UUID ...] [--no-messages] [--limit-per-host N] [--top-agents N] [--failed-turns N] [--json]`
+  reads user messages (`user` / `question_answer`), newly spawned agents, turn counts, clamped
+  active work seconds, LLM usage/cost aggregates, top agent summaries, and failed turn samples
+  over one half-open UTC window `(since, effective_until]` per reachable host through
+  `POST /api/fleet/activity` (read-only; offline peers are listed in `unavailable_hosts` and printed
+  on stderr as `incomplete: <host>` in text mode). `--since-host` overrides `--since` for the named
+  host. `--json` prints the `FleetActivitySnapshot` payload, including per-host `host_watermarks`.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   agent's runtime for subsequent turns (`--clear` restores the birth configuration). During a turn
   the change is saved, stderr says so, and it applies when the turn ends. It posts to
