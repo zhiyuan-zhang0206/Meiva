@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from base.api_contracts.host.health import HostHealth
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.processes import ProcessHomes
 from base.native_process.os_platform import file_lock
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
@@ -30,6 +31,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
 from .beside_core import BesideCore
+from .config import LocalDeployConfig
 from .contracts import (
     Clock,
     DeploymentMode,
@@ -65,7 +67,9 @@ from .launchd import (
 )
 from .meiva_entry import point_path_entry
 from .node_deploy import (
+    ConvergeHelper,
     HttpPost,
+    converge_permissions_helper,
     default_http_post,
     read_local_token,
 )
@@ -133,8 +137,7 @@ class ActivateSpec:
     host_home: str
     user_home: str
     uid: int
-    # Where the web server of this release answers.
-    web_port: int
+    deploy: LocalDeployConfig
     units: HostUnits
     # The services installed before.
     installed: InstalledServices
@@ -146,7 +149,6 @@ class ActivateSpec:
     drain_timeout_s: float = 120.0
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0
-    keep_releases: int = 2
     force: bool = False
 
 
@@ -174,6 +176,7 @@ class _Activation:
         probe_health: HealthProbe,
         probe_url: UrlProbe,
         http_post: HttpPost,
+        converge_helper: ConvergeHelper,
         status_path: Path,
         activate_started_monotonic: float,
         activate_started_at: datetime,
@@ -185,6 +188,7 @@ class _Activation:
         self.run, self.probe_health, self.probe_url = run_subprocess, probe_health, probe_url
         self.supervisor = supervisor
         self.http_post = http_post
+        self.converge_helper = converge_helper
         self.status_path = status_path
         self.host_state = HostState.UNTOUCHED
         # The kinds of the services restarted so far; a failed update reports them as plain data.
@@ -270,7 +274,7 @@ class _Activation:
         return web_serves_release(
             ServiceRef(label, self.spec.uid),
             supervisor=self.supervisor,
-            port=self.spec.web_port,
+            port=self.spec.deploy.web_port,
             release=release,
             run_subprocess=self.run,
             probe_url=self.probe_url,
@@ -301,6 +305,23 @@ class _Activation:
         self.spec.settings.require_used_by(self.answering(self.host.service))
         self.beside.expect("host", self.host_services_down)
         t_beside = self.monotonic()
+        with self.beside.step("permissions-helper"):
+            user = Path(self.spec.user_home)
+            deploy = self.spec.deploy
+            result = self.converge_helper(
+                release,
+                homes=ProcessHomes(
+                    user, self.layout.host_home, deploy.meiva_home_for(user_home=user).resolve()
+                ),
+                agents_dir=self.agents_dir(),
+                supervisor=self.supervisor,
+                path_env=deploy.extra_path,
+                network=deploy.env,
+                run_subprocess=self.run,
+            )
+            if isinstance(result, str):
+                failure = RuntimeError(result)
+                raise failure
         for kind, unit in self.units.items():
             if kind == "host":
                 continue
@@ -499,6 +520,7 @@ def run_transient_update(
     probe_health: HealthProbe = default_health_probe,
     probe_url: UrlProbe = default_probe_url,
     http_post: HttpPost = default_http_post,
+    converge_helper: ConvergeHelper = converge_permissions_helper,
 ) -> DeployResult:
     layout = HostLayout(Path(spec.host_home).resolve())
     status_path = layout.deploy_runs_dir / f"{spec.release_id}.json"
@@ -533,6 +555,7 @@ def run_transient_update(
             probe_health=probe_health,
             probe_url=probe_url,
             http_post=http_post,
+            converge_helper=converge_helper,
             status_path=status_path,
             activate_started_monotonic=t_act_start,
             activate_started_at=wall_act_start,

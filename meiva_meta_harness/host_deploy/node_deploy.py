@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
 import httpx
 from pydantic import ValidationError
@@ -15,10 +16,12 @@ from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 
 from .config import LocalDeployConfig, refused_fields
 from .contracts import HostLayout, SubprocessRunner
 from .host_units import HostUnits
+from .launchd import LaunchdSupervisor
 
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
@@ -33,6 +36,104 @@ _NO_UNITS: Final[str] = (
     "{release} does not say which services it runs ({why}). A release older than the meiva-root "
     "that would start it cannot: see 'Manual recovery' in docs/conventions/runbook.md"
 )
+
+
+_HELPER_SUCCESS: Final = (
+    "current",
+    "rebuilt",
+    "reloaded",
+    "not_applicable",
+    "skipped_unprovisioned",
+)
+
+
+class ConvergeHelper(Protocol):
+    def __call__(
+        self,
+        release_dir: Path,
+        /,
+        *,
+        homes: ProcessHomes,
+        agents_dir: Path,
+        supervisor: ProcessSupervisor,
+        path_env: str,
+        network: Mapping[str, str],
+        run_subprocess: SubprocessRunner,
+    ) -> dict[str, object] | str | None: ...
+
+
+def converge_permissions_helper(
+    release_dir: Path,
+    *,
+    homes: ProcessHomes,
+    agents_dir: Path,
+    supervisor: ProcessSupervisor,
+    path_env: str,
+    network: Mapping[str, str],
+    run_subprocess: SubprocessRunner,
+    platform: str | None = None,
+) -> dict[str, object] | str | None:
+    """Return the release response, a failure reason, or None for an ineligible host."""
+    if platform is None:
+        platform = sys.platform
+    if platform != "darwin" or not isinstance(supervisor, LaunchdSupervisor):
+        return None
+    try:
+        if agents_dir.resolve() != (homes.user_home / "Library" / "LaunchAgents").resolve():
+            return None
+        release = release_dir.resolve()
+        staging = HostLayout(homes.host_home).deploy_staging_dir
+        staging.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".helper-", dir=staging) as scratch:
+            out = Path(scratch) / "helper.json"
+            code, output = run_subprocess(
+                [
+                    str(release / ".venv" / "bin" / "python"),
+                    "-I",
+                    "-B",
+                    "-X",
+                    "utf8",
+                    "-m",
+                    "meiva_meta_harness.desktop.permissions_helper",
+                    "converge",
+                    "--home",
+                    str(homes.meiva_home),
+                    "--host-home",
+                    str(homes.host_home),
+                    "--out",
+                    str(out),
+                ],
+                process_environment(
+                    ProcessKind.DEPLOY_CHILD,
+                    environ={**os.environ, **network, "PATH": path_env},
+                    homes=homes,
+                ),
+                cwd=release,
+                # Use the native build ceiling shared with Cargo so signing and recovery can finish.
+                operation=DeployOperation.UV_PNPM,
+            )
+            return _helper_status(out, code, output)
+    except Exception as error:
+        return str(error) or type(error).__name__
+
+
+def _helper_status(out: Path, code: int, output: str) -> dict[str, object] | str:
+    try:
+        # The subprocess runner combines stdout and stderr, including tool warnings.
+        reply = object_of(json.loads, out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        reply = None
+    if is_object_dict(reply):
+        status = reply.get("status")
+        if code == 0 and isinstance(status, str) and status in _HELPER_SUCCESS:
+            return reply
+        error = reply.get("error")
+        if status == "error" and isinstance(error, str) and error.strip():
+            return error
+    if code:
+        lines = output.strip().splitlines()
+        return f"exit={code}: {lines[-1] if lines else 'no output'}"
+    return "invalid helper response"
 
 
 def run_backend_preflight(

@@ -7,8 +7,10 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import base.paths
 from base.clock import Clock, Timers
@@ -18,7 +20,9 @@ from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from base.host.system.launchd import LAUNCHD_PLIST_MODE, write_launchd_plist
 from base.log import logger
-from base.paths import logs_dir, permissions_helper_socket
+from base.native_process.os_platform import file_lock
+from base.paths import logs_dir, logs_path, permissions_helper_socket
+from base.paths.scratch import ScratchSpace
 from meiva_meta_harness.desktop.permissions_helper import (
     activation_plan,
     hardened_runtime,
@@ -37,8 +41,10 @@ from meiva_meta_harness.desktop.permissions_helper.launchd_job import (
     helper_job_label,
     helper_job_loaded,
     helper_job_plist_path,
+    inspect_helper_job,
     repair_job_plist_mode,
     require_retired_helper,
+    wait_for_helper_exit,
 )
 from meiva_meta_harness.host.permissions_helper.client import HelperFactory
 
@@ -215,7 +221,8 @@ def _installed_build_is_current(
     *,
     run: BoundedRunner,
 ) -> bool:
-    return state is not None and state["source_hash"] == source_hash and is_valid_app(app, run=run)
+    drift = activation_plan.evaluate_build_drift(state, source_hash)
+    return not drift.helper_outdated and is_valid_app(app, run=run)
 
 
 # meiva:note
@@ -250,7 +257,7 @@ def _require_retired(exe: Path, env: BuildEnv) -> None:
 # meiva:note
 # Whether this rebuild replaces an existing stale artifact, refusing when it must not.
 #
-# An isolated destination's artifact is immutable. The installed one is replaced only once `meiva stop` retired this home's helper and that is proved before the compile, so a host still running it is turned away before anything is built or written.
+# An isolated destination's artifact is immutable. The installed one is replaced only once the caller retired this home's helper and that is proved before the compile, so a host still running it is turned away before anything is built or written.
 def _replaces_installed(exe: Path, destination: Path | None, *, env: BuildEnv) -> bool:
     if not exe.exists():
         return False
@@ -280,9 +287,21 @@ def build_and_sign(*, destination: Path | None, env: BuildEnv) -> tuple[Path, bo
 
     if _installed_build_is_current(app, state, source_hash, run=env.run):
         return app, False
-    _require_signing_identity(state, env=env)
+    _require_signing_identity(state["dr"] if state else None, env=env)
     replacing = _replaces_installed(exe, destination, env=env)
 
+    actual_dr = _compile_and_sign(app, source_hash, replacing=replacing, env=env)
+    if state is not None and state["dr"] != actual_dr:
+        _ = sys.stderr.write(
+            "  ! permissions-helper: rebuilt with a new code identity — "
+            "macOS permissions (Screen Recording, Accessibility, ...) need granting again\n"
+        )
+    return app, True
+
+
+def _compile_and_sign(app: Path, source_hash: str, *, replacing: bool, env: BuildEnv) -> str:
+    build_dir = app.parent
+    exe = app_executable(app)
     build_dir.mkdir(parents=True, exist_ok=True)
     binary = build_dir / "MeivaPermissionsHelper"
     run_tool(
@@ -313,17 +332,12 @@ def build_and_sign(*, destination: Path | None, env: BuildEnv) -> tuple[Path, bo
     )
     actual_dr = read_dr(app, run=env.run)
     write_build_state(
-        state_path,
+        build_dir / BUILD_STATE_NAME,
         source_hash,
         actual_dr,
         signed_at=env.clock.now().isoformat(),
     )
-    if state is not None and state["dr"] != actual_dr:
-        sys.stderr.write(
-            "  ! permissions-helper: rebuilt with a new code identity — "
-            "macOS permissions (Screen Recording, Accessibility, ...) need granting again\n"
-        )
-    return app, True
+    return actual_dr
 
 
 # meiva:note
@@ -334,8 +348,8 @@ def build_and_sign(*, destination: Path | None, env: BuildEnv) -> tuple[Path, bo
 # identity is the ordinary first step. A recorded certificate requirement means
 # the installed helper already has an identity, and a missing keychain then is a
 # deletion, not a first run -- signing anything else would cost every grant.
-def _require_signing_identity(state: BuildState | None, *, env: BuildEnv) -> None:
-    create = state is None or "certificate" not in state["dr"]
+def _require_signing_identity(recorded_dr: str | None, *, env: BuildEnv) -> None:
+    create = recorded_dr is None or "certificate" not in recorded_dr
     try:
         signing_identity.ensure(
             lambda cmd: run_tool(cmd, run=env.run),
@@ -377,6 +391,21 @@ def refuse_foreign_label_jobs(*, facts: LaunchdFacts, socket: Path, current_labe
         )
 
 
+def _job_definition(app: Path, env: InstallEnv) -> bytes:
+    build = env.build
+    home, facts = build.home, build.facts
+    sock = permissions_helper_socket(home, env.helper_port)
+    log = logs_path(home) / "permissions-helper.log"
+    plist = activation_plan.helper_plist(
+        label=helper_job_label(home),
+        executable=str(app_executable(app)),
+        log=str(log),
+        socket=str(sock),
+        homes=ProcessHomes(facts.user_home, build.host_home, home),
+    )
+    return plistlib.dumps(plist)
+
+
 def install_and_load(
     app: Path,
     *,
@@ -385,27 +414,17 @@ def install_and_load(
     env: InstallEnv,
     settle_seconds: float = activation_plan.HELPER_PING_SETTLE_S,
 ) -> None:
-    """Write the LaunchAgent plist and ensure launchd is running this binary.
-
-    A loaded helper is only observed. Replacement requires an external stop
-    and exact-home unregister first, so a descendant cannot unload its parent."""
+    """Register or observe a helper. Only reconcile_helper can retire a loaded job."""
     build = env.build
     home, facts = build.home, build.facts
     job_label = helper_job_label(home)
     sock = permissions_helper_socket(home, env.helper_port)
     refuse_foreign_label_jobs(facts=facts, socket=sock, current_label=job_label)
-    log = logs_dir(home=home) / "permissions-helper.log"
-    plist = activation_plan.helper_plist(
-        label=job_label,
-        executable=str(app_executable(app)),
-        log=str(log),
-        socket=str(sock),
-        homes=ProcessHomes(facts.user_home, build.host_home, home),
-    )
+    _ = logs_dir(home=home)
+    new_bytes = _job_definition(app, env)
     path = helper_job_plist_path(home, facts=facts)
     if repair := repair_job_plist_mode(path, uid=facts.uid):
         logger.info(repair)
-    new_bytes = plistlib.dumps(plist)
     loaded = helper_job_loaded(home, facts=facts, run=build.run)
     plan = activation_plan.activation_plan(
         loaded=loaded,
@@ -421,7 +440,7 @@ def install_and_load(
     if not helper_answers_ping(helper, timers=build.timers, settle_seconds=settle_seconds):
         raise PermissionsHelperBuildError(
             "permissions helper is unresponsive; custody is unknown. Diagnose the native job "
-            "externally; start will not bootout or kickstart its possible ancestor"
+            "externally; this low-level installer cannot replace a loaded job"
         )
 
 
@@ -464,3 +483,191 @@ def converge(*, helper: HelperFactory, env: InstallEnv) -> None:
     _require_usable_socket_paths(home=env.build.home, helper_port=env.helper_port)
     app, rebuilt = build_and_sign(destination=env.artifact_dir, env=env.build)
     install_and_load(app, rebuilt=rebuilt, helper=helper, env=env)
+
+
+_HELPER_PLIST_MODE = 0o600
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileResult:
+    status: Literal["not_applicable", "skipped_unprovisioned", "current", "rebuilt", "reloaded"]
+    source_hash: str | None = None
+    dr_preserved: bool | None = None
+
+
+def reconcile_helper(
+    *, helper: HelperFactory, env: InstallEnv, scratch: ScratchSpace, allow_provision: bool = False
+) -> ReconcileResult:
+    """Reconcile the installed helper, independently of the host service tree."""
+    build = env.build
+    facts = build.facts
+    if facts.platform != "darwin":
+        return ReconcileResult("not_applicable")
+    domain = run_readonly_query(["launchctl", "print", facts.domain], run=build.run)
+    if domain.returncode:
+        raise PermissionsHelperBuildError(
+            f"Aqua session {facts.domain} unavailable: {domain.stderr.decode(errors='replace').strip()}"
+        )
+    app = build.app_dir / "MeivaPermissionsHelper.app"
+    if not allow_provision and not activation_plan.should_converge_helper_on_deploy(
+        platform=facts.platform,
+        default_home=build.home.resolve() == (facts.user_home / ".meiva").resolve(),
+        installed=app.exists(),
+        has_keychain=signing_identity.keychain_path(build.app_dir).exists(),
+    ):
+        return ReconcileResult("skipped_unprovisioned")
+    if env.artifact_dir is not None:
+        raise PermissionsHelperBuildError("reconciliation only manages the installed helper")
+    # A manual update and release activation may race. Never retire a job observed
+    # before another writer committed, or block a host start on a second compile.
+    with file_lock(build.app_dir / "reconcile.lock", timeout_s=0):
+        return _reconcile_installed(app, helper=helper, env=env, scratch=scratch)
+
+
+def _reconcile_installed(
+    app: Path, *, helper: HelperFactory, env: InstallEnv, scratch: ScratchSpace
+) -> ReconcileResult:
+    build = env.build
+    home, facts = build.home, build.facts
+    expected = source_content_hash(build.sources)
+    state = installed_build_state(build.app_dir)
+    current = _installed_build_is_current(app, state, expected, run=build.run)
+    job = _HelperJob(env, app, helper)
+    definition = _job_definition(app, env)
+    old = job.path.read_bytes() if job.path.exists() else None
+    if (
+        current
+        and old == definition
+        and job.loaded()
+        and helper_answers_ping(helper, timers=build.timers, attempts=1)
+    ):
+        if repair := repair_job_plist_mode(job.path, uid=facts.uid, mode=_HELPER_PLIST_MODE):
+            logger.info(repair)
+        return ReconcileResult("current", expected, dr_preserved=True)
+
+    _require_usable_socket_paths(home=home, helper_port=env.helper_port)
+    sock = permissions_helper_socket(home, env.helper_port)
+    refuse_foreign_label_jobs(facts=facts, socket=sock, current_label=helper_job_label(home))
+    with scratch.make(prefix=".stage-", parent=build.app_dir) as stage:
+        preserved = (
+            True if current else _stage_helper(stage / app.name, expected, state, build=build)
+        )
+        sock.parent.mkdir(parents=True, exist_ok=True)
+        _ = logs_dir(home=home)
+        job.activate(definition, previous=old, stage=stage, rebuilt=not current)
+    return ReconcileResult("reloaded" if current else "rebuilt", expected, preserved)
+
+
+def _stage_helper(
+    app: Path, expected: str, state: BuildState | None, *, build: BuildEnv
+) -> bool | None:
+    # A lost or unreadable build record is not proof of a first install. Recover
+    # the requirement from the old bundle before deciding whether creation is safe.
+    installed = build.app_dir / app.name
+    recorded_dr = state["dr"] if state else None
+    if installed.exists() and (recorded_dr is None or "certificate" not in recorded_dr):
+        recorded_dr = read_dr(installed, run=build.run)
+    _require_signing_identity(recorded_dr, env=build)
+    actual = _compile_and_sign(app, expected, replacing=False, env=build)
+    _ = run_tool(["codesign", "--verify", str(app)], run=build.run)
+    if recorded_dr is None:
+        return None
+    if "certificate" in recorded_dr and recorded_dr != actual:
+        raise PermissionsHelperBuildError(
+            "the staged helper's designated requirement changed; refusing to invalidate macOS grants"
+        )
+    return recorded_dr == actual
+
+
+@dataclass(frozen=True, slots=True)
+class _HelperJob:
+    env: InstallEnv
+    app: Path
+    helper: HelperFactory
+
+    @property
+    def path(self) -> Path:
+        return helper_job_plist_path(self.env.build.home, facts=self.env.build.facts)
+
+    def loaded(self) -> bool:
+        build = self.env.build
+        return helper_job_loaded(build.home, facts=build.facts, run=build.run)
+
+    def retire(self) -> None:
+        build = self.env.build
+        job = inspect_helper_job(build.home, facts=build.facts, run=build.run)
+        if job is not None:
+            target = f"{build.facts.domain}/{helper_job_label(build.home)}"
+            try:
+                _ = run_tool(["launchctl", "bootout", target], run=build.run)
+            except PermissionsHelperBuildError as exc:
+                if isinstance(exc, PermissionsHelperTimeoutError) or self.loaded():
+                    raise
+        self.path.unlink(missing_ok=True)
+        exe = app_executable(self.app)
+        wait_for_helper_exit(exe, app_dir=build.app_dir, timers=build.timers, job=job)
+        _require_retired(exe, build)
+
+    def bootstrap(self) -> None:
+        build = self.env.build
+        _ = run_tool(["launchctl", "bootstrap", build.facts.domain, str(self.path)], run=build.run)
+        if not helper_answers_ping(self.helper, timers=build.timers):
+            raise PermissionsHelperBuildError("permissions helper did not answer after bootstrap")
+
+    def restore(self, previous: bytes | None, *, loaded: bool) -> None:
+        if previous is None and not loaded:
+            self.path.unlink(missing_ok=True)
+            return
+        body = previous if previous is not None else _job_definition(self.app, self.env)
+        write_launchd_plist(self.path, body, mode=_HELPER_PLIST_MODE)
+        if loaded and not self.loaded():
+            self.bootstrap()
+        if previous is None:
+            self.path.unlink(missing_ok=True)
+
+    def activate(
+        self, definition: bytes, *, previous: bytes | None, stage: Path, rebuilt: bool
+    ) -> None:
+        loaded = self.loaded()
+        backup = stage.with_name(f"{stage.name}-backup")
+        backup.mkdir(mode=0o700)
+        if previous is not None:
+            write_launchd_plist(backup / self.path.name, previous, mode=_HELPER_PLIST_MODE)
+        undo = ExitStack()
+        attempted = False
+        try:
+            self.retire()
+            if rebuilt:
+                self.swap(stage, backup, undo)
+            write_launchd_plist(self.path, definition, mode=_HELPER_PLIST_MODE)
+            attempted = True
+            self.bootstrap()
+        except BaseException as exc:
+            try:
+                # Even a failed bootstrap can leave a loaded job. Never move
+                # its executable until retirement is proved a second time.
+                if attempted:
+                    self.retire()
+                undo.close()
+                self.restore(previous, loaded=loaded)
+            except Exception as recovery:
+                raise PermissionsHelperBuildError(
+                    f"helper activation failed: {exc}; recovery failed: {recovery}; "
+                    f"retained recovery files at {backup}"
+                ) from exc
+            remove_app(backup)
+            if not isinstance(exc, Exception):
+                raise
+            raise PermissionsHelperBuildError(f"helper activation failed: {exc}") from exc
+        remove_app(backup)
+
+    def swap(self, stage: Path, backup: Path, undo: ExitStack) -> None:
+        # Register each inverse rename only after its forward rename succeeds.
+        for name in (self.app.name, BUILD_STATE_NAME):
+            live = self.app.parent / name
+            if live.exists() or live.is_symlink():
+                saved = live.replace(backup / name)
+                _ = undo.callback(saved.replace, live)
+            incoming = stage / name
+            _ = incoming.replace(live)
+            _ = undo.callback(live.replace, incoming)

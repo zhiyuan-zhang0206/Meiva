@@ -32,6 +32,7 @@ def test_00_the_first_import_inside_the_body_is_wrapped():
     real = unwrap(permissions_helper.converge)
     assert permissions_helper.converge is not real
     assert real.__module__ == DOOR
+    assert permissions_helper.update_helper is not unwrap(permissions_helper.update_helper)
 
 
 def test_10_a_loaded_door_stays_wrapped_through_the_name_a_test_binds():
@@ -83,12 +84,19 @@ def pytest_sessionfinish():
 _SAFE_DOOR = """
 def converge(*, stage):
     return stage
+
+def update_helper(*, stage):
+    return stage
 """
 _SAFE_CASES = """
 import pytest
 
 from safe_helper import converge
 from safe_helper import converge as renamed
+from safe_helper import update_helper as update
+
+with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
+    update(stage="collection")
 
 with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
     converge(stage="collection")
@@ -120,10 +128,13 @@ def skipped_setup(native_window):
 def test_00_ordinary_body_and_fixtures_refuse(ordinary_window):
     with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
         converge(stage="call")
+    with pytest.raises(pytest.fail.Exception, match="native effect forbidden"):
+        update(stage="call")
 
 @pytest.mark.native_permissions_helper
 def test_10_native_body_and_fixtures_admit(native_window):
     assert converge(stage="call") == "call"
+    assert update(stage="call") == "call"
 
 def test_20_after_native_refuses(ordinary_window):
     test_00_ordinary_body_and_fixtures_refuse(ordinary_window)

@@ -1,18 +1,17 @@
 # Permissions Helper — macOS Desktop Automation Daemon
 
 ## What is it
-A signed Swift `.app` owned by launchd holds macOS Screen Recording and
-Accessibility grants and is the required ancestor of the Agent Host tree on
-every macOS role. Desktop and protected-file skills call its Unix socket. Host
-diagnostics observe its protocol and native job state; they never reload their
-ancestor.
+The signed Swift app holds Screen Recording and Accessibility grants.
+It runs as an independent LaunchAgent for each Meiva home. Desktop and
+protected-file skills call it over a Unix socket. A helper reload briefly
+interrupts that socket while the Host, web server and agents keep running.
 
-**Role**: the macOS ancestry owner runs as its own launchd job outside release
-activation. Desktop capability probes remain distinct from service ownership.
-The helper is kept alive by launchd because it owns the host tree's lifetime.
+## Updating the helper
 
-## Why launchd + Ad-hoc Signing
-The launchd-ownership and signing-identity constraint set moved to its own node: [Permissions Helper — launchd ownership and a fixed signing identity](launchd-and-stable-signing.md).
+Run `meiva permissions status` to compare the installed build record with
+the current release. Run `meiva permissions update-helper` to reconcile it.
+Start and release activation also check the helper after Host health succeeds,
+before sidecars start. See [LaunchAgent ownership, signing and rollback](launchd-and-stable-signing.md).
 
 ## Authorization Model
 
@@ -21,20 +20,13 @@ path and what a rebuild does to them moved to their own node: [Permissions Helpe
 
 ## Three Components
 - `helper/main.swift` — the Swift daemon body (+ `helper/Info.plist`). A launch without a socket path (no `MEIVA_PERMISSIONS_HELPER_SOCKET`, no argv[1]) exits. Wire method names: `ping` (with `preflight_screen`, `ax_trusted`, and the `*_v1` capability flags), `request_grants`, `screencapture_region`, `click`, `drag`, `type` (the Python client function is named `type_text`, but the wire method sent is `type`), `key`, `scroll`, `ax_window_info`, `ax_tree` (bounded read-only accessibility walk of one window, advertised as `ping.ax_tree_v1`), `ax_act` (press / show_menu / focus / set_value on an element of the latest walk, advertised as `ping.ax_act_v1`; `ping.ax_act_v2` adds reported platform actions and literal text selection), `window_info`, `session_info`. Accessibility-gated methods are explicitly refused when the helper lacks that grant.
-- **One instance, enforced before the socket is touched.** `serve()` takes `flock` on `<socket>.lock` (held for the process lifetime, released by the kernel on exit) and then refuses to start while anything still answers on the socket path; both refusals exit 0, which `KeepAlive{SuccessfulExit:false}` reads as deliberate. The order matters: `serve()` must `unlink` a stale file before `bind`, so a second launch that gets that far rewrites the path under the running daemon and orphans its listening fd — every later connect fails with ECONNREFUSED until the machine restarts, and the helper that owns host-tree custody cannot be replaced without taking the whole tree down. Never execute this binary to inspect grants (use `meiva permissions status` or the SDK): even a short-lived stray launch with an unknown flag that inherits `MEIVA_PERMISSIONS_HELPER_SOCKET` does exactly that.
+- **One instance, enforced before the socket is touched.** `serve()` takes `flock` on `<socket>.lock` (held for the process lifetime, released by the kernel on exit) and then refuses to start while anything still answers on the socket path; both refusals exit 0, which `KeepAlive{SuccessfulExit:false}` reads as deliberate. The order matters: `serve()` must `unlink` a stale file before `bind`, so a second launch that gets that far rewrites the path under the running daemon and orphans its listening fd — every later connect fails with ECONNREFUSED until the machine restarts. Never execute this binary to inspect grants (use `meiva permissions status` or the SDK): even a short-lived stray launch with an unknown flag that inherits `MEIVA_PERMISSIONS_HELPER_SOCKET` does exactly that.
 - `wire.py` — typed helper results, explicitly re-exported by `client.py` for existing consumers.
 - `client.py` — Python client. Connects to the local cluster helper via Unix socket, each call one line JSON request/response; `PermissionsHelperError` represents unreachable/timeout/remote error. Its `list_dir()` and `read_file()` wrappers expose the whitelisted file operations. `request_grants()` is the wire call above.
-- `lifecycle.py` — bounded tool runs, compilation, signing with the fixed identity, and
-  initial LaunchAgent registration. A current signed artifact is reused
-  (`build_state.py` records its content hash and designated requirement). A
-  stale installed artifact is rebuilt in place only once this home's helper job
-  is retired (`launchd_job.require_retired_helper`); an explicit
-  `MEIVA_PERMISSIONS_HELPER_ARTIFACT_DIR` artifact is immutable. Boundary:
-  [Permissions Helper — launchd ownership and a fixed signing identity](launchd-and-stable-signing.md). A loaded changed job is refused
-  before any plist write. Isolated preview artifacts never overwrite the normal
-  home or production bundle. IPC paths must fit Darwin's 103-byte usable Unix
-  socket name limit before signing or native registration. The entry builds the `BuildEnv`/`InstallEnv`
-  it runs in ([Permissions Helper — launchd ownership and a fixed signing identity](launchd-and-stable-signing.md)).
+- `lifecycle.py` builds and signs the helper, checks the installed artifact,
+  and coordinates replacement of this home's LaunchAgent. It refuses foreign
+  labels on the same socket and checks Darwin's 103-byte usable socket path
+  limit before signing or registration.
 
 ## Control overlay and screenshots
 
@@ -98,7 +90,7 @@ client connects to the socket selected by the caller's home and port.
 
 ## Key Dependencies
 - [Tool Calls & Code Execution](../../../../../meiva_harness/agent/graph/docs/tool-calls.md) — skills that drive the desktop call this helper via `meiva_meta_harness.host.permissions_helper.client`
-- `meiva_meta_harness/desktop/permissions_helper/__init__.py:converge` — the helper bring-up door (build, sign, load); its legacy cluster lifecycle caller was retired
+- `meiva_meta_harness/desktop/permissions_helper/__init__.py:update_helper` binds native tools for the CLI and the target release.
 
 ## Entry Points
 - `meiva_meta_harness/desktop/permissions_helper/lifecycle.py` — bounded build, signing and load implementation behind the bring-up door
@@ -109,7 +101,7 @@ client connects to the socket selected by the caller's home and port.
 
 ## Notes
 - macOS only; capability probe `base.host.system.probes.permissions_helper_incapability` (swift/codesign/display).
-- Launchd owns helper keepalive. The host records read-only protocol/job diagnostics; no diagnostic may repair, re-sign, bootout, or force-restart its ancestor.
+- Launchd owns helper keepalive. Host diagnostics only observe the helper protocol and job state.
 
 The `drag` wire method takes finite numeric `start_x`, `start_y`, `end_x`, and
 `end_y` in logical points. It posts a move, left-button down, twelve dragged

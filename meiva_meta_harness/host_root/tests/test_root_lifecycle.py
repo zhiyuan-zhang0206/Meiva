@@ -82,8 +82,14 @@ def test_a_start_fails_when_the_host_itself_does_not_serve(tmp_path: Path) -> No
     def silent(_url: str, _timeout: float) -> HostHealth | None:
         return None
 
-    effects = replace(harness.effects, probe_health=silent)
+    attempts: list[Path] = []
+
+    def record(release: Path, **_kwargs: object) -> None:
+        attempts.append(release)
+
+    effects = replace(harness.effects, probe_health=silent, converge_helper=record)
     reply = start_services(harness.root, RootLifecycleRequest(), effects=effects)
+    assert attempts == []
     assert reply.ok is False and reply.error == "host health probe failed after start"
     assert reply.stopped_or_started == ()
 
@@ -306,3 +312,23 @@ def test_bridge_helpers_retarget_validate_and_prune(tmp_path: Path) -> None:
     assert set(removed) == {"rel-2", "rel-3"}
     assert (releases / "rel-1").is_dir()
     assert (releases / "rel-4").is_dir()
+
+
+def test_start_continues_after_helper_failure(tmp_path: Path) -> None:
+    harness = RootHarness(tmp_path)
+    _ = stop_services(harness.root, RootLifecycleRequest(), effects=harness.effects)
+    harness.supervisor.calls.clear()
+    harness.supervisor.probed.clear()
+    observed: list[tuple[Path, list[str], bool]] = []
+
+    def fail(release: Path, **_kwargs: object) -> str:
+        labels = [call.service.label for call in harness.supervisor.calls]
+        observed.append((release, labels, bool(harness.supervisor.probed)))
+        return "helper timed out"
+
+    reply = start_services(
+        harness.root, RootLifecycleRequest(), effects=replace(harness.effects, converge_helper=fail)
+    )
+    assert observed == [(harness.layout.current_link.resolve(), [HOST_LABEL], True)]
+    assert reply.ok and reply.degraded == ("permissions-helper: helper timed out",)
+    assert reply.stopped_or_started == (HOST_LABEL, SIDE_LABEL, WEB_LABEL, BRIDGE_LABEL)

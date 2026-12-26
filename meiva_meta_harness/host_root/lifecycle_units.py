@@ -20,6 +20,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 from meiva_meta_harness.host_deploy import (
     ActivateSpec,
     Clock,
+    ConvergeHelper,
     DeployResult,
     HealthProbe,
     HostLayout,
@@ -31,6 +32,7 @@ from meiva_meta_harness.host_deploy import (
     Sleep,
     SubprocessRunner,
     UrlProbe,
+    converge_permissions_helper,
     find_installed,
     parse_definition,
     process_release,
@@ -68,6 +70,7 @@ def _default_activate_host(
         probe_health=effects.probe_health,
         probe_url=effects.probe_url,
         http_post=effects.http_post,
+        converge_helper=effects.converge_helper,
     )
     status_path = (
         HostLayout(Path(spec.host_home).resolve()).deploy_runs_dir / f"{spec.release_id}.json"
@@ -98,6 +101,7 @@ class RootEffects:
     stage_steps: StageSteps | None = None
     stage_fn: StageFn = stage_release
     render_units: RenderUnitsFn = render_release_units
+    converge_helper: ConvergeHelper = converge_permissions_helper
 
 
 @dataclass(frozen=True, slots=True)

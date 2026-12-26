@@ -4,11 +4,13 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
 
 from base.clock import Clock
 from base.host.boundary.options import options
 from meiva_meta_harness.cli.database.runtime import runtime_of
-from meiva_meta_harness.desktop.permissions_helper import onboarding
+from meiva_meta_harness.desktop.permissions_helper import onboarding, update_helper
 from meiva_meta_harness.desktop.permissions_helper.onboarding import GateHost
 from meiva_meta_harness.host.permissions_helper.grants import checklist
 from meiva_meta_harness.host.permissions_helper.grants.gate import GateReport, GateState
@@ -24,7 +26,7 @@ class _Verb:
 
 
 @dataclass(frozen=True)
-class _StatusOptions:
+class _JsonOptions:
     json: bool
 
 
@@ -34,11 +36,25 @@ class _OnboardOptions:
     timeout: float | None
 
 
-def run(args: argparse.Namespace) -> int:
-    if options(args, _Verb).permissions_cmd == "restart-helper":
+class _UpdateHelper(Protocol):
+    def __call__(
+        self, *, home: Path, host_home: Path, allow_provision: bool, as_json: bool
+    ) -> int: ...
+
+
+def run(args: argparse.Namespace, *, update: _UpdateHelper = update_helper) -> int:
+    verb = options(args, _Verb).permissions_cmd
+    if verb == "restart-helper":
         print(onboarding.restart_helper())
         return 0
     runtime = runtime_of(args)
+    if verb == "update-helper":
+        return update(
+            home=runtime.home,
+            host_home=runtime.host_home,
+            allow_provision=True,
+            as_json=options(args, _JsonOptions).json,
+        )
     host = onboarding.gate_host(
         python=runtime.host.platform.executable,
         home=runtime.home,
@@ -55,7 +71,7 @@ def dispatch(args: argparse.Namespace, *, host: GateHost, clock: Clock, run_id: 
     if verb == "status":
         return _report(
             onboarding.check(host=host, now=clock.now(), run_id=run_id),
-            as_json=options(args, _StatusOptions).json,
+            as_json=options(args, _JsonOptions).json,
         )
     if verb == "onboard":
         onboard = options(args, _OnboardOptions)

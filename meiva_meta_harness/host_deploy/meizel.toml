@@ -9,11 +9,11 @@ exports = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "fs_ops
 "internal" = ["config.py", "contracts.py", "fs_ops.py"]
 "launchd.py" = ["contracts.py"]
 "meiva_entry.py" = ["fs_ops.py", "internal"]
-"node_deploy.py" = ["config.py", "contracts.py", "host_units.py"]
+"node_deploy.py" = ["config.py", "contracts.py", "host_units.py", "launchd.py"]
 "plist.py" = ["config.py", "contracts.py", "internal"]
 "staging.py" = ["contracts.py", "fs_ops.py"]
 "tests" = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "staging.py", "updater.py"]
-"updater.py" = ["beside_core.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "release_build.py"]
+"updater.py" = ["beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "release_build.py"]
 
 [roots]
-"node_deploy.py" = { kinds = ["environ"], why = "deployment preflight combines the invoking process environment and typed host configuration at the staged child launch boundary" }
+"node_deploy.py" = { kinds = ["environ", "platform"], why = "The release child launch boundary selects the macOS helper on the running platform and combines the invoking environment with typed host configuration." }

@@ -181,9 +181,10 @@ def _stub_resolved_boundaries(
 # The permissions-helper door is named here and never imported: an import statement would put the
 # helper package into every test's dependency set. The refusal activates when the door is first
 # imported, whichever test or phase imports it: `HelperDoorGuard` sits on `sys.meta_path`, wraps
-# the door's own loader, and stubs `converge` as soon as the door's body has run, before any
-# importer binds the name. `converge` rebuilds, signs and loads the host's launchd job, so a
+# the door's own loader, and stubs the native entry points as soon as the door's body has run, before any
+# importer binds the name. Each entry builds, signs and loads the host's launchd job, so a
 # forgotten mock must fail the test instead of changing the developer's machine.
+_HELPER_ENTRIES = ("converge", "update_helper")
 _HELPER_DOOR = "meiva_meta_harness.desktop.permissions_helper"
 
 
@@ -264,12 +265,13 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
                 f"HelperDoorGuard bypassed: {self._module_name!r} is loaded in sys.modules "
                 "without going through HelperDoorGuard"
             )
-        current = object_of(getattr, door, "converge", None)
-        if any(real is current for _, real in self._wrappers):
-            raise AssertionError(
-                f"HelperDoorGuard bypassed: {self._module_name!r}.converge was restored to "
-                "its unwrapped callable"
-            )
+        for name in _HELPER_ENTRIES:
+            current = object_mapping(vars(door)).get(name)
+            if any(real is current for _, real in self._wrappers):
+                raise AssertionError(
+                    f"HelperDoorGuard bypassed: {self._module_name!r}.{name} was restored to "
+                    "its unwrapped callable"
+                )
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_protocol(
@@ -325,9 +327,14 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
         return None
 
     def refuse_converge_in(self, door: ModuleType) -> None:
-        real = cast("Callable[..., object]", door.converge)
+        for name in _HELPER_ENTRIES:
+            entry = object_mapping(vars(door)).get(name)
+            if callable(entry):
+                self._wrap_entry(entry)
+        self._guarded_modules.add(door)
+
+    def _wrap_entry(self, real: Callable[..., object]) -> None:
         if any(guarded is real for guarded, _ in self._wrappers):
-            self._guarded_modules.add(door)
             return
 
         @wraps(real)
@@ -337,7 +344,6 @@ class HelperDoorGuard(importlib.abc.MetaPathFinder):
             return _refuse_helper_converge(*args, **kwargs)
 
         self._wrappers.append((guarded_converge, real))
-        self._guarded_modules.add(door)
         _rebind_function_aliases(self._patch, real, guarded_converge)
 
 

@@ -29,8 +29,24 @@ its `terminal` (the process streams), its `clock` (the UTC instant a command sta
 the same `timers`) and its `rng` (the one random generator, from which `new_id()` derives a
 request's idempotency key) are read or built once in `create` too, so a command never
 reads `Path.home()`, `$SHELL`, `repo_root()`, `sys.stdin`, the wall clock or `uuid`. The entry
-binds the runtime on the namespace (`args.runtime`). `CommandRuntime.helper` is the one
-place the real permissions-helper factory is chosen:
+binds the runtime on the namespace (`args.runtime`). `CommandRuntime.helper` provides the
+permissions-helper client used for grant probes.
 `meiva_meta_harness.host.permissions_helper.client.helper_for(host.platform, home=home, port=...)` returns a factory of
 `helper_client` for the home on macOS, which reads the helper's port from `FIXED_PORTS` only when a code path calls it, and `None` on Linux. `None` means only "this platform has no helper" and is never a switch; macOS always
 has one.
+
+## Permissions helper
+
+`meiva permissions status` checks grants and compares the installed build record
+with the helper sources in the invoking release. It does not update the helper.
+An outdated build shows a warning even when every required grant is present.
+The exit code still reflects grants (0 for complete or not applicable, 1 otherwise).
+With `--json`, `helper_outdated` is independent of the grant state.
+`installed_source_hash` and `expected_source_hash` are full hashes, or null
+when unavailable. The installed hash describes the build on disk.
+
+`meiva permissions update-helper` uses the invocation's home and host home
+to install or update the helper on macOS. Use `--json` for the result.
+A current build stays running. `meiva start` also checks the helper.
+For a grant that macOS already records but the running helper has yet to read,
+`meiva permissions restart-helper` prints instructions without restarting anything.

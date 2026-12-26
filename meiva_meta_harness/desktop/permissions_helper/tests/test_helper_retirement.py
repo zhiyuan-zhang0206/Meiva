@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -248,3 +249,43 @@ def test_replacement_guard_names_a_live_process_running_the_artifact(
     finally:
         child.kill()
         child.wait(timeout=5)
+
+
+@pytest.mark.parametrize("linked_directory", [False, True])
+def test_retirement_signals_only_the_job_pid_even_with_two_matching_images(
+    tmp_path: Path, linked_directory: bool
+) -> None:
+    # Exercise Darwin's real process image lookup with two test-owned sleepers.
+    # The second is not launchd's job and must still block replacement.
+    exe = Path("/bin/sleep").resolve()
+    if linked_directory:
+        # Model a directory alias such as /bin -> /usr/bin on Linux.
+        link = tmp_path / "bin"
+        link.symlink_to(exe.parent, target_is_directory=True)
+        exe = link / exe.name
+    owned = subprocess.Popen([str(exe), "30"])
+    stray = subprocess.Popen([str(exe), "30"])
+
+    def query(cmd: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(list(cmd), 0, f"\tpid = {owned.pid}\n".encode(), b"")
+
+    try:
+        env = helper_build_env(tmp_path, query)
+        job = jobs.inspect_helper_job(tmp_path, facts=env.facts, run=query)
+        assert job is not None and job.pid == owned.pid
+        assert {owned.pid, stray.pid} <= set(jobs.executable_pids(exe))
+        with pytest.raises(RuntimeError, match=f"still running.*{stray.pid}"):
+            jobs.wait_for_helper_exit(
+                exe,
+                app_dir=exe.parent,
+                timers=env.timers,
+                job=job,
+                pids_for=lambda _: [p.pid for p in (owned, stray) if p.poll() is None],
+            )
+        assert owned.wait(timeout=5) == -signal.SIGTERM
+        assert stray.poll() is None
+    finally:
+        for child in (owned, stray):
+            if child.poll() is None:
+                child.kill()
+            _ = child.wait(timeout=5)

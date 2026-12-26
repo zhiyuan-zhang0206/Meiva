@@ -49,6 +49,9 @@ class GateReport:
     diagnostic: str = ""
     helper_reachable: bool = True
     supports_request: bool = False
+    helper_outdated: bool = False
+    installed_source_hash: str | None = None
+    expected_source_hash: str | None = None
 
     def status_for(self, item_id: str) -> ItemStatus | None:
         for status in self.items:
